@@ -1,4 +1,187 @@
 package config
 
+import (
+	"fmt"
+	"net"
+	"net/url"
+	"strings"
+)
+
+// ValidationErrors lists every configuration problem found.
+type ValidationErrors struct{ Problems []string }
+
+func (v *ValidationErrors) Error() string {
+	return "config: " + strings.Join(v.Problems, "\n        ")
+}
+
+func (v *ValidationErrors) add(format string, args ...any) {
+	v.Problems = append(v.Problems, fmt.Sprintf(format, args...))
+}
+
+func oneOf(v string, allowed ...string) bool {
+	for _, a := range allowed {
+		if v == a {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate checks the configuration and reports every problem at once.
-func Validate(c *Config) error { return nil }
+func Validate(c *Config) error {
+	var ve ValidationErrors
+
+	if c.Server.BaseDomain == "" {
+		ve.add("server.baseDomain is required")
+	} else {
+		if strings.Contains(c.Server.BaseDomain, ":") {
+			ve.add("server.baseDomain must not contain a port or scheme")
+		}
+		if strings.Contains(c.Server.BaseDomain, "/") {
+			ve.add("server.baseDomain must be a bare hostname")
+		}
+	}
+	if u, err := url.Parse(c.Server.PublicBaseURL); err != nil || u.Scheme == "" || u.Host == "" || !oneOf(u.Scheme, "http", "https") {
+		ve.add("server.publicBaseURL must be an http or https URL, got %q", c.Server.PublicBaseURL)
+	} else if u.Path != "" && u.Path != "/" {
+		ve.add("server.publicBaseURL must not have a path")
+	}
+	if c.Server.MetricsListen == "" {
+		ve.add("server.metricsListen must not be empty; /metrics is never served on the main listener")
+	}
+	for _, cidr := range c.Server.TrustedProxies {
+		if _, _, err := net.ParseCIDR(cidr); err != nil {
+			ve.add("server.trustedProxies: %q is not a CIDR", cidr)
+		}
+	}
+
+	if !oneOf(c.Database.Driver, "sqlite", "postgres") {
+		ve.add("database.driver must be sqlite or postgres, got %q", c.Database.Driver)
+	}
+	if c.Database.URL == "" {
+		ve.add("database.url is required")
+	}
+
+	switch c.Storage.Driver {
+	case "s3":
+		if c.Storage.S3.Bucket == "" {
+			ve.add("storage.s3.bucket is required when storage.driver is s3")
+		}
+		if !oneOf(c.Storage.S3.Checksums, "auto", "whenRequired", "whenSupported") {
+			ve.add("storage.s3.checksums must be auto, whenRequired or whenSupported")
+		}
+	case "fs":
+		if c.Storage.FS.Root == "" {
+			ve.add("storage.fs.root is required when storage.driver is fs")
+		}
+	default:
+		ve.add("storage.driver must be s3 or fs, got %q", c.Storage.Driver)
+	}
+
+	switch c.Auth.Provider {
+	case "oidc":
+		if c.Auth.OIDC.Issuer == "" {
+			ve.add("auth.oidc.issuer is required")
+		}
+		if c.Auth.OIDC.ClientID == "" {
+			ve.add("auth.oidc.clientId is required")
+		}
+		if c.Auth.OIDC.ClientSecret == "" {
+			ve.add("auth.oidc.clientSecret is required")
+		}
+		if len(c.Auth.Session.Secrets) == 0 {
+			ve.add("auth.session.secrets requires at least one secret when auth.provider is oidc")
+		}
+		for i, s := range c.Auth.Session.Secrets {
+			if len(s) < 32 {
+				ve.add("auth.session.secrets[%d] must be at least 32 bytes", i)
+			}
+		}
+		if c.Auth.Session.TTL.D() <= 0 {
+			ve.add("auth.session.ttl must be positive")
+		}
+	case "none":
+	default:
+		ve.add("auth.provider must be oidc or none, got %q", c.Auth.Provider)
+	}
+
+	if c.Deploy.MaxFiles <= 0 || c.Deploy.MaxZipBytes <= 0 || c.Deploy.MaxFileBytes <= 0 || c.Deploy.MaxTotalBytes <= 0 {
+		ve.add("deploy limits must all be positive")
+	}
+	if c.Deploy.UploadConcurrency <= 0 || c.Deploy.MaxConcurrentDeploys <= 0 {
+		ve.add("deploy.uploadConcurrency and deploy.maxConcurrentDeploys must be positive")
+	}
+	if c.Deploy.LeaseTTL.D() <= 0 {
+		ve.add("deploy.leaseTTL must be positive")
+	}
+
+	if c.Retention.MaxCustom.D() <= 0 {
+		ve.add("retention.maxCustom must be positive")
+	}
+	if c.Retention.Default.D() > c.Retention.MaxCustom.D() {
+		ve.add("retention.default %s exceeds retention.maxCustom %s", c.Retention.Default, c.Retention.MaxCustom)
+	}
+	for _, p := range c.Retention.Presets {
+		if p.D() <= 0 || p.D() > c.Retention.MaxCustom.D() {
+			ve.add("retention.presets: %s is outside 1d..%s", p, c.Retention.MaxCustom)
+		}
+	}
+	if c.Tokens.DefaultTTL.D() > c.Tokens.MaxTTL.D() {
+		ve.add("tokens.defaultTTL exceeds tokens.maxTTL")
+	}
+
+	if c.Cache.MaxBytes <= 0 || c.Cache.ManifestMaxBytes <= 0 || c.Cache.MaxObjectBytes <= 0 {
+		ve.add("cache sizes must be positive")
+	}
+	if c.Cache.MaxObjectBytes > c.Cache.MaxBytes {
+		ve.add("cache.maxObjectBytes must not exceed cache.maxBytes")
+	}
+	if c.Reaper.Interval.D() <= 0 {
+		ve.add("reaper.interval must be positive")
+	}
+	if !oneOf(c.Log.Level, "debug", "info", "warn", "error") {
+		ve.add("log.level must be debug, info, warn or error")
+	}
+	if !oneOf(c.Log.Format, "json", "text") {
+		ve.add("log.format must be json or text")
+	}
+
+	if len(ve.Problems) > 0 {
+		return &ve
+	}
+	return nil
+}
+
+// IsDev reports whether the public URL is plain http, which disables Secure cookies and their prefixes.
+func (c *Config) IsDev() bool {
+	u, err := url.Parse(c.Server.PublicBaseURL)
+	return err == nil && u.Scheme == "http"
+}
+
+const redacted = "[redacted]"
+
+// Redacted returns a deep copy with secrets replaced, for logging the effective configuration.
+func (c *Config) Redacted() *Config {
+	r := *c
+	r.Server.TrustedProxies = append([]string(nil), c.Server.TrustedProxies...)
+	r.Auth.OIDC.Scopes = append([]string(nil), c.Auth.OIDC.Scopes...)
+	r.Auth.OIDC.AllowedEmailDomains = append([]string(nil), c.Auth.OIDC.AllowedEmailDomains...)
+	r.Auth.Admins.Emails = append([]string(nil), c.Auth.Admins.Emails...)
+	r.Auth.Admins.Claim.Values = append([]string(nil), c.Auth.Admins.Claim.Values...)
+	r.Retention.Presets = append([]Duration(nil), c.Retention.Presets...)
+	r.Slugs.Reserved = append([]string(nil), c.Slugs.Reserved...)
+	if c.Auth.OIDC.ClientSecret != "" {
+		r.Auth.OIDC.ClientSecret = redacted
+	}
+	r.Auth.Session.Secrets = make([]string, len(c.Auth.Session.Secrets))
+	for i := range r.Auth.Session.Secrets {
+		r.Auth.Session.Secrets[i] = redacted
+	}
+	if u, err := url.Parse(c.Database.URL); err == nil && u.User != nil {
+		if _, has := u.User.Password(); has {
+			u.User = url.UserPassword(u.User.Username(), redacted)
+			r.Database.URL = strings.ReplaceAll(u.String(), "%5Bredacted%5D", redacted)
+		}
+	}
+	return &r
+}
