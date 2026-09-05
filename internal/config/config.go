@@ -1,0 +1,288 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Config is the whole dropshelf configuration. Field names are the YAML keys in camelCase.
+type Config struct {
+	Server    ServerConfig    `yaml:"server"`
+	Database  DatabaseConfig  `yaml:"database"`
+	Storage   StorageConfig   `yaml:"storage"`
+	Auth      AuthConfig      `yaml:"auth"`
+	Deploy    DeployConfig    `yaml:"deploy"`
+	Limits    LimitsConfig    `yaml:"limits"`
+	Tokens    TokensConfig    `yaml:"tokens"`
+	Retention RetentionConfig `yaml:"retention"`
+	Slugs     SlugsConfig     `yaml:"slugs"`
+	Cache     CacheConfig     `yaml:"cache"`
+	Reaper    ReaperConfig    `yaml:"reaper"`
+	Log       LogConfig       `yaml:"log"`
+}
+
+type ServerConfig struct {
+	BaseDomain     string         `yaml:"baseDomain"`
+	PublicBaseURL  string         `yaml:"publicBaseURL"`
+	Listen         string         `yaml:"listen"`
+	MetricsListen  string         `yaml:"metricsListen"`
+	TrustedProxies []string       `yaml:"trustedProxies"`
+	SpoolDir       string         `yaml:"spoolDir"`
+	Timeouts       TimeoutsConfig `yaml:"timeouts"`
+}
+
+type TimeoutsConfig struct {
+	ReadHeader  Duration `yaml:"readHeader"`
+	Idle        Duration `yaml:"idle"`
+	Upload      Duration `yaml:"upload"`
+	LongPollMax Duration `yaml:"longPollMax"`
+	Default     Duration `yaml:"default"`
+}
+
+type DatabaseConfig struct {
+	Driver      string `yaml:"driver"`
+	URL         string `yaml:"url"`
+	AutoMigrate bool   `yaml:"autoMigrate"`
+}
+
+type StorageConfig struct {
+	Driver string   `yaml:"driver"`
+	S3     S3Config `yaml:"s3"`
+	FS     FSConfig `yaml:"fs"`
+}
+
+type S3Config struct {
+	Bucket         string `yaml:"bucket"`
+	Region         string `yaml:"region"`
+	Endpoint       string `yaml:"endpoint"`
+	Prefix         string `yaml:"prefix"`
+	ForcePathStyle bool   `yaml:"forcePathStyle"`
+	Checksums      string `yaml:"checksums"`
+}
+
+type FSConfig struct {
+	Root string `yaml:"root"`
+}
+
+type AuthConfig struct {
+	Provider string        `yaml:"provider"`
+	OIDC     OIDCConfig    `yaml:"oidc"`
+	Admins   AdminsConfig  `yaml:"admins"`
+	Session  SessionConfig `yaml:"session"`
+}
+
+type OIDCConfig struct {
+	Issuer               string   `yaml:"issuer"`
+	ClientID             string   `yaml:"clientId"`
+	ClientSecret         string   `yaml:"clientSecret"`
+	Scopes               []string `yaml:"scopes"`
+	AllowedEmailDomains  []string `yaml:"allowedEmailDomains"`
+	RequireVerifiedEmail bool     `yaml:"requireVerifiedEmail"`
+}
+
+type AdminsConfig struct {
+	Emails []string    `yaml:"emails"`
+	Claim  ClaimConfig `yaml:"claim"`
+}
+
+type ClaimConfig struct {
+	Name   string   `yaml:"name"`
+	Values []string `yaml:"values"`
+}
+
+type SessionConfig struct {
+	Secrets []string `yaml:"secrets"`
+	TTL     Duration `yaml:"ttl"`
+}
+
+type DeployConfig struct {
+	MaxZipBytes           Bytes    `yaml:"maxZipBytes"`
+	MaxFiles              int      `yaml:"maxFiles"`
+	MaxFileBytes          Bytes    `yaml:"maxFileBytes"`
+	MaxTotalBytes         Bytes    `yaml:"maxTotalBytes"`
+	UploadConcurrency     int      `yaml:"uploadConcurrency"`
+	MaxConcurrentDeploys  int      `yaml:"maxConcurrentDeploys"`
+	LeaseTTL              Duration `yaml:"leaseTTL"`
+	SupersededGracePeriod Duration `yaml:"supersededGracePeriod"`
+}
+
+type LimitsConfig struct {
+	MaxSitesPerUser int `yaml:"maxSitesPerUser"`
+}
+
+type TokensConfig struct {
+	DefaultTTL Duration `yaml:"defaultTTL"`
+	MaxTTL     Duration `yaml:"maxTTL"`
+}
+
+type RetentionConfig struct {
+	Default     Duration   `yaml:"default"`
+	Presets     []Duration `yaml:"presets"`
+	MaxCustom   Duration   `yaml:"maxCustom"`
+	AllowPinned bool       `yaml:"allowPinned"`
+}
+
+type SlugsConfig struct {
+	Reserved []string `yaml:"reserved"`
+}
+
+type CacheConfig struct {
+	MaxBytes         Bytes `yaml:"maxBytes"`
+	MaxObjectBytes   Bytes `yaml:"maxObjectBytes"`
+	ManifestMaxBytes Bytes `yaml:"manifestMaxBytes"`
+}
+
+type ReaperConfig struct {
+	Interval Duration `yaml:"interval"`
+}
+
+type LogConfig struct {
+	Level  string `yaml:"level"`
+	Format string `yaml:"format"`
+}
+
+func days(n int) Duration { return Duration(time.Duration(n) * 24 * time.Hour) }
+
+// Default returns the built-in defaults from spec section 7. Required fields are empty.
+func Default() *Config {
+	return &Config{
+		Server: ServerConfig{
+			Listen:        ":8080",
+			MetricsListen: ":9090",
+			SpoolDir:      "/tmp/dropshelf",
+			Timeouts: TimeoutsConfig{
+				ReadHeader:  Duration(10 * time.Second),
+				Idle:        Duration(120 * time.Second),
+				Upload:      Duration(15 * time.Minute),
+				LongPollMax: Duration(60 * time.Second),
+				Default:     Duration(30 * time.Second),
+			},
+		},
+		Database: DatabaseConfig{Driver: "sqlite", URL: "file:/data/dropshelf.db", AutoMigrate: true},
+		Storage: StorageConfig{
+			Driver: "s3",
+			S3:     S3Config{Region: "eu-north-1", Checksums: "auto"},
+			FS:     FSConfig{Root: "/data/blobs"},
+		},
+		Auth: AuthConfig{
+			Provider: "oidc",
+			OIDC:     OIDCConfig{Scopes: []string{"openid", "profile", "email"}, RequireVerifiedEmail: true},
+			Session:  SessionConfig{TTL: Duration(24 * time.Hour)},
+		},
+		Deploy: DeployConfig{
+			MaxZipBytes:           Bytes(100 << 20),
+			MaxFiles:              5000,
+			MaxFileBytes:          Bytes(25 << 20),
+			MaxTotalBytes:         Bytes(500 << 20),
+			UploadConcurrency:     16,
+			MaxConcurrentDeploys:  4,
+			LeaseTTL:              Duration(2 * time.Minute),
+			SupersededGracePeriod: Duration(60 * time.Second),
+		},
+		Limits: LimitsConfig{MaxSitesPerUser: 100},
+		Tokens: TokensConfig{DefaultTTL: days(90), MaxTTL: days(365)},
+		Retention: RetentionConfig{
+			Default:     days(7),
+			Presets:     []Duration{days(1), days(7), days(30), days(90)},
+			MaxCustom:   days(365),
+			AllowPinned: true,
+		},
+		Slugs: SlugsConfig{Reserved: []string{
+			"www", "api", "admin", "mail", "static", "assets", "docs", "status", "auth", "login", "logout",
+			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",
+			"dropshelf", "help", "support", "it", "hr",
+		}},
+		Cache:  CacheConfig{MaxBytes: Bytes(128 << 20), MaxObjectBytes: Bytes(5 << 20), ManifestMaxBytes: Bytes(64 << 20)},
+		Reaper: ReaperConfig{Interval: Duration(60 * time.Second)},
+		Log:    LogConfig{Level: "info", Format: "json"},
+	}
+}
+
+// PublicOrigin returns scheme://host[:port] of PublicBaseURL, used for generated URLs and the Origin check.
+func (s ServerConfig) PublicOrigin() string {
+	u, err := url.Parse(s.PublicBaseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
+}
+
+// SiteURL returns the public URL for a slug, e.g. https://foo.drop.example.com or http://foo.drop.localhost:8080.
+func (s ServerConfig) SiteURL(slug string) string {
+	u, err := url.Parse(s.PublicBaseURL)
+	if err != nil {
+		return ""
+	}
+	host := slug + "." + s.BaseDomain
+	if p := u.Port(); p != "" {
+		host += ":" + p
+	}
+	return u.Scheme + "://" + host
+}
+
+var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
+
+// expand replaces ${VAR} and ${VAR:-default}. A reference to an unset variable without a default is an error.
+func expand(text []byte, lookupEnv func(string) (string, bool)) ([]byte, error) {
+	var missing []string
+	out := envRef.ReplaceAllFunc(text, func(m []byte) []byte {
+		sub := envRef.FindSubmatch(m)
+		name, def := string(sub[1]), sub[2]
+		if v, ok := lookupEnv(name); ok {
+			return []byte(v)
+		}
+		if def != nil {
+			return def
+		}
+		missing = append(missing, name)
+		return m
+	})
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("config: unset environment variables referenced: %s", strings.Join(missing, ", "))
+	}
+	return out, nil
+}
+
+// Parse decodes YAML text over the defaults, expands ${VAR} references, applies env overrides and validates.
+func Parse(text []byte, lookupEnv func(string) (string, bool)) (*Config, error) {
+	expanded, err := expand(text, lookupEnv)
+	if err != nil {
+		return nil, err
+	}
+	c := Default()
+	dec := yaml.NewDecoder(strings.NewReader(string(expanded)))
+	dec.KnownFields(true)
+	if err := dec.Decode(c); err != nil && !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	if err := applyEnv(c, lookupEnv); err != nil {
+		return nil, err
+	}
+	if err := Validate(c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// Load reads the file at path and parses it. An empty path means defaults plus env only.
+func Load(path string, lookupEnv func(string) (string, bool)) (*Config, error) {
+	var text []byte
+	if path != "" {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("config: read %s: %w", path, err)
+		}
+		text = b
+	}
+	return Parse(text, lookupEnv)
+}
+
+// applyEnv and Validate are implemented in env.go and validate.go.
