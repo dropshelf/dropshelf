@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,9 @@ func (b *Bytes) UnmarshalText(text []byte) error {
 	if err != nil {
 		return fmt.Errorf("size %q: %w", text, err)
 	}
+	if n > math.MaxInt64/mult {
+		return fmt.Errorf("size %q: too large", text)
+	}
 	*b = Bytes(n * mult)
 	return nil
 }
@@ -72,6 +76,9 @@ func (d *Duration) UnmarshalText(text []byte) error {
 		days, err := strconv.Atoi(strings.TrimSuffix(s, "d"))
 		if err != nil || days < 0 {
 			return fmt.Errorf("duration %q: expected a whole number of days", text)
+		}
+		if days > int(math.MaxInt64/(24*time.Hour)) {
+			return fmt.Errorf("duration %q: too large", text)
 		}
 		*d = Duration(time.Duration(days) * 24 * time.Hour)
 		return nil
