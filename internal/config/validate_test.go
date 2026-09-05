@@ -77,6 +77,38 @@ func TestRedactedHidesSecrets(t *testing.T) {
 	require.Equal(t, "topsecret", c.Auth.OIDC.ClientSecret, "original untouched")
 }
 
+func TestRedactedHidesQueryParameterPasswords(t *testing.T) {
+	c := valid()
+	c.Database.URL = "postgres://u@h/db?password=pw"
+	r := c.Redacted()
+	require.Equal(t, "postgres://u@h/db?password=[redacted]", r.Database.URL)
+	require.NotContains(t, r.Database.URL, "pw")
+
+	c.Database.URL = "postgres://u:pw@h/db?sslpassword=pw2"
+	r = c.Redacted()
+	require.Equal(t, "postgres://u:[redacted]@h/db?sslpassword=[redacted]", r.Database.URL)
+	require.NotContains(t, r.Database.URL, "pw")
+
+	c.Database.URL = "postgres://u@h/db?sslmode=require"
+	require.Equal(t, "postgres://u@h/db?sslmode=require", c.Redacted().Database.URL, "untouched when there is nothing to redact")
+}
+
+func TestValidateRejectsKeywordDSN(t *testing.T) {
+	c := valid()
+	c.Database.URL = "host=h user=u password=pw"
+	err := Validate(c)
+	require.ErrorContains(t, err, "database.url must be a URL with a scheme")
+	require.NotContains(t, err.Error(), "pw", "the problem must not echo the password")
+}
+
+func TestValidateAcceptsDatabaseURLs(t *testing.T) {
+	for _, dsn := range []string{"file:/data/dropshelf.db", "postgres://u:pw@h/db"} {
+		c := valid()
+		c.Database.URL = dsn
+		require.NoError(t, Validate(c), dsn)
+	}
+}
+
 func TestIsDev(t *testing.T) {
 	c := valid()
 	require.False(t, c.IsDev())

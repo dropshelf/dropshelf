@@ -60,6 +60,9 @@ func Validate(c *Config) error {
 	}
 	if c.Database.URL == "" {
 		ve.add("database.url is required")
+	} else if u, err := url.Parse(c.Database.URL); err != nil || u.Scheme == "" {
+		// The value is deliberately not echoed, a keyword DSN carries the password in the clear.
+		ve.add("database.url must be a URL with a scheme, such as file:/data/dropshelf.db or postgres://host/db; keyword DSNs are not supported")
 	}
 
 	switch c.Storage.Driver {
@@ -177,9 +180,27 @@ func (c *Config) Redacted() *Config {
 	for i := range r.Auth.Session.Secrets {
 		r.Auth.Session.Secrets[i] = redacted
 	}
-	if u, err := url.Parse(c.Database.URL); err == nil && u.User != nil {
-		if _, has := u.User.Password(); has {
-			u.User = url.UserPassword(u.User.Username(), redacted)
+	if u, err := url.Parse(c.Database.URL); err == nil {
+		scrubbed := false
+		if u.User != nil {
+			if _, has := u.User.Password(); has {
+				u.User = url.UserPassword(u.User.Username(), redacted)
+				scrubbed = true
+			}
+		}
+		// libpq and pgx also accept the password as a query parameter.
+		q, inQuery := u.Query(), false
+		for _, k := range []string{"password", "sslpassword"} {
+			if q.Has(k) {
+				q.Set(k, redacted)
+				inQuery = true
+			}
+		}
+		if inQuery {
+			u.RawQuery = q.Encode()
+			scrubbed = true
+		}
+		if scrubbed {
 			r.Database.URL = strings.ReplaceAll(u.String(), "%5Bredacted%5D", redacted)
 		}
 	}
