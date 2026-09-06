@@ -110,7 +110,10 @@ type SiteRepo interface {
 	ListByOwner(ctx context.Context, ownerID string, opts ListOptions) (Page[Site], error)
 	ListAll(ctx context.Context, opts ListOptions) (Page[Site], error)
 	CountLiveByOwner(ctx context.Context, ownerID string) (int, error)
-	Update(ctx context.Context, s *Site) error // whole row by id
+	// Update writes the mutable columns of a live row by id. It leaves the lifecycle columns
+	// (deleted_at, deleted_reason, lease_until) to the methods below and returns ErrNotFound when the
+	// row is missing or already soft-deleted, so a stale Site cannot resurrect it or clear its lease.
+	Update(ctx context.Context, s *Site) error
 	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
 	// ClaimExpired atomically marks up to limit expired live sites as deleted with ReasonExpired and returns them.

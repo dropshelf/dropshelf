@@ -89,11 +89,15 @@ func (r *sites) CountLiveByOwner(ctx context.Context, ownerID string) (int, erro
 	return n, err
 }
 
+// Update writes the mutable columns of a live row. Lifecycle columns (deleted_at, deleted_reason,
+// lease_until) belong to SoftDelete, ClaimExpired and ClaimForPurge, so Update never touches them and
+// never matches a soft-deleted row: a caller holding a Site loaded before a concurrent delete cannot
+// resurrect it or clear a purge lease that a worker is already acting on.
 func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = ?, owner_id = ?, current_deploy_id = ?, retention_days = ?, expires_at = ?,
-		updated_at = ?, deleted_at = ?, deleted_reason = ?, lease_until = ? WHERE id = ?`,
+		updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
-		enc(s.UpdatedAt), encPtr(s.DeletedAt), nullStr(s.DeletedReason), encPtr(s.LeaseUntil), s.ID)
+		enc(s.UpdatedAt), s.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}

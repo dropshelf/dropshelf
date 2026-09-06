@@ -148,6 +148,19 @@ func testSites(t *testing.T, open Opener) {
 	require.Equal(t, store.ReasonDeleted, byID.DeletedReason)
 	require.NotNil(t, byID.DeletedAt)
 
+	// A caller holding a Site loaded before a concurrent delete must not be able to write it back to life.
+	stale := *byID
+	stale.Slug = "resurrected"
+	stale.DeletedAt = nil
+	stale.DeletedReason = ""
+	stale.UpdatedAt = T.Add(2 * time.Hour)
+	require.ErrorIs(t, s.Sites().Update(ctx, &stale), store.ErrNotFound, "Update does not resurrect a soft-deleted site")
+	byID, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, byID.DeletedAt, "the row is still deleted")
+	require.Equal(t, store.ReasonDeleted, byID.DeletedReason)
+	require.Equal(t, "alpha", byID.Slug, "and nothing else was written")
+
 	n, _ = s.Sites().CountLiveByOwner(ctx, u.ID)
 	require.Equal(t, 0, n)
 	require.NoError(t, s.Sites().Create(ctx, site(u.ID, "alpha")), "slug reusable after soft delete")
@@ -243,6 +256,16 @@ func testSiteClaims(t *testing.T, open Opener) {
 	blocked, err := s.Sites().ClaimForPurge(ctx, now.Add(time.Minute), now.Add(6*time.Minute), 10)
 	require.NoError(t, err)
 	require.Empty(t, blocked, "lease held by another worker")
+
+	// Nor may an Update clear the lease the purge worker is holding.
+	leased := purge[0]
+	leased.LeaseUntil = nil
+	leased.UpdatedAt = now.Add(time.Minute)
+	require.ErrorIs(t, s.Sites().Update(ctx, &leased), store.ErrNotFound, "Update cannot touch a claimed site")
+	held, err := s.Sites().Get(ctx, expired.ID)
+	require.NoError(t, err)
+	require.NotNil(t, held.LeaseUntil)
+	require.True(t, held.LeaseUntil.Equal(lease), "the lease survives")
 
 	retaken, err := s.Sites().ClaimForPurge(ctx, lease.Add(time.Second), lease.Add(6*time.Minute), 10)
 	require.NoError(t, err)
