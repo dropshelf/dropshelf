@@ -160,20 +160,39 @@ func encodeCursor(updatedAt, id string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(updatedAt + "|" + id))
 }
 
+// idLen is the length of a ULID in Crockford base32, the form every id column holds.
+const idLen = 26
+
+// decodeCursor reverses encodeCursor. Every failure wraps store.ErrInvalidCursor so the API layer
+// can answer 400 instead of 500, and the halves are checked rather than trusted: an attacker-supplied
+// cursor reaches the WHERE clause as a bound parameter, but a nonsense one should be rejected, not
+// silently paginate from an impossible position.
 func decodeCursor(c string) (updatedAt, id string, err error) {
 	if c == "" {
 		return "", "", nil
 	}
 	b, err := base64.RawURLEncoding.DecodeString(c)
 	if err != nil {
-		return "", "", fmt.Errorf("store: bad cursor")
+		return "", "", fmt.Errorf("%w: not base64url", store.ErrInvalidCursor)
 	}
-	parts := strings.SplitN(string(b), "|", 2)
-	if len(parts) != 2 || len(parts[0]) != len(layout) {
-		return "", "", fmt.Errorf("store: bad cursor")
+	var ok bool
+	updatedAt, id, ok = strings.Cut(string(b), "|")
+	if !ok {
+		return "", "", fmt.Errorf("%w: expected updatedAt|id", store.ErrInvalidCursor)
 	}
-	return parts[0], parts[1], nil
+	if _, err := dec(updatedAt); err != nil {
+		return "", "", fmt.Errorf("%w: bad timestamp", store.ErrInvalidCursor)
+	}
+	if len(id) != idLen {
+		return "", "", fmt.Errorf("%w: bad id", store.ErrInvalidCursor)
+	}
+	return updatedAt, id, nil
 }
+
+// likeEscaper neutralises the LIKE metacharacters in a user-supplied query, so Query: "_" matches a
+// literal underscore instead of every one-character slug. Paired with ESCAPE '\', which SQLite and
+// Postgres both accept.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (r *sites) list(ctx context.Context, where string, args []any, opts store.ListOptions) (store.Page[store.Site], error) {
 	limit := clampLimit(opts.Limit)
@@ -186,8 +205,8 @@ func (r *sites) list(ctx context.Context, where string, args []any, opts store.L
 		conds = append(conds, where)
 	}
 	if opts.Query != "" {
-		conds = append(conds, "slug LIKE ?")
-		args = append(args, "%"+strings.ToLower(opts.Query)+"%")
+		conds = append(conds, `slug LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscaper.Replace(strings.ToLower(opts.Query))+"%")
 	}
 	if cu != "" {
 		conds = append(conds, "(updated_at < ? OR (updated_at = ? AND id < ?))")

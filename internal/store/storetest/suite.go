@@ -3,6 +3,7 @@ package storetest
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"testing"
@@ -183,6 +184,8 @@ func testSiteListing(t *testing.T, open Opener) {
 		require.NoError(t, s.Sites().Create(ctx, st))
 	}
 	require.NoError(t, s.Sites().Create(ctx, site(u2.ID, "theirs")))
+	require.NoError(t, s.Sites().Create(ctx, site(u2.ID, "snake_case")))
+	require.NoError(t, s.Sites().Create(ctx, site(u2.ID, "plain")))
 	gone := site(u1.ID, "gone")
 	require.NoError(t, s.Sites().Create(ctx, gone))
 	require.NoError(t, s.Sites().SoftDelete(ctx, gone.ID, store.ReasonDeleted, T))
@@ -206,15 +209,38 @@ func testSiteListing(t *testing.T, open Opener) {
 
 	all, err := s.Sites().ListAll(ctx, store.ListOptions{Limit: 100})
 	require.NoError(t, err)
-	require.Len(t, all.Items, 6, "deleted sites are excluded")
+	require.Len(t, all.Items, 8, "deleted sites are excluded")
 
 	q, err := s.Sites().ListAll(ctx, store.ListOptions{Limit: 100, Query: "THEIR"})
 	require.NoError(t, err)
 	require.Len(t, q.Items, 1)
 	require.Equal(t, "theirs", q.Items[0].Slug)
 
-	_, err = s.Sites().ListAll(ctx, store.ListOptions{Cursor: "not-base64!!"})
-	require.Error(t, err, "bad cursor is an error, not a silent restart")
+	// The query is a literal substring, never a pattern: LIKE metacharacters match themselves.
+	under, err := s.Sites().ListAll(ctx, store.ListOptions{Limit: 100, Query: "_"})
+	require.NoError(t, err)
+	require.Len(t, under.Items, 1, "_ is a literal underscore, not any single character")
+	require.Equal(t, "snake_case", under.Items[0].Slug)
+
+	pct, err := s.Sites().ListAll(ctx, store.ListOptions{Limit: 100, Query: "%"})
+	require.NoError(t, err)
+	require.Empty(t, pct.Items, "%% is a literal percent sign, not a wildcard")
+
+	backslash, err := s.Sites().ListAll(ctx, store.ListOptions{Limit: 100, Query: `\`})
+	require.NoError(t, err)
+	require.Empty(t, backslash.Items, "an escape character in the query is itself escaped")
+
+	// A cursor the store never issued is caller error, mapped to 400 by the API, not a 500. The
+	// cursor is opaque, so the suite only feeds it values no encoding could have produced.
+	for _, bad := range []string{
+		"not-base64!!",
+		base64.RawURLEncoding.EncodeToString([]byte("garbage")),
+		base64.RawURLEncoding.EncodeToString([]byte(T.Format(time.RFC3339Nano))), // a lone timestamp, no id
+		p1.NextCursor + "!",
+	} {
+		_, err = s.Sites().ListAll(ctx, store.ListOptions{Cursor: bad})
+		require.ErrorIs(t, err, store.ErrInvalidCursor, bad)
+	}
 }
 
 func testSiteClaims(t *testing.T, open Opener) {

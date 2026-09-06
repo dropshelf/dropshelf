@@ -12,6 +12,10 @@ var (
 	ErrNotFound = errors.New("store: not found")
 	// ErrConflict is returned on unique-constraint violations: live slug taken, pending deploy exists, duplicate email.
 	ErrConflict = errors.New("store: conflict")
+	// ErrInvalidCursor is returned when ListOptions.Cursor is not a cursor this store issued.
+	// It is caller error, not a server fault: the API layer maps it to 400, so a client sending
+	// a garbage cursor= never produces a 500.
+	ErrInvalidCursor = errors.New("store: invalid cursor")
 )
 
 type User struct {

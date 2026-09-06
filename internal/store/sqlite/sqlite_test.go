@@ -2,7 +2,9 @@ package sqlite
 
 import (
 	"context"
+	"encoding/base64"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,6 +22,34 @@ func open(t *testing.T) store.Store {
 }
 
 func TestConformance(t *testing.T) { storetest.Run(t, open) }
+
+// The cursor is client-supplied, so both halves are checked: a decodable but nonsense cursor must
+// still be ErrInvalidCursor, which the API layer turns into 400 rather than a 500.
+func TestDecodeCursorChecksBothHalves(t *testing.T) {
+	const id = "01J9ZQ0000000000000000000A" // 26 characters, like a ULID
+	good := encodeCursor(enc(storetest.T), id)
+	gotAt, gotID, err := decodeCursor(good)
+	require.NoError(t, err)
+	require.Equal(t, enc(storetest.T), gotAt)
+	require.Equal(t, id, gotID)
+
+	at, gotID, err := decodeCursor("")
+	require.NoError(t, err, "an empty cursor starts at the newest row")
+	require.Empty(t, at)
+	require.Empty(t, gotID)
+
+	for name, bad := range map[string]string{
+		"not base64":                "not-base64!!",
+		"no separator":              base64.RawURLEncoding.EncodeToString([]byte(enc(storetest.T) + id)),
+		"unparsed time":             encodeCursor("2026-13-45T99:99:99.000Z", id),
+		"right length, wrong shape": encodeCursor(strings.Repeat("x", len(layout)), id),
+		"short id":                  encodeCursor(enc(storetest.T), "tooshort"),
+		"long id":                   encodeCursor(enc(storetest.T), id+"X"),
+	} {
+		_, _, err := decodeCursor(bad)
+		require.ErrorIs(t, err, store.ErrInvalidCursor, name)
+	}
+}
 
 func TestMigrateIsIdempotent(t *testing.T) {
 	db, err := Open("file:" + filepath.Join(t.TempDir(), "test.db"))
