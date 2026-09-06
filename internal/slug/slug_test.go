@@ -29,6 +29,21 @@ func TestCheckerReserved(t *testing.T) {
 	require.Equal(t, "", c.Reason("fine"))
 }
 
+// The word lists are the whole namespace the generator draws from, and any pair of them is shown
+// to a user as a hostname, so both stay at 200 unique lowercase words.
+func TestWordLists(t *testing.T) {
+	word := regexp.MustCompile(`^[a-z]+$`)
+	for name, list := range map[string][]string{"adjectives": adjectives, "nouns": nouns} {
+		require.Len(t, list, 200, name)
+		seen := map[string]bool{}
+		for _, w := range list {
+			require.Regexp(t, word, w, name)
+			require.False(t, seen[w], "%s: %q appears twice", name, w)
+			seen[w] = true
+		}
+	}
+}
+
 func TestGenerateShape(t *testing.T) {
 	shape := regexp.MustCompile(`^[a-z]+-[a-z]+-\d{2}$`)
 	seen := map[string]bool{}
