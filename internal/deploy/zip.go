@@ -206,17 +206,16 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 	return insp, nil
 }
 
-// Signatures and fixed record lengths from the zip appnote, used by the pre-check below.
+// Signatures and fixed record lengths, matching archive/zip's own (struct.go:38-49) name for name so
+// the port below can be read against it.
 const (
-	eocdSignature      = 0x06054b50
-	eocdLen            = 22
-	zip64LocSignature  = 0x07064b50
-	zip64LocLen        = 20
-	zip64EndSignature  = 0x06064b50
-	zip64EndLen        = 56
-	cdHeaderSignature  = 0x02014b50
-	cdHeaderLen        = 46
-	maxZipCommentBytes = 1<<16 - 1
+	eocdLen           = 22         // directoryEndLen; the end record's own signature is matched byte by byte below
+	zip64LocSignature = 0x07064b50 // directory64LocSignature
+	zip64LocLen       = 20         // directory64LocLen
+	zip64EndSignature = 0x06064b50 // directory64EndSignature
+	zip64EndLen       = 56         // directory64EndLen
+	cdHeaderSignature = 0x02014b50 // directoryHeaderSignature
+	cdHeaderLen       = 46         // directoryHeaderLen
 )
 
 // zipEnd is the part of an end of central directory record this file needs, after the zip64 record
@@ -226,7 +225,8 @@ type zipEnd struct {
 	dirSize   uint64
 	dirOffset uint64
 	// endOffset is where the record that supplied the fields above starts, which is the anchor Go's
-	// reader measures the central directory's real position from.
+	// reader measures the central directory's real position from. Like Go's directoryEndOffset it moves
+	// to the zip64 record when one applies (reader.go:611).
 	endOffset int64
 }
 
@@ -259,13 +259,18 @@ func directoryRecordBudget(maxFiles int) int {
 // of them, hundreds of megabytes of heap, from one request. Go's own guard only rejects a declared
 // count above size/46, which that body satisfies.
 //
-// Nothing here validates. An archive this cannot read is left alone for zip.NewReader to reject, and
-// Inspect still enforces everything it enforces today on the records that survive, MaxFiles included.
+// An archive whose end record this cannot locate is rejected rather than passed through. The guard
+// only bounds what it can read, so "cannot read it" and "cannot bound it" are the same statement, and
+// letting such a body reach zip.NewReader is the allocation this exists to prevent. Everything
+// readZipEnd refuses, Go's readDirectoryEnd refuses too, so nothing readable is lost by rejecting.
+//
+// Past the allocation bound nothing here validates: Inspect still enforces everything it enforces
+// today on the records that survive filtering, MaxFiles included.
 func checkDirectoryCount(r io.ReaderAt, size int64, maxFiles int) error {
 	budget := directoryRecordBudget(maxFiles)
 	end, ok := readZipEnd(r, size)
 	if !ok {
-		return nil
+		return invalid("the zip's end of central directory record could not be read; the body is not a readable zip archive")
 	}
 	if end.records > uint64(budget) {
 		return invalid("the zip's central directory declares %d records, past the structural ceiling of %d; an archive that large is malformed rather than merely over the %d file limit", end.records, budget, maxFiles)
@@ -276,10 +281,11 @@ func checkDirectoryCount(r io.ReaderAt, size int64, maxFiles int) error {
 	// carrying two million allocates for two million. The directory is walked instead, which costs
 	// one 46-byte header per record and stops one past the budget.
 	//
-	// Two starts are walked because Go picks between two: the directory's real position, which is the
-	// end record's offset less the declared directory size, and the declared offset, which it falls
-	// back to when a valid header sits there. A self extracting archive with a stub in front of it is
-	// the ordinary reason the two differ.
+	// Two starts are walked because Go picks between two (reader.go:624-642): the directory's real
+	// position, which is the end record's offset less the declared directory size, and the declared
+	// offset, which it falls back to when a valid header sits there. A self extracting archive with a
+	// stub in front of it is the ordinary reason the two differ. Walking both is a superset of the one
+	// Go settles on, so whichever it picks is bounded.
 	for _, off := range []int64{clampOffset(end.endOffset-int64(end.dirSize), size), clampOffset(int64(end.dirOffset), size)} {
 		if off < 0 {
 			continue
@@ -300,37 +306,45 @@ func clampOffset(off, size int64) int64 {
 	return off
 }
 
-// readZipEnd locates the end of central directory record and reads the fields the pre-check needs,
-// following the zip64 locator when the 16-bit count is the 0xFFFF escape. It reports false for
-// anything it cannot make sense of.
+// readZipEnd locates the end of central directory record and reads the fields the pre-check needs. It
+// is a port of archive/zip's readDirectoryEnd (go1.26, src/archive/zip/reader.go:568-645) and has to
+// stay one. This guard exists to bound what zip.NewReader allocates, so every shape it reads
+// differently from that parser is a bypass: a record the guard cannot see but Go can leaves Go free to
+// materialise the whole directory, and fields the guard reads from somewhere Go does not send its walk
+// somewhere harmless while Go reads the real thing. Where Go is lenient this is equally lenient, and
+// where Go errors this reports false, which checkDirectoryCount turns into a rejection.
+//
+// It reports false only for archives Go's reader rejects outright, so nothing readable is refused.
 func readZipEnd(r io.ReaderAt, size int64) (zipEnd, bool) {
-	// The same two passes Go's reader makes: the record is 22 bytes plus a comment of up to 64 KiB,
-	// and it is nearly always at the very end.
+	if size < 0 { // NewReader refuses a negative size before it gets here (reader.go:108-110).
+		return zipEnd{}, false
+	}
+	// reader.go:569-588: look for the signature in the last 1 KiB, then in the last 65 KiB. The second
+	// block is 65*1024 and not the 22+0xffff a comment can occupy: a record whose comment starts before
+	// that window is one Go does not find either, and finding it here would refuse archives Go opens.
 	var buf []byte
 	var endOffset int64
-	found := false
-	for _, want := range []int64{1024, eocdLen + maxZipCommentBytes} {
-		if want > size {
-			want = size
+	for i, bLen := range []int64{1024, 65 * 1024} {
+		if bLen > size {
+			bLen = size
 		}
-		if want < eocdLen {
+		block := make([]byte, int(bLen))
+		if _, err := r.ReadAt(block, size-bLen); err != nil && err != io.EOF {
 			return zipEnd{}, false
 		}
-		block := make([]byte, want)
-		if _, err := r.ReadAt(block, size-want); err != nil && err != io.EOF {
-			return zipEnd{}, false
-		}
-		if p := findEOCD(block); p >= 0 {
+		if p := findSignatureInBlock(block); p >= 0 {
 			buf = block[p:]
-			endOffset = size - want + int64(p)
-			found = true
+			endOffset = size - bLen + int64(p)
 			break
 		}
-		if want == size {
-			break
+		if i == 1 || bLen == size {
+			return zipEnd{}, false
 		}
 	}
-	if !found {
+
+	// reader.go:590-605. The comment length check is Go's, and findSignatureInBlock has already
+	// guaranteed the comment fits, so it can only fire if the two ever drift apart.
+	if int(binary.LittleEndian.Uint16(buf[20:])) > len(buf)-eocdLen {
 		return zipEnd{}, false
 	}
 	end := zipEnd{
@@ -339,62 +353,110 @@ func readZipEnd(r io.ReaderAt, size int64) (zipEnd, bool) {
 		dirOffset: uint64(binary.LittleEndian.Uint32(buf[16:])),
 		endOffset: endOffset,
 	}
-	// The escapes that say the real values live in a zip64 record. Go's reader treats a failed lookup
-	// as "no zip64 here" and keeps the 32-bit fields, so a genuine archive of exactly 65535 entries
-	// still reads as 65535 rather than being refused.
-	if end.records == 0xffff || end.dirSize == 0xffffffff || end.dirOffset == 0xffffffff {
-		if z, ok := readZip64End(r, endOffset); ok {
-			return z, true
+
+	// reader.go:607-617, the values that mean the file can be a zip64 file. The escape Go tests dirSize
+	// against is 0xffff and not the 0xffffffff the field's width would suggest. That reads like a slip
+	// in the standard library, but the guard has to fire exactly where the parser fires, so it is
+	// reproduced verbatim: an EOCD with dirSize 0xffff sends Go to the zip64 record, and a guard that
+	// waited for 0xffffffff would keep the 32-bit fields Go has already discarded.
+	//
+	// A locator that is absent or unusable leaves the 32-bit fields standing (findZip64End reports -1
+	// with no error), so a genuine archive of exactly 65535 entries still reads as 65535. A locator that
+	// is usable but names something that is not a zip64 record is a hard error, here as there.
+	if end.records == 0xffff || end.dirSize == 0xffff || end.dirOffset == 0xffffffff {
+		p, err := findZip64End(r, end.endOffset)
+		if err == nil && p >= 0 {
+			end.endOffset = p
+			err = readZip64End(r, p, &end)
 		}
+		if err != nil {
+			return zipEnd{}, false
+		}
+	}
+
+	// reader.go:619-622.
+	if end.dirSize > math.MaxInt64 || end.dirOffset > math.MaxInt64 {
+		return zipEnd{}, false
+	}
+	// reader.go:624-629. Go computes baseOffset as endOffset-dirSize-dirOffset and then range checks
+	// baseOffset+dirOffset, which is endOffset-dirSize exactly: the two's complement wrap in the
+	// intermediate cancels, and endOffset-dirSize is representable because endOffset is at most size and
+	// dirSize is at most MaxInt64. That value is the directory's real position and the first of the two
+	// starts walked above, so an archive Go refuses here is one the guard would have nothing to bound.
+	if o := end.endOffset - int64(end.dirSize); o < 0 || o >= size {
+		return zipEnd{}, false
 	}
 	return end, true
 }
 
-// findEOCD returns the offset of the last end of central directory record in block whose declared
-// comment length runs exactly to the end of the block, or -1.
-func findEOCD(block []byte) int {
+// findSignatureInBlock returns the offset of the last end of central directory record in block, or -1.
+// Ported from archive/zip's findSignatureInBlock (reader.go:697-713). Two properties are load bearing
+// and easy to get wrong: the last signature in the block wins outright, and its comment only has to
+// fit (n+eocdLen+i <= len(block)) rather than run exactly to the end, which is what lets a single
+// trailing byte past a normal EOCD hide the record from a stricter reader while Go still finds it. A
+// truncated comment on that last signature ends the search rather than falling back to an earlier one.
+func findSignatureInBlock(block []byte) int {
 	for i := len(block) - eocdLen; i >= 0; i-- {
-		if binary.LittleEndian.Uint32(block[i:]) != eocdSignature {
-			continue
-		}
-		if int(binary.LittleEndian.Uint16(block[i+20:])) == len(block)-i-eocdLen {
+		if block[i] == 'P' && block[i+1] == 'K' && block[i+2] == 0x05 && block[i+3] == 0x06 { // 0x06054b50, little endian
+			n := int(block[i+eocdLen-2]) | int(block[i+eocdLen-1])<<8
+			if n+eocdLen+i > len(block) {
+				return -1 // truncated comment, which Info-ZIP and Go both stop on rather than skip
+			}
 			return i
 		}
 	}
 	return -1
 }
 
-// readZip64End follows the zip64 end of central directory locator, which sits immediately before the
-// end record, to the zip64 record itself.
-func readZip64End(r io.ReaderAt, endOffset int64) (zipEnd, bool) {
+// findZip64End returns the offset of the zip64 end of central directory record named by the locator
+// immediately before the end record, -1 when there is no usable locator, or an error. Ported from
+// archive/zip's findDirectory64End (reader.go:650-671), disk checks included: a locator whose zip64
+// record is not on disk 0, or that declares anything but one disk in total, is not a valid zip64 file
+// and is ignored, leaving the EOCD's 32-bit fields in force. Skipping those checks is a bypass, since
+// it lets a decoy record the parser never reads supply the count the guard tests.
+func findZip64End(r io.ReaderAt, endOffset int64) (int64, error) {
 	locOffset := endOffset - zip64LocLen
 	if locOffset < 0 {
-		return zipEnd{}, false
+		return -1, nil // no need to look for a header outside the file
 	}
-	loc := make([]byte, zip64LocLen)
-	if _, err := r.ReadAt(loc, locOffset); err != nil {
-		return zipEnd{}, false
+	buf := make([]byte, zip64LocLen)
+	if _, err := r.ReadAt(buf, locOffset); err != nil {
+		return -1, err
 	}
-	if binary.LittleEndian.Uint32(loc) != zip64LocSignature {
-		return zipEnd{}, false
+	if binary.LittleEndian.Uint32(buf) != zip64LocSignature {
+		return -1, nil
 	}
-	at := binary.LittleEndian.Uint64(loc[8:])
-	if at > math.MaxInt64 {
-		return zipEnd{}, false
+	if binary.LittleEndian.Uint32(buf[4:]) != 0 { // disk with the start of the zip64 end record
+		return -1, nil
 	}
-	rec := make([]byte, zip64EndLen)
-	if _, err := r.ReadAt(rec, int64(at)); err != nil {
-		return zipEnd{}, false
+	p := binary.LittleEndian.Uint64(buf[8:])       // offset of the zip64 end of central directory record
+	if binary.LittleEndian.Uint32(buf[16:]) != 1 { // total number of disks
+		return -1, nil
 	}
-	if binary.LittleEndian.Uint32(rec) != zip64EndSignature {
-		return zipEnd{}, false
+	// Go converts without a range check, and the two outcomes are both deliberate: an offset past
+	// MaxInt64 turns negative and the caller's p >= 0 test reads it as "no zip64 record", leaving the
+	// 32-bit fields in force, while an in-range offset past the end of the file is left for ReadAt to
+	// reject as the hard error it is.
+	return int64(p), nil
+}
+
+// readZip64End overwrites end's counts and offsets from the zip64 end of central directory record at
+// offset. Ported from archive/zip's readDirectory64End (reader.go:675-695), which reads the fixed 56
+// bytes and neither consults nor validates the record's own declared size.
+func readZip64End(r io.ReaderAt, offset int64, end *zipEnd) error {
+	buf := make([]byte, zip64EndLen)
+	if _, err := r.ReadAt(buf, offset); err != nil {
+		return err
 	}
-	return zipEnd{
-		records:   binary.LittleEndian.Uint64(rec[32:]),
-		dirSize:   binary.LittleEndian.Uint64(rec[40:]),
-		dirOffset: binary.LittleEndian.Uint64(rec[48:]),
-		endOffset: int64(at),
-	}, true
+	if binary.LittleEndian.Uint32(buf) != zip64EndSignature {
+		return zip.ErrFormat
+	}
+	// The record's size, version and version needed occupy bytes 4..16 and the disk numbers and this
+	// disk's count 16..32, none of which Go acts on.
+	end.records = binary.LittleEndian.Uint64(buf[32:])
+	end.dirSize = binary.LittleEndian.Uint64(buf[40:])
+	end.dirOffset = binary.LittleEndian.Uint64(buf[48:])
+	return nil
 }
 
 // countDirectoryRecords walks the central directory from off, counting records without building

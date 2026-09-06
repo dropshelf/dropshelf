@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -314,6 +315,42 @@ func setDeclaredCount(t *testing.T, raw []byte, n uint16) []byte {
 	return out
 }
 
+// zip64Record builds a zip64 end of central directory record.
+func zip64Record(records, dirSize, dirOffset uint64) []byte {
+	b := make([]byte, 56)
+	binary.LittleEndian.PutUint32(b[0:], 0x06064b50)
+	binary.LittleEndian.PutUint64(b[4:], 44) // size of the record past this field
+	binary.LittleEndian.PutUint16(b[12:], 45)
+	binary.LittleEndian.PutUint16(b[14:], 45)
+	binary.LittleEndian.PutUint64(b[24:], records)
+	binary.LittleEndian.PutUint64(b[32:], records)
+	binary.LittleEndian.PutUint64(b[40:], dirSize)
+	binary.LittleEndian.PutUint64(b[48:], dirOffset)
+	return b
+}
+
+// zip64Locator builds a zip64 locator pointing at a record at offset at. disk and totalDisks are
+// parameters because Go only honours a locator declaring disk 0 of 1.
+func zip64Locator(at uint64, disk, totalDisks uint32) []byte {
+	b := make([]byte, 20)
+	binary.LittleEndian.PutUint32(b[0:], 0x07064b50)
+	binary.LittleEndian.PutUint32(b[4:], disk)
+	binary.LittleEndian.PutUint64(b[8:], at)
+	binary.LittleEndian.PutUint32(b[16:], totalDisks)
+	return b
+}
+
+// eocdRecord builds an end of central directory record with no comment.
+func eocdRecord(records uint16, dirSize, dirOffset uint32) []byte {
+	b := make([]byte, 22)
+	binary.LittleEndian.PutUint32(b[0:], 0x06054b50)
+	binary.LittleEndian.PutUint16(b[8:], records)
+	binary.LittleEndian.PutUint16(b[10:], records)
+	binary.LittleEndian.PutUint32(b[12:], dirSize)
+	binary.LittleEndian.PutUint32(b[16:], dirOffset)
+	return b
+}
+
 // zip64Tail rewrites an archive's tail into the zip64 shape: the central directory is followed by a
 // zip64 end of central directory record declaring records entries, then its locator, then an EOCD
 // whose 16-bit count is the 0xFFFF escape.
@@ -324,31 +361,10 @@ func zip64Tail(t *testing.T, raw []byte, records uint64) []byte {
 	dirOffset := uint64(binary.LittleEndian.Uint32(raw[off+16:]))
 
 	out := append([]byte(nil), raw[:off]...)
-	z64 := make([]byte, 56)
-	binary.LittleEndian.PutUint32(z64[0:], 0x06064b50)
-	binary.LittleEndian.PutUint64(z64[4:], 44) // size of the record past this field
-	binary.LittleEndian.PutUint16(z64[12:], 45)
-	binary.LittleEndian.PutUint16(z64[14:], 45)
-	binary.LittleEndian.PutUint64(z64[24:], records)
-	binary.LittleEndian.PutUint64(z64[32:], records)
-	binary.LittleEndian.PutUint64(z64[40:], dirSize)
-	binary.LittleEndian.PutUint64(z64[48:], dirOffset)
 	z64At := uint64(len(out))
-	out = append(out, z64...)
-
-	loc := make([]byte, 20)
-	binary.LittleEndian.PutUint32(loc[0:], 0x07064b50)
-	binary.LittleEndian.PutUint64(loc[8:], z64At)
-	binary.LittleEndian.PutUint32(loc[16:], 1)
-	out = append(out, loc...)
-
-	eocd := make([]byte, 22)
-	binary.LittleEndian.PutUint32(eocd[0:], 0x06054b50)
-	binary.LittleEndian.PutUint16(eocd[8:], 0xffff)
-	binary.LittleEndian.PutUint16(eocd[10:], 0xffff)
-	binary.LittleEndian.PutUint32(eocd[12:], uint32(dirSize))
-	binary.LittleEndian.PutUint32(eocd[16:], uint32(dirOffset))
-	return append(out, eocd...)
+	out = append(out, zip64Record(records, dirSize, dirOffset)...)
+	out = append(out, zip64Locator(z64At, 0, 1)...)
+	return append(out, eocdRecord(0xffff, uint32(dirSize), uint32(dirOffset))...)
 }
 
 func manyFiles(n int) []zfile {
@@ -480,8 +496,128 @@ func TestCheckDirectoryCountFollowsTheZip64Locator(t *testing.T) {
 	require.Contains(t, ve.Msg, "5000000")
 }
 
-// Nothing here validates: an archive the pre-check cannot read is left for zip.NewReader to reject.
-func TestCheckDirectoryCountIgnoresWhatItCannotRead(t *testing.T) {
-	require.NoError(t, checkBytes([]byte("not a zip at all"), lim.MaxFiles))
-	require.NoError(t, checkBytes(nil, lim.MaxFiles))
+// A body whose end record the guard cannot locate is rejected, not passed through: the guard bounds
+// only what it can read, so failing to read one is failing to bound it. Everything refused here is
+// refused by zip.NewReader too, so no readable archive is lost, and it is a ValidationError so the
+// answer is still the 422 an unreadable body has always drawn.
+func TestCheckDirectoryCountRejectsWhatItCannotRead(t *testing.T) {
+	for _, raw := range [][]byte{[]byte("not a zip at all"), nil, bytes.Repeat([]byte("PK"), 40000)} {
+		var ve *ValidationError
+		require.ErrorAs(t, checkBytes(raw, lim.MaxFiles), &ve, "expected a ValidationError so the API answers 422")
+		require.Contains(t, ve.Msg, "end of central directory record could not be read")
+		_, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+		require.Error(t, err, "the guard must only refuse bodies zip.NewReader refuses as well")
+	}
+}
+
+// bypassBase is an archive of directoryRecordBudget+50 real central directory records, the shape the
+// guard exists to stop. Each test below hides it behind an end-of-directory quirk Go's parser tolerates.
+func bypassBase(t *testing.T) (raw []byte, off int, records uint16, dirSize, dirOffset uint32) {
+	t.Helper()
+	raw = buildZipBytes(t, manyFiles(directoryRecordBudget(lim.MaxFiles)+50)...)
+	off = eocdOffset(t, raw)
+	return raw, off, binary.LittleEndian.Uint16(raw[off+10:]), binary.LittleEndian.Uint32(raw[off+12:]), binary.LittleEndian.Uint32(raw[off+16:])
+}
+
+// rejectedAndFullyReadByGo asserts the shape is refused by the guard and, were it not, would hand
+// zip.NewReader every one of its records to allocate a *zip.File for.
+func rejectedAndFullyReadByGo(t *testing.T, raw []byte, records int) {
+	t.Helper()
+	var ve *ValidationError
+	require.ErrorAs(t, checkBytes(raw, lim.MaxFiles), &ve, "expected a ValidationError so the API answers 422")
+	require.Contains(t, ve.Msg, "450 records")
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err, "the shape is only a bypass if Go reads it")
+	require.Len(t, zr.File, records, "this is the allocation the guard has to bound")
+}
+
+// One byte past the EOCD. Go's findSignatureInBlock takes the last signature in the block and accepts
+// any comment that fits, so it still finds the record; a guard that required the comment to run
+// exactly to the end of the block saw no record at all and, under the old stance, passed the archive
+// through untouched.
+func TestCheckDirectoryCountFindsAnEOCDWithTrailingBytes(t *testing.T) {
+	base, _, _, _, _ := bypassBase(t)
+	rejectedAndFullyReadByGo(t, append(append([]byte(nil), base...), 0), 450)
+}
+
+// A locator declaring two disks in total. Go refuses to honour it (reader.go:667-669) and keeps the
+// EOCD's 32-bit fields, which still name the real directory; a guard that followed any locator with
+// the right signature read its count from a decoy zip64 record instead and walked two non-headers.
+func TestCheckDirectoryCountIgnoresAMultiDiskLocator(t *testing.T) {
+	base, off, records, dirSize, _ := bypassBase(t)
+
+	out := append([]byte(nil), base[:off]...)
+	decoyAt := uint64(len(out))
+	// The decoy declares two entries and sends both of the guard's candidate starts at a non-header: a
+	// size equal to its own offset puts endOffset-dirSize at 0, a local file header, and its declared
+	// offset of 4 lands inside that header.
+	out = append(out, zip64Record(2, decoyAt, 4)...)
+	out = append(out, zip64Locator(decoyAt, 0, 2)...)
+	// dirSize grows by the 76 bytes just inserted so endOffset-dirSize is still the directory's real
+	// start, and dirOffset is the 0xffffffff escape, which is what makes Go consult the locator at all.
+	// With the locator ignored the 32-bit fields stand and Go reads the whole directory.
+	out = append(out, eocdRecord(records, dirSize+76, 0xffffffff)...)
+
+	rejectedAndFullyReadByGo(t, out, int(records))
+}
+
+// dirSize == 0xffff. That is the escape Go tests for (reader.go:608), not the 0xffffffff the field's
+// width suggests, so Go takes the zip64 record's large count and real directory while a guard waiting
+// for 0xffffffff believed the EOCD's small 32-bit count and walked a decoy offset.
+func TestCheckDirectoryCountTreats0xffffDirSizeAsTheZip64Escape(t *testing.T) {
+	base, off, records, dirSize, dirOffset := bypassBase(t)
+
+	out := append([]byte(nil), base[:off]...)
+	z64At := uint64(len(out))
+	out = append(out, zip64Record(uint64(records), uint64(dirSize), uint64(dirOffset))...)
+	out = append(out, zip64Locator(z64At, 0, 1)...)
+	// The declared count is small and the declared offset is a decoy; Go overwrites both from the zip64
+	// record. The old guard's other candidate start, endOffset-0xffff, is negative for an archive this
+	// size and was skipped, which is what left it walking nothing.
+	out = append(out, eocdRecord(20, 0xffff, 0)...)
+	require.Less(t, len(out), 0xffff, "endOffset-0xffff has to be negative for this to be the shape it was reported as")
+
+	rejectedAndFullyReadByGo(t, out, int(records))
+}
+
+// The walk has to terminate on anything, since the body reaching it is arbitrary attacker bytes. None
+// of these may loop or panic; each is a promptly returned verdict, and the verdict itself is not the
+// property under test.
+func TestCheckDirectoryCountTerminatesOnMalformedDirectories(t *testing.T) {
+	base, off, _, dirSize, dirOffset := bypassBase(t)
+	cdAt := int(dirOffset)
+
+	// A header cut off in the middle of its fixed 46 bytes.
+	truncated := append(append([]byte(nil), base[:cdAt+20]...), eocdRecord(1, 20, dirOffset)...)
+
+	// Name, extra and comment lengths that claim far more than the file holds.
+	absurd := append([]byte(nil), base...)
+	binary.LittleEndian.PutUint16(absurd[cdAt+28:], 0xffff)
+	binary.LittleEndian.PutUint16(absurd[cdAt+30:], 0xffff)
+	binary.LittleEndian.PutUint16(absurd[cdAt+32:], 0xffff)
+
+	// Both candidate starts past the end of the file.
+	pastEnd := append(append([]byte(nil), base[:off]...), eocdRecord(1, 0, 0xfffffffe)...)
+
+	// The 0xFFFF count escape with no locator behind it, which leaves the 32-bit fields in force.
+	noLocator := append(append([]byte(nil), base[:off]...), eocdRecord(0xffff, dirSize, dirOffset)...)
+
+	for name, raw := range map[string][]byte{
+		"truncated record": truncated, "absurd lengths": absurd,
+		"offsets past the end": pastEnd, "0xFFFF count with no locator": noLocator,
+	} {
+		t.Run(name, func(t *testing.T) {
+			done := make(chan error, 1)
+			go func() { done <- checkBytes(raw, lim.MaxFiles) }()
+			select {
+			case err := <-done:
+				if err != nil {
+					var ve *ValidationError
+					require.ErrorAs(t, err, &ve, "every rejection has to be a 422, never a 500")
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("checkDirectoryCount did not return")
+			}
+		})
+	}
 }
