@@ -110,6 +110,41 @@ func TestValidateAcceptsDatabaseURLs(t *testing.T) {
 	}
 }
 
+func TestValidateTiesPublicBaseURLToBaseDomain(t *testing.T) {
+	c := valid()
+	c.Server.PublicBaseURL = "https://files.example.com"
+	require.ErrorContains(t, Validate(c),
+		`server.publicBaseURL host "files.example.com" must equal server.baseDomain "drop.example.com"`)
+
+	for _, raw := range []string{"HTTPS://Drop.Example.COM", "https://drop.example.com:443", "https://drop.example.com:8443"} {
+		c := valid()
+		c.Server.PublicBaseURL = raw
+		require.NoError(t, Validate(c), raw)
+	}
+
+	dev := valid()
+	dev.Server.BaseDomain = "drop.localhost"
+	dev.Server.PublicBaseURL = "http://drop.localhost:80"
+	require.NoError(t, Validate(dev))
+	require.Equal(t, "http://drop.localhost", dev.Server.PublicOrigin())
+
+	nonDefault := valid()
+	nonDefault.Server.PublicBaseURL = "https://drop.example.com:8443"
+	require.Equal(t, "https://drop.example.com:8443", nonDefault.Server.PublicOrigin(), "a real port survives")
+}
+
+func TestValidateRejectsPublicBaseURLQueryOrFragment(t *testing.T) {
+	for _, raw := range []string{
+		"https://drop.example.com?x=1",
+		"https://drop.example.com/?",
+		"https://drop.example.com#top",
+	} {
+		c := valid()
+		c.Server.PublicBaseURL = raw
+		require.ErrorContains(t, Validate(c), "server.publicBaseURL must not have a query or fragment", raw)
+	}
+}
+
 func TestValidateRequiresWholeDayRetention(t *testing.T) {
 	c := valid()
 	c.Retention.Default = Duration(12 * time.Hour)

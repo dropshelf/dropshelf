@@ -39,20 +39,35 @@ func oneOf(v string, allowed ...string) bool {
 func Validate(c *Config) error {
 	var ve ValidationErrors
 
+	baseDomainOK := false
 	if c.Server.BaseDomain == "" {
 		ve.add("server.baseDomain is required")
 	} else {
+		baseDomainOK = true
 		if strings.Contains(c.Server.BaseDomain, ":") {
 			ve.add("server.baseDomain must not contain a port or scheme")
+			baseDomainOK = false
 		}
 		if strings.Contains(c.Server.BaseDomain, "/") {
 			ve.add("server.baseDomain must be a bare hostname")
+			baseDomainOK = false
 		}
 	}
 	if u, err := url.Parse(c.Server.PublicBaseURL); err != nil || u.Scheme == "" || u.Host == "" || !oneOf(u.Scheme, "http", "https") {
 		ve.add("server.publicBaseURL must be an http or https URL, got %q", c.Server.PublicBaseURL)
-	} else if u.Path != "" && u.Path != "/" {
-		ve.add("server.publicBaseURL must not have a path")
+	} else {
+		if u.Path != "" && u.Path != "/" {
+			ve.add("server.publicBaseURL must not have a path")
+		}
+		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			ve.add("server.publicBaseURL must not have a query or fragment")
+		}
+		// The router classifies a request by baseDomain, so a page served on the control host sends
+		// Origin: scheme://baseDomain. A publicBaseURL on a different host would fail the CSRF check
+		// on every write. Case is ignored, PublicOrigin lowercases the host.
+		if baseDomainOK && !strings.EqualFold(u.Hostname(), c.Server.BaseDomain) {
+			ve.add("server.publicBaseURL host %q must equal server.baseDomain %q", u.Hostname(), c.Server.BaseDomain)
+		}
 	}
 	if c.Server.MetricsListen == "" {
 		ve.add("server.metricsListen must not be empty; /metrics is never served on the main listener")

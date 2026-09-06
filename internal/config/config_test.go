@@ -53,6 +53,29 @@ func TestSiteURL(t *testing.T) {
 	require.Equal(t, "http://foo.drop.localhost:8080", dev.SiteURL("foo"), "the public port carries over")
 }
 
+func TestSiteURLIsNormalised(t *testing.T) {
+	shouty := ServerConfig{BaseDomain: "Drop.Example.COM", PublicBaseURL: "HTTPS://Drop.Example.COM:443"}
+	require.Equal(t, "https://foo.drop.example.com", shouty.SiteURL("foo"), "no uppercase and no default port")
+	require.Equal(t, "", ServerConfig{BaseDomain: "drop.example.com"}.SiteURL("foo"), "no public URL, no site URL")
+}
+
+// PublicOrigin is compared for equality against the browser's Origin header, which is always a
+// lowercase host with the scheme's default port left out.
+func TestPublicOriginMatchesBrowserSerialisation(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{"https://drop.example.com", "https://drop.example.com"},
+		{"HTTPS://Drop.Example.COM", "https://drop.example.com"},
+		{"https://drop.example.com:443", "https://drop.example.com"},
+		{"http://drop.localhost:80", "http://drop.localhost"},
+		{"https://drop.example.com:8443", "https://drop.example.com:8443"},
+		{"http://drop.localhost:8080", "http://drop.localhost:8080"},
+		{"", ""},
+		{"://nope", ""},
+	} {
+		require.Equal(t, tc.want, ServerConfig{PublicBaseURL: tc.raw}.PublicOrigin(), tc.raw)
+	}
+}
+
 func TestParseExpandsEnvReferences(t *testing.T) {
 	yaml := `
 server:

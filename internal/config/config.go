@@ -206,26 +206,43 @@ func Default() *Config {
 	}
 }
 
-// PublicOrigin returns scheme://host[:port] of PublicBaseURL, used for generated URLs and the Origin check.
+// isDefaultPort reports whether port is the scheme's default, which browsers leave out of an origin.
+func isDefaultPort(scheme, port string) bool {
+	return (scheme == "http" && port == "80") || (scheme == "https" && port == "443")
+}
+
+// originOf serialises an origin the way a browser does: lowercase scheme and host, and the port
+// only when it is not the scheme's default. host is a bare hostname, without brackets or a port.
+func originOf(scheme, host, port string) string {
+	scheme, host = strings.ToLower(scheme), strings.ToLower(host)
+	if strings.Contains(host, ":") { // an IPv6 literal, which url.Hostname strips the brackets from
+		host = "[" + host + "]"
+	}
+	if port != "" && !isDefaultPort(scheme, port) {
+		host += ":" + port
+	}
+	return scheme + "://" + host
+}
+
+// PublicOrigin returns the origin of PublicBaseURL in the exact form a browser puts in the Origin
+// header, since the CSRF check compares the two for equality: HTTPS://Drop.Example.COM and
+// https://drop.example.com:443 both become https://drop.example.com.
 func (s ServerConfig) PublicOrigin() string {
 	u, err := url.Parse(s.PublicBaseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	return originOf(u.Scheme, u.Hostname(), u.Port())
 }
 
 // SiteURL returns the public URL for a slug, e.g. https://foo.drop.example.com or http://foo.drop.localhost:8080.
+// It is normalised like PublicOrigin, so a site link never carries a default port or an uppercase host.
 func (s ServerConfig) SiteURL(slug string) string {
 	u, err := url.Parse(s.PublicBaseURL)
-	if err != nil {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
-	host := slug + "." + s.BaseDomain
-	if p := u.Port(); p != "" {
-		host += ":" + p
-	}
-	return u.Scheme + "://" + host
+	return originOf(u.Scheme, slug+"."+s.BaseDomain, u.Port())
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)

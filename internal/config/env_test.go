@@ -51,7 +51,12 @@ func TestApplyEnvReportsBadValues(t *testing.T) {
 
 func TestEnvWinsOverFile(t *testing.T) {
 	yaml := "server:\n  baseDomain: file.example.com\n  publicBaseURL: https://file.example.com\nstorage: { driver: fs }\nauth: { provider: none }\n"
-	c, err := Parse([]byte(yaml), envMap(map[string]string{"DROPSHELF_SERVER_BASE_DOMAIN": "env.example.com"}))
+	// Both keys move together: validation ties publicBaseURL's host to baseDomain.
+	c, err := Parse([]byte(yaml), envMap(map[string]string{
+		"DROPSHELF_SERVER_BASE_DOMAIN":     "env.example.com",
+		"DROPSHELF_SERVER_PUBLIC_BASE_URL": "https://env.example.com",
+	}))
 	require.NoError(t, err)
 	require.Equal(t, "env.example.com", c.Server.BaseDomain)
+	require.Equal(t, "https://env.example.com", c.Server.PublicBaseURL)
 }
