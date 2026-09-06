@@ -89,6 +89,12 @@ func (r *sites) CountLiveByOwner(ctx context.Context, ownerID string) (int, erro
 	return n, err
 }
 
+func (r *sites) CountLive(ctx context.Context) (int, error) {
+	var n int
+	err := r.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sites WHERE deleted_at IS NULL`).Scan(&n)
+	return n, err
+}
+
 // Update writes the mutable columns of a live row. Lifecycle columns (deleted_at, deleted_reason,
 // lease_until) belong to SoftDelete, ClaimExpired and ClaimForPurge, so Update never touches them and
 // never matches a soft-deleted row: a caller holding a Site loaded before a concurrent delete cannot

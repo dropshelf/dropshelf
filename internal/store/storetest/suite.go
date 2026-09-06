@@ -140,6 +140,10 @@ func testSites(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.Equal(t, 1, n)
 
+	total, err := s.Sites().CountLive(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 1, total)
+
 	require.NoError(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(time.Hour)))
 	require.ErrorIs(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(time.Hour)), store.ErrNotFound, "second delete")
 	_, err = s.Sites().GetBySlug(ctx, "alpha")
