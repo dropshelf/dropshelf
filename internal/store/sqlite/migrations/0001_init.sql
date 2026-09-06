@@ -49,7 +49,11 @@ CREATE TABLE deploys (
   finished_at   TEXT,
   superseded_at TEXT,
   purged_at     TEXT,
-  lease_until   TEXT
+  lease_until   TEXT,
+  -- A pending deploy holds its site's single pending slot, and ClaimLapsedPending can only
+  -- reclaim it through a lapsed lease. Without a lease the row would be unreclaimable and the
+  -- site could never start another deploy.
+  CHECK (status <> 'pending' OR lease_until IS NOT NULL)
 );
 CREATE UNIQUE INDEX deploys_one_pending ON deploys(site_id) WHERE status = 'pending';
 CREATE INDEX deploys_status_lease ON deploys(status, lease_until);

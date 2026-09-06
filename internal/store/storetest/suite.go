@@ -335,6 +335,14 @@ func testDeploys(t *testing.T, open Opener) {
 	got.LeaseUntil = nil
 	require.NoError(t, s.Deploys().Update(ctx, got))
 
+	// A pending deploy without a lease could never be reclaimed: ClaimLapsedPending works through
+	// the lease, so the row would hold the site's one pending slot forever. The store rejects it.
+	noLease := deploy(st.ID, u.ID)
+	noLease.LeaseUntil = nil
+	require.Error(t, s.Deploys().Create(ctx, noLease), "a pending deploy must carry a lease")
+	_, err = s.Deploys().Get(ctx, noLease.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "and no row is left behind")
+
 	d2 := deploy(st.ID, u.ID)
 	require.NoError(t, s.Deploys().Create(ctx, d2), "a new pending deploy is allowed once the first is live")
 
