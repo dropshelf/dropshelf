@@ -1,0 +1,71 @@
+// Package blob defines the object storage interface (spec section 6) and shared helpers.
+package blob
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+)
+
+// ErrNotFound is returned by Get and Head for missing keys.
+var ErrNotFound = errors.New("blob: not found")
+
+type Info struct {
+	Key         string
+	Size        int64
+	ContentType string
+	ETag        string
+	ModTime     time.Time
+}
+
+// Object is a Get result. Info describes the whole object; Body holds the requested range, or everything.
+type Object struct {
+	Info
+	Body io.ReadCloser
+}
+
+type PutOptions struct {
+	ContentType string
+}
+
+// ByteRange is inclusive. End < 0 means through the last byte.
+type ByteRange struct {
+	Start, End int64
+}
+
+type GetOptions struct {
+	Range *ByteRange
+}
+
+type Store interface {
+	Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error
+	Get(ctx context.Context, key string, opts GetOptions) (*Object, error)
+	Head(ctx context.Context, key string) (*Info, error)
+	Delete(ctx context.Context, keys []string) error
+	List(ctx context.Context, prefix string, fn func(Info) error) error
+}
+
+// MaxKeyBytes is S3's limit and therefore ours everywhere.
+const MaxKeyBytes = 1024
+
+// ValidateKey rejects keys no backend should ever see.
+func ValidateKey(key string) error {
+	if key == "" {
+		return fmt.Errorf("blob: empty key")
+	}
+	if len(key) > MaxKeyBytes {
+		return fmt.Errorf("blob: key longer than %d bytes", MaxKeyBytes)
+	}
+	if strings.HasPrefix(key, "/") {
+		return fmt.Errorf("blob: key must not start with /")
+	}
+	for _, seg := range strings.Split(key, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("blob: key %q has an empty, . or .. segment", key)
+		}
+	}
+	return nil
+}

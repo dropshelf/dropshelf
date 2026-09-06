@@ -1,0 +1,135 @@
+// Package blobtest is the driver-agnostic conformance suite for blob.Store.
+package blobtest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/blob"
+)
+
+// Opener returns an empty store. The suite calls it once per subtest.
+type Opener func(t *testing.T) blob.Store
+
+func put(t *testing.T, s blob.Store, key, body, ct string) {
+	t.Helper()
+	require.NoError(t, s.Put(context.Background(), key, strings.NewReader(body), int64(len(body)), blob.PutOptions{ContentType: ct}))
+}
+
+func readAll(t *testing.T, o *blob.Object) string {
+	t.Helper()
+	defer o.Body.Close()
+	b, err := io.ReadAll(o.Body)
+	require.NoError(t, err)
+	return string(b)
+}
+
+// Run executes the suite.
+func Run(t *testing.T, open Opener) {
+	ctx := context.Background()
+
+	t.Run("PutGetHead", func(t *testing.T) {
+		s := open(t)
+		put(t, s, "sites/a/b/index.html", "<h1>hi</h1>", "text/html; charset=utf-8")
+		o, err := s.Get(ctx, "sites/a/b/index.html", blob.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "<h1>hi</h1>", readAll(t, o))
+		require.Equal(t, int64(11), o.Size)
+		require.Equal(t, "text/html; charset=utf-8", o.ContentType)
+		h, err := s.Head(ctx, "sites/a/b/index.html")
+		require.NoError(t, err)
+		require.Equal(t, int64(11), h.Size)
+		require.Equal(t, "text/html; charset=utf-8", h.ContentType)
+		require.False(t, h.ModTime.IsZero())
+	})
+
+	t.Run("Overwrite", func(t *testing.T) {
+		s := open(t)
+		put(t, s, "k", "one", "text/plain")
+		put(t, s, "k", "twotwo", "text/plain")
+		o, err := s.Get(ctx, "k", blob.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "twotwo", readAll(t, o))
+	})
+
+	t.Run("NotFound", func(t *testing.T) {
+		s := open(t)
+		_, err := s.Get(ctx, "missing/key", blob.GetOptions{})
+		require.ErrorIs(t, err, blob.ErrNotFound)
+		_, err = s.Head(ctx, "missing/key")
+		require.ErrorIs(t, err, blob.ErrNotFound)
+		require.NoError(t, s.Delete(ctx, []string{"missing/key"}), "deleting a missing key is not an error")
+	})
+
+	t.Run("Range", func(t *testing.T) {
+		s := open(t)
+		put(t, s, "r", "0123456789", "application/octet-stream")
+		o, err := s.Get(ctx, "r", blob.GetOptions{Range: &blob.ByteRange{Start: 2, End: 4}})
+		require.NoError(t, err)
+		require.Equal(t, "234", readAll(t, o))
+		require.Equal(t, int64(10), o.Size, "Info.Size is the whole object")
+		o, err = s.Get(ctx, "r", blob.GetOptions{Range: &blob.ByteRange{Start: 7, End: -1}})
+		require.NoError(t, err)
+		require.Equal(t, "789", readAll(t, o))
+	})
+
+	t.Run("LargeBinary", func(t *testing.T) {
+		s := open(t)
+		data := bytes.Repeat([]byte{0, 1, 2, 3, 255}, 1<<18) // 1.25 MiB
+		require.NoError(t, s.Put(ctx, "big", bytes.NewReader(data), int64(len(data)), blob.PutOptions{ContentType: "application/octet-stream"}))
+		o, err := s.Get(ctx, "big", blob.GetOptions{})
+		require.NoError(t, err)
+		got, err := io.ReadAll(o.Body)
+		require.NoError(t, err)
+		o.Body.Close()
+		require.True(t, bytes.Equal(data, got))
+	})
+
+	t.Run("ListAndBatchDelete", func(t *testing.T) {
+		s := open(t)
+		var keys []string
+		for i := 0; i < 1200; i++ {
+			k := fmt.Sprintf("sites/s1/d1/f%04d.txt", i)
+			keys = append(keys, k)
+			put(t, s, k, "x", "text/plain")
+		}
+		put(t, s, "sites/s1/d2/other.txt", "y", "text/plain")
+		put(t, s, "sites/s2/d1/f.txt", "z", "text/plain")
+
+		var listed []string
+		require.NoError(t, s.List(ctx, "sites/s1/d1/", func(i blob.Info) error {
+			listed = append(listed, i.Key)
+			return nil
+		}))
+		require.Len(t, listed, 1200)
+		require.Contains(t, listed, "sites/s1/d1/f0000.txt")
+
+		under := 0
+		require.NoError(t, s.List(ctx, "sites/s1/", func(blob.Info) error { under++; return nil }))
+		require.Equal(t, 1201, under)
+
+		stop := errors.New("stop")
+		require.ErrorIs(t, s.List(ctx, "sites/", func(blob.Info) error { return stop }), stop, "callback errors propagate")
+
+		require.NoError(t, s.Delete(ctx, keys), "1200 keys in one call, drivers batch internally")
+		var left int
+		require.NoError(t, s.List(ctx, "sites/s1/d1/", func(blob.Info) error { left++; return nil }))
+		require.Equal(t, 0, left)
+		_, err := s.Head(ctx, "sites/s1/d2/other.txt")
+		require.NoError(t, err, "sibling prefix untouched")
+	})
+
+	t.Run("RejectsBadKeys", func(t *testing.T) {
+		s := open(t)
+		for _, bad := range []string{"", "/abs", "a//b", "a/../b", "./a"} {
+			require.Error(t, s.Put(ctx, bad, strings.NewReader("x"), 1, blob.PutOptions{}), bad)
+		}
+	})
+}
