@@ -71,6 +71,24 @@ func TestSameOrigin(t *testing.T) {
 	require.Equal(t, 403, do("DELETE", nil))
 	require.Equal(t, 200, do("POST", map[string]string{"Authorization": "Bearer odp_x", "Content-Type": "text/plain"}), "bearer requests skip both checks")
 	require.Equal(t, 403, do("PATCH", map[string]string{"Origin": "https://drop.example.com"}), "PATCH needs a JSON content type")
+	require.Equal(t, 200, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/json"}))
+	require.Equal(t, 403, do("PUT", map[string]string{"Origin": "https://drop.example.com"}), "PUT needs a JSON content type")
+	require.Equal(t, "content-type", reason)
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "multipart/form-data; boundary=x"}), "multipart uploads are rejected")
+	require.Equal(t, "content-type", reason)
+
+	// Origin is authoritative whenever it is present, so nothing about Sec-Fetch-Site rescues a mismatch.
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}))
+	require.Equal(t, "origin", reason)
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://evil.example.com", "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json"}),
+		"a forged or rebound same-origin hint never forgives a mismatched Origin")
+	require.Equal(t, "origin", reason)
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "http://drop.example.com", "Content-Type": "application/json"}), "scheme must match")
+	require.Equal(t, "origin", reason)
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://drop.example.com:8443", "Content-Type": "application/json"}), "port must match")
+	require.Equal(t, "origin", reason)
+	require.Equal(t, 403, do("POST", map[string]string{"Origin": "null", "Content-Type": "application/json"}), "an opaque origin is not publicOrigin")
+	require.Equal(t, "origin", reason)
 }
 
 // An authenticator that breaks its contract by returning no principal and no error must not reach the handler.

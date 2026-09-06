@@ -21,9 +21,10 @@ func Require(a Authenticator, onFail http.Handler) func(http.Handler) http.Handl
 	}
 }
 
-// SameOrigin is the CSRF defence from spec section 12. It applies to unsafe methods on requests without a
-// bearer token: Origin must equal publicOrigin or Sec-Fetch-Site must be same-origin, and bodied methods
-// must declare application/json or application/zip. onFail receives "origin" or "content-type".
+// SameOrigin is the CSRF defence, a deliberate refinement of spec section 10. It applies to unsafe methods
+// on requests without a bearer token: a present Origin must equal publicOrigin, and only when Origin is
+// absent does Sec-Fetch-Site: same-origin stand in for it. Bodied methods must declare application/json or
+// application/zip. onFail receives "origin" or "content-type".
 func SameOrigin(publicOrigin string, onFail func(w http.ResponseWriter, r *http.Request, reason string)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,10 +37,19 @@ func SameOrigin(publicOrigin string, onFail func(w http.ResponseWriter, r *http.
 				next.ServeHTTP(w, r)
 				return
 			}
-			// An absent Origin never satisfies the check, so a misconfigured empty publicOrigin
-			// cannot turn every header-less request into a same-origin one.
+			// A present Origin is authoritative. Sec-Fetch-Site: same-origin only means "same origin as
+			// the page that started the request", not "same origin as publicOrigin", so letting it forgive
+			// a mismatched Origin would admit a DNS-rebinding attacker whose own page is the initiator.
+			// An absent Origin still never satisfies the check on its own, so a misconfigured empty
+			// publicOrigin cannot turn every header-less request into a same-origin one.
 			origin := r.Header.Get("Origin")
-			if (origin == "" || origin != publicOrigin) && r.Header.Get("Sec-Fetch-Site") != "same-origin" {
+			var sameOrigin bool
+			if origin != "" {
+				sameOrigin = origin == publicOrigin
+			} else {
+				sameOrigin = r.Header.Get("Sec-Fetch-Site") == "same-origin"
+			}
+			if !sameOrigin {
 				onFail(w, r, "origin")
 				return
 			}
