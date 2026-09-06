@@ -195,6 +195,14 @@ func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, siteID, deplo
 		if errors.As(err, &ve) {
 			return FileEntry{}, 0, invalid("%s: %s", e.Path, ve.Msg)
 		}
+		// archive/zip's own reader is what an entry that disagrees with its central directory hits
+		// first: ErrFormat when the stream runs past the declared size, io.ErrUnexpectedEOF when it
+		// stops short, ErrChecksum when the CRC does not match. All three describe the client's
+		// archive, not this server, so they carry the 422 that inflate's own counters would have.
+		// Only the inflate step is mapped: the same errors out of Put would be a storage fault.
+		if errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return FileEntry{}, 0, invalid("%s: compressed data does not match its directory entry", e.Path)
+		}
 		return FileEntry{}, 0, fmt.Errorf("inflate %s: %w", e.Path, err)
 	}
 	if _, err := spool.Seek(0, io.SeekStart); err != nil {

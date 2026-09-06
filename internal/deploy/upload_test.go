@@ -217,10 +217,11 @@ func TestUploadRejectsEntryLongerThanItsDeclaredSize(t *testing.T) {
 	// archive/zip's own checksumReader refuses to hand out a byte past UncompressedSize64 and returns
 	// ErrFormat, so on this path that error arrives before inflate's counter can call the overrun. The
 	// counter still matters: it is what holds if that behaviour ever changes, and it is what bounds a
-	// Store entry, whose reader is not length checked the same way. What is pinned here is the part
-	// that must hold either way, that the deploy fails and the message names the entry.
+	// Store entry, whose reader is not length checked the same way. Either way the archive is the
+	// client's, so the deploy fails with a 422 whose message names the entry.
 	_, err = u.Upload(context.Background(), zr, insp, "S", "D", lim)
-	require.Error(t, err)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "a bad archive is the uploader's fault, not the server's")
 	require.Contains(t, err.Error(), "bomb.bin", "the failure must name the entry")
 
 	_, err = b.Head(context.Background(), ManifestKey("S", "D"))
