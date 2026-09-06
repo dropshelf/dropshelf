@@ -1,0 +1,105 @@
+package obs
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/stretchr/testify/require"
+)
+
+// labelsOf gathers the registry and returns metric family name to label names, so a rename or a
+// changed label set fails here rather than in a dashboard.
+func labelsOf(t *testing.T, m *Metrics) map[string][]string {
+	t.Helper()
+	families, err := m.reg.Gather()
+	require.NoError(t, err)
+	out := make(map[string][]string, len(families))
+	for _, f := range families {
+		var names []string
+		for _, l := range f.GetMetric()[0].GetLabel() {
+			names = append(names, l.GetName())
+		}
+		out[f.GetName()] = names
+	}
+	return out
+}
+
+func TestMetricsNamesAndLabels(t *testing.T) {
+	m := NewMetrics(nil)
+
+	h := m.HTTP("site", func(r *http.Request) string { return "site" })(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/missing", nil))
+	require.Equal(t, 404, rr.Code)
+
+	m.ObserveBlob("get", 3*time.Millisecond, errors.New("timeout"))
+	m.CacheHit("object")
+	m.CacheMiss("object")
+	m.SetCacheSize("manifest", 1024, 7)
+	m.DeployStarted()
+	m.DeployFinished("live", "web", 2*time.Second)
+	m.SetSitesLive(3)
+	m.ReaperProcessed("expire", 2)
+	m.ReaperError()
+	m.ReaperRan(time.Unix(1757030400, 0))
+
+	got := labelsOf(t, m)
+	want := map[string][]string{
+		"dropshelf_blob_op_duration_seconds":      {"op"},
+		"dropshelf_blob_op_errors_total":          {"op"},
+		"dropshelf_blob_ops_total":                {"op"},
+		"dropshelf_build_info":                    {"commit", "version"},
+		"dropshelf_cache_bytes":                   {"cache"},
+		"dropshelf_cache_hits_total":              {"cache"},
+		"dropshelf_cache_misses_total":            {"cache"},
+		"dropshelf_cache_objects":                 {"cache"},
+		"dropshelf_deploy_duration_seconds":       nil,
+		"dropshelf_deploys_in_flight":             nil,
+		"dropshelf_deploys_total":                 {"source", "status"},
+		"dropshelf_http_request_duration_seconds": {"host_class", "route"},
+		"dropshelf_http_requests_total":           {"code", "host_class", "method"},
+		"dropshelf_reaper_errors_total":           nil,
+		"dropshelf_reaper_last_run_timestamp":     nil,
+		"dropshelf_reaper_processed_total":        {"step"},
+		"dropshelf_sites_live":                    nil,
+	}
+	require.Equal(t, want, got)
+}
+
+func TestMetricsHTTPRecordsCodeAndRoute(t *testing.T) {
+	m := NewMetrics(prometheus.NewRegistry())
+	mw := m.HTTP("control", func(r *http.Request) string { return r.Pattern })
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /api/v1/sites/{slug}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	h := mw(mux)
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/sites/foo", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/sites/bar", nil))
+
+	odd := httptest.NewRequest("GET", "/api/v1/sites/foo", nil)
+	odd.Method = "FROBNICATE"
+	h.ServeHTTP(httptest.NewRecorder(), odd)
+
+	body := scrape(t, m)
+	require.Contains(t, body, `dropshelf_http_requests_total{code="200",host_class="control",method="GET"} 2`)
+	require.Contains(t, body, `dropshelf_http_requests_total{code="405",host_class="control",method="other"} 1`,
+		"an arbitrary method token is folded into one label value")
+	require.NotContains(t, body, "FROBNICATE")
+	require.Contains(t, body,
+		`dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/sites/{slug}"} 2`,
+		"the route label is the pattern, never the raw path")
+	require.NotContains(t, body, "/api/v1/sites/foo")
+}
+
+func scrape(t *testing.T, m *Metrics) string {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	m.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+	require.Equal(t, 200, rr.Code)
+	return rr.Body.String()
+}
