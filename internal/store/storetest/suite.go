@@ -267,6 +267,8 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.Equal(t, "expired", claimed[0].Slug)
 	require.Equal(t, store.ReasonExpired, claimed[0].DeletedReason)
 	require.NotNil(t, claimed[0].DeletedAt)
+	require.True(t, claimed[0].DeletedAt.Equal(now), "deleted_at is the claim instant, not the expiry")
+	require.Nil(t, claimed[0].LeaseUntil, "expiry does not lease, the purge claim does")
 
 	again, err := s.Sites().ClaimExpired(ctx, now, 10)
 	require.NoError(t, err)
@@ -277,7 +279,13 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.Len(t, purge, 1)
 	require.Equal(t, expired.ID, purge[0].ID)
-	require.True(t, purge[0].LeaseUntil.Equal(lease))
+	// The returned row carries the new lease, not now: a driver that swapped the two arguments
+	// would write a lease already in the past and every worker would claim the same row.
+	require.NotNil(t, purge[0].LeaseUntil)
+	require.True(t, purge[0].LeaseUntil.Equal(lease), "returned lease is leaseUntil, got %s", purge[0].LeaseUntil)
+	stored, err := s.Sites().Get(ctx, expired.ID)
+	require.NoError(t, err)
+	require.True(t, stored.LeaseUntil.Equal(lease), "and it is what was written")
 
 	blocked, err := s.Sites().ClaimForPurge(ctx, now.Add(time.Minute), now.Add(6*time.Minute), 10)
 	require.NoError(t, err)
@@ -296,6 +304,7 @@ func testSiteClaims(t *testing.T, open Opener) {
 	retaken, err := s.Sites().ClaimForPurge(ctx, lease.Add(time.Second), lease.Add(6*time.Minute), 10)
 	require.NoError(t, err)
 	require.Len(t, retaken, 1, "lapsed lease is retaken")
+	require.True(t, retaken[0].LeaseUntil.Equal(lease.Add(6*time.Minute)), "with the new lease")
 }
 
 func deploy(site, by string) *store.Deploy {
@@ -376,11 +385,19 @@ func testDeployClaims(t *testing.T, open Opener) {
 	fresh.LeaseUntil = &freshLease
 	require.NoError(t, s.Deploys().Create(ctx, fresh))
 
-	claimed, err := s.Deploys().ClaimLapsedPending(ctx, now, now.Add(5*time.Minute), 10)
+	pendingLease := now.Add(5 * time.Minute)
+	claimed, err := s.Deploys().ClaimLapsedPending(ctx, now, pendingLease, 10)
 	require.NoError(t, err)
 	require.Len(t, claimed, 1)
 	require.Equal(t, lapsed.ID, claimed[0].ID)
-	again, _ := s.Deploys().ClaimLapsedPending(ctx, now, now.Add(5*time.Minute), 10)
+	// The claim's whole point is the new lease, so the returned row must carry it and not now:
+	// a driver that swapped the two arguments would hand out a lease that has already lapsed.
+	require.NotNil(t, claimed[0].LeaseUntil)
+	require.True(t, claimed[0].LeaseUntil.Equal(pendingLease), "returned lease is leaseUntil, got %s", claimed[0].LeaseUntil)
+	stored, err := s.Deploys().Get(ctx, lapsed.ID)
+	require.NoError(t, err)
+	require.True(t, stored.LeaseUntil.Equal(pendingLease), "and it is what was written")
+	again, _ := s.Deploys().ClaimLapsedPending(ctx, now, pendingLease, 10)
 	require.Empty(t, again, "lease now held")
 
 	old := deploy(stC.ID, u.ID)
@@ -397,18 +414,28 @@ func testDeployClaims(t *testing.T, open Opener) {
 	require.NoError(t, s.Deploys().Create(ctx, recent))
 
 	cutoff := now.Add(-time.Minute)
-	sup, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, now.Add(5*time.Minute), 10)
+	supLease := now.Add(5 * time.Minute)
+	sup, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, supLease, 10)
 	require.NoError(t, err)
 	require.Len(t, sup, 1, "only the one older than the grace period")
 	require.Equal(t, old.ID, sup[0].ID)
+	// ClaimUnpurged takes cutoff, now and leaseUntil positionally: the returned lease pins which
+	// one is written, so swapping now and leaseUntil cannot pass unnoticed.
+	require.NotNil(t, sup[0].LeaseUntil)
+	require.True(t, sup[0].LeaseUntil.Equal(supLease), "returned lease is leaseUntil, got %s", sup[0].LeaseUntil)
+	held, err := s.Deploys().Get(ctx, old.ID)
+	require.NoError(t, err)
+	require.True(t, held.LeaseUntil.Equal(supLease), "and it is what was written")
 
 	purged := now
 	sup[0].PurgedAt = &purged
 	sup[0].LeaseUntil = nil
 	require.NoError(t, s.Deploys().Update(ctx, &sup[0]))
-	none, _ := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), now.Add(2*time.Hour), 10)
+	noneLease := now.Add(2 * time.Hour)
+	none, _ := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), noneLease, 10)
 	require.Len(t, none, 1, "recent one is claimable once past the cutoff; purged one never again")
 	require.Equal(t, recent.ID, none[0].ID)
+	require.True(t, none[0].LeaseUntil.Equal(noneLease))
 
 	failed := deploy(stA.ID, u.ID)
 	failed.ID = newID()
@@ -417,10 +444,13 @@ func testDeployClaims(t *testing.T, open Opener) {
 	failed.FinishedAt = &failedAt
 	failed.LeaseUntil = nil
 	require.NoError(t, s.Deploys().Create(ctx, failed))
-	f, err := s.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, now.Add(5*time.Minute), 10)
+	failedLease := now.Add(7 * time.Minute)
+	f, err := s.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, failedLease, 10)
 	require.NoError(t, err)
 	require.Len(t, f, 1)
 	require.Equal(t, failed.ID, f[0].ID)
+	require.NotNil(t, f[0].LeaseUntil)
+	require.True(t, f[0].LeaseUntil.Equal(failedLease), "returned lease is leaseUntil, got %s", f[0].LeaseUntil)
 }
 
 func testTx(t *testing.T, open Opener) {

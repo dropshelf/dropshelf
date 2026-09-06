@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -21,9 +22,23 @@ type counting struct {
 	gets atomic.Int32
 }
 
+// oneByteBody is the object body with an io.Reader that hands back a single byte per Read, keeping
+// the ReadCloser's Close. A real S3 body dribbles out in whatever chunks the network delivers, and
+// a 1000-byte body that ServeContent drains in one 32 KiB Read would hide a reader that opened a
+// fresh Get per Read.
+type oneByteBody struct {
+	io.Reader
+	io.Closer
+}
+
 func (c *counting) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.Object, error) {
 	c.gets.Add(1)
-	return c.Store.Get(ctx, key, opts)
+	obj, err := c.Store.Get(ctx, key, opts)
+	if err != nil {
+		return nil, err
+	}
+	obj.Body = oneByteBody{Reader: iotest.OneByteReader(obj.Body), Closer: obj.Body}
+	return obj, nil
 }
 
 func newStore(t *testing.T) *counting {
@@ -49,6 +64,18 @@ func TestFullBodyUsesOneGet(t *testing.T) {
 	rr := serve(t, s, httptest.NewRequest("GET", "/k", nil))
 	require.Equal(t, 200, rr.Code)
 	require.Len(t, rr.Body.String(), 1000)
+	require.Equal(t, int32(1), s.gets.Load())
+}
+
+// The property that matters is one Get per body, not one Get per Read: the store hands back a
+// one-byte-at-a-time body, so reading the whole object takes a thousand Reads and still one Get.
+func TestManyReadsShareOneGet(t *testing.T) {
+	s := newStore(t)
+	rd := blob.NewRangeReader(context.Background(), s, "k", 1000)
+	defer rd.Close()
+	buf, err := io.ReadAll(rd)
+	require.NoError(t, err)
+	require.Len(t, buf, 1000)
 	require.Equal(t, int32(1), s.gets.Load())
 }
 
