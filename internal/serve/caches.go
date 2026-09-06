@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -87,13 +86,21 @@ func (c *ManifestCache) report(name string, l *LRU[*sizedManifest]) {
 	}
 }
 
+// slugCacheMax is how many slugs the cache holds. Entries are a few hundred bytes each, so the cap is
+// about memory only in the smallest way: what it really bounds is the work done under the lock that
+// every request's slug lookup needs.
+const slugCacheMax = 10000
+
 // SlugCache memoises slug lookups, including not-found, for a short TTL. Infrastructure errors are not cached.
+//
+// The store is the LRU, with every entry counting as one: a flood of distinct slugs inside one TTL
+// window evicts the coldest entries in constant time rather than growing without bound and scanning
+// the whole map on each insert to find nothing expired.
 type SlugCache struct {
-	mu      sync.Mutex
 	ttl     time.Duration
 	now     func() time.Time
 	lookup  func(ctx context.Context, slug string) (*store.Site, error)
-	entries map[string]slugEntry
+	entries *LRU[slugEntry]
 }
 
 type slugEntry struct {
@@ -103,36 +110,23 @@ type slugEntry struct {
 }
 
 func NewSlugCache(lookup func(ctx context.Context, slug string) (*store.Site, error), ttl time.Duration, now func() time.Time) *SlugCache {
-	return &SlugCache{ttl: ttl, now: now, lookup: lookup, entries: make(map[string]slugEntry)}
+	return &SlugCache{ttl: ttl, now: now, lookup: lookup,
+		entries: NewLRU(slugCacheMax, func(slugEntry) int64 { return 1 })}
 }
 
 func (c *SlugCache) Get(ctx context.Context, slug string) (*store.Site, error) {
 	now := c.now()
-	c.mu.Lock()
-	if e, ok := c.entries[slug]; ok && now.Sub(e.at) < c.ttl {
-		c.mu.Unlock()
+	if e, ok := c.entries.Get(slug); ok && now.Sub(e.at) < c.ttl {
 		return e.site, e.err
 	}
-	c.mu.Unlock()
 	site, err := c.lookup(ctx, slug)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
-	c.mu.Lock()
-	c.entries[slug] = slugEntry{site: site, err: err, at: now}
-	if len(c.entries) > 10000 {
-		for k, e := range c.entries {
-			if now.Sub(e.at) >= c.ttl {
-				delete(c.entries, k)
-			}
-		}
-	}
-	c.mu.Unlock()
+	// An entry found expired above is replaced here rather than deleted there: the lookup that
+	// refreshes it is the only reason to have looked.
+	c.entries.Add(slug, slugEntry{site: site, err: err, at: now})
 	return site, err
 }
 
-func (c *SlugCache) Invalidate(slug string) {
-	c.mu.Lock()
-	delete(c.entries, slug)
-	c.mu.Unlock()
-}
+func (c *SlugCache) Invalidate(slug string) { c.entries.Remove(slug) }

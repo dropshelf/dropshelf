@@ -225,6 +225,29 @@ func TestSlugCacheNegativeEntryExpires(t *testing.T) {
 	require.Equal(t, int32(2), calls.Load())
 }
 
+// A flood of distinct slugs inside one TTL window is the case the old sweep could not handle: nothing
+// was expired, so nothing was removed and the map grew for as long as the flood lasted. The cap holds
+// whatever arrives.
+func TestSlugCacheStopsAtItsCap(t *testing.T) {
+	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
+	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
+		return &store.Site{ID: "S" + slug, Slug: slug}, nil
+	}, time.Hour, func() time.Time { return now })
+
+	for i := 0; i < slugCacheMax*3; i++ {
+		_, err := c.Get(context.Background(), "flood"+strconv.Itoa(i))
+		require.NoError(t, err)
+	}
+	_, n := c.entries.Stats()
+	require.Equal(t, int64(slugCacheMax), n, "the cache never holds more than its cap")
+
+	// The most recent slug is still there, the first one was evicted long ago.
+	_, ok := c.entries.Get("flood" + strconv.Itoa(slugCacheMax*3-1))
+	require.True(t, ok)
+	_, ok = c.entries.Get("flood0")
+	require.False(t, ok)
+}
+
 // TestSlugCacheConcurrentAccess exercises the map from many goroutines, including invalidation. Run
 // under -race.
 func TestSlugCacheConcurrentAccess(t *testing.T) {
