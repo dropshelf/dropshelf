@@ -1,0 +1,317 @@
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/blob/fs"
+	"github.com/dropshelf/dropshelf/internal/retention"
+	"github.com/dropshelf/dropshelf/internal/slug"
+	"github.com/dropshelf/dropshelf/internal/store"
+	"github.com/dropshelf/dropshelf/internal/store/sqlite"
+)
+
+// gate lets a test hold every Put until released, so a deploy stays pending.
+type gate struct {
+	blob.Store
+	hold chan struct{}
+	fail error
+}
+
+func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
+	if g.hold != nil {
+		<-g.hold
+	}
+	if g.fail != nil {
+		return g.fail
+	}
+	return g.Store.Put(ctx, key, r, size, opts)
+}
+
+type env struct {
+	svc   *Service
+	st    store.Store
+	blob  *gate
+	admin auth.Principal
+	user  auth.Principal
+	now   time.Time
+}
+
+func newEnv(t *testing.T, maxConcurrent int) *env {
+	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	ctx := context.Background()
+	require.NoError(t, db.Migrate(ctx))
+	inner, err := fs.New(t.TempDir())
+	require.NoError(t, err)
+	g := &gate{Store: inner}
+	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
+
+	none, err := auth.NewNone(ctx, db, now)
+	require.NoError(t, err)
+	admin, _ := none.Authenticate(nil)
+	u := &store.User{ID: "01USER", Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
+	require.NoError(t, db.Users().Create(ctx, u))
+
+	svc := &Service{
+		Store: db, Blob: g, Uploader: &Uploader{Blob: g, Concurrency: 2, SpoolDir: t.TempDir()},
+		Limits: lim, MaxZipBytes: 1 << 20, MaxConcurrent: maxConcurrent, LeaseTTL: 2 * time.Minute,
+		Retention: retention.Rules{Default: 7, MaxCustom: 365, AllowPinned: true},
+		Slugs:     slug.NewChecker([]string{"admin"}), MaxSitesPerUser: 2, SpoolDir: t.TempDir(),
+		Now: func() time.Time { return now }, Log: slog.Default(),
+	}
+	svc.Init()
+	return &env{svc: svc, st: db, blob: g, admin: *admin, user: auth.Principal{UserID: u.ID, Email: u.Email, Kind: auth.KindSession}, now: now}
+}
+
+func zipBody(t *testing.T, files ...zfile) (io.Reader, int64) {
+	var buf bytes.Buffer
+	zw := zipWriterInto(&buf)
+	for _, f := range files {
+		w, err := zw.Create(f.name)
+		require.NoError(t, err)
+		_, _ = w.Write([]byte(f.body))
+	}
+	require.NoError(t, zw.Close())
+	return bytes.NewReader(buf.Bytes()), int64(buf.Len())
+}
+
+func (e *env) create(t *testing.T, p auth.Principal, slugName, ret string, files ...zfile) (*Result, error) {
+	body, n := zipBody(t, files...)
+	return e.svc.Create(context.Background(), Request{Principal: p, Slug: slugName, Retention: ret, Body: body, ContentLength: n, Source: "api"})
+}
+
+func TestCreateHappyPath(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.user, "hello", "", zfile{name: "index.html", body: "<h1>"})
+	require.NoError(t, err)
+	require.Equal(t, "hello", res.Site.Slug)
+	require.Equal(t, store.DeployPending, res.Deploy.Status)
+	require.NotNil(t, res.Deploy.LeaseUntil)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	site, err := e.st.Sites().GetBySlug(ctx, "hello")
+	require.NoError(t, err)
+	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID)
+	require.Equal(t, 7, *site.RetentionDays)
+	require.True(t, site.ExpiresAt.Equal(e.now.Add(7*24*time.Hour)))
+
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, d.Status)
+	require.Equal(t, 1, d.FileCount)
+	require.NotNil(t, d.FinishedAt)
+	require.Nil(t, d.LeaseUntil)
+
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, d.ID))
+	require.NoError(t, err)
+}
+
+func TestCreateGeneratesSlugAndParsesRetention(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.user, "", "pinned", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	require.NoError(t, slug.Validate(res.Site.Slug))
+	require.Nil(t, res.Site.RetentionDays)
+	require.Nil(t, res.Site.ExpiresAt)
+	e.svc.Wait()
+
+	_, err = e.create(t, e.user, "", "9999d", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, retention.ErrInvalid)
+	_, err = e.create(t, e.user, "Bad Slug", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, slug.ErrInvalid)
+	_, err = e.create(t, e.user, "admin", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, slug.ErrReserved)
+}
+
+func TestRedeployFlipsPointerAndSupersedes(t *testing.T) {
+	e := newEnv(t, 4)
+	first, err := e.create(t, e.user, "re", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	site, _ := e.st.Sites().GetBySlug(ctx, "re")
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	site, _ = e.st.Sites().GetBySlug(ctx, "re")
+	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
+	require.True(t, site.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "clock resets under the same policy")
+	old, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeploySuperseded, old.Status)
+	require.NotNil(t, old.SupersededAt)
+	require.Nil(t, old.PurgedAt, "objects stay until the reaper's grace period")
+
+	other := auth.Principal{UserID: "someone-else", Kind: auth.KindSession}
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	_, err = e.svc.Redeploy(ctx, site, Request{Principal: other, Body: body, ContentLength: n})
+	require.ErrorIs(t, err, ErrForbidden)
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n})
+	require.NoError(t, err, "admins may redeploy anything")
+	e.svc.Wait()
+}
+
+func TestConflictsAndLimits(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.create(t, e.user, "taken", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	_, err = e.create(t, e.user, "taken", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, ErrSlugTaken)
+
+	_, err = e.create(t, e.user, "second", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	_, err = e.create(t, e.user, "third", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, ErrSiteLimit, "MaxSitesPerUser is 2")
+	_, err = e.create(t, e.admin, "admin-third", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err, "admins are exempt")
+	e.svc.Wait()
+
+	big := bytes.NewReader(make([]byte, 2<<20))
+	_, err = e.svc.Create(context.Background(), Request{Principal: e.admin, Slug: "big", Body: big, ContentLength: 2 << 20})
+	require.ErrorIs(t, err, ErrTooLarge)
+	_, err = e.svc.Create(context.Background(), Request{Principal: e.admin, Slug: "big2", Body: bytes.NewReader(make([]byte, 2<<20)), ContentLength: -1})
+	require.ErrorIs(t, err, ErrTooLarge, "unknown length is caught while spooling")
+
+	_, err = e.create(t, e.admin, "bad", "", zfile{name: "../x", body: "x"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	_, err = e.st.Sites().GetBySlug(context.Background(), "bad")
+	require.ErrorIs(t, err, store.ErrNotFound, "no row left behind by a 422")
+}
+
+func TestPendingAndBusy(t *testing.T) {
+	e := newEnv(t, 1)
+	e.blob.hold = make(chan struct{})
+	res, err := e.create(t, e.admin, "slow", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+
+	_, err = e.create(t, e.admin, "other", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, ErrBusy, "MaxConcurrent is 1")
+
+	e.svc.MaxConcurrent = 2 // not re-Init'ed on purpose; the semaphore keeps size 1, so widen it by hand:
+	e.svc.sem = make(chan struct{}, 2)
+	e.svc.sem <- struct{}{}
+	site, _ := e.st.Sites().Get(context.Background(), res.Site.ID)
+	body, n := zipBody(t, zfile{name: "index.html", body: "y"})
+	_, err = e.svc.Redeploy(context.Background(), site, Request{Principal: e.admin, Body: body, ContentLength: n})
+	require.ErrorIs(t, err, ErrPending)
+
+	close(e.blob.hold)
+	e.svc.Wait()
+	d, _ := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.Equal(t, store.DeployLive, d.Status)
+}
+
+func TestUploadFailureCleansUp(t *testing.T) {
+	e := newEnv(t, 4)
+	e.blob.fail = errors.New("bucket on fire")
+	res, err := e.create(t, e.admin, "boom", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	d, _ := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "bucket on fire")
+	require.NotNil(t, d.FinishedAt)
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
+	_, err = e.st.Sites().GetBySlug(ctx, "boom")
+	require.ErrorIs(t, err, store.ErrNotFound, "slug is free again")
+}
+
+func TestDeleteDuringDeployFailsTheDeploy(t *testing.T) {
+	e := newEnv(t, 4)
+	e.blob.hold = make(chan struct{})
+	res, err := e.create(t, e.admin, "race", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	require.NoError(t, e.st.Sites().SoftDelete(context.Background(), res.Site.ID, store.ReasonDeleted, e.now))
+	close(e.blob.hold)
+	e.svc.Wait()
+	d, _ := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "deleted")
+}
+
+// A pending deploy whose lease lapses is the reaper's to fail. If this process wakes up afterwards it
+// must not repoint the site at a deploy whose objects are already being removed.
+func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
+	e := newEnv(t, 4)
+	e.blob.hold = make(chan struct{})
+	res, err := e.create(t, e.admin, "lapsed", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	finished := e.now
+	d.Status = store.DeployFailed
+	d.Error = "lease lapsed"
+	d.FinishedAt = &finished
+	d.LeaseUntil = nil
+	require.NoError(t, e.st.Deploys().Update(ctx, d))
+
+	close(e.blob.hold)
+	e.svc.Wait()
+
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.Nil(t, site.CurrentDeployID, "a deploy that lost its lease never becomes visible")
+	d, err = e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+}
+
+// Cleanup after a failed redeploy stays inside that deploy's own prefix: the live deploy keeps both
+// its objects and the site pointer.
+func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {
+	e := newEnv(t, 4)
+	first, err := e.create(t, e.admin, "keep", "", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	site, err := e.st.Sites().GetBySlug(ctx, "keep")
+	require.NoError(t, err)
+
+	e.blob.fail = errors.New("bucket on fire")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	site, err = e.st.Sites().GetBySlug(ctx, "keep")
+	require.NoError(t, err, "a failed redeploy never deletes the site")
+	require.Equal(t, first.Deploy.ID, *site.CurrentDeployID)
+	_, err = e.blob.Head(ctx, ObjectKey(site.ID, first.Deploy.ID, "index.html"))
+	require.NoError(t, err, "cleanup stays inside the failed deploy's prefix")
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, first.Deploy.ID))
+	require.NoError(t, err)
+
+	live, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, live.Status)
+	failed, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, failed.Status)
+	require.Nil(t, failed.LeaseUntil)
+}

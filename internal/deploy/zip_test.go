@@ -287,3 +287,7 @@ func TestKeys(t *testing.T) {
 	require.Equal(t, "sites/S/", SitePrefix("S"))
 	require.Equal(t, "sites/S/D/", DeployPrefix("S", "D"))
 }
+
+// zipWriterInto is the plain archive builder the service tests use, with none of the header
+// tampering buildZipBytes needs.
+func zipWriterInto(buf *bytes.Buffer) *zip.Writer { return zip.NewWriter(buf) }

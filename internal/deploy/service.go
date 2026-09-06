@@ -1,0 +1,455 @@
+package deploy
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/retention"
+	"github.com/dropshelf/dropshelf/internal/slug"
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+var (
+	ErrBusy      = errors.New("deploy: too many deploys in flight on this replica")
+	ErrTooLarge  = errors.New("deploy: zip exceeds the size limit")
+	ErrSlugTaken = errors.New("deploy: slug is taken")
+	ErrPending   = errors.New("deploy: a deploy is already in progress")
+	ErrSiteLimit = errors.New("deploy: site limit reached")
+	ErrForbidden = errors.New("deploy: not the owner")
+)
+
+// defaultRunTimeout bounds one background deploy.
+const defaultRunTimeout = 15 * time.Minute
+
+// defaultLeaseTTL matches the config default. A zero TTL would make the heartbeat's ticker interval
+// zero, which panics, so Init never leaves it unset.
+const defaultLeaseTTL = 2 * time.Minute
+
+// cleanupTimeout bounds the failure path. That path runs on a context detached from the run's own
+// deadline: a deploy that failed because RunTimeout passed still has to have its row marked and its
+// objects removed, and a cancelled context would skip both.
+const cleanupTimeout = 30 * time.Second
+
+// slugAttempts is how many generated names Create tries before giving up. Each collision means the
+// generator hit one of the few thousand live slugs, so five failures in a row is a signal, not noise.
+const slugAttempts = 5
+
+// Service orchestrates spec section 9.1. Fields are set once, then Init is called.
+type Service struct {
+	Store           store.Store
+	Blob            blob.Store
+	Uploader        *Uploader
+	Limits          Limits
+	MaxZipBytes     int64
+	MaxConcurrent   int
+	LeaseTTL        time.Duration
+	RunTimeout      time.Duration
+	Retention       retention.Rules
+	Slugs           *slug.Checker
+	MaxSitesPerUser int
+	SpoolDir        string
+	Now             func() time.Time
+	Log             *slog.Logger
+	Metrics         *obs.Metrics
+	OnChange        func(slug string)
+
+	sem chan struct{}
+	wg  sync.WaitGroup
+}
+
+// Init allocates the concurrency semaphore and fills defaults.
+func (s *Service) Init() {
+	if s.MaxConcurrent <= 0 {
+		s.MaxConcurrent = 1
+	}
+	s.sem = make(chan struct{}, s.MaxConcurrent)
+	if s.Now == nil {
+		s.Now = time.Now
+	}
+	if s.RunTimeout == 0 {
+		s.RunTimeout = defaultRunTimeout
+	}
+	if s.LeaseTTL <= 0 {
+		s.LeaseTTL = defaultLeaseTTL
+	}
+	if s.Log == nil {
+		s.Log = slog.Default()
+	}
+}
+
+type Request struct {
+	Principal     auth.Principal
+	Slug          string
+	Retention     string
+	Body          io.Reader
+	ContentLength int64
+	Source        string
+}
+
+type Result struct {
+	Site   *store.Site
+	Deploy *store.Deploy
+}
+
+// CanManage reports whether p may redeploy, change or delete the site.
+func CanManage(p auth.Principal, site *store.Site) bool {
+	return p.Admin || p.UserID == site.OwnerID
+}
+
+// Wait blocks until every background run has finished.
+func (s *Service) Wait() { s.wg.Wait() }
+
+func (s *Service) acquire() bool {
+	select {
+	case s.sem <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) release() { <-s.sem }
+
+// spool copies the body to a temp file under MaxZipBytes and opens it as a zip. The copy is what
+// bounds the archive: zip.NewReader materialises the whole central directory before any of Inspect's
+// limits can apply, so the byte cap on the body is the only thing standing between a crafted upload
+// and that allocation.
+func (s *Service) spool(req Request) (*os.File, *zip.Reader, error) {
+	if req.ContentLength > s.MaxZipBytes {
+		return nil, nil, ErrTooLarge
+	}
+	f, err := os.CreateTemp(s.SpoolDir, "zip-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	n, err := io.Copy(f, io.LimitReader(req.Body, s.MaxZipBytes+1))
+	if err != nil {
+		discard(f)
+		return nil, nil, fmt.Errorf("deploy: read body: %w", err)
+	}
+	if n > s.MaxZipBytes {
+		discard(f)
+		return nil, nil, ErrTooLarge
+	}
+	zr, err := zip.NewReader(f, n)
+	if err != nil {
+		discard(f)
+		return nil, nil, invalid("body is not a valid zip archive")
+	}
+	return f, zr, nil
+}
+
+// discard closes and removes a spool file whose deploy never started.
+func discard(f *os.File) {
+	_ = f.Close()
+	_ = os.Remove(f.Name())
+}
+
+// prepare is the part of Create and Redeploy that turns a request body into an inspected archive.
+func (s *Service) prepare(req Request) (*os.File, *zip.Reader, *Inspection, error) {
+	f, zr, err := s.spool(req)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	insp, err := Inspect(zr, s.Limits)
+	if err != nil {
+		discard(f)
+		return nil, nil, nil, err
+	}
+	return f, zr, insp, nil
+}
+
+// Create validates, spools, inspects and records a new site plus its pending deploy, then runs the
+// upload in the background. Errors before the return leave no rows behind.
+func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
+	if !s.acquire() {
+		return nil, ErrBusy
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			s.release()
+		}
+	}()
+	policy, err := s.Retention.Parse(req.Retention)
+	if err != nil {
+		return nil, err
+	}
+	name := req.Slug
+	if name != "" {
+		if err := s.Slugs.Check(name); err != nil {
+			return nil, err
+		}
+		if _, err := s.Store.Sites().GetBySlug(ctx, name); err == nil {
+			return nil, ErrSlugTaken
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	if err := s.checkSiteLimit(ctx, s.Store, req.Principal); err != nil {
+		return nil, err
+	}
+	f, zr, insp, err := s.prepare(req)
+	if err != nil {
+		return nil, err
+	}
+
+	now := s.Now()
+	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, RetentionDays: policy.Days,
+		ExpiresAt: policy.ExpiresAt(now), CreatedAt: now, UpdatedAt: now}
+	lease := now.Add(s.LeaseTTL)
+	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,
+		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
+
+	err = s.Store.Tx(ctx, func(tx store.Store) error {
+		// The pre-flight check above is a courtesy that rejects without reading the body. This one is
+		// the rule: it runs in the same transaction as the insert, so two concurrent requests cannot
+		// both see room for the last site.
+		if err := s.checkSiteLimit(ctx, tx, req.Principal); err != nil {
+			return err
+		}
+		created := false
+		for attempt := 0; attempt < slugAttempts; attempt++ {
+			site.Slug = name
+			if site.Slug == "" {
+				site.Slug = slug.Generate(rand.Reader)
+			}
+			err := tx.Sites().Create(ctx, site)
+			if err == nil {
+				created = true
+				break
+			}
+			if !errors.Is(err, store.ErrConflict) {
+				return err
+			}
+			if name != "" {
+				return ErrSlugTaken
+			}
+		}
+		if !created {
+			return fmt.Errorf("deploy: no free generated slug after %d attempts", slugAttempts)
+		}
+		if err := tx.Deploys().Create(ctx, dep); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return ErrPending
+			}
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		discard(f)
+		return nil, err
+	}
+	ok = true
+	s.launch(*site, *dep, f, zr, insp, true)
+	return &Result{Site: site, Deploy: dep}, nil
+}
+
+// Redeploy records a pending deploy for an existing site and runs it in the background.
+func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (*Result, error) {
+	if !CanManage(req.Principal, site) {
+		return nil, ErrForbidden
+	}
+	if !s.acquire() {
+		return nil, ErrBusy
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			s.release()
+		}
+	}()
+	f, zr, insp, err := s.prepare(req)
+	if err != nil {
+		return nil, err
+	}
+	now := s.Now()
+	lease := now.Add(s.LeaseTTL)
+	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,
+		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
+	if err := s.Store.Deploys().Create(ctx, dep); err != nil {
+		discard(f)
+		if errors.Is(err, store.ErrConflict) {
+			return nil, ErrPending
+		}
+		return nil, err
+	}
+	ok = true
+	s.launch(*site, *dep, f, zr, insp, false)
+	return &Result{Site: site, Deploy: dep}, nil
+}
+
+func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Principal) error {
+	if s.MaxSitesPerUser <= 0 || p.Admin {
+		return nil
+	}
+	n, err := st.Sites().CountLiveByOwner(ctx, p.UserID)
+	if err != nil {
+		return err
+	}
+	if n >= s.MaxSitesPerUser {
+		return ErrSiteLimit
+	}
+	return nil
+}
+
+// launch starts the background run. It is handed copies of the two rows rather than the pointers the
+// caller gets back in the Result, so nothing the run writes can race a handler still rendering them.
+func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew bool) {
+	if s.Metrics != nil {
+		s.Metrics.DeployStarted()
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.release()
+		defer os.Remove(f.Name())
+		defer f.Close()
+		s.run(site, dep, zr, insp, isNew)
+	}()
+}
+
+func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew bool) {
+	start := s.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
+	defer cancel()
+	log := s.Log.With("site", site.Slug, "deploy", dep.ID)
+
+	stopHeartbeat := s.heartbeat(ctx, dep.ID)
+	m, err := s.Uploader.Upload(ctx, zr, insp, site.ID, dep.ID, s.Limits)
+	// The lease vouches for work in progress, so it stops before the flip decides the outcome and
+	// long before this function can return: no renewal outlives the goroutine doing the uploading.
+	stopHeartbeat()
+	if err == nil {
+		err = s.flip(ctx, site.ID, dep.ID, m)
+	}
+	status := store.DeployLive
+	if err != nil {
+		status = store.DeployFailed
+		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+		s.fail(fctx, site.ID, dep.ID, isNew, err)
+		fcancel()
+		log.Warn("deploy failed", "error", err)
+	} else {
+		log.Info("deploy live", "files", m.FileCount, "bytes", m.TotalBytes)
+	}
+	if s.OnChange != nil {
+		s.OnChange(site.Slug)
+	}
+	if s.Metrics != nil {
+		s.Metrics.DeployFinished(string(status), dep.Source, s.Now().Sub(start))
+	}
+}
+
+// heartbeat renews the lease every LeaseTTL/4 until the returned func is called. That func waits for
+// the goroutine to be gone before it returns, so a renewal can never land after the work is over.
+func (s *Service) heartbeat(ctx context.Context, deployID string) func() {
+	hctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(s.LeaseTTL / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-hctx.Done():
+				return
+			case <-t.C:
+				if err := s.Store.Deploys().RenewLease(hctx, deployID, s.Now().Add(s.LeaseTTL)); err != nil {
+					s.Log.Warn("lease renewal failed", "deploy", deployID, "error", err)
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+// flip is spec section 9.1 step 8: one transaction makes the deploy live and repoints the site.
+func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest) error {
+	now := s.Now()
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		cur, err := tx.Sites().Get(ctx, siteID)
+		if err != nil {
+			return err
+		}
+		if cur.DeletedAt != nil {
+			return errors.New("site was deleted while the deploy was running")
+		}
+		// The row is re-read rather than trusted from memory: a lapsed lease lets the reaper mark this
+		// deploy failed and start removing its objects, and flipping a site onto that deploy would
+		// point it at a prefix being emptied.
+		dep, err := tx.Deploys().Get(ctx, deployID)
+		if err != nil {
+			return err
+		}
+		if dep.Status != store.DeployPending {
+			return fmt.Errorf("deploy is no longer pending, its lease lapsed and it was marked %s", dep.Status)
+		}
+		if cur.CurrentDeployID != nil {
+			prev, err := tx.Deploys().Get(ctx, *cur.CurrentDeployID)
+			if err == nil && prev.Status == store.DeployLive {
+				prev.Status = store.DeploySuperseded
+				prev.SupersededAt = &now
+				if err := tx.Deploys().Update(ctx, prev); err != nil {
+					return err
+				}
+			}
+		}
+		dep.Status = store.DeployLive
+		dep.FileCount = m.FileCount
+		dep.TotalBytes = m.TotalBytes
+		dep.FinishedAt = &now
+		dep.LeaseUntil = nil
+		if err := tx.Deploys().Update(ctx, dep); err != nil {
+			return err
+		}
+		cur.CurrentDeployID = &deployID
+		cur.ExpiresAt = retention.FromDays(cur.RetentionDays).ExpiresAt(now)
+		cur.UpdatedAt = now
+		// Update requires a live row, so a delete that lands between the check above and here fails
+		// the deploy with store.ErrNotFound instead of resurrecting the site.
+		return tx.Sites().Update(ctx, cur)
+	})
+}
+
+// fail is spec section 9.1 step 10. The objects go first: until the row says failed the janitor still
+// treats the deploy as in flight, so a crash between the two leaves work for it rather than orphans.
+func (s *Service) fail(ctx context.Context, siteID, deployID string, isNew bool, cause error) {
+	now := s.Now()
+	if err := DeleteDeployObjects(ctx, s.Blob, siteID, deployID); err != nil {
+		s.Log.Warn("cleanup after failed deploy incomplete, janitor will retry", "deploy", deployID, "error", err)
+	}
+	fresh, err := s.Store.Deploys().Get(ctx, deployID)
+	if err != nil {
+		s.Log.Error("could not load deploy to record its failure", "deploy", deployID, "error", err)
+	} else {
+		fresh.Status = store.DeployFailed
+		fresh.Error = cause.Error()
+		fresh.FinishedAt = &now
+		fresh.LeaseUntil = nil
+		if err := s.Store.Deploys().Update(ctx, fresh); err != nil {
+			s.Log.Error("could not record failed deploy", "deploy", deployID, "error", err)
+		}
+	}
+	if isNew {
+		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
+		// rather than waiting for its retention window. ErrNotFound means it is already gone.
+		if err := s.Store.Sites().SoftDelete(ctx, siteID, store.ReasonFailedFirstDeploy, now); err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
+		}
+	}
+}
