@@ -53,7 +53,7 @@ func Open(url string) (*DB, error) {
 func (d *DB) Users() store.UserRepo          { return &users{q: d.q} }
 func (d *DB) Identities() store.IdentityRepo { return &identities{q: d.q} }
 
-func (d *DB) Sites() store.SiteRepo { return nil } // replaced in Task 10
+func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q} }
 
 func (d *DB) Deploys() store.DeployRepo { return nil } // replaced in Task 11
 

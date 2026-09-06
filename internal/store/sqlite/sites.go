@@ -1,4 +1,217 @@
 package sqlite
 
-// sites is a placeholder so the package builds, the real repository lands in Task 10.
+import (
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
 type sites struct{ q querier }
+
+const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
+
+func scanSite(r scanner) (*store.Site, error) {
+	var s store.Site
+	var cur, deletedReason sql.NullString
+	var days sql.NullInt64
+	var expires, deleted, lease sql.NullString
+	var created, updated string
+	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &created, &updated, &deleted, &deletedReason, &lease); err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	if cur.Valid {
+		v := cur.String
+		s.CurrentDeployID = &v
+	}
+	if days.Valid {
+		v := int(days.Int64)
+		s.RetentionDays = &v
+	}
+	s.DeletedReason = deletedReason.String
+	var err error
+	if s.ExpiresAt, err = decNull(expires); err != nil {
+		return nil, err
+	}
+	if s.CreatedAt, err = dec(created); err != nil {
+		return nil, err
+	}
+	if s.UpdatedAt, err = dec(updated); err != nil {
+		return nil, err
+	}
+	if s.DeletedAt, err = decNull(deleted); err != nil {
+		return nil, err
+	}
+	if s.LeaseUntil, err = decNull(lease); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func scanSites(rows *sql.Rows) ([]store.Site, error) {
+	defer rows.Close()
+	var out []store.Site
+	for rows.Next() {
+		s, err := scanSite(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *s)
+	}
+	return out, rows.Err()
+}
+
+func (r *sites) Create(ctx context.Context, s *store.Site) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		s.ID, s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
+		enc(s.CreatedAt), enc(s.UpdatedAt), encPtr(s.DeletedAt), nullStr(s.DeletedReason), encPtr(s.LeaseUntil))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (r *sites) Get(ctx context.Context, id string) (*store.Site, error) {
+	return scanSite(r.q.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE id = ?`, id))
+}
+
+func (r *sites) GetBySlug(ctx context.Context, slug string) (*store.Site, error) {
+	return scanSite(r.q.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE slug = ? AND deleted_at IS NULL`, slug))
+}
+
+func (r *sites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
+	var n int
+	err := r.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sites WHERE owner_id = ? AND deleted_at IS NULL`, ownerID).Scan(&n)
+	return n, err
+}
+
+func (r *sites) Update(ctx context.Context, s *store.Site) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = ?, owner_id = ?, current_deploy_id = ?, retention_days = ?, expires_at = ?,
+		updated_at = ?, deleted_at = ?, deleted_reason = ?, lease_until = ? WHERE id = ?`,
+		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
+		enc(s.UpdatedAt), encPtr(s.DeletedAt), nullStr(s.DeletedReason), encPtr(s.LeaseUntil), s.ID)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = ?, deleted_reason = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
+		enc(at), reason, enc(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *sites) ClaimExpired(ctx context.Context, now time.Time, limit int) ([]store.Site, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE sites SET deleted_at = ?, deleted_reason = ?, updated_at = ?
+		WHERE id IN (SELECT id FROM sites WHERE expires_at IS NOT NULL AND expires_at < ? AND deleted_at IS NULL ORDER BY expires_at LIMIT ?)
+		RETURNING `+siteCols, enc(now), store.ReasonExpired, enc(now), enc(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanSites(rows)
+}
+
+func (r *sites) ClaimForPurge(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE sites SET lease_until = ?
+		WHERE id IN (SELECT id FROM sites WHERE deleted_at IS NOT NULL AND (lease_until IS NULL OR lease_until < ?) ORDER BY deleted_at LIMIT ?)
+		RETURNING `+siteCols, enc(leaseUntil), enc(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanSites(rows)
+}
+
+func (r *sites) HardDelete(ctx context.Context, id string) error {
+	res, err := r.q.ExecContext(ctx, `DELETE FROM sites WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// Listing: keyset pagination on (updated_at DESC, id DESC).
+
+func clampLimit(n int) int {
+	switch {
+	case n <= 0:
+		return 50
+	case n > 200:
+		return 200
+	}
+	return n
+}
+
+func encodeCursor(updatedAt, id string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(updatedAt + "|" + id))
+}
+
+func decodeCursor(c string) (updatedAt, id string, err error) {
+	if c == "" {
+		return "", "", nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return "", "", fmt.Errorf("store: bad cursor")
+	}
+	parts := strings.SplitN(string(b), "|", 2)
+	if len(parts) != 2 || len(parts[0]) != len(layout) {
+		return "", "", fmt.Errorf("store: bad cursor")
+	}
+	return parts[0], parts[1], nil
+}
+
+func (r *sites) list(ctx context.Context, where string, args []any, opts store.ListOptions) (store.Page[store.Site], error) {
+	limit := clampLimit(opts.Limit)
+	cu, cid, err := decodeCursor(opts.Cursor)
+	if err != nil {
+		return store.Page[store.Site]{}, err
+	}
+	conds := []string{"deleted_at IS NULL"}
+	if where != "" {
+		conds = append(conds, where)
+	}
+	if opts.Query != "" {
+		conds = append(conds, "slug LIKE ?")
+		args = append(args, "%"+strings.ToLower(opts.Query)+"%")
+	}
+	if cu != "" {
+		conds = append(conds, "(updated_at < ? OR (updated_at = ? AND id < ?))")
+		args = append(args, cu, cu, cid)
+	}
+	args = append(args, limit+1)
+	rows, err := r.q.QueryContext(ctx, `SELECT `+siteCols+` FROM sites WHERE `+strings.Join(conds, " AND ")+
+		` ORDER BY updated_at DESC, id DESC LIMIT ?`, args...)
+	if err != nil {
+		return store.Page[store.Site]{}, err
+	}
+	items, err := scanSites(rows)
+	if err != nil {
+		return store.Page[store.Site]{}, err
+	}
+	page := store.Page[store.Site]{Items: items}
+	if len(items) > limit {
+		last := items[limit-1]
+		page.Items = items[:limit]
+		page.NextCursor = encodeCursor(enc(last.UpdatedAt), last.ID)
+	}
+	return page, nil
+}
+
+func (r *sites) ListByOwner(ctx context.Context, ownerID string, opts store.ListOptions) (store.Page[store.Site], error) {
+	return r.list(ctx, "owner_id = ?", []any{ownerID}, opts)
+}
+
+func (r *sites) ListAll(ctx context.Context, opts store.ListOptions) (store.Page[store.Site], error) {
+	return r.list(ctx, "", nil, opts)
+}
