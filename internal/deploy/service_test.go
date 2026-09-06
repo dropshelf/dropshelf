@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -36,6 +37,32 @@ func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opt
 		return g.fail
 	}
 	return g.Store.Put(ctx, key, r, size, opts)
+}
+
+// leaseStore wraps a store to watch the heartbeat: it counts renewals and can fail every one of them.
+// A fixed clock writes the same lease_until every time, so counting the calls is the only way to see
+// that the heartbeat is alive.
+type leaseStore struct {
+	store.Store
+	renews atomic.Int32
+	fail   error // set before the run starts, never while it is going
+}
+
+func (l *leaseStore) Deploys() store.DeployRepo {
+	return &leaseDeploys{DeployRepo: l.Store.Deploys(), owner: l}
+}
+
+type leaseDeploys struct {
+	store.DeployRepo
+	owner *leaseStore
+}
+
+func (d *leaseDeploys) RenewLease(ctx context.Context, id string, until time.Time) error {
+	d.owner.renews.Add(1)
+	if d.owner.fail != nil {
+		return d.owner.fail
+	}
+	return d.DeployRepo.RenewLease(ctx, id, until)
 }
 
 // lostAck wraps a store whose transactions commit and then report an error, the shape of a commit
@@ -362,4 +389,33 @@ func TestFailureLeavesADeployThatWentLiveAlone(t *testing.T) {
 	superseded, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeploySuperseded, superseded.Status)
+}
+
+// A run whose renewals keep failing has lost its lease, and a lapsed lease is the janitor's to claim.
+// The run must stop and fail rather than upload on and flip the site onto a deploy it no longer owns.
+func TestRunAbandonsWhenItCannotRenewItsLease(t *testing.T) {
+	e := newEnv(t, 4)
+	ls := &leaseStore{Store: e.st, fail: errors.New("db unreachable")}
+	e.svc.Store = ls
+	e.svc.LeaseTTL = 40 * time.Millisecond // four renewal intervals of 10ms
+	e.blob.hold = make(chan struct{})
+
+	res, err := e.create(t, e.admin, "abandoned", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return ls.renews.Load() >= 4 }, 5*time.Second, 2*time.Millisecond,
+		"the heartbeat keeps trying until the failures span a whole lease")
+	close(e.blob.hold)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "lease expired", "the recorded cause is the lease, not what the upload happened to report")
+	require.Nil(t, d.LeaseUntil)
+
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.Nil(t, site.CurrentDeployID, "a run that lost its lease never flips the site")
+	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
 }

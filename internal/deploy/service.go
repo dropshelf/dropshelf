@@ -29,6 +29,10 @@ var (
 	ErrPending   = errors.New("deploy: a deploy is already in progress")
 	ErrSiteLimit = errors.New("deploy: site limit reached")
 	ErrForbidden = errors.New("deploy: not the owner")
+	// ErrLeaseLost ends a run whose lease this replica could no longer renew. The deploy belongs to
+	// whoever claims the lapsed lease next, so this run stops rather than finishing work it no longer
+	// owns.
+	ErrLeaseLost = errors.New("deploy: lease expired while the deploy was running")
 )
 
 // defaultRunTimeout bounds one background deploy.
@@ -47,6 +51,10 @@ const (
 	rowTimeout     = 5 * time.Second
 	cleanupTimeout = 30 * time.Second
 )
+
+// renewDivisor sets the heartbeat's interval as a fraction of the lease TTL, and with it how many
+// consecutive failed renewals span a whole lease.
+const renewDivisor = 4
 
 // slugAttempts is how many generated names Create tries before giving up. Each collision means the
 // generator hit one of the few thousand live slugs, so five failures in a row is a signal, not noise.
@@ -334,12 +342,16 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 	defer cancel()
 	log := s.Log.With("site", site.Slug, "deploy", dep.ID)
 
-	stopHeartbeat := s.heartbeat(ctx, dep.ID)
+	stopHeartbeat := s.heartbeat(ctx, cancel, dep.ID)
 	m, err := s.Uploader.Upload(ctx, zr, insp, site.ID, dep.ID, s.Limits)
 	// The lease vouches for work in progress, so it stops before the flip decides the outcome and
 	// long before this function can return: no renewal outlives the goroutine doing the uploading.
-	stopHeartbeat()
-	if err == nil {
+	if lostLease := stopHeartbeat(); lostLease {
+		// Whatever the upload reported, the reason this run is over is the lease. Reaching the flip
+		// with a lapsed lease is what would let a stale write turn a live deploy back into a failed
+		// one, so the outcome is decided here instead.
+		err = ErrLeaseLost
+	} else if err == nil {
 		err = s.flip(ctx, site.ID, dep.ID, m)
 	}
 	status := store.DeployLive
@@ -358,27 +370,51 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 	}
 }
 
-// heartbeat renews the lease every LeaseTTL/4 until the returned func is called. That func waits for
-// the goroutine to be gone before it returns, so a renewal can never land after the work is over.
-func (s *Service) heartbeat(ctx context.Context, deployID string) func() {
+// heartbeat renews the lease every LeaseTTL/renewDivisor until the returned func is called. That func
+// waits for the goroutine to be gone before it returns, so a renewal can never land after the work is
+// over, and reports whether the lease was lost.
+//
+// A lease that cannot be renewed is a lease this replica no longer holds. Once consecutive failures
+// have spanned the whole TTL the janitor is free to claim the deploy, so abandon is called and the
+// run stops rather than uploading on into a race for the site pointer. Any success resets the count:
+// what matters is an unbroken run of failures, not their total.
+func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, deployID string) func() bool {
 	hctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
+	interval := s.LeaseTTL / renewDivisor
+	attempts := int(s.LeaseTTL / interval)
+	lost := false
 	go func() {
 		defer close(done)
-		t := time.NewTicker(s.LeaseTTL / 4)
+		t := time.NewTicker(interval)
 		defer t.Stop()
+		failures := 0
 		for {
 			select {
 			case <-hctx.Done():
 				return
 			case <-t.C:
-				if err := s.Store.Deploys().RenewLease(hctx, deployID, s.Now().Add(s.LeaseTTL)); err != nil {
-					s.Log.Warn("lease renewal failed", "deploy", deployID, "error", err)
+				err := s.Store.Deploys().RenewLease(hctx, deployID, s.Now().Add(s.LeaseTTL))
+				if err == nil {
+					failures = 0
+					continue
+				}
+				if hctx.Err() != nil {
+					return // the run is already over; a cancelled renewal says nothing about the lease
+				}
+				failures++
+				s.Log.Warn("lease renewal failed", "deploy", deployID, "consecutive", failures, "error", err)
+				if failures >= attempts {
+					s.Log.Error("lease can no longer be renewed, abandoning the deploy", "deploy", deployID)
+					lost = true
+					abandon()
+					return
 				}
 			}
 		}
 	}()
-	return func() { cancel(); <-done }
+	// lost is written before done is closed and read after it, so the channel orders the two.
+	return func() bool { cancel(); <-done; return lost }
 }
 
 // flip is spec section 9.1 step 8: one transaction makes the deploy live and repoints the site.
