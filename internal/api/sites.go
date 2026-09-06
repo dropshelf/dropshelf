@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
@@ -103,10 +104,13 @@ func (h *handlers) requireZip(w http.ResponseWriter, r *http.Request) bool {
 }
 
 // uploadRequest hands the body to the deploy service unread, wrapped so it cannot exceed the limit.
+// The deadlines come from time.Now, never from h.Now: they are socket deadlines the runtime compares
+// against the real clock, so an injected clock that is behind or ahead of the wall clock would set
+// them in the past and kill every upload mid-body.
 func (h *handlers) uploadRequest(w http.ResponseWriter, r *http.Request) deploy.Request {
 	rc := http.NewResponseController(w)
-	_ = rc.SetReadDeadline(h.Now().Add(h.UploadTimeout))
-	_ = rc.SetWriteDeadline(h.Now().Add(h.UploadTimeout))
+	_ = rc.SetReadDeadline(time.Now().Add(h.UploadTimeout))
+	_ = rc.SetWriteDeadline(time.Now().Add(h.UploadTimeout))
 	p := principal(r)
 	source := "web"
 	if p.Kind == auth.KindToken {

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -456,6 +457,47 @@ func TestCSRFRules(t *testing.T) {
 
 	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/me", user: "alice", noOrigin: true})
 	require.Equal(t, 200, rr.Code, "safe methods need no Origin")
+}
+
+// incompressible returns n bytes deflate cannot shrink, so a zip built from them is about as large
+// on the wire as the payload.
+func incompressible(n int) string {
+	b := make([]byte, n)
+	x := uint32(1)
+	for i := range b {
+		x = x*1664525 + 1013904223
+		b[i] = byte(x >> 24)
+	}
+	return string(b)
+}
+
+// TestUploadDeadlinesUseWallClock drives a real upload over a real listener while the handlers run on
+// the fixture's fixed clock, which sits in the past. A socket deadline is wall-clock by definition, so
+// taking it from the injectable clock puts it behind the current time and the connection dies mid-body:
+// the client sees EOF instead of 202. httptest.ResponseRecorder cannot catch this, because both
+// deadline setters answer ErrNotSupported there and the handler discards the result.
+func TestUploadDeadlinesUseWallClock(t *testing.T) {
+	f := newFixture(t)
+	require.True(t, f.now.Before(time.Now()), "the premise: the fixture clock is behind the wall clock")
+	srv := httptest.NewServer(f.h)
+	t.Cleanup(srv.Close)
+
+	// Bigger than the server's read buffer, so the body cannot already be buffered by the time the
+	// handler sets the read deadline.
+	body := zipOf(t, map[string]string{"index.html": incompressible(300 << 10)})
+	require.Greater(t, len(body), 256<<10, "the body must outlast the server's read buffer")
+	req, err := http.NewRequest("POST", srv.URL+"/api/v1/sites?slug=wall&retention=30d", strings.NewReader(body))
+	require.NoError(t, err)
+	req.Header.Set("X-Test-User", "alice")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/zip")
+
+	res, err := srv.Client().Do(req)
+	require.NoError(t, err, "a fixed clock must not put the socket deadline in the past")
+	defer res.Body.Close()
+	out, _ := io.ReadAll(res.Body)
+	require.Equal(t, 202, res.StatusCode, string(out))
+	f.svc.Wait()
 }
 
 func TestDeployWaitCapAndTimeout(t *testing.T) {
