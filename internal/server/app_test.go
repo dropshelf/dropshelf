@@ -142,16 +142,23 @@ func TestRequestIDIsOutermost(t *testing.T) {
 
 // TestMetricsRouteLabel pins that Metrics.HTTP sits directly around a mux: r.Pattern is set on the
 // request pointer the mux receives, so anything doing r.WithContext in between empties the label.
+// The API's own routes reach the label through auth.Require, which copies the pattern its inner mux
+// matched back onto the request the metrics middleware is holding.
 func TestMetricsRouteLabel(t *testing.T) {
 	app := buildApp(t, devConfig(t))
 	h := app.Handler()
 	do(h, "GET", "drop.localhost:8080", "/api/v1/me", nil, nil)
+	do(h, "GET", "drop.localhost:8080", "/api/v1/sites", nil, nil)
+	do(h, "GET", "drop.localhost:8080", "/api/v1/nothing", nil, nil)
 	do(h, "GET", "drop.localhost:8080", "/", nil, nil)
 	do(h, "GET", "nothing.drop.localhost:8080", "/", nil, nil)
 
 	mrr := httptest.NewRecorder()
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	body := mrr.Body.String()
+	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/me"}`)
+	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/sites"}`)
+	// The catch-all keeps every unknown API path in one series rather than one per path.
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="/api/v1/"}`)
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /{$}"}`)
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="site",route="site"}`)

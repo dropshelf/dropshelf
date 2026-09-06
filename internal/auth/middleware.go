@@ -16,7 +16,13 @@ func Require(a Authenticator, onFail http.Handler) func(http.Handler) http.Handl
 				onFail.ServeHTTP(w, r)
 				return
 			}
-			next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
+			// The principal has to go in the context, and WithContext hands the mux below a copy, so
+			// the pattern that mux matches is set on the copy and the metrics middleware above, which
+			// reads r.Pattern off the original, would see nothing but the subtree the API is mounted
+			// on. Copying the pattern back is what gives the API per-endpoint latency.
+			r2 := r.WithContext(WithPrincipal(r.Context(), p))
+			next.ServeHTTP(w, r2)
+			r.Pattern = r2.Pattern
 		})
 	}
 }
