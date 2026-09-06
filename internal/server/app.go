@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/api"
@@ -56,12 +58,48 @@ type App struct {
 func OpenStore(cfg *config.Config) (store.Store, error) {
 	switch cfg.Database.Driver {
 	case "sqlite":
+		// sqlite.Open does not create the directory its URL points into, so a fresh clone or a fresh
+		// volume fails on the first open. Making it here rather than in the Makefile's run target is
+		// what gives the same behaviour to anyone who starts the binary.
+		if err := ensureDBDir(cfg.Database.URL); err != nil {
+			return nil, err
+		}
 		return sqlite.Open(cfg.Database.URL)
 	case "postgres":
 		return nil, errors.New("database.driver postgres arrives in Plan 2; use sqlite")
 	default:
 		return nil, fmt.Errorf("unknown database.driver %q", cfg.Database.Driver)
 	}
+}
+
+// ensureDBDir creates the parent directory of a file: database URL. Anything else is left alone: a
+// URL with another scheme, an in-memory database, and a bare filename with no directory of its own.
+// The URL is parsed rather than trimmed, because a relative one such as file:.dropshelf-dev/o.db
+// carries its path in Opaque while an absolute one carries it in Path.
+func ensureDBDir(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" {
+		return nil
+	}
+	p := u.Path
+	if u.Opaque != "" {
+		p = u.Opaque
+		if unescaped, err := url.PathUnescape(p); err == nil {
+			p = unescaped
+		}
+	}
+	// ":memory:" and mode=memory name a database with no file behind it at all.
+	if p == "" || strings.HasPrefix(p, ":memory:") || u.Query().Get("mode") == "memory" {
+		return nil
+	}
+	dir := filepath.Dir(p)
+	if dir == "." || dir == string(filepath.Separator) {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("database dir: %w", err)
+	}
+	return nil
 }
 
 func openBlob(cfg *config.Config) (blob.Store, error) {

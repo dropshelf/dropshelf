@@ -46,6 +46,45 @@ log: { level: warn, format: text }
 	return c
 }
 
+// A fresh clone, or a fresh volume, has nothing at the path the database URL names. sqlite.Open does
+// not create it, so the directory is made here rather than in the run target, which is what makes the
+// binary work for anyone who starts it and not only for make run.
+func TestOpenStoreCreatesTheDatabaseDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state", "nested")
+	c := devConfig(t)
+	c.Database.URL = "file:" + filepath.Join(dir, "dropshelf.db")
+	st, err := OpenStore(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	require.FileExists(t, filepath.Join(dir, "dropshelf.db"))
+}
+
+// The dev config's URL is relative, which url.Parse reports as an opaque path rather than a Path.
+func TestOpenStoreCreatesTheDatabaseDirectoryForARelativeURL(t *testing.T) {
+	t.Chdir(t.TempDir())
+	c := devConfig(t)
+	c.Database.URL = "file:.dropshelf-dev/dropshelf.db"
+	st, err := OpenStore(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	require.FileExists(t, filepath.Join(".dropshelf-dev", "dropshelf.db"))
+}
+
+// Nothing is created for a URL with no directory of its own, and nothing at all for a driver whose
+// URL is not a path.
+func TestOpenStoreLeavesOtherURLsAlone(t *testing.T) {
+	c := devConfig(t)
+	c.Database.Driver = "postgres"
+	c.Database.URL = "postgres://user@host:5432/dropshelf"
+	_, err := OpenStore(c)
+	require.ErrorContains(t, err, "postgres arrives in Plan 2")
+
+	require.NoError(t, ensureDBDir("file::memory:"))
+	require.NoError(t, ensureDBDir("file:dropshelf.db?mode=memory"))
+	require.NoError(t, ensureDBDir("postgres://user@host:5432/dropshelf"))
+	require.NoDirExists(t, "dropshelf.db")
+}
+
 func buildApp(t *testing.T, c *config.Config) *App {
 	t.Helper()
 	app, err := Build(context.Background(), c, quietLogger())
