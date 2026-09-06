@@ -86,7 +86,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Step 2: resolve the site.
 	site, err := h.sites.Get(r.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
-		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	if err != nil {
@@ -95,15 +95,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if site.DeletedAt != nil {
-		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason), When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason), When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	if site.ExpiresAt != nil && !now.Before(*site.ExpiresAt) {
-		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "expired", When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "expired", When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	if site.CurrentDeployID == nil {
-		RenderPublishing(w, slug)
+		h.publishingPage(w, slug)
 		return
 	}
 
@@ -127,11 +127,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			loc += "?" + r.URL.RawQuery
 		}
 		w.Header().Set("Cache-Control", "private, no-cache")
+		// http.Redirect writes a short HTML body of its own, so the redirect is a site-host response
+		// like any other and carries the same ban on sniffing.
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		http.Redirect(w, r, loc, http.StatusFound)
 		return
 	}
 	if res.Path == "" {
-		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "path", DashboardURL: h.cfg.DashboardURL})
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "path", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 
@@ -145,7 +148,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("ETag", etag)
 	hdr.Set("Cache-Control", "private, no-cache")
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	hdr.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+	hdr.Set("Referrer-Policy", referrerPolicy)
 
 	if res.Custom404 {
 		h.serveCustom404(w, r, key, res.Entry)
@@ -169,6 +172,22 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rd := blob.NewRangeReader(r.Context(), h.blob, key, res.Entry.Size)
 	defer rd.Close()
 	http.ServeContent(w, r, "", modTime, rd)
+}
+
+// referrerPolicy is sent on every site-host response that has a body of its own.
+const referrerPolicy = "strict-origin-when-cross-origin"
+
+// notFoundPage and publishingPage render the branded pages with the one header pages.go does not set.
+// The policy belongs to the site host rather than to the templates, so it is applied here and
+// pages.go stays a renderer that any caller can use.
+func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
+	w.Header().Set("Referrer-Policy", referrerPolicy)
+	RenderNotFound(w, http.StatusNotFound, d)
+}
+
+func (h *Handler) publishingPage(w http.ResponseWriter, slug string) {
+	w.Header().Set("Referrer-Policy", referrerPolicy)
+	RenderPublishing(w, slug)
 }
 
 func reasonOf(deletedReason string) string {

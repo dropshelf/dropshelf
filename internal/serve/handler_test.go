@@ -132,6 +132,7 @@ func TestServeFileHeadersAndConditional(t *testing.T) {
 	require.Equal(t, 302, rr.Code)
 	require.Equal(t, "/docs/", rr.Header().Get("Location"))
 	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"), "http.Redirect writes an HTML body of its own")
 	rr = f.get("GET", "site", "/docs?x=1", nil)
 	require.Equal(t, "/docs/?x=1", rr.Header().Get("Location"))
 	rr = f.get("GET", "site", "/docs/", nil)
@@ -240,12 +241,23 @@ func TestServeSingleflight(t *testing.T) {
 	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest and object each fetched exactly once for 25 concurrent misses")
 }
 
+// requirePageHeaders pins the headers the branded pages share with every other site-host response.
+// The page renderers are shared code, so the site host sets the policy the templates know nothing about.
+func requirePageHeaders(t *testing.T, rr *httptest.ResponseRecorder) {
+	t.Helper()
+	require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
+	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
+}
+
 func TestServeSiteStates(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	rr := f.get("GET", "nothing", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "No site at this address")
 	require.Contains(t, rr.Body.String(), "https://drop.example.com")
+	requirePageHeaders(t, rr)
 
 	ctx := context.Background()
 	days := 1
@@ -255,6 +267,7 @@ func TestServeSiteStates(t *testing.T) {
 	rr = f.get("GET", "pending", "/", nil)
 	require.Equal(t, 503, rr.Code)
 	require.Equal(t, "2", rr.Header().Get("Retry-After"))
+	requirePageHeaders(t, rr)
 
 	f.publish(t, "old", map[string]string{"index.html": "x"})
 	past := f.now.Add(-time.Minute)
@@ -264,6 +277,7 @@ func TestServeSiteStates(t *testing.T) {
 	rr = f.get("GET", "old", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "expired")
+	requirePageHeaders(t, rr)
 
 	f.publish(t, "gone", map[string]string{"index.html": "x"})
 	require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, store.ReasonDeleted, f.now))
@@ -271,6 +285,7 @@ func TestServeSiteStates(t *testing.T) {
 	rr = f.get("GET", "gone", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "No site at this address", "deleted rows are invisible by slug, so the generic page shows")
+	requirePageHeaders(t, rr)
 }
 
 func TestServeChallengesUnauthenticated(t *testing.T) {
