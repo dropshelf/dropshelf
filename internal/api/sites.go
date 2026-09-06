@@ -1,10 +1,16 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -78,25 +84,168 @@ func (h *handlers) getSite(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site))
 }
 
-// The write paths arrive in task 24. They are mounted now so the router is complete and the routes
-// answer something honest in the meantime.
+// requireZip is the upload gate. The CSRF middleware has already narrowed the media type to json or
+// zip, so this is what makes an upload route zip-only. The Content-Length check is deliberately here,
+// before anything reads the body: a declared size over the limit is refused without spooling a byte.
+// A request that declares nothing, or lies, is still bounded by the MaxBytesReader below and by the
+// deploy service's own copy limit.
+func (h *handlers) requireZip(w http.ResponseWriter, r *http.Request) bool {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mt != "application/zip" {
+		WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Upload the site as application/zip.")
+		return false
+	}
+	if r.ContentLength > h.MaxZipBytes {
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "Zip too large", fmt.Sprintf("The limit is %d bytes.", h.MaxZipBytes))
+		return false
+	}
+	return true
+}
 
+// uploadRequest hands the body to the deploy service unread, wrapped so it cannot exceed the limit.
+func (h *handlers) uploadRequest(w http.ResponseWriter, r *http.Request) deploy.Request {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(h.Now().Add(h.UploadTimeout))
+	_ = rc.SetWriteDeadline(h.Now().Add(h.UploadTimeout))
+	p := principal(r)
+	source := "web"
+	if p.Kind == auth.KindToken {
+		source = "api"
+	}
+	return deploy.Request{Principal: p, Body: http.MaxBytesReader(w, r.Body, h.MaxZipBytes), ContentLength: r.ContentLength, Source: source}
+}
+
+// writeDeployError renders a failed deploy attempt. The MaxBytesReader case is separate because it is
+// the one error that arrives with the connection mid-body: the rest of the upload is never read, so
+// the connection is closed rather than left desynchronised for the next request on it.
+func (h *handlers) writeDeployError(w http.ResponseWriter, r *http.Request, err error) {
+	var mbe *http.MaxBytesError
+	if errors.As(err, &mbe) {
+		w.Header().Set("Connection", "close")
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "Zip too large", fmt.Sprintf("The limit is %d bytes.", h.MaxZipBytes))
+		return
+	}
+	if errors.Is(err, deploy.ErrBusy) {
+		w.Header().Set("Retry-After", "5")
+	}
+	writeErr(w, r, err)
+}
+
+// createSite takes a zip and answers 202: the rows exist and the upload runs in the background, so the
+// client polls GET /deploys/{id} for the outcome rather than being told the site is already live.
 func (h *handlers) createSite(w http.ResponseWriter, r *http.Request) {
-	WriteProblem(w, r, http.StatusNotImplemented, "Not implemented", "This route is not available yet.")
+	if !h.requireZip(w, r) {
+		return
+	}
+	req := h.uploadRequest(w, r)
+	req.Slug = r.URL.Query().Get("slug")
+	req.Retention = r.URL.Query().Get("retention")
+	res, err := h.Deploys.Create(r.Context(), req)
+	if err != nil {
+		h.writeDeployError(w, r, err)
+		return
+	}
+	h.changed(res.Site.Slug)
+	b := newReprBuilder(h.Store, h.SiteURL)
+	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), res.Site)})
 }
 
-func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
-	WriteProblem(w, r, http.StatusNotImplemented, "Not implemented", "This route is not available yet.")
-}
-
-func (h *handlers) deleteSite(w http.ResponseWriter, r *http.Request) {
-	WriteProblem(w, r, http.StatusNotImplemented, "Not implemented", "This route is not available yet.")
-}
-
+// redeploy replaces the contents of an existing site. Ownership is checked before the media type so a
+// stranger learns nothing about the site from the shape of the rejection.
 func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
-	WriteProblem(w, r, http.StatusNotImplemented, "Not implemented", "This route is not available yet.")
+	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if !deploy.CanManage(principal(r), site) {
+		writeErr(w, r, deploy.ErrForbidden)
+		return
+	}
+	if !h.requireZip(w, r) {
+		return
+	}
+	res, err := h.Deploys.Redeploy(r.Context(), site, h.uploadRequest(w, r))
+	if err != nil {
+		h.writeDeployError(w, r, err)
+		return
+	}
+	b := newReprBuilder(h.Store, h.SiteURL)
+	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), site)})
 }
 
-func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
-	WriteProblem(w, r, http.StatusNotImplemented, "Not implemented", "This route is not available yet.")
+// patchSite changes retention. The value goes through the instance rules, so a client cannot pin a
+// site on an instance that forbids pinning or ask for more days than maxCustom allows.
+func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
+	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if !deploy.CanManage(principal(r), site) {
+		writeErr(w, r, deploy.ErrForbidden)
+		return
+	}
+	var body struct {
+		Retention *string `json:"retention"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.Retention == nil {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"retention": "30d" | "pinned"}.`)
+		return
+	}
+	policy, err := h.Retention.Parse(*body.Retention)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	now := h.Now()
+	site.RetentionDays = policy.Days
+	site.ExpiresAt = policy.ExpiresAt(now)
+	site.UpdatedAt = now
+	if err := h.Store.Sites().Update(r.Context(), site); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	h.changed(site.Slug)
+	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site))
+}
+
+// deleteSite is a soft delete: the row is marked and the reaper purges the objects and rows later.
+// A deploy still in flight refuses the delete rather than racing it. The upload would go on writing
+// objects under a site the caller has been told is gone, and the reaper would have to defer the purge
+// until it finished, so the honest answer is that the site is busy.
+func (h *handlers) deleteSite(w http.ResponseWriter, r *http.Request) {
+	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if !deploy.CanManage(principal(r), site) {
+		writeErr(w, r, deploy.ErrForbidden)
+		return
+	}
+	deps, err := h.Store.Deploys().ListBySite(r.Context(), site.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	for _, d := range deps {
+		if d.Status == store.DeployPending {
+			writeErr(w, r, deploy.ErrPending)
+			return
+		}
+	}
+	if err := h.Store.Sites().SoftDelete(r.Context(), site.ID, store.ReasonDeleted, h.Now()); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	h.changed(site.Slug)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// changed tells the slug cache the site host reads that this name's answer is stale.
+func (h *handlers) changed(slug string) {
+	if h.OnChange != nil {
+		h.OnChange(slug)
+	}
 }

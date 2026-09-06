@@ -125,19 +125,19 @@ func zipOf(t *testing.T, files map[string]string) string {
 	return buf.String()
 }
 
-// deploySite puts a live site in the store. It drives the deploy service directly because POST
-// /api/v1/sites arrives with the write paths in task 24, while the read paths need sites now.
+// deploySite puts a live site in the store by driving the real create route, so every test that needs
+// a site exercises the same path a client takes.
 func (f *fixture) deploySite(t *testing.T, user, slugName string) string {
 	t.Helper()
-	body := zipOf(t, map[string]string{"index.html": "<h1>" + slugName + "</h1>"})
-	res, err := f.svc.Create(context.Background(), deploy.Request{Principal: *f.users[user], Slug: slugName,
-		Retention: "30d", Body: bytes.NewReader([]byte(body)), ContentLength: int64(len(body)), Source: "web"})
-	require.NoError(t, err)
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites?slug=" + slugName + "&retention=30d", user: user,
+		body: zipOf(t, map[string]string{"index.html": "<h1>" + slugName + "</h1>"}), contentType: "application/zip"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	id := out["deploy"].(map[string]any)["id"].(string)
 	f.svc.Wait()
-	dep, err := f.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	dep, err := f.st.Deploys().Get(context.Background(), id)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, dep.Status, "fixture deploy did not go live")
-	return res.Deploy.ID
+	return id
 }
 
 func TestMe(t *testing.T) {
@@ -325,4 +325,146 @@ func TestMapError(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDeployLifecycle(t *testing.T) {
+	f := newFixture(t)
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites?slug=hello&retention=30d", user: "alice",
+		body: zipOf(t, map[string]string{"index.html": "<h1>hi</h1>"}), contentType: "application/zip"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	dep := out["deploy"].(map[string]any)
+	site := out["site"].(map[string]any)
+	require.Equal(t, "pending", dep["status"])
+	require.Equal(t, "https://hello.drop.example.com", site["url"])
+	id := dep["id"].(string)
+
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id + "?wait=5s", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "live", out["status"])
+	require.Equal(t, float64(1), out["fileCount"])
+	require.Equal(t, "hello", out["site"].(map[string]any)["slug"])
+	require.NotNil(t, out["site"].(map[string]any)["expiresAt"])
+
+	rr, out = f.do(t, call{method: "PATCH", path: "/api/v1/sites/hello", user: "alice", body: `{"retention":"pinned"}`})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.Equal(t, "pinned", out["retention"])
+	require.Nil(t, out["expiresAt"])
+
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites/hello/deploys", user: "alice",
+		body: zipOf(t, map[string]string{"index.html": "v2"}), contentType: "application/zip"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	id2 := out["deploy"].(map[string]any)["id"].(string)
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id2 + "?wait=5s", user: "alice"})
+	require.Equal(t, "live", out["status"])
+	require.Equal(t, id2, out["site"].(map[string]any)["currentDeploy"].(map[string]any)["id"])
+
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/sites/hello", user: "alice"})
+	require.Equal(t, 204, rr.Code)
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/sites/hello", user: "alice"})
+	require.Equal(t, 404, rr.Code)
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id, user: "alice"})
+	require.Equal(t, 200, rr.Code, "deploy rows stay readable until the reaper purges them")
+	require.Equal(t, "superseded", out["status"])
+}
+
+func TestDeployErrors(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "mine")
+
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites?slug=mine", user: "bob",
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 409, rr.Code)
+	require.Equal(t, "Slug taken", out["title"])
+
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites?slug=admin", user: "bob",
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 409, rr.Code)
+	require.Equal(t, "Slug reserved", out["title"])
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites?slug=Bad", user: "bob",
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 400, rr.Code)
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites?retention=999d", user: "bob",
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 400, rr.Code)
+
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites", user: "bob",
+		body: zipOf(t, map[string]string{"../evil": "x"}), contentType: "application/zip"})
+	require.Equal(t, 422, rr.Code)
+	require.Equal(t, "Zip rejected", out["title"])
+	require.Contains(t, out["detail"], "..")
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites", user: "bob", body: "not a zip", contentType: "application/zip"})
+	require.Equal(t, 422, rr.Code)
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites", user: "bob", body: `{"x":1}`, contentType: "application/json"})
+	require.Equal(t, 415, rr.Code, "uploads must be application/zip")
+
+	big := bytes.Repeat([]byte("a"), 2<<20)
+	req := httptest.NewRequest("POST", origin+"/api/v1/sites", bytes.NewReader(big))
+	req.Header.Set("X-Test-User", "bob")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/zip")
+	rr = httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	require.Equal(t, 413, rr.Code)
+
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/mine", user: "bob", body: `{"retention":"1d"}`})
+	require.Equal(t, 403, rr.Code, "not the owner")
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/sites/mine", user: "bob"})
+	require.Equal(t, 403, rr.Code)
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/mine", user: "admin", body: `{"retention":"1d"}`})
+	require.Equal(t, 200, rr.Code, "admins may")
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/mine", user: "alice", body: `{"retention":"bogus"}`})
+	require.Equal(t, 400, rr.Code)
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/mine", user: "alice", body: `{"retention":`})
+	require.Equal(t, 400, rr.Code)
+
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/deploys/nope", user: "alice"})
+	require.Equal(t, 404, rr.Code)
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/deploys/nope?wait=abc", user: "alice"})
+	require.Equal(t, 400, rr.Code)
+}
+
+func TestCSRFRules(t *testing.T) {
+	f := newFixture(t)
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites", user: "alice", noOrigin: true,
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 403, rr.Code)
+	require.Equal(t, "Cross-origin request rejected", out["title"])
+
+	req := httptest.NewRequest("POST", origin+"/api/v1/sites", bytes.NewReader([]byte("x")))
+	req.Header.Set("X-Test-User", "alice")
+	req.Header.Set("Origin", "https://evil.drop.example.com")
+	req.Header.Set("Content-Type", "application/zip")
+	rr = httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	require.Equal(t, 403, rr.Code, "sibling subdomain origin is rejected")
+
+	// The 415 and the 403 have to stay distinguishable on the same route. A misspelt media type in the
+	// CSRF middleware would turn every 415 into a 403 and nothing else would notice. The detail is
+	// asserted because the upload gate answers 415 too: only the middleware's wording proves that the
+	// content-type branch of the CSRF dispatch is what ran.
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
+	require.Equal(t, 415, rr.Code)
+	require.Equal(t, "Unsupported media type", out["title"])
+	require.Equal(t, "Use application/json or application/zip.", out["detail"])
+
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/x", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
+	require.Equal(t, 415, rr.Code)
+
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/me", user: "alice", noOrigin: true})
+	require.Equal(t, 200, rr.Code, "safe methods need no Origin")
+}
+
+func TestDeployWaitCapAndTimeout(t *testing.T) {
+	f := newFixture(t)
+	f.svc.MaxConcurrent = 1
+	id := f.deploySite(t, "alice", "w")
+	start := time.Now()
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id + "?wait=30s", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "live", out["status"])
+	require.Less(t, time.Since(start), 2*time.Second, "terminal deploys return at once regardless of wait")
 }
