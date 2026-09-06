@@ -225,6 +225,46 @@ func TestServeStreamedAndCachedHeadersAgree(t *testing.T) {
 	require.Equal(t, "bytes", cached.Get("Accept-Ranges"))
 }
 
+// TestServeCustom404CrossesTheCacheThreshold pins that a deploy's own 404.html obeys the object cache
+// threshold like every other file. Buffering a page above MaxObjectBytes would read the whole thing
+// into the LRU on each cold miss and evict the hot objects it lands among, and a page above the whole
+// cache bound would be dropped by Add and re-read on every 404 that site serves. The visitor must not
+// be able to tell which branch answered, so the two are compared header for header.
+func TestServeCustom404CrossesTheCacheThreshold(t *testing.T) {
+	body := "a custom 404 page"
+	answer := func(maxObject int64, method string) *httptest.ResponseRecorder {
+		f := newFixture(t, nil, maxObject)
+		f.publish(t, "cust", map[string]string{"index.html": "root", "404.html": body})
+		rr := f.get(method, "cust", "/missing", nil)
+		require.Equal(t, 404, rr.Code)
+		return rr
+	}
+	cached, streamed := answer(1<<20, "GET"), answer(4, "GET")
+	require.Equal(t, body, cached.Body.String())
+	require.Equal(t, body, streamed.Body.String())
+	require.Equal(t, cached.Header(), streamed.Header())
+	require.Equal(t, "text/html; charset=utf-8", cached.Header().Get("Content-Type"))
+	require.Equal(t, "17", cached.Header().Get("Content-Length"))
+
+	cachedHead, streamedHead := answer(1<<20, "HEAD"), answer(4, "HEAD")
+	require.Empty(t, cachedHead.Body.String())
+	require.Empty(t, streamedHead.Body.String())
+	require.Equal(t, cachedHead.Header(), streamedHead.Header())
+	require.Equal(t, "17", streamedHead.Header().Get("Content-Length"), "HEAD reports the size it would have sent")
+
+	// The point of the branch: the large page never enters the cache, so it costs a Get every time
+	// rather than a place in the LRU.
+	f := newFixture(t, nil, 4)
+	f.publish(t, "big404", map[string]string{"index.html": "root", "404.html": body})
+	require.Equal(t, body, f.get("GET", "big404", "/missing", nil).Body.String())
+	require.Equal(t, int32(2), f.blob.gets.Load(), "the manifest plus one Get for the page")
+	require.Equal(t, body, f.get("GET", "big404", "/other", nil).Body.String())
+	require.Equal(t, int32(3), f.blob.gets.Load(), "a large 404 page is not cached")
+	size, objects := f.h.objects.Stats()
+	require.Zero(t, objects, "nothing was buffered into the object cache")
+	require.Zero(t, size)
+}
+
 func TestServeSingleflight(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	f.publish(t, "sf", map[string]string{"index.html": "x"})

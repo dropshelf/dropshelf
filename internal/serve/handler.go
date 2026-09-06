@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -250,15 +251,45 @@ func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntr
 	return v.([]byte), nil
 }
 
+// serveCustom404 sends the deploy's own 404.html. The page is an object like any other, so it obeys
+// the same cache threshold: a page over MaxObjectBytes is read whole into the LRU on every cold miss
+// otherwise, evicting the hot objects it lands among, and one larger than the cache bound is dropped
+// by Add and re-read on every 404 that site serves. Only the route the body takes differs between the
+// two branches; the status and the headers are the same either way.
 func (h *Handler) serveCustom404(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry) {
+	if e.Size > h.cfg.MaxObjectBytes {
+		h.streamCustom404(w, r, key, e)
+		return
+	}
 	data, err := h.cachedBytes(r.Context(), key, e)
 	if err != nil {
 		h.objectError(w, key, err)
 		return
 	}
+	// Content-Length is set after the fetch, because a failure above answers 503 with a body of its
+	// own length.
+	w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
 	w.WriteHeader(http.StatusNotFound)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)
+	}
+}
+
+// streamCustom404 copies a large 404 page straight through. Unlike the served-object path there is no
+// ServeContent here: a 404 answers no Range request, so the whole body goes out and the status stays
+// 404. A HEAD needs no bucket call at all, since the manifest already knows the size.
+func (h *Handler) streamCustom404(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry) {
+	w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method == http.MethodHead {
+		return
+	}
+	rd := blob.NewRangeReader(r.Context(), h.blob, key, e.Size)
+	defer rd.Close()
+	// The status is already out, so a read that fails here can only be logged. The response is short
+	// of its Content-Length, which is what tells the client it was truncated.
+	if _, err := io.Copy(w, rd); err != nil {
+		h.log.Error("custom 404 stream failed", "key", key, "error", err)
 	}
 }
 
