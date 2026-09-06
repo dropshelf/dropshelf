@@ -1,0 +1,147 @@
+// Package store defines the metadata repository interface (spec section 8).
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+var (
+	// ErrNotFound is returned when a row does not exist or is soft-deleted where that matters.
+	ErrNotFound = errors.New("store: not found")
+	// ErrConflict is returned on unique-constraint violations: live slug taken, pending deploy exists, duplicate email.
+	ErrConflict = errors.New("store: conflict")
+)
+
+type User struct {
+	ID          string
+	Email       string
+	Name        string
+	Picture     string
+	IsAdmin     bool
+	DisabledAt  *time.Time
+	CreatedAt   time.Time
+	LastLoginAt time.Time
+}
+
+type Identity struct {
+	Subject     string // issuer|sub, or "none|local"
+	UserID      string
+	CreatedAt   time.Time
+	LastLoginAt time.Time
+}
+
+const (
+	ReasonDeleted           = "deleted"
+	ReasonExpired           = "expired"
+	ReasonFailedFirstDeploy = "failed_first_deploy"
+)
+
+type Site struct {
+	ID              string
+	Slug            string
+	OwnerID         string
+	CurrentDeployID *string
+	RetentionDays   *int // nil means pinned
+	ExpiresAt       *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	DeletedAt       *time.Time
+	DeletedReason   string
+	LeaseUntil      *time.Time
+}
+
+type DeployStatus string
+
+const (
+	DeployPending    DeployStatus = "pending"
+	DeployLive       DeployStatus = "live"
+	DeploySuperseded DeployStatus = "superseded"
+	DeployFailed     DeployStatus = "failed"
+)
+
+type Deploy struct {
+	ID           string
+	SiteID       string
+	Status       DeployStatus
+	FileCount    int
+	TotalBytes   int64
+	Source       string // web, api; v1 adds cli, mcp
+	CreatedBy    string
+	Error        string
+	CreatedAt    time.Time
+	FinishedAt   *time.Time
+	SupersededAt *time.Time
+	PurgedAt     *time.Time
+	LeaseUntil   *time.Time
+}
+
+// ListOptions paginate and filter list calls. Cursor is opaque; an empty cursor starts at the newest row.
+type ListOptions struct {
+	Limit  int
+	Cursor string
+	Query  string // case-insensitive substring match on slug
+}
+
+// Page is one page of results. NextCursor is empty on the last page.
+type Page[T any] struct {
+	Items      []T
+	NextCursor string
+}
+
+type UserRepo interface {
+	Create(ctx context.Context, u *User) error // ErrConflict on duplicate email or id
+	Get(ctx context.Context, id string) (*User, error)
+	GetByEmail(ctx context.Context, email string) (*User, error)
+	Update(ctx context.Context, u *User) error // whole row by id
+}
+
+type IdentityRepo interface {
+	Get(ctx context.Context, subject string) (*Identity, error)
+	Create(ctx context.Context, id *Identity) error
+	Touch(ctx context.Context, subject string, at time.Time) error
+}
+
+type SiteRepo interface {
+	Create(ctx context.Context, s *Site) error // ErrConflict when the slug has a live row
+	Get(ctx context.Context, id string) (*Site, error)
+	GetBySlug(ctx context.Context, slug string) (*Site, error) // live rows only
+	ListByOwner(ctx context.Context, ownerID string, opts ListOptions) (Page[Site], error)
+	ListAll(ctx context.Context, opts ListOptions) (Page[Site], error)
+	CountLiveByOwner(ctx context.Context, ownerID string) (int, error)
+	Update(ctx context.Context, s *Site) error // whole row by id
+	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
+	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
+	// ClaimExpired atomically marks up to limit expired live sites as deleted with ReasonExpired and returns them.
+	ClaimExpired(ctx context.Context, now time.Time, limit int) ([]Site, error)
+	// ClaimForPurge atomically leases up to limit soft-deleted sites whose lease is absent or lapsed.
+	ClaimForPurge(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Site, error)
+	HardDelete(ctx context.Context, id string) error
+}
+
+type DeployRepo interface {
+	Create(ctx context.Context, d *Deploy) error // ErrConflict when the site already has a pending deploy
+	Get(ctx context.Context, id string) (*Deploy, error)
+	Update(ctx context.Context, d *Deploy) error // whole row by id
+	RenewLease(ctx context.Context, id string, until time.Time) error
+	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
+	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
+	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
+	// ClaimUnpurged leases deploys of the given status with purged_at null whose superseded_at (or finished_at
+	// for failed deploys) is at or before the cutoff, and whose lease is absent or lapsed.
+	ClaimUnpurged(ctx context.Context, status DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]Deploy, error)
+	DeleteBySite(ctx context.Context, siteID string) error
+}
+
+// Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.
+type Store interface {
+	Users() UserRepo
+	Identities() IdentityRepo
+	Sites() SiteRepo
+	Deploys() DeployRepo
+	Tx(ctx context.Context, fn func(tx Store) error) error
+	Migrate(ctx context.Context) error
+	Ping(ctx context.Context) error
+	Close() error
+}
