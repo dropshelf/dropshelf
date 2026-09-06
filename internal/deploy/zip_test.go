@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"io"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -90,33 +91,70 @@ func TestInspectDoesNotStripWhenRootHasFiles(t *testing.T) {
 	require.ElementsMatch(t, []string{"dist/index.html", "README.md"}, paths(insp))
 }
 
+// The directory-prefix rule rejects an archive where one path is an ancestor of another. A real
+// folder tree never has that shape, so sibling files and nested directories must still pass: this
+// pins the rule as narrow, not as "anything that shares a prefix".
+func TestInspectAcceptsNestedDirectoriesAndSiblings(t *testing.T) {
+	zr := buildZip(t,
+		zfile{name: "index.html", body: "a"}, zfile{name: "about.html", body: "b"},
+		zfile{name: "assets/"}, zfile{name: "assets/app.js", body: "c"}, zfile{name: "assets/app.js.map", body: "d"},
+		zfile{name: "assets/css/"}, zfile{name: "assets/css/site.css", body: "e"},
+		zfile{name: "assets/css/site.css.map", body: "f"}, zfile{name: "assets/img/logo.svg", body: "g"})
+	insp, err := Inspect(zr, lim)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{
+		"index.html", "about.html", "assets/app.js", "assets/app.js.map",
+		"assets/css/site.css", "assets/css/site.css.map", "assets/img/logo.svg",
+	}, paths(insp))
+}
+
+// A directory entry usually announces itself with a trailing slash, but a zip writer may instead
+// only set the directory bit in the mode. Such an entry is skipped rather than rejected, so an entry
+// can vanish through this path; pin it so the skip stays deliberate.
+func TestInspectSkipsDirectoryModeWithoutTrailingSlash(t *testing.T) {
+	zr := buildZip(t, zfile{name: "index.html", body: "a"}, zfile{name: "assets", mode: os.ModeDir | 0o755})
+	insp, err := Inspect(zr, lim)
+	require.NoError(t, err)
+	require.Equal(t, []string{"index.html"}, paths(insp))
+}
+
 func TestInspectRejections(t *testing.T) {
 	cases := map[string]struct {
 		files []zfile
 		lim   Limits
 		want  string
 	}{
-		"traversal":            {[]zfile{{name: "a/../b.txt", body: "x"}}, lim, ".."},
-		"dot segment":          {[]zfile{{name: "./a.txt", body: "x"}}, lim, "."},
-		"leading slash":        {[]zfile{{name: "/etc/passwd", body: "x"}}, lim, "leading /"},
-		"backslash":            {[]zfile{{name: "a\\b.txt", body: "x"}}, lim, "backslash"},
-		"drive letter":         {[]zfile{{name: "C:/x.txt", body: "x"}}, lim, "drive"},
-		"nul":                  {[]zfile{{name: "a\x00b", body: "x"}}, lim, "control"},
-		"control char":         {[]zfile{{name: "a\x07b", body: "x"}}, lim, "control"},
-		"invalid utf8":         {[]zfile{{name: "a\xffb", body: "x"}}, lim, "UTF-8"},
-		"empty segment":        {[]zfile{{name: "a//b", body: "x"}}, lim, "empty"},
-		"reserved":             {[]zfile{{name: "_dropshelf/x", body: "x"}}, lim, "_dropshelf/"},
-		"reserved after strip": {[]zfile{{name: "root/_dropshelf/x", body: "x"}}, lim, "_dropshelf/"},
-		"symlink":              {[]zfile{{name: "link", body: "target", mode: os.ModeSymlink | 0o777}}, lim, "symlink"},
-		"encrypted":            {[]zfile{{name: "a", body: "x", flags: 0x1}}, lim, "encrypted"},
-		"bad method":           {[]zfile{{name: "a", body: "x", method: 12}}, lim, "compression"},
-		"too many files":       {[]zfile{{name: "a", body: "x"}, {name: "b", body: "x"}}, Limits{MaxFiles: 1, MaxFileBytes: 100, MaxTotalBytes: 100}, "2 files exceeds"},
-		"file too big":         {[]zfile{{name: "a", body: strings.Repeat("x", 11)}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 100}, "exceeds the per-file limit"},
-		"total too big":        {[]zfile{{name: "a", body: "12345"}, {name: "b", body: "12345"}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 8}, "total"},
-		"duplicate":            {[]zfile{{name: "a", body: "x"}, {name: "a", body: "y"}}, lim, "twice"},
-		"empty zip":            {nil, lim, "no files"},
-		"only ignored":         {[]zfile{{name: ".DS_Store", body: "x"}}, lim, "no files"},
-		"long path":            {[]zfile{{name: strings.Repeat("a", 965), body: "x"}}, lim, "long"},
+		"traversal":     {[]zfile{{name: "a/../b.txt", body: "x"}}, lim, `"a/../b.txt": .. segments are not allowed`},
+		"dot segment":   {[]zfile{{name: "./a.txt", body: "x"}}, lim, `"./a.txt": . segments are not allowed`},
+		"leading slash": {[]zfile{{name: "/etc/passwd", body: "x"}}, lim, "leading / is not allowed"},
+		"backslash":     {[]zfile{{name: "a\\b.txt", body: "x"}}, lim, "backslash is not allowed, use /"},
+		"drive letter":  {[]zfile{{name: "C:/x.txt", body: "x"}}, lim, "drive letters are not allowed"},
+		"nul":           {[]zfile{{name: "a\x00b", body: "x"}}, lim, "name contains a control character"},
+		"control char":  {[]zfile{{name: "a\x07b", body: "x"}}, lim, "name contains a control character"},
+		"invalid utf8":  {[]zfile{{name: "a\xffb", body: "x"}}, lim, "name is not valid UTF-8"},
+		"empty segment": {[]zfile{{name: "a//b", body: "x"}}, lim, "empty path segment"},
+
+		"reserved":                  {[]zfile{{name: "_dropshelf/x", body: "x"}}, lim, "the _dropshelf/ prefix is reserved"},
+		"reserved after strip":      {[]zfile{{name: "root/_dropshelf/x", body: "x"}}, lim, "the _dropshelf/ prefix is reserved"},
+		"reserved bare name":        {[]zfile{{name: "_dropshelf", body: "x"}}, lim, "the _dropshelf/ prefix is reserved"},
+		"reserved bare after strip": {[]zfile{{name: "dist/_dropshelf", body: "x"}}, lim, "the _dropshelf/ prefix is reserved"},
+
+		"file over directory": {[]zfile{{name: "a", body: "x"}, {name: "a/b", body: "y"}}, lim,
+			`path "a" is both a file and a directory holding "a/b"`},
+		"file over deep directory": {[]zfile{{name: "index.html", body: "i"}, {name: "x/y", body: "a"}, {name: "x/y/z", body: "b"}}, lim,
+			`path "x/y" is both a file and a directory holding "x/y/z"`},
+
+		"symlink":        {[]zfile{{name: "link", body: "target", mode: os.ModeSymlink | 0o777}}, lim, "is a symlink; symlinks are not allowed"},
+		"named pipe":     {[]zfile{{name: "fifo", body: "x", mode: os.ModeNamedPipe | 0o644}}, lim, `"fifo" is not a regular file`},
+		"encrypted":      {[]zfile{{name: "a", body: "x", flags: 0x1}}, lim, "is encrypted; encrypted zips are not supported"},
+		"bad method":     {[]zfile{{name: "a", body: "x", method: 12}}, lim, "uses compression method 12; only Store and Deflate are supported"},
+		"too many files": {[]zfile{{name: "a", body: "x"}, {name: "b", body: "x"}}, Limits{MaxFiles: 1, MaxFileBytes: 100, MaxTotalBytes: 100}, "2 files exceeds the limit of 1"},
+		"file too big":   {[]zfile{{name: "a", body: strings.Repeat("x", 11)}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 100}, "exceeds the per-file limit of 10 bytes"},
+		"total too big":  {[]zfile{{name: "a", body: "12345"}, {name: "b", body: "12345"}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 8}, "uncompressed total exceeds the limit of 8 bytes"},
+		"duplicate":      {[]zfile{{name: "a", body: "x"}, {name: "a", body: "y"}}, lim, `path "a" appears twice in the zip`},
+		"empty zip":      {nil, lim, "zip contains no files"},
+		"only ignored":   {[]zfile{{name: ".DS_Store", body: "x"}}, lim, "zip contains no files"},
+		"long path":      {[]zfile{{name: strings.Repeat("a", 965), body: "x"}}, lim, "path is too long (965 bytes, max 964)"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -128,47 +166,107 @@ func TestInspectRejections(t *testing.T) {
 	}
 }
 
-// buildLyingZip64 writes a one entry zip whose central directory declares declared uncompressed
-// bytes through a zip64 extra field while the entry really holds body. archive/zip's writer never
-// emits that combination, so the 32 bit size field is patched afterwards to make the reader consult
-// the extra field. A declared size above math.MaxInt64 is what makes a naive int64 conversion go
-// negative and slip past the per-file limit.
-func buildLyingZip64(t *testing.T, name, body string, declared uint64) *zip.Reader {
-	t.Helper()
-	var extra [12]byte
-	binary.LittleEndian.PutUint16(extra[0:], 0x0001) // zip64 extended information field
-	binary.LittleEndian.PutUint16(extra[2:], 8)      // one uint64 of payload: the uncompressed size
-	binary.LittleEndian.PutUint64(extra[4:], declared)
+type lie struct {
+	name     string
+	body     string
+	declared uint64
+}
 
+// buildLyingZip64 writes a zip whose central directory declares each entry's uncompressed size
+// through a zip64 extra field while the entry really holds its body. archive/zip's writer never
+// emits that combination, so the 32 bit size fields are patched afterwards to make the reader
+// consult the extra field. A declared size above math.MaxInt64 is what makes a naive int64
+// conversion go negative and slip past the per-file limit; two sizes at math.MaxInt64 are what make
+// a naive running sum wrap past the total limit.
+func buildLyingZip64(t *testing.T, lies ...lie) *zip.Reader {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Extra: extra[:]})
-	require.NoError(t, err)
-	_, err = w.Write([]byte(body))
-	require.NoError(t, err)
+	for _, l := range lies {
+		var extra [12]byte
+		binary.LittleEndian.PutUint16(extra[0:], 0x0001) // zip64 extended information field
+		binary.LittleEndian.PutUint16(extra[2:], 8)      // one uint64 of payload: the uncompressed size
+		binary.LittleEndian.PutUint64(extra[4:], l.declared)
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: l.name, Method: zip.Deflate, Extra: extra[:]})
+		require.NoError(t, err)
+		_, err = w.Write([]byte(l.body))
+		require.NoError(t, err)
+	}
 	require.NoError(t, zw.Close())
 
 	raw := buf.Bytes()
 	// The end of central directory record is the last 22 bytes when there is no archive comment, and
 	// it holds the offset of the central directory. Offset 24 within a central directory header is
-	// the 32 bit uncompressed size, which must be maxed out for the zip64 extra to be read.
+	// the 32 bit uncompressed size, which must be maxed out for the zip64 extra to be read. Headers
+	// are variable length, so each one's name, extra and comment lengths locate the next one.
 	eocd := len(raw) - 22
 	require.Equal(t, []byte("PK\x05\x06"), raw[eocd:eocd+4])
-	cd := int(binary.LittleEndian.Uint32(raw[eocd+16:]))
-	require.Equal(t, []byte("PK\x01\x02"), raw[cd:cd+4])
-	binary.LittleEndian.PutUint32(raw[cd+24:], ^uint32(0))
+	off := int(binary.LittleEndian.Uint32(raw[eocd+16:]))
+	for range lies {
+		require.Equal(t, []byte("PK\x01\x02"), raw[off:off+4])
+		binary.LittleEndian.PutUint32(raw[off+24:], ^uint32(0))
+		off += 46 + int(binary.LittleEndian.Uint16(raw[off+28:])) + // name
+			int(binary.LittleEndian.Uint16(raw[off+30:])) + // extra
+			int(binary.LittleEndian.Uint16(raw[off+32:])) // comment
+	}
 
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	require.NoError(t, err)
-	require.Equal(t, declared, zr.File[0].UncompressedSize64, "the patched zip must declare the huge size")
+	require.Len(t, zr.File, len(lies))
+	for i, l := range lies {
+		require.Equal(t, l.declared, zr.File[i].UncompressedSize64, "the patched zip must declare the huge size")
+	}
 	return zr
 }
 
 func TestInspectRejectsDeclaredSizeAboveMaxInt64(t *testing.T) {
-	_, err := Inspect(buildLyingZip64(t, "big.bin", "x", 1<<63), lim)
+	_, err := Inspect(buildLyingZip64(t, lie{name: "big.bin", body: "x", declared: 1 << 63}), lim)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError")
 	require.Contains(t, ve.Msg, "exceeds the per-file limit")
+}
+
+// The limits are operator configuration with no ceiling of their own, so an int64 sum of declared
+// sizes can wrap: two entries at math.MaxInt64 would leave a naive running total at -2, under every
+// later comparison. The accumulation subtracts from the remaining budget instead of adding.
+func TestInspectRejectsTotalThatWouldOverflow(t *testing.T) {
+	zr := buildLyingZip64(t,
+		lie{name: "a.bin", body: "x", declared: math.MaxInt64},
+		lie{name: "b.bin", body: "y", declared: math.MaxInt64})
+	_, err := Inspect(zr, Limits{MaxFiles: 10, MaxFileBytes: math.MaxInt64, MaxTotalBytes: math.MaxInt64})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "expected a ValidationError")
+	require.Contains(t, ve.Msg, "uncompressed total exceeds the limit")
+}
+
+// The design doc pairs the honest Unix symlink with "the same entry with a forged FAT creator": the
+// version-made-by field claims FAT, so Mode() reads the empty MS-DOS attribute byte instead of the
+// Unix mode sitting in the high half of ExternalAttrs, and reports a regular file. Inspect therefore
+// accepts it as one. That is harmless because nothing here extracts anything: the entry becomes an
+// ordinary object whose bytes are the link target text, and serving it returns those bytes rather
+// than following them. Pinned so the behaviour is a decision and not an accident.
+func TestInspectAcceptsForgedFATSymlinkAsRegularFile(t *testing.T) {
+	const target = "../../../etc/passwd"
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	h := &zip.FileHeader{Name: "link", Method: zip.Deflate}
+	h.SetMode(os.ModeSymlink | 0o777) // fills ExternalAttrs and names the Unix creator
+	h.CreatorVersion = 0              // forge: creator FAT, so the Unix half is never consulted
+	w, err := zw.CreateHeader(h)
+	require.NoError(t, err)
+	_, err = w.Write([]byte(target))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+
+	raw := buf.Bytes()
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err)
+	require.True(t, zr.File[0].Mode().IsRegular(), "the forged creator must make Mode() report a regular file")
+
+	insp, err := Inspect(zr, lim)
+	require.NoError(t, err, "a forged FAT symlink is indistinguishable from a regular file and is accepted as one")
+	require.Equal(t, []string{"link"}, paths(insp))
+	require.Equal(t, int64(len(target)), insp.Entries[0].DeclaredSize, "its bytes are the link target, stored as file content")
 }
 
 // A zip with a blob in front of it, as a self extracting archive has, still resolves to the same
@@ -180,7 +278,7 @@ func TestInspectReadsZipWithPrependedBlob(t *testing.T) {
 	_, err = Inspect(zr, lim)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError")
-	require.Contains(t, ve.Msg, "..")
+	require.Contains(t, ve.Msg, `"a/../b.txt": .. segments are not allowed`)
 }
 
 func TestKeys(t *testing.T) {

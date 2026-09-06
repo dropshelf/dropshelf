@@ -38,6 +38,15 @@ type Inspection struct {
 	StrippedRoot  string
 }
 
+// reservedName is ReservedPrefix without its trailing slash. A file sitting on that exact name
+// occupies the directory the deploy's own manifest has to go in, which is the very thing the
+// reserved prefix exists to prevent, so it is rejected too.
+var reservedName = strings.TrimSuffix(ReservedPrefix, "/")
+
+func usesReservedName(p string) bool {
+	return p == reservedName || strings.HasPrefix(p, ReservedPrefix)
+}
+
 var ignoredBasenames = map[string]bool{".DS_Store": true, "Thumbs.db": true}
 
 func ignored(name string) bool {
@@ -99,7 +108,7 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 		if err := checkPath(name); err != nil {
 			return nil, err
 		}
-		if strings.HasPrefix(name, ReservedPrefix) {
+		if usesReservedName(name) {
 			return nil, invalid("entry %q: the %s prefix is reserved", name, ReservedPrefix)
 		}
 		if f.Flags&0x1 != 0 {
@@ -157,18 +166,39 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 		if root != "" {
 			p = strings.TrimPrefix(p, root+"/")
 		}
-		if strings.HasPrefix(p, ReservedPrefix) {
+		if usesReservedName(p) {
 			return nil, invalid("entry %q: the %s prefix is reserved", f.name, ReservedPrefix)
 		}
+		// Duplicates are byte-exact by design. "A.txt" next to "a.txt", and the NFC and NFD spellings
+		// of one name, are distinct keys on S3, distinct manifest entries and distinct paths to the
+		// case-sensitive serve lookup, so rejecting them would refuse deploys that are legal end to
+		// end. Only the fs driver, a dev convenience, can fold them together on a case-insensitive or
+		// normalising filesystem. Do not "fix" this into a case-folded comparison.
 		if seen[p] {
 			return nil, invalid("path %q appears twice in the zip", p)
 		}
 		seen[p] = true
-		insp.TotalDeclared += f.size
-		if insp.TotalDeclared > limits.MaxTotalBytes {
+		// Subtract rather than add: the declared sizes are attacker controlled and the limits are
+		// operator configuration with no ceiling, so `TotalDeclared + size` can wrap past the limit
+		// into a negative number. Both operands are non-negative and the running total never exceeds
+		// MaxTotalBytes, so the difference below cannot overflow either.
+		if f.size > limits.MaxTotalBytes-insp.TotalDeclared {
 			return nil, invalid("uncompressed total exceeds the limit of %d bytes", limits.MaxTotalBytes)
 		}
+		insp.TotalDeclared += f.size
 		insp.Entries = append(insp.Entries, Entry{Path: p, DeclaredSize: f.size, Index: f.idx})
+	}
+
+	// No folder tree holds both "a" and "a/b", so an archive whose paths do is crafted or corrupt. The
+	// two keys would coexist on S3, but on a filesystem driver the second write has to create a
+	// directory where a regular file already sits and fails with ENOTDIR, after every other object has
+	// been uploaded. Rejecting here keeps the manifest a well-formed tree on every driver.
+	for _, e := range insp.Entries {
+		for i := 0; i < len(e.Path); i++ {
+			if e.Path[i] == '/' && seen[e.Path[:i]] {
+				return nil, invalid("path %q is both a file and a directory holding %q", e.Path[:i], e.Path)
+			}
+		}
 	}
 	return insp, nil
 }
