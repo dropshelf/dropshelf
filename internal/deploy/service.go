@@ -141,10 +141,11 @@ func (s *Service) acquire() bool {
 
 func (s *Service) release() { <-s.sem }
 
-// spool copies the body to a temp file under MaxZipBytes and opens it as a zip. The copy is what
-// bounds the archive: zip.NewReader materialises the whole central directory before any of Inspect's
-// limits can apply, so the byte cap on the body is the only thing standing between a crafted upload
-// and that allocation.
+// spool copies the body to a temp file under MaxZipBytes, checks its central directory against
+// MaxFiles, and only then opens it as a zip. The order is the point: zip.NewReader materialises a
+// *zip.File for every directory record before any of Inspect's limits can apply, so without the
+// pre-check the byte cap on the body would be the only thing standing between a crafted upload and
+// hundreds of megabytes of heap.
 func (s *Service) spool(req Request) (*os.File, *zip.Reader, error) {
 	if req.ContentLength > s.MaxZipBytes {
 		return nil, nil, ErrTooLarge
@@ -161,6 +162,10 @@ func (s *Service) spool(req Request) (*os.File, *zip.Reader, error) {
 	if n > s.MaxZipBytes {
 		discard(f)
 		return nil, nil, ErrTooLarge
+	}
+	if err := checkDirectoryCount(f, n, s.Limits.MaxFiles); err != nil {
+		discard(f)
+		return nil, nil, err
 	}
 	zr, err := zip.NewReader(f, n)
 	if err != nil {

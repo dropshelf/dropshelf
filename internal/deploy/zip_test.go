@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -291,3 +292,139 @@ func TestKeys(t *testing.T) {
 // zipWriterInto is the plain archive builder the service tests use, with none of the header
 // tampering buildZipBytes needs.
 func zipWriterInto(buf *bytes.Buffer) *zip.Writer { return zip.NewWriter(buf) }
+
+// --- central directory pre-check -------------------------------------------------------------
+
+// eocdOffset finds the end of central directory record in an archive with no trailing comment.
+func eocdOffset(t *testing.T, raw []byte) int {
+	t.Helper()
+	off := len(raw) - 22
+	require.GreaterOrEqual(t, off, 0)
+	require.Equal(t, uint32(0x06054b50), binary.LittleEndian.Uint32(raw[off:]), "no EOCD at the tail")
+	return off
+}
+
+// setDeclaredCount rewrites the 16-bit entry counts in an archive's EOCD.
+func setDeclaredCount(t *testing.T, raw []byte, n uint16) []byte {
+	t.Helper()
+	out := append([]byte(nil), raw...)
+	off := eocdOffset(t, out)
+	binary.LittleEndian.PutUint16(out[off+8:], n)
+	binary.LittleEndian.PutUint16(out[off+10:], n)
+	return out
+}
+
+// zip64Tail rewrites an archive's tail into the zip64 shape: the central directory is followed by a
+// zip64 end of central directory record declaring records entries, then its locator, then an EOCD
+// whose 16-bit count is the 0xFFFF escape.
+func zip64Tail(t *testing.T, raw []byte, records uint64) []byte {
+	t.Helper()
+	off := eocdOffset(t, raw)
+	dirSize := uint64(binary.LittleEndian.Uint32(raw[off+12:]))
+	dirOffset := uint64(binary.LittleEndian.Uint32(raw[off+16:]))
+
+	out := append([]byte(nil), raw[:off]...)
+	z64 := make([]byte, 56)
+	binary.LittleEndian.PutUint32(z64[0:], 0x06064b50)
+	binary.LittleEndian.PutUint64(z64[4:], 44) // size of the record past this field
+	binary.LittleEndian.PutUint16(z64[12:], 45)
+	binary.LittleEndian.PutUint16(z64[14:], 45)
+	binary.LittleEndian.PutUint64(z64[24:], records)
+	binary.LittleEndian.PutUint64(z64[32:], records)
+	binary.LittleEndian.PutUint64(z64[40:], dirSize)
+	binary.LittleEndian.PutUint64(z64[48:], dirOffset)
+	z64At := uint64(len(out))
+	out = append(out, z64...)
+
+	loc := make([]byte, 20)
+	binary.LittleEndian.PutUint32(loc[0:], 0x07064b50)
+	binary.LittleEndian.PutUint64(loc[8:], z64At)
+	binary.LittleEndian.PutUint32(loc[16:], 1)
+	out = append(out, loc...)
+
+	eocd := make([]byte, 22)
+	binary.LittleEndian.PutUint32(eocd[0:], 0x06054b50)
+	binary.LittleEndian.PutUint16(eocd[8:], 0xffff)
+	binary.LittleEndian.PutUint16(eocd[10:], 0xffff)
+	binary.LittleEndian.PutUint32(eocd[12:], uint32(dirSize))
+	binary.LittleEndian.PutUint32(eocd[16:], uint32(dirOffset))
+	return append(out, eocd...)
+}
+
+func manyFiles(n int) []zfile {
+	files := make([]zfile, n)
+	for i := range files {
+		files[i] = zfile{name: "f" + strconv.Itoa(i), body: "x"}
+	}
+	return files
+}
+
+func checkBytes(raw []byte, maxFiles int) error {
+	return checkDirectoryCount(bytes.NewReader(raw), int64(len(raw)), maxFiles)
+}
+
+func TestCheckDirectoryCountAcceptsANormalArchive(t *testing.T) {
+	raw := buildZipBytes(t, zfile{name: "index.html", body: "<h1>"}, zfile{name: "a/b.css", body: "x"})
+	require.NoError(t, checkBytes(raw, lim.MaxFiles))
+	require.NoError(t, checkBytes(buildZipBytes(t, manyFiles(lim.MaxFiles)...), lim.MaxFiles))
+}
+
+// A body that is nothing but central directory records, with an EOCD declaring millions of them, is
+// one request that makes zip.NewReader allocate a *zip.File per record. The count comes straight out
+// of the EOCD, before the reader is ever handed the file.
+func TestCheckDirectoryCountRejectsAHugeDeclaredCount(t *testing.T) {
+	raw := setDeclaredCount(t, buildZipBytes(t, zfile{name: "a", body: "x"}), 60000)
+	err := checkBytes(raw, lim.MaxFiles)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
+	require.Contains(t, ve.Msg, "60000")
+	require.Contains(t, ve.Msg, "100")
+}
+
+// The declared count is a claim like any other: Go's reader appends a record for every header it can
+// parse and only compares the count modulo 65536 afterwards, so an archive declaring a handful of
+// entries while carrying thousands still allocates for all of them. The directory is walked, not
+// trusted, and the walk stops one record past the limit.
+func TestCheckDirectoryCountRejectsAnUnderdeclaredDirectory(t *testing.T) {
+	raw := setDeclaredCount(t, buildZipBytes(t, manyFiles(150)...), 20)
+	err := checkBytes(raw, lim.MaxFiles)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
+	require.Contains(t, ve.Msg, "more than 100")
+}
+
+// A self extracting archive's directory sits at an offset the EOCD does not name, so the walk starts
+// from the directory's real position as well as the declared one.
+func TestCheckDirectoryCountWalksAPrependedArchive(t *testing.T) {
+	prefix := bytes.Repeat([]byte("MZ prefix, not a zip. "), 64)
+	ok := append(append([]byte(nil), prefix...), buildZipBytes(t, zfile{name: "a", body: "x"})...)
+	require.NoError(t, checkBytes(ok, lim.MaxFiles))
+
+	big := append(append([]byte(nil), prefix...), setDeclaredCount(t, buildZipBytes(t, manyFiles(150)...), 20)...)
+	err := checkBytes(big, lim.MaxFiles)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
+	require.Contains(t, ve.Msg, "more than 100")
+}
+
+func TestCheckDirectoryCountFollowsTheZip64Locator(t *testing.T) {
+	base := buildZipBytes(t, zfile{name: "index.html", body: "<h1>"}, zfile{name: "a/b.css", body: "x"})
+
+	legit := zip64Tail(t, base, 2)
+	zr, err := zip.NewReader(bytes.NewReader(legit), int64(len(legit)))
+	require.NoError(t, err, "the rewritten tail must still be a readable zip64 archive")
+	require.Len(t, zr.File, 2)
+	require.NoError(t, checkBytes(legit, lim.MaxFiles))
+
+	huge := zip64Tail(t, base, 5_000_000)
+	err = checkBytes(huge, lim.MaxFiles)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
+	require.Contains(t, ve.Msg, "5000000")
+}
+
+// Nothing here validates: an archive the pre-check cannot read is left for zip.NewReader to reject.
+func TestCheckDirectoryCountIgnoresWhatItCannotRead(t *testing.T) {
+	require.NoError(t, checkBytes([]byte("not a zip at all"), lim.MaxFiles))
+	require.NoError(t, checkBytes(nil, lim.MaxFiles))
+}
