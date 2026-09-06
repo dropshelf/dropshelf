@@ -200,7 +200,11 @@ func Default() *Config {
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",
 			"dropshelf", "help", "support", "it", "hr",
 		}},
-		Cache:  CacheConfig{MaxBytes: Bytes(128 << 20), MaxObjectBytes: Bytes(5 << 20), ManifestMaxBytes: Bytes(64 << 20)},
+		// ManifestMaxBytes bounds the JSON as fetched, but what the cache retains is the parsed
+		// manifest, which measures 1.3 to 1.6 times its own encoding. At 64MB a full manifest cache
+		// was 84 to 100 MiB of heap, which put the two caches together past the 40 percent of a
+		// 512 MiB container the design allows them. 40MB is the largest round number that fits.
+		Cache:  CacheConfig{MaxBytes: Bytes(128 << 20), MaxObjectBytes: Bytes(5 << 20), ManifestMaxBytes: Bytes(40 << 20)},
 		Reaper: ReaperConfig{Interval: Duration(60 * time.Second)},
 		Log:    LogConfig{Level: "info", Format: "json"},
 	}
