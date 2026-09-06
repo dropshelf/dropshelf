@@ -2,6 +2,7 @@ package config
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -107,6 +108,46 @@ func TestValidateAcceptsDatabaseURLs(t *testing.T) {
 		c.Database.URL = dsn
 		require.NoError(t, Validate(c), dsn)
 	}
+}
+
+func TestValidateRequiresWholeDayRetention(t *testing.T) {
+	c := valid()
+	c.Retention.Default = Duration(12 * time.Hour)
+	c.Retention.MaxCustom = Duration(36 * time.Hour)
+	c.Retention.Presets = []Duration{days(1), Duration(90 * time.Minute)}
+	err := Validate(c)
+	require.Error(t, err)
+	msg := err.Error()
+	require.Contains(t, msg, "retention.default must be a whole number of days of at least 1d, got 12h0m0s")
+	require.Contains(t, msg, "retention.maxCustom must be a whole number of days of at least 1d, got 36h0m0s")
+	require.Contains(t, msg, "retention.presets: 1h30m0s must be a whole number of days")
+	require.NotContains(t, msg, "retention.presets: 24h", "a whole day within maxCustom is fine")
+}
+
+func TestValidateRejectsZeroRetentionDefault(t *testing.T) {
+	c := valid()
+	c.Retention.Default = 0
+	// A zero default floors to Days: 0, which expires every new site the moment it is created.
+	require.ErrorContains(t, Validate(c), "retention.default must be a whole number of days of at least 1d")
+}
+
+func TestValidateAcceptsShippedRetentionDefaults(t *testing.T) {
+	c := valid()
+	require.Equal(t, days(7), c.Retention.Default)
+	require.Equal(t, days(365), c.Retention.MaxCustom)
+	require.Equal(t, []Duration{days(1), days(7), days(30), days(90)}, c.Retention.Presets)
+	require.NoError(t, Validate(c))
+}
+
+func TestValidateRequiresPositiveTokenTTLAndTimeouts(t *testing.T) {
+	c := valid()
+	c.Tokens.MaxTTL = 0
+	c.Server.Timeouts.ReadHeader = 0
+	c.Server.Timeouts.Idle = 0
+	err := Validate(c)
+	require.ErrorContains(t, err, "tokens.maxTTL must be positive")
+	require.ErrorContains(t, err, "server.timeouts.readHeader must be positive")
+	require.ErrorContains(t, err, "server.timeouts.idle must be positive")
 }
 
 func TestIsDev(t *testing.T) {

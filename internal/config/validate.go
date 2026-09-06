@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ValidationErrors lists every configuration problem found.
@@ -17,6 +18,13 @@ func (v *ValidationErrors) Error() string {
 func (v *ValidationErrors) add(format string, args ...any) {
 	v.Problems = append(v.Problems, fmt.Sprintf(format, args...))
 }
+
+const day = 24 * time.Hour
+
+// wholeDays reports whether d is at least one day and an exact multiple of a day.
+// Retention is expressed in whole days everywhere below the config: retention.RulesFrom
+// divides by 24h, so anything finer silently floors, and 12h would become 0 days.
+func wholeDays(d time.Duration) bool { return d >= day && d%day == 0 }
 
 func oneOf(v string, allowed ...string) bool {
 	for _, a := range allowed {
@@ -53,6 +61,13 @@ func Validate(c *Config) error {
 		if _, _, err := net.ParseCIDR(cidr); err != nil {
 			ve.add("server.trustedProxies: %q is not a CIDR", cidr)
 		}
+	}
+	if c.Server.Timeouts.ReadHeader.D() <= 0 {
+		// net/http treats zero as no limit, which leaves the listener open to slowloris.
+		ve.add("server.timeouts.readHeader must be positive")
+	}
+	if c.Server.Timeouts.Idle.D() <= 0 {
+		ve.add("server.timeouts.idle must be positive")
 	}
 
 	if !oneOf(c.Database.Driver, "sqlite", "postgres") {
@@ -118,16 +133,21 @@ func Validate(c *Config) error {
 		ve.add("deploy.leaseTTL must be positive")
 	}
 
-	if c.Retention.MaxCustom.D() <= 0 {
-		ve.add("retention.maxCustom must be positive")
+	if !wholeDays(c.Retention.MaxCustom.D()) {
+		ve.add("retention.maxCustom must be a whole number of days of at least 1d, got %s", c.Retention.MaxCustom)
 	}
-	if c.Retention.Default.D() > c.Retention.MaxCustom.D() {
+	if !wholeDays(c.Retention.Default.D()) {
+		ve.add("retention.default must be a whole number of days of at least 1d, got %s", c.Retention.Default)
+	} else if c.Retention.Default.D() > c.Retention.MaxCustom.D() {
 		ve.add("retention.default %s exceeds retention.maxCustom %s", c.Retention.Default, c.Retention.MaxCustom)
 	}
 	for _, p := range c.Retention.Presets {
-		if p.D() <= 0 || p.D() > c.Retention.MaxCustom.D() {
-			ve.add("retention.presets: %s is outside 1d..%s", p, c.Retention.MaxCustom)
+		if !wholeDays(p.D()) || p.D() > c.Retention.MaxCustom.D() {
+			ve.add("retention.presets: %s must be a whole number of days in 1d..%s", p, c.Retention.MaxCustom)
 		}
+	}
+	if c.Tokens.MaxTTL.D() <= 0 {
+		ve.add("tokens.maxTTL must be positive")
 	}
 	if c.Tokens.DefaultTTL.D() > c.Tokens.MaxTTL.D() {
 		ve.add("tokens.defaultTTL exceeds tokens.maxTTL")
