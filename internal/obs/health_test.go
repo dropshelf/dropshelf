@@ -48,3 +48,23 @@ func TestReadyzRecoversAfterTTL(t *testing.T) {
 	h.Readyz(rr, httptest.NewRequest("GET", "/readyz", nil))
 	require.Equal(t, 200, rr.Code, "a failure must not stick past the ttl")
 }
+
+func TestReadyzIgnoresClientDisconnect(t *testing.T) {
+	calls := 0
+	// A probe that a live dependency would satisfy: it only fails if its own context is done.
+	h := NewHealth(func(ctx context.Context) error { calls++; return ctx.Err() }, 50*time.Millisecond)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest("GET", "/readyz", nil).WithContext(ctx)
+
+	rr := httptest.NewRecorder()
+	h.Readyz(rr, req)
+	require.Equal(t, 200, rr.Code, "a client hanging up must not cancel the probe")
+	require.Equal(t, 1, calls)
+
+	rr = httptest.NewRecorder()
+	h.Readyz(rr, httptest.NewRequest("GET", "/readyz", nil))
+	require.Equal(t, 200, rr.Code, "the next caller must not be served a poisoned cache")
+	require.Equal(t, 1, calls, "the cached result still stands for the ttl")
+}
