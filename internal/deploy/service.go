@@ -141,11 +141,12 @@ func (s *Service) acquire() bool {
 
 func (s *Service) release() { <-s.sem }
 
-// spool copies the body to a temp file under MaxZipBytes, checks its central directory against
-// MaxFiles, and only then opens it as a zip. The order is the point: zip.NewReader materialises a
-// *zip.File for every directory record before any of Inspect's limits can apply, so without the
-// pre-check the byte cap on the body would be the only thing standing between a crafted upload and
-// hundreds of megabytes of heap.
+// spool copies the body to a temp file under MaxZipBytes, checks its central directory against the
+// record ceiling MaxFiles implies, and only then opens it as a zip. The order is the point:
+// zip.NewReader materialises a *zip.File for every directory record before any of Inspect's limits
+// can apply, so without the pre-check the byte cap on the body would be the only thing standing
+// between a crafted upload and hundreds of megabytes of heap. MaxFiles itself is still Inspect's to
+// enforce, on the entries that survive its filtering.
 func (s *Service) spool(req Request) (*os.File, *zip.Reader, error) {
 	if req.ContentLength > s.MaxZipBytes {
 		return nil, nil, ErrTooLarge

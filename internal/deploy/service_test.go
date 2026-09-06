@@ -369,14 +369,14 @@ func TestPendingAndBusy(t *testing.T) {
 	require.Equal(t, store.DeployLive, d.Status)
 }
 
-// The directory pre-check runs on the spooled file, so an archive over the file limit is refused
+// The directory pre-check runs on the spooled file, so an archive past the record ceiling is refused
 // before zip.NewReader is given it and no row is written.
 func TestCreateRejectsAnOversizedDirectoryBeforeReadingTheZip(t *testing.T) {
 	e := newEnv(t, 1)
-	_, err := e.create(t, e.admin, "big", "", manyFiles(lim.MaxFiles+50)...)
+	_, err := e.create(t, e.admin, "big", "", manyFiles(directoryRecordBudget(lim.MaxFiles)+50)...)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
-	require.Contains(t, ve.Msg, "directory declares 150 entries")
+	require.Contains(t, ve.Msg, "declares 450 records")
 	_, err = e.st.Sites().GetBySlug(context.Background(), "big")
 	require.ErrorIs(t, err, store.ErrNotFound)
 }

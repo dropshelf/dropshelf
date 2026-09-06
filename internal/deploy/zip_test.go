@@ -359,14 +359,67 @@ func manyFiles(n int) []zfile {
 	return files
 }
 
+// finderZip builds an archive shaped the way Finder's Compress writes one: a directory entry for
+// every folder, a __MACOSX/ companion for every file, and the files themselves. It returns the bytes
+// and the number of central directory records, which is what the pre-check counts. Only n of them
+// are files, which is what Inspect counts.
+func finderZip(t *testing.T, n int) ([]byte, int) {
+	t.Helper()
+	files := []zfile{{name: "site/"}, {name: "__MACOSX/"}, {name: "__MACOSX/site/"}}
+	for i := 0; i < n; i++ {
+		dir := "p" + strconv.Itoa(i)
+		files = append(files,
+			zfile{name: "site/" + dir + "/"},
+			zfile{name: "site/" + dir + "/index.html", body: "<h1>"},
+			zfile{name: "__MACOSX/site/" + dir + "/._index.html", body: "junk"})
+	}
+	return buildZipBytes(t, files...), len(files)
+}
+
 func checkBytes(raw []byte, maxFiles int) error {
 	return checkDirectoryCount(bytes.NewReader(raw), int64(len(raw)), maxFiles)
 }
 
+// The ceiling is a multiple of the file limit, so the guard fires at the ceiling and nowhere before.
 func TestCheckDirectoryCountAcceptsANormalArchive(t *testing.T) {
 	raw := buildZipBytes(t, zfile{name: "index.html", body: "<h1>"}, zfile{name: "a/b.css", body: "x"})
 	require.NoError(t, checkBytes(raw, lim.MaxFiles))
-	require.NoError(t, checkBytes(buildZipBytes(t, manyFiles(lim.MaxFiles)...), lim.MaxFiles))
+
+	budget := directoryRecordBudget(lim.MaxFiles)
+	require.NoError(t, checkBytes(buildZipBytes(t, manyFiles(budget)...), lim.MaxFiles), "an archive at the ceiling passes")
+
+	var ve *ValidationError
+	require.ErrorAs(t, checkBytes(buildZipBytes(t, manyFiles(budget+1)...), lim.MaxFiles), &ve, "one record past it does not")
+}
+
+// A Finder-compressed site carries several records per file: a directory entry per folder and a
+// __MACOSX/ companion per file, neither of which Inspect counts. Comparing records against MaxFiles
+// would refuse such a site at roughly half the advertised limit, so the pre-check has headroom and
+// the file limit stays Inspect's to enforce on the filtered set.
+func TestCheckDirectoryCountLeavesFinderArchivesToInspect(t *testing.T) {
+	budget := directoryRecordBudget(lim.MaxFiles)
+
+	raw, records := finderZip(t, 90)
+	require.Greater(t, records, lim.MaxFiles, "the shape is only interesting above the file limit")
+	require.Less(t, records, budget, "and below the ceiling")
+	require.NoError(t, checkBytes(raw, lim.MaxFiles), "a legitimate site of 90 files must not trip the allocation guard")
+
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	require.NoError(t, err)
+	require.Len(t, zr.File, records)
+	insp, err := Inspect(zr, lim)
+	require.NoError(t, err)
+	require.Len(t, insp.Entries, 90, "Inspect judges the filtered files, not the records")
+
+	// The same shape with more files than the limit is still refused, by Inspect and with its own
+	// message: only the allocation guard moved.
+	over, records := finderZip(t, lim.MaxFiles+20)
+	require.Less(t, records, budget)
+	require.NoError(t, checkBytes(over, lim.MaxFiles))
+	zr, err = zip.NewReader(bytes.NewReader(over), int64(len(over)))
+	require.NoError(t, err)
+	_, err = Inspect(zr, lim)
+	require.EqualError(t, err, "120 files exceeds the limit of 100")
 }
 
 // A body that is nothing but central directory records, with an EOCD declaring millions of them, is
@@ -377,20 +430,23 @@ func TestCheckDirectoryCountRejectsAHugeDeclaredCount(t *testing.T) {
 	err := checkBytes(raw, lim.MaxFiles)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
-	require.Contains(t, ve.Msg, "60000")
-	require.Contains(t, ve.Msg, "100")
+	require.Contains(t, ve.Msg, "declares 60000 records")
+	require.Contains(t, ve.Msg, "ceiling of 400")
+	// An operator reading the log can tell this from Inspect's "N files exceeds the limit of M".
+	require.Contains(t, ve.Msg, "malformed rather than merely over the 100 file limit")
 }
 
 // The declared count is a claim like any other: Go's reader appends a record for every header it can
 // parse and only compares the count modulo 65536 afterwards, so an archive declaring a handful of
 // entries while carrying thousands still allocates for all of them. The directory is walked, not
-// trusted, and the walk stops one record past the limit.
+// trusted, and the walk stops one record past the ceiling.
 func TestCheckDirectoryCountRejectsAnUnderdeclaredDirectory(t *testing.T) {
-	raw := setDeclaredCount(t, buildZipBytes(t, manyFiles(150)...), 20)
+	raw := setDeclaredCount(t, buildZipBytes(t, manyFiles(directoryRecordBudget(lim.MaxFiles)+50)...), 20)
 	err := checkBytes(raw, lim.MaxFiles)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
-	require.Contains(t, ve.Msg, "more than 100")
+	require.Contains(t, ve.Msg, "more than 400 records")
+	require.Contains(t, ve.Msg, "malformed rather than merely over the 100 file limit")
 }
 
 // A self extracting archive's directory sits at an offset the EOCD does not name, so the walk starts
@@ -400,11 +456,12 @@ func TestCheckDirectoryCountWalksAPrependedArchive(t *testing.T) {
 	ok := append(append([]byte(nil), prefix...), buildZipBytes(t, zfile{name: "a", body: "x"})...)
 	require.NoError(t, checkBytes(ok, lim.MaxFiles))
 
-	big := append(append([]byte(nil), prefix...), setDeclaredCount(t, buildZipBytes(t, manyFiles(150)...), 20)...)
+	stuffed := setDeclaredCount(t, buildZipBytes(t, manyFiles(directoryRecordBudget(lim.MaxFiles)+50)...), 20)
+	big := append(append([]byte(nil), prefix...), stuffed...)
 	err := checkBytes(big, lim.MaxFiles)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
-	require.Contains(t, ve.Msg, "more than 100")
+	require.Contains(t, ve.Msg, "more than 400 records")
 }
 
 func TestCheckDirectoryCountFollowsTheZip64Locator(t *testing.T) {

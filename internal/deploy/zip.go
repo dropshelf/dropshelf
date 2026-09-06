@@ -230,7 +230,29 @@ type zipEnd struct {
 	endOffset int64
 }
 
-// checkDirectoryCount rejects an archive whose central directory holds more records than maxFiles.
+// directoryRecordFactor is how many central directory records the pre-check tolerates per permitted
+// file. The bound is a multiple of MaxFiles and not MaxFiles itself because this check bounds
+// zip.NewReader's allocation, it does not enforce the file limit: Inspect does that, on the entries
+// that survive filtering. A central directory carries a record for every folder and every __MACOSX/
+// companion as well as every file, and Finder writes both, so a legitimate site of 2500 files
+// reaches roughly 5000 records and would be refused at the 5000 default, half the advertised limit.
+// That false positive lands on ordinary users rather than attackers, which makes it worse than the
+// allocation it would prevent. Four times the limit clears directory entries and __MACOSX cruft with
+// room to spare while still capping the allocation at four *zip.File per permitted file.
+const directoryRecordFactor = 4
+
+// directoryRecordBudget is the record ceiling for maxFiles. It saturates rather than wrapping:
+// MaxFiles is operator configuration with no ceiling of its own, and a negative budget would reject
+// every upload.
+func directoryRecordBudget(maxFiles int) int {
+	if maxFiles > math.MaxInt/directoryRecordFactor {
+		return math.MaxInt
+	}
+	return maxFiles * directoryRecordFactor
+}
+
+// checkDirectoryCount rejects an archive whose central directory holds more records than any deploy
+// of maxFiles files could account for, which is directoryRecordBudget of them.
 //
 // It exists because zip.NewReader materialises a *zip.File for every record before Inspect can apply
 // a single limit: a 100 MiB body that is nothing but 47-byte directory records is roughly 2.2 million
@@ -238,20 +260,21 @@ type zipEnd struct {
 // count above size/46, which that body satisfies.
 //
 // Nothing here validates. An archive this cannot read is left alone for zip.NewReader to reject, and
-// Inspect still enforces everything it enforces today on the records that survive.
+// Inspect still enforces everything it enforces today on the records that survive, MaxFiles included.
 func checkDirectoryCount(r io.ReaderAt, size int64, maxFiles int) error {
+	budget := directoryRecordBudget(maxFiles)
 	end, ok := readZipEnd(r, size)
 	if !ok {
 		return nil
 	}
-	if end.records > uint64(maxFiles) {
-		return invalid("the zip's directory declares %d entries, which exceeds the limit of %d files", end.records, maxFiles)
+	if end.records > uint64(budget) {
+		return invalid("the zip's central directory declares %d records, past the structural ceiling of %d; an archive that large is malformed rather than merely over the %d file limit", end.records, budget, maxFiles)
 	}
 	// The declared count is a claim, and not the one Go's reader acts on: it appends a record for
 	// every header it can parse from the start of the directory to the end of the file, and only
 	// compares the count modulo 65536 afterwards. So an archive declaring twenty entries while
 	// carrying two million allocates for two million. The directory is walked instead, which costs
-	// one 46-byte header per record and stops one past the limit.
+	// one 46-byte header per record and stops one past the budget.
 	//
 	// Two starts are walked because Go picks between two: the directory's real position, which is the
 	// end record's offset less the declared directory size, and the declared offset, which it falls
@@ -261,8 +284,8 @@ func checkDirectoryCount(r io.ReaderAt, size int64, maxFiles int) error {
 		if off < 0 {
 			continue
 		}
-		if countDirectoryRecords(r, size, off, maxFiles) > maxFiles {
-			return invalid("the zip's central directory holds more than %d entries, which exceeds the limit of %d files", maxFiles, maxFiles)
+		if countDirectoryRecords(r, size, off, budget) > budget {
+			return invalid("the zip's central directory holds more than %d records, past the structural ceiling; an archive that large is malformed rather than merely over the %d file limit", budget, maxFiles)
 		}
 	}
 	return nil
