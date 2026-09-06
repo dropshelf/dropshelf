@@ -38,6 +38,7 @@ func (h headerAuth) Authenticate(r *http.Request) (*auth.Principal, error) {
 
 type fixture struct {
 	h     http.Handler
+	deps  Deps // kept so a test can rebuild the handler with one setting changed
 	st    store.Store
 	svc   *deploy.Service
 	now   time.Time
@@ -76,11 +77,26 @@ func newFixture(t *testing.T) *fixture {
 		"alice": {UserID: "ALICE", Email: "alice@example.com", Name: "Alice", Kind: auth.KindSession},
 		"bob":   {UserID: "BOB", Email: "bob@example.com", Name: "Bob", Kind: auth.KindSession},
 	}
-	h := New(Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Slugs: checker, Retention: rules,
+	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Slugs: checker, Retention: rules,
 		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
 		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute,
-		Now: func() time.Time { return now }, Log: log})
-	return &fixture{h: h, st: db, svc: svc, now: now, users: users}
+		Now: func() time.Time { return now }, Log: log}
+	return &fixture{h: New(deps), deps: deps, st: db, svc: svc, now: now, users: users}
+}
+
+// pendingDeploy inserts a deploy row that stays pending. No route can produce one on demand, because
+// the service always finishes what it starts, and the schema requires a lease on a pending row so
+// that a stalled deploy is reclaimable.
+func (f *fixture) pendingDeploy(t *testing.T, slugName string) string {
+	t.Helper()
+	ctx := context.Background()
+	site, err := f.st.Sites().GetBySlug(ctx, slugName)
+	require.NoError(t, err)
+	lease := f.now.Add(2 * time.Minute)
+	d := &store.Deploy{ID: "PENDING-" + slugName, SiteID: site.ID, Status: store.DeployPending,
+		Source: "api", CreatedBy: site.OwnerID, CreatedAt: f.now, LeaseUntil: &lease}
+	require.NoError(t, f.st.Deploys().Create(ctx, d))
+	return d.ID
 }
 
 type call struct {
@@ -502,11 +518,93 @@ func TestUploadDeadlinesUseWallClock(t *testing.T) {
 
 func TestDeployWaitCapAndTimeout(t *testing.T) {
 	f := newFixture(t)
-	f.svc.MaxConcurrent = 1
 	id := f.deploySite(t, "alice", "w")
 	start := time.Now()
 	rr, out := f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id + "?wait=30s", user: "alice"})
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "live", out["status"])
 	require.Less(t, time.Since(start), 2*time.Second, "terminal deploys return at once regardless of wait")
+
+	// A deploy that never finishes. The wait a client asks for is clamped to LongPollMax, and when
+	// that elapses the answer is the pending row under a 200, not an error: a slow deploy is a
+	// reason to poll again, not a failed request. The handler is rebuilt with a short cap because
+	// the clamp is only observable when the asked-for wait is longer than it.
+	deps := f.deps
+	deps.LongPollMax = 400 * time.Millisecond
+	f.h = New(deps)
+	pending := f.pendingDeploy(t, "w")
+	start = time.Now()
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/deploys/" + pending + "?wait=1h", user: "alice"})
+	elapsed := time.Since(start)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.Equal(t, "pending", out["status"])
+	require.Nil(t, out["site"], "a pending deploy has nothing to visit yet")
+	require.GreaterOrEqual(t, elapsed, 400*time.Millisecond, "the wait is honoured up to the cap")
+	require.Less(t, elapsed, 5*time.Second, "and the hour the client asked for is not")
+}
+
+// TestOversizeChunkedUpload covers the one oversize path the declared-length gate cannot catch. A
+// request that declares no length gets past requireZip, so the MaxBytesReader is what stops it, and
+// that error is answered with a 413 plus Connection: close because the rest of the body is never
+// read and the connection would otherwise be left desynchronised for the next request on it.
+func TestOversizeChunkedUpload(t *testing.T) {
+	f := newFixture(t)
+	src := &countingReader{r: io.LimitReader(endless{}, 8<<20)}
+	req := httptest.NewRequest("POST", origin+"/api/v1/sites?slug=huge", src)
+	require.Equal(t, int64(-1), req.ContentLength, "an undeclared length is the whole point of this case")
+	req.Header.Set("X-Test-User", "alice")
+	req.Header.Set("Origin", origin)
+	req.Header.Set("Content-Type", "application/zip")
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+
+	require.Equal(t, 413, rr.Code, rr.Body.String())
+	require.Equal(t, "close", rr.Header().Get("Connection"))
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	require.Equal(t, int64(1<<20)+1, src.n, "the body is bounded at the limit, never drained or buffered whole")
+	_, err := f.st.Sites().GetBySlug(context.Background(), "huge")
+	require.ErrorIs(t, err, store.ErrNotFound, "a refused upload leaves no rows behind")
+}
+
+// endless is an unbounded body. Nothing but the server's own limit stops a client like this.
+type endless struct{}
+
+func (endless) Read(p []byte) (int, error) { return len(p), nil }
+
+// countingReader records how much of a body the server actually read.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+// TestDeployPollEndsWhenTheClientHangsUp pins the early exit of the long poll. Without it a client
+// that disconnects would still hold a connection, a goroutine and a 4/second read of the deploy row
+// for the whole wait it asked for.
+func TestDeployPollEndsWhenTheClientHangsUp(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "hangup")
+	id := f.pendingDeploy(t, "hangup")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest("GET", origin+"/api/v1/deploys/"+id+"?wait=30s", nil).WithContext(ctx)
+	req.Header.Set("X-Test-User", "alice")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	time.Sleep(100 * time.Millisecond) // let the handler get into the poll loop
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the poll outlived the client that asked for it")
+	}
 }
