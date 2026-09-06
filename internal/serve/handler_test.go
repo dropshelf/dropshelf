@@ -1,0 +1,304 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/blob/fs"
+	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/store"
+	"github.com/dropshelf/dropshelf/internal/store/sqlite"
+)
+
+type denyVisitor struct{}
+
+func (denyVisitor) Authenticate(*http.Request) (*auth.Principal, error) {
+	return nil, auth.ErrUnauthenticated
+}
+func (denyVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
+
+type fixture struct {
+	h    *Handler
+	st   store.Store
+	blob *countingBlob
+	now  time.Time
+	site *store.Site
+}
+
+func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
+	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	ctx := context.Background()
+	require.NoError(t, db.Migrate(ctx))
+	inner, err := fs.New(t.TempDir())
+	require.NoError(t, err)
+	b := &countingBlob{Store: inner}
+	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time { return now }
+
+	u := &store.User{ID: "U", Email: "u@example.com", CreatedAt: now, LastLoginAt: now}
+	require.NoError(t, db.Users().Create(ctx, u))
+	if visitor == nil {
+		none, err := auth.NewNone(ctx, db, now)
+		require.NoError(t, err)
+		visitor = OpenVisitor{Auth: none}
+	}
+	sites := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) { return db.Sites().GetBySlug(ctx, slug) }, time.Second, nowFn)
+	manifests := NewManifestCache(b, 1<<20, nil)
+	// The outage test drives the handler's error logging on purpose, so the logger is discarded to
+	// keep a passing run's output clean.
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, b, visitor, nowFn, nil, log)
+	return &fixture{h: h, st: db, blob: b, now: now}
+}
+
+// publish creates a live site with the given files through the real uploader.
+func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
+	ctx := context.Background()
+	days := 7
+	exp := f.now.Add(7 * 24 * time.Hour)
+	site := &store.Site{ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days, ExpiresAt: &exp, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Sites().Create(ctx, site))
+	depID := "D-" + slug
+	var zfiles []zfile
+	for name, body := range files {
+		zfiles = append(zfiles, zfile{name: name, body: body})
+	}
+	zr := buildZip(t, zfiles...)
+	insp, err := deploy.Inspect(zr, deploy.Limits{MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 1 << 20})
+	require.NoError(t, err)
+	up := &deploy.Uploader{Blob: f.blob.Store, Concurrency: 2, SpoolDir: t.TempDir()}
+	m, err := up.Upload(ctx, zr, insp, site.ID, depID, deploy.Limits{MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 1 << 20})
+	require.NoError(t, err)
+	dep := &store.Deploy{ID: depID, SiteID: site.ID, Status: store.DeployLive, FileCount: m.FileCount, TotalBytes: m.TotalBytes, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, dep))
+	site.CurrentDeployID = &depID
+	require.NoError(t, f.st.Sites().Update(ctx, site))
+	f.site = site
+	f.blob.gets.Store(0)
+}
+
+func (f *fixture) get(method, slug, target string, hdr map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "https://"+slug+".drop.example.com"+target, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	req = req.WithContext(WithSlug(req.Context(), slug))
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestServeFileHeadersAndConditional(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "site", map[string]string{"index.html": "<h1>hi</h1>", "about.html": "about", "docs/index.html": "docs", "404.html": "custom 404", "assets/app.js": "1;"})
+
+	rr := f.get("GET", "site", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "<h1>hi</h1>", rr.Body.String())
+	require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
+	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
+	require.Empty(t, rr.Header().Get("X-Frame-Options"), "sites may be framed")
+	etag := rr.Header().Get("ETag")
+	require.Regexp(t, `^"[0-9a-f]{64}"$`, etag)
+	require.Equal(t, int32(2), f.blob.gets.Load(), "one Get for the manifest, one for the object")
+
+	rr = f.get("GET", "site", "/", map[string]string{"If-None-Match": etag})
+	require.Equal(t, 304, rr.Code)
+	require.Equal(t, int32(2), f.blob.gets.Load(), "304 needs no bucket call")
+
+	rr = f.get("GET", "site", "/index.html", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, int32(2), f.blob.gets.Load(), "cached object, no bucket call")
+
+	rr = f.get("GET", "site", "/about", nil)
+	require.Equal(t, "about", rr.Body.String())
+	rr = f.get("GET", "site", "/docs", nil)
+	require.Equal(t, 302, rr.Code)
+	require.Equal(t, "/docs/", rr.Header().Get("Location"))
+	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
+	rr = f.get("GET", "site", "/docs?x=1", nil)
+	require.Equal(t, "/docs/?x=1", rr.Header().Get("Location"))
+	rr = f.get("GET", "site", "/docs/", nil)
+	require.Equal(t, "docs", rr.Body.String())
+
+	rr = f.get("GET", "site", "/missing", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Equal(t, "custom 404", rr.Body.String())
+	rr = f.get("GET", "site", "/_dropshelf/manifest.json", nil)
+	require.Equal(t, 404, rr.Code)
+
+	rr = f.get("HEAD", "site", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Empty(t, rr.Body.String())
+	rr = f.get("POST", "site", "/", nil)
+	require.Equal(t, 405, rr.Code)
+}
+
+// TestServeRedirectTargetIsEscaped pins the encoding of the directory redirect. An entry name may
+// legally hold a "?", a "#" or a space, and writing the decoded name into Location would hand the
+// browser a query string or a broken header instead of the path we meant.
+func TestServeRedirectTargetIsEscaped(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "esc", map[string]string{
+		"index.html":       "root",
+		"a?b/index.html":   "question",
+		"c d/index.html":   "space",
+		"e#f/g/index.html": "hash",
+	})
+
+	rr := f.get("GET", "esc", "/a%3Fb", nil)
+	require.Equal(t, 302, rr.Code)
+	require.Equal(t, "/a%3Fb/", rr.Header().Get("Location"))
+
+	rr = f.get("GET", "esc", "/a%3Fb?x=1", nil)
+	require.Equal(t, 302, rr.Code)
+	require.Equal(t, "/a%3Fb/?x=1", rr.Header().Get("Location"))
+
+	rr = f.get("GET", "esc", "/c%20d", nil)
+	require.Equal(t, 302, rr.Code)
+	require.Equal(t, "/c%20d/", rr.Header().Get("Location"))
+
+	rr = f.get("GET", "esc", "/e%23f/g", nil)
+	require.Equal(t, 302, rr.Code)
+	require.Equal(t, "/e%23f/g/", rr.Header().Get("Location"))
+
+	// The escaped target is the one that works: following it serves the directory index.
+	rr = f.get("GET", "esc", "/a%3Fb/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "question", rr.Body.String())
+	rr = f.get("GET", "esc", "/c%20d/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "space", rr.Body.String())
+	rr = f.get("GET", "esc", "/e%23f/g/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "hash", rr.Body.String())
+}
+
+func TestServeLargeObjectStreamsWithRange(t *testing.T) {
+	f := newFixture(t, nil, 4) // anything over 4 bytes streams
+	f.publish(t, "big", map[string]string{"index.html": "0123456789"})
+	rr := f.get("GET", "big", "/", map[string]string{"Range": "bytes=2-4"})
+	require.Equal(t, 206, rr.Code)
+	require.Equal(t, "234", rr.Body.String())
+	require.Equal(t, "bytes 2-4/10", rr.Header().Get("Content-Range"))
+	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest plus one ranged Get")
+	rr = f.get("GET", "big", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "0123456789", rr.Body.String())
+	require.Equal(t, int32(3), f.blob.gets.Load(), "large objects are not cached")
+}
+
+// TestServeStreamedAndCachedHeadersAgree pins that crossing the cache threshold changes nothing a
+// visitor can see. The same bytes are served by two different code paths, so a header set that
+// drifted between them would stay invisible until a file grew past MaxObjectBytes.
+func TestServeStreamedAndCachedHeadersAgree(t *testing.T) {
+	body := "0123456789"
+	headers := func(maxObject int64) http.Header {
+		f := newFixture(t, nil, maxObject)
+		f.publish(t, "same", map[string]string{"index.html": body})
+		rr := f.get("GET", "same", "/", nil)
+		require.Equal(t, 200, rr.Code)
+		require.Equal(t, body, rr.Body.String())
+		return rr.Header()
+	}
+	cached := headers(1 << 20)
+	streamed := headers(4)
+	require.Equal(t, cached, streamed)
+	require.Equal(t, "10", cached.Get("Content-Length"))
+	require.Equal(t, "bytes", cached.Get("Accept-Ranges"))
+}
+
+func TestServeSingleflight(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "sf", map[string]string{"index.html": "x"})
+	var wg sync.WaitGroup
+	for i := 0; i < 25; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rr := f.get("GET", "sf", "/", nil)
+			require.Equal(t, 200, rr.Code)
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest and object each fetched exactly once for 25 concurrent misses")
+}
+
+func TestServeSiteStates(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	rr := f.get("GET", "nothing", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.Contains(t, rr.Body.String(), "https://drop.example.com")
+
+	ctx := context.Background()
+	days := 1
+	future := f.now.Add(time.Hour)
+	pending := &store.Site{ID: "P", Slug: "pending", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Sites().Create(ctx, pending))
+	rr = f.get("GET", "pending", "/", nil)
+	require.Equal(t, 503, rr.Code)
+	require.Equal(t, "2", rr.Header().Get("Retry-After"))
+
+	f.publish(t, "old", map[string]string{"index.html": "x"})
+	past := f.now.Add(-time.Minute)
+	f.site.ExpiresAt = &past
+	require.NoError(t, f.st.Sites().Update(ctx, f.site))
+	f.h.sites.Invalidate("old")
+	rr = f.get("GET", "old", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "expired")
+
+	f.publish(t, "gone", map[string]string{"index.html": "x"})
+	require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, store.ReasonDeleted, f.now))
+	f.h.sites.Invalidate("gone")
+	rr = f.get("GET", "gone", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "No site at this address", "deleted rows are invisible by slug, so the generic page shows")
+}
+
+func TestServeChallengesUnauthenticated(t *testing.T) {
+	f := newFixture(t, denyVisitor{}, 5<<20)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	rr := f.get("GET", "auth", "/", nil)
+	require.Equal(t, 418, rr.Code, "Challenge is called before any lookup")
+	require.NotContains(t, rr.Body.String(), "secret")
+	rr = f.get("GET", "unknown-slug", "/", nil)
+	require.Equal(t, 418, rr.Code, "unauthenticated clients cannot tell unknown slugs from real ones")
+}
+
+func TestServeBlobOutage(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "out", map[string]string{"index.html": "x"})
+	f.blob.Store = failingBlob{err: errors.New("s3 down")}
+	rr := f.get("GET", "out", "/", nil)
+	require.Equal(t, 503, rr.Code)
+}
+
+type failingBlob struct{ err error }
+
+func (f failingBlob) Put(context.Context, string, io.Reader, int64, blob.PutOptions) error {
+	return f.err
+}
+func (f failingBlob) Get(context.Context, string, blob.GetOptions) (*blob.Object, error) {
+	return nil, f.err
+}
+func (f failingBlob) Head(context.Context, string) (*blob.Info, error)          { return nil, f.err }
+func (f failingBlob) Delete(context.Context, []string) error                    { return f.err }
+func (f failingBlob) List(context.Context, string, func(blob.Info) error) error { return f.err }

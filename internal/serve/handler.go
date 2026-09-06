@@ -1,0 +1,261 @@
+package serve
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails.
+type VisitorAuth interface {
+	Authenticate(r *http.Request) (*auth.Principal, error)
+	Challenge(w http.ResponseWriter, r *http.Request)
+}
+
+// OpenVisitor adapts an always-succeeding Authenticator. Challenge is never reached but answers 401 for safety.
+type OpenVisitor struct{ Auth auth.Authenticator }
+
+func (o OpenVisitor) Authenticate(r *http.Request) (*auth.Principal, error) {
+	return o.Auth.Authenticate(r)
+}
+
+func (o OpenVisitor) Challenge(w http.ResponseWriter, r *http.Request) {
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+type Config struct {
+	DashboardURL     string
+	MaxObjectBytes   int64
+	ObjectCacheBytes int64
+}
+
+type cachedObject struct {
+	data []byte
+}
+
+// Handler serves site hosts.
+type Handler struct {
+	cfg       Config
+	sites     *SlugCache
+	manifests *ManifestCache
+	objects   *LRU[*cachedObject]
+	blob      blob.Store
+	visitor   VisitorAuth
+	now       func() time.Time
+	metrics   *obs.Metrics
+	log       *slog.Logger
+	sf        singleflight.Group
+}
+
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+	return &Handler{
+		cfg: cfg, sites: sites, manifests: manifests, blob: b, visitor: visitor, now: now, metrics: m, log: log,
+		objects: NewLRU(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
+	}
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Step 1: authenticate before anything reveals whether the slug exists.
+	if _, err := h.visitor.Authenticate(r); err != nil {
+		h.visitor.Challenge(w, r)
+		return
+	}
+	slug := SlugFromContext(r.Context())
+	now := h.now()
+
+	// Step 2: resolve the site.
+	site, err := h.sites.Get(r.Context(), slug)
+	if errors.Is(err, store.ErrNotFound) {
+		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+	if err != nil {
+		h.log.Error("site lookup failed", "slug", slug, "error", err)
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if site.DeletedAt != nil {
+		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason), When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+	if site.ExpiresAt != nil && !now.Before(*site.ExpiresAt) {
+		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "expired", When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+	if site.CurrentDeployID == nil {
+		RenderPublishing(w, slug)
+		return
+	}
+
+	// Step 3: manifest.
+	m, err := h.manifests.Get(r.Context(), site.ID, *site.CurrentDeployID)
+	if err != nil {
+		h.log.Error("manifest fetch failed", "slug", slug, "deploy", *site.CurrentDeployID, "error", err)
+		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		return
+	}
+
+	// Step 4: resolve the path. Resolve needs both forms, the decoded one to match the manifest and
+	// the raw one to spot an encoded slash, which decoding would erase.
+	res := Resolve(m, r.URL.Path, r.URL.RawPath)
+	if res.Redirect != "" {
+		// Redirect is a decoded manifest path, and an entry name may legally hold a "?", a "#", a
+		// space or a "%". Written raw into Location, "/a?b/" would reach the browser as the path
+		// "/a" with the query "b/", so the path is escaped before the real query is appended.
+		loc := (&url.URL{Path: res.Redirect}).EscapedPath()
+		if r.URL.RawQuery != "" {
+			loc += "?" + r.URL.RawQuery
+		}
+		w.Header().Set("Cache-Control", "private, no-cache")
+		http.Redirect(w, r, loc, http.StatusFound)
+		return
+	}
+	if res.Path == "" {
+		RenderNotFound(w, http.StatusNotFound, NotFoundData{Slug: slug, Reason: "path", DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+
+	// Steps 5 and 6: headers, preconditions, body.
+	key := deploy.ObjectKey(site.ID, *site.CurrentDeployID, res.Path)
+	etag := `"` + res.Entry.SHA256 + `"`
+	hdr := w.Header()
+	// Setting the type from the manifest is what keeps ServeContent from sniffing, and a sniff would
+	// cost an extra Get through the range reader.
+	hdr.Set("Content-Type", res.Entry.ContentType)
+	hdr.Set("ETag", etag)
+	hdr.Set("Cache-Control", "private, no-cache")
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+
+	if res.Custom404 {
+		h.serveCustom404(w, r, key, res.Entry)
+		return
+	}
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	modTime := site.UpdatedAt
+	if res.Entry.Size <= h.cfg.MaxObjectBytes {
+		data, err := h.cachedBytes(r.Context(), key, res.Entry)
+		if err != nil {
+			h.objectError(w, key, err)
+			return
+		}
+		http.ServeContent(w, r, "", modTime, bytes.NewReader(data))
+		return
+	}
+	// The manifest is the authority for size, so the reader never needs a Head to learn it.
+	rd := blob.NewRangeReader(r.Context(), h.blob, key, res.Entry.Size)
+	defer rd.Close()
+	http.ServeContent(w, r, "", modTime, rd)
+}
+
+func reasonOf(deletedReason string) string {
+	if deletedReason == store.ReasonExpired {
+		return "expired"
+	}
+	return "deleted"
+}
+
+// etagMatches implements the If-None-Match list comparison, including the * wildcard.
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	if strings.TrimSpace(header) == "*" {
+		return true
+	}
+	for _, part := range strings.Split(header, ",") {
+		if strings.TrimPrefix(strings.TrimSpace(part), "W/") == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// cachedBytes returns the object bytes from the LRU or fetches once for all concurrent callers.
+func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntry) ([]byte, error) {
+	if o, ok := h.objects.Get(key); ok {
+		h.cacheHit()
+		return o.data, nil
+	}
+	h.cacheMiss()
+	v, err, _ := h.sf.Do(key, func() (any, error) {
+		start := time.Now()
+		obj, err := h.blob.Get(ctx, key, blob.GetOptions{})
+		if h.metrics != nil {
+			h.metrics.ObserveBlob("get", time.Since(start), err)
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer obj.Body.Close()
+		data, err := io.ReadAll(io.LimitReader(obj.Body, e.Size+1))
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) != e.Size {
+			return nil, fmt.Errorf("object %s is %d bytes, manifest says %d", key, len(data), e.Size)
+		}
+		h.objects.Add(key, &cachedObject{data: data})
+		if h.metrics != nil {
+			b, n := h.objects.Stats()
+			h.metrics.SetCacheSize("object", b, n)
+		}
+		return data, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return v.([]byte), nil
+}
+
+func (h *Handler) serveCustom404(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry) {
+	data, err := h.cachedBytes(r.Context(), key, e)
+	if err != nil {
+		h.objectError(w, key, err)
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
+}
+
+func (h *Handler) objectError(w http.ResponseWriter, key string, err error) {
+	h.log.Error("object fetch failed", "key", key, "error", err)
+	http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+}
+
+func (h *Handler) cacheHit() {
+	if h.metrics != nil {
+		h.metrics.CacheHit("object")
+	}
+}
+
+func (h *Handler) cacheMiss() {
+	if h.metrics != nil {
+		h.metrics.CacheMiss("object")
+	}
+}
