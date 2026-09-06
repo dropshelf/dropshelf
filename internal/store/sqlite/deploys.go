@@ -1,4 +1,127 @@
 package sqlite
 
-// deploys is a placeholder so the package builds, the real repository lands in Task 11.
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
 type deploys struct{ q querier }
+
+const deployCols = "id, site_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until"
+
+func scanDeploy(r scanner) (*store.Deploy, error) {
+	var d store.Deploy
+	var status string
+	var errText, finished, superseded, purged, lease sql.NullString
+	var created string
+	if err := r.Scan(&d.ID, &d.SiteID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
+		&created, &finished, &superseded, &purged, &lease); err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	d.Status = store.DeployStatus(status)
+	d.Error = errText.String
+	var err error
+	if d.CreatedAt, err = dec(created); err != nil {
+		return nil, err
+	}
+	if d.FinishedAt, err = decNull(finished); err != nil {
+		return nil, err
+	}
+	if d.SupersededAt, err = decNull(superseded); err != nil {
+		return nil, err
+	}
+	if d.PurgedAt, err = decNull(purged); err != nil {
+		return nil, err
+	}
+	if d.LeaseUntil, err = decNull(lease); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+func scanDeploys(rows *sql.Rows) ([]store.Deploy, error) {
+	defer rows.Close()
+	var out []store.Deploy
+	for rows.Next() {
+		d, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO deploys (`+deployCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.SiteID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
+		enc(d.CreatedAt), encPtr(d.FinishedAt), encPtr(d.SupersededAt), encPtr(d.PurgedAt), encPtr(d.LeaseUntil))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = ?`, id))
+}
+
+func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET status = ?, file_count = ?, total_bytes = ?, source = ?, error = ?,
+		finished_at = ?, superseded_at = ?, purged_at = ?, lease_until = ? WHERE id = ?`,
+		string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
+		encPtr(d.FinishedAt), encPtr(d.SupersededAt), encPtr(d.PurgedAt), encPtr(d.LeaseUntil), d.ID)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = ? WHERE id = ?`, enc(until), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = ? ORDER BY created_at DESC, id DESC`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = ?
+		WHERE id IN (SELECT id FROM deploys WHERE status = 'pending' AND lease_until IS NOT NULL AND lease_until < ? ORDER BY lease_until LIMIT ?)
+		RETURNING `+deployCols, enc(leaseUntil), enc(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) ClaimUnpurged(ctx context.Context, status store.DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = ?
+		WHERE id IN (SELECT id FROM deploys WHERE status = ? AND purged_at IS NULL
+			AND COALESCE(superseded_at, finished_at, created_at) <= ?
+			AND (lease_until IS NULL OR lease_until < ?) ORDER BY created_at LIMIT ?)
+		RETURNING `+deployCols, enc(leaseUntil), string(status), enc(cutoff), enc(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) DeleteBySite(ctx context.Context, siteID string) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM deploys WHERE site_id = ?`, siteID)
+	return err
+}

@@ -3,6 +3,7 @@ package storetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -248,6 +249,149 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.Len(t, retaken, 1, "lapsed lease is retaken")
 }
 
-func testDeploys(t *testing.T, open Opener)      { t.Skip("added in Task 11") }
-func testDeployClaims(t *testing.T, open Opener) { t.Skip("added in Task 11") }
-func testTx(t *testing.T, open Opener)           { t.Skip("added in Task 11") }
+func deploy(site, by string) *store.Deploy {
+	lease := T.Add(2 * time.Minute)
+	return &store.Deploy{ID: newID(), SiteID: site, Status: store.DeployPending, Source: "api", CreatedBy: by, CreatedAt: T, LeaseUntil: &lease}
+}
+
+func testDeploys(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	u := user("d@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "dep")
+	require.NoError(t, s.Sites().Create(ctx, st))
+
+	d1 := deploy(st.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, d1))
+	require.ErrorIs(t, s.Deploys().Create(ctx, deploy(st.ID, u.ID)), store.ErrConflict, "one pending per site")
+
+	got, err := s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPending, got.Status)
+	require.True(t, got.LeaseUntil.Equal(*d1.LeaseUntil))
+
+	newLease := T.Add(10 * time.Minute)
+	require.NoError(t, s.Deploys().RenewLease(ctx, d1.ID, newLease))
+	got, _ = s.Deploys().Get(ctx, d1.ID)
+	require.True(t, got.LeaseUntil.Equal(newLease))
+	require.ErrorIs(t, s.Deploys().RenewLease(ctx, "missing", newLease), store.ErrNotFound)
+
+	fin := T.Add(time.Minute)
+	got.Status = store.DeployLive
+	got.FileCount = 3
+	got.TotalBytes = 1234
+	got.FinishedAt = &fin
+	got.LeaseUntil = nil
+	require.NoError(t, s.Deploys().Update(ctx, got))
+
+	d2 := deploy(st.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, d2), "a new pending deploy is allowed once the first is live")
+
+	list, err := s.Deploys().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, d2.ID, list[0].ID, "newest first")
+	require.Equal(t, 3, list[1].FileCount)
+
+	require.NoError(t, s.Deploys().DeleteBySite(ctx, st.ID))
+	list, _ = s.Deploys().ListBySite(ctx, st.ID)
+	require.Empty(t, list)
+}
+
+func testDeployClaims(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	u := user("dc@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	stA, stB, stC := site(u.ID, "a"), site(u.ID, "b"), site(u.ID, "c")
+	for _, st := range []*store.Site{stA, stB, stC} {
+		require.NoError(t, s.Sites().Create(ctx, st))
+	}
+	now := T.Add(time.Hour)
+
+	lapsed := deploy(stA.ID, u.ID) // lease at T+2m, now is T+1h
+	require.NoError(t, s.Deploys().Create(ctx, lapsed))
+	fresh := deploy(stB.ID, u.ID)
+	freshLease := now.Add(time.Minute)
+	fresh.LeaseUntil = &freshLease
+	require.NoError(t, s.Deploys().Create(ctx, fresh))
+
+	claimed, err := s.Deploys().ClaimLapsedPending(ctx, now, now.Add(5*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+	require.Equal(t, lapsed.ID, claimed[0].ID)
+	again, _ := s.Deploys().ClaimLapsedPending(ctx, now, now.Add(5*time.Minute), 10)
+	require.Empty(t, again, "lease now held")
+
+	old := deploy(stC.ID, u.ID)
+	oldAt := now.Add(-10 * time.Minute)
+	old.Status = store.DeploySuperseded
+	old.SupersededAt = &oldAt
+	old.LeaseUntil = nil
+	require.NoError(t, s.Deploys().Create(ctx, old))
+	recent := deploy(stC.ID, u.ID)
+	recentAt := now.Add(-10 * time.Second)
+	recent.Status = store.DeploySuperseded
+	recent.SupersededAt = &recentAt
+	recent.LeaseUntil = nil
+	require.NoError(t, s.Deploys().Create(ctx, recent))
+
+	cutoff := now.Add(-time.Minute)
+	sup, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, now.Add(5*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, sup, 1, "only the one older than the grace period")
+	require.Equal(t, old.ID, sup[0].ID)
+
+	purged := now
+	sup[0].PurgedAt = &purged
+	sup[0].LeaseUntil = nil
+	require.NoError(t, s.Deploys().Update(ctx, &sup[0]))
+	none, _ := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), now.Add(2*time.Hour), 10)
+	require.Len(t, none, 1, "recent one is claimable once past the cutoff; purged one never again")
+	require.Equal(t, recent.ID, none[0].ID)
+
+	failed := deploy(stA.ID, u.ID)
+	failed.ID = newID()
+	failed.Status = store.DeployFailed
+	failedAt := now.Add(-time.Minute)
+	failed.FinishedAt = &failedAt
+	failed.LeaseUntil = nil
+	require.NoError(t, s.Deploys().Create(ctx, failed))
+	f, err := s.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, now.Add(5*time.Minute), 10)
+	require.NoError(t, err)
+	require.Len(t, f, 1)
+	require.Equal(t, failed.ID, f[0].ID)
+}
+
+func testTx(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	u := user("tx@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+
+	err := s.Tx(ctx, func(tx store.Store) error {
+		if err := tx.Sites().Create(ctx, site(u.ID, "rolled")); err != nil {
+			return err
+		}
+		return errors.New("boom")
+	})
+	require.ErrorContains(t, err, "boom")
+	_, err = s.Sites().GetBySlug(ctx, "rolled")
+	require.ErrorIs(t, err, store.ErrNotFound, "rolled back")
+
+	require.NoError(t, s.Tx(ctx, func(tx store.Store) error {
+		if err := tx.Sites().Create(ctx, site(u.ID, "kept")); err != nil {
+			return err
+		}
+		return tx.Tx(ctx, func(inner store.Store) error { // nested reuses the transaction
+			_, err := inner.Sites().GetBySlug(ctx, "kept")
+			return err
+		})
+	}))
+	_, err = s.Sites().GetBySlug(ctx, "kept")
+	require.NoError(t, err)
+}

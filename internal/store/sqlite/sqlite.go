@@ -55,7 +55,7 @@ func (d *DB) Identities() store.IdentityRepo { return &identities{q: d.q} }
 
 func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q} }
 
-func (d *DB) Deploys() store.DeployRepo { return nil } // replaced in Task 11
+func (d *DB) Deploys() store.DeployRepo { return &deploys{q: d.q} }
 
 // Tx runs fn in a transaction. A nested call inside a transaction reuses it.
 func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
@@ -66,6 +66,14 @@ func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 	if err != nil {
 		return fmt.Errorf("sqlite: begin: %w", err)
 	}
+	// A panicking callback must not leave the transaction open, its connection would never
+	// return to a pool capped at 4 and the store would deadlock after four panics.
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback()
+			panic(p)
+		}
+	}()
 	scoped := &DB{db: d.db, q: tx, tx: tx}
 	if err := fn(scoped); err != nil {
 		_ = tx.Rollback()
