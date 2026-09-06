@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,18 +23,21 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
 
-// gate lets a test hold every Put until released, so a deploy stays pending.
+// gate lets a test hold every Put until released, so a deploy stays pending, and fail some or all of
+// them. failSuffix narrows the failure to the keys ending in it, which is how a test gets real
+// objects into the store before the deploy goes wrong.
 type gate struct {
 	blob.Store
-	hold chan struct{}
-	fail error
+	hold       chan struct{}
+	fail       error
+	failSuffix string
 }
 
 func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
 	if g.hold != nil {
 		<-g.hold
 	}
-	if g.fail != nil {
+	if g.fail != nil && strings.HasSuffix(key, g.failSuffix) {
 		return g.fail
 	}
 	return g.Store.Put(ctx, key, r, size, opts)
@@ -418,4 +422,53 @@ func TestRunAbandonsWhenItCannotRenewItsLease(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, site.CurrentDeployID, "a run that lost its lease never flips the site")
 	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
+}
+
+// The lease is what tells the janitor this deploy is still somebody's work, so an upload that outlives
+// a renewal interval has to renew it. The clock here is fixed, so every renewal writes the same
+// lease_until: counting the calls is the only way to tell a live heartbeat from a dead one.
+func TestHeartbeatRenewsTheLeaseWhileTheUploadRuns(t *testing.T) {
+	e := newEnv(t, 4)
+	ls := &leaseStore{Store: e.st}
+	e.svc.Store = ls
+	e.svc.LeaseTTL = 40 * time.Millisecond // renewals every 10ms
+	e.blob.hold = make(chan struct{})
+
+	res, err := e.create(t, e.admin, "long", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return ls.renews.Load() >= 1 }, 5*time.Second, 2*time.Millisecond,
+		"a deploy still uploading past a renewal interval must renew its lease")
+	close(e.blob.hold)
+	e.svc.Wait()
+
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, d.Status)
+	require.Nil(t, d.LeaseUntil, "the lease is dropped once the deploy has landed")
+}
+
+// A deploy that fails after some of its entries are already in the store leaves objects nothing will
+// ever serve. The failure path removes them, so the prefix is empty when the run is over.
+func TestFailedDeployRemovesTheObjectsItAlreadyUploaded(t *testing.T) {
+	e := newEnv(t, 4)
+	// Only the manifest write fails, so every entry lands first: this is the failure that leaves the
+	// most behind, and the one a cleanup has to actually do something about.
+	e.blob.fail = errors.New("bucket on fire")
+	e.blob.failSuffix = "manifest.json"
+
+	res, err := e.create(t, e.admin, "halfway", "", zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "write manifest", "the entries themselves were uploaded")
+
+	_, err = e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
+	require.ErrorIs(t, err, blob.ErrNotFound, "an object no manifest describes is not left behind")
+	var n int
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.Equal(t, 0, n, "the failed deploy's prefix is empty")
 }
