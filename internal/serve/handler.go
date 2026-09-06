@@ -222,8 +222,10 @@ func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntr
 	}
 	h.cacheMiss()
 	v, err, _ := h.sf.Do(key, func() (any, error) {
+		fctx, cancel := flightContext(ctx)
+		defer cancel()
 		start := time.Now()
-		obj, err := h.blob.Get(ctx, key, blob.GetOptions{})
+		obj, err := h.blob.Get(fctx, key, blob.GetOptions{})
 		if h.metrics != nil {
 			h.metrics.ObserveBlob("get", time.Since(start), err)
 		}

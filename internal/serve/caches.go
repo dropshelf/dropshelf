@@ -15,6 +15,20 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
+// fetchTimeout bounds one shared blob fetch. A flight's fetch is detached from the request that
+// started it, so it needs a deadline of its own: without one, a driver that hangs would hold every
+// waiter for as long as it liked, and the request timeouts they each arrived with would mean nothing.
+const fetchTimeout = 30 * time.Second
+
+// flightContext is the context a singleflight's fetch runs on. The leader is whichever caller reached
+// the flight first, and its request context belongs to that one visitor: if they hang up mid-fetch,
+// running on it fails the Get with context canceled and every waiter sharing the flight gets a 503.
+// Cancellation is dropped and a deadline of the flight's own put in its place. The values survive, so
+// a request id still reaches the driver's logs.
+func flightContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+}
+
 // ManifestCache keeps parsed manifests keyed by deploy id. Deploys are immutable, so entries never expire.
 type ManifestCache struct {
 	blob    blob.Store
@@ -41,8 +55,10 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 	}
 	c.miss("manifest")
 	v, err, _ := c.sf.Do(deployID, func() (any, error) {
+		fctx, cancel := flightContext(ctx)
+		defer cancel()
 		start := time.Now()
-		obj, err := c.blob.Get(ctx, deploy.ManifestKey(siteID, deployID), blob.GetOptions{})
+		obj, err := c.blob.Get(fctx, deploy.ManifestKey(siteID, deployID), blob.GetOptions{})
 		if c.metrics != nil {
 			c.metrics.ObserveBlob("get", time.Since(start), err)
 		}

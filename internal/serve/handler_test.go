@@ -35,6 +35,12 @@ type fixture struct {
 	blob *countingBlob
 	now  time.Time
 	site *store.Site
+
+	// The pieces New was given, so a test can rebuild the handler over a different blob store.
+	sites   *SlugCache
+	visitor VisitorAuth
+	nowFn   func() time.Time
+	log     *slog.Logger
 }
 
 func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
@@ -62,7 +68,14 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, b, visitor, nowFn, nil, log)
-	return &fixture{h: h, st: db, blob: b, now: now}
+	return &fixture{h: h, st: db, blob: b, now: now, sites: sites, visitor: visitor, nowFn: nowFn, log: log}
+}
+
+// rebind points the fixture's handler at another blob store, with caches of its own. Publishing
+// writes through the real store first, so a test can swap in one that behaves differently on reads.
+func (f *fixture) rebind(b blob.Store, maxObject int64) {
+	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20},
+		f.sites, NewManifestCache(b, 1<<20, nil), b, f.visitor, f.nowFn, nil, f.log)
 }
 
 // publish creates a live site with the given files through the real uploader.
@@ -97,6 +110,15 @@ func (f *fixture) get(method, slug, target string, hdr map[string]string) *httpt
 		req.Header.Set(k, v)
 	}
 	req = req.WithContext(WithSlug(req.Context(), slug))
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	return rr
+}
+
+// getWith is get for a request whose context the test controls, which is how a visitor hangs up.
+func (f *fixture) getWith(ctx context.Context, method, slug, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "https://"+slug+".drop.example.com"+target, nil)
+	req = req.WithContext(WithSlug(ctx, slug))
 	rr := httptest.NewRecorder()
 	f.h.ServeHTTP(rr, req)
 	return rr
@@ -279,6 +301,48 @@ func TestServeSingleflight(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest and object each fetched exactly once for 25 concurrent misses")
+}
+
+// The object cache's flight answers to the same rule as the manifest cache's: the visitor who
+// happened to arrive first owns none of it, so hanging up must not turn the waiters' 200 into a 503.
+func TestServeSingleflightSurvivesALeaderThatHangsUp(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "sf", map[string]string{"index.html": "x"})
+	b := newBlockingBlob(f.blob.Store, "index.html")
+	f.rebind(b, 5<<20)
+
+	leadCtx, hangUp := context.WithCancel(context.Background())
+	leadDone := make(chan struct{})
+	go func() { defer close(leadDone); f.getWith(leadCtx, "GET", "sf", "/") }()
+	<-b.started
+
+	const waiters = 5
+	var ready, done sync.WaitGroup
+	ready.Add(waiters)
+	done.Add(waiters)
+	codes := make(chan *httptest.ResponseRecorder, waiters)
+	for i := 0; i < waiters; i++ {
+		go func() {
+			defer done.Done()
+			ready.Done()
+			codes <- f.get("GET", "sf", "/", nil)
+		}()
+	}
+	// See TestManifestCacheSurvivesALeaderThatHangsUp: the pause lets the waiters reach the flight,
+	// and the Get count below is what refuses a waiter that missed it.
+	ready.Wait()
+	time.Sleep(50 * time.Millisecond)
+
+	hangUp()
+	close(b.release)
+	done.Wait()
+	<-leadDone
+	close(codes)
+	for rr := range codes {
+		require.Equal(t, 200, rr.Code, "a waiter must not inherit the leader's cancellation")
+		require.Equal(t, "x", rr.Body.String())
+	}
+	require.Equal(t, int32(2), b.gets.Load(), "one manifest fetch, and one object fetch shared by every waiter")
 }
 
 // requirePageHeaders pins the headers the branded pages share with every other site-host response.

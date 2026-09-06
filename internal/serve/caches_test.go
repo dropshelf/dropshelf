@@ -31,6 +31,88 @@ func (c *countingBlob) Get(ctx context.Context, key string, opts blob.GetOptions
 	return c.Store.Get(ctx, key, opts)
 }
 
+// blockingBlob honours the context it is handed. A Get for a key ending in holdSuffix waits for
+// release, or for that context, before it answers. The fs driver ignores context entirely, so a store
+// like this one is the only way a test can see whose context a shared fetch is actually running on.
+type blockingBlob struct {
+	blob.Store
+	holdSuffix string
+	started    chan struct{}
+	release    chan struct{}
+	once       sync.Once
+	gets       atomic.Int32
+}
+
+func (b *blockingBlob) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.Object, error) {
+	b.gets.Add(1)
+	if !strings.HasSuffix(key, b.holdSuffix) {
+		return b.Store.Get(ctx, key, opts)
+	}
+	b.once.Do(func() { close(b.started) })
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return b.Store.Get(ctx, key, opts)
+}
+
+func newBlockingBlob(inner blob.Store, holdSuffix string) *blockingBlob {
+	return &blockingBlob{Store: inner, holdSuffix: holdSuffix,
+		started: make(chan struct{}), release: make(chan struct{})}
+}
+
+// The leader of a singleflight is whichever caller arrived first, and its request context is not the
+// flight's to borrow: a visitor who hangs up mid-fetch would otherwise fail every waiter sharing that
+// Get with context canceled, which is a 503 each for a browser that is still there.
+func TestManifestCacheSurvivesALeaderThatHangsUp(t *testing.T) {
+	inner, err := fs.New(t.TempDir())
+	require.NoError(t, err)
+	putManifest(t, inner, "S", "D")
+	b := newBlockingBlob(inner, "manifest.json")
+	c := NewManifestCache(b, 1<<20, nil)
+
+	leadCtx, hangUp := context.WithCancel(context.Background())
+	leadDone := make(chan struct{})
+	go func() { defer close(leadDone); _, _ = c.Get(leadCtx, "S", "D") }()
+	<-b.started
+
+	const waiters = 5
+	var ready, done sync.WaitGroup
+	ready.Add(waiters)
+	done.Add(waiters)
+	errs := make(chan error, waiters)
+	for i := 0; i < waiters; i++ {
+		go func() {
+			defer done.Done()
+			ready.Done()
+			m, err := c.Get(context.Background(), "S", "D")
+			if err == nil && m.DeployID != "D" {
+				err = errors.New("wrong manifest")
+			}
+			errs <- err
+		}()
+	}
+	// The waiters are running; the pause gives them time to reach the flight the leader is holding.
+	// Missing it would not make the test pass by accident: a waiter outside the flight fetches again,
+	// which the Get count below refuses.
+	ready.Wait()
+	time.Sleep(50 * time.Millisecond)
+
+	hangUp()
+	close(b.release)
+	done.Wait()
+	<-leadDone
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err, "a waiter must not inherit the leader's cancellation")
+	}
+	require.Equal(t, int32(1), b.gets.Load(), "every waiter shared the leader's fetch")
+}
+
 func TestManifestCacheFetchesOnceUnderConcurrency(t *testing.T) {
 	inner, err := fs.New(t.TempDir())
 	require.NoError(t, err)
