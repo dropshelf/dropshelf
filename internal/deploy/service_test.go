@@ -38,6 +38,20 @@ func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opt
 	return g.Store.Put(ctx, key, r, size, opts)
 }
 
+// lostAck wraps a store whose transactions commit and then report an error, the shape of a commit
+// whose acknowledgement never came back. Work that actually landed is reported as a failure.
+type lostAck struct {
+	store.Store
+	err error
+}
+
+func (l *lostAck) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	if err := l.Store.Tx(ctx, fn); err != nil {
+		return err
+	}
+	return l.err
+}
+
 type env struct {
 	svc   *Service
 	st    store.Store
@@ -314,4 +328,38 @@ func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.DeployFailed, failed.Status)
 	require.Nil(t, failed.LeaseUntil)
+}
+
+// A flip that commits and then reports an error leaves a live deploy behind a failing run. The
+// cleanup path re-reads the row before it touches anything, so the site keeps both its pointer and
+// the objects that pointer names.
+func TestFailureLeavesADeployThatWentLiveAlone(t *testing.T) {
+	e := newEnv(t, 4)
+	first, err := e.create(t, e.admin, "acked", "", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	site, err := e.st.Sites().GetBySlug(ctx, "acked")
+	require.NoError(t, err)
+
+	e.svc.Store = &lostAck{Store: e.st, err: errors.New("commit ack lost")}
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	d, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, d.Status, "the flip did commit, so the row is not the run's to overwrite")
+	site, err = e.st.Sites().GetBySlug(ctx, "acked")
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
+	_, err = e.blob.Head(ctx, ObjectKey(site.ID, second.Deploy.ID, "index.html"))
+	require.NoError(t, err, "the objects the site points at are never cleaned up")
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, second.Deploy.ID))
+	require.NoError(t, err)
+
+	superseded, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, superseded.Status)
 }

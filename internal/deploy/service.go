@@ -38,10 +38,15 @@ const defaultRunTimeout = 15 * time.Minute
 // zero, which panics, so Init never leaves it unset.
 const defaultLeaseTTL = 2 * time.Minute
 
-// cleanupTimeout bounds the failure path. That path runs on a context detached from the run's own
-// deadline: a deploy that failed because RunTimeout passed still has to have its row marked and its
-// objects removed, and a cancelled context would skip both.
-const cleanupTimeout = 30 * time.Second
+// rowTimeout bounds the row writes of the failure path and cleanupTimeout the object deletion that
+// follows. Both run on a context detached from the run's own deadline: a deploy that failed because
+// RunTimeout passed still has to have its row marked and its objects removed, and a cancelled context
+// would skip both. They are separate budgets because the usual reason a deploy fails is the blob
+// store misbehaving, and a List that hangs must not spend the row's time as well as its own.
+const (
+	rowTimeout     = 5 * time.Second
+	cleanupTimeout = 30 * time.Second
+)
 
 // slugAttempts is how many generated names Create tries before giving up. Each collision means the
 // generator hit one of the few thousand live slugs, so five failures in a row is a signal, not noise.
@@ -340,9 +345,7 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 	status := store.DeployLive
 	if err != nil {
 		status = store.DeployFailed
-		fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-		s.fail(fctx, site.ID, dep.ID, isNew, err)
-		fcancel()
+		s.fail(context.WithoutCancel(ctx), site.ID, dep.ID, isNew, err)
 		log.Warn("deploy failed", "error", err)
 	} else {
 		log.Info("deploy live", "files", m.FileCount, "bytes", m.TotalBytes)
@@ -426,17 +429,25 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 	})
 }
 
-// fail is spec section 9.1 step 10. The objects go first: until the row says failed the janitor still
-// treats the deploy as in flight, so a crash between the two leaves work for it rather than orphans.
-func (s *Service) fail(ctx context.Context, siteID, deployID string, isNew bool, cause error) {
+// fail is spec section 9.1 step 10. The row goes first, on its own budget: it carries the real cause,
+// it is what the browser is polling, and the failure it records is most often the blob store
+// misbehaving, so a cleanup sharing its deadline is exactly how the cause gets lost. The order
+// orphans nothing: a failed row with purged_at null is what the janitor's purge pass claims, so an
+// interrupted cleanup becomes its work rather than a leak.
+func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bool, cause error) {
 	now := s.Now()
-	if err := DeleteDeployObjects(ctx, s.Blob, siteID, deployID); err != nil {
-		s.Log.Warn("cleanup after failed deploy incomplete, janitor will retry", "deploy", deployID, "error", err)
-	}
+	ctx, cancel := context.WithTimeout(parent, rowTimeout)
+	live := false
 	fresh, err := s.Store.Deploys().Get(ctx, deployID)
-	if err != nil {
+	switch {
+	case err != nil:
 		s.Log.Error("could not load deploy to record its failure", "deploy", deployID, "error", err)
-	} else {
+	case fresh.Status == store.DeployLive:
+		// The flip committed and then reported an error, so this deploy is what the site serves.
+		// Neither its row nor the objects behind it are ours to remove.
+		live = true
+		s.Log.Warn("deploy reported a failure after it went live, leaving it alone", "deploy", deployID, "error", cause)
+	default:
 		fresh.Status = store.DeployFailed
 		fresh.Error = cause.Error()
 		fresh.FinishedAt = &now
@@ -445,11 +456,20 @@ func (s *Service) fail(ctx context.Context, siteID, deployID string, isNew bool,
 			s.Log.Error("could not record failed deploy", "deploy", deployID, "error", err)
 		}
 	}
-	if isNew {
+	if isNew && !live {
 		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
 		// rather than waiting for its retention window. ErrNotFound means it is already gone.
 		if err := s.Store.Sites().SoftDelete(ctx, siteID, store.ReasonFailedFirstDeploy, now); err != nil && !errors.Is(err, store.ErrNotFound) {
 			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
 		}
+	}
+	cancel()
+	if live {
+		return
+	}
+	octx, ocancel := context.WithTimeout(parent, cleanupTimeout)
+	defer ocancel()
+	if err := DeleteDeployObjects(octx, s.Blob, siteID, deployID); err != nil {
+		s.Log.Warn("cleanup after failed deploy incomplete, janitor will retry", "deploy", deployID, "error", err)
 	}
 }
