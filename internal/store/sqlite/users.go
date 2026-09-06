@@ -1,0 +1,109 @@
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+type users struct{ q querier }
+
+const userCols = "id, email, name, picture, is_admin, disabled_at, created_at, last_login_at"
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanUser(r scanner) (*store.User, error) {
+	var u store.User
+	var admin int
+	var disabled sql.NullString
+	var created, last string
+	if err := r.Scan(&u.ID, &u.Email, &u.Name, &u.Picture, &admin, &disabled, &created, &last); err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	var err error
+	u.IsAdmin = admin == 1
+	if u.DisabledAt, err = decNull(disabled); err != nil {
+		return nil, err
+	}
+	if u.CreatedAt, err = dec(created); err != nil {
+		return nil, err
+	}
+	if u.LastLoginAt, err = dec(last); err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (r *users) Create(ctx context.Context, u *store.User) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Email, u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.CreatedAt), enc(u.LastLoginAt))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (r *users) Get(ctx context.Context, id string) (*store.User, error) {
+	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
+func (r *users) GetByEmail(ctx context.Context, email string) (*store.User, error) {
+	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
+}
+
+func (r *users) Update(ctx context.Context, u *store.User) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE users SET email = ?, name = ?, picture = ?, is_admin = ?, disabled_at = ?, last_login_at = ? WHERE id = ?`,
+		u.Email, u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.LastLoginAt), u.ID)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+type identities struct{ q querier }
+
+func (r *identities) Get(ctx context.Context, subject string) (*store.Identity, error) {
+	var id store.Identity
+	var created, last string
+	err := r.q.QueryRowContext(ctx, `SELECT subject, user_id, created_at, last_login_at FROM user_identities WHERE subject = ?`, subject).
+		Scan(&id.Subject, &id.UserID, &created, &last)
+	if err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	if id.CreatedAt, err = dec(created); err != nil {
+		return nil, err
+	}
+	if id.LastLoginAt, err = dec(last); err != nil {
+		return nil, err
+	}
+	return &id, nil
+}
+
+func (r *identities) Create(ctx context.Context, id *store.Identity) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO user_identities (subject, user_id, created_at, last_login_at) VALUES (?, ?, ?, ?)`,
+		id.Subject, id.UserID, enc(id.CreatedAt), enc(id.LastLoginAt))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (r *identities) Touch(ctx context.Context, subject string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE user_identities SET last_login_at = ? WHERE subject = ?`, enc(at), subject)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}

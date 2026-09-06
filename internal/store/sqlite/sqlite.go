@@ -1,0 +1,105 @@
+// Package sqlite implements store.Store on modernc.org/sqlite (pure Go, no cgo).
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+
+	_ "modernc.org/sqlite"
+
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+// querier is satisfied by *sql.DB and *sql.Tx.
+type querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// DB implements store.Store. Inside Tx, q is the transaction.
+type DB struct {
+	db *sql.DB
+	q  querier
+	tx *sql.Tx
+}
+
+const pragmas = "_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)&_txlock=immediate"
+
+// Open connects to a file: URL and applies the pragmas from spec section 8.
+func Open(url string) (*DB, error) {
+	if !strings.HasPrefix(url, "file:") {
+		return nil, fmt.Errorf("sqlite: url must start with file:, got %q", url)
+	}
+	sep := "?"
+	if strings.Contains(url, "?") {
+		sep = "&"
+	}
+	db, err := sql.Open("sqlite", url+sep+pragmas)
+	if err != nil {
+		return nil, fmt.Errorf("sqlite: open: %w", err)
+	}
+	db.SetMaxOpenConns(4)
+	if err := db.Ping(); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("sqlite: ping: %w", err)
+	}
+	return &DB{db: db, q: db}, nil
+}
+
+func (d *DB) Users() store.UserRepo          { return &users{q: d.q} }
+func (d *DB) Identities() store.IdentityRepo { return &identities{q: d.q} }
+
+func (d *DB) Sites() store.SiteRepo { return nil } // replaced in Task 10
+
+func (d *DB) Deploys() store.DeployRepo { return nil } // replaced in Task 11
+
+// Tx runs fn in a transaction. A nested call inside a transaction reuses it.
+func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	if d.tx != nil {
+		return fn(d)
+	}
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("sqlite: begin: %w", err)
+	}
+	scoped := &DB{db: d.db, q: tx, tx: tx}
+	if err := fn(scoped); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
+}
+
+func (d *DB) Ping(ctx context.Context) error {
+	var one int
+	return d.db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
+}
+
+func (d *DB) Close() error { return d.db.Close() }
+
+// isUnique detects UNIQUE and PRIMARY KEY violations from modernc's error text.
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
+
+func notFoundIfNoRows(err error) error {
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.ErrNotFound
+	}
+	return err
+}
+
+func affectedOrNotFound(res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
