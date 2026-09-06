@@ -70,6 +70,58 @@ func (d *leaseDeploys) RenewLease(ctx context.Context, id string, until time.Tim
 	return d.DeployRepo.RenewLease(ctx, id, until)
 }
 
+// unreadableDeploys wraps a store whose deploy reads fail from the moment on is set, the shape of a
+// store that has gone away by the time the failure path needs it. Only Get is affected; a read inside
+// a transaction goes to the store underneath, which is where the promoted Tx sends it.
+type unreadableDeploys struct {
+	store.Store
+	on  atomic.Bool
+	err error
+}
+
+func (u *unreadableDeploys) Deploys() store.DeployRepo {
+	return &unreadableDeployRepo{DeployRepo: u.Store.Deploys(), owner: u}
+}
+
+type unreadableDeployRepo struct {
+	store.DeployRepo
+	owner *unreadableDeploys
+}
+
+func (d *unreadableDeployRepo) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	if d.owner.on.Load() {
+		return nil, d.owner.err
+	}
+	return d.DeployRepo.Get(ctx, id)
+}
+
+// janitorFirst wraps a store whose deploy reads answer with a row the janitor has already failed and
+// purged, and counts every write aimed at it.
+type janitorFirst struct {
+	store.Store
+	row     *store.Deploy
+	updates atomic.Int32
+}
+
+func (j *janitorFirst) Deploys() store.DeployRepo {
+	return &janitorFirstRepo{DeployRepo: j.Store.Deploys(), owner: j}
+}
+
+type janitorFirstRepo struct {
+	store.DeployRepo
+	owner *janitorFirst
+}
+
+func (d *janitorFirstRepo) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	row := *d.owner.row
+	return &row, nil
+}
+
+func (d *janitorFirstRepo) Update(ctx context.Context, dep *store.Deploy) error {
+	d.owner.updates.Add(1)
+	return nil
+}
+
 // lostAck wraps a store whose transactions commit and then report an error, the shape of a commit
 // whose acknowledgement never came back. Work that actually landed is reported as a failure.
 type lostAck struct {
@@ -533,4 +585,61 @@ func TestFailedDeployRemovesTheObjectsItAlreadyUploaded(t *testing.T) {
 	var n int
 	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 0, n, "the failed deploy's prefix is empty")
+}
+
+// A cleanup only ever runs on a deploy this replica still owns, and the row is what says so. When the
+// row cannot be read the ownership is a guess, and the one shape that puts a live deploy on this path
+// is a commit whose acknowledgement was lost, so guessing wrong empties the prefix a site is serving.
+// Nothing is touched: the row keeps its lease, the janitor claims it once that lapses, and its purge
+// pass removes the objects.
+func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
+	e := newEnv(t, 4)
+	// Only the manifest write fails, so every entry is in the store when the failure path starts.
+	e.blob.fail = errors.New("bucket on fire")
+	e.blob.failSuffix = "manifest.json"
+	unreadable := &unreadableDeploys{Store: e.st, err: errors.New("store unreachable")}
+	e.svc.Store = unreadable
+
+	res, err := e.create(t, e.admin, "unreadable", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	unreadable.on.Store(true)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	_, err = e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
+	require.NoError(t, err, "objects are not deleted on a guess about who owns them")
+
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPending, d.Status, "the row is left exactly as the janitor expects to find it")
+	require.NotNil(t, d.LeaseUntil, "the lease is what the janitor waits out")
+
+	site, err := e.st.Sites().GetBySlug(ctx, "unreadable")
+	require.NoError(t, err, "the site is not soft-deleted either; failAbandoned does that when it claims the deploy")
+	require.Nil(t, site.DeletedAt)
+}
+
+// The janitor gets to a deploy whose lease lapsed first, and its row then carries the cause and, once
+// the purge pass has run, a purged_at. Rewriting them would replace the explanation with this run's
+// and queue the objects for a second purge, so a row that is already failed is left alone.
+func TestFailureLeavesAnAlreadyFailedDeployRowAlone(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.admin, "claimed", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	purged := e.now.Add(-time.Minute)
+	first := &store.Deploy{ID: res.Deploy.ID, SiteID: res.Site.ID, Status: store.DeployFailed,
+		Error: "deploy: lease expired while the deploy was running", FinishedAt: &purged, PurgedAt: &purged}
+	claimed := &janitorFirst{Store: e.st, row: first}
+	e.svc.Store = claimed
+
+	e.svc.fail(ctx, res.Site.ID, res.Deploy.ID, false, errors.New("upload: bucket on fire"))
+	require.Equal(t, int32(0), claimed.updates.Load(), "the janitor's row is not rewritten")
+
+	// The object cleanup still runs: a purge that never got to this prefix is the case that needs it.
+	var n int
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.Equal(t, 0, n)
 }

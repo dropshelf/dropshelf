@@ -507,16 +507,29 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bool, cause error) {
 	now := s.Now()
 	ctx, cancel := context.WithTimeout(parent, rowTimeout)
-	live := false
 	fresh, err := s.Store.Deploys().Get(ctx, deployID)
+	if err != nil {
+		cancel()
+		// The row is the only thing that says this replica still owns the deploy, and the one shape
+		// that puts a live deploy on this path is a commit whose acknowledgement was lost. Without the
+		// row, deleting is a guess, and guessing wrong empties the prefix a site is serving. Nothing
+		// is touched instead: the row keeps its lease, the janitor claims it once that lapses, and its
+		// purge pass removes the objects this did not.
+		s.Log.Error("could not load deploy to record its failure, leaving it to the janitor", "deploy", deployID, "error", err)
+		return
+	}
+	live := false
 	switch {
-	case err != nil:
-		s.Log.Error("could not load deploy to record its failure", "deploy", deployID, "error", err)
 	case fresh.Status == store.DeployLive:
 		// The flip committed and then reported an error, so this deploy is what the site serves.
 		// Neither its row nor the objects behind it are ours to remove.
 		live = true
 		s.Log.Warn("deploy reported a failure after it went live, leaving it alone", "deploy", deployID, "error", cause)
+	case fresh.Status == store.DeployFailed:
+		// The janitor claimed the lapsed lease and failed the deploy first. Its row already carries a
+		// cause, and once its purge pass has run a purged_at as well. Writing over them would replace
+		// the explanation with this run's and hand a purged deploy back to the purge pass.
+		s.Log.Warn("deploy was already marked failed, leaving the row as it stands", "deploy", deployID, "error", cause)
 	default:
 		fresh.Status = store.DeployFailed
 		fresh.Error = cause.Error()
