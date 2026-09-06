@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -212,6 +213,55 @@ func TestRedeployFlipsPointerAndSupersedes(t *testing.T) {
 	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n})
 	require.NoError(t, err, "admins may redeploy anything")
 	e.svc.Wait()
+}
+
+// TestRedeployRefusesADeletedSite pins the pre-flight that closes the other half of the purge race.
+// The caller hands in a site row it read a moment ago, and the site host resolves through a five
+// second slug cache, so a site deleted inside that window would otherwise be accepted: the redeploy
+// would answer 202, write objects under a prefix the reaper is already clearing, and leave them with
+// no row to claim them by. The row is re-read here rather than trusted.
+func TestRedeployRefusesADeletedSite(t *testing.T) {
+	e := newEnv(t, 4)
+	first, err := e.create(t, e.user, "doomed", "", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	// stale is the copy a caller holds; it says nothing about the delete that lands next.
+	stale, err := e.st.Sites().GetBySlug(ctx, "doomed")
+	require.NoError(t, err)
+	require.Nil(t, stale.DeletedAt)
+	require.NoError(t, e.st.Sites().SoftDelete(ctx, stale.ID, store.ReasonDeleted, e.now))
+
+	keys := func() []string {
+		var out []string
+		require.NoError(t, e.blob.List(ctx, SitePrefix(stale.ID), func(i blob.Info) error {
+			out = append(out, i.Key)
+			return nil
+		}))
+		sort.Strings(out)
+		return out
+	}
+	before := keys()
+	require.NotEmpty(t, before, "the live deploy's objects are still there")
+
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, stale, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrSiteDeleted)
+	require.ErrorIs(t, err, store.ErrNotFound, "the slug resolves to nothing now, so the API answers 404")
+	e.svc.Wait()
+
+	deps, err := e.st.Deploys().ListBySite(ctx, stale.ID)
+	require.NoError(t, err)
+	require.Len(t, deps, 1, "the rejected redeploy left no row behind")
+	require.Equal(t, first.Deploy.ID, deps[0].ID)
+	require.Equal(t, before, keys(), "and wrote no object")
+
+	// A row the reaper has already hard-deleted is the same answer, not a 500.
+	require.NoError(t, e.st.Deploys().DeleteBySite(ctx, stale.ID))
+	require.NoError(t, e.st.Sites().HardDelete(ctx, stale.ID))
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	_, err = e.svc.Redeploy(ctx, stale, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrSiteDeleted)
 }
 
 func TestConflictsAndLimits(t *testing.T) {

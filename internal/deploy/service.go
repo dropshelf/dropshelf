@@ -29,6 +29,11 @@ var (
 	ErrPending   = errors.New("deploy: a deploy is already in progress")
 	ErrSiteLimit = errors.New("deploy: site limit reached")
 	ErrForbidden = errors.New("deploy: not the owner")
+	// ErrSiteDeleted rejects a deploy for a site whose row has been deleted. It wraps store.ErrNotFound
+	// because that is what the slug resolves to now: the row is invisible to GetBySlug and the name is
+	// free again, so the not-found answer the API already gives an unknown slug, a 404, is the right one
+	// here too.
+	ErrSiteDeleted = fmt.Errorf("deploy: site has been deleted: %w", store.ErrNotFound)
 	// ErrLeaseLost ends a run whose lease this replica could no longer renew. The deploy belongs to
 	// whoever claims the lapsed lease next, so this run stops rather than finishing work it no longer
 	// owns.
@@ -286,6 +291,12 @@ func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (
 			s.release()
 		}
 	}()
+	// The caller's copy of the site says nothing about a delete that landed after it read the row, and
+	// callers do hold old copies: the site host resolves through a five second slug cache. So the row
+	// is re-read rather than trusted, before the body is, and a site that is gone is refused here.
+	if err := s.requireLive(ctx, site.ID); err != nil {
+		return nil, err
+	}
 	f, zr, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
@@ -304,6 +315,24 @@ func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (
 	ok = true
 	s.launch(*site, *dep, f, zr, insp, false)
 	return &Result{Site: site, Deploy: dep}, nil
+}
+
+// requireLive reads the site row and rejects a deploy for one that is gone. A soft-deleted row and a
+// row the reaper has already removed are the same answer: the slug no longer names a site, and objects
+// written under its prefix from here on would be left with nothing to claim them by. The reaper covers
+// the other side of the same race, refusing to purge a site whose deploy is still in flight.
+func (s *Service) requireLive(ctx context.Context, siteID string) error {
+	cur, err := s.Store.Sites().Get(ctx, siteID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrSiteDeleted
+	}
+	if err != nil {
+		return err
+	}
+	if cur.DeletedAt != nil {
+		return ErrSiteDeleted
+	}
+	return nil
 }
 
 func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Principal) error {
