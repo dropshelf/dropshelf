@@ -1,0 +1,458 @@
+package auth
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/auth/authtest"
+	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/store"
+	"github.com/dropshelf/dropshelf/internal/store/sqlite"
+)
+
+var T0 = time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+
+func openStore(t *testing.T) store.Store {
+	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err)
+	require.NoError(t, db.Migrate(context.Background()))
+	t.Cleanup(func() { db.Close() })
+	return db
+}
+
+func identity(sub, email string, verified bool) *Identity {
+	return &Identity{Subject: "https://iss|" + sub, Email: email, EmailVerified: verified, Name: "N " + sub, Claims: map[string]any{}}
+}
+
+// cookieNames indexes a response's cookies by name, so a test can assert that one was never set.
+func cookieNames(rr *httptest.ResponseRecorder) map[string]*http.Cookie {
+	m := map[string]*http.Cookie{}
+	for _, c := range rr.Result().Cookies() {
+		m[c.Name] = c
+	}
+	return m
+}
+
+func TestResolveUserCreatesLinksAndRefuses(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	admins := config.AdminsConfig{Emails: []string{"boss@example.com"}}
+
+	// First login creates the user and the identity.
+	u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", u.Email)
+	require.False(t, u.IsAdmin)
+	ident, err := st.Identities().Get(ctx, "https://iss|a")
+	require.NoError(t, err)
+	require.Equal(t, u.ID, ident.UserID)
+
+	// A second connection with the same verified email attaches to the existing user (Auth0 issues
+	// one subject per connection).
+	u2, err := ResolveUser(ctx, st, identity("a-google", "a@example.com", true), admins, T0.Add(time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, u.ID, u2.ID, "linked by verified email")
+	require.True(t, u2.LastLoginAt.Equal(T0.Add(time.Hour)))
+
+	// An unverified email may not attach to an existing account.
+	_, err = ResolveUser(ctx, st, identity("a-unverified", "a@example.com", false), admins, T0)
+	require.ErrorIs(t, err, ErrEmailConflict)
+
+	// The admin flag is recomputed on every login from config.
+	boss, err := ResolveUser(ctx, st, identity("b", "boss@example.com", true), admins, T0)
+	require.NoError(t, err)
+	require.True(t, boss.IsAdmin)
+	demoted, err := ResolveUser(ctx, st, identity("b", "boss@example.com", true), config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+	require.False(t, demoted.IsAdmin, "no longer listed, no longer admin")
+
+	// A disabled user is refused, and the row is not touched. The row is re-read before it is
+	// disabled: Update writes the whole row, so the stale u from the first login would otherwise
+	// carry last_login_at back to T0 and make the assertion below prove nothing.
+	fresh, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.True(t, fresh.LastLoginAt.Equal(T0.Add(time.Hour)))
+	dis := T0.Add(time.Minute)
+	fresh.DisabledAt = &dis
+	require.NoError(t, st.Users().Update(ctx, fresh))
+	_, err = ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0.Add(2*time.Hour))
+	require.ErrorIs(t, err, ErrUserDisabled)
+	again, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.True(t, again.LastLoginAt.Equal(T0.Add(time.Hour)), "refused logins leave last_login_at alone")
+	againIdent, err := st.Identities().Get(ctx, "https://iss|a")
+	require.NoError(t, err)
+	require.True(t, againIdent.LastLoginAt.Equal(T0), "and leave the identity row alone")
+
+	// Nor may a brand new subject attach to that disabled account: a second connection at the IdP
+	// must not be a way around disabling.
+	_, err = ResolveUser(ctx, st, identity("a-new-connection", "a@example.com", true), admins, T0.Add(3*time.Hour))
+	require.ErrorIs(t, err, ErrUserDisabled)
+	_, err = st.Identities().Get(ctx, "https://iss|a-new-connection")
+	require.ErrorIs(t, err, store.ErrNotFound, "and no identity row is left behind")
+}
+
+func TestResolveUserEmailChangeFailsClosedOnCollision(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	a, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+	_, err = ResolveUser(ctx, st, identity("b", "b@example.com", true), config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+
+	// Subject a's email changed at the IdP to one another user already has: fail closed.
+	_, err = ResolveUser(ctx, st, identity("a", "b@example.com", true), config.AdminsConfig{}, T0)
+	require.ErrorIs(t, err, ErrEmailConflict)
+	unchanged, err := st.Users().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "a@example.com", unchanged.Email, "the refused login rolled back")
+
+	// Changed to a free address: the row follows.
+	moved, err := ResolveUser(ctx, st, identity("a", "a2@example.com", true), config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+	require.Equal(t, a.ID, moved.ID)
+	require.Equal(t, "a2@example.com", moved.Email)
+}
+
+func TestResolveUserRefusesAnIdentityWithoutAnEmail(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	first, err := ResolveUser(ctx, st, identity("no-email", "", true), config.AdminsConfig{}, T0)
+	require.Error(t, err, "an identity with no email address cannot become a user row")
+	require.Nil(t, first)
+	_, err = st.Users().GetByEmail(ctx, "")
+	require.ErrorIs(t, err, store.ErrNotFound, "and leaves no empty address behind for a later login to match")
+
+	// And a second one is not linked to the first: an empty address must never be a match.
+	_, err = ResolveUser(ctx, st, identity("no-email-2", "", true), config.AdminsConfig{}, T0)
+	require.Error(t, err)
+	_, err = st.Identities().Get(ctx, "https://iss|no-email-2")
+	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func TestIsAdminFromClaim(t *testing.T) {
+	admins := config.AdminsConfig{Claim: config.ClaimConfig{Name: "https://drop.example.com/roles", Values: []string{"dropshelf-admin"}}}
+	id := identity("x", "x@example.com", true)
+	require.False(t, IsAdmin(id, admins))
+	id.Claims["https://drop.example.com/roles"] = []any{"viewer", "dropshelf-admin"}
+	require.True(t, IsAdmin(id, admins), "list claim")
+	id.Claims["https://drop.example.com/roles"] = "dropshelf-admin"
+	require.True(t, IsAdmin(id, admins), "string claim")
+	id.Claims["https://drop.example.com/roles"] = "viewer"
+	require.False(t, IsAdmin(id, admins), "a claim carrying no configured value is not admin")
+	require.True(t, IsAdmin(identity("y", "BOSS@Example.com", true), config.AdminsConfig{Emails: []string{"boss@example.com"}}), "emails compare case-insensitively")
+}
+
+func TestValidReturnTo(t *testing.T) {
+	pub, base := "https://drop.example.com", "drop.example.com"
+	require.Equal(t, "https://drop.example.com/x", ValidReturnTo("https://drop.example.com/x", pub, base))
+	require.Equal(t, "https://lunch.drop.example.com/a?b=1", ValidReturnTo("https://lunch.drop.example.com/a?b=1", pub, base))
+	require.Empty(t, ValidReturnTo("http://drop.example.com/x", pub, base), "wrong scheme")
+	require.Empty(t, ValidReturnTo("https://evil.example.com/", pub, base))
+	require.Empty(t, ValidReturnTo("https://drop.example.com.evil.com/", pub, base))
+	require.Empty(t, ValidReturnTo("https://a.b.drop.example.com/", pub, base), "one label only")
+	require.Empty(t, ValidReturnTo("//drop.example.com/x", pub, base))
+	require.Empty(t, ValidReturnTo("", pub, base))
+	require.Empty(t, ValidReturnTo("https://user:pw@drop.example.com/x", pub, base), "no credentials in the URL")
+	require.Empty(t, ValidReturnTo("https://drop.example.com:8443/x", pub, base), "wrong port")
+	require.Equal(t, "http://x.drop.localhost:8080/", ValidReturnTo("http://x.drop.localhost:8080/", "http://drop.localhost:8080", "drop.localhost"), "dev over http with a port")
+}
+
+func TestPublicOriginTakesTheHeaderForm(t *testing.T) {
+	require.Equal(t, "https://drop.example.com", publicOrigin("https://drop.example.com:443/"), "a default port is never in the header")
+	require.Equal(t, "https://drop.example.com", publicOrigin("HTTPS://Drop.Example.COM"))
+	require.Equal(t, "http://drop.localhost:8080", publicOrigin("http://drop.localhost:8080"))
+	require.Empty(t, publicOrigin("nonsense"))
+	// The API's CSRF check compares the value config computes, and logout must accept the same one.
+	require.Equal(t, config.ServerConfig{PublicBaseURL: "https://drop.example.com"}.PublicOrigin(),
+		publicOrigin("https://drop.example.com"))
+}
+
+// loginFixture wires Login against the fake issuer with a real store and codec.
+type loginFixture struct {
+	iss   *authtest.Issuer
+	login *Login
+	mux   *http.ServeMux
+	codec *Codec
+	st    store.Store
+	now   time.Time
+}
+
+func newLoginFixture(t *testing.T, admins config.AdminsConfig) *loginFixture {
+	iss := authtest.New(t)
+	iss.Sub = "auth0|arman"
+	iss.Claims = map[string]any{"email": "arman@example.com", "email_verified": true, "name": "Arman"}
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+	codec, err := NewCodec(secrets, true, "drop.example.com")
+	require.NoError(t, err)
+	st := openStore(t)
+	f := &loginFixture{iss: iss, codec: codec, st: st, now: T0}
+	// The driver stamps AuthState.IssuedAt from its own clock, and the callback measures authStateTTL
+	// against Login.Now. Both read the fixture's clock, so the round trip takes no wall-clock time and
+	// the test neither expires by accident nor depends on the hour it runs at.
+	p.now = func() time.Time { return f.now }
+	f.login = &Login{Provider: p, Codec: codec, Store: st, Admins: admins, RequireVerifiedEmail: true,
+		PublicBaseURL: "https://drop.example.com", BaseDomain: "drop.example.com", SessionTTL: 24 * time.Hour,
+		Now: func() time.Time { return f.now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	f.mux = http.NewServeMux()
+	f.login.Routes(f.mux)
+	return f
+}
+
+// beginLogin drives the first half of a browser login: GET /auth/login, then the issuer's immediate
+// approval. It returns the login-state cookie and the callback URL the browser is sent back to.
+func (f *loginFixture) beginLogin(t *testing.T, returnTo string) (*http.Cookie, string) {
+	t.Helper()
+	target := "https://drop.example.com/auth/login"
+	if returnTo != "" {
+		target += "?return_to=" + url.QueryEscape(returnTo)
+	}
+	rr := httptest.NewRecorder()
+	f.mux.ServeHTTP(rr, httptest.NewRequest("GET", target, nil))
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	stateCookie := rr.Result().Cookies()
+	require.Len(t, stateCookie, 1)
+	require.Equal(t, "__Host-dropshelf_auth", stateCookie[0].Name)
+
+	// A copy of the issuer's client, so the redirect policy set here never leaks into the OIDC driver's
+	// own calls to the token endpoint, which share the original through oidc.ClientContext.
+	client := *f.iss.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(rr.Header().Get("Location"))
+	require.NoError(t, err)
+	resp.Body.Close()
+	return stateCookie[0], resp.Header.Get("Location")
+}
+
+// serveCallback replays the issuer's callback against the mux with the login-state cookie attached.
+func (f *loginFixture) serveCallback(t *testing.T, state *http.Cookie, callbackURL string) *httptest.ResponseRecorder {
+	t.Helper()
+	cb := httptest.NewRequest("GET", callbackURL, nil)
+	cb.AddCookie(state)
+	rr := httptest.NewRecorder()
+	f.mux.ServeHTTP(rr, cb)
+	return rr
+}
+
+// completeBrowserLogin follows the whole redirect chain and returns the callback response.
+func (f *loginFixture) completeBrowserLogin(t *testing.T, returnTo string) *httptest.ResponseRecorder {
+	t.Helper()
+	state, callbackURL := f.beginLogin(t, returnTo)
+	return f.serveCallback(t, state, callbackURL)
+}
+
+func TestLoginSetsBothCookiesAndRedirects(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{Emails: []string{"arman@example.com"}})
+	rr := f.completeBrowserLogin(t, "https://lunch.drop.example.com/menu")
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	require.Equal(t, "https://lunch.drop.example.com/menu", rr.Header().Get("Location"))
+
+	names := cookieNames(rr)
+	require.Contains(t, names, "__Host-dropshelf_session")
+	require.Contains(t, names, "__Secure-dropshelf_visitor")
+	require.Equal(t, -1, names["__Host-dropshelf_auth"].MaxAge, "state cookie cleared")
+
+	var claims SessionClaims
+	require.NoError(t, f.codec.Open(CookieSession, names["__Host-dropshelf_session"].Value, &claims))
+	u, err := f.st.Users().Get(context.Background(), claims.UserID)
+	require.NoError(t, err)
+	require.Equal(t, "arman@example.com", u.Email)
+	require.True(t, u.IsAdmin)
+	require.Equal(t, T0.Unix(), claims.IssuedAt)
+	require.Equal(t, T0.Add(24*time.Hour).Unix(), claims.ExpiresAt)
+
+	var visitor SessionClaims
+	require.NoError(t, f.codec.Open(CookieVisitor, names["__Secure-dropshelf_visitor"].Value, &visitor))
+	require.Equal(t, claims.UserID, visitor.UserID)
+	require.ErrorIs(t, f.codec.Open(CookieSession, names["__Secure-dropshelf_visitor"].Value, &visitor), ErrBadCookie, "kinds are bound")
+}
+
+func TestLoginDropsForeignReturnURL(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{})
+	rr := f.completeBrowserLogin(t, "https://evil.example.com/steal")
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Equal(t, "https://drop.example.com/", rr.Header().Get("Location"), "falls back to the dashboard")
+}
+
+func TestLoginDeniedPages(t *testing.T) {
+	// noSession asserts that a refused login issued neither of the two credentials.
+	noSession := func(t *testing.T, rr *httptest.ResponseRecorder) {
+		t.Helper()
+		names := cookieNames(rr)
+		require.NotContains(t, names, "__Host-dropshelf_session", "no session issued")
+		require.NotContains(t, names, "__Secure-dropshelf_visitor", "no visitor cookie issued")
+	}
+	t.Run("unverified email", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		f.iss.Claims["email_verified"] = false
+		rr := f.completeBrowserLogin(t, "")
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "verified")
+		noSession(t, rr)
+	})
+	t.Run("domain not allowed", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		f.login.AllowedEmailDomains = []string{"other.example"}
+		rr := f.completeBrowserLogin(t, "")
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "other.example")
+		noSession(t, rr)
+	})
+	t.Run("disabled user", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		require.Equal(t, http.StatusSeeOther, f.completeBrowserLogin(t, "").Code)
+		u, err := f.st.Users().GetByEmail(context.Background(), "arman@example.com")
+		require.NoError(t, err)
+		dis := T0
+		u.DisabledAt = &dis
+		require.NoError(t, f.st.Users().Update(context.Background(), u))
+		rr := f.completeBrowserLogin(t, "")
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "disabled")
+		noSession(t, rr)
+	})
+	t.Run("provider denied", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		f.iss.Deny = true
+		rr := f.completeBrowserLogin(t, "")
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "identity provider refused", "the refusal is named, not a generic failure")
+		noSession(t, rr)
+	})
+	t.Run("missing state cookie", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		rr := httptest.NewRecorder()
+		f.mux.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com/auth/callback?code=x&state=y", nil))
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "expired")
+		noSession(t, rr)
+	})
+	t.Run("login state older than its TTL", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		state, callbackURL := f.beginLogin(t, "")
+		// The cookie itself still verifies, so only the TTL check can refuse this callback.
+		f.now = T0.Add(authStateTTL + time.Minute)
+		rr := f.serveCallback(t, state, callbackURL)
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "expired")
+		noSession(t, rr)
+	})
+	t.Run("forged callback state", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		state, callbackURL := f.beginLogin(t, "")
+		u, err := url.Parse(callbackURL)
+		require.NoError(t, err)
+		q := u.Query()
+		q.Set("state", "not-the-state-we-issued")
+		u.RawQuery = q.Encode()
+		rr := f.serveCallback(t, state, u.String())
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Contains(t, rr.Body.String(), "did not match")
+		noSession(t, rr)
+	})
+	t.Run("escapes values", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{})
+		f.login.AllowedEmailDomains = []string{"<b>x</b>"}
+		rr := f.completeBrowserLogin(t, "")
+		require.NotContains(t, rr.Body.String(), "<b>x</b>")
+		require.Contains(t, rr.Body.String(), "&lt;b&gt;x&lt;/b&gt;")
+	})
+}
+
+func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{})
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://drop.example.com")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.True(t, strings.HasPrefix(rr.Header().Get("Location"), f.iss.URL()+"/logout?"), "RP-initiated logout at the issuer")
+	cleared := 0
+	for _, c := range rr.Result().Cookies() {
+		if c.MaxAge == -1 {
+			cleared++
+		}
+	}
+	require.Equal(t, 2, cleared, "both cookies cleared")
+
+	// The dashboard's sign-out is a plain HTML form: a form content type is accepted here.
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", strings.NewReader("x=1"))
+	req.Header.Set("Origin", "https://drop.example.com")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code, "logout applies the Origin rule only")
+
+	// An absent Origin passes only on Sec-Fetch-Site, the same fallback the API applies.
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://evil.drop.example.com")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusForbidden, rr.Code, "a site host cannot log the user out")
+	require.Empty(t, rr.Result().Cookies())
+
+	// A present Origin is authoritative: fetch metadata cannot forgive a mismatch.
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://evil.drop.example.com")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusForbidden, rr.Code)
+
+	rr = httptest.NewRecorder()
+	f.mux.ServeHTTP(rr, httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil))
+	require.Equal(t, http.StatusForbidden, rr.Code, "no Origin and no fetch metadata never passes")
+}
+
+func TestNoneModeLoginRedirectsWithoutCookies(t *testing.T) {
+	st := openStore(t)
+	l := &Login{Provider: NoneProvider{}, Store: st, PublicBaseURL: "http://drop.localhost:8080", BaseDomain: "drop.localhost",
+		SessionTTL: time.Hour, Now: func() time.Time { return T0 }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	mux := http.NewServeMux()
+	l.Routes(mux)
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "http://drop.localhost:8080/auth/login?return_to=http://x.drop.localhost:8080/", nil))
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Equal(t, "http://x.drop.localhost:8080/", rr.Header().Get("Location"))
+	require.Empty(t, rr.Result().Cookies(), "no codec, no cookies")
+	_, err := st.Identities().Get(context.Background(), LocalSubject)
+	require.ErrorIs(t, err, store.ErrNotFound, "none mode never touches user rows from the login handler")
+
+	// A foreign return URL is dropped here too, and logout without a codec still ends at the dashboard.
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "http://drop.localhost:8080/auth/login?return_to=https://evil.example.com/", nil))
+	require.Equal(t, "http://drop.localhost:8080/", rr.Header().Get("Location"))
+
+	// A bookmarked callback URL in none mode has no cookie to read and no codec to read it with. It
+	// must refuse rather than dereference the nil codec.
+	rr = httptest.NewRecorder()
+	mux.ServeHTTP(rr, httptest.NewRequest("GET", "http://drop.localhost:8080/auth/callback?code=x&state=y", nil))
+	require.Equal(t, http.StatusForbidden, rr.Code)
+
+	rr = httptest.NewRecorder()
+	req := httptest.NewRequest("POST", "http://drop.localhost:8080/auth/logout", nil)
+	req.Header.Set("Origin", "http://drop.localhost:8080")
+	mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Equal(t, "http://drop.localhost:8080/", rr.Header().Get("Location"), "no upstream session to end")
+	require.Empty(t, rr.Result().Cookies())
+}

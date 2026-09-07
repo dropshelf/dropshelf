@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign-in refused</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; color: #1f2328; }
+  h1 { font-size: 1.5rem; }
+  p.reason { background: #fff4e5; border: 1px solid #f0c674; padding: .75rem 1rem; border-radius: .5rem; }
+  a { color: #0969da; }
+</style>
+</head>
+<body>
+<h1>Sign-in refused</h1>
+<p class="reason">{{.Reason}}</p>
+<p>If you believe this is a mistake, ask an dropshelf admin. <a href="{{.DashboardURL}}">Back to dropshelf</a></p>
+</body>
+</html>

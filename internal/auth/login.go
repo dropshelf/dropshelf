@@ -1,0 +1,350 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/oklog/ulid/v2"
+
+	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+var (
+	ErrUserDisabled    = errors.New("auth: user is disabled")
+	ErrEmailNotAllowed = errors.New("auth: email domain is not allowed")
+	ErrEmailUnverified = errors.New("auth: email is not verified")
+	ErrEmailConflict   = errors.New("auth: email belongs to another user")
+)
+
+// authStateTTL bounds the round trip to the identity provider.
+const authStateTTL = 10 * time.Minute
+
+// Login serves the three auth routes of spec 9.3. Codec is nil in none mode, and then no cookies are
+// issued: every request is the local admin anyway, so there is nothing for a cookie to say.
+type Login struct {
+	Provider             Provider
+	Codec                *Codec
+	Store                store.Store
+	Admins               config.AdminsConfig
+	AllowedEmailDomains  []string
+	RequireVerifiedEmail bool
+	PublicBaseURL        string
+	BaseDomain           string
+	SessionTTL           time.Duration
+	Now                  func() time.Time
+	Log                  *slog.Logger
+}
+
+// Routes mounts the handlers. Logout is behind an Origin check because it changes state, and a page
+// on a site host must not be able to sign the visitor out of the dashboard.
+func (l *Login) Routes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /auth/login", l.begin)
+	mux.HandleFunc("GET /auth/callback", l.callback)
+	mux.Handle("POST /auth/logout", l.sameOriginPost(http.HandlerFunc(l.logout)))
+}
+
+// sameOriginPost is the CSRF check for logout: the Origin rule of SameOrigin without its content-type
+// rule. The dashboard submits logout as a plain HTML form, so the 303 to the identity provider is a
+// top-level navigation the browser follows, and a form post carries nothing this handler reads. A
+// present Origin must equal the public origin; an absent Origin passes only with
+// Sec-Fetch-Site: same-origin, the same fallback the API applies.
+func (l *Login) sameOriginPost(next http.Handler) http.Handler {
+	origin := publicOrigin(l.PublicBaseURL)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		o := r.Header.Get("Origin")
+		ok := (o != "" && o == origin) || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
+		if !ok {
+			RenderDenied(w, "This request did not come from dropshelf.", l.PublicBaseURL+"/")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// publicOrigin reduces a base URL to the form the Origin header takes: lowercase scheme and host, and
+// the port only when it is not the scheme's default, which browsers leave out. It defers to the config
+// helper the API's own CSRF check is handed, so the two rules cannot drift apart, and an IPv6 literal
+// keeps its brackets.
+func publicOrigin(base string) string {
+	return config.ServerConfig{PublicBaseURL: base}.PublicOrigin()
+}
+
+// ValidReturnTo accepts a URL with publicBaseURL's scheme whose host is the base domain or exactly one
+// label under it (a site), with the port publicBaseURL uses. Anything else is dropped, so a login link
+// can never bounce a user off the instance.
+func ValidReturnTo(raw, publicBaseURL, baseDomain string) string {
+	pub, err := url.Parse(publicBaseURL)
+	if err != nil || raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != pub.Scheme || u.Port() != pub.Port() || u.User != nil {
+		return ""
+	}
+	host, base := strings.ToLower(u.Hostname()), strings.ToLower(baseDomain)
+	if host == base {
+		return raw
+	}
+	if label, ok := strings.CutSuffix(host, "."+base); ok && label != "" && !strings.Contains(label, ".") {
+		return raw
+	}
+	return ""
+}
+
+func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
+	returnTo := ValidReturnTo(r.URL.Query().Get("return_to"), l.PublicBaseURL, l.BaseDomain)
+	redirect, st, err := l.Provider.Begin(r.Context(), returnTo)
+	if err != nil {
+		l.Log.Error("login begin failed", "error", err)
+		RenderDenied(w, "The identity provider could not be reached. Try again in a moment.", l.PublicBaseURL+"/")
+		return
+	}
+	if redirect == "" {
+		// The provider needs no round trip (none mode). The none authenticator already makes every
+		// request the local admin and there are no cookies to issue, so there is no user to resolve:
+		// send the browser where it wanted to go. Complete is deliberately not called, so the local
+		// admin's row is never rewritten with an admin flag computed from auth.admins.
+		if returnTo == "" {
+			returnTo = l.PublicBaseURL + "/"
+		}
+		http.Redirect(w, r, returnTo, http.StatusSeeOther)
+		return
+	}
+	if l.Codec != nil {
+		sealed, err := l.Codec.Seal(CookieAuthState, st)
+		if err != nil {
+			l.Log.Error("seal login state", "error", err)
+			RenderDenied(w, "Sign-in could not be started.", l.PublicBaseURL+"/")
+			return
+		}
+		l.Codec.Set(w, CookieAuthState, sealed, authStateTTL)
+	}
+	http.Redirect(w, r, redirect, http.StatusSeeOther)
+}
+
+func (l *Login) callback(w http.ResponseWriter, r *http.Request) {
+	var st AuthState
+	if l.Codec == nil || l.Codec.Read(r, CookieAuthState, &st) != nil {
+		RenderDenied(w, "Your sign-in session expired or was not found. Start again from the dashboard.", l.PublicBaseURL+"/")
+		return
+	}
+	l.Codec.Clear(w, CookieAuthState)
+	if l.Now().Sub(time.Unix(st.IssuedAt, 0)) > authStateTTL {
+		RenderDenied(w, "Your sign-in session expired. Start again from the dashboard.", l.PublicBaseURL+"/")
+		return
+	}
+	id, err := l.Provider.Complete(r.Context(), r, &st)
+	if err != nil {
+		l.deny(w, err)
+		return
+	}
+	l.finish(w, r, id, st.ReturnTo)
+}
+
+// finish applies the configured gates, resolves the user, issues both cookies and redirects.
+func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, returnTo string) {
+	if !emailAllowed(id.Email, l.AllowedEmailDomains) {
+		l.deny(w, fmt.Errorf("%w: %s is not in %s", ErrEmailNotAllowed, id.Email, strings.Join(l.AllowedEmailDomains, ", ")))
+		return
+	}
+	if l.RequireVerifiedEmail && !id.EmailVerified {
+		l.deny(w, ErrEmailUnverified)
+		return
+	}
+	now := l.Now()
+	user, err := ResolveUser(r.Context(), l.Store, id, l.Admins, now)
+	if err != nil {
+		l.deny(w, err)
+		return
+	}
+	if l.Codec != nil {
+		claims := SessionClaims{UserID: user.ID, IssuedAt: now.Unix(), ExpiresAt: now.Add(l.SessionTTL).Unix()}
+		for _, kind := range []CookieKind{CookieSession, CookieVisitor} {
+			sealed, err := l.Codec.Seal(kind, claims)
+			if err != nil {
+				l.Log.Error("seal cookie", "kind", kind, "error", err)
+				RenderDenied(w, "Sign-in could not be completed.", l.PublicBaseURL+"/")
+				return
+			}
+			l.Codec.Set(w, kind, sealed, l.SessionTTL)
+		}
+	}
+	if returnTo == "" {
+		returnTo = l.PublicBaseURL + "/"
+	}
+	http.Redirect(w, r, returnTo, http.StatusSeeOther)
+}
+
+// deny maps a refusal to the sentence the user sees. Everything else is logged and shown as a generic
+// refusal, so a provider's error text never reaches the page unescaped or unexplained.
+func (l *Login) deny(w http.ResponseWriter, err error) {
+	dash := l.PublicBaseURL + "/"
+	switch {
+	case errors.Is(err, ErrUserDisabled):
+		RenderDenied(w, "Your account has been disabled.", dash)
+	case errors.Is(err, ErrEmailNotAllowed):
+		RenderDenied(w, err.Error(), dash)
+	case errors.Is(err, ErrEmailUnverified):
+		RenderDenied(w, "Your email address is not verified with the identity provider.", dash)
+	case errors.Is(err, ErrEmailConflict):
+		RenderDenied(w, "Your email address is already linked to another account. Ask an admin to sort this out.", dash)
+	case errors.Is(err, ErrProviderDenied):
+		RenderDenied(w, "The identity provider refused the sign-in.", dash)
+	case errors.Is(err, ErrStateMismatch), errors.Is(err, ErrNonceMismatch):
+		RenderDenied(w, "Your sign-in session expired or did not match. Start again from the dashboard.", dash)
+	default:
+		l.Log.Error("login failed", "error", err)
+		RenderDenied(w, "Sign-in failed.", dash)
+	}
+}
+
+func (l *Login) logout(w http.ResponseWriter, r *http.Request) {
+	if l.Codec != nil {
+		l.Codec.Clear(w, CookieSession)
+		l.Codec.Clear(w, CookieVisitor)
+	}
+	target := l.Provider.LogoutURL(l.PublicBaseURL + "/")
+	if target == "" {
+		target = l.PublicBaseURL + "/"
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+func emailAllowed(email string, domains []string) bool {
+	if len(domains) == 0 {
+		return true
+	}
+	_, domain, ok := strings.Cut(email, "@")
+	if !ok {
+		return false
+	}
+	for _, d := range domains {
+		if strings.EqualFold(domain, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsAdmin applies auth.admins: a listed email, or a configured claim carrying a configured value. The
+// claim may be a string or a list of strings, which is how Auth0 roles arrive.
+func IsAdmin(id *Identity, admins config.AdminsConfig) bool {
+	for _, e := range admins.Emails {
+		if strings.EqualFold(e, id.Email) {
+			return true
+		}
+	}
+	if admins.Claim.Name == "" || len(admins.Claim.Values) == 0 {
+		return false
+	}
+	var have []string
+	switch v := id.Claims[admins.Claim.Name].(type) {
+	case string:
+		have = []string{v}
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				have = append(have, s)
+			}
+		}
+	case []string:
+		have = v
+	}
+	for _, h := range have {
+		for _, want := range admins.Claim.Values {
+			if h == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ResolveUser is spec 9.3 step 3 in one transaction. Refusals return before any write, so a refused
+// login leaves last_login_at and the identity row as they were.
+func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins config.AdminsConfig, now time.Time) (*store.User, error) {
+	// Every user row is keyed by a unique email, the admin list is keyed by email, and attaching a
+	// second subject to an existing account is a match on email. An identity with no address can
+	// neither be created (the second such login would collide on the unique column) nor be linked
+	// safely, because an empty address would match whichever account also has none. Refuse it here so
+	// a provider that returns no email claim cannot join two people into one account.
+	if id.Email == "" {
+		return nil, fmt.Errorf("auth: the identity provider returned no email for subject %s", id.Subject)
+	}
+	var user *store.User
+	err := st.Tx(ctx, func(tx store.Store) error {
+		ident, err := tx.Identities().Get(ctx, id.Subject)
+		switch {
+		case err == nil:
+			user, err = tx.Users().Get(ctx, ident.UserID)
+			if err != nil {
+				return err
+			}
+			if user.DisabledAt != nil {
+				return ErrUserDisabled
+			}
+			// The IdP may have changed the email behind the same subject. Follow it, unless the new
+			// address already names another account, in which case fail closed for an admin to untangle.
+			if !strings.EqualFold(id.Email, user.Email) {
+				if other, err := tx.Users().GetByEmail(ctx, id.Email); err == nil && other.ID != user.ID {
+					return ErrEmailConflict
+				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return err
+				}
+				user.Email = id.Email
+			}
+			if err := tx.Identities().Touch(ctx, id.Subject, now); err != nil {
+				return err
+			}
+		case errors.Is(err, store.ErrNotFound):
+			existing, err := tx.Users().GetByEmail(ctx, id.Email)
+			switch {
+			case err == nil:
+				// A second identity for a known address (Auth0 issues one subject per connection).
+				// Only a verified email may attach: the email column is unique, so an unverified claim
+				// can neither attach nor create, and the login fails closed.
+				if !id.EmailVerified {
+					return ErrEmailConflict
+				}
+				if existing.DisabledAt != nil {
+					return ErrUserDisabled
+				}
+				user = existing
+			case errors.Is(err, store.ErrNotFound):
+				user = &store.User{ID: ulid.Make().String(), Email: id.Email, Name: id.Name, Picture: id.Picture, CreatedAt: now, LastLoginAt: now}
+				if err := tx.Users().Create(ctx, user); err != nil {
+					return err
+				}
+			default:
+				return err
+			}
+			if err := tx.Identities().Create(ctx, &store.Identity{Subject: id.Subject, UserID: user.ID, CreatedAt: now, LastLoginAt: now}); err != nil {
+				return err
+			}
+		default:
+			return err
+		}
+		if id.Name != "" {
+			user.Name = id.Name
+		}
+		if id.Picture != "" {
+			user.Picture = id.Picture
+		}
+		user.IsAdmin = IsAdmin(id, admins)
+		user.LastLoginAt = now
+		return tx.Users().Update(ctx, user)
+	})
+	if err != nil {
+		// The transaction rolled back, so the caller must not be handed the half-mutated row the
+		// closure was working on.
+		return nil, err
+	}
+	return user, nil
+}
