@@ -43,6 +43,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
+	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
 }
 
 func testUsers(t *testing.T, open Opener) {
@@ -279,7 +280,12 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.Empty(t, again, "already claimed")
 
 	lease := now.Add(5 * time.Minute)
-	purge, err := s.Sites().ClaimForPurge(ctx, now, lease, 10)
+	// The cutoff is the grace period between expiry and purge. The row was deleted at now, so a cutoff
+	// one second earlier leaves it alone and a cutoff of now takes it.
+	early, err := s.Sites().ClaimForPurge(ctx, now.Add(-time.Second), now, lease, 10)
+	require.NoError(t, err)
+	require.Empty(t, early, "deleted after the cutoff, not yet purgeable")
+	purge, err := s.Sites().ClaimForPurge(ctx, now, now, lease, 10)
 	require.NoError(t, err)
 	require.Len(t, purge, 1)
 	require.Equal(t, expired.ID, purge[0].ID)
@@ -291,7 +297,7 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.True(t, stored.LeaseUntil.Equal(lease), "and it is what was written")
 
-	blocked, err := s.Sites().ClaimForPurge(ctx, now.Add(time.Minute), now.Add(6*time.Minute), 10)
+	blocked, err := s.Sites().ClaimForPurge(ctx, now.Add(time.Minute), now.Add(time.Minute), now.Add(6*time.Minute), 10)
 	require.NoError(t, err)
 	require.Empty(t, blocked, "lease held by another worker")
 
@@ -305,7 +311,7 @@ func testSiteClaims(t *testing.T, open Opener) {
 	require.NotNil(t, held.LeaseUntil)
 	require.True(t, held.LeaseUntil.Equal(lease), "the lease survives")
 
-	retaken, err := s.Sites().ClaimForPurge(ctx, lease.Add(time.Second), lease.Add(6*time.Minute), 10)
+	retaken, err := s.Sites().ClaimForPurge(ctx, lease.Add(time.Second), lease.Add(time.Second), lease.Add(6*time.Minute), 10)
 	require.NoError(t, err)
 	require.Len(t, retaken, 1, "lapsed lease is retaken")
 	require.True(t, retaken[0].LeaseUntil.Equal(lease.Add(6*time.Minute)), "with the new lease")
@@ -485,4 +491,54 @@ func testTx(t *testing.T, open Opener) {
 	}))
 	_, err = s.Sites().GetBySlug(ctx, "kept")
 	require.NoError(t, err)
+}
+
+func token(user, name, hash string) *store.Token {
+	return &store.Token{ID: newID(), UserID: user, Name: name, TokenHash: hash, Prefix: hash[:8], ExpiresAt: T.Add(90 * 24 * time.Hour), CreatedAt: T}
+}
+
+func testTokens(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	u, other := user("t@example.com"), user("o@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	require.NoError(t, s.Users().Create(ctx, other))
+
+	first := token(u.ID, "ci", "aaaaaaaa1111")
+	first.CreatedAt = T.Add(-time.Hour)
+	require.NoError(t, s.Tokens().Create(ctx, first))
+	second := token(u.ID, "laptop", "bbbbbbbb2222")
+	require.NoError(t, s.Tokens().Create(ctx, second))
+	require.ErrorIs(t, s.Tokens().Create(ctx, token(other.ID, "dup", "aaaaaaaa1111")), store.ErrConflict, "hash is unique across users")
+
+	got, err := s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
+	require.NoError(t, err)
+	require.Equal(t, first.ID, got.ID)
+	require.Equal(t, "aaaaaaaa", got.Prefix)
+	require.True(t, got.ExpiresAt.Equal(first.ExpiresAt))
+	require.Nil(t, got.LastUsedAt)
+	_, err = s.Tokens().GetByHash(ctx, "nope")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	list, err := s.Tokens().ListByUser(ctx, u.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	require.Equal(t, second.ID, list[0].ID, "newest first")
+	none, err := s.Tokens().ListByUser(ctx, other.ID)
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	used := T.Add(time.Minute)
+	require.NoError(t, s.Tokens().TouchUsed(ctx, first.ID, used))
+	got, _ = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
+	require.NotNil(t, got.LastUsedAt)
+	require.True(t, got.LastUsedAt.Equal(used))
+	require.ErrorIs(t, s.Tokens().TouchUsed(ctx, "missing", used), store.ErrNotFound)
+
+	require.ErrorIs(t, s.Tokens().Delete(ctx, first.ID, other.ID), store.ErrNotFound, "another user's token is invisible")
+	require.NoError(t, s.Tokens().Delete(ctx, first.ID, u.ID))
+	require.ErrorIs(t, s.Tokens().Delete(ctx, first.ID, u.ID), store.ErrNotFound, "second delete")
+	_, err = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
+	require.ErrorIs(t, err, store.ErrNotFound)
 }

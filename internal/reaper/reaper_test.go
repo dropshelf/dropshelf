@@ -80,8 +80,8 @@ type hookSites struct {
 	after func()
 }
 
-func (h *hookSites) ClaimForPurge(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
-	out, err := h.SiteRepo.ClaimForPurge(ctx, now, leaseUntil, limit)
+func (h *hookSites) ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
+	out, err := h.SiteRepo.ClaimForPurge(ctx, deletedBefore, now, leaseUntil, limit)
 	if h.after != nil {
 		h.after()
 	}
@@ -173,6 +173,33 @@ func TestExpireThenPurge(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound, "rows are gone")
 	list, _ := e.st.Deploys().ListBySite(ctx, s.ID)
 	require.Empty(t, list)
+}
+
+// A site that expired this tick is a 404 on this replica at once, but the other replicas still hold
+// its row for their slug cache TTL. Purging inside that window turns their 404 into a 503, so the
+// purge waits out the grace period.
+func TestPurgeWaitsForTheGracePeriod(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.r.PurgeGrace = 10 * time.Second
+	past := e.now.Add(-time.Minute)
+	s := e.site(t, "graced", &past)
+	d := e.deployWithObjects(t, s, "DG", store.DeployLive, nil)
+	s.CurrentDeployID = &d.ID
+	require.NoError(t, e.st.Sites().Update(ctx, s))
+
+	require.NoError(t, e.r.RunOnce(ctx))
+	got, err := e.st.Sites().Get(ctx, s.ID)
+	require.NoError(t, err, "expired this tick, but not purged")
+	require.NotNil(t, got.DeletedAt)
+	require.Nil(t, got.LeaseUntil, "and the purge did not even claim it")
+	require.Equal(t, 2, e.count(t, deploy.SitePrefix(s.ID)), "its objects are still there")
+
+	e.now = e.now.Add(11 * time.Second)
+	require.NoError(t, e.r.RunOnce(ctx))
+	_, err = e.st.Sites().Get(ctx, s.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "purged once the grace period passed")
+	require.Equal(t, 0, e.count(t, deploy.SitePrefix(s.ID)))
 }
 
 func TestJanitorFailsLapsedPending(t *testing.T) {

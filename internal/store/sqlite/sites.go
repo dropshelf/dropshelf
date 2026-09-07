@@ -132,10 +132,11 @@ func (r *sites) ClaimExpired(ctx context.Context, now time.Time, limit int) ([]s
 	return scanSites(rows)
 }
 
-func (r *sites) ClaimForPurge(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
+func (r *sites) ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
 	rows, err := r.q.QueryContext(ctx, `UPDATE sites SET lease_until = ?
-		WHERE id IN (SELECT id FROM sites WHERE deleted_at IS NOT NULL AND (lease_until IS NULL OR lease_until < ?) ORDER BY deleted_at LIMIT ?)
-		RETURNING `+siteCols, enc(leaseUntil), enc(now), limit)
+		WHERE id IN (SELECT id FROM sites WHERE deleted_at IS NOT NULL AND deleted_at <= ?
+			AND (lease_until IS NULL OR lease_until < ?) ORDER BY deleted_at LIMIT ?)
+		RETURNING `+siteCols, enc(leaseUntil), enc(deletedBefore), enc(now), limit)
 	if err != nil {
 		return nil, err
 	}

@@ -39,12 +39,17 @@ type Reaper struct {
 	Blob        blob.Store
 	Interval    time.Duration
 	GracePeriod time.Duration
-	LeaseTTL    time.Duration
-	Batch       int
-	Now         func() time.Time
-	Log         *slog.Logger
-	Metrics     *obs.Metrics
-	OnChange    func(slug string)
+	// PurgeGrace is how long a soft-deleted site waits before its objects and rows are purged. It
+	// covers the other replicas' slug cache TTL, so a site that has just expired is a 404 everywhere
+	// before its objects are gone, rather than a 503 on the replicas still holding its row. Zero means
+	// no grace, and like GracePeriod it is the wiring's job to set it.
+	PurgeGrace time.Duration
+	LeaseTTL   time.Duration
+	Batch      int
+	Now        func() time.Time
+	Log        *slog.Logger
+	Metrics    *obs.Metrics
+	OnChange   func(slug string)
 }
 
 func (r *Reaper) batch() int {
@@ -152,7 +157,7 @@ func (r *Reaper) expire(ctx context.Context, now time.Time) error {
 // the rows and the lease, so the next sweep after the lease lapses retries from the top; deleting a
 // prefix is safe on nothing and safe twice, so a retry costs a listing and nothing else.
 func (r *Reaper) purge(ctx context.Context, now time.Time) error {
-	sites, err := r.Store.Sites().ClaimForPurge(ctx, now, now.Add(r.leaseTTL()), r.batch())
+	sites, err := r.Store.Sites().ClaimForPurge(ctx, now.Add(-r.PurgeGrace), now, now.Add(r.leaseTTL()), r.batch())
 	if err != nil {
 		return err
 	}

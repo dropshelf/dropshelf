@@ -57,9 +57,14 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	defer db.Close()
 	require.NoError(t, db.Migrate(context.Background()))
 	require.NoError(t, db.Migrate(context.Background()))
+	// Counted against the embedded files rather than a literal, so the assertion stays "each
+	// migration is recorded exactly once" as migrations are added instead of pinning how many exist.
+	entries, err := migrationFS.ReadDir("migrations")
+	require.NoError(t, err)
+	require.NotEmpty(t, entries)
 	var n int
 	require.NoError(t, db.db.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n))
-	require.Equal(t, 1, n)
+	require.Equal(t, len(entries), n)
 }
 
 // A panicking callback must roll back on the way out, so its connection goes back to the pool

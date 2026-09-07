@@ -123,8 +123,11 @@ type SiteRepo interface {
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
 	// ClaimExpired atomically marks up to limit expired live sites as deleted with ReasonExpired and returns them.
 	ClaimExpired(ctx context.Context, now time.Time, limit int) ([]Site, error)
-	// ClaimForPurge atomically leases up to limit soft-deleted sites whose lease is absent or lapsed.
-	ClaimForPurge(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Site, error)
+	// ClaimForPurge atomically leases up to limit soft-deleted sites whose deleted_at is at or before
+	// deletedBefore and whose lease is absent or lapsed. The cutoff is the grace period between expiry
+	// and purge: other replicas hold a deleted site in their slug cache for its TTL, and purging inside
+	// that window makes them answer 503 for a site that should be a 404.
+	ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]Site, error)
 	HardDelete(ctx context.Context, id string) error
 }
 
@@ -142,12 +145,35 @@ type DeployRepo interface {
 	DeleteBySite(ctx context.Context, siteID string) error
 }
 
+// Token is a personal access token. The plaintext is never stored; TokenHash is its hex SHA-256.
+type Token struct {
+	ID         string
+	UserID     string
+	Name       string
+	TokenHash  string
+	Prefix     string // first 8 characters after "odp_", for display
+	ExpiresAt  time.Time
+	LastUsedAt *time.Time
+	CreatedAt  time.Time
+}
+
+type TokenRepo interface {
+	Create(ctx context.Context, t *Token) error // ErrConflict on a duplicate hash or id
+	GetByHash(ctx context.Context, hash string) (*Token, error)
+	ListByUser(ctx context.Context, userID string) ([]Token, error) // newest first
+	// Delete removes the token only when it belongs to userID, and answers ErrNotFound otherwise, so a
+	// user cannot learn whether another user's token id exists.
+	Delete(ctx context.Context, id, userID string) error
+	TouchUsed(ctx context.Context, id string, at time.Time) error
+}
+
 // Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.
 type Store interface {
 	Users() UserRepo
 	Identities() IdentityRepo
 	Sites() SiteRepo
 	Deploys() DeployRepo
+	Tokens() TokenRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error
 	Migrate(ctx context.Context) error
 	Ping(ctx context.Context) error

@@ -57,6 +57,8 @@ func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q} }
 
 func (d *DB) Deploys() store.DeployRepo { return &deploys{q: d.q} }
 
+func (d *DB) Tokens() store.TokenRepo { return &tokens{q: d.q} }
+
 // Tx runs fn in a transaction. A nested call inside a transaction reuses it.
 func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 	if d.tx != nil {
