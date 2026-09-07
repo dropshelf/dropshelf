@@ -13,27 +13,40 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
-// advisoryLockKey is an arbitrary constant every replica agrees on. pg_advisory_lock is session
-// scoped, so the lock is taken and released on one pinned connection.
+// advisoryLockKey is an arbitrary constant every replica agrees on, so they all queue on the same
+// lock. It is taken with pg_advisory_xact_lock, which Postgres releases when the transaction ends.
 const advisoryLockKey int64 = 7401563
 
-// Migrate applies pending migrations in version order under a session advisory lock, so concurrent
-// replicas serialise and the second one finds nothing to do.
+// Migrate applies pending migrations in version order inside one transaction that holds
+// pg_advisory_xact_lock, so concurrent replicas serialise and the second one finds nothing to do.
+//
+// The transaction, rather than the session, owns both the lock and the migrations. Postgres drops a
+// transaction level lock on commit, on rollback and when the connection dies, so there is no unlock
+// statement whose failure could leave a pooled session holding the lock while Migrate reports
+// success. Returning the connection to the pool is therefore safe. It also means the whole run is
+// atomic, and that the lock still works behind a transaction pooling proxy, where session level
+// advisory locks outlive the work they were meant to guard.
+//
+// The one cost: every migration has to be runnable inside a transaction block. A future migration
+// that needs CREATE INDEX CONCURRENTLY, or anything else Postgres forbids there, will have to pull
+// the lock and the migrations apart again into a session lock plus per-migration transactions.
 func (d *DB) Migrate(ctx context.Context) error {
 	conn, err := d.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	if _, err := conn.ExecContext(ctx, `SELECT pg_advisory_lock($1)`, advisoryLockKey); err != nil {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("postgres: begin: %w", err)
+	}
+	// A no-op once Commit has succeeded, and the lock release on any path that has not.
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, advisoryLockKey); err != nil {
 		return fmt.Errorf("postgres: advisory lock: %w", err)
 	}
-	// Unlocking is best effort: the lock is session scoped, so it also goes when the connection does.
-	defer func() {
-		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, advisoryLockKey)
-	}()
-
-	if _, err := conn.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL)`); err != nil {
+	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL)`); err != nil {
 		return fmt.Errorf("postgres: migrations table: %w", err)
 	}
 	entries, err := migrationFS.ReadDir("migrations")
@@ -51,7 +64,7 @@ func (d *DB) Migrate(ctx context.Context) error {
 			return fmt.Errorf("postgres: migration %s: bad version prefix", name)
 		}
 		var exists int
-		if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err != nil {
 			return err
 		}
 		if exists > 0 {
@@ -61,21 +74,15 @@ func (d *DB) Migrate(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		tx, err := conn.BeginTx(ctx, nil)
-		if err != nil {
-			return fmt.Errorf("postgres: begin: %w", err)
-		}
 		if _, err := tx.ExecContext(ctx, string(sqlText)); err != nil {
-			_ = tx.Rollback()
 			return fmt.Errorf("postgres: apply %s: %w", name, err)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES ($1, $2)`, version, ms(time.Now())); err != nil {
-			_ = tx.Rollback()
 			return err
 		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("postgres: commit %s: %w", name, err)
-		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("postgres: commit: %w", err)
 	}
 	return nil
 }

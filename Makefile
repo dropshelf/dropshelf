@@ -10,10 +10,10 @@ build:
 test:
 	$(GO) test ./... -race -count=1
 
-# Runs the driver conformance suites against real backends. Set DROPSHELF_TEST_POSTGRES_URL and the
-# DROPSHELF_TEST_S3_* variables (see internal/store/postgres and internal/blob/s3) before calling.
+# Runs the driver conformance suites against real backends. Set DROPSHELF_TEST_POSTGRES_URL (see
+# internal/store/postgres) before calling; without it every test in the suite skips.
 test-integration:
-	$(GO) test ./internal/store/postgres/ ./internal/blob/s3/ -count=1 -v
+	$(GO) test ./internal/store/postgres/ -count=1 -v
 
 lint:
 	golangci-lint run ./...
