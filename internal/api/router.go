@@ -27,6 +27,10 @@ type Deps struct {
 	Now           func() time.Time
 	Log           *slog.Logger
 	OnChange      func(slug string) // slug cache invalidation, may be nil
+
+	TokenDefaultTTL time.Duration       // tokens.defaultTTL
+	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
+	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
 }
 
 type handlers struct{ Deps }
@@ -46,6 +50,10 @@ func New(d Deps) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/sites/{slug}", h.deleteSite)
 	mux.HandleFunc("POST /api/v1/sites/{slug}/deploys", h.redeploy)
 	mux.HandleFunc("GET /api/v1/deploys/{id}", h.getDeploy)
+	mux.HandleFunc("GET /api/v1/tokens", h.listTokens)
+	mux.HandleFunc("POST /api/v1/tokens", h.createToken)
+	mux.HandleFunc("DELETE /api/v1/tokens/{id}", h.deleteToken)
+	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", h.patchUser)
 	// The subtree pattern catches every other path and method under /api/v1/, so an unknown route
 	// answers with problem+json instead of net/http's plain-text 404.
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {

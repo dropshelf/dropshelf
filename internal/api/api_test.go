@@ -67,10 +67,14 @@ func newFixture(t *testing.T) *fixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	checker := slug.NewChecker([]string{"admin", "www"})
 	rules := retention.Rules{Default: 7, MaxCustom: 365, AllowPinned: true}
+	// The clocks read f.now rather than capturing it, so a test that advances the fixture's clock is
+	// answered by the handlers on the time it set. Nothing calls either closure before f.now is
+	// assigned below.
+	f := &fixture{}
 	svc := &deploy.Service{Store: db, Blob: bl, Uploader: &deploy.Uploader{Blob: bl, Concurrency: 2, SpoolDir: t.TempDir()},
 		Limits: deploy.Limits{MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20}, MaxZipBytes: 1 << 20, MaxConcurrent: 4,
 		LeaseTTL: 2 * time.Minute, Retention: rules, Slugs: checker, MaxSitesPerUser: 10, SpoolDir: t.TempDir(),
-		Now: func() time.Time { return now }, Log: log}
+		Now: func() time.Time { return f.now }, Log: log}
 	svc.Init()
 	users := map[string]*auth.Principal{
 		"admin": {UserID: "ADMIN", Email: "admin@example.com", Name: "Admin", Admin: true, Kind: auth.KindSession},
@@ -80,8 +84,10 @@ func newFixture(t *testing.T) *fixture {
 	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Slugs: checker, Retention: rules,
 		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
 		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute,
-		Now: func() time.Time { return now }, Log: log}
-	return &fixture{h: New(deps), deps: deps, st: db, svc: svc, now: now, users: users}
+		TokenDefaultTTL: 90 * 24 * time.Hour, TokenMaxTTL: 365 * 24 * time.Hour,
+		Now: func() time.Time { return f.now }, Log: log}
+	f.h, f.deps, f.st, f.svc, f.now, f.users = New(deps), deps, db, svc, now, users
+	return f
 }
 
 // pendingDeploy inserts a deploy row that stays pending. No route can produce one on demand, because
