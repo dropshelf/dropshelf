@@ -33,8 +33,16 @@ func open(t *testing.T) blob.Store {
 	require.NoError(t, err)
 	t.Cleanup(func() {
 		var keys []string
-		_ = s.List(context.Background(), "", func(i blob.Info) error { keys = append(keys, i.Key); return nil })
-		_ = s.Delete(context.Background(), keys)
+		listErr := s.List(context.Background(), "", func(i blob.Info) error { keys = append(keys, i.Key); return nil })
+		// Delete whatever keys were collected even if the listing failed partway through, so a
+		// partial listing does not also leave those objects behind.
+		delErr := s.Delete(context.Background(), keys)
+		if listErr != nil {
+			t.Errorf("cleanup: list failed: %v", listErr)
+		}
+		if delErr != nil {
+			t.Errorf("cleanup: delete failed: %v", delErr)
+		}
 	})
 	return s
 }
