@@ -22,16 +22,17 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails.
+// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails. Authenticate may
+// write a renewed cookie to w and must write nothing else.
 type VisitorAuth interface {
-	Authenticate(r *http.Request) (*auth.Principal, error)
+	Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error)
 	Challenge(w http.ResponseWriter, r *http.Request)
 }
 
 // OpenVisitor adapts an always-succeeding Authenticator. Challenge is never reached but answers 401 for safety.
 type OpenVisitor struct{ Auth auth.Authenticator }
 
-func (o OpenVisitor) Authenticate(r *http.Request) (*auth.Principal, error) {
+func (o OpenVisitor) Authenticate(_ http.ResponseWriter, r *http.Request) (*auth.Principal, error) {
 	return o.Auth.Authenticate(r)
 }
 
@@ -77,7 +78,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Step 1: authenticate before anything reveals whether the slug exists.
-	if _, err := h.visitor.Authenticate(r); err != nil {
+	if _, err := h.visitor.Authenticate(w, r); err != nil {
 		h.visitor.Challenge(w, r)
 		return
 	}

@@ -24,7 +24,7 @@ import (
 
 type denyVisitor struct{}
 
-func (denyVisitor) Authenticate(*http.Request) (*auth.Principal, error) {
+func (denyVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.Principal, error) {
 	return nil, auth.ErrUnauthenticated
 }
 func (denyVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
