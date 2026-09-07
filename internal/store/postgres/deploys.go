@@ -1,0 +1,114 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+type deploys struct{ q querier }
+
+const deployCols = "id, site_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until"
+
+func scanDeploy(r scanner) (*store.Deploy, error) {
+	var d store.Deploy
+	var status string
+	var errText sql.NullString
+	var finished, superseded, purged, lease sql.NullTime
+	if err := r.Scan(&d.ID, &d.SiteID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
+		&d.CreatedAt, &finished, &superseded, &purged, &lease); err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	d.Status = store.DeployStatus(status)
+	d.Error = errText.String
+	d.CreatedAt = d.CreatedAt.UTC()
+	d.FinishedAt, d.SupersededAt, d.PurgedAt, d.LeaseUntil = timePtr(finished), timePtr(superseded), timePtr(purged), timePtr(lease)
+	return &d, nil
+}
+
+func scanDeploys(rows *sql.Rows) ([]store.Deploy, error) {
+	defer rows.Close()
+	var out []store.Deploy
+	for rows.Next() {
+		d, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *d)
+	}
+	return out, rows.Err()
+}
+
+func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO deploys (`+deployCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+		d.ID, d.SiteID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
+		ms(d.CreatedAt), msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil))
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	return err
+}
+
+func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = $1`, id))
+}
+
+func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
+		finished_at = $6, superseded_at = $7, purged_at = $8, lease_until = $9 WHERE id = $10`,
+		string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
+		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), d.ID)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = $1 WHERE id = $2`, ms(until), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = $1 ORDER BY created_at DESC, id DESC`, siteID)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
+		WHERE id IN (SELECT id FROM deploys WHERE status = 'pending' AND lease_until IS NOT NULL AND lease_until < $2
+			ORDER BY lease_until LIMIT $3 FOR UPDATE SKIP LOCKED)
+		RETURNING `+deployCols, ms(leaseUntil), ms(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) ClaimUnpurged(ctx context.Context, status store.DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
+		WHERE id IN (SELECT id FROM deploys WHERE status = $2 AND purged_at IS NULL
+			AND COALESCE(superseded_at, finished_at, created_at) <= $3
+			AND (lease_until IS NULL OR lease_until < $4) ORDER BY created_at LIMIT $5 FOR UPDATE SKIP LOCKED)
+		RETURNING `+deployCols, ms(leaseUntil), string(status), ms(cutoff), ms(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
+func (r *deploys) DeleteBySite(ctx context.Context, siteID string) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM deploys WHERE site_id = $1`, siteID)
+	return err
+}
