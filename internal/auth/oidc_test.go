@@ -1,0 +1,175 @@
+package auth
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/auth/authtest"
+)
+
+// completeLogin drives the browser half of the flow against the fake issuer: follow Begin's redirect,
+// the issuer auto-approves and redirects back, and Complete gets that callback request.
+func completeLogin(t *testing.T, iss *authtest.Issuer, p *OIDC, ctx context.Context) (*Identity, error) {
+	t.Helper()
+	redirect, st, err := p.Begin(ctx, "https://drop.example.com/after")
+	require.NoError(t, err)
+	require.NotEmpty(t, redirect)
+	require.Equal(t, "https://drop.example.com/after", st.ReturnTo)
+	u, err := url.Parse(redirect)
+	require.NoError(t, err)
+	require.Equal(t, "S256", u.Query().Get("code_challenge_method"))
+	require.NotEmpty(t, u.Query().Get("nonce"))
+	require.Equal(t, st.State, u.Query().Get("state"))
+
+	client := iss.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(redirect)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	cb := httptest.NewRequest("GET", resp.Header.Get("Location"), nil)
+	return p.Complete(ctx, cb, st)
+}
+
+func TestOIDCLoginRoundTrip(t *testing.T) {
+	iss := authtest.New(t)
+	iss.Sub = "auth0|abc"
+	iss.Claims = map[string]any{"email": "arman@example.com", "email_verified": true, "name": "Arman", "picture": "https://p/x.png",
+		"https://drop.example.com/roles": []any{"dropshelf-admin"}}
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+
+	id, err := completeLogin(t, iss, p, ctx)
+	require.NoError(t, err)
+	require.Equal(t, iss.URL()+"|auth0|abc", id.Subject)
+	require.Equal(t, "arman@example.com", id.Email)
+	require.True(t, id.EmailVerified)
+	require.Equal(t, "Arman", id.Name)
+	require.Equal(t, "https://p/x.png", id.Picture)
+	require.Equal(t, []any{"dropshelf-admin"}, id.Claims["https://drop.example.com/roles"])
+}
+
+func TestOIDCMissingEmailVerifiedCountsAsUnverified(t *testing.T) {
+	iss := authtest.New(t)
+	iss.Claims = map[string]any{"email": "x@example.com"}
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+	id, err := completeLogin(t, iss, p, ctx)
+	require.NoError(t, err)
+	require.False(t, id.EmailVerified)
+}
+
+func TestOIDCRejectsStateAndNonceMismatch(t *testing.T) {
+	iss := authtest.New(t)
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+
+	redirect, st, err := p.Begin(ctx, "")
+	require.NoError(t, err)
+	client := iss.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(redirect)
+	require.NoError(t, err)
+	resp.Body.Close()
+	loc := resp.Header.Get("Location")
+
+	other := *st
+	other.State = "someone-elses-state"
+	_, err = p.Complete(ctx, httptest.NewRequest("GET", loc, nil), &other)
+	require.ErrorIs(t, err, ErrStateMismatch)
+
+	// A callback with no state at all, against a login cookie that never got one: the two are equal,
+	// and equality is not enough.
+	empty := *st
+	empty.State = ""
+	_, err = p.Complete(ctx, httptest.NewRequest("GET", "/auth/callback", nil), &empty)
+	require.ErrorIs(t, err, ErrStateMismatch, "an empty state must never match")
+
+	wrongNonce := *st
+	wrongNonce.Nonce = "not-the-nonce"
+	_, err = p.Complete(ctx, httptest.NewRequest("GET", loc, nil), &wrongNonce)
+	require.ErrorIs(t, err, ErrNonceMismatch)
+}
+
+// TestOIDCRejectsUnverifiableIDToken mints ID tokens that must not verify. The fake issuer merges
+// Claims over the ones it would sign anyway, so a test can override iss, aud or exp. Every case here
+// would come back as a successful login if Complete decoded the token instead of verifying it.
+func TestOIDCRejectsUnverifiableIDToken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		claims map[string]any
+	}{
+		{"minted for another client", map[string]any{"aud": "another-client"}},
+		{"minted by another issuer", map[string]any{"iss": "https://evil.example.com"}},
+		{"already expired", map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			iss := authtest.New(t)
+			iss.Claims = tc.claims
+			ctx := oidc.ClientContext(context.Background(), iss.Client())
+			p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+			require.NoError(t, err)
+			_, err = completeLogin(t, iss, p, ctx)
+			require.ErrorContains(t, err, "auth: id token")
+		})
+	}
+}
+
+func TestOIDCProviderDenied(t *testing.T) {
+	iss := authtest.New(t)
+	iss.Deny = true
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+	_, err = completeLogin(t, iss, p, ctx)
+	require.ErrorIs(t, err, ErrProviderDenied)
+}
+
+func TestOIDCLogoutURL(t *testing.T) {
+	iss := authtest.New(t)
+	ctx := oidc.ClientContext(context.Background(), iss.Client())
+	p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+	require.NoError(t, err)
+	lo := p.LogoutURL("https://drop.example.com/")
+	require.True(t, strings.HasPrefix(lo, iss.URL()+"/logout?"), lo)
+	u, _ := url.Parse(lo)
+	require.Equal(t, "test-client", u.Query().Get("client_id"))
+	require.Equal(t, "https://drop.example.com/", u.Query().Get("post_logout_redirect_uri"))
+
+	// The URL has to work at the issuer, not just look right, and LogoutCalls has to see the visit.
+	client := iss.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Get(lo)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusFound, resp.StatusCode)
+	require.Equal(t, "https://drop.example.com/", resp.Header.Get("Location"))
+	require.Equal(t, 1, iss.LogoutCalls())
+
+	// An issuer that advertises no end_session_endpoint gets local logout only.
+	require.Empty(t, (&OIDC{}).LogoutURL("https://drop.example.com/"))
+}
+
+func TestNoneProviderCompletesImmediately(t *testing.T) {
+	var p Provider = NoneProvider{}
+	redirect, st, err := p.Begin(context.Background(), "https://drop.localhost:8080/x")
+	require.NoError(t, err)
+	require.Empty(t, redirect, "no redirect means complete now")
+	id, err := p.Complete(context.Background(), nil, st)
+	require.NoError(t, err)
+	require.Equal(t, LocalSubject, id.Subject)
+	require.Equal(t, LocalEmail, id.Email)
+	require.True(t, id.EmailVerified)
+	require.Empty(t, p.LogoutURL("x"))
+}
