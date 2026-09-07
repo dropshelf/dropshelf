@@ -4,9 +4,20 @@ package auth
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 )
+
+// logOr is the logger to report an operational failure through. An authenticator with no logger of its
+// own still reports one rather than dropping it, because a swallowed store failure at this boundary is
+// indistinguishable from a rejected credential.
+func logOr(l *slog.Logger) *slog.Logger {
+	if l == nil {
+		return slog.Default()
+	}
+	return l
+}
 
 type Kind string
 

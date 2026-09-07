@@ -2,6 +2,9 @@ package serve
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -21,6 +24,16 @@ type CookieVisitor struct {
 	TTL           time.Duration
 	PublicBaseURL string
 	Now           func() time.Time
+	Log           *slog.Logger
+}
+
+// log reports an operational failure. A visitor with no logger of its own still reports one, because a
+// swallowed store failure here is indistinguishable from a revoked visitor.
+func (v *CookieVisitor) log() *slog.Logger {
+	if v.Log == nil {
+		return slog.Default()
+	}
+	return v.Log
 }
 
 func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error) {
@@ -37,7 +50,17 @@ func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*a
 	}
 	if c.NeedsRenewal(now, v.TTL) {
 		u, err := v.Users.Get(r.Context(), c.UserID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			// The store did not answer, which says nothing about this visitor. Clearing the cookie here
+			// would sign every visitor out over a database blip or a cancelled request, so the
+			// credential is left alone and the next request past half the TTL tries again. The request
+			// in hand is still refused, and the failure is reported as itself rather than as a revoked
+			// visitor.
+			v.log().Error("visitor renewal: read user", "user_id", c.UserID, "error", err)
+			return nil, fmt.Errorf("serve: read visitor user %s: %w", c.UserID, err)
+		}
 		if err != nil || u.DisabledAt != nil {
+			// Genuinely gone or disabled: the definitive answer, so the cookie goes too.
 			v.Codec.Clear(w, auth.CookieVisitor)
 			return nil, auth.ErrUnauthenticated
 		}

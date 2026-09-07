@@ -3,9 +3,12 @@ package serve
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +20,8 @@ import (
 )
 
 var secrets = []string{"0123456789abcdef0123456789abcdef"}
+
+var errStoreDown = errors.New("visitor_test: store down")
 
 func visitorFixture(t *testing.T) (*CookieVisitor, *auth.Codec, store.Store, *time.Time) {
 	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
@@ -96,6 +101,50 @@ func TestCookieVisitorRenewsAndFailsClosed(t *testing.T) {
 	cookies = rr.Result().Cookies()
 	require.Len(t, cookies, 1)
 	require.Equal(t, -1, cookies[0].MaxAge, "and clears the cookie")
+}
+
+// failingUsers answers every read with err, standing in for a store outage or a cancelled request.
+type failingUsers struct {
+	store.UserRepo
+	err error
+}
+
+func (f failingUsers) Get(context.Context, string) (*store.User, error) { return nil, f.err }
+
+// TestCookieVisitorKeepsTheCookieOnAStoreOutage separates a revoked visitor from a store that did not
+// answer. Clearing the cookie for both would sign every visitor out over a database blip, and each of
+// them would need a fresh round trip to the identity provider to get back in.
+func TestCookieVisitorKeepsTheCookieOnAStoreOutage(t *testing.T) {
+	v, codec, db, now := visitorFixture(t)
+	var logged strings.Builder
+	v.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	claims := &auth.SessionClaims{UserID: "U", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+	*now = now.Add(31 * time.Minute) // past half the TTL, so the row is re-read
+
+	v.Users = failingUsers{UserRepo: db.Users(), err: errStoreDown}
+	rr := httptest.NewRecorder()
+	_, err := v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
+	require.ErrorIs(t, err, errStoreDown, "the store failure is reported as itself")
+	require.NotErrorIs(t, err, auth.ErrUnauthenticated, "an outage is not a revoked visitor")
+	require.Empty(t, rr.Result().Cookies(), "the visitor cookie survives the blip")
+	require.Contains(t, logged.String(), "visitor renewal: read user")
+	require.Contains(t, logged.String(), "store down")
+
+	// A cancelled request is the same case, and says nothing about the visitor either.
+	v.Users = failingUsers{UserRepo: db.Users(), err: context.Canceled}
+	rr = httptest.NewRecorder()
+	_, err = v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
+	require.NotErrorIs(t, err, auth.ErrUnauthenticated)
+	require.Empty(t, rr.Result().Cookies(), "a cancelled request does not clear the cookie")
+
+	// A row that is genuinely gone is definitive: refused, and the cookie goes with it.
+	v.Users = failingUsers{UserRepo: db.Users(), err: store.ErrNotFound}
+	rr = httptest.NewRecorder()
+	_, err = v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
+	require.ErrorIs(t, err, auth.ErrUnauthenticated)
+	cookies := rr.Result().Cookies()
+	require.Len(t, cookies, 1)
+	require.Equal(t, -1, cookies[0].MaxAge, "cleared")
 }
 
 func TestCookieVisitorBearer(t *testing.T) {

@@ -2,8 +2,10 @@ package auth
 
 import (
 	"context"
+	"log/slog"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -91,4 +93,126 @@ func TestTokenAuth(t *testing.T) {
 	u.DisabledAt = &dis
 	require.NoError(t, st.Users().Update(ctx, u))
 	require.Equal(t, 401, req("Bearer "+plain).Code, "disabled user")
+}
+
+// swapTokens is st with its token repository replaced.
+type swapTokens struct {
+	store.Store
+	tokens store.TokenRepo
+}
+
+func (s swapTokens) Tokens() store.TokenRepo { return s.tokens }
+
+// flakyTokens fails TouchUsed while err is set and counts every attempt, so a test can tell a write
+// that landed from one that was merely tried.
+type flakyTokens struct {
+	store.TokenRepo
+	mu       sync.Mutex
+	err      error
+	attempts int
+}
+
+func (f *flakyTokens) TouchUsed(ctx context.Context, id string, at time.Time) error {
+	f.mu.Lock()
+	f.attempts++
+	err := f.err
+	f.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return f.TokenRepo.TouchUsed(ctx, id, at)
+}
+
+func (f *flakyTokens) fail(err error) {
+	f.mu.Lock()
+	f.err = err
+	f.mu.Unlock()
+}
+
+func (f *flakyTokens) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.attempts
+}
+
+// TestTokenUsageWriteFailuresAreSurfacedAndRetried pins the throttle to writes that succeeded. An
+// attempt that failed must not spend the minute: it loses the usage data and then suppresses the
+// retry that would have recovered it.
+func TestTokenUsageWriteFailuresAreSurfacedAndRetried(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: T0, LastLoginAt: T0}))
+	plain, hash, prefix, err := NewToken()
+	require.NoError(t, err)
+	require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: "T1", UserID: "U", Name: "ci", TokenHash: hash, Prefix: prefix, ExpiresAt: T0.Add(time.Hour), CreatedAt: T0}))
+
+	tokens := &flakyTokens{TokenRepo: st.Tokens(), err: errStoreDown}
+	var logged strings.Builder
+	now := T0
+	a := &TokenAuth{Store: swapTokens{Store: st, tokens: tokens}, Now: func() time.Time { return now },
+		Log: slog.New(slog.NewTextHandler(&logged, nil))}
+	authenticate := func() (*Principal, error) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+plain)
+		return a.Authenticate(r)
+	}
+
+	// The token is valid, so the request authenticates whatever the bookkeeping does. The failure is
+	// reported rather than dropped, and nothing was recorded.
+	p, err := authenticate()
+	require.NoError(t, err, "bookkeeping is not an authorization decision")
+	require.Equal(t, "U", p.UserID)
+	require.Equal(t, 1, tokens.count())
+	require.Contains(t, logged.String(), "token last_used_at write failed")
+	require.Contains(t, logged.String(), "store down")
+	tok, err := st.Tokens().GetByHash(ctx, hash)
+	require.NoError(t, err)
+	require.Nil(t, tok.LastUsedAt)
+
+	// The throttle did not move, so the next request tries again inside the same minute.
+	_, err = authenticate()
+	require.NoError(t, err)
+	require.Equal(t, 2, tokens.count(), "a failed write does not spend the minute")
+
+	// Once the store recovers the write lands, and only then does the throttle hold.
+	tokens.fail(nil)
+	_, err = authenticate()
+	require.NoError(t, err)
+	require.Equal(t, 3, tokens.count())
+	tok, err = st.Tokens().GetByHash(ctx, hash)
+	require.NoError(t, err)
+	require.NotNil(t, tok.LastUsedAt)
+	require.True(t, tok.LastUsedAt.Equal(T0))
+
+	now = T0.Add(30 * time.Second)
+	_, err = authenticate()
+	require.NoError(t, err)
+	require.Equal(t, 3, tokens.count(), "a write that landed throttles the next minute")
+	now = T0.Add(61 * time.Second)
+	_, err = authenticate()
+	require.NoError(t, err)
+	require.Equal(t, 4, tokens.count(), "and the minute expires as before")
+}
+
+// TestTokenAuthDistinguishesAnOutageFromARejection matches the token path to the session path: a store
+// that does not answer is reported as itself, not as a bad token.
+func TestTokenAuthDistinguishesAnOutageFromARejection(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: T0, LastLoginAt: T0}))
+	plain, hash, prefix, err := NewToken()
+	require.NoError(t, err)
+	require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: "T1", UserID: "U", Name: "ci", TokenHash: hash, Prefix: prefix, ExpiresAt: T0.Add(time.Hour), CreatedAt: T0}))
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("Authorization", "Bearer "+plain)
+
+	a := &TokenAuth{Store: swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: errStoreDown}},
+		Now: func() time.Time { return T0 }}
+	_, err = a.Authenticate(r)
+	require.ErrorIs(t, err, errStoreDown)
+	require.NotErrorIs(t, err, ErrUnauthenticated, "an outage is not a rejected token")
+
+	a.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: store.ErrNotFound}}
+	_, err = a.Authenticate(r)
+	require.ErrorIs(t, err, ErrUnauthenticated, "a missing user is a credential failure")
 }

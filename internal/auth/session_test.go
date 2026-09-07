@@ -2,8 +2,11 @@ package auth
 
 import (
 	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -118,20 +121,185 @@ func TestRenewReissuesPastHalfTTL(t *testing.T) {
 	require.Equal(t, 204, rr.Code)
 	require.Empty(t, rr.Result().Cookies(), "an expired session is neither renewed nor cleared")
 
-	// Renewal re-reads the user and fails closed: a disabled user has both cookies cleared.
+	// Renewal re-reads the user and fails closed: a disabled user has both cookies cleared. The cache
+	// is deliberately left holding the enabled row, so only renewal's own invalidation can see the
+	// change; a renewal that stopped forcing a fresh read would re-issue the cookies here instead.
 	*now = T0.Add(31 * time.Minute)
 	u, err := st.Users().Get(context.Background(), "U")
 	require.NoError(t, err)
 	dis := T0
 	u.DisabledAt = &dis
 	require.NoError(t, st.Users().Update(context.Background(), u))
-	s.Invalidate("U")
+	stale, err := s.Authenticate(withSession(t, codec, claims))
+	require.NoError(t, err, "the cache is warm and still serving the enabled row")
+	require.Equal(t, "U", stale.UserID)
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, withSession(t, codec, claims))
 	require.Len(t, rr.Result().Cookies(), 2)
 	for _, c := range rr.Result().Cookies() {
 		require.Equal(t, -1, c.MaxAge, "cleared")
 	}
+}
+
+// swapUsers is st with its user repository replaced, so a test can pause or fail a user read without
+// touching the rest of the store.
+type swapUsers struct {
+	store.Store
+	users store.UserRepo
+}
+
+func (s swapUsers) Users() store.UserRepo { return s.users }
+
+// gatedUsers pauses the first user read after the row has been fetched, which is the shape of the race
+// in spec 9.3 step 6: a request holds a row it has read, an admin changes that row and invalidates the
+// cache, and the paused request then goes to write the row it is still holding.
+type gatedUsers struct {
+	store.UserRepo
+	once    sync.Once
+	fetched chan struct{}
+	release chan struct{}
+}
+
+func newGatedUsers(u store.UserRepo) *gatedUsers {
+	return &gatedUsers{UserRepo: u, fetched: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *gatedUsers) Get(ctx context.Context, id string) (*store.User, error) {
+	u, err := g.UserRepo.Get(ctx, id)
+	first := false
+	g.once.Do(func() { first = true })
+	if first {
+		close(g.fetched)
+		<-g.release
+	}
+	return u, err
+}
+
+// failingUsers answers every read with err, standing in for a store outage or a cancelled request.
+type failingUsers struct {
+	store.UserRepo
+	err error
+}
+
+func (f failingUsers) Get(context.Context, string) (*store.User, error) { return nil, f.err }
+
+var errStoreDown = errors.New("auth_test: store down")
+
+// TestStaleReadCannotRepopulateTheCache is the race spec 9.3 step 6 exists to close. Without the
+// generation check in user, the paused read writes the privileges it is holding back into the cache
+// after the invalidation, and every request for the next 30 s is served the row an admin just revoked.
+func TestStaleReadCannotRepopulateTheCache(t *testing.T) {
+	t.Run("authenticate", func(t *testing.T) {
+		s, codec, st, _ := sessionFixture(t)
+		gated := newGatedUsers(st.Users())
+		s.Store = swapUsers{Store: st, users: gated}
+		claims := SessionClaims{UserID: "U", IssuedAt: T0.Unix(), ExpiresAt: T0.Add(time.Hour).Unix()}
+		paused := withSession(t, codec, claims)
+
+		type answer struct {
+			p   *Principal
+			err error
+		}
+		done := make(chan answer, 1)
+		go func() {
+			p, err := s.Authenticate(paused)
+			done <- answer{p, err}
+		}()
+		<-gated.fetched // the row is read; the request is parked holding it
+
+		// Demote and invalidate while that read is parked, which is what the admin endpoint does.
+		u, err := st.Users().Get(context.Background(), "U")
+		require.NoError(t, err)
+		u.IsAdmin = false
+		require.NoError(t, st.Users().Update(context.Background(), u))
+		s.Invalidate("U")
+
+		close(gated.release)
+		got := <-done
+		require.NoError(t, got.err)
+		require.True(t, got.p.Admin, "the parked request answers from the row it read, which is all it can know")
+
+		p, err := s.Authenticate(withSession(t, codec, claims))
+		require.NoError(t, err)
+		require.False(t, p.Admin, "a read that began before the invalidation must not seed the cache")
+	})
+
+	t.Run("renew", func(t *testing.T) {
+		s, codec, st, now := sessionFixture(t)
+		gated := newGatedUsers(st.Users())
+		s.Store = swapUsers{Store: st, users: gated}
+		h := s.Renew(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+		claims := SessionClaims{UserID: "U", IssuedAt: T0.Unix(), ExpiresAt: T0.Add(time.Hour).Unix()}
+		*now = T0.Add(31 * time.Minute) // past half the TTL, so renewal re-reads the row
+		paused := withSession(t, codec, claims)
+
+		rr := httptest.NewRecorder()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			h.ServeHTTP(rr, paused)
+		}()
+		<-gated.fetched
+
+		u, err := st.Users().Get(context.Background(), "U")
+		require.NoError(t, err)
+		dis := T0
+		u.DisabledAt = &dis
+		require.NoError(t, st.Users().Update(context.Background(), u))
+		s.Invalidate("U")
+
+		close(gated.release)
+		<-done
+		require.Equal(t, 204, rr.Code)
+
+		// Renewal's own read predates the change, so re-issuing the cookies was reasonable. What must
+		// not survive it is the row: the next request has to see the user disabled.
+		_, err = s.Authenticate(withSession(t, codec, claims))
+		require.ErrorIs(t, err, ErrUnauthenticated, "renewal's invalidate-then-read must not cache a row read before the invalidation")
+	})
+}
+
+// TestStoreOutageDoesNotDestroyTheSession pins the second half of the same boundary: a store that does
+// not answer is not a revoked user. The request is refused either way, but the credential survives a
+// blip so recovering does not cost every session a round trip to the identity provider.
+func TestStoreOutageDoesNotDestroyTheSession(t *testing.T) {
+	s, codec, st, now := sessionFixture(t)
+	var logged strings.Builder
+	s.Log = slog.New(slog.NewTextHandler(&logged, nil))
+	s.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: errStoreDown}}
+	claims := SessionClaims{UserID: "U", IssuedAt: T0.Unix(), ExpiresAt: T0.Add(time.Hour).Unix()}
+
+	_, err := s.Authenticate(withSession(t, codec, claims))
+	require.ErrorIs(t, err, errStoreDown, "the store failure is reported as itself")
+	require.NotErrorIs(t, err, ErrUnauthenticated, "an outage is not a rejected credential")
+	require.Contains(t, logged.String(), "session authenticate: read user")
+
+	h := s.Renew(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) }))
+	*now = T0.Add(31 * time.Minute)
+	logged.Reset()
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, withSession(t, codec, claims))
+	require.Equal(t, 204, rr.Code)
+	require.Empty(t, rr.Result().Cookies(), "an outage neither renews the cookies nor clears them")
+	require.Contains(t, logged.String(), "session renewal: read user")
+	require.Contains(t, logged.String(), "store down")
+
+	// A cancelled request is the same case: the store did not answer, so nothing is concluded from it.
+	s.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: context.Canceled}}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, withSession(t, codec, claims))
+	require.Empty(t, rr.Result().Cookies(), "a cancelled request does not clear the cookies")
+
+	// A row that is genuinely gone is the definitive case, and still clears both cookies.
+	s.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: store.ErrNotFound}}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, withSession(t, codec, claims))
+	require.Len(t, rr.Result().Cookies(), 2)
+	for _, c := range rr.Result().Cookies() {
+		require.Equal(t, -1, c.MaxAge, "cleared")
+	}
+	_, err = s.Authenticate(withSession(t, codec, claims))
+	require.ErrorIs(t, err, ErrUnauthenticated, "and a missing user is refused as a credential failure")
 }
 
 // TestAuthenticatorCachesAreRaceFree drives the user cache and the last-touched map from several

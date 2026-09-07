@@ -6,6 +6,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -43,9 +45,14 @@ func HashToken(plaintext string) string {
 type TokenAuth struct {
 	Store store.Store
 	Now   func() time.Time
+	Log   *slog.Logger
 
-	mu      sync.Mutex
-	touched map[string]time.Time
+	mu sync.Mutex
+	// touched records writes that succeeded, and inflight the one attempt allowed to be running per
+	// token. Keeping them apart is what lets a failed write be retried by the next request instead of
+	// being throttled out for a minute on the strength of an attempt that lost the data. See touch.
+	touched  map[string]time.Time
+	inflight map[string]struct{}
 }
 
 // bearer returns the credential after the Bearer scheme. It defers to HasBearer for the scheme itself,
@@ -77,26 +84,53 @@ func (t *TokenAuth) Authenticate(r *http.Request) (*Principal, error) {
 		return nil, ErrUnauthenticated
 	}
 	u, err := t.Store.Users().Get(ctx, tok.UserID)
-	if err != nil || u.DisabledAt != nil {
+	if err != nil {
+		// A missing row is a definitive refusal; anything else is the store failing to answer, and is
+		// reported as itself so an outage is not recorded as a rejected token. Either way the request
+		// is refused, because Require has one failure path.
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, fmt.Errorf("auth: read token user %s: %w", tok.UserID, err)
+		}
+		return nil, ErrUnauthenticated
+	}
+	if u.DisabledAt != nil {
 		return nil, ErrUnauthenticated
 	}
 	t.touch(r, tok.ID, now)
 	return &Principal{UserID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, Kind: KindToken}, nil
 }
 
-// touch writes last_used_at when a minute has passed since this process last wrote it. A failure is
-// not the caller's problem; the request has already authenticated.
+// touch writes last_used_at when a minute has passed since this process last wrote it successfully.
+// The write is bookkeeping and never an authorization decision: the token was valid, so the request
+// goes through whatever happens here. A failure is logged and leaves the throttle where it was, so the
+// next request retries rather than dropping a minute of usage data on the strength of a write that
+// never landed. The in-flight marker still keeps concurrent requests for one token to a single write.
 func (t *TokenAuth) touch(r *http.Request, id string, now time.Time) {
 	t.mu.Lock()
 	if t.touched == nil {
 		t.touched = map[string]time.Time{}
 	}
+	if t.inflight == nil {
+		t.inflight = map[string]struct{}{}
+	}
 	last, seen := t.touched[id]
-	if seen && now.Sub(last) < touchInterval {
+	_, busy := t.inflight[id]
+	if busy || (seen && now.Sub(last) < touchInterval) {
 		t.mu.Unlock()
 		return
 	}
-	t.touched[id] = now
+	t.inflight[id] = struct{}{}
 	t.mu.Unlock()
-	_ = t.Store.Tokens().TouchUsed(r.Context(), id, now)
+
+	err := t.Store.Tokens().TouchUsed(r.Context(), id, now)
+
+	t.mu.Lock()
+	delete(t.inflight, id)
+	if err == nil {
+		t.touched[id] = now
+	}
+	t.mu.Unlock()
+	if err != nil {
+		logOr(t.Log).Error("token last_used_at write failed", "token_id", id, "error", err)
+	}
 }
