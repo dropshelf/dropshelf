@@ -531,7 +531,8 @@ func testTokens(t *testing.T, open Opener) {
 
 	used := T.Add(time.Minute)
 	require.NoError(t, s.Tokens().TouchUsed(ctx, first.ID, used))
-	got, _ = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
+	got, err = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
+	require.NoError(t, err)
 	require.NotNil(t, got.LastUsedAt)
 	require.True(t, got.LastUsedAt.Equal(used))
 	require.ErrorIs(t, s.Tokens().TouchUsed(ctx, "missing", used), store.ErrNotFound)
