@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -44,6 +45,19 @@ func TestRunOpenAPI(t *testing.T) {
 	require.Equal(t, 0, run([]string{"openapi"}, &out, &errb), errb.String())
 	require.Contains(t, out.String(), "openapi: 3.1.0")
 	require.Contains(t, out.String(), "/api/v1/sites/{slug}/deploys")
+}
+
+// failingWriter is a stdout that cannot be written: a full disk, or a closed pipe.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("no space left on device") }
+
+// make openapi redirects stdout into api/openapi.yaml. A write that fails halfway leaves a truncated
+// document, so it has to be a nonzero exit and a message, not a silent success.
+func TestRunOpenAPIReportsAFailedWrite(t *testing.T) {
+	var errb bytes.Buffer
+	require.Equal(t, 1, run([]string{"openapi"}, failingWriter{}, &errb))
+	require.Contains(t, errb.String(), "no space left on device")
 }
 
 func TestRunMigrateReportsAConfigError(t *testing.T) {

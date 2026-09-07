@@ -3,9 +3,11 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 
+	"github.com/dropshelf/dropshelf/internal/auth"
 	"gopkg.in/yaml.v3"
 )
 
@@ -179,7 +181,16 @@ func operations() map[string]operation {
 	}
 }
 
-func components() object {
+// sessionCookieName is the name of the session cookie an instance served at serverURL sets. The codec
+// drops the __Host- prefix over plain http because browsers refuse prefixed cookies there
+// (auth.CookieName), so a client generated against a development or Compose instance has to send the
+// unprefixed name. The scheme test mirrors config.Config.IsDev: everything but plain http is secure.
+func sessionCookieName(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	return auth.CookieName(auth.CookieSession, err != nil || u.Scheme != "http")
+}
+
+func components(sessionCookie string) object {
 	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "createdAt"}, object{
 		"id":         str("ULID."),
 		"status":     object{"type": "string", "enum": []string{"pending", "live", "superseded", "failed"}},
@@ -193,8 +204,11 @@ func components() object {
 	})
 	return object{
 		"securitySchemes": object{
-			"bearer":  object{"type": "http", "scheme": "bearer", "description": "A personal access token, odp_ followed by 43 characters. Create one in the dashboard."},
-			"session": object{"type": "apiKey", "in": "cookie", "name": "__Host-dropshelf_session", "description": "The dashboard session cookie. Unsafe methods must also send an Origin header equal to the control plane's origin."},
+			"bearer": object{"type": "http", "scheme": "bearer", "description": "A personal access token, odp_ followed by 43 characters. Create one in the dashboard."},
+			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookie,
+				"description": "The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, " +
+					"because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the " +
+					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin."},
 		},
 		"schemas": object{
 			"Problem": schema([]string{"type", "title", "status"}, object{
@@ -293,11 +307,14 @@ func buildOpenAPI(serverURL string, routes []route, ops map[string]operation) (m
 			"description": "Deploy a static site with one request, poll until it is live, redeploy, change retention, delete. " +
 				"Authenticate with a bearer token (Authorization: Bearer odp_...) or the dashboard session cookie. " +
 				"Errors are RFC 9457 application/problem+json. The agent guide is at /docs/agents.md.",
+			// The repository ships the Apache-2.0 text, so this is the licence of the described server as
+			// well as of the document. identifier is the 3.1 SPDX form and excludes url.
+			"license": object{"name": "Apache-2.0", "identifier": "Apache-2.0"},
 		},
 		"servers":    []object{{"url": serverURL}},
 		"security":   []object{{"bearer": []string{}}, {"session": []string{}}},
 		"paths":      paths,
-		"components": components(),
+		"components": components(sessionCookieName(serverURL)),
 	}, nil
 }
 

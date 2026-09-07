@@ -54,7 +54,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		_, _ = stdout.Write(b)
+		// make openapi redirects stdout into api/openapi.yaml, so a discarded write error would leave a
+		// truncated document behind an exit code of zero.
+		if _, err := stdout.Write(b); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
 		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])

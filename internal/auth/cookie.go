@@ -104,12 +104,16 @@ func NewCodec(secrets []string, secure bool, baseDomain string) (*Codec, error) 
 	return c, nil
 }
 
-// Name returns the cookie name for kind. The __Host- prefix makes browsers refuse the cookie unless it
-// is Secure, has Path=/ and no Domain, which is exactly what keeps a site subdomain from planting it.
-// Over plain http (local development) browsers refuse prefixed cookies, so the prefixes are dropped.
-func (c *Codec) Name(kind CookieKind) string {
+// CookieName is the naming rule for all three cookies, in one place. The __Host- prefix makes browsers
+// refuse the cookie unless it is Secure, has Path=/ and no Domain, which is exactly what keeps a site
+// subdomain from planting it. Over plain http (local development) browsers refuse prefixed cookies, so
+// the prefixes are dropped. secure is publicBaseURL's scheme being https, the same flag NewCodec takes.
+//
+// It is exported because anything that tells a client which cookie to send (the OpenAPI document's
+// session security scheme) has to name the cookie this server actually sets, on http instances too.
+func CookieName(kind CookieKind, secure bool) string {
 	base := "dropshelf_" + string(kind)
-	if !c.secure {
+	if !secure {
 		return base
 	}
 	if kind == CookieVisitor {
@@ -117,6 +121,9 @@ func (c *Codec) Name(kind CookieKind) string {
 	}
 	return "__Host-" + base
 }
+
+// Name returns the cookie name for kind under this codec's scheme.
+func (c *Codec) Name(kind CookieKind) string { return CookieName(kind, c.secure) }
 
 // Seal encrypts v as JSON under the first key with kind as the associated data.
 func (c *Codec) Seal(kind CookieKind, v any) (string, error) {

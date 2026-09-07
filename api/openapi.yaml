@@ -292,12 +292,15 @@ components:
             scheme: bearer
             type: http
         session:
-            description: The dashboard session cookie. Unsafe methods must also send an Origin header equal to the control plane's origin.
+            description: 'The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the control plane''s origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin.'
             in: cookie
             name: __Host-dropshelf_session
             type: apiKey
 info:
     description: 'Deploy a static site with one request, poll until it is live, redeploy, change retention, delete. Authenticate with a bearer token (Authorization: Bearer odp_...) or the dashboard session cookie. Errors are RFC 9457 application/problem+json. The agent guide is at /docs/agents.md.'
+    license:
+        identifier: Apache-2.0
+        name: Apache-2.0
     title: dropshelf API
     version: v0
 openapi: 3.1.0

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
 )
@@ -76,6 +77,54 @@ func TestCheckedInOpenAPIIsCurrent(t *testing.T) {
 	got, err := os.ReadFile("../../api/openapi.yaml")
 	require.NoError(t, err, "api/openapi.yaml is missing; run make openapi")
 	require.Equal(t, string(want), string(got), "api/openapi.yaml is stale; run make openapi")
+}
+
+// A generated client sends the cookie the document names, so the name has to be the one this
+// instance's codec sets: auth.CookieName drops the __Host- prefix over plain http, because browsers
+// refuse prefixed cookies there. A document that always said __Host- would break every client of a
+// development or Compose instance.
+func TestOpenAPISessionCookieFollowsTheScheme(t *testing.T) {
+	name := func(t *testing.T, serverURL string) string {
+		t.Helper()
+		doc, err := OpenAPI(serverURL)
+		require.NoError(t, err)
+		scheme := doc["components"].(map[string]any)["securitySchemes"].(map[string]any)["session"].(map[string]any)
+		require.Equal(t, "apiKey", scheme["type"])
+		require.Equal(t, "cookie", scheme["in"])
+		return scheme["name"].(string)
+	}
+	codec := func(t *testing.T, secure bool) string {
+		t.Helper()
+		c, err := auth.NewCodec([]string{strings.Repeat("k", 32)}, secure, "drop.example.com")
+		require.NoError(t, err)
+		return c.Name(auth.CookieSession)
+	}
+
+	require.Equal(t, "__Host-dropshelf_session", name(t, "https://drop.example.com"))
+	require.Equal(t, "dropshelf_session", name(t, "http://drop.localhost:8080"))
+	// Not two spellings of one rule: the document's name is the codec's own.
+	require.Equal(t, codec(t, true), name(t, "https://drop.example.com"))
+	require.Equal(t, codec(t, false), name(t, "http://drop.localhost:8080"))
+
+	// The CSRF rule the scheme describes is the one auth.SameOrigin enforces, including the fallback
+	// for a client that sends no Origin at all.
+	doc, err := OpenAPI("https://drop.example.com")
+	require.NoError(t, err)
+	desc := doc["components"].(map[string]any)["securitySchemes"].(map[string]any)["session"].(map[string]any)["description"].(string)
+	require.Contains(t, desc, "Origin header equal to the")
+	require.Contains(t, desc, "Sec-Fetch-Site: same-origin")
+}
+
+// redocly's info-license rule, and a fact about the server: the repository ships Apache-2.0.
+func TestOpenAPIDeclaresTheLicense(t *testing.T) {
+	doc, err := OpenAPI("https://drop.example.com")
+	require.NoError(t, err)
+	info := doc["info"].(map[string]any)
+	require.Contains(t, info, "license", "redocly reports info-license when this is missing")
+	license := info["license"].(map[string]any)
+	require.Equal(t, "Apache-2.0", license["name"])
+	require.Equal(t, "Apache-2.0", license["identifier"], "3.1 takes an SPDX identifier")
+	require.NotContains(t, license, "url", "identifier and url are mutually exclusive")
 }
 
 // An operation the route table does not mount, or a route with no description, is a document that

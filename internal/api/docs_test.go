@@ -54,6 +54,62 @@ func TestDocsRoutes(t *testing.T) {
 	}())
 }
 
+// The global constraint of spec section 10 admits one HTML exception and no plain-text one, so the
+// two error paths of the discovery handler answer problem+json like every other route. A bare status
+// assertion is what lets net/http's plain-text body survive, hence the fields.
+func TestDocsErrorsAreProblemJSON(t *testing.T) {
+	h, err := Docs("https://drop.example.com")
+	require.NoError(t, err)
+	do := func(method, path string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(method, "https://drop.example.com"+path, nil))
+		return rr
+	}
+	problemOf := func(t *testing.T, rr *httptest.ResponseRecorder) Problem {
+		t.Helper()
+		require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+		var p Problem
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &p))
+		require.Equal(t, "about:blank", p.Type)
+		require.NotEmpty(t, p.Title)
+		require.NotEmpty(t, p.Detail)
+		require.Equal(t, rr.Code, p.Status, "the body's status matches the response's")
+		return p
+	}
+
+	// An unknown path is a 404 whatever the method, and carries no Allow: the path, not the method,
+	// is what is wrong.
+	for _, tc := range []struct{ method, path string }{
+		{"GET", "/docs/other"}, {"POST", "/docs/other"}, {"GET", "/docs/"}, {"GET", "/nope"},
+	} {
+		rr := do(tc.method, tc.path)
+		require.Equal(t, http.StatusNotFound, rr.Code, "%s %s", tc.method, tc.path)
+		p := problemOf(t, rr)
+		require.Equal(t, tc.path, p.Instance)
+		require.Empty(t, rr.Header().Get("Allow"), "%s %s", tc.method, tc.path)
+	}
+
+	// A wrong method on a known path is a 405 that says what is allowed.
+	for _, method := range []string{"POST", "PUT", "PATCH", "DELETE"} {
+		for _, path := range []string{"/docs", "/docs/agents.md", "/openapi.json", "/llms.txt"} {
+			rr := do(method, path)
+			require.Equal(t, http.StatusMethodNotAllowed, rr.Code, "%s %s", method, path)
+			p := problemOf(t, rr)
+			require.Equal(t, path, p.Instance)
+			require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"), "%s %s", method, path)
+		}
+	}
+
+	// HEAD is the read method net/http pairs with GET, so it keeps the headers of the GET.
+	rr := do("HEAD", "/llms.txt")
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Equal(t, "text/plain; charset=utf-8", rr.Header().Get("Content-Type"))
+
+	// The security headers wrap the error paths too, which is the reason SecurityHeaders is outermost.
+	require.Equal(t, "DENY", do("POST", "/docs").Header().Get("X-Frame-Options"))
+	require.Equal(t, "DENY", do("GET", "/docs/other").Header().Get("X-Frame-Options"))
+}
+
 // Spec 10.1: the served guide and the skill file are the same text. The skill adds frontmatter only.
 func TestSkillFileMatchesAgentsGuide(t *testing.T) {
 	served, err := os.ReadFile("docs/agents.md")
