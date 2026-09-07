@@ -2,6 +2,9 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"html/template"
 	"io"
 	"log/slog"
 	"net/http"
@@ -125,6 +128,77 @@ func TestResolveUserEmailChangeFailsClosedOnCollision(t *testing.T) {
 	require.Equal(t, "a2@example.com", moved.Email)
 }
 
+// TestResolveUserCanonicalizesEmail pins the one address form the auth layer uses. The store compares
+// emails byte for byte and its unique index does the same, so a case variant that is not canonicalised
+// here is a different address to the database: it would neither link to nor be blocked by the account
+// that already holds the address.
+func TestResolveUserCanonicalizesEmail(t *testing.T) {
+	t.Run("a new account is stored canonically", func(t *testing.T) {
+		st := openStore(t)
+		ctx := context.Background()
+		admins := config.AdminsConfig{Emails: []string{"boss@example.com"}}
+		u, err := ResolveUser(ctx, st, identity("boss", " BOSS@Example.com ", true), admins, T0)
+		require.NoError(t, err)
+		require.Equal(t, "boss@example.com", u.Email, "trimmed and lowercased before it is written")
+		require.True(t, u.IsAdmin, "and the admin list is applied to the same canonical address")
+		got, err := st.Users().GetByEmail(ctx, "boss@example.com")
+		require.NoError(t, err)
+		require.Equal(t, u.ID, got.ID)
+	})
+
+	t.Run("a mixed-case variant links to the existing account", func(t *testing.T) {
+		st := openStore(t)
+		ctx := context.Background()
+		u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), config.AdminsConfig{}, T0)
+		require.NoError(t, err)
+		linked, err := ResolveUser(ctx, st, identity("a-upper", "A@Example.com", true), config.AdminsConfig{}, T0.Add(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, u.ID, linked.ID, "the same address in another case is the same address")
+		require.Equal(t, "a@example.com", linked.Email)
+		_, err = st.Users().GetByEmail(ctx, "A@Example.com")
+		require.ErrorIs(t, err, store.ErrNotFound, "and no second row under the variant")
+	})
+
+	t.Run("a mixed-case collision fails closed", func(t *testing.T) {
+		st := openStore(t)
+		ctx := context.Background()
+		a, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), config.AdminsConfig{}, T0)
+		require.NoError(t, err)
+		b, err := ResolveUser(ctx, st, identity("b", "b@example.com", true), config.AdminsConfig{}, T0)
+		require.NoError(t, err)
+
+		// Subject b's address changed at the IdP to a case variant of a's. Byte-exact, the unique index
+		// would take it and the instance would hold one address twice.
+		_, err = ResolveUser(ctx, st, identity("b", "A@EXAMPLE.COM", true), config.AdminsConfig{}, T0.Add(time.Hour))
+		require.ErrorIs(t, err, ErrEmailConflict)
+		unchangedB, err := st.Users().Get(ctx, b.ID)
+		require.NoError(t, err)
+		require.Equal(t, "b@example.com", unchangedB.Email, "the refused login rolled back")
+		unchangedA, err := st.Users().Get(ctx, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, "a@example.com", unchangedA.Email, "and left the address's owner alone")
+	})
+
+	t.Run("a disabled account cannot be replaced through a case variant", func(t *testing.T) {
+		st := openStore(t)
+		ctx := context.Background()
+		admins := config.AdminsConfig{Emails: []string{"a@example.com"}}
+		u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0)
+		require.NoError(t, err)
+		dis := T0.Add(time.Minute)
+		u.DisabledAt = &dis
+		require.NoError(t, st.Users().Update(ctx, u))
+
+		_, err = ResolveUser(ctx, st, identity("a-upper", "A@Example.com", true), admins, T0.Add(time.Hour))
+		require.ErrorIs(t, err, ErrUserDisabled, "disabled means disabled, whatever case the provider sends")
+		_, err = st.Users().GetByEmail(ctx, "A@Example.com")
+		require.ErrorIs(t, err, store.ErrNotFound,
+			"no enabled replacement account, so no way to carry the configured admin flag back either")
+		_, err = st.Identities().Get(ctx, "https://iss|a-upper")
+		require.ErrorIs(t, err, store.ErrNotFound, "and no identity row left behind")
+	})
+}
+
 func TestResolveUserRefusesAnIdentityWithoutAnEmail(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
@@ -138,6 +212,12 @@ func TestResolveUserRefusesAnIdentityWithoutAnEmail(t *testing.T) {
 	_, err = ResolveUser(ctx, st, identity("no-email-2", "", true), config.AdminsConfig{}, T0)
 	require.Error(t, err)
 	_, err = st.Identities().Get(ctx, "https://iss|no-email-2")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// An address of nothing but space is the same case once it is canonicalised.
+	_, err = ResolveUser(ctx, st, identity("blank-email", "   ", true), config.AdminsConfig{}, T0)
+	require.Error(t, err)
+	_, err = st.Identities().Get(ctx, "https://iss|blank-email")
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
@@ -372,6 +452,29 @@ func TestLoginDeniedPages(t *testing.T) {
 	})
 }
 
+// requireProblem asserts an RFC 9457 refusal. The HTML denial page is the exception for a login the
+// browser was redirected to; logout is a state-changing POST and owes the global error format.
+func requireProblem(t *testing.T, rr *httptest.ResponseRecorder, status int, instance string) {
+	t.Helper()
+	require.Equal(t, status, rr.Code)
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	require.NotContains(t, rr.Body.String(), "<html", "not the HTML denial page")
+	var p struct {
+		Type     string `json:"type"`
+		Title    string `json:"title"`
+		Status   int    `json:"status"`
+		Detail   string `json:"detail"`
+		Instance string `json:"instance"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &p), rr.Body.String())
+	require.Equal(t, "about:blank", p.Type)
+	require.Equal(t, "Forbidden", p.Title)
+	require.Equal(t, status, p.Status)
+	require.NotEmpty(t, p.Detail)
+	require.Equal(t, instance, p.Instance)
+}
+
 func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
 	f := newLoginFixture(t, config.AdminsConfig{})
 	rr := httptest.NewRecorder()
@@ -407,8 +510,8 @@ func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
 	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
 	req.Header.Set("Origin", "https://evil.drop.example.com")
 	f.mux.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusForbidden, rr.Code, "a site host cannot log the user out")
-	require.Empty(t, rr.Result().Cookies())
+	requireProblem(t, rr, http.StatusForbidden, "/auth/logout")
+	require.Empty(t, rr.Result().Cookies(), "a site host cannot log the user out")
 
 	// A present Origin is authoritative: fetch metadata cannot forgive a mismatch.
 	rr = httptest.NewRecorder()
@@ -416,11 +519,90 @@ func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.drop.example.com")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
 	f.mux.ServeHTTP(rr, req)
-	require.Equal(t, http.StatusForbidden, rr.Code)
+	requireProblem(t, rr, http.StatusForbidden, "/auth/logout")
 
 	rr = httptest.NewRecorder()
 	f.mux.ServeHTTP(rr, httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil))
-	require.Equal(t, http.StatusForbidden, rr.Code, "no Origin and no fetch metadata never passes")
+	requireProblem(t, rr, http.StatusForbidden, "/auth/logout")
+	require.Empty(t, rr.Result().Cookies(), "no Origin and no fetch metadata never passes")
+}
+
+// failingWriter takes headers and a status but refuses the body, which is what a client that went away
+// mid-response looks like to a handler.
+type failingWriter struct {
+	header http.Header
+	status int
+}
+
+func (f *failingWriter) Header() http.Header {
+	if f.header == nil {
+		f.header = http.Header{}
+	}
+	return f.header
+}
+
+func (f *failingWriter) Write([]byte) (int, error) { return 0, errors.New("connection reset by peer") }
+
+func (f *failingWriter) WriteHeader(status int) { f.status = status }
+
+func TestRenderDeniedCommitsAWholePageOrReportsWhyNot(t *testing.T) {
+	t.Run("the page is whole", func(t *testing.T) {
+		rr := httptest.NewRecorder()
+		require.NoError(t, RenderDenied(rr, "Your account has been disabled.", "https://drop.example.com/"))
+		require.Equal(t, http.StatusForbidden, rr.Code)
+		require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
+		require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
+		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+		require.Contains(t, rr.Body.String(), "Your account has been disabled.")
+		require.True(t, strings.HasSuffix(strings.TrimSpace(rr.Body.String()), "</html>"),
+			"rendered before the status was committed, so the visitor gets the whole page")
+	})
+
+	t.Run("a template failure answers minimally rather than with half a page", func(t *testing.T) {
+		original := pages
+		t.Cleanup(func() { pages = original })
+		pages = template.Must(template.New("denied.html").Parse(`<p>{{.Reason.Nope}}</p>`))
+		rr := httptest.NewRecorder()
+		err := RenderDenied(rr, "Your account has been disabled.", "https://drop.example.com/")
+		require.Error(t, err, "the execution failure is reported, not discarded")
+		require.Contains(t, err.Error(), "render denied page")
+		require.Equal(t, http.StatusForbidden, rr.Code, "the refusal still stands")
+		require.Equal(t, "text/plain; charset=utf-8", rr.Header().Get("Content-Type"))
+		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "Sign-in refused.\n", rr.Body.String(), "a sentence, not a truncated document")
+	})
+
+	t.Run("a write failure is reported", func(t *testing.T) {
+		w := &failingWriter{}
+		err := RenderDenied(w, "Your account has been disabled.", "https://drop.example.com/")
+		require.ErrorContains(t, err, "write denied page")
+		require.ErrorContains(t, err, "connection reset by peer")
+		require.Equal(t, http.StatusForbidden, w.status)
+	})
+}
+
+// TestRefusalWriteFailuresReachTheLog pins the other half of finding 3: a failure that cannot be
+// answered, because the status is already on the wire, must still leave a trace.
+func TestRefusalWriteFailuresReachTheLog(t *testing.T) {
+	var logged strings.Builder
+	l := &Login{PublicBaseURL: "https://drop.example.com", Log: slog.New(slog.NewTextHandler(&logged, nil))}
+
+	w := &failingWriter{}
+	l.deny(w, ErrUserDisabled)
+	require.Equal(t, http.StatusForbidden, w.status)
+	require.Contains(t, logged.String(), "render sign-in refusal")
+	require.Contains(t, logged.String(), "connection reset by peer")
+
+	// The logout refusal writes problem+json through the same discipline.
+	logged.Reset()
+	h := l.sameOriginPost(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("a cross-origin logout must not reach the handler")
+	}))
+	w = &failingWriter{}
+	h.ServeHTTP(w, httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil))
+	require.Equal(t, http.StatusForbidden, w.status)
+	require.Contains(t, logged.String(), "write logout refusal")
+	require.Contains(t, logged.String(), "connection reset by peer")
 }
 
 func TestNoneModeLoginRedirectsWithoutCookies(t *testing.T) {

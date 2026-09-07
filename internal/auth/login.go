@@ -61,7 +61,12 @@ func (l *Login) sameOriginPost(next http.Handler) http.Handler {
 		o := r.Header.Get("Origin")
 		ok := (o != "" && o == origin) || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
 		if !ok {
-			RenderDenied(w, "This request did not come from dropshelf.", l.PublicBaseURL+"/")
+			// The HTML denial page is the exception for a login the browser was redirected to. Logout
+			// is a state-changing POST the dashboard submits, so its refusal takes the instance-wide
+			// error format: RFC 9457 problem+json.
+			if err := writeProblem(w, r, http.StatusForbidden, "Forbidden", "This request did not come from dropshelf."); err != nil {
+				l.Log.Error("write logout refusal", "error", err)
+			}
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -103,7 +108,7 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 	redirect, st, err := l.Provider.Begin(r.Context(), returnTo)
 	if err != nil {
 		l.Log.Error("login begin failed", "error", err)
-		RenderDenied(w, "The identity provider could not be reached. Try again in a moment.", l.PublicBaseURL+"/")
+		l.denied(w, "The identity provider could not be reached. Try again in a moment.")
 		return
 	}
 	if redirect == "" {
@@ -121,7 +126,7 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 		sealed, err := l.Codec.Seal(CookieAuthState, st)
 		if err != nil {
 			l.Log.Error("seal login state", "error", err)
-			RenderDenied(w, "Sign-in could not be started.", l.PublicBaseURL+"/")
+			l.denied(w, "Sign-in could not be started.")
 			return
 		}
 		l.Codec.Set(w, CookieAuthState, sealed, authStateTTL)
@@ -132,12 +137,12 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 func (l *Login) callback(w http.ResponseWriter, r *http.Request) {
 	var st AuthState
 	if l.Codec == nil || l.Codec.Read(r, CookieAuthState, &st) != nil {
-		RenderDenied(w, "Your sign-in session expired or was not found. Start again from the dashboard.", l.PublicBaseURL+"/")
+		l.denied(w, "Your sign-in session expired or was not found. Start again from the dashboard.")
 		return
 	}
 	l.Codec.Clear(w, CookieAuthState)
 	if l.Now().Sub(time.Unix(st.IssuedAt, 0)) > authStateTTL {
-		RenderDenied(w, "Your sign-in session expired. Start again from the dashboard.", l.PublicBaseURL+"/")
+		l.denied(w, "Your sign-in session expired. Start again from the dashboard.")
 		return
 	}
 	id, err := l.Provider.Complete(r.Context(), r, &st)
@@ -170,7 +175,7 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 			sealed, err := l.Codec.Seal(kind, claims)
 			if err != nil {
 				l.Log.Error("seal cookie", "kind", kind, "error", err)
-				RenderDenied(w, "Sign-in could not be completed.", l.PublicBaseURL+"/")
+				l.denied(w, "Sign-in could not be completed.")
 				return
 			}
 			l.Codec.Set(w, kind, sealed, l.SessionTTL)
@@ -182,26 +187,34 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 
+// denied renders the refusal page and reports a rendering or write failure, which is all that can be
+// done with one: RenderDenied only fails after the 403 is committed, or when the page could not be
+// built at all and the visitor got a plain sentence instead.
+func (l *Login) denied(w http.ResponseWriter, reason string) {
+	if err := RenderDenied(w, reason, l.PublicBaseURL+"/"); err != nil {
+		l.Log.Error("render sign-in refusal", "error", err, "reason", reason)
+	}
+}
+
 // deny maps a refusal to the sentence the user sees. Everything else is logged and shown as a generic
 // refusal, so a provider's error text never reaches the page unescaped or unexplained.
 func (l *Login) deny(w http.ResponseWriter, err error) {
-	dash := l.PublicBaseURL + "/"
 	switch {
 	case errors.Is(err, ErrUserDisabled):
-		RenderDenied(w, "Your account has been disabled.", dash)
+		l.denied(w, "Your account has been disabled.")
 	case errors.Is(err, ErrEmailNotAllowed):
-		RenderDenied(w, err.Error(), dash)
+		l.denied(w, err.Error())
 	case errors.Is(err, ErrEmailUnverified):
-		RenderDenied(w, "Your email address is not verified with the identity provider.", dash)
+		l.denied(w, "Your email address is not verified with the identity provider.")
 	case errors.Is(err, ErrEmailConflict):
-		RenderDenied(w, "Your email address is already linked to another account. Ask an admin to sort this out.", dash)
+		l.denied(w, "Your email address is already linked to another account. Ask an admin to sort this out.")
 	case errors.Is(err, ErrProviderDenied):
-		RenderDenied(w, "The identity provider refused the sign-in.", dash)
+		l.denied(w, "The identity provider refused the sign-in.")
 	case errors.Is(err, ErrStateMismatch), errors.Is(err, ErrNonceMismatch):
-		RenderDenied(w, "Your sign-in session expired or did not match. Start again from the dashboard.", dash)
+		l.denied(w, "Your sign-in session expired or did not match. Start again from the dashboard.")
 	default:
 		l.Log.Error("login failed", "error", err)
-		RenderDenied(w, "Sign-in failed.", dash)
+		l.denied(w, "Sign-in failed.")
 	}
 }
 
@@ -267,17 +280,36 @@ func IsAdmin(id *Identity, admins config.AdminsConfig) bool {
 	return false
 }
 
+// canonicalEmail is the one form an address takes in this package: trimmed of surrounding space and
+// lowercased. The store compares emails byte for byte and its unique index does the same, so a variant
+// that reaches a lookup or a write uncanonicalised is a different address to the database: it would
+// neither link to nor be blocked by the account that already holds the address, and a new subject
+// presenting A@example.com could open an enabled account beside a disabled a@example.com. Addresses
+// are case-insensitive in practice at every provider dropshelf supports, so the case a provider happens
+// to send must never decide which account a login lands on.
+func canonicalEmail(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
 // ResolveUser is spec 9.3 step 3 in one transaction. Refusals return before any write, so a refused
 // login leaves last_login_at and the identity row as they were.
 func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins config.AdminsConfig, now time.Time) (*store.User, error) {
+	// The address is canonicalised once, here, and every lookup and every write below uses that value
+	// rather than id.Email.
+	email := canonicalEmail(id.Email)
 	// Every user row is keyed by a unique email, the admin list is keyed by email, and attaching a
 	// second subject to an existing account is a match on email. An identity with no address can
 	// neither be created (the second such login would collide on the unique column) nor be linked
 	// safely, because an empty address would match whichever account also has none. Refuse it here so
 	// a provider that returns no email claim cannot join two people into one account.
-	if id.Email == "" {
+	if email == "" {
 		return nil, fmt.Errorf("auth: the identity provider returned no email for subject %s", id.Subject)
 	}
+	// IsAdmin is handed the canonical address too, so the row's address and its admin flag are decided
+	// by the same string. Otherwise an address the provider padded or capitalised could resolve to a
+	// configured admin's account and then have that account's admin flag recomputed as false.
+	canonical := *id
+	canonical.Email = email
 	var user *store.User
 	err := st.Tx(ctx, func(tx store.Store) error {
 		ident, err := tx.Identities().Get(ctx, id.Subject)
@@ -290,21 +322,22 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 			if user.DisabledAt != nil {
 				return ErrUserDisabled
 			}
-			// The IdP may have changed the email behind the same subject. Follow it, unless the new
-			// address already names another account, in which case fail closed for an admin to untangle.
-			if !strings.EqualFold(id.Email, user.Email) {
-				if other, err := tx.Users().GetByEmail(ctx, id.Email); err == nil && other.ID != user.ID {
+			// The IdP may have changed the email behind the same subject, or the row may hold an
+			// address some earlier path wrote uncanonicalised. Follow the canonical form, unless it
+			// already names another account, in which case fail closed for an admin to untangle.
+			if email != user.Email {
+				if other, err := tx.Users().GetByEmail(ctx, email); err == nil && other.ID != user.ID {
 					return ErrEmailConflict
 				} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 					return err
 				}
-				user.Email = id.Email
+				user.Email = email
 			}
 			if err := tx.Identities().Touch(ctx, id.Subject, now); err != nil {
 				return err
 			}
 		case errors.Is(err, store.ErrNotFound):
-			existing, err := tx.Users().GetByEmail(ctx, id.Email)
+			existing, err := tx.Users().GetByEmail(ctx, email)
 			switch {
 			case err == nil:
 				// A second identity for a known address (Auth0 issues one subject per connection).
@@ -318,7 +351,7 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 				}
 				user = existing
 			case errors.Is(err, store.ErrNotFound):
-				user = &store.User{ID: ulid.Make().String(), Email: id.Email, Name: id.Name, Picture: id.Picture, CreatedAt: now, LastLoginAt: now}
+				user = &store.User{ID: ulid.Make().String(), Email: email, Name: id.Name, Picture: id.Picture, CreatedAt: now, LastLoginAt: now}
 				if err := tx.Users().Create(ctx, user); err != nil {
 					return err
 				}
@@ -337,7 +370,7 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 		if id.Picture != "" {
 			user.Picture = id.Picture
 		}
-		user.IsAdmin = IsAdmin(id, admins)
+		user.IsAdmin = IsAdmin(&canonical, admins)
 		user.LastLoginAt = now
 		return tx.Users().Update(ctx, user)
 	})
