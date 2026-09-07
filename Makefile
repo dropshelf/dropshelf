@@ -2,7 +2,7 @@ GO      ?= go
 LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev) \
            -X github.com/dropshelf/dropshelf/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: build test test-integration lint run smoke
+.PHONY: build test test-integration lint run smoke openapi
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -18,6 +18,10 @@ test-integration:
 
 lint:
 	golangci-lint run ./...
+
+# Regenerates the checked-in document from the route table. A test fails when the two disagree.
+openapi:
+	$(GO) run ./cmd/dropshelf openapi > api/openapi.yaml
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml

@@ -1,0 +1,324 @@
+package api
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+)
+
+// apiVersion is the version of the HTTP API, not of the binary. It changes when the surface does.
+const apiVersion = "v0"
+
+type object = map[string]any
+
+func ref(name string) object { return object{"$ref": "#/components/schemas/" + name} }
+
+func arrayOf(items object) object { return object{"type": "array", "items": items} }
+
+// str describes a string field. An empty description is left out rather than emitted as an empty
+// one: the document is read by people as well as by generators.
+func str(desc string) object { return described(object{"type": "string"}, desc) }
+
+func timestamp(desc string) object {
+	return described(object{"type": "string", "format": "date-time"}, desc)
+}
+
+func described(o object, desc string) object {
+	if desc != "" {
+		o["description"] = desc
+	}
+	return o
+}
+
+func nullable(o object) object {
+	c := object{}
+	for k, v := range o {
+		c[k] = v
+	}
+	c["type"] = []string{o["type"].(string), "null"}
+	return c
+}
+
+func schema(required []string, props object) object {
+	o := object{"type": "object", "properties": props}
+	if len(required) > 0 {
+		o["required"] = required
+	}
+	return o
+}
+
+func pathParam(name, desc string) object {
+	return object{"name": name, "in": "path", "required": true, "schema": object{"type": "string"}, "description": desc}
+}
+
+func queryParam(name, desc string, s object) object {
+	return object{"name": name, "in": "query", "required": false, "schema": s, "description": desc}
+}
+
+func jsonBody(desc string, s object) object {
+	return object{"required": true, "description": desc, "content": object{"application/json": object{"schema": s}}}
+}
+
+// zipBody is the upload body of createSite and redeploySite. The archive's own top level is the site
+// root, which is why index.html belongs there rather than inside a folder. A missing index.html is
+// only a warning on the deploy; what earns a 422 is an archive the structural checks refuse.
+func zipBody() object {
+	return object{"required": true, "description": "The site as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder.",
+		"content": object{"application/zip": object{"schema": object{"type": "string", "format": "binary"}}}}
+}
+
+func response(desc string, s object) object {
+	r := object{"description": desc}
+	if s != nil {
+		r["content"] = object{"application/json": object{"schema": s}}
+	}
+	return r
+}
+
+func problem(desc string) object {
+	return object{"description": desc, "content": object{"application/problem+json": object{"schema": ref("Problem")}}}
+}
+
+type operation struct {
+	summary     string
+	description string
+	params      []object
+	requestBody object
+	responses   object
+	// security narrows the document's default when an operation takes fewer credentials than the API
+	// as a whole. Nil means both schemes, which is what most operations accept.
+	security []object
+}
+
+// sessionOnly is the security of the token endpoints that refuse a bearer token.
+var sessionOnly = []object{{"session": []string{}}}
+
+// operations is the prose half of the document, keyed by operationId. The routes table supplies the
+// method and path, so a handler that is mounted but not described, or described but not mounted, is
+// an error from OpenAPI rather than a silent gap.
+func operations() map[string]operation {
+	unauthorized := problem("No session cookie or bearer token, or the credential is expired or revoked.")
+	forbiddenOwner := problem("The caller is neither the site's owner nor an admin, or the request failed the CSRF check.")
+	notFound := problem("Unknown slug or id.")
+	return map[string]operation{
+		"getMe": {summary: "Current user",
+			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized}},
+		"checkSlug": {summary: "Is this slug available?",
+			description: "200 either way: an unavailable name is an answer, not an error.",
+			params:      []object{pathParam("slug", "The name to check.")},
+			responses:   object{"200": response("Availability.", ref("SlugAvailability")), "401": unauthorized}},
+		"listSites": {summary: "List sites",
+			description: "Sites the caller owns, newest update first. Admins may pass all=true for every site.",
+			params: []object{
+				queryParam("all", "Admins only: list every site.", object{"type": "boolean"}),
+				queryParam("q", "Case-insensitive substring of the slug.", object{"type": "string"}),
+				queryParam("limit", "Page size, 1 to 200. Default 50.", object{"type": "integer", "minimum": 1, "maximum": 200}),
+				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"}),
+			},
+			responses: object{"200": response("One page.", ref("SitePage")), "400": problem("Bad limit or a cursor this API did not issue."),
+				"401": unauthorized, "403": problem("all=true without admin.")}},
+		"createSite": {summary: "Create a site from a zip",
+			description: "Answers 202 as soon as the rows exist; the upload runs in the background. Poll getDeploy with wait= for the outcome. deploy.source is web for a session and api for a bearer token.",
+			params: []object{
+				queryParam("slug", "Optional. 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.", object{"type": "string"}),
+				queryParam("retention", "Optional. 1d to the instance maximum (365d by default), or pinned when the instance allows it. Defaults to the instance default.", object{"type": "string"}),
+			},
+			requestBody: zipBody(),
+			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Invalid slug or retention."), "401": unauthorized,
+				"403": problem("Per-user site limit reached, or CSRF."), "409": problem("Slug taken or reserved."), "413": problem("Zip larger than deploy.maxZipBytes."),
+				"415": problem("Content-Type is not application/zip."), "422": problem("The zip was rejected by the structural checks; detail names the entry."),
+				"503": problem("Too many deploys in flight on this replica. Retry after Retry-After seconds.")}},
+		"getSite": {summary: "Site metadata",
+			description: "Any authenticated user may read any site: the instance serves one organisation.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"200": response("The site.", ref("Site")), "401": unauthorized, "404": notFound}},
+		"updateSite": {summary: "Change retention",
+			params:      []object{pathParam("slug", "The site.")},
+			requestBody: jsonBody("The new retention.", ref("RetentionPatch")),
+			responses: object{"200": response("The updated site.", ref("Site")), "400": problem("Invalid retention."), "401": unauthorized,
+				"403": forbiddenOwner, "404": notFound}},
+		"deleteSite": {summary: "Delete a site",
+			description: "Soft delete: the site stops serving at once and its objects are purged later. Refused while a deploy is pending.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"204": response("Deleted.", nil), "401": unauthorized, "403": forbiddenOwner, "404": notFound, "409": problem("A deploy is in progress.")}},
+		"redeploySite": {summary: "Redeploy a site from a zip",
+			description: "Same contract as createSite. The current version keeps serving until the new one is live.",
+			params:      []object{pathParam("slug", "The site.")},
+			requestBody: zipBody(),
+			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "401": unauthorized, "403": forbiddenOwner, "404": notFound,
+				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
+				"422": problem("Zip rejected."), "503": problem("Too many deploys in flight on this replica.")}},
+		"getDeploy": {summary: "Deploy status",
+			description: "With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live.",
+			params: []object{pathParam("id", "The deploy id from createSite or redeploySite."),
+				queryParam("wait", "How long to wait for a terminal status, e.g. 30s.", object{"type": "string"})},
+			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized, "404": notFound}},
+		"listTokens": {summary: "My personal access tokens",
+			description: "Never returns plaintext.",
+			responses:   object{"200": response("Every token of the caller, newest first.", ref("TokenPage")), "401": unauthorized}},
+		"createToken": {summary: "Create a personal access token",
+			description: "Returns the plaintext once. expiresIn defaults to the instance's tokens.defaultTTL and is silently capped at tokens.maxTTL; read expiresAt in the response. Requires a session: a bearer token cannot mint tokens.",
+			requestBody: jsonBody("Name and lifetime.", ref("TokenCreate")),
+			security:    sessionOnly,
+			responses: object{"201": response("The new token, plaintext included.", ref("NewToken")), "400": problem("Missing name or bad expiresIn."),
+				"401": unauthorized, "403": problem("Called with a bearer token, or CSRF.")}},
+		"deleteToken": {summary: "Revoke a token",
+			description: "Requires a session. A token that belongs to someone else is a 404.",
+			params:      []object{pathParam("id", "The token id.")},
+			security:    sessionOnly,
+			responses:   object{"204": response("Revoked.", nil), "401": unauthorized, "403": problem("Called with a bearer token, or CSRF."), "404": notFound}},
+		"updateUser": {summary: "Disable or re-enable a user",
+			description: "Admin only. A disabled user's sessions stop at once on the control plane and within half the session TTL on site hosts; their tokens stop at once.",
+			params:      []object{pathParam("id", "The user id, as it appears in a site's owner.")},
+			requestBody: jsonBody("The new state.", ref("UserPatch")),
+			responses: object{"200": response("The user.", ref("AdminUser")), "400": problem("disabled missing, or an admin disabling themselves."),
+				"401": unauthorized, "403": problem("Not an admin, or the request failed the CSRF check."), "404": notFound}},
+	}
+}
+
+func components() object {
+	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "createdAt"}, object{
+		"id":         str("ULID."),
+		"status":     object{"type": "string", "enum": []string{"pending", "live", "superseded", "failed"}},
+		"fileCount":  object{"type": "integer"},
+		"totalBytes": object{"type": "integer", "format": "int64"},
+		"source":     object{"type": "string", "enum": []string{"web", "api"}, "description": "web for a session, api for a bearer token."},
+		"error":      str("Why the deploy failed. Present only when status is failed."),
+		"createdAt":  timestamp("When the deploy was accepted."),
+		"finishedAt": nullable(timestamp("When it became live or failed.")),
+		"site":       object{"$ref": "#/components/schemas/Site", "description": "Present when the deploy is live or superseded."},
+	})
+	return object{
+		"securitySchemes": object{
+			"bearer":  object{"type": "http", "scheme": "bearer", "description": "A personal access token, odp_ followed by 43 characters. Create one in the dashboard."},
+			"session": object{"type": "apiKey", "in": "cookie", "name": "__Host-dropshelf_session", "description": "The dashboard session cookie. Unsafe methods must also send an Origin header equal to the control plane's origin."},
+		},
+		"schemas": object{
+			"Problem": schema([]string{"type", "title", "status"}, object{
+				"type": str("Always about:blank in v0."), "title": str("Short human summary."), "status": object{"type": "integer"},
+				"detail": str("What to change. Safe to show a user."), "instance": str("The request path."),
+			}),
+			"User": schema([]string{"id", "email", "name", "admin"}, object{
+				"id": str("ULID."), "email": str(""), "name": str(""), "picture": str("URL from the identity provider, when it sent one."), "admin": object{"type": "boolean"},
+			}),
+			"Owner":  schema([]string{"id", "email", "name"}, object{"id": str("ULID."), "email": str(""), "name": str("")}),
+			"Deploy": deploy,
+			"Site": schema([]string{"slug", "url", "owner", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
+				"slug":          str("The subdomain label."),
+				"url":           str("Where the site is served."),
+				"owner":         ref("Owner"),
+				"retention":     str("Nd or pinned."),
+				"expiresAt":     nullable(timestamp("null when pinned.")),
+				"currentDeploy": object{"oneOf": []object{ref("Deploy"), {"type": "null"}}, "description": "null until the first deploy is live."},
+				"createdAt":     timestamp(""),
+				"updatedAt":     timestamp(""),
+			}),
+			"SitePage": schema([]string{"items"}, object{"items": arrayOf(ref("Site")), "nextCursor": str("Pass as cursor= for the next page. Absent on the last page.")}),
+			"SlugAvailability": schema([]string{"available"}, object{
+				"available": object{"type": "boolean"},
+				"reason":    object{"type": "string", "enum": []string{"taken", "reserved", "invalid"}, "description": "Present when available is false."},
+			}),
+			"DeployAccepted": schema([]string{"deploy", "site"}, object{"deploy": ref("Deploy"), "site": ref("Site")}),
+			"RetentionPatch": schema([]string{"retention"}, object{"retention": str("1d to the instance maximum, or pinned.")}),
+			"Token": schema([]string{"id", "name", "prefix", "createdAt", "lastUsedAt", "expiresAt"}, object{
+				"id": str("ULID."), "name": str("The label given at creation."), "prefix": str("The first 8 characters after odp_, for recognising the token."),
+				"createdAt": timestamp(""), "lastUsedAt": nullable(timestamp("Updated at most once a minute.")), "expiresAt": timestamp(""),
+			}),
+			"TokenPage": schema([]string{"items"}, object{"items": arrayOf(ref("Token"))}),
+			"TokenCreate": schema([]string{"name"}, object{
+				"name":      str("1 to 64 characters."),
+				"expiresIn": str("A duration such as 90d or 12h. Defaults to tokens.defaultTTL, capped at tokens.maxTTL."),
+			}),
+			"NewToken":  object{"allOf": []object{ref("Token"), schema([]string{"token"}, object{"token": str("The plaintext. Shown once; store it now.")})}},
+			"UserPatch": schema([]string{"disabled"}, object{"disabled": object{"type": "boolean"}}),
+			"AdminUser": schema([]string{"id", "email", "name", "admin", "disabledAt", "createdAt", "lastLoginAt"}, object{
+				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
+				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
+			}),
+		},
+	}
+}
+
+// OpenAPI builds the 3.1 document for an instance served at serverURL (no trailing slash).
+func OpenAPI(serverURL string) (map[string]any, error) {
+	return buildOpenAPI(serverURL, (&handlers{}).routes(), operations())
+}
+
+// buildOpenAPI assembles the document from a route table and an operations map, and refuses to
+// describe a surface where the two disagree. It consumes ops.
+func buildOpenAPI(serverURL string, routes []route, ops map[string]operation) (map[string]any, error) {
+	paths := object{}
+	for _, rt := range routes {
+		op, ok := ops[rt.operationID]
+		if !ok {
+			return nil, fmt.Errorf("openapi: route %s %s has no operation %q", rt.method, rt.path, rt.operationID)
+		}
+		item, _ := paths[rt.path].(object)
+		if item == nil {
+			item = object{}
+			paths[rt.path] = item
+		}
+		o := object{"operationId": rt.operationID, "summary": op.summary, "responses": op.responses}
+		if op.description != "" {
+			o["description"] = op.description
+		}
+		if len(op.params) > 0 {
+			o["parameters"] = op.params
+		}
+		if op.requestBody != nil {
+			o["requestBody"] = op.requestBody
+		}
+		if len(op.security) > 0 {
+			o["security"] = op.security
+		}
+		item[strings.ToLower(rt.method)] = o
+		delete(ops, rt.operationID)
+	}
+	if len(ops) > 0 {
+		names := make([]string, 0, len(ops))
+		for k := range ops {
+			names = append(names, k)
+		}
+		sort.Strings(names)
+		return nil, fmt.Errorf("openapi: operations without a route: %s", strings.Join(names, ", "))
+	}
+	return object{
+		"openapi": "3.1.0",
+		"info": object{
+			"title":   "dropshelf API",
+			"version": apiVersion,
+			"description": "Deploy a static site with one request, poll until it is live, redeploy, change retention, delete. " +
+				"Authenticate with a bearer token (Authorization: Bearer odp_...) or the dashboard session cookie. " +
+				"Errors are RFC 9457 application/problem+json. The agent guide is at /docs/agents.md.",
+		},
+		"servers":    []object{{"url": serverURL}},
+		"security":   []object{{"bearer": []string{}}, {"session": []string{}}},
+		"paths":      paths,
+		"components": components(),
+	}, nil
+}
+
+// OpenAPIJSON is the served form: indented, with a trailing newline.
+func OpenAPIJSON(serverURL string) ([]byte, error) {
+	doc, err := OpenAPI(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// OpenAPIYAML is the checked-in form. yaml.v3 sorts map keys, so the output is stable across runs.
+func OpenAPIYAML(serverURL string) ([]byte, error) {
+	doc, err := OpenAPI(serverURL)
+	if err != nil {
+		return nil, err
+	}
+	return yaml.Marshal(doc)
+}

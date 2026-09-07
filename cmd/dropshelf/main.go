@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/dropshelf/dropshelf/internal/api"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/server"
@@ -23,7 +24,7 @@ func main() {
 
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: dropshelf <version|migrate|serve> [--config path]")
+		fmt.Fprintln(stderr, "usage: dropshelf <version|migrate|serve|openapi> [--config path]")
 		return 2
 	}
 	switch args[0] {
@@ -46,6 +47,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return migrate(cfg, stdout, stderr)
 		}
 		return serve(cfg, obs.NewLogger(cfg.Log.Level, cfg.Log.Format, stderr), stderr)
+	case "openapi":
+		// The server URL is a placeholder: the served /openapi.json substitutes the instance's own.
+		b, err := api.OpenAPIYAML("https://drop.example.com")
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		_, _ = stdout.Write(b)
+		return 0
 	default:
 		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2

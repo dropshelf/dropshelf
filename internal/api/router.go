@@ -35,25 +35,43 @@ type Deps struct {
 
 type handlers struct{ Deps }
 
+// route is one API operation. One table mounts the mux and generates the OpenAPI document, so the two
+// cannot drift: a route without an operation, or an operation without a route, fails a test.
+type route struct {
+	method, path string
+	operationID  string
+	handler      http.HandlerFunc
+}
+
+// routes is the API surface of spec section 10. Every entry needs a matching description in
+// openapi.go's operations map, keyed by operationID.
+func (h *handlers) routes() []route {
+	return []route{
+		{"GET", "/api/v1/me", "getMe", h.me},
+		{"GET", "/api/v1/slugs/{slug}", "checkSlug", h.slugAvailability},
+		{"GET", "/api/v1/sites", "listSites", h.listSites},
+		{"POST", "/api/v1/sites", "createSite", h.createSite},
+		{"GET", "/api/v1/sites/{slug}", "getSite", h.getSite},
+		{"PATCH", "/api/v1/sites/{slug}", "updateSite", h.patchSite},
+		{"DELETE", "/api/v1/sites/{slug}", "deleteSite", h.deleteSite},
+		{"POST", "/api/v1/sites/{slug}/deploys", "redeploySite", h.redeploy},
+		{"GET", "/api/v1/deploys/{id}", "getDeploy", h.getDeploy},
+		{"GET", "/api/v1/tokens", "listTokens", h.listTokens},
+		{"POST", "/api/v1/tokens", "createToken", h.createToken},
+		{"DELETE", "/api/v1/tokens/{id}", "deleteToken", h.deleteToken},
+		{"PATCH", "/api/v1/admin/users/{id}", "updateUser", h.patchUser},
+	}
+}
+
 // New mounts the API. Middleware order: security headers, CSRF, then authentication. The CSRF check
 // runs before authentication because spec section 10 requires it to be evaluated before anything
 // else, and the headers wrap both so that even a rejected request carries them.
 func New(d Deps) http.Handler {
 	h := &handlers{Deps: d}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/v1/me", h.me)
-	mux.HandleFunc("GET /api/v1/slugs/{slug}", h.slugAvailability)
-	mux.HandleFunc("GET /api/v1/sites", h.listSites)
-	mux.HandleFunc("POST /api/v1/sites", h.createSite)
-	mux.HandleFunc("GET /api/v1/sites/{slug}", h.getSite)
-	mux.HandleFunc("PATCH /api/v1/sites/{slug}", h.patchSite)
-	mux.HandleFunc("DELETE /api/v1/sites/{slug}", h.deleteSite)
-	mux.HandleFunc("POST /api/v1/sites/{slug}/deploys", h.redeploy)
-	mux.HandleFunc("GET /api/v1/deploys/{id}", h.getDeploy)
-	mux.HandleFunc("GET /api/v1/tokens", h.listTokens)
-	mux.HandleFunc("POST /api/v1/tokens", h.createToken)
-	mux.HandleFunc("DELETE /api/v1/tokens/{id}", h.deleteToken)
-	mux.HandleFunc("PATCH /api/v1/admin/users/{id}", h.patchUser)
+	for _, rt := range h.routes() {
+		mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
+	}
 	// The subtree pattern catches every other path and method under /api/v1/, so an unknown route
 	// answers with problem+json instead of net/http's plain-text 404.
 	mux.HandleFunc("/api/v1/", func(w http.ResponseWriter, r *http.Request) {

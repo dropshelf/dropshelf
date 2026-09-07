@@ -39,6 +39,13 @@ func TestRunMigrateAndServeFlags(t *testing.T) {
 	require.Contains(t, out.String(), "migrations applied")
 }
 
+func TestRunOpenAPI(t *testing.T) {
+	var out, errb bytes.Buffer
+	require.Equal(t, 0, run([]string{"openapi"}, &out, &errb), errb.String())
+	require.Contains(t, out.String(), "openapi: 3.1.0")
+	require.Contains(t, out.String(), "/api/v1/sites/{slug}/deploys")
+}
+
 func TestRunMigrateReportsAConfigError(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 1, run([]string{"migrate", "--config", filepath.Join(t.TempDir(), "missing.yaml")}, &out, &errb))

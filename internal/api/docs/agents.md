@@ -1,0 +1,75 @@
+# Deploying to dropshelf
+
+dropshelf hosts static sites for one organisation. You upload a zip, it answers with a URL under the instance's domain, and the site expires after its retention period unless it is pinned. Only signed-in members of the organisation can open the sites.
+
+## Before you start
+
+- `DROPSHELF_URL` is the dashboard origin, for example `https://drop.example.com`, with no trailing slash. It is the page the token came from.
+- `DROPSHELF_TOKEN` is a personal access token. A person creates one in the dashboard under Tokens. It starts with `odp_` and is shown once. Send it as `Authorization: Bearer $DROPSHELF_TOKEN` on every request. Tokens cannot create tokens.
+
+Every error is `application/problem+json` with `status` and `title`, plus a `detail` whenever there is something you can change. Read `detail` first.
+
+## Deploy a folder
+
+1. Build the site so that `index.html` is at the top of the output folder.
+2. Zip the folder's contents, not the folder itself:
+
+```bash
+cd dist && zip -qr ../site.zip . && cd ..
+```
+
+3. Upload it. `slug` is optional; a name is generated when it is missing. `retention` is `1d` to `365d` or `pinned` and defaults to the instance default:
+
+```bash
+curl -sS -X POST "$DROPSHELF_URL/api/v1/sites?slug=lunch-votes&retention=30d" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" \
+  -H "Content-Type: application/zip" \
+  --data-binary @site.zip
+```
+
+The answer is `202` with `deploy.id` and `site.url`. The upload runs in the background.
+
+4. Wait for the deploy to finish, using the `deploy.id` from the previous answer:
+
+```bash
+curl -sS "$DROPSHELF_URL/api/v1/deploys/$DEPLOY_ID?wait=30s" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+`status` is `pending`, `live`, `failed` or `superseded`. Poll again while it is `pending`. When it is `live` the answer carries `site.url`; open it or hand it to the person you are working for. When it is `failed`, `error` says why; fix the zip and redeploy. `superseded` means a newer deploy of that site replaced this one, so ask about the newer deploy instead.
+
+## Redeploy
+
+```bash
+curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" \
+  -H "Content-Type: application/zip" \
+  --data-binary @site.zip
+```
+
+Same `202`, same polling. The old version keeps serving until the new one is live.
+
+## Change retention, delete, look around
+
+```bash
+curl -sS -X PATCH "$DROPSHELF_URL/api/v1/sites/lunch-votes" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
+  -d '{"retention":"pinned"}'
+
+curl -sS -X DELETE "$DROPSHELF_URL/api/v1/sites/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+
+curl -sS "$DROPSHELF_URL/api/v1/sites?q=lunch" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+
+curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+## Rules the server enforces
+
+- Slugs are 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without `--`. Some names are reserved. `GET /api/v1/slugs/{slug}` says whether one is free before you upload.
+- Limits, by default: 100 MB zip, 5000 files, 25 MB per file, 500 MB unpacked. The instance may set others; `413` and `422` answers name the limit that was hit.
+- `409` means the slug is taken or a deploy for that site is already running. Wait for it, then retry.
+- `503` means this replica has too many deploys in flight. Wait the `Retry-After` seconds and retry.
+- Only the owner or an admin may redeploy, change or delete a site. Any member may read any site's metadata.
+- Opening a site needs the visitor to be signed in. A token works there too: `curl -H "Authorization: Bearer $DROPSHELF_TOKEN" "$SITE_URL/"`.
+
+The full API is at `$DROPSHELF_URL/openapi.json` and rendered at `$DROPSHELF_URL/docs`.
