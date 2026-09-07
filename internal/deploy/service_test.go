@@ -36,7 +36,13 @@ type gate struct {
 
 func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
 	if g.hold != nil {
-		<-g.hold
+		// The hold gives up when the run's context does, which is what a driver that honours its
+		// context does and what lets a shutdown cancel an upload that is still in flight.
+		select {
+		case <-g.hold:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	if g.fail != nil && strings.HasSuffix(key, g.failSuffix) {
 		return g.fail
@@ -642,4 +648,68 @@ func TestFailureLeavesAnAlreadyFailedDeployRowAlone(t *testing.T) {
 	var n int
 	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 0, n)
+}
+
+// A deploy still uploading at shutdown is cancelled and recorded as failed, its site soft-deleted when
+// it was the first deploy, and its objects removed. Nothing is left for the janitor to discover later.
+func TestShutdownCancelsRunningDeploys(t *testing.T) {
+	e := newEnv(t, 4)
+	e.blob.hold = make(chan struct{})
+	res, err := e.create(t, e.user, "slow", "", zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	e.svc.Shutdown(ctx)
+	require.Less(t, time.Since(start), 5*time.Second, "Shutdown returns once the runs are cancelled")
+
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "shutting down")
+	_, err = e.st.Sites().GetBySlug(context.Background(), "slow")
+	require.ErrorIs(t, err, store.ErrNotFound, "a failed first deploy frees its slug")
+	n := 0
+	require.NoError(t, e.blob.List(context.Background(), DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.Zero(t, n, "a cancelled deploy's objects are removed")
+	close(e.blob.hold)
+}
+
+func TestShutdownWaitsForDeploysThatFinishInTime(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.user, "quick", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	e.svc.Shutdown(ctx)
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, d.Status)
+}
+
+// A deploy launched after Shutdown has already swept is cancelled as it registers, so it records its
+// own failure instead of uploading into a process that is about to exit. The hold is never released:
+// the only thing that can end this run is the cancel track hands it.
+func TestShutdownCancelsADeployLaunchedAfterTheSweep(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.svc.Shutdown(ctx)
+
+	e.blob.hold = make(chan struct{})
+	res, err := e.create(t, e.user, "late", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	waited := make(chan struct{})
+	go func() { defer close(waited); e.svc.Wait() }()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a deploy launched after Shutdown had swept was never cancelled")
+	}
+
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "shutting down")
 }

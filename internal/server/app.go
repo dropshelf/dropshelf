@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/api"
@@ -52,6 +53,10 @@ type App struct {
 	deploys *deploy.Service
 	reaper  *reaper.Reaper
 	handler http.Handler
+	health  *obs.Health
+	// draining is closed by Run at the start of the drain. Handlers watch it to answer a long poll
+	// early rather than holding a connection open into the listener's drain window.
+	draining chan struct{}
 }
 
 // OpenStore returns the configured metadata store. Exported for the migrate subcommand.
@@ -212,6 +217,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		},
 		slugCache, manifests, bl, serve.OpenVisitor{Auth: none}, now, metrics, log.With("component", "serve"))
 
+	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{
 		Store:         st,
 		Deploys:       svc,
@@ -226,6 +232,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Now:           now,
 		Log:           log.With("component", "api"),
 		OnChange:      slugCache.Invalidate,
+		Draining:      draining,
 	})
 
 	control := http.NewServeMux()
@@ -260,7 +267,8 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 
 	handler := obs.RequestID(NewRouter(cfg.Server.BaseDomain, opsTree, controlTree, siteTree))
 
-	return &App{cfg: cfg, log: log, store: st, metrics: metrics, deploys: svc, reaper: rp, handler: handler}, nil
+	return &App{cfg: cfg, log: log, store: st, metrics: metrics, deploys: svc, reaper: rp, handler: handler,
+		health: health, draining: draining}, nil
 }
 
 // hostTree wraps one host class's handler. Recover is mounted inside the metrics middleware because
@@ -345,21 +353,38 @@ func (a *App) Run(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
-	// The listeners drain within timeouts.default, but the wait for background deploys that follows
-	// is bounded only by timeouts.upload, so the drain announces itself rather than looking like a
-	// process ignoring its signal.
-	a.log.Info("draining", "shutdown_timeout", a.cfg.Server.Timeouts.Default.D())
-	// Draining has an order. The listeners stop accepting and let in-flight requests finish, the
-	// reaper's goroutine is joined so nothing touches the store after Close, and only then does the
-	// wait for background deploys begin: a run abandoned here would leave a pending row that no one
-	// reclaims until its lease lapses.
+	// Spec 10.2: readiness fails first so the load balancer stops sending traffic, long polls are
+	// told to answer, the reaper stops, and then two drains run side by side: the listeners get
+	// timeouts.default for in-flight requests, and background deploys get timeouts.shutdown before
+	// the ones still running are cancelled and recorded as failed. Nothing touches the store after
+	// both have finished, and Close runs after that.
+	a.log.Info("draining", "listeners", a.cfg.Server.Timeouts.Default.D(), "deploys", a.cfg.Server.Timeouts.Shutdown.D())
+	a.health.SetShuttingDown()
+	close(a.draining)
 	cancelReaper()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Default.D())
-	defer cancel()
-	_ = main.Shutdown(shutdownCtx)
-	_ = metricsSrv.Shutdown(shutdownCtx)
-	<-reaperDone
+
+	var drains sync.WaitGroup
+	drains.Add(2)
+	go func() {
+		defer drains.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Default.D())
+		defer cancel()
+		_ = main.Shutdown(shutdownCtx)
+		_ = metricsSrv.Shutdown(shutdownCtx)
+	}()
+	go func() {
+		defer drains.Done()
+		deployCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Shutdown.D())
+		defer cancel()
+		a.deploys.Shutdown(deployCtx)
+	}()
+	drains.Wait()
+	// A request that was still in flight during the parallel phase could have launched a deploy
+	// after Shutdown had already swept, so the last runs are joined once the listeners are down and
+	// no further request can arrive. Shutdown left the service cancelled, so any such run gives up
+	// on its first blocking call rather than holding the process for its whole budget.
 	a.deploys.Wait()
+	<-reaperDone
 	return runErr
 }
 

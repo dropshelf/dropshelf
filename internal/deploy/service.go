@@ -38,6 +38,10 @@ var (
 	// whoever claims the lapsed lease next, so this run stops rather than finishing work it no longer
 	// owns.
 	ErrLeaseLost = errors.New("deploy: lease expired while the deploy was running")
+	// ErrShuttingDown is the cause recorded on a deploy the process cancelled while draining. It
+	// stands in for the bare context error so the row tells an operator, and the client polling it,
+	// what actually happened.
+	ErrShuttingDown = errors.New("deploy: server shutting down")
 )
 
 // defaultRunTimeout bounds one background deploy.
@@ -86,6 +90,10 @@ type Service struct {
 
 	sem chan struct{}
 	wg  sync.WaitGroup
+
+	mu        sync.Mutex
+	cancels   map[string]context.CancelFunc // running deploys by id, so Shutdown can end them
+	cancelled bool                          // set by Shutdown; a run that registers afterwards is cancelled at once
 }
 
 // Init allocates the concurrency semaphore and fills defaults.
@@ -129,6 +137,53 @@ func CanManage(p auth.Principal, site *store.Site) bool {
 
 // Wait blocks until every background run has finished.
 func (s *Service) Wait() { s.wg.Wait() }
+
+// track registers a run's cancel. A run whose goroutine reaches this after Shutdown has already swept
+// the map is cancelled here, so no run can slip between the sweep and the wait.
+func (s *Service) track(id string, cancel context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancelled {
+		cancel()
+		return
+	}
+	if s.cancels == nil {
+		s.cancels = map[string]context.CancelFunc{}
+	}
+	s.cancels[id] = cancel
+}
+
+func (s *Service) untrack(id string) {
+	s.mu.Lock()
+	delete(s.cancels, id)
+	s.mu.Unlock()
+}
+
+// Shutdown waits for background runs until ctx is done, then cancels the ones still running. A
+// cancelled run's Upload returns a context error, which run records through fail: the row says the
+// server was shutting down, the objects are removed and a first deploy frees its slug, so nothing is
+// left for the janitor to guess about. It returns once every run has finished either way.
+func (s *Service) Shutdown(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	// The flag is set even when the budget was enough, so a run launched by a request that is still
+	// draining does not start an upload the caller is no longer waiting for. Cancelling an empty map
+	// costs nothing.
+	s.mu.Lock()
+	s.cancelled = true
+	for _, cancel := range s.cancels {
+		cancel()
+	}
+	s.mu.Unlock()
+	<-done
+}
 
 func (s *Service) acquire() bool {
 	select {
@@ -375,6 +430,8 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 	start := s.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
 	defer cancel()
+	s.track(dep.ID, cancel)
+	defer s.untrack(dep.ID)
 	log := s.Log.With("site", site.Slug, "deploy", dep.ID)
 
 	stopHeartbeat := s.heartbeat(ctx, cancel, dep.ID)
@@ -388,6 +445,12 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 		err = ErrLeaseLost
 	} else if err == nil {
 		err = s.flip(ctx, site.ID, dep.ID, m)
+	}
+	if err != nil && errors.Is(err, context.Canceled) {
+		// Only Shutdown cancels a run's context, so a bare "context canceled" in the row would name
+		// the mechanism rather than the reason. The run's own budget arrives as DeadlineExceeded and
+		// is left as it is.
+		err = ErrShuttingDown
 	}
 	status := store.DeployLive
 	if err != nil {

@@ -91,6 +91,15 @@ func (d *DB) Ping(ctx context.Context) error {
 
 func (d *DB) Close() error { return d.db.Close() }
 
+// Backup is spec 13.4: VACUUM INTO writes a consistent copy while the server keeps running. The
+// destination must not exist; SQLite refuses to overwrite, which is the safe default for a backup.
+func (d *DB) Backup(ctx context.Context, path string) error {
+	if _, err := d.db.ExecContext(ctx, "VACUUM INTO ?", path); err != nil {
+		return fmt.Errorf("sqlite: backup to %s: %w", path, err)
+	}
+	return nil
+}
+
 // isUnique detects UNIQUE and PRIMARY KEY violations from modernc's error text.
 func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")

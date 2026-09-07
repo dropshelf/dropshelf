@@ -68,3 +68,20 @@ func TestReadyzIgnoresClientDisconnect(t *testing.T) {
 	require.Equal(t, 200, rr.Code, "the next caller must not be served a poisoned cache")
 	require.Equal(t, 1, calls, "the cached result still stands for the ttl")
 }
+
+func TestReadyzDuringShutdown(t *testing.T) {
+	probes := 0
+	h := NewHealth(func(context.Context) error { probes++; return nil }, time.Minute)
+	rr := httptest.NewRecorder()
+	h.Readyz(rr, httptest.NewRequest("GET", "/readyz", nil))
+	require.Equal(t, 200, rr.Code)
+	h.SetShuttingDown()
+	rr = httptest.NewRecorder()
+	h.Readyz(rr, httptest.NewRequest("GET", "/readyz", nil))
+	require.Equal(t, 503, rr.Code)
+	require.Contains(t, rr.Body.String(), "shutting down")
+	require.Equal(t, 1, probes, "no probe while shutting down")
+	rr = httptest.NewRecorder()
+	h.Healthz(rr, httptest.NewRequest("GET", "/healthz", nil))
+	require.Equal(t, 200, rr.Code, "liveness stays green: the process is alive and draining")
+}

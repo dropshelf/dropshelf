@@ -45,6 +45,7 @@ type TimeoutsConfig struct {
 	Upload      Duration `yaml:"upload"`
 	LongPollMax Duration `yaml:"longPollMax"`
 	Default     Duration `yaml:"default"`
+	Shutdown    Duration `yaml:"shutdown"` // how long in-flight deploys get to finish on SIGTERM; default 50s
 }
 
 type DatabaseConfig struct {
@@ -164,6 +165,7 @@ func Default() *Config {
 				Upload:      Duration(15 * time.Minute),
 				LongPollMax: Duration(60 * time.Second),
 				Default:     Duration(30 * time.Second),
+				Shutdown:    Duration(50 * time.Second),
 			},
 		},
 		Database: DatabaseConfig{Driver: "sqlite", URL: "file:/data/dropshelf.db", AutoMigrate: true},

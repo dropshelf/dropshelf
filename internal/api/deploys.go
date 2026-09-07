@@ -66,6 +66,12 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			// The client is gone. Returning frees the connection, the goroutine and the polling.
 			return
+		case <-h.Draining:
+			// The process is draining. Answer now with the current state so the connection closes
+			// inside the listener's drain window; the client polls again against the next replica.
+			// A nil channel never fires, so wiring that leaves it unset polls as before.
+			writeJSON(w, http.StatusOK, deployRepr(d))
+			return
 		case <-time.After(pollInterval):
 		}
 	}

@@ -31,6 +31,8 @@ type Deps struct {
 	TokenDefaultTTL time.Duration       // tokens.defaultTTL
 	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
 	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
+
+	Draining <-chan struct{} // closed when the process is draining; ends long polls early. May be nil
 }
 
 type handlers struct{ Deps }

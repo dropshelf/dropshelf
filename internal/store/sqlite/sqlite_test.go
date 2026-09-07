@@ -122,3 +122,26 @@ func TestPragmas(t *testing.T) {
 	require.NoError(t, db.db.QueryRow("PRAGMA foreign_keys").Scan(&fk))
 	require.Equal(t, 1, fk)
 }
+
+func TestBackupWritesAConsistentCopy(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open("file:" + filepath.Join(dir, "live.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	ctx := context.Background()
+	require.NoError(t, db.Migrate(ctx))
+	now := time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+	require.NoError(t, db.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: now, LastLoginAt: now}))
+
+	out := filepath.Join(dir, "copy.db")
+	require.NoError(t, db.Backup(ctx, out))
+	copyDB, err := Open("file:" + out)
+	require.NoError(t, err)
+	defer copyDB.Close()
+	u, err := copyDB.Users().Get(ctx, "U")
+	require.NoError(t, err)
+	require.Equal(t, "u@example.com", u.Email)
+
+	require.Error(t, db.Backup(ctx, out), "VACUUM INTO refuses to overwrite")
+	require.Error(t, db.Backup(ctx, filepath.Join(dir, "missing", "x.db")))
+}

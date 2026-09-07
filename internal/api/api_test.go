@@ -614,3 +614,23 @@ func TestDeployPollEndsWhenTheClientHangsUp(t *testing.T) {
 		t.Fatal("the poll outlived the client that asked for it")
 	}
 }
+
+// A long poll ends early when the process starts draining, with a normal 200 carrying the current
+// state, so the connection closes on its own inside the listener's drain window.
+func TestGetDeployWaitEndsOnDrain(t *testing.T) {
+	f := newFixture(t)
+	draining := make(chan struct{})
+	f.deps.Draining = draining
+	f.h = New(f.deps)
+	f.deploySite(t, "alice", "poll")
+	id := f.pendingDeploy(t, "poll")
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		close(draining)
+	}()
+	start := time.Now()
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id + "?wait=10s", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "pending", out["status"])
+	require.Less(t, time.Since(start), 5*time.Second)
+}

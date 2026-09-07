@@ -84,6 +84,9 @@ func Validate(c *Config) error {
 	if c.Server.Timeouts.Idle.D() <= 0 {
 		ve.add("server.timeouts.idle must be positive")
 	}
+	if c.Server.Timeouts.Shutdown.D() <= 0 {
+		ve.add("server.timeouts.shutdown must be positive")
+	}
 
 	if !oneOf(c.Database.Driver, "sqlite", "postgres") {
 		ve.add("database.driver must be sqlite or postgres, got %q", c.Database.Driver)

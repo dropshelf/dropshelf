@@ -274,16 +274,19 @@ func TestDeployAndServeEndToEnd(t *testing.T) {
 	require.True(t, strings.HasPrefix(sr.Header().Get("Content-Type"), "text/html"))
 }
 
-func TestRunShutsDownOnContextCancel(t *testing.T) {
+func TestRunDrainsAndFlipsReadiness(t *testing.T) {
 	c := devConfig(t)
 	c.Server.Listen = "127.0.0.1:0"
 	c.Server.MetricsListen = "127.0.0.1:0"
+	c.Server.Timeouts.Shutdown = config.Duration(2 * time.Second)
 	app := buildApp(t, c)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- app.Run(ctx) }()
 	time.Sleep(50 * time.Millisecond)
+	rr := do(app.Handler(), "GET", "10.0.0.1:8080", "/readyz", nil, nil)
+	require.Equal(t, 200, rr.Code)
 	cancel()
 	select {
 	case err := <-done:
@@ -291,6 +294,9 @@ func TestRunShutsDownOnContextCancel(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after the context was cancelled")
 	}
+	rr = do(app.Handler(), "GET", "10.0.0.1:8080", "/readyz", nil, nil)
+	require.Equal(t, 503, rr.Code, "readiness stays down once draining began")
+	require.Contains(t, rr.Body.String(), "shutting down")
 }
 
 func zipOf(t *testing.T, files map[string]string) []byte {
