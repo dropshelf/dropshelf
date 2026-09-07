@@ -40,12 +40,40 @@ func (r *users) GetByEmail(ctx context.Context, email string) (*store.User, erro
 	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE email = $1`, email))
 }
 
+// Update writes every mutable column, disabled_at included. The two concurrent writers on a user row
+// use UpdateProfile and SetDisabled instead: see the interface comments in package store. This driver
+// is where that matters, because READ COMMITTED takes no row lock on the read that precedes the write.
 func (r *users) Update(ctx context.Context, u *store.User) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE users SET email = $1, name = $2, picture = $3, is_admin = $4, disabled_at = $5, last_login_at = $6 WHERE id = $7`,
 		u.Email, u.Name, u.Picture, u.IsAdmin, msPtr(u.DisabledAt), ms(u.LastLoginAt), u.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// UpdateProfile owns email, name, picture, is_admin and last_login_at. disabled_at is absent from the
+// SET list on purpose: u.DisabledAt is whatever the caller read, and writing it back would revert a
+// disable that committed in between.
+func (r *users) UpdateProfile(ctx context.Context, u *store.User) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE users SET email = $1, name = $2, picture = $3, is_admin = $4, last_login_at = $5 WHERE id = $6`,
+		u.Email, u.Name, u.Picture, u.IsAdmin, ms(u.LastLoginAt), u.ID)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetDisabled owns disabled_at and touches no other column, so a concurrent login's profile write
+// survives it.
+func (r *users) SetDisabled(ctx context.Context, id string, at *time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE users SET disabled_at = $1 WHERE id = $2`, msPtr(at), id)
 	if err != nil {
 		return err
 	}

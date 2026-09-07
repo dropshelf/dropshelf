@@ -36,6 +36,7 @@ func Run(t *testing.T, open Opener) {
 		require.NoError(t, s.Ping(context.Background()))
 	})
 	t.Run("Users", func(t *testing.T) { testUsers(t, open) })
+	t.Run("UserFieldWrites", func(t *testing.T) { testUserFieldWrites(t, open) })
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
@@ -80,6 +81,78 @@ func testUsers(t *testing.T, open Opener) {
 	require.Equal(t, "Renamed", again.Name)
 	require.NotNil(t, again.DisabledAt)
 	require.True(t, again.DisabledAt.Equal(dis))
+}
+
+// testUserFieldWrites pins the split between the two writers on a user row. A login owns the profile
+// columns and an admin owns disabled_at, and each one reads the row before it writes, so a whole-row
+// write from either would carry the other's stale value back to the database. The invariants below are
+// what makes the interleaving harmless, so they are asserted here rather than in one caller's package:
+// under Postgres READ COMMITTED neither read takes a row lock, and SQLite only escapes the same race
+// because BEGIN IMMEDIATE serialises its writers.
+func testUserFieldWrites(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	// UpdateProfile writes the profile columns and leaves disabled_at alone, even when the user value
+	// it is handed says the account is enabled. This is the login write arriving after a disable.
+	u := user("login@example.com")
+	u.Picture = "https://example.com/a.png"
+	require.NoError(t, s.Users().Create(ctx, u))
+	dis := T.Add(time.Hour)
+	require.NoError(t, s.Users().SetDisabled(ctx, u.ID, &dis))
+
+	stale, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	stale.DisabledAt = nil // the value a login read before the disable committed
+	stale.Email, stale.Name, stale.Picture = "moved@example.com", "New Name", "https://example.com/b.png"
+	stale.IsAdmin = true
+	stale.LastLoginAt = T.Add(2 * time.Hour)
+	require.NoError(t, s.Users().UpdateProfile(ctx, stale))
+
+	got, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.DisabledAt, "UpdateProfile must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(dis))
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
+	require.True(t, got.IsAdmin)
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+	require.True(t, got.CreatedAt.Equal(T))
+
+	// SetDisabled writes disabled_at and leaves the profile columns as the login left them. This is
+	// the admin write arriving after a login has already recomputed is_admin and the email.
+	require.NoError(t, s.Users().SetDisabled(ctx, u.ID, nil))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.DisabledAt, "a nil at must re-enable")
+	require.Equal(t, "moved@example.com", got.Email)
+	require.True(t, got.IsAdmin)
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+
+	again := T.Add(3 * time.Hour)
+	require.NoError(t, s.Users().SetDisabled(ctx, u.ID, &again))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.DisabledAt)
+	require.True(t, got.DisabledAt.Equal(again))
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
+	require.True(t, got.IsAdmin, "SetDisabled must not overwrite a recomputed admin flag")
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)), "SetDisabled must not overwrite last_login_at")
+	require.True(t, got.CreatedAt.Equal(T))
+
+	// A missing row is ErrNotFound from either method, and a taken email is still a conflict.
+	require.ErrorIs(t, s.Users().SetDisabled(ctx, "missing", &again), store.ErrNotFound)
+	require.ErrorIs(t, s.Users().SetDisabled(ctx, "missing", nil), store.ErrNotFound)
+	ghost := user("ghost@example.com")
+	require.ErrorIs(t, s.Users().UpdateProfile(ctx, ghost), store.ErrNotFound)
+	other := user("other@example.com")
+	require.NoError(t, s.Users().Create(ctx, other))
+	other.Email = "moved@example.com"
+	require.ErrorIs(t, s.Users().UpdateProfile(ctx, other), store.ErrConflict)
 }
 
 func testIdentities(t *testing.T, open Opener) {

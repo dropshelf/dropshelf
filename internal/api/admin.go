@@ -51,7 +51,12 @@ func (h *handlers) patchUser(w http.ResponseWriter, r *http.Request) {
 	case !*body.Disabled:
 		u.DisabledAt = nil
 	}
-	if err := h.Store.Users().Update(r.Context(), u); err != nil {
+	// SetDisabled, not Update: this endpoint owns disabled_at alone. The profile fields in u are only
+	// as fresh as the Get above, and a login committing in between recomputes is_admin and the email
+	// from the identity provider; a whole-row write would carry this handler's stale copies back and
+	// undo that. It also cuts the other direction, which is the one that matters: the login's own
+	// write no longer carries a stale disabled_at, so the disable below cannot be reverted.
+	if err := h.Store.Users().SetDisabled(r.Context(), u.ID, u.DisabledAt); err != nil {
 		writeErr(w, r, err)
 		return
 	}

@@ -372,7 +372,11 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 		}
 		user.IsAdmin = IsAdmin(&canonical, admins)
 		user.LastLoginAt = now
-		return tx.Users().Update(ctx, user)
+		// UpdateProfile, not Update: this login owns email, name, picture, is_admin and
+		// last_login_at, and user.DisabledAt is only as fresh as the read above. An admin disable
+		// that commits between that read and this write must stand, and a whole-row write would
+		// carry the stale NULL back and re-enable the account.
+		return tx.Users().UpdateProfile(ctx, user)
 	})
 	if err != nil {
 		// The transaction rolled back, so the caller must not be handed the half-mutated row the

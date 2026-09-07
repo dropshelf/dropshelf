@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -104,6 +105,81 @@ func TestResolveUserCreatesLinksAndRefuses(t *testing.T) {
 	require.ErrorIs(t, err, ErrUserDisabled)
 	_, err = st.Identities().Get(ctx, "https://iss|a-new-connection")
 	require.ErrorIs(t, err, store.ErrNotFound, "and no identity row is left behind")
+}
+
+// disableAfterRead disables the user row immediately after ResolveUser has read it, through the
+// login's own transaction so a single-writer driver cannot deadlock on it. From the login's point of
+// view the result is what a Postgres READ COMMITTED interleaving produces: the user value it is
+// holding says enabled, the row says disabled, and its write is still to come.
+type disableAfterRead struct {
+	store.Store
+	at time.Time
+}
+
+func (d *disableAfterRead) Tx(ctx context.Context, fn func(store.Store) error) error {
+	return d.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&disableAfterReadTx{Store: tx, at: d.at})
+	})
+}
+
+type disableAfterReadTx struct {
+	store.Store
+	at   time.Time
+	once sync.Once
+	err  error
+}
+
+func (d *disableAfterReadTx) Users() store.UserRepo {
+	return &disableAfterReadUsers{UserRepo: d.Store.Users(), tx: d}
+}
+
+type disableAfterReadUsers struct {
+	store.UserRepo
+	tx *disableAfterReadTx
+}
+
+func (u *disableAfterReadUsers) Get(ctx context.Context, id string) (*store.User, error) {
+	got, err := u.UserRepo.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	u.tx.once.Do(func() { u.tx.err = u.UserRepo.SetDisabled(ctx, id, &u.tx.at) })
+	if u.tx.err != nil {
+		return nil, u.tx.err
+	}
+	return got, nil
+}
+
+// A disable that lands between the login's user read and the login's write has to stand. The login
+// holds a user value from before the disable, so a whole-row write would carry its stale nil
+// disabled_at back to the database and re-enable the account for good: dropping the cached copy
+// cannot repair a persisted NULL, and every later request would authenticate a departed person.
+// This is why ResolveUser writes with UpdateProfile, which owns the profile columns and not
+// disabled_at. The gate above makes the interleaving deterministic on either driver.
+func TestResolveUserCannotUndoAConcurrentDisable(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+	require.False(t, u.IsAdmin)
+
+	dis := T0.Add(time.Minute)
+	admins := config.AdminsConfig{Emails: []string{"a@example.com"}}
+	got, err := ResolveUser(ctx, &disableAfterRead{Store: st, at: dis}, identity("a", "a@example.com", true), admins, T0.Add(time.Hour))
+	require.NoError(t, err, "the login read an enabled row, so it runs to completion")
+	require.Equal(t, u.ID, got.ID)
+
+	after, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.DisabledAt, "the disable must survive the login's write")
+	require.True(t, after.DisabledAt.Equal(dis))
+	// The login's own columns still land: the fix narrows what it writes, it does not drop the write.
+	require.True(t, after.IsAdmin)
+	require.True(t, after.LastLoginAt.Equal(T0.Add(time.Hour)))
+
+	// And the next login is refused, which is the point of disabling.
+	_, err = ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0.Add(2*time.Hour))
+	require.ErrorIs(t, err, ErrUserDisabled)
 }
 
 func TestResolveUserEmailChangeFailsClosedOnCollision(t *testing.T) {

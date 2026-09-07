@@ -98,7 +98,23 @@ type UserRepo interface {
 	Create(ctx context.Context, u *User) error // ErrConflict on duplicate email or id
 	Get(ctx context.Context, id string) (*User, error)
 	GetByEmail(ctx context.Context, email string) (*User, error)
-	Update(ctx context.Context, u *User) error // whole row by id
+	// Update writes the whole mutable row by id, disabled_at included. Two writers touch a user row
+	// concurrently: a login owns the profile columns, an admin owns disabled_at. Neither uses this
+	// method, because a whole-row write carries the other writer's stale value back to the database
+	// and under Postgres READ COMMITTED the read that produced it took no row lock, so the later
+	// commit silently reverts the earlier one. They use UpdateProfile and SetDisabled below.
+	// Update remains for callers that genuinely own every column, and for tests that arrange a row.
+	Update(ctx context.Context, u *User) error
+	// UpdateProfile writes email, name, picture, is_admin and last_login_at by id, and nothing else.
+	// It leaves disabled_at to SetDisabled, so a login holding a user read before a concurrent
+	// disable cannot re-enable the account. ErrConflict when email is taken, ErrNotFound when the
+	// row is missing.
+	UpdateProfile(ctx context.Context, u *User) error
+	// SetDisabled writes disabled_at by id, and nothing else; a nil at re-enables the account. It
+	// leaves the profile columns to UpdateProfile, so an admin holding a user read before a
+	// concurrent login cannot overwrite that login's recomputed admin flag or its new email.
+	// ErrNotFound when the row is missing.
+	SetDisabled(ctx context.Context, id string, at *time.Time) error
 }
 
 type IdentityRepo interface {
