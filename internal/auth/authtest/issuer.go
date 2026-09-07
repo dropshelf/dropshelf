@@ -41,6 +41,7 @@ type Issuer struct {
 	Claims map[string]any
 	Deny   bool
 
+	t       *testing.T
 	srv     *httptest.Server
 	key     *rsa.PrivateKey
 	mu      sync.Mutex
@@ -55,7 +56,7 @@ func New(t *testing.T) *Issuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	iss := &Issuer{Sub: "sub-1", Claims: map[string]any{}, key: key, codes: map[string]pending{}}
+	iss := &Issuer{Sub: "sub-1", Claims: map[string]any{}, t: t, key: key, codes: map[string]pending{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", iss.discovery)
 	mux.HandleFunc("GET /jwks", iss.jwks)
@@ -170,20 +171,39 @@ func (i *Issuer) token(w http.ResponseWriter, r *http.Request) {
 	for k, v := range i.Claims {
 		claims[k] = v
 	}
-	writeJSON(w, map[string]any{"access_token": randomString(), "token_type": "Bearer", "expires_in": 3600, "id_token": i.sign(claims)})
+	idToken, err := i.sign(claims)
+	if err != nil {
+		// A fixture the issuer cannot serialize is a bug in the test, and it has to look like one. If
+		// the error were dropped the issuer would mint a validly signed token with an empty payload,
+		// and every assertion that a login is rejected would pass because the payload was empty rather
+		// than because the code under test verified anything. t.Errorf is safe from the server's own
+		// goroutine and fails the test; the 500 keeps the flow from continuing on a lie.
+		i.t.Errorf("authtest: cannot sign the id token for this fixture: %v", err)
+		http.Error(w, `{"error":"server_error","error_description":"authtest: id token"}`, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, map[string]any{"access_token": randomString(), "token_type": "Bearer", "expires_in": 3600, "id_token": idToken})
 }
 
-// sign produces a compact RS256 JWT.
-func (i *Issuer) sign(claims map[string]any) string {
-	hdr, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": keyID})
-	body, _ := json.Marshal(claims)
+// sign produces a compact RS256 JWT. The claims include whatever the test put in Claims, so the
+// serialization can genuinely fail and the error is returned rather than swallowed: a token signed
+// over an empty payload would be worse than no token at all.
+func (i *Issuer) sign(claims map[string]any) (string, error) {
+	hdr, err := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": keyID})
+	if err != nil {
+		return "", fmt.Errorf("marshal header: %w", err)
+	}
+	body, err := json.Marshal(claims)
+	if err != nil {
+		return "", fmt.Errorf("marshal claims: %w", err)
+	}
 	signing := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(body)
 	sum := sha256.Sum256([]byte(signing))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, i.key, crypto.SHA256, sum[:])
 	if err != nil {
-		panic(err)
+		return "", fmt.Errorf("rs256 sign: %w", err)
 	}
-	return signing + "." + base64.RawURLEncoding.EncodeToString(sig)
+	return signing + "." + base64.RawURLEncoding.EncodeToString(sig), nil
 }
 
 func randomString() string {

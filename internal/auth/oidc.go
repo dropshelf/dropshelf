@@ -35,11 +35,15 @@ func NewOIDC(ctx context.Context, cfg config.OIDCConfig, redirectURL string) (*O
 		return nil, fmt.Errorf("auth: oidc discovery for %s: %w", cfg.Issuer, err)
 	}
 	// end_session_endpoint is optional and not part of go-oidc's own struct, so it is read from the
-	// raw discovery document. An issuer without one gets local-only logout.
+	// raw discovery document. An issuer that omits it gets local-only logout, which is the zero value
+	// here, but one that advertises it as something other than a string has invalid discovery metadata
+	// and must fail startup rather than be quietly demoted to local-only logout.
 	var extra struct {
 		EndSession string `json:"end_session_endpoint"`
 	}
-	_ = p.Claims(&extra)
+	if err := p.Claims(&extra); err != nil {
+		return nil, fmt.Errorf("auth: oidc discovery for %s: end_session_endpoint: %w", cfg.Issuer, err)
+	}
 	return &OIDC{
 		issuer:   cfg.Issuer,
 		clientID: cfg.ClientID,
@@ -60,7 +64,10 @@ func randomToken() (string, error) {
 }
 
 // Begin builds the authorization URL. prompt is left unset so an existing IdP session completes
-// silently. The state, verifier and nonce travel back in the encrypted login cookie, never in the URL.
+// silently. The PKCE verifier stays private: only its S256 challenge goes in the URL. State and nonce
+// are in the URL by design, which is what makes them useful; all three also travel back to the caller
+// in the AuthState it seals into the encrypted login cookie, and Complete compares the callback and
+// the ID token against that copy.
 func (o *OIDC) Begin(_ context.Context, returnTo string) (string, *AuthState, error) {
 	state, err := randomToken()
 	if err != nil {

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/auth/authtest"
+	"github.com/dropshelf/dropshelf/internal/config"
 )
 
 // completeLogin drives the browser half of the flow against the fake issuer: follow Begin's redirect,
@@ -124,6 +126,58 @@ func TestOIDCRejectsUnverifiableIDToken(t *testing.T) {
 			require.ErrorContains(t, err, "auth: id token")
 		})
 	}
+}
+
+// discoveryOnly serves one handcrafted discovery document and nothing else, which is how a test
+// reaches metadata the fake issuer would never advertise. extra is merged over the four required
+// fields, so a case can drop end_session_endpoint or advertise a broken one.
+func discoveryOnly(t *testing.T, extra map[string]any) *httptest.Server {
+	t.Helper()
+	var srv *httptest.Server
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+		doc := map[string]any{
+			"issuer":                 srv.URL,
+			"authorization_endpoint": srv.URL + "/authorize",
+			"token_endpoint":         srv.URL + "/token",
+			"jwks_uri":               srv.URL + "/jwks",
+		}
+		for k, v := range extra {
+			doc[k] = v
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(doc); err != nil {
+			t.Errorf("discoveryOnly: encode: %v", err)
+		}
+	})
+	srv = httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// TestNewOIDCEndSessionEndpointDiscovery covers both halves of the optional endpoint. Absent is
+// legitimate and means local-only logout. A value that is not a string is invalid discovery metadata,
+// and reading it as absent would quietly downgrade logout for the life of the process instead of
+// failing the startup that reads it.
+func TestNewOIDCEndSessionEndpointDiscovery(t *testing.T) {
+	cfg := func(issuer string) config.OIDCConfig {
+		return config.OIDCConfig{Issuer: issuer, ClientID: authtest.ClientID, Scopes: []string{"openid"}}
+	}
+
+	t.Run("absent means local logout only", func(t *testing.T) {
+		srv := discoveryOnly(t, nil)
+		ctx := oidc.ClientContext(context.Background(), srv.Client())
+		p, err := NewOIDC(ctx, cfg(srv.URL), "https://drop.example.com/auth/callback")
+		require.NoError(t, err, "an issuer with no end_session_endpoint is valid")
+		require.Empty(t, p.LogoutURL("https://drop.example.com/"))
+	})
+
+	t.Run("a non-string value fails startup", func(t *testing.T) {
+		srv := discoveryOnly(t, map[string]any{"end_session_endpoint": 12345})
+		ctx := oidc.ClientContext(context.Background(), srv.Client())
+		_, err := NewOIDC(ctx, cfg(srv.URL), "https://drop.example.com/auth/callback")
+		require.ErrorContains(t, err, "end_session_endpoint")
+	})
 }
 
 func TestOIDCProviderDenied(t *testing.T) {
