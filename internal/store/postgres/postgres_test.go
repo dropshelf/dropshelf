@@ -130,6 +130,51 @@ func TestConcurrentMigratorsRaceFromAnEmptySchema(t *testing.T) {
 	require.ErrorIs(t, db.Users().Create(ctx, dup), store.ErrConflict, "the lowercased unique index landed")
 }
 
+// TestTheEmailIndexMigrationRefusesExistingDuplicates is the sqlite driver's test of the same name,
+// against the driver where it matters more: a users table already holding two addresses that differ
+// only in case. Postgres will not build a unique index over that, so the migration fails, and
+// because Migrate runs every migration inside one transaction the whole run rolls back. Nothing is
+// dropped and no two accounts are merged behind the operator's back.
+//
+// The migrations are applied by hand because Migrate has no way to stop part way, and stopping part
+// way is exactly the state this has to reproduce.
+func TestTheEmailIndexMigrationRefusesExistingDuplicates(t *testing.T) {
+	db := newSchema(t)
+	defer db.Close()
+	ctx := context.Background()
+
+	// Everything except the lowercased index, in version order (ReadDir sorts by name).
+	entries, err := migrationFS.ReadDir("migrations")
+	require.NoError(t, err)
+	var index string
+	for _, e := range entries {
+		body, err := migrationFS.ReadFile("migrations/" + e.Name())
+		require.NoError(t, err)
+		if strings.Contains(e.Name(), "users_email_ci") {
+			index = string(body)
+			continue
+		}
+		_, err = db.db.ExecContext(ctx, string(body))
+		require.NoError(t, err, e.Name())
+	}
+	require.NotEmpty(t, index, "the migration this test is about has to exist")
+
+	for _, email := range []string{"a@example.com", "A@Example.com"} {
+		_, err := db.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES ($1, $2, '', '', FALSE, NULL, $3, $4)`,
+			email, email, ms(storetest.T), ms(storetest.T))
+		require.NoError(t, err, "byte-exact uniqueness admits both of these, which is the defect")
+	}
+
+	_, err = db.db.ExecContext(ctx, index)
+	require.Error(t, err, "the migration has to refuse a table it cannot make unique")
+	require.ErrorContains(t, err, "users_email_lower")
+
+	// Both rows survive: which address stays is the operator's decision, not the migration's.
+	var n int
+	require.NoError(t, db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&n))
+	require.Equal(t, 2, n)
+}
+
 func TestBackupPointsAtPgDump(t *testing.T) {
 	s := open(t)
 	defer s.Close()

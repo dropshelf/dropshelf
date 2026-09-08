@@ -67,6 +67,52 @@ func TestMigrateIsIdempotent(t *testing.T) {
 	require.Equal(t, len(entries), n)
 }
 
+// TestTheEmailIndexMigrationRefusesExistingDuplicates pins the one thing that can go wrong when the
+// lowercased unique index meets a database written before it: a users table already holding two
+// addresses that differ only in case. SQLite will not build a unique index over that, so the
+// migration fails inside its transaction and the operator has to resolve the duplicate. Nothing is
+// dropped and no two accounts are merged behind their back.
+//
+// The migrations are applied by hand because Migrate has no way to stop part way, and stopping part
+// way is exactly the state this has to reproduce.
+func TestTheEmailIndexMigrationRefusesExistingDuplicates(t *testing.T) {
+	db, err := Open("file:" + filepath.Join(t.TempDir(), "t.db"))
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+
+	// Everything except the lowercased index, in version order (ReadDir sorts by name).
+	entries, err := migrationFS.ReadDir("migrations")
+	require.NoError(t, err)
+	var index string
+	for _, e := range entries {
+		body, err := migrationFS.ReadFile("migrations/" + e.Name())
+		require.NoError(t, err)
+		if strings.Contains(e.Name(), "users_email_ci") {
+			index = string(body)
+			continue
+		}
+		_, err = db.db.ExecContext(ctx, string(body))
+		require.NoError(t, err, e.Name())
+	}
+	require.NotEmpty(t, index, "the migration this test is about has to exist")
+
+	for _, email := range []string{"a@example.com", "A@Example.com"} {
+		_, err := db.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, '', '', 0, NULL, ?, ?)`,
+			email, email, enc(storetest.T), enc(storetest.T))
+		require.NoError(t, err, "byte-exact uniqueness admits both of these, which is the defect")
+	}
+
+	_, err = db.db.ExecContext(ctx, index)
+	require.Error(t, err, "the migration has to refuse a table it cannot make unique")
+	require.Contains(t, err.Error(), "UNIQUE constraint failed")
+
+	// Both rows survive: which address stays is the operator's decision, not the migration's.
+	var n int
+	require.NoError(t, db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&n))
+	require.Equal(t, 2, n)
+}
+
 // A panicking callback must roll back on the way out, so its connection goes back to the pool
 // and its write lock is released. An unrolled-back transaction blocks the next writer and, once
 // four have leaked, exhausts the pool. Six panics is more than the pool holds.

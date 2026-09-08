@@ -200,16 +200,17 @@ func TestValidateRequiresPositiveTokenTTLAndTimeouts(t *testing.T) {
 // first deploy leaves its site soft-deleted. The defaults are the right way round.
 func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T) {
 	c := valid()
-	require.Equal(t, Duration(30*time.Second), c.Server.Timeouts.Default, "the defaults are not the inversion")
-	require.Equal(t, Duration(50*time.Second), c.Server.Timeouts.Shutdown)
+	require.Greater(t, c.Server.Timeouts.Shutdown.D(), c.Server.Timeouts.Default.D(),
+		"the shipped defaults are the right way round, which is why this was never reachable in practice")
 	require.NoError(t, Validate(c))
 
+	c.Server.Timeouts.Default = Duration(30 * time.Second)
 	c.Server.Timeouts.Shutdown = Duration(20 * time.Second)
 	err := Validate(c)
 	require.ErrorContains(t, err, "server.timeouts.shutdown")
 	require.ErrorContains(t, err, "20s")
-	require.ErrorContains(t, err, "30s")
-	require.ErrorContains(t, err, "cancelled", "the message says why, not just that it is refused")
+	require.ErrorContains(t, err, "30s", "both values are named, so the operator knows which to change")
+	require.ErrorContains(t, err, "cancelled", "and the message says why, not just that it is refused")
 
 	// Equal is fine: a deploy admitted at the last moment gets exactly the listener's budget, and no
 	// request can outlive the listener drain and still be inside it.
@@ -217,12 +218,12 @@ func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T
 	require.NoError(t, Validate(c))
 
 	// A zero shutdown is already refused as non-positive, and must not also draw the inversion, which
-	// would be a second problem for one mistake.
+	// would be two problems reported for one mistake.
 	c = valid()
 	c.Server.Timeouts.Shutdown = 0
 	err = Validate(c)
 	require.ErrorContains(t, err, "server.timeouts.shutdown must be positive")
-	require.NotContains(t, err.(*ValidationErrors).Problems, "cancelled")
+	require.NotContains(t, err.Error(), "cancelled")
 	require.Len(t, err.(*ValidationErrors).Problems, 1)
 }
 

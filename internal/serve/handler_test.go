@@ -442,10 +442,10 @@ func TestServeRefusesAVisitorAuthThatAnswersNothing(t *testing.T) {
 	f := newFixture(t, brokenVisitor{err: nil}, 5<<20)
 	f.publish(t, "auth", map[string]string{"index.html": "secret"})
 	rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	// 503 rather than brokenVisitor's 418, so Challenge was not called: no credential was refused.
 	require.Equal(t, 503, rr.Code)
 	require.NotContains(t, rr.Body.String(), "secret", "and the site is not served to nobody")
 	require.Empty(t, rr.Header().Get("Location"), "a broken contract is not a login redirect")
-	require.NotEqual(t, 418, rr.Code, "Challenge is not called: no credential was refused")
 
 	// An unknown slug takes the same answer, so the refusal is the authenticator and not the lookup.
 	require.Equal(t, 503, f.get("GET", "unknown-slug", "/", nil).Code)
