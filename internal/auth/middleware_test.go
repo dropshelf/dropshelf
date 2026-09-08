@@ -27,19 +27,48 @@ func okHandler() http.Handler {
 	})
 }
 
+// recorder is the failure callback of Require, keeping the error it was handed. Which status that
+// error deserves is the mounting boundary's decision, not this middleware's.
+type recorder struct{ err error }
+
+func (rec *recorder) onFail(w http.ResponseWriter, r *http.Request, err error) {
+	rec.err = err
+	w.WriteHeader(401)
+}
+
 func TestRequireSetsPrincipalOrFails(t *testing.T) {
-	fail := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
-	h := Require(fakeAuth{p: &Principal{UserID: "u1"}}, fail)(okHandler())
+	var rec recorder
+	h := Require(fakeAuth{p: &Principal{UserID: "u1"}}, rec.onFail)(okHandler())
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "u1", rr.Header().Get("X-User"))
+	require.NoError(t, rec.err)
 
-	h = Require(fakeAuth{}, fail)(okHandler())
+	h = Require(fakeAuth{}, rec.onFail)(okHandler())
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
 	require.Equal(t, 401, rr.Code)
+	require.ErrorIs(t, rec.err, ErrUnauthenticated)
 }
+
+// TestRequirePassesTheErrorOn is the reason the callback takes an error at all. An authenticator
+// whose store did not answer reports that error as itself, and dropping it here left the only
+// failure path answering "the credential is invalid" for an outage, with nothing logged anywhere.
+func TestRequirePassesTheErrorOn(t *testing.T) {
+	outage := errors.New("dial tcp: connection refused")
+	var rec recorder
+	h := Require(errAuth{err: outage}, rec.onFail)(okHandler())
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
+	require.Equal(t, 401, rr.Code, "the stub above chose this status; Require chooses none")
+	require.ErrorIs(t, rec.err, outage)
+	require.NotErrorIs(t, rec.err, ErrUnauthenticated, "an outage must be distinguishable from a refusal")
+}
+
+type errAuth struct{ err error }
+
+func (e errAuth) Authenticate(*http.Request) (*Principal, error) { return nil, e.err }
 
 func TestSameOrigin(t *testing.T) {
 	var reason string
@@ -91,14 +120,19 @@ func TestSameOrigin(t *testing.T) {
 	require.Equal(t, "origin", reason)
 }
 
-// An authenticator that breaks its contract by returning no principal and no error must not reach the handler.
+// An authenticator that breaks its contract by returning no principal and no error must not reach the
+// handler. The callback is handed an error naming the breach rather than a nil one, so a boundary
+// that switches on the error has something to switch on, and ErrUnauthenticated is not claimed on a
+// broken authenticator's behalf: no credential was rejected here.
 func TestRequireFailsOnNilPrincipalWithoutError(t *testing.T) {
-	fail := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(401) })
-	h := Require(nilAuth{}, fail)(okHandler())
+	var rec recorder
+	h := Require(nilAuth{}, rec.onFail)(okHandler())
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/", nil))
 	require.Equal(t, 401, rr.Code)
 	require.Empty(t, rr.Header().Get("X-User"))
+	require.Error(t, rec.err)
+	require.NotErrorIs(t, rec.err, ErrUnauthenticated)
 }
 
 type nilAuth struct{}

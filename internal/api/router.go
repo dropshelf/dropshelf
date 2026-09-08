@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -36,6 +37,16 @@ type Deps struct {
 }
 
 type handlers struct{ Deps }
+
+// logger is the logger to report an operational failure through. A Deps with no logger of its own
+// still reports one rather than panicking at an authorization boundary, where a swallowed store
+// failure is indistinguishable from a rejected credential.
+func (d Deps) logger() *slog.Logger {
+	if d.Log == nil {
+		return slog.Default()
+	}
+	return d.Log
+}
 
 // route is one API operation. One table mounts the mux and generates the OpenAPI document, so the two
 // cannot drift: a route without an operation, or an operation without a route, fails a test.
@@ -80,9 +91,22 @@ func New(d Deps) http.Handler {
 		WriteProblem(w, r, http.StatusNotFound, "Not found", "")
 	})
 
-	unauthorized := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// authFail separates a refused credential from an authenticator that could not reach its store.
+	// Both used to answer 401 "Log in or present a bearer token", so a database blip told every agent
+	// its token was invalid, and the agent guide tells an agent to read detail first: it would discard
+	// or regenerate a token that was never the problem. An outage answers 503, which is the same
+	// answer /readyz and a full deploy queue give, and is logged here because this is the boundary
+	// that decides. The store's own error stays out of the body.
+	authLog := d.logger()
+	authFail := func(w http.ResponseWriter, r *http.Request, err error) {
+		if !errors.Is(err, auth.ErrUnauthenticated) {
+			authLog.Error("authentication failed", "path", r.URL.Path, "error", err)
+			WriteProblem(w, r, http.StatusServiceUnavailable, "Authentication temporarily unavailable",
+				"The credential could not be checked. Retry in a moment.")
+			return
+		}
 		WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", "Log in or present a bearer token.")
-	})
+	}
 	csrfFail := func(w http.ResponseWriter, r *http.Request, reason string) {
 		if reason == "content-type" {
 			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json or application/zip.")
@@ -91,7 +115,7 @@ func New(d Deps) http.Handler {
 		WriteProblem(w, r, http.StatusForbidden, "Cross-origin request rejected", "Origin must match the control plane.")
 	}
 	var handler http.Handler = mux
-	handler = auth.Require(d.Auth, unauthorized)(handler)
+	handler = auth.Require(d.Auth, authFail)(handler)
 	handler = auth.SameOrigin(d.PublicOrigin, csrfFail)(handler)
 	return SecurityHeaders(handler)
 }

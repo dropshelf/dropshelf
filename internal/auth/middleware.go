@@ -1,19 +1,31 @@
 package auth
 
 import (
+	"errors"
 	"mime"
 	"net/http"
 )
 
-// Require authenticates every request and stores the principal in the context, or hands off to onFail.
-func Require(a Authenticator, onFail http.Handler) func(http.Handler) http.Handler {
+// errNoPrincipal is what onFail is handed when an authenticator returns neither a principal nor an
+// error. It is deliberately not ErrUnauthenticated: no credential was rejected, the authenticator
+// broke its contract, and a boundary that maps a refusal to 401 must not be told this was one.
+var errNoPrincipal = errors.New("auth: authenticator returned no principal and no error")
+
+// Require authenticates every request and stores the principal in the context, or hands off to
+// onFail. onFail receives the authenticator's error, because only the mounting boundary can turn one
+// into a response: ErrUnauthenticated is a rejected or absent credential, and anything else is the
+// authenticator failing to reach its store, which is an outage rather than a bad credential.
+func Require(a Authenticator, onFail func(w http.ResponseWriter, r *http.Request, err error)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			// A nil principal with a nil error breaks the Authenticator contract, treat it as a failure
 			// rather than running the handler with no caller in the context.
 			p, err := a.Authenticate(r)
 			if err != nil || p == nil {
-				onFail.ServeHTTP(w, r)
+				if err == nil {
+					err = errNoPrincipal
+				}
+				onFail(w, r, err)
 				return
 			}
 			// The principal has to go in the context, and WithContext hands the mux below a copy, so

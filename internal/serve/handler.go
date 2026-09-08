@@ -77,8 +77,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	// Step 1: authenticate before anything reveals whether the slug exists.
+	// Step 1: authenticate before anything reveals whether the slug exists. Only a refused credential
+	// is answered with the challenge. Anything else is the authenticator failing to reach its store,
+	// and sending an already signed-in visitor to the identity provider over a database blip is a
+	// round trip that ends back here; a site host says 503 for its other dependency failures and says
+	// it here too.
 	if _, err := h.visitor.Authenticate(w, r); err != nil {
+		if !errors.Is(err, auth.ErrUnauthenticated) {
+			h.log.Error("visitor authentication failed", "host", r.Host, "error", err)
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		h.visitor.Challenge(w, r)
 		return
 	}

@@ -182,6 +182,45 @@ func TestMe(t *testing.T) {
 	require.Equal(t, "about:blank", out["type"])
 }
 
+// brokenAuth stands in for an authenticator whose store did not answer. It returns the error as
+// itself, which is what TokenAuth and SessionAuth do rather than folding an outage into
+// ErrUnauthenticated.
+type brokenAuth struct{ err error }
+
+func (b brokenAuth) Authenticate(*http.Request) (*auth.Principal, error) { return nil, b.err }
+
+// TestStoreOutageOnTheAuthPathIs503 pins the difference between a refused credential and an
+// authenticator that could not reach its store. Both used to answer 401 "Log in or present a bearer
+// token", so a database blip told every agent its token was invalid, and the agent guide tells an
+// agent to read detail first: it would discard or regenerate a perfectly good token. An outage is a
+// 503 the client should retry, and it is logged at the boundary that decides.
+func TestStoreOutageOnTheAuthPathIs503(t *testing.T) {
+	f := newFixture(t)
+	var logged bytes.Buffer
+	deps := f.deps
+	deps.Auth = brokenAuth{err: fmt.Errorf("auth: read token user U: %w", errors.New("dial tcp: connection refused"))}
+	deps.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError}))
+	h := New(deps)
+
+	req := httptest.NewRequest("GET", origin+"/api/v1/me", nil)
+	req.Header.Set("Authorization", "Bearer odp_whatever")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &out))
+	require.Equal(t, float64(503), out["status"])
+	require.Contains(t, out["title"], "Authentication")
+	require.NotContains(t, out["detail"], "connection refused", "the store's error stays in the log")
+	require.Contains(t, logged.String(), "connection refused", "and it does reach the log")
+
+	// A genuinely absent or rejected credential is unchanged: 401 with the sentence a client acts on.
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/me", user: "nobody"})
+	require.Equal(t, 401, rr.Code)
+	require.Equal(t, "Log in or present a bearer token.", out["detail"])
+}
+
 func TestSlugAvailability(t *testing.T) {
 	f := newFixture(t)
 	f.deploySite(t, "alice", "taken")

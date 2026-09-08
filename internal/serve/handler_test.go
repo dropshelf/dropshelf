@@ -402,6 +402,33 @@ func TestServeChallengesUnauthenticated(t *testing.T) {
 	require.Equal(t, 418, rr.Code, "unauthenticated clients cannot tell unknown slugs from real ones")
 }
 
+// brokenVisitor stands in for a visitor authenticator whose store did not answer: CookieVisitor
+// reports that as itself rather than as a revoked visitor, and so does the bearer path underneath it.
+type brokenVisitor struct{ err error }
+
+func (b brokenVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.Principal, error) {
+	return nil, b.err
+}
+func (brokenVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
+
+// TestServeStoreOutageIsNotAChallenge pins that a visitor whose row could not be read is not a
+// visitor who needs to sign in. Sending the browser to the identity provider over a database blip is
+// a round trip that ends back here for someone who is already signed in, and it hides the outage. A
+// site host answers 503, as it does for the two other dependency failures below.
+func TestServeStoreOutageIsNotAChallenge(t *testing.T) {
+	f := newFixture(t, brokenVisitor{err: errors.New("serve: read visitor user U: dial tcp: connection refused")}, 5<<20)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	require.Equal(t, 503, rr.Code)
+	require.NotContains(t, rr.Body.String(), "secret")
+	require.Empty(t, rr.Header().Get("Location"), "an outage is not a login redirect")
+
+	// A genuinely unauthenticated visitor still gets the challenge.
+	f = newFixture(t, brokenVisitor{err: auth.ErrUnauthenticated}, 5<<20)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	require.Equal(t, 418, f.get("GET", "auth", "/", nil).Code)
+}
+
 func TestServeBlobOutage(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	f.publish(t, "out", map[string]string{"index.html": "x"})
