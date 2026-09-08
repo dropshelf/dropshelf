@@ -124,14 +124,17 @@ export function useDeployFlow() {
     [],
   )
 
-  const running = phase.name === 'zipping' || phase.name === 'uploading' || phase.name === 'publishing'
+  // The phases a stray drop must not be allowed to destroy: the three running ones, and `unwatched`,
+  // whose card holds the only copy of a deploy id the server has already accepted and that this
+  // browser can no longer read. Losing the page loses that id.
+  const guarded = phase.name === 'zipping' || phase.name === 'uploading' || phase.name === 'publishing' || phase.name === 'unwatched'
   useEffect(() => {
-    if (!running) return
-    // While a deploy runs, neither page that runs one shows a drop target, and the browser's own
-    // default for a file dropped anywhere else is to navigate to it, which takes the page and the
-    // deploy in flight with it. dragover has to be prevented as well, because its default is what
-    // allows the drop at all. A drag that carries no files keeps its default, since dropping text
-    // on a page is not a navigation.
+    if (!guarded) return
+    // In each of those phases, neither page that runs a deploy shows a drop target, and the browser's
+    // own default for a file dropped anywhere else is to navigate to it, which takes the page and
+    // whatever it was holding with it. dragover has to be prevented as well, because its default is
+    // what allows the drop at all. A drag that carries no files keeps its default, since dropping
+    // text on a page is not a navigation.
     const stop = (e: DragEvent) => {
       if (Array.from(e.dataTransfer?.types ?? []).includes('Files')) e.preventDefault()
     }
@@ -141,7 +144,7 @@ export function useDeployFlow() {
       document.removeEventListener('dragover', stop)
       document.removeEventListener('drop', stop)
     }
-  }, [running])
+  }, [guarded])
 
   /**
    * run owns the controller, the phase guard and the two exits every task shares: a cancel, which
@@ -180,7 +183,10 @@ export function useDeployFlow() {
    * a 5xx and a gateway that answered with something else are worth asking again about.
    */
   const watch = useCallback(
-    async (accepted: { deploy: Deploy; site: Site }, warnings: string[], ac: AbortController, set: (p: Phase) => void) => {
+    async (accepted: { deploy: Deploy; site: Site }, given: string[], ac: AbortController, set: (p: Phase) => void) => {
+      // Copied on entry, because the superseded warning below is appended to it and resume hands
+      // this the array off the phase it was rendered with, which is React state.
+      const warnings = [...given]
       set({ name: 'publishing' })
       let deploy = accepted.deploy
       let failures = 0

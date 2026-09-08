@@ -369,3 +369,42 @@ test('resume watches the same deploy again and reports the site it finds', async
   // The archive was posted once: resume is not a second upload.
   expect(upload).toHaveBeenCalledTimes(1)
 })
+
+// The card for a deploy this browser lost sight of holds the only copy of an id the server has
+// already accepted, so a mis-aimed drop while it is up must not navigate the page away and take that
+// id with it. The three running phases are covered above; this is the fourth thing worth keeping.
+test('a stray drop cannot navigate away the card that holds an unwatched deploy id', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  const dataTransfer = { types: ['Files'] }
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
+  // dispatchEvent answers false for an event whose default was prevented.
+  expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
+  expect(fireEvent.drop(document.body, { dataTransfer })).toBe(false)
+  act(() => result.current.reset())
+  expect(fireEvent.drop(document.body, { dataTransfer })).toBe(true)
+})
+
+// The warnings live in the phase, which is React state, and watch appends to the array it is given.
+// Resuming twice into a superseded deploy is what shows the difference: with the array shared, the
+// second resume finds the first one's warning already there and reports it twice.
+test('resume does not write into the warnings held in the phase it was rendered with', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
+  const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
+  const held = result.current.phase.name === 'unwatched' ? result.current.phase.warnings : []
+  expect(held).toHaveLength(1)
+
+  vi.mocked(api).mockResolvedValueOnce({ ...live, status: 'superseded' })
+  await act(() => result.current.resume())
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(result.current.phase).toMatchObject({ warnings: [expect.stringContaining('index.html'), expect.stringContaining('already replaced')] })
+  // The array the card was rendered with is untouched, so a second look at that same card would not
+  // start from a warning the first look appended.
+  expect(held).toHaveLength(1)
+})

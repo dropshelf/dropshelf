@@ -28,9 +28,18 @@ export function useInstance() {
   return useQuery({ queryKey: keys.instance, queryFn: () => api<Instance>('/api/v1/instance'), retry: false, staleTime: Infinity })
 }
 
+/**
+ * useSites pages the list the home screen is mostly made of. retry is off, for the reason its
+ * neighbours above have one: while a retry is pending the query stays pending, so three attempts
+ * behind the default growing delay are about seven seconds of "Loading sites" and no reason on
+ * screen. The answers this actually fails with are a 401, which is a lost session that no number of
+ * retries recovers, a 400 for a cursor the store did not issue, and a 503 from the store, and the
+ * list puts all three in front of the reader with a Try again rather than making them wait.
+ */
 export function useSites(all: boolean, q: string) {
   return useInfiniteQuery({
     queryKey: keys.sites(all, q),
+    retry: false,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams()
       if (all) params.set('all', 'true')
@@ -44,8 +53,14 @@ export function useSites(all: boolean, q: string) {
   })
 }
 
+/**
+ * useSite reads one site by name, which is what the update screen is gated on. retry is off for the
+ * same reason again, and one more of its own: the likeliest failure here is a 404, for a name that
+ * was never a site or for one that has just been deleted, and repeating that request three times
+ * only delays the sentence that says so.
+ */
 export function useSite(slug: string) {
-  return useQuery({ queryKey: keys.site(slug), queryFn: () => api<Site>(`/api/v1/sites/${enc(slug)}`) })
+  return useQuery({ queryKey: keys.site(slug), queryFn: () => api<Site>(`/api/v1/sites/${enc(slug)}`), retry: false })
 }
 
 /**
@@ -84,6 +99,11 @@ export function useTokens() {
  * things: the server stays the single source of truth for the expiry it derived from the policy, and
  * a detail read that was already in flight when the PATCH answered cannot land afterwards and put
  * the pre-update site back, because the invalidation supersedes it.
+ *
+ * onSuccess awaits both, which is deliberate and is behaviour the dialog above it depends on: the
+ * mutation stays pending through the refetch, so the dialog is still up with Save disabled until the
+ * list behind it is right, rather than closing onto a row that still shows the retention and expiry
+ * the reader has just changed.
  */
 export function useUpdateRetention(slug: string) {
   const qc = useQueryClient()
@@ -95,11 +115,20 @@ export function useUpdateRetention(slug: string) {
   })
 }
 
+/**
+ * useDeleteSite deletes one site. The lists are invalidated, and the site's own detail entry is
+ * removed rather than invalidated: a refetch of a name that is gone answers 404, so there is nothing
+ * to refresh it with. Update reads exactly that entry, which is how a site deleted from the list
+ * would otherwise still have a page behind it, rendered from a cache nothing was going to correct.
+ */
 export function useDeleteSite(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => api<void>(`/api/v1/sites/${enc(slug)}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sites'] }),
+    onSuccess: async () => {
+      qc.removeQueries({ queryKey: keys.site(slug) })
+      await qc.invalidateQueries({ queryKey: ['sites'] })
+    },
   })
 }
 

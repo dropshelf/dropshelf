@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { renderApp } from '../test/render'
-import { useInstance, useSite, useSites, useSlugAvailability, useUpdateRetention } from './queries'
+import { keys, useDeleteSite, useInstance, useSite, useSites, useSlugAvailability, useUpdateRetention } from './queries'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -123,4 +123,61 @@ test('a failed availability check is an error at once, not three retries under a
   )
   expect(await screen.findByText(/^error /)).toHaveTextContent('The store could not be reached. Try again in a moment.')
   expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+/** ListProbe reports the two list reads' own state, with none of renderApp's test defaults. */
+function ListProbe() {
+  const list = useSites(false, '')
+  const one = useSite('lunch-votes')
+  return <p>{`list ${list.status} one ${one.status}`}</p>
+}
+
+// The lists and the site detail are read with retries off, for the reason their neighbours are: the
+// screen blocks on the answer, and while a retry is pending the query stays pending, so the reader
+// sits at Loading for seconds with nothing to act on instead of reading the reason. Both screens
+// offer Try again.
+test('a failed list or site read is an error at once, not three retries behind a Loading line', async () => {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ type: 'about:blank', title: 'Service unavailable', status: 503, detail: 'The store could not be reached. Try again in a moment.' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/problem+json' },
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <ListProbe />
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('list error one error')).toBeInTheDocument()
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+/** DeleteProbe is the delete mutation on its own, so the assertion is about the cache and not a screen. */
+function DeleteProbe() {
+  const del = useDeleteSite('lunch-votes')
+  return (
+    <button type="button" onClick={() => del.mutate()}>
+      {del.isSuccess ? 'deleted' : 'delete'}
+    </button>
+  )
+}
+
+// A delete is the one change no refetch can answer: the detail read for a site that is gone answers
+// 404, so its cache entry is dropped rather than invalidated. Update reads exactly that entry, which
+// is how a deleted site would otherwise still have a page.
+test('deleting a site drops the detail cache a page like Update reads', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
+  client.setQueryData(keys.site('lunch-votes'), site('7d'))
+  render(
+    <QueryClientProvider client={client}>
+      <DeleteProbe />
+    </QueryClientProvider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'delete' }))
+  expect(await screen.findByRole('button', { name: 'deleted' })).toBeInTheDocument()
+  expect(client.getQueryData(keys.site('lunch-votes'))).toBeUndefined()
 })
