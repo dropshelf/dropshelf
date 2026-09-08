@@ -59,8 +59,10 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 		// its own. A caller that misses above can be descheduled before it reaches Do; by the time it
 		// arrives an earlier flight may have finished and cached the manifest, and singleflight
 		// collapses only the callers that overlap one flight, so this one would start a fresh flight
-		// and fetch a key already in memory. Reading here closes that window: at most one fetch per
-		// key. The miss counted above stands, since the caller did miss the cache when it looked.
+		// and refetch a value the earlier flight already retained. Reading here avoids that: it is not
+		// a promise of at most one fetch per key overall, since eviction or a value the byte budget
+		// declines to keep still sends a later caller back to the store. The miss counted above
+		// stands, since the caller did miss the cache when it looked.
 		if v, ok := c.lru.Get(deployID); ok {
 			return v, nil
 		}

@@ -342,42 +342,28 @@ func (m *memBlob) Get(_ context.Context, key string, _ blob.GetOptions) (*blob.O
 // rests on: one key costs one bucket Get, however the callers interleave. TestServeSingleflight above
 // covers the callers that overlap one flight, which singleflight collapses on its own. The case here
 // is the other one, a caller that misses the cache and reaches its flight late, and only many rounds
-// of many callers make it likely; each round is a cold key, so the expected count is exact. Remove the
-// cache read inside the flight in cachedBytes and this fails.
+// of many callers make it likely. runFetchesOnceUnderConcurrency (concurrency_test.go) runs the shared
+// rounds-of-callers exercise; see its comment for why removing the cache read inside cachedBytes's
+// flight makes this a probabilistic detector, not a certain one.
 func TestObjectCacheFetchesOnceUnderConcurrency(t *testing.T) {
 	const body = "the object's bytes"
 	b := &memBlob{data: []byte(body)}
 	h := New(Config{MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20}, nil, nil, b, nil, nil, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
-
-	const rounds, callers = 200, 24
 	e := deploy.FileEntry{Size: int64(len(body)), SHA256: "x", ContentType: "text/plain"}
 	ctx := context.Background()
-	for r := 0; r < rounds; r++ {
-		key := "objects/round-" + strconv.Itoa(r)
-		// The callers wait on one channel and are released together, which puts them all in the cache
-		// read at the same moment and leaves some of them arriving at the flight after it is over.
-		release := make(chan struct{})
-		var wg sync.WaitGroup
-		for i := 0; i < callers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-release
-				data, err := h.cachedBytes(ctx, key, e)
-				if err != nil {
-					t.Errorf("round %d: %v", r, err)
-					return
-				}
-				if string(data) != body {
-					t.Errorf("round %d: got %q", r, data)
-				}
-			}()
+
+	runFetchesOnceUnderConcurrency(t, func() int32 { return b.gets.Load() }, func(round int) error {
+		key := "objects/round-" + strconv.Itoa(round)
+		data, err := h.cachedBytes(ctx, key, e)
+		if err != nil {
+			return err
 		}
-		close(release)
-		wg.Wait()
-	}
-	require.Equal(t, int32(rounds), b.gets.Load(), "one bucket Get per key, however the callers interleaved")
+		if string(data) != body {
+			return fmt.Errorf("got %q", data)
+		}
+		return nil
+	})
 }
 
 // The object cache's flight answers to the same rule as the manifest cache's: the visitor who
