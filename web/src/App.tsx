@@ -1,25 +1,71 @@
-import { useEffect, useState } from 'react'
+import { Link, Outlet, Route, Routes } from 'react-router'
+import { ApiError } from './api/client'
+import { useInstance, useMe } from './api/queries'
+import Banner from './components/Banner'
+import Header from './components/Header'
+import Home from './pages/Home'
+import SignedOut from './pages/SignedOut'
+import Tokens from './pages/Tokens'
+import Update from './pages/Update'
 
-type Me = { email: string; name: string; admin: boolean }
+/**
+ * whyNot turns a failed GET /api/v1/me into one sentence for the reader. A problem document's detail
+ * is written to be shown, so it is preferred over the title, and a 503 gets a sentence of its own
+ * because the store being unreachable is the server's problem and not the reader's.
+ */
+function whyNot(error: Error): string {
+  if (!(error instanceof ApiError)) return `The server could not be reached: ${error.message}`
+  if (error.status === 503) return error.problem.detail || 'The server cannot answer right now. Try again in a moment.'
+  return error.problem.detail || error.problem.title
+}
 
-// The first screen exists to prove the wiring end to end: the page can only name a user if the build
-// was embedded, served from the control plane and answered by GET /api/v1/me. Task 4 replaces it.
-export default function App() {
-  const [me, setMe] = useState<Me | null>(null)
-  const [status, setStatus] = useState<number | null>(null)
-  useEffect(() => {
-    fetch('/api/v1/me', { credentials: 'same-origin' })
-      .then(async (r) => {
-        setStatus(r.status)
-        if (r.ok) setMe((await r.json()) as Me)
-      })
-      // 0 is no answer at all, which is what a server that is not running looks like from here.
-      .catch(() => setStatus(0))
-  }, [])
+function Shell() {
+  const me = useMe()
+  const instance = useInstance()
+  if (me.isPending) {
+    return <p role="status" className="p-8 text-muted">Loading</p>
+  }
+  if (me.isError) {
+    // A 401 is the only answer that means the session is gone. Anything else, a 503 from an
+    // authentication outage most of all, is a server problem: offering to sign in would send the
+    // reader round a loop that cannot end, because the credential was never rejected.
+    if (me.error instanceof ApiError && me.error.status === 401) return <SignedOut />
+    return (
+      <main className="mx-auto max-w-md px-4 py-24 text-center">
+        <p role="alert" className="text-red">{whyNot(me.error)}</p>
+        <button type="button" onClick={() => void me.refetch()} className="mt-6 rounded-md bg-brand px-4 py-2 text-white">
+          Try again
+        </button>
+      </main>
+    )
+  }
   return (
-    <main className="mx-auto max-w-2xl p-8">
-      <h1 className="text-2xl font-semibold">dropshelf</h1>
-      {me ? <p className="mt-2 text-muted">Signed in as {me.name || me.email}</p> : <p className="mt-2 text-muted">Status {status ?? '...'}</p>}
-    </main>
+    <div className="min-h-full">
+      <Header user={me.data} />
+      {instance.data?.authProvider === 'none' && <Banner />}
+      <main className="mx-auto max-w-5xl px-4 py-6">
+        <Outlet />
+      </main>
+    </div>
+  )
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route element={<Shell />}>
+        <Route index element={<Home />} />
+        <Route path="tokens" element={<Tokens />} />
+        <Route path="sites/:slug/update" element={<Update />} />
+        <Route
+          path="*"
+          element={
+            <p className="text-muted">
+              Nothing here. <Link to="/" className="text-brand underline">Back to your sites</Link>
+            </p>
+          }
+        />
+      </Route>
+    </Routes>
   )
 }
