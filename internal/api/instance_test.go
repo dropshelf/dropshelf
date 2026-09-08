@@ -55,6 +55,16 @@ func TestInstanceReportsWhatTheServerEnforces(t *testing.T) {
 	require.Nil(t, pinned.Days)
 	require.True(t, got.Retention.AllowPinned, "the option is offered exactly when the rules allow it")
 
+	// The other half of "exactly when": on an instance that forbids pinned retention the endpoint must
+	// not offer it, and the rules must refuse it if something asks anyway. One test for both, because
+	// the point of the endpoint is that the two cannot disagree.
+	noPinned := *c
+	noPinned.Retention.AllowPinned = false
+	require.False(t, InstanceFromConfig(&noPinned, "1.2.3").Retention.AllowPinned,
+		"the option is not offered when the rules refuse it")
+	_, err = retention.RulesFrom(noPinned.Retention).Parse("pinned")
+	require.ErrorIs(t, err, retention.ErrInvalid, "and the rules refuse it when it is not offered")
+
 	// A lifetime renders in the configuration's own vocabulary, whole days as Nd and anything finer in
 	// Go's format, and both are read back by the type createToken parses expiresIn with.
 	require.Equal(t, "365d", got.Tokens.MaxTTL)
