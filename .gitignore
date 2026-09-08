@@ -6,3 +6,7 @@ bin/
 *.db-wal
 *.db-shm
 .dropshelf-dev/
+# The dashboard build is an artefact, but the directory itself is not: go:embed needs it to exist, so
+# .gitkeep is committed and everything Vite writes beside it is ignored.
+internal/web/dist/*
+!internal/web/dist/.gitkeep
