@@ -155,8 +155,8 @@ type authWiring struct {
 	// login serves /auth/login, /auth/callback and /auth/logout in both modes; in none mode the
 	// provider needs no round trip and no cookie is issued.
 	login *auth.Login
-	// sessions is nil in none mode. A non-nil one is what mounts cookie renewal over the control tree
-	// and what an admin change invalidates.
+	// sessions is nil in none mode. A non-nil one is what mounts cookie renewal over the routes that
+	// use the session, the API subtree and the dashboard, and what an admin change invalidates.
 	sessions *auth.SessionAuth
 	// onUserChange is nil in none mode: with no session cache there is nothing to invalidate.
 	onUserChange func(userID string)
@@ -346,28 +346,39 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		_ = st.Close()
 		return nil, err
 	}
+	// renewing mounts cookie renewal over one route's handler. It is scoped to the routes that use the
+	// session, the API subtree and the dashboard, rather than wrapping the whole mux: the discovery
+	// routes answer Cache-Control: public, RFC 9111 section 7.3 lets a shared cache store a response
+	// carrying Set-Cookie, and a renewal there would put one caller's session and visitor cookies in
+	// a body a cache may hand to the next caller. Keeping the auth routes out of it also means a
+	// logout past half the TTL no longer re-issues the pair it is about to clear. In none mode there
+	// is no session authenticator and nothing is wrapped. Each wrapper sits inside the mux and hands
+	// the request on unchanged, so the per-endpoint route label the mux sets on that same request
+	// pointer still reaches the metrics middleware above.
+	renewing := func(h http.Handler) http.Handler {
+		if authn.sessions == nil {
+			return h
+		}
+		return authn.sessions.Renew(h)
+	}
 	controlMux := http.NewServeMux()
-	controlMux.Handle("/api/v1/", apiHandler)
+	controlMux.Handle("/api/v1/", renewing(apiHandler))
 	// The auth routes and the four discovery routes are public (spec section 10): they mount outside
-	// the authentication middleware, which lives inside api.New. Everything else on the control plane
-	// needs a session or a token.
+	// the authentication middleware, which lives inside api.New. The API subtree is what requires a
+	// session or a token; the dashboard and the fallback below are deliberately public too, the first
+	// because the page itself decides what to show a signed-out visitor and the second because a 404
+	// reveals nothing.
 	authn.login.Routes(controlMux)
 	for _, p := range []string{"GET /docs", "GET /docs/agents.md", "GET /openapi.json", "GET /llms.txt"} {
 		controlMux.Handle(p, docs)
 	}
-	controlMux.Handle("GET /{$}", api.SecurityHeaders(http.HandlerFunc(placeholderDashboard)))
+	// The dashboard is inside the renewal wrapper: a page load is exactly the request that should keep
+	// a live tab's session alive. The site hosts renew their own inside serve.CookieVisitor.
+	controlMux.Handle("GET /{$}", renewing(api.SecurityHeaders(http.HandlerFunc(placeholderDashboard))))
 	// The API router registers nothing at /, and only the four exact discovery paths are mounted
 	// above, so without this fallback every other control-plane path, /docs/anything-else included,
 	// would answer with net/http's plain-text 404 instead of a problem document.
 	controlMux.Handle("/", api.SecurityHeaders(http.HandlerFunc(notFoundProblem)))
-	var controlHandler http.Handler = controlMux
-	if authn.sessions != nil {
-		// Renewal wraps the whole control tree, so any page load or API call past half the session
-		// TTL refreshes both cookies. The site hosts renew their own inside serve.CookieVisitor.
-		// It sits below the metrics middleware and hands the request on unchanged, which is what
-		// keeps the per-endpoint route label the mux below sets on that same request pointer.
-		controlHandler = authn.sessions.Renew(controlHandler)
-	}
 
 	health := obs.NewHealth(func(ctx context.Context) error {
 		if err := st.Ping(ctx); err != nil {
@@ -386,7 +397,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// One metrics middleware per host class, each directly around its own mux: the route label comes
 	// from r.Pattern, which the mux sets on the request pointer it is handed, and every r.WithContext
 	// in between makes a shallow copy the mux would write into instead.
-	controlTree := hostTree(metrics, log, "control", patternRoute, controlHandler)
+	controlTree := hostTree(metrics, log, "control", patternRoute, controlMux)
 	siteTree := hostTree(metrics, log, "site", constantRoute("site"), siteHandler)
 	// The ops mux carries the kubelet's probes, which are not request traffic and would only add a
 	// series per probe, so it is recovered but not counted.
@@ -554,9 +565,11 @@ func (a *App) Run(ctx context.Context) error {
 		joined := handlers.join(joinCtx)
 		cancelJoin()
 		if !joined {
-			// The waits below hold the store open under whatever is stuck, which is the safer of the
-			// two outcomes: the pod's termination grace period is the outer bound, and being killed
-			// beats closing the store under a live handler.
+			// Nothing below can wait for what is stuck. The deploy joins hold the store open only for a
+			// handler that holds a deploy admission; a handler wedged anywhere else is not counted by
+			// them, so Close may run underneath it and that handler's next store call fails. This log
+			// line is the whole remedy: the pod's termination grace period is the outer bound either
+			// way, and refusing to exit would only trade a failed call for a SIGKILL.
 			a.log.Error("handlers still running after the forced close", "handlers", handlers.count(), "budget", forcedJoinBudget)
 		}
 	}

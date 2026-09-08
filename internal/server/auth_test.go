@@ -102,8 +102,8 @@ func sessionHeaders(c *http.Cookie, contentType string) map[string]string {
 // TestBuildAuthPopulatesTheLoggers pins that every authenticator the wiring builds carries a logger
 // of its own. Each of them distinguishes an operational failure, a store that did not answer, from a
 // rejected credential, and reports the first one. A nil field falls back to slog.Default rather than
-// the logger this process configured, and on the bearer path there is nowhere else the failure shows
-// up at all: auth.Require and serve.Handler both drop the authenticator's error and answer 401.
+// the logger this process configured. The two boundaries above them log the same failure and answer
+// 503 for it, but only the authenticator's own line names the user or the token row it was reading.
 func TestBuildAuthPopulatesTheLoggers(t *testing.T) {
 	newWiring := func(t *testing.T, ctx context.Context, c *config.Config) *authWiring {
 		t.Helper()
@@ -192,7 +192,7 @@ func TestOIDCLoginSessionAndSites(t *testing.T) {
 	require.Equal(t, "arman@example.com", me.Email)
 	require.True(t, me.Admin, "listed in auth.admins.emails")
 
-	// Renewal wraps the control tree in this mode and must hand the request on unchanged: a copy
+	// Renewal wraps the API subtree in this mode and must hand the request on unchanged: a copy
 	// would leave the mux writing its pattern somewhere the metrics middleware above cannot read.
 	mrr := httptest.NewRecorder()
 	a.app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
@@ -288,14 +288,14 @@ func TestTokensBearerAndDisable(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "disabled")
 }
 
-// TestSessionRenewalWrapsTheControlTree pins that renewal is mounted over the whole control tree and
-// not only the API subtree: any control-plane request past half the session TTL replaces both
-// cookies. The stale cookie is minted here rather than waited for, because a TTL short enough for a
-// login's own cookie to age past its half-way point would expire before the next request ran.
-func TestSessionRenewalWrapsTheControlTree(t *testing.T) {
-	a := buildOIDCApp(t, nil)
-	_, cookies := a.login(t, "")
-	rr := do(a.h, "GET", controlHost, "/api/v1/me", nil, withCookie(cookies["dropshelf_session"]))
+// staleSession mints a session cookie value past half the one hour TTL buildOIDCApp configures, for
+// the user the session cookie in hand names. It is minted rather than waited for, because a TTL short
+// enough for a login's own cookie to age past its half-way point would expire before the next request
+// ran. Forty minutes old against a one hour TTL is still valid and past the half-way point at which
+// spec 9.3 says a fresh pair is issued.
+func (a *oidcApp) staleSession(t *testing.T, session *http.Cookie) string {
+	t.Helper()
+	rr := do(a.h, "GET", controlHost, "/api/v1/me", nil, withCookie(session))
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	var me struct {
 		ID string `json:"id"`
@@ -304,23 +304,74 @@ func TestSessionRenewalWrapsTheControlTree(t *testing.T) {
 
 	codec, err := auth.NewCodec([]string{"0123456789abcdef0123456789abcdef"}, false, "drop.localhost")
 	require.NoError(t, err)
-	// Issued forty minutes ago against the one hour TTL buildOIDCApp configures: still valid, and
-	// past the half-way point at which spec 9.3 says a fresh pair is issued.
 	now := time.Now()
 	stale, err := codec.Seal(auth.CookieSession, auth.SessionClaims{UserID: me.ID,
 		IssuedAt: now.Add(-40 * time.Minute).Unix(), ExpiresAt: now.Add(20 * time.Minute).Unix()})
 	require.NoError(t, err)
+	return stale
+}
 
-	// The dashboard page rather than the API, which is what makes this about the whole tree.
-	rr = do(a.h, "GET", controlHost, "/", nil, map[string]string{"Cookie": "dropshelf_session=" + stale})
-	require.Equal(t, 200, rr.Code)
-	fresh := map[string]*http.Cookie{}
+// setCookies returns the cookies a response issued, by name, counting a clearing header too.
+func setCookies(rr *httptest.ResponseRecorder) map[string]*http.Cookie {
+	out := map[string]*http.Cookie{}
 	for _, c := range rr.Result().Cookies() {
-		fresh[c.Name] = c
+		out[c.Name] = c
 	}
-	require.Contains(t, fresh, "dropshelf_session")
-	require.Contains(t, fresh, "dropshelf_visitor")
-	require.NotEqual(t, stale, fresh["dropshelf_session"].Value)
+	return out
+}
+
+// TestSessionRenewalIsScopedToTheSessionRoutes pins the boundary renewal is mounted on. The API
+// subtree and the dashboard use the session, so a request past half the TTL there replaces both
+// cookies. The four discovery routes answer Cache-Control: public, and RFC 9111 section 7.3 is
+// explicit that Set-Cookie does not stop a shared cache storing a response, so a renewal there would
+// let a cache hand one user's session and visitor cookies to the next caller. Renewal must not be
+// mounted over them, and the bodies must stay publicly cacheable, which is why they are public at all.
+func TestSessionRenewalIsScopedToTheSessionRoutes(t *testing.T) {
+	a := buildOIDCApp(t, nil)
+	_, cookies := a.login(t, "")
+	stale := a.staleSession(t, cookies["dropshelf_session"])
+	withStale := map[string]string{"Cookie": "dropshelf_session=" + stale}
+
+	// The dashboard page and the API both renew: the dashboard is a session-bearing page load and the
+	// API is what a signed-in dashboard calls, so a live tab keeps its session alive.
+	for _, path := range []string{"/", "/api/v1/me"} {
+		rr := do(a.h, "GET", controlHost, path, nil, withStale)
+		require.Equal(t, 200, rr.Code, "%s: %s", path, rr.Body.String())
+		fresh := setCookies(rr)
+		require.Contains(t, fresh, "dropshelf_session", path)
+		require.Contains(t, fresh, "dropshelf_visitor", path)
+		require.NotEqual(t, stale, fresh["dropshelf_session"].Value, path)
+		// A response that can carry a credential must not be storable by a shared cache, whether or
+		// not it says anything about freshness of its own.
+		require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"), path)
+	}
+
+	// The discovery routes renew nothing, and stay publicly cacheable.
+	for _, path := range []string{"/docs", "/docs/agents.md", "/openapi.json", "/llms.txt"} {
+		rr := do(a.h, "GET", controlHost, path, nil, withStale)
+		require.Equal(t, 200, rr.Code, path)
+		require.Equal(t, "public, max-age=300", rr.Header().Get("Cache-Control"), path)
+		require.Empty(t, rr.Header().Values("Set-Cookie"), "%s must not put a credential in a publicly cacheable response", path)
+	}
+}
+
+// TestLogoutWithAStaleCookieOnlyClears drives the case renewal over the whole control tree made
+// fragile: a logout past half the TTL used to re-issue both cookies on the way in and then clear
+// them, leaving the outcome to the order a browser applies Set-Cookie headers in. The auth routes are
+// outside the renewal wrapper now, so the response carries the two clearing headers and nothing else.
+func TestLogoutWithAStaleCookieOnlyClears(t *testing.T) {
+	a := buildOIDCApp(t, nil)
+	_, cookies := a.login(t, "")
+	stale := a.staleSession(t, cookies["dropshelf_session"])
+
+	rr := do(a.h, "POST", controlHost, "/auth/logout", nil, map[string]string{
+		"Origin": controlOrigin, "Cookie": "dropshelf_session=" + stale})
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Len(t, rr.Header().Values("Set-Cookie"), 2, "one clearing header per cookie and no renewal")
+	for name, c := range setCookies(rr) {
+		require.Equal(t, -1, c.MaxAge, name)
+		require.Empty(t, c.Value, name)
+	}
 }
 
 func TestLoginRefusesForeignReturnAndDomains(t *testing.T) {

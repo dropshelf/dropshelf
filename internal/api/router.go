@@ -97,9 +97,16 @@ func New(d Deps) http.Handler {
 }
 
 // SecurityHeaders applies the control-plane headers from spec section 12 to every response.
+//
+// Cache-Control is one of them because a control-plane response may carry a renewed session cookie:
+// RFC 9111 section 7.3 is explicit that Set-Cookie does not stop a shared cache storing a response,
+// and a stored one could be handed to another user. The default here is therefore private and
+// unstorable, and the four discovery routes, which carry no credential and want to be cached, set
+// their own public value over it inside the handler.
 func SecurityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
+		h.Set("Cache-Control", "private, no-store")
 		h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("X-Content-Type-Options", "nosniff")
