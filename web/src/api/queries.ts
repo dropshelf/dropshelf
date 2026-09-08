@@ -1,13 +1,12 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { Deploy, Instance, NewToken, Page, Site, SlugAvailability, Token, User } from './types'
+import type { Instance, NewToken, Page, Site, SlugAvailability, Token, User } from './types'
 
 export const keys = {
   me: ['me'] as const,
   instance: ['instance'] as const,
   sites: (all: boolean, q: string) => ['sites', all, q] as const,
   site: (slug: string) => ['site', slug] as const,
-  deploy: (id: string) => ['deploy', id] as const,
   tokens: ['tokens'] as const,
   slug: (slug: string) => ['slug', slug] as const,
 }
@@ -67,16 +66,11 @@ export function useSlugAvailability(slug: string, enabled: boolean) {
   })
 }
 
-/** useDeploy long-polls while the deploy is pending: each request waits up to 25 seconds server-side. */
-export function useDeploy(id: string | null) {
-  return useQuery({
-    queryKey: keys.deploy(id ?? ''),
-    queryFn: () => api<Deploy>(`/api/v1/deploys/${enc(id ?? '')}?wait=25s`),
-    enabled: id !== null,
-    refetchInterval: (query) => (query.state.data?.status === 'pending' ? 250 : false),
-    retry: 3,
-  })
-}
+// A deploy is not read through TanStack Query. The one thing that watches a deploy is the flow in
+// hooks/useDeployFlow, which is a sequence rather than a subscription: it zips, uploads, and only
+// then has an id to poll, it has to stop polling the moment the reader cancels or leaves, and its
+// retry policy is about one long poll that could not be answered rather than about a query key. A
+// useDeploy hook here would be a second way to do that with no consumer, so there is none.
 
 export function useTokens() {
   return useQuery({ queryKey: keys.tokens, queryFn: () => api<Page<Token>>('/api/v1/tokens') })
