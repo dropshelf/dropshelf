@@ -137,6 +137,16 @@ func TestBuildAndServe(t *testing.T) {
 	require.Contains(t, mrr.Body.String(), "dropshelf_build_info")
 }
 
+// The reaper must wait twice the slug cache TTL before purging a soft-deleted site: every replica's
+// slug cache has lapsed and is already answering 404 for the site before its objects go, rather than
+// a 503 from whichever replica still has the old entry cached. This is what section 9.4 of the spec
+// promises, and it is only true if Build actually wires the field.
+func TestBuildWiresThePurgeGraceToTwiceTheSlugCacheTTL(t *testing.T) {
+	app := buildApp(t, devConfig(t))
+	require.NotZero(t, app.reaper.PurgeGrace, "a zero PurgeGrace purges on the same tick a site expires")
+	require.Equal(t, 2*slugCacheTTL, app.reaper.PurgeGrace)
+}
+
 // Build must fail rather than start when a dependency it cannot serve without is unreachable: a pod
 // with no store or no identity provider is worse than one that restarts until both answer.
 func TestBuildSurfacesDriverErrors(t *testing.T) {

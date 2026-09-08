@@ -299,11 +299,15 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Blob:        bl,
 		Interval:    cfg.Reaper.Interval.D(),
 		GracePeriod: cfg.Deploy.SupersededGracePeriod.D(),
-		LeaseTTL:    reaperLeaseTTL,
-		Now:         now,
-		Log:         log.With("component", "reaper"),
-		Metrics:     metrics,
-		OnChange:    slugCache.Invalidate,
+		// PurgeGrace is twice the slug cache TTL: every replica's cache entry has lapsed and is
+		// answering 404 for the site before its objects are purged, rather than 503 from whichever
+		// replica still has the old entry cached.
+		PurgeGrace: 2 * slugCacheTTL,
+		LeaseTTL:   reaperLeaseTTL,
+		Now:        now,
+		Log:        log.With("component", "reaper"),
+		Metrics:    metrics,
+		OnChange:   slugCache.Invalidate,
 	}
 
 	siteHandler := serve.New(
