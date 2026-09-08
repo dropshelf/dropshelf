@@ -85,6 +85,10 @@ func newFixture(t *testing.T) *fixture {
 		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
 		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute,
 		TokenDefaultTTL: 90 * 24 * time.Hour, TokenMaxTTL: 365 * 24 * time.Hour,
+		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",
+			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowPinned: true},
+			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
+			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}},
 		Now: func() time.Time { return f.now }, Log: log}
 	f.h, f.deps, f.st, f.svc, f.now, f.users = New(deps), deps, db, svc, now, users
 	return f

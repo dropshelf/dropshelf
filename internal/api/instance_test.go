@@ -1,0 +1,82 @@
+package api
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/retention"
+)
+
+func TestInstanceFromConfig(t *testing.T) {
+	c := config.Default()
+	c.Server.BaseDomain = "drop.example.com"
+	c.Auth.Provider = "none"
+	c.Retention.Presets = []config.Duration{config.Duration(24 * time.Hour), config.Duration(30 * 24 * time.Hour)}
+	got := InstanceFromConfig(c, "1.2.3")
+	require.Equal(t, "1.2.3", got.Version)
+	require.Equal(t, "none", got.AuthProvider)
+	require.Equal(t, "drop.example.com", got.BaseDomain)
+	require.Equal(t, RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "30d"}, MaxCustom: "365d", AllowPinned: true}, got.Retention)
+	require.Equal(t, LimitsRepr{MaxZipBytes: 100 << 20, MaxFiles: 5000, MaxFileBytes: 25 << 20, MaxTotalBytes: 500 << 20, MaxSitesPerUser: 100}, got.Limits)
+	require.Equal(t, TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}, got.Tokens)
+}
+
+// The endpoint is worth having only if what it reports is what the server enforces, rather than a
+// second copy of the rules that can drift from them. Both are read from one Config, and this pins
+// the consequence: every retention the dashboard offers is one retention.Rules accepts, the maximum
+// it bounds a custom field with is really the maximum, the default it preselects is what an omitted
+// retention resolves to, and the token lifetimes it renders parse back through the same type
+// createToken reads expiresIn with.
+func TestInstanceReportsWhatTheServerEnforces(t *testing.T) {
+	c := config.Default()
+	c.Retention.Default = config.Duration(2 * 24 * time.Hour)
+	c.Retention.MaxCustom = config.Duration(30 * 24 * time.Hour)
+	c.Retention.Presets = []config.Duration{config.Duration(24 * time.Hour), config.Duration(30 * 24 * time.Hour)}
+	c.Tokens.DefaultTTL = config.Duration(12 * time.Hour)
+	got := InstanceFromConfig(c, "1.2.3")
+	rules := retention.RulesFrom(c.Retention)
+
+	offers := append([]string{}, got.Retention.Presets...)
+	for _, offered := range append(offers, got.Retention.MaxCustom) {
+		policy, err := rules.Parse(offered)
+		require.NoError(t, err, "the endpoint offers %s but the rules refuse it", offered)
+		require.Equal(t, offered, policy.String())
+	}
+	_, err := rules.Parse("31d")
+	require.ErrorIs(t, err, retention.ErrInvalid, "maxCustom is the largest the rules take, not a suggestion")
+	def, err := rules.Parse("")
+	require.NoError(t, err)
+	require.Equal(t, got.Retention.Default, def.String())
+	pinned, err := rules.Parse("pinned")
+	require.NoError(t, err)
+	require.Nil(t, pinned.Days)
+	require.True(t, got.Retention.AllowPinned, "the option is offered exactly when the rules allow it")
+
+	// A lifetime renders in the configuration's own vocabulary, whole days as Nd and anything finer in
+	// Go's format, and both are read back by the type createToken parses expiresIn with.
+	require.Equal(t, "365d", got.Tokens.MaxTTL)
+	require.Equal(t, "12h0m0s", got.Tokens.DefaultTTL)
+	for rendered, want := range map[string]config.Duration{
+		got.Tokens.DefaultTTL: c.Tokens.DefaultTTL,
+		got.Tokens.MaxTTL:     c.Tokens.MaxTTL,
+	} {
+		var back config.Duration
+		require.NoError(t, back.UnmarshalText([]byte(rendered)), "createToken would refuse the lifetime the form shows")
+		require.Equal(t, want, back, "and it reads back as the lifetime configured")
+	}
+}
+
+func TestInstanceRoute(t *testing.T) {
+	f := newFixture(t)
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/instance", user: "alice"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.Equal(t, "test", out["authProvider"])
+	ret := out["retention"].(map[string]any)
+	require.Equal(t, "7d", ret["default"])
+	require.Equal(t, []any{"1d", "7d"}, ret["presets"])
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/instance", user: "nobody"})
+	require.Equal(t, 401, rr.Code, "authenticated like the rest of the API")
+}

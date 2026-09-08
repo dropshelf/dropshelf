@@ -108,6 +108,9 @@ func operations() map[string]operation {
 	return map[string]operation{
 		"getMe": {summary: "Current user",
 			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized}},
+		"getInstance": {summary: "Instance settings the dashboard needs",
+			description: "Auth mode, retention rules, upload limits and token lifetimes. Public consequences of the configuration, no secrets.",
+			responses:   object{"200": response("The instance.", ref("Instance")), "401": unauthorized}},
 		"checkSlug": {summary: "Is this slug available?",
 			description: "200 either way: an unavailable name is an answer, not an error.",
 			params:      []object{pathParam("slug", "The name to check.")},
@@ -251,6 +254,20 @@ func components(sessionCookie string) object {
 			"AdminUser": schema([]string{"id", "email", "name", "admin", "disabledAt", "createdAt", "lastLoginAt"}, object{
 				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
 				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
+			}),
+			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens"}, object{
+				"version":      str("The server build."),
+				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
+				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
+				"retention": schema([]string{"default", "presets", "maxCustom", "allowPinned"}, object{
+					"default": str("e.g. 7d"), "presets": arrayOf(str("")), "maxCustom": str("e.g. 365d"), "allowPinned": object{"type": "boolean"},
+				}),
+				"limits": schema([]string{"maxZipBytes", "maxFiles", "maxFileBytes", "maxTotalBytes", "maxSitesPerUser"}, object{
+					"maxZipBytes": object{"type": "integer", "format": "int64"}, "maxFiles": object{"type": "integer"},
+					"maxFileBytes": object{"type": "integer", "format": "int64"}, "maxTotalBytes": object{"type": "integer", "format": "int64"},
+					"maxSitesPerUser": object{"type": "integer", "description": "0 means unlimited."},
+				}),
+				"tokens": schema([]string{"defaultTTL", "maxTTL"}, object{"defaultTTL": str("e.g. 90d"), "maxTTL": str("e.g. 365d")}),
 			}),
 		},
 	}

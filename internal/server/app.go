@@ -30,6 +30,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 	"github.com/dropshelf/dropshelf/internal/store/postgres"
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
+	"github.com/dropshelf/dropshelf/internal/version"
 )
 
 const (
@@ -337,6 +338,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		TokenMaxTTL:     cfg.Tokens.MaxTTL.D(),
 		OnUserChange:    authn.onUserChange,
 		Draining:        draining,
+		Instance:        api.InstanceFromConfig(cfg, version.Version),
 	})
 
 	// The discovery document is built once, from the same base URL the cookie codec's scheme is read

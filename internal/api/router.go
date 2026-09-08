@@ -34,6 +34,10 @@ type Deps struct {
 	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
 
 	Draining <-chan struct{} // closed when the process is draining; ends long polls early. May be nil
+
+	// Instance is what GET /api/v1/instance answers. It is built once, by the wiring, because none of
+	// the configuration behind it can change without a restart.
+	Instance InstanceRepr
 }
 
 type handlers struct{ Deps }
@@ -61,6 +65,7 @@ type route struct {
 func (h *handlers) routes() []route {
 	return []route{
 		{"GET", "/api/v1/me", "getMe", h.me},
+		{"GET", "/api/v1/instance", "getInstance", h.instance},
 		{"GET", "/api/v1/slugs/{slug}", "checkSlug", h.slugAvailability},
 		{"GET", "/api/v1/sites", "listSites", h.listSites},
 		{"POST", "/api/v1/sites", "createSite", h.createSite},

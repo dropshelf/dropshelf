@@ -20,9 +20,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dropshelf/dropshelf/internal/api"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
+	"github.com/dropshelf/dropshelf/internal/version"
 )
 
 // quietLogger keeps the suite's output pristine. Build logs a warning for the none auth provider on
@@ -135,6 +137,29 @@ func TestBuildAndServe(t *testing.T) {
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	require.Equal(t, 200, mrr.Code)
 	require.Contains(t, mrr.Body.String(), "dropshelf_build_info")
+}
+
+// The dashboard renders its retention selector, its upload limits and its token form from
+// GET /api/v1/instance. A Build that did not fill Deps.Instance would answer an all-zero document,
+// which no test inside the api package can catch, and the dashboard would offer a zero-byte upload
+// limit and no retention at all. The values have to be this instance's own configuration and this
+// binary's version.
+func TestBuildWiresTheInstanceDocumentFromTheConfig(t *testing.T) {
+	c := devConfig(t)
+	app := buildApp(t, c)
+	rr := do(app.Handler(), "GET", "drop.localhost:8080", "/api/v1/instance", nil, nil)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	var got api.InstanceRepr
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+
+	require.Equal(t, version.Version, got.Version)
+	require.NotEmpty(t, got.Version)
+	require.Equal(t, "none", got.AuthProvider, "the mode buildAuth switched on")
+	require.Equal(t, "drop.localhost", got.BaseDomain, "the domain sites are served under")
+	require.Equal(t, "7d", got.Retention.Default)
+	require.Equal(t, int64(c.Deploy.MaxZipBytes), got.Limits.MaxZipBytes, "the same limit the upload gate enforces")
+	require.Equal(t, c.Limits.MaxSitesPerUser, got.Limits.MaxSitesPerUser)
+	require.Equal(t, api.InstanceFromConfig(c, version.Version), got, "and every other field of the same configuration")
 }
 
 // The reaper must wait twice the slug cache TTL before purging a soft-deleted site: every replica's
