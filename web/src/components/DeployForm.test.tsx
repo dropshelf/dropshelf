@@ -83,6 +83,35 @@ test('warns about a missing index.html and blocks over the limits', async () => 
   expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
 })
 
+// The other two folder limits are branches of their own. The client check exists so that nobody
+// spends a minute zipping something the server was always going to refuse, so each branch has to
+// refuse on its own: these two raise every other limit, leaving the one under test as the only
+// thing that can fire.
+test('blocks a folder over the total-bytes limit', async () => {
+  stubAvailability({})
+  const roomy = { ...instance, limits: { ...instance.limits, maxFiles: 100, maxFileBytes: 10_000, maxTotalBytes: 1000 } }
+  const total = summarize([
+    { path: 'index.html', file: new File([new Uint8Array(600)], 'index.html') },
+    { path: 'a.css', file: new File([new Uint8Array(900)], 'a.css') },
+  ])
+  renderApp(<DeployForm collection={total} instance={roomy} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('alert')).toHaveTextContent(/total 1\.5 kB.*limit is 1\.0 kB/)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+})
+
+// The per-file message names the file, because that is the one the reader has to find and remove.
+test('blocks a folder holding a file over the per-file limit and names it', async () => {
+  stubAvailability({})
+  const roomy = { ...instance, limits: { ...instance.limits, maxFiles: 100, maxTotalBytes: 1_000_000, maxFileBytes: 1000 } }
+  const oneBig = summarize([
+    { path: 'index.html', file: new File(['<h1>'], 'index.html') },
+    { path: 'img/hero.png', file: new File([new Uint8Array(2500)], 'hero.png') },
+  ])
+  renderApp(<DeployForm collection={oneBig} instance={roomy} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('alert')).toHaveTextContent(/img\/hero\.png is 2\.5 kB.*per-file limit is 1\.0 kB/)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+})
+
 test('a zip is summarised by name and blocked when it is over the zip limit', async () => {
   stubAvailability({})
   const zip: Collection = { kind: 'zip', file: new File([new Uint8Array(2500)], 'site.zip', { type: 'application/zip' }) }

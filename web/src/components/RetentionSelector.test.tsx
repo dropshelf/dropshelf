@@ -88,6 +88,58 @@ test('a value changed from outside moves the selection', () => {
   expect(onChange).not.toHaveBeenCalled()
 })
 
+// The reader's own edit is remembered for one reason: the parent echoes it back as a new value, and
+// that echo must not undo the edit. The memory has to end there. A marker that outlived its echo
+// would go on suppressing real updates, leaving one policy checked while the form submitted another,
+// with nothing on screen having visibly changed at the moment Deploy was pressed.
+test('a remembered local edit suppresses its own echo and nothing after it', async () => {
+  function Host() {
+    const [value, setValue] = useState('7d')
+    return (
+      <>
+        <RetentionSelector value={value} onChange={setValue} rules={rules} from={from} />
+        <p>{`value ${value}`}</p>
+        {['pinned', '30d', '45d', '60d'].map((v) => (
+          <button key={v} type="button" onClick={() => setValue(v)}>{`push ${v}`}</button>
+        ))}
+      </>
+    )
+  }
+  // The host mirrors value the way a real parent does, so every local edit produces its own echo,
+  // and the buttons stand for the updates that arrive from somewhere else.
+  render(<Host />)
+  const push = (v: string) => userEvent.click(screen.getByRole('button', { name: `push ${v}` }))
+  const editDays = async (n: string) => {
+    const days = screen.getByRole('spinbutton', { name: /days/i })
+    await userEvent.clear(days)
+    await userEvent.type(days, n)
+  }
+
+  await userEvent.click(screen.getByRole('radio', { name: 'Custom' }))
+  await editDays('45')
+  expect(screen.getByText('value 45d')).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
+
+  await push('pinned')
+  expect(screen.getByRole('radio', { name: 'Pinned' })).toBeChecked()
+  // This update repeats the value the reader last asked for, but it is not that edit's echo: the echo
+  // was already taken by the pinned update before it, so the controls have to move.
+  await push('45d')
+  expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: 'Pinned' })).not.toBeChecked()
+  expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(45)
+
+  // Once more in a row, because a marker that is only refreshed rather than consumed would let the
+  // same shape through on the next edit.
+  await editDays('60')
+  await push('30d')
+  expect(screen.getByRole('radio', { name: '30 days' })).toBeChecked()
+  await push('60d')
+  expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '30 days' })).not.toBeChecked()
+  expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(60)
+})
+
 test('every radio carries its own accessible name and both selectors on a page stay separate', () => {
   const { container } = render(
     <>

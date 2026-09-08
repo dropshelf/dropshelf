@@ -49,8 +49,14 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
   // retention arrives, and typing 7 on the way to 70 must not close the days field just because 7d
   // happens to be one of the chips. seen is the value the last render was given, so a difference is
   // a change and not a re-render, and asked is the last value this component itself asked for.
+  //
+  // asked is spent by the first change that arrives after the edit, which is the echo of that edit
+  // and the only thing it is there to suppress. Keeping it any longer would suppress a later update
+  // that happened to carry the same value, and the reader would be left looking at one policy while
+  // the form submitted another.
   if (seen !== value) {
     setSeen(value)
+    setAsked(null)
     if (value !== asked) {
       setMode(modeOf(value))
       setDays(String(daysFor(value)))
