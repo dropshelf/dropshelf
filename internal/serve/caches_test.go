@@ -1,9 +1,11 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http/httptest"
 	"strconv"
 	"strings"
@@ -137,6 +139,62 @@ func TestManifestCacheFetchesOnceUnderConcurrency(t *testing.T) {
 
 	_, err = c.Get(context.Background(), "S", "missing")
 	require.ErrorIs(t, err, blob.ErrNotFound)
+}
+
+// memManifestBlob answers every Get from memory with one manifest body and counts the Gets. See
+// memBlob in handler_test.go for why a flight this short is what makes the interleaving below visible.
+type memManifestBlob struct {
+	blob.Store
+	body []byte
+	gets atomic.Int32
+}
+
+func (m *memManifestBlob) Get(_ context.Context, key string, _ blob.GetOptions) (*blob.Object, error) {
+	m.gets.Add(1)
+	return &blob.Object{Info: blob.Info{Key: key, Size: int64(len(m.body)), ContentType: "application/json"},
+		Body: io.NopCloser(bytes.NewReader(m.body))}, nil
+}
+
+// TestManifestCacheFetchesOnceWhenAFlightArrivesLate covers the interleaving the test above cannot
+// reach reliably: a caller that misses the cache, is descheduled, and reaches its flight only after an
+// earlier flight has finished and cached the deploy. singleflight collapses the callers that overlap
+// one flight and nothing more, so the flight itself has to look in the cache before it fetches. Each
+// round is a cold deploy id, so the expected count is exact: remove that read from ManifestCache.Get
+// and this fails.
+func TestManifestCacheFetchesOnceWhenAFlightArrivesLate(t *testing.T) {
+	m := deploy.Manifest{Version: 1, DeployID: "D", FileCount: 1, TotalBytes: 1,
+		Files: map[string]deploy.FileEntry{"index.html": {Size: 1, SHA256: "x", ContentType: "text/html"}}}
+	body, err := json.Marshal(m)
+	require.NoError(t, err)
+	b := &memManifestBlob{body: body}
+	c := NewManifestCache(b, 1<<20, nil)
+
+	const rounds, callers = 200, 24
+	for r := 0; r < rounds; r++ {
+		deployID := "D" + strconv.Itoa(r)
+		// The callers wait on one channel and are released together, which puts them all in the cache
+		// read at the same moment and leaves some of them arriving at the flight after it is over.
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < callers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-release
+				got, err := c.Get(context.Background(), "S", deployID)
+				if err != nil {
+					t.Errorf("round %d: %v", r, err)
+					return
+				}
+				if got.Files["index.html"].SHA256 != "x" {
+					t.Errorf("round %d: wrong manifest", r)
+				}
+			}()
+		}
+		close(release)
+		wg.Wait()
+	}
+	require.Equal(t, int32(rounds), b.gets.Load(), "one bucket Get per deploy, however the callers interleaved")
 }
 
 // putManifest writes a manifest for siteID/deployID and returns its encoded length.

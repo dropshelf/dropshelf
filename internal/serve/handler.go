@@ -271,6 +271,15 @@ func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntr
 	}
 	h.cacheMiss()
 	v, err, _ := h.sf.Do(key, func() (any, error) {
+		// The cache is read a second time here, inside the flight, and the read above is not enough on
+		// its own. A caller that misses above can be descheduled before it reaches Do; by the time it
+		// arrives an earlier flight may have finished and cached the object, and singleflight collapses
+		// only the callers that overlap one flight, so this one would start a fresh flight and fetch a
+		// key already in memory. Reading here closes that window: at most one fetch per key. The miss
+		// counted above stands, since the caller did miss the cache when it looked.
+		if o, ok := h.objects.Get(key); ok {
+			return o.data, nil
+		}
 		fctx, cancel := flightContext(ctx)
 		defer cancel()
 		start := time.Now()

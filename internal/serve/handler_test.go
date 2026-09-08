@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,8 +10,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -315,6 +318,66 @@ func TestServeSingleflight(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest and object each fetched exactly once for 25 concurrent misses")
+}
+
+// memBlob answers every Get from memory and counts them. A flight over the fs driver spends
+// microseconds opening and reading a file, which is long enough to hide the interleaving the test
+// below is hunting: a caller that has already read the cache and misses, and reaches the flight only
+// after an earlier flight has finished and cached the key. Answering from memory makes a flight about
+// as short as the step between that read and the flight, which is what makes the second fetch likely
+// enough to catch.
+type memBlob struct {
+	blob.Store
+	data []byte
+	gets atomic.Int32
+}
+
+func (m *memBlob) Get(_ context.Context, key string, _ blob.GetOptions) (*blob.Object, error) {
+	m.gets.Add(1)
+	return &blob.Object{Info: blob.Info{Key: key, Size: int64(len(m.data)), ContentType: "text/plain"},
+		Body: io.NopCloser(bytes.NewReader(m.data))}, nil
+}
+
+// TestObjectCacheFetchesOnceUnderConcurrency is the object cache's half of the invariant the design
+// rests on: one key costs one bucket Get, however the callers interleave. TestServeSingleflight above
+// covers the callers that overlap one flight, which singleflight collapses on its own. The case here
+// is the other one, a caller that misses the cache and reaches its flight late, and only many rounds
+// of many callers make it likely; each round is a cold key, so the expected count is exact. Remove the
+// cache read inside the flight in cachedBytes and this fails.
+func TestObjectCacheFetchesOnceUnderConcurrency(t *testing.T) {
+	const body = "the object's bytes"
+	b := &memBlob{data: []byte(body)}
+	h := New(Config{MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20}, nil, nil, b, nil, nil, nil,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	const rounds, callers = 200, 24
+	e := deploy.FileEntry{Size: int64(len(body)), SHA256: "x", ContentType: "text/plain"}
+	ctx := context.Background()
+	for r := 0; r < rounds; r++ {
+		key := "objects/round-" + strconv.Itoa(r)
+		// The callers wait on one channel and are released together, which puts them all in the cache
+		// read at the same moment and leaves some of them arriving at the flight after it is over.
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := 0; i < callers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-release
+				data, err := h.cachedBytes(ctx, key, e)
+				if err != nil {
+					t.Errorf("round %d: %v", r, err)
+					return
+				}
+				if string(data) != body {
+					t.Errorf("round %d: got %q", r, data)
+				}
+			}()
+		}
+		close(release)
+		wg.Wait()
+	}
+	require.Equal(t, int32(rounds), b.gets.Load(), "one bucket Get per key, however the callers interleaved")
 }
 
 // The object cache's flight answers to the same rule as the manifest cache's: the visitor who
