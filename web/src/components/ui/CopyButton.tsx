@@ -1,0 +1,53 @@
+import { useEffect, useState } from 'react'
+import Button from './Button'
+
+type Copied = 'no' | 'yes' | 'failed'
+
+/**
+ * Feedback is one copy's answer, numbered. The number is what makes a second copy a new piece of
+ * state rather than the same one written again: without it, setting 'yes' over 'yes' changes nothing,
+ * React does not re-render, and the timer below goes on counting down from the first click.
+ */
+type Feedback = { state: Copied; nth: number }
+
+/**
+ * CopyButton is the dashboard's one copy control: the result card copies a site's address with it and
+ * the tokens page copies a plaintext that is shown once. Both need the same three answers, and a
+ * clipboard that refuses is the reason it is one component rather than two handlers.
+ *
+ * The idle label is the caller's, because only the caller knows what is being copied and that is
+ * what a screen reader announces: "Copy URL" and "Copy token" name their object. The other two are
+ * not the caller's. They are about the copy rather than about the thing copied, and they read the
+ * same wherever it happens.
+ */
+export default function CopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState<Feedback>({ state: 'no', nth: 0 })
+  const labels: Record<Copied, string> = { no: label, yes: 'Copied', failed: 'Copy did not work' }
+
+  // The label goes back on its own. The timer is cleared when the button goes away, so a result the
+  // reader has already moved on from cannot set state, and each copy gets its own two seconds
+  // because the effect runs again for every numbered answer.
+  useEffect(() => {
+    if (copied.state === 'no') return
+    const timer = setTimeout(() => setCopied((c) => ({ state: 'no', nth: c.nth })), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  async function copy() {
+    let state: Copied = 'yes'
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      // The Clipboard API is missing outside a secure context and a browser may refuse the write, so
+      // the button says so instead of leaving a click that did nothing.
+      state = 'failed'
+    }
+    setCopied((c) => ({ state, nth: c.nth + 1 }))
+  }
+
+  return (
+    <Button variant="secondary" onClick={() => void copy()}>
+      {labels[copied.state]}
+    </Button>
+  )
+}
