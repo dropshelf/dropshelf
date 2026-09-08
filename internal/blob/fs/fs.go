@@ -82,18 +82,21 @@ func (f *FS) Put(ctx context.Context, key string, r io.Reader, size int64, opts 
 	if err == nil {
 		err = os.Chmod(tmp.Name(), filePerm)
 	}
+	// On every failure below, the scratch file is removed on a best effort basis: the error being
+	// returned is what went wrong, and a scratch file that also resists removal adds nothing a caller
+	// could act on. It is left under tmp/, which List does not read and no key can name.
 	if err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	// The metadata lands first. An interruption between the two renames leaves an unreferenced meta
 	// file, which nothing reads, rather than a readable object whose content type is missing.
 	if err := writeFileAtomic(f.tmp, meta, []byte(opts.ContentType)); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	if err := os.Rename(tmp.Name(), obj); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	return nil
@@ -118,7 +121,8 @@ func writeFileAtomic(scratch, path string, data []byte) error {
 		err = os.Rename(tmp.Name(), path)
 	}
 	if err != nil {
-		os.Remove(tmp.Name())
+		// Best effort for the same reason as in Put: err is what the caller needs.
+		_ = os.Remove(tmp.Name())
 		return err
 	}
 	return nil
@@ -172,7 +176,9 @@ func (f *FS) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.O
 	var body io.ReadCloser = fh
 	if rg := opts.Range; rg != nil {
 		if rg.Start < 0 || rg.Start >= info.Size {
-			fh.Close()
+			// The handle was only opened for reading and nothing has been read from it, so closing it
+			// can report nothing the caller needs alongside the error being returned.
+			_ = fh.Close()
 			return nil, fmt.Errorf("fs: range start %d outside object of %d bytes", rg.Start, info.Size)
 		}
 		end := rg.End
@@ -180,7 +186,7 @@ func (f *FS) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.O
 			end = info.Size - 1
 		}
 		if _, err := fh.Seek(rg.Start, io.SeekStart); err != nil {
-			fh.Close()
+			_ = fh.Close()
 			return nil, err
 		}
 		body = struct {

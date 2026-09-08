@@ -181,13 +181,18 @@ func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, siteID, deplo
 	if err != nil {
 		return FileEntry{}, 0, fmt.Errorf("open %s: %w", e.Path, err)
 	}
-	defer rc.Close()
+	// The zip entry reader is read-only, so its close reports nothing about the bytes already read.
+	defer func() { _ = rc.Close() }()
 	spool, err := os.CreateTemp(u.SpoolDir, "inflate-*")
 	if err != nil {
 		return FileEntry{}, 0, err
 	}
-	defer os.Remove(spool.Name())
-	defer spool.Close()
+	// Both are best effort. This function has its result by the time these run, and neither a failed
+	// close nor a failed removal changes it or is something a caller could act on. A spool file that
+	// survives a failed removal is bounded to one process lifetime, because the spool directory is
+	// emptied at startup.
+	defer func() { _ = os.Remove(spool.Name()) }()
+	defer func() { _ = spool.Close() }()
 
 	n, sum, sniff, err := inflate(rc, e.DeclaredSize, limits.MaxFileBytes, spool)
 	if err != nil {

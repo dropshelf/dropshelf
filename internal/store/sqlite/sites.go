@@ -53,7 +53,9 @@ func scanSite(r scanner) (*store.Site, error) {
 }
 
 func scanSites(rows *sql.Rows) ([]store.Site, error) {
-	defer rows.Close()
+	// rows.Err below is what reports a failure in the iteration; Close only releases the connection
+	// and repeats that same error, so it has nothing of its own to say.
+	defer func() { _ = rows.Close() }()
 	var out []store.Site
 	for rows.Next() {
 		s, err := scanSite(rows)

@@ -50,7 +50,9 @@ func (r *tokens) ListByUser(ctx context.Context, userID string) ([]store.Token, 
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	// rows.Err below is what reports a failure in the iteration; Close only releases the connection
+	// and repeats that same error, so it has nothing of its own to say.
+	defer func() { _ = rows.Close() }()
 	var out []store.Token
 	for rows.Next() {
 		t, err := scanToken(rows)

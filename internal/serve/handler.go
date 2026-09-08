@@ -200,7 +200,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// The manifest is the authority for size, so the reader never needs a Head to learn it.
 	rd := blob.NewRangeReader(r.Context(), h.blob, key, res.Entry.Size)
-	defer rd.Close()
+	// RangeReader.Close only releases the read-only body it holds and always reports nil.
+	defer func() { _ = rd.Close() }()
 	http.ServeContent(w, r, "", modTime, rd)
 }
 
@@ -261,7 +262,8 @@ func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntr
 		if err != nil {
 			return nil, err
 		}
-		defer obj.Body.Close()
+		// A read-only body, closed once its bytes are in hand; its close says nothing about them.
+		defer func() { _ = obj.Body.Close() }()
 		data, err := io.ReadAll(io.LimitReader(obj.Body, e.Size+1))
 		if err != nil {
 			return nil, err
@@ -316,7 +318,7 @@ func (h *Handler) streamCustom404(w http.ResponseWriter, r *http.Request, key st
 		return
 	}
 	rd := blob.NewRangeReader(r.Context(), h.blob, key, e.Size)
-	defer rd.Close()
+	defer func() { _ = rd.Close() }()
 	// The status is already out, so a read that fails here can only be logged. The response is short
 	// of its Content-Length, which is what tells the client it was truncated.
 	if _, err := io.Copy(w, rd); err != nil {

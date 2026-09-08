@@ -65,7 +65,9 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 		if err != nil {
 			return nil, err
 		}
-		defer obj.Body.Close()
+		// A read-only body: the manifest has been read out of it and its close reports nothing about
+		// the manifest.
+		defer func() { _ = obj.Body.Close() }()
 		body, err := io.ReadAll(obj.Body)
 		if err != nil {
 			return nil, err

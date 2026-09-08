@@ -464,8 +464,11 @@ func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.
 	}
 	go func() {
 		defer s.release()
-		defer os.Remove(f.Name())
-		defer f.Close()
+		// The upload has finished reading the spooled zip by the time these run, and nothing is
+		// waiting on this goroutine's outcome, so a failed removal or close has nowhere to be
+		// reported. The spool directory is emptied at startup, which bounds the leak.
+		defer func() { _ = os.Remove(f.Name()) }()
+		defer func() { _ = f.Close() }()
 		s.run(site, dep, zr, insp, isNew)
 	}()
 }
@@ -627,13 +630,13 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		return
 	}
 	live := false
-	switch {
-	case fresh.Status == store.DeployLive:
+	switch fresh.Status {
+	case store.DeployLive:
 		// The flip committed and then reported an error, so this deploy is what the site serves.
 		// Neither its row nor the objects behind it are ours to remove.
 		live = true
 		s.Log.Warn("deploy reported a failure after it went live, leaving it alone", "deploy", deployID, "error", cause)
-	case fresh.Status == store.DeployFailed:
+	case store.DeployFailed:
 		// The janitor claimed the lapsed lease and failed the deploy first. Its row already carries a
 		// cause, and once its purge pass has run a purged_at as well. Writing over them would replace
 		// the explanation with this run's and hand a purged deploy back to the purge pass.

@@ -44,7 +44,8 @@ func Open(url string) (*DB, error) {
 	}
 	db.SetMaxOpenConns(4)
 	if err := db.Ping(); err != nil {
-		db.Close()
+		// The ping failure is what Open reports; a pool that also fails to close adds nothing to it.
+		_ = db.Close()
 		return nil, fmt.Errorf("sqlite: ping: %w", err)
 	}
 	return &DB{db: db, q: db}, nil

@@ -33,6 +33,9 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, det
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
+	// The status is already on the wire, so a write that fails here cannot be answered, only
+	// reported, and this signature has nowhere to report it: every caller is a handler that has
+	// finished. The encoding itself cannot fail, because Problem is four strings and an int.
 	_ = json.NewEncoder(w).Encode(Problem{Type: "about:blank", Title: title, Status: status, Detail: detail, Instance: r.URL.Path})
 }
 
@@ -91,6 +94,10 @@ func writeErr(w http.ResponseWriter, r *http.Request, err error) {
 	WriteProblem(w, r, status, title, detail)
 }
 
+// writeJSON writes v as the body of a success response. The status is committed before v is
+// encoded, so as in WriteProblem a failed write has nowhere to be reported. Every v that reaches
+// here is a repr type built from plain fields, so the encoding cannot fail either; a future one
+// holding a channel, a func or a NaN would need this to buffer first and answer 500 instead.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

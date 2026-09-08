@@ -68,7 +68,11 @@ func (r *RangeReader) Seek(offset int64, whence int) (int64, error) {
 
 func (r *RangeReader) closeBody() {
 	if r.body != nil {
-		r.body.Close()
+		// The body is a read-only stream being discarded, either because Read is about to open the
+		// next range or because the reader is closing. Nothing was written through it, so its close
+		// has no outcome to report: Read has no way to return one without failing a read that
+		// succeeded, and Close's own nil says the same thing to every caller.
+		_ = r.body.Close()
 		r.body, r.bodyOff = nil, -1
 	}
 }

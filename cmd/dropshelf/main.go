@@ -22,14 +22,20 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
 
+// run dispatches the subcommand and returns the process exit code.
+//
+// A command line binary's stdout and stderr are the only channel it has for reporting anything, so a
+// write to one of them that fails cannot be reported anywhere: every fmt.Fprint here and below
+// discards its error for that reason. The exception is the openapi document, which is this command's
+// whole output rather than a message about it, and is checked.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: dropshelf <version|migrate|serve|backup|openapi> [--config path] [args]")
+		_, _ = fmt.Fprintln(stderr, "usage: dropshelf <version|migrate|serve|backup|openapi> [--config path] [args]")
 		return 2
 	}
 	switch args[0] {
 	case "version":
-		fmt.Fprintf(stdout, "dropshelf %s (%s)\n", version.Version, version.Commit)
+		_, _ = fmt.Fprintf(stdout, "dropshelf %s (%s)\n", version.Version, version.Commit)
 		return 0
 	case "migrate", "serve", "backup":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -40,7 +46,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		cfg, err := config.Load(*path, os.LookupEnv)
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		if args[0] == "migrate" {
@@ -48,7 +54,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if args[0] == "backup" {
 			if fs.NArg() != 1 {
-				fmt.Fprintln(stderr, "usage: dropshelf backup [--config path] <destination>")
+				_, _ = fmt.Fprintln(stderr, "usage: dropshelf backup [--config path] <destination>")
 				return 2
 			}
 			return backup(cfg, fs.Arg(0), stdout, stderr)
@@ -58,18 +64,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 		// The server URL is a placeholder: the served /openapi.json substitutes the instance's own.
 		b, err := api.OpenAPIYAML("https://drop.example.com")
 		if err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		// make openapi redirects stdout into api/openapi.yaml, so a discarded write error would leave a
 		// truncated document behind an exit code of zero.
 		if _, err := stdout.Write(b); err != nil {
-			fmt.Fprintln(stderr, err)
+			_, _ = fmt.Fprintln(stderr, err)
 			return 1
 		}
 		return 0
 	default:
-		fmt.Fprintf(stderr, "unknown command %q\n", args[0])
+		_, _ = fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
 	}
 }
@@ -79,15 +85,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 func migrate(cfg *config.Config, stdout, stderr io.Writer) int {
 	st, err := server.OpenStore(cfg)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer st.Close()
 	if err := st.Migrate(context.Background()); err != nil {
-		fmt.Fprintln(stderr, err)
+		// The migration failure is what this command reports, so a close that fails on the way out
+		// carries nothing an operator can act on beyond it.
+		_ = st.Close()
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintln(stdout, "migrations applied")
+	// Closing a sqlite store checkpoints the WAL, so a failure here means the new schema is not yet
+	// durable in the main database file. A migration that is not durable has not been applied, and
+	// the next thing to run is a deployment that assumes it has, so this is reported rather than
+	// swallowed.
+	if err := st.Close(); err != nil {
+		_, _ = fmt.Fprintln(stderr, err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, "migrations applied")
 	return 0
 }
 
@@ -96,22 +112,29 @@ func migrate(cfg *config.Config, stdout, stderr io.Writer) int {
 func backup(cfg *config.Config, path string, stdout, stderr io.Writer) int {
 	st, err := server.OpenStore(cfg)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer st.Close()
+	// Unlike migrate, a close failure here cannot make this command's output wrong: Backup writes a
+	// complete database file of its own and has returned by the time this runs. So it is a warning on
+	// stderr and not an exit code, because the file the operator asked for is there either way.
+	defer func() {
+		if err := st.Close(); err != nil {
+			_, _ = fmt.Fprintln(stderr, "warning: closing the store:", err)
+		}
+	}()
 	b, ok := st.(interface {
 		Backup(context.Context, string) error
 	})
 	if !ok {
-		fmt.Fprintf(stderr, "database.driver %s does not support dropshelf backup\n", cfg.Database.Driver)
+		_, _ = fmt.Fprintf(stderr, "database.driver %s does not support dropshelf backup\n", cfg.Database.Driver)
 		return 1
 	}
 	if err := b.Backup(context.Background(), path); err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	fmt.Fprintf(stdout, "backup written to %s\n", path)
+	_, _ = fmt.Fprintf(stdout, "backup written to %s\n", path)
 	return 0
 }
 
@@ -125,13 +148,23 @@ func serve(cfg *config.Config, log *slog.Logger, stderr io.Writer) int {
 	}
 	app, err := server.Build(ctx, cfg, log)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
+		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	defer app.Close()
 	log.Info("effective configuration", "config", fmt.Sprintf("%+v", cfg.Redacted()))
-	if err := app.Run(ctx); err != nil {
-		fmt.Fprintln(stderr, err)
+	runErr := app.Run(ctx)
+	// Run returns after the listeners have drained and every background deploy has finished, so this
+	// is where the store is closed. Closing a sqlite store checkpoints the WAL, and a failure means
+	// the writes of the run that just ended are not yet durable in the main database file: it is
+	// logged, and when the run itself succeeded it becomes what this command exits on.
+	if err := app.Close(); err != nil {
+		log.Error("closing the store", "error", err)
+		if runErr == nil {
+			runErr = err
+		}
+	}
+	if runErr != nil {
+		_, _ = fmt.Fprintln(stderr, runErr)
 		return 1
 	}
 	return 0

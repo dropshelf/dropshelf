@@ -45,7 +45,8 @@ func Open(url string) (*DB, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := db.PingContext(ctx); err != nil {
-		db.Close()
+		// The ping failure is what Open reports; a pool that also fails to close adds nothing to it.
+		_ = db.Close()
 		return nil, fmt.Errorf("postgres: ping: %w", err)
 	}
 	return &DB{db: db, q: db}, nil
