@@ -21,7 +21,15 @@ GOLANGCI_LINT_INSTALL := $(if $(filter file,$(origin GOLANGCI_LINT)),yes,no)
 LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev) \
            -X github.com/dropshelf/dropshelf/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
-.PHONY: build test test-integration lint run smoke openapi
+# WEB is the dashboard's own project. Nothing in the Go build depends on the targets below: when
+# internal/web/dist holds no build, internal/web serves a committed placeholder page that says to run
+# make web, so a checkout where nobody has ever run Node still builds, tests and lints.
+#
+# Every target here has to be phony, web most of all: a directory of that name exists, so make would
+# otherwise decide the target was already up to date and run nothing.
+WEB := web
+
+.PHONY: build test test-integration lint run smoke openapi web web-deps web-test web-lint dev
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -53,3 +61,25 @@ run: build
 
 smoke: build
 	./scripts/smoke.sh
+
+# Installs the dashboard's dependencies from the lockfile, which is the pin: nothing else names a
+# version of Node or of a package.
+web-deps:
+	cd $(WEB) && npm ci
+
+# Vite writes into internal/web/dist, which it empties first, .gitkeep included. A plugin in
+# vite.config.ts puts that file back after every build, however the build was started, so the embed
+# pattern still has something to match in a checkout whose build is later removed.
+web:
+	cd $(WEB) && npm run build
+
+web-test:
+	cd $(WEB) && npm test
+
+web-lint:
+	cd $(WEB) && npm run lint
+
+# dev runs the Go server on 8080 and Vite on 5173; open http://drop.localhost:5173. Vite proxies the
+# API to the Go server, so both hot reload and real responses are available. Stop with Ctrl-C.
+dev: build
+	@trap 'kill 0' EXIT; ./bin/dropshelf serve --config deploy/dev/config.yaml & cd $(WEB) && npm run dev

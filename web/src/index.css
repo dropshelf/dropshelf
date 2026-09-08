@@ -1,0 +1,12 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand: #0969da;
+  --color-ink: #1f2328;
+  --color-muted: #57606a;
+  --color-amber: #9a6700;
+  --color-red: #cf222e;
+}
+
+html, body, #root { height: 100%; }
+body { @apply bg-gray-50 text-ink antialiased; }

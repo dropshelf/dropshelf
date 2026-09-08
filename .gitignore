@@ -10,3 +10,8 @@ bin/
 # .gitkeep is committed and everything Vite writes beside it is ignored.
 internal/web/dist/*
 !internal/web/dist/.gitkeep
+web/node_modules/
+web/coverage/
+test/e2e/node_modules/
+test/e2e/test-results/
+test/e2e/playwright-report/
