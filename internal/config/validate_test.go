@@ -183,6 +183,12 @@ func TestValidateRequiresPositiveTokenTTLAndTimeouts(t *testing.T) {
 	require.ErrorContains(t, err, "tokens.maxTTL must be positive")
 	require.ErrorContains(t, err, "server.timeouts.readHeader must be positive")
 	require.ErrorContains(t, err, "server.timeouts.idle must be positive")
+
+	// A zero default is the TTL every token created without an explicit expiresIn would get, so it
+	// would hand out tokens that are already expired.
+	c = valid()
+	c.Tokens.DefaultTTL = 0
+	require.ErrorContains(t, Validate(c), "tokens.defaultTTL must be positive")
 }
 
 func TestIsDev(t *testing.T) {

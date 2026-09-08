@@ -16,6 +16,23 @@ storage:
     root: .dropshelf-dev/blobs
 auth:
   provider: none
+# For a real identity provider, a local Dex or an Auth0 tenant, replace the auth block with:
+# auth:
+#   provider: oidc
+#   oidc:
+#     issuer: https://your-tenant.eu.auth0.com/
+#     clientId: your-client-id
+#     clientSecret: your-client-secret
+#   admins:
+#     emails: [you@example.com]
+#   session:
+#     secrets: [a-secret-of-at-least-32-characters]   # the first signs, all of them verify
+#
+# Keep the two secrets out of the file by setting DROPSHELF_AUTH_OIDC_CLIENT_SECRET and
+# DROPSHELF_AUTH_SESSION_SECRETS in the environment instead; they override the keys above. An
+# environment reference written into a value works too, but the expansion runs over the whole file
+# before the YAML is parsed, comments included, so naming an unset variable even in a commented-out
+# block stops the server from starting.
 log:
   level: debug
   format: text

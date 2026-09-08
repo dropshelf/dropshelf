@@ -76,14 +76,10 @@ func TestOpenStoreCreatesTheDatabaseDirectoryForARelativeURL(t *testing.T) {
 }
 
 // Nothing is created for a URL with no directory of its own, and nothing at all for a driver whose
-// URL is not a path.
-func TestOpenStoreLeavesOtherURLsAlone(t *testing.T) {
-	c := devConfig(t)
-	c.Database.Driver = "postgres"
-	c.Database.URL = "postgres://user@host:5432/dropshelf"
-	_, err := OpenStore(c)
-	require.ErrorContains(t, err, "postgres arrives in Plan 2")
-
+// URL is not a path. The postgres branch of OpenStore never calls this, which is the other half of
+// the same rule: only a file: URL names a directory anyone has to make.
+func TestEnsureDBDirLeavesOtherURLsAlone(t *testing.T) {
+	t.Chdir(t.TempDir())
 	require.NoError(t, ensureDBDir("file::memory:"))
 	require.NoError(t, ensureDBDir("file:dropshelf.db?mode=memory"))
 	require.NoError(t, ensureDBDir("postgres://user@host:5432/dropshelf"))
@@ -121,7 +117,15 @@ func TestBuildAndServe(t *testing.T) {
 	require.Equal(t, 200, get("10.0.0.1:8080", "/readyz", nil).Code)
 	require.Equal(t, 404, get("drop.localhost:8080", "/metrics", nil).Code, "metrics only on the metrics listener")
 	require.Equal(t, 200, get("drop.localhost:8080", "/", nil).Code, "placeholder dashboard page")
-	rr := get("drop.localhost:8080", "/api/v1/me", nil)
+	// The discovery routes are public in both auth modes, so they are mounted in none mode too.
+	for _, p := range []string{"/docs", "/docs/agents.md", "/openapi.json", "/llms.txt"} {
+		require.Equal(t, 200, get("drop.localhost:8080", p, nil).Code, p)
+	}
+	// In none mode the login route needs no round trip: it sends the browser straight back.
+	rr := get("drop.localhost:8080", "/auth/login", nil)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Equal(t, "http://drop.localhost:8080/", rr.Header().Get("Location"))
+	rr = get("drop.localhost:8080", "/api/v1/me", nil)
 	require.Equal(t, 200, rr.Code)
 	require.Contains(t, rr.Body.String(), "local@dropshelf.invalid")
 	require.Equal(t, 404, get("nothing.drop.localhost:8080", "/", nil).Code)
@@ -133,22 +137,45 @@ func TestBuildAndServe(t *testing.T) {
 	require.Contains(t, mrr.Body.String(), "dropshelf_build_info")
 }
 
-func TestBuildRejectsUndeliveredDrivers(t *testing.T) {
+// Build must fail rather than start when a dependency it cannot serve without is unreachable: a pod
+// with no store or no identity provider is worse than one that restarts until both answer.
+func TestBuildSurfacesDriverErrors(t *testing.T) {
 	postgres := devConfig(t)
 	postgres.Database.Driver = "postgres"
-	postgres.Database.URL = "postgres://x"
+	postgres.Database.URL = "postgres://nobody@127.0.0.1:1/dropshelf?connect_timeout=1"
 	_, err := Build(context.Background(), postgres, quietLogger())
-	require.ErrorContains(t, err, "Plan 2")
-
-	s3 := devConfig(t)
-	s3.Storage.Driver = "s3"
-	_, err = Build(context.Background(), s3, quietLogger())
-	require.ErrorContains(t, err, "Plan 2")
+	require.Error(t, err, "an unreachable Postgres fails Build rather than serving without a store")
+	require.NotContains(t, err.Error(), "Plan 2")
 
 	oidc := devConfig(t)
 	oidc.Auth.Provider = "oidc"
+	oidc.Auth.OIDC.Issuer = "http://127.0.0.1:1"
+	oidc.Auth.OIDC.ClientID, oidc.Auth.OIDC.ClientSecret = "c", "s"
+	oidc.Auth.Session.Secrets = []string{"0123456789abcdef0123456789abcdef"}
 	_, err = Build(context.Background(), oidc, quietLogger())
-	require.ErrorContains(t, err, "Plan 2")
+	require.Error(t, err, "an unreachable issuer fails Build; the pod restarts until discovery works")
+	require.NotContains(t, err.Error(), "Plan 2")
+}
+
+// The s3 driver is reachable from the wiring. The SDK resolves its configuration and builds a client
+// without contacting the bucket, so this needs no object store; the environment is pinned to nothing
+// so the result does not depend on whatever AWS configuration the machine happens to carry.
+func TestOpenBlobBuildsTheS3Driver(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("AWS_CONFIG_FILE", filepath.Join(dir, "absent-config"))
+	t.Setenv("AWS_SHARED_CREDENTIALS_FILE", filepath.Join(dir, "absent-credentials"))
+	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+
+	c := devConfig(t)
+	c.Storage.Driver = "s3"
+	c.Storage.S3 = config.S3Config{Bucket: "dropshelf-test", Region: "us-east-1",
+		Endpoint: "http://127.0.0.1:1", ForcePathStyle: true, Checksums: "auto"}
+	require.NoError(t, config.Validate(c))
+	bl, err := openBlob(context.Background(), c)
+	require.NoError(t, err)
+	require.NotNil(t, bl)
 }
 
 // TestControlPlaneUnknownPathIsProblemJSON pins the control mux's own fallback: the API router

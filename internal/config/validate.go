@@ -167,6 +167,11 @@ func Validate(c *Config) error {
 	if c.Tokens.MaxTTL.D() <= 0 {
 		ve.add("tokens.maxTTL must be positive")
 	}
+	// A zero defaultTTL is what a token gets when the request names no expiresIn, so it would mint a
+	// token that has already expired and is refused by the very next request that presents it.
+	if c.Tokens.DefaultTTL.D() <= 0 {
+		ve.add("tokens.defaultTTL must be positive")
+	}
 	if c.Tokens.DefaultTTL.D() > c.Tokens.MaxTTL.D() {
 		ve.add("tokens.defaultTTL exceeds tokens.maxTTL")
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	blobfs "github.com/dropshelf/dropshelf/internal/blob/fs"
+	blobs3 "github.com/dropshelf/dropshelf/internal/blob/s3"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/obs"
@@ -27,6 +28,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/serve"
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
+	"github.com/dropshelf/dropshelf/internal/store/postgres"
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
 
@@ -82,7 +84,8 @@ func OpenStore(cfg *config.Config) (store.Store, error) {
 		}
 		return sqlite.Open(cfg.Database.URL)
 	case "postgres":
-		return nil, errors.New("database.driver postgres arrives in Plan 2; use sqlite")
+		// Open pings, so an unreachable database fails here rather than on the first request.
+		return postgres.Open(cfg.Database.URL)
 	default:
 		return nil, fmt.Errorf("unknown database.driver %q", cfg.Database.Driver)
 	}
@@ -118,22 +121,105 @@ func ensureDBDir(raw string) error {
 	return nil
 }
 
-func openBlob(cfg *config.Config) (blob.Store, error) {
+// openBlob builds the configured object store. ctx is the SDK's configuration context for the s3
+// driver, which resolves region and credentials but contacts no bucket, so a wrong bucket name is
+// found by the readiness probe rather than here.
+func openBlob(ctx context.Context, cfg *config.Config) (blob.Store, error) {
 	switch cfg.Storage.Driver {
 	case "fs":
 		return blobfs.New(cfg.Storage.FS.Root)
 	case "s3":
-		return nil, errors.New("storage.driver s3 arrives in Plan 2; use fs")
+		s3 := cfg.Storage.S3
+		return blobs3.New(ctx, blobs3.Config{Bucket: s3.Bucket, Region: s3.Region, Endpoint: s3.Endpoint,
+			Prefix: s3.Prefix, ForcePathStyle: s3.ForcePathStyle, Checksums: s3.Checksums})
 	default:
 		return nil, fmt.Errorf("unknown storage.driver %q", cfg.Storage.Driver)
 	}
 }
 
+// publicBaseURL is the configured URL with any trailing slash removed, which is the form every
+// absolute URL the server builds is concatenated onto.
+func publicBaseURL(cfg *config.Config) string {
+	return strings.TrimRight(cfg.Server.PublicBaseURL, "/")
+}
+
+// authWiring is what the auth.provider switch decides. Exactly three things differ between the two
+// modes: who a control-plane request is, who a site visitor is, and whether cookies exist at all.
+// Everything downstream sees the same interfaces, so no mode flag is threaded through the wiring.
+type authWiring struct {
+	// control authenticates the control plane: a bearer token when one is presented, otherwise the
+	// session cookie in oidc mode or the local admin in none mode.
+	control auth.Authenticator
+	// visitor authenticates a site host and answers the challenge when it refuses.
+	visitor serve.VisitorAuth
+	// login serves /auth/login, /auth/callback and /auth/logout in both modes; in none mode the
+	// provider needs no round trip and no cookie is issued.
+	login *auth.Login
+	// sessions is nil in none mode. A non-nil one is what mounts cookie renewal over the control tree
+	// and what an admin change invalidates.
+	sessions *auth.SessionAuth
+	// onUserChange is nil in none mode: with no session cache there is nothing to invalidate.
+	onUserChange func(userID string)
+}
+
+// buildAuth constructs everything the configured auth.provider needs. It returns an error rather
+// than degrading: a replica that starts without the identity provider it was configured with would
+// serve an open dashboard, so an issuer that cannot be discovered has to fail the process.
+func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base string, now func() time.Time, log *slog.Logger) (*authWiring, error) {
+	authLog := log.With("component", "auth")
+	// A bearer token authenticates both host classes in both modes: a script or an agent presents one
+	// to the control plane and to a private site alike.
+	tokens := &auth.TokenAuth{Store: st, Now: now, Log: authLog}
+
+	var (
+		w        authWiring
+		provider auth.Provider
+		codec    *auth.Codec
+	)
+	switch cfg.Auth.Provider {
+	case "none":
+		none, err := auth.NewNone(ctx, st, now())
+		if err != nil {
+			return nil, err
+		}
+		log.Warn("auth.provider is none: every request is the local admin; the dashboard and every site are open")
+		provider = auth.NoneProvider{}
+		w.control = auth.BearerFirst{Bearer: tokens, Fallback: none}
+		w.visitor = serve.OpenVisitor{Auth: none}
+	case "oidc":
+		// The codec's secure flag and the cookie name the OpenAPI document publishes both come from
+		// publicBaseURL's scheme through auth.CookieName, so a generated client is never told to send
+		// a cookie name this server does not set.
+		c, err := auth.NewCodec(cfg.Auth.Session.Secrets, !cfg.IsDev(), cfg.Server.BaseDomain)
+		if err != nil {
+			return nil, fmt.Errorf("session cookies: %w", err)
+		}
+		codec = c
+		p, err := auth.NewOIDC(ctx, cfg.Auth.OIDC, base+"/auth/callback")
+		if err != nil {
+			return nil, fmt.Errorf("oidc: %w", err)
+		}
+		provider = p
+		w.sessions = &auth.SessionAuth{Codec: codec, Store: st, TTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog}
+		w.onUserChange = w.sessions.Invalidate
+		w.control = auth.BearerFirst{Bearer: tokens, Fallback: w.sessions}
+		w.visitor = &serve.CookieVisitor{Codec: codec, Bearer: tokens, Users: st.Users(),
+			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now, Log: log.With("component", "serve")}
+		if cfg.IsDev() {
+			log.Warn("publicBaseURL is http: cookies are sent without Secure and without the __Host-/__Secure- prefixes")
+		}
+	default:
+		return nil, fmt.Errorf("unknown auth.provider %q", cfg.Auth.Provider)
+	}
+	w.login = &auth.Login{Provider: provider, Codec: codec, Store: st, Admins: cfg.Auth.Admins,
+		AllowedEmailDomains: cfg.Auth.OIDC.AllowedEmailDomains, RequireVerifiedEmail: cfg.Auth.OIDC.RequireVerifiedEmail,
+		PublicBaseURL: base, BaseDomain: cfg.Server.BaseDomain, SessionTTL: cfg.Auth.Session.TTL.D(),
+		Now: now, Log: authLog}
+	return &w, nil
+}
+
 // Build constructs the application. It runs migrations when database.autoMigrate is true.
 func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, error) {
-	if cfg.Auth.Provider != "none" {
-		return nil, errors.New("auth.provider oidc arrives in Plan 2; use none")
-	}
 	st, err := OpenStore(cfg)
 	if err != nil {
 		return nil, err
@@ -144,7 +230,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	bl, err := openBlob(cfg)
+	bl, err := openBlob(ctx, cfg)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -160,12 +246,12 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 
 	now := time.Now
-	none, err := auth.NewNone(ctx, st, now())
+	base := publicBaseURL(cfg)
+	authn, err := buildAuth(ctx, cfg, st, base, now, log)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
 	}
-	log.Warn("auth.provider is none: every request is the local admin; the dashboard and every site are open")
 
 	metrics := obs.NewMetrics(nil)
 	checker := slug.NewChecker(cfg.Slugs.Reserved)
@@ -226,32 +312,58 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 			MaxObjectBytes:   int64(cfg.Cache.MaxObjectBytes),
 			ObjectCacheBytes: int64(cfg.Cache.MaxBytes),
 		},
-		slugCache, manifests, bl, serve.OpenVisitor{Auth: none}, now, metrics, log.With("component", "serve"))
+		slugCache, manifests, bl, authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{
-		Store:         st,
-		Deploys:       svc,
-		Auth:          none,
-		Slugs:         checker,
-		Retention:     rules,
-		SiteURL:       cfg.Server.SiteURL,
-		PublicOrigin:  cfg.Server.PublicOrigin(),
-		MaxZipBytes:   int64(cfg.Deploy.MaxZipBytes),
-		LongPollMax:   cfg.Server.Timeouts.LongPollMax.D(),
-		UploadTimeout: cfg.Server.Timeouts.Upload.D(),
-		Now:           now,
-		Log:           log.With("component", "api"),
-		OnChange:      slugCache.Invalidate,
-		Draining:      draining,
+		Store:           st,
+		Deploys:         svc,
+		Auth:            authn.control,
+		Slugs:           checker,
+		Retention:       rules,
+		SiteURL:         cfg.Server.SiteURL,
+		PublicOrigin:    cfg.Server.PublicOrigin(),
+		MaxZipBytes:     int64(cfg.Deploy.MaxZipBytes),
+		LongPollMax:     cfg.Server.Timeouts.LongPollMax.D(),
+		UploadTimeout:   cfg.Server.Timeouts.Upload.D(),
+		Now:             now,
+		Log:             log.With("component", "api"),
+		OnChange:        slugCache.Invalidate,
+		TokenDefaultTTL: cfg.Tokens.DefaultTTL.D(),
+		TokenMaxTTL:     cfg.Tokens.MaxTTL.D(),
+		OnUserChange:    authn.onUserChange,
+		Draining:        draining,
 	})
 
-	control := http.NewServeMux()
-	control.Handle("/api/v1/", apiHandler)
-	control.Handle("GET /{$}", api.SecurityHeaders(http.HandlerFunc(placeholderDashboard)))
-	// The API router registers nothing at /, so without this fallback every other control-plane
-	// path would answer with net/http's plain-text 404 instead of a problem document.
-	control.Handle("/", api.SecurityHeaders(http.HandlerFunc(notFoundProblem)))
+	// The discovery document is built once, from the same base URL the cookie codec's scheme is read
+	// from, so what it tells a client to send is what this server sets.
+	docs, err := api.Docs(base)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	controlMux := http.NewServeMux()
+	controlMux.Handle("/api/v1/", apiHandler)
+	// The auth routes and the four discovery routes are public (spec section 10): they mount outside
+	// the authentication middleware, which lives inside api.New. Everything else on the control plane
+	// needs a session or a token.
+	authn.login.Routes(controlMux)
+	for _, p := range []string{"GET /docs", "GET /docs/agents.md", "GET /openapi.json", "GET /llms.txt"} {
+		controlMux.Handle(p, docs)
+	}
+	controlMux.Handle("GET /{$}", api.SecurityHeaders(http.HandlerFunc(placeholderDashboard)))
+	// The API router registers nothing at /, and only the four exact discovery paths are mounted
+	// above, so without this fallback every other control-plane path, /docs/anything-else included,
+	// would answer with net/http's plain-text 404 instead of a problem document.
+	controlMux.Handle("/", api.SecurityHeaders(http.HandlerFunc(notFoundProblem)))
+	var controlHandler http.Handler = controlMux
+	if authn.sessions != nil {
+		// Renewal wraps the whole control tree, so any page load or API call past half the session
+		// TTL refreshes both cookies. The site hosts renew their own inside serve.CookieVisitor.
+		// It sits below the metrics middleware and hands the request on unchanged, which is what
+		// keeps the per-endpoint route label the mux below sets on that same request pointer.
+		controlHandler = authn.sessions.Renew(controlHandler)
+	}
 
 	health := obs.NewHealth(func(ctx context.Context) error {
 		if err := st.Ping(ctx); err != nil {
@@ -270,7 +382,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// One metrics middleware per host class, each directly around its own mux: the route label comes
 	// from r.Pattern, which the mux sets on the request pointer it is handed, and every r.WithContext
 	// in between makes a shallow copy the mux would write into instead.
-	controlTree := hostTree(metrics, log, "control", patternRoute, control)
+	controlTree := hostTree(metrics, log, "control", patternRoute, controlHandler)
 	siteTree := hostTree(metrics, log, "site", constantRoute("site"), siteHandler)
 	// The ops mux carries the kubelet's probes, which are not request traffic and would only add a
 	// series per probe, so it is recovered but not counted.
