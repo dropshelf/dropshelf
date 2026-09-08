@@ -1,0 +1,167 @@
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { ApiError, api, upload } from './client'
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('api', () => {
+  test('sends JSON with the session cookie and parses the answer', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const out = await api<{ ok: boolean }>('/api/v1/x', { method: 'PATCH', body: { a: 1 } })
+    expect(out).toEqual({ ok: true })
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(path).toBe('/api/v1/x')
+    expect(init.method).toBe('PATCH')
+    expect(init.credentials).toBe('same-origin')
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json')
+    expect(init.body).toBe('{"a":1}')
+  })
+
+  test('a read sends no body and no content type', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api('/api/v1/me')
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(init.method).toBe('GET')
+    expect(init.body).toBeUndefined()
+    expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined()
+  })
+
+  test('204 resolves to undefined', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
+    await expect(api('/api/v1/x', { method: 'DELETE' })).resolves.toBeUndefined()
+  })
+
+  test('problem+json becomes ApiError with the detail', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })))
+    const err = await api('/api/v1/x').catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ApiError)
+    expect((err as ApiError).status).toBe(409)
+    expect((err as ApiError).problem.detail).toBe('Another live site uses this name.')
+    expect((err as ApiError).message).toBe('Slug taken: Another live site uses this name.')
+  })
+
+  test('a non-JSON error still becomes ApiError', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<html>gateway</html>', { status: 502, statusText: 'Bad Gateway' })))
+    const err = (await api('/api/v1/x').catch((e: unknown) => e)) as ApiError
+    expect(err.status).toBe(502)
+    expect(err.problem.title).toBe('Bad Gateway')
+  })
+
+  test('an outage answer keeps its 503 status, so a caller can tell it from a 401', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ type: 'about:blank', title: 'Service unavailable', status: 503, detail: 'The store could not be reached. Try again in a moment.' }), { status: 503, headers: { 'Content-Type': 'application/problem+json' } })))
+    const err = (await api('/api/v1/me').catch((e: unknown) => e)) as ApiError
+    expect(err.status).toBe(503)
+    expect(err.problem.detail).toBe('The store could not be reached. Try again in a moment.')
+  })
+
+  test('an abort rejects with the fetch AbortError, not with ApiError', async () => {
+    // The real fetch is used here: cancellation has to stay a DOMException for TanStack Query and
+    // for the deploy flow, both of which recognise a cancelled request by name. The URL is absolute
+    // only because the fetch behind jsdom rejects a relative one; nothing is sent, because an
+    // aborted signal ends the request before it opens a connection.
+    const ctl = new AbortController()
+    ctl.abort()
+    const err = (await api('http://127.0.0.1:1/api/v1/me', { signal: ctl.signal }).catch((e: unknown) => e)) as Error
+    expect(err).not.toBeInstanceOf(ApiError)
+    expect(err.name).toBe('AbortError')
+  })
+})
+
+class FakeXHR {
+  static last: FakeXHR | null = null
+  method = ''
+  url = ''
+  headers: Record<string, string> = {}
+  status = 0
+  responseText = ''
+  upload: { onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void } = {}
+  onload?: () => void
+  onerror?: () => void
+  onabort?: () => void
+  aborted = false
+  sent = false
+  constructor() { FakeXHR.last = this }
+  open(m: string, u: string) { this.method = m; this.url = u }
+  setRequestHeader(k: string, v: string) { this.headers[k] = v }
+  send(_body: Blob) { this.sent = true }
+  abort() { this.aborted = true; this.onabort?.() }
+}
+
+describe('upload', () => {
+  test('reports progress and resolves on 202', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const progress: number[] = []
+    const p = upload({ path: '/api/v1/sites?slug=x', body: new Blob(['zip']), onProgress: (sent, total) => progress.push(sent / total) })
+    const xhr = FakeXHR.last!
+    expect(xhr.method).toBe('POST')
+    expect(xhr.url).toBe('/api/v1/sites?slug=x')
+    expect(xhr.headers['Content-Type']).toBe('application/zip')
+    expect(xhr.sent).toBe(true)
+    xhr.upload.onprogress!({ lengthComputable: true, loaded: 50, total: 100 })
+    xhr.status = 202
+    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, site: { slug: 'x' } })
+    xhr.onload!()
+    const out = await p
+    expect(out.deploy.id).toBe('D')
+    expect(out.site.slug).toBe('x')
+    expect(progress).toEqual([0.5])
+  })
+
+  test('a problem answer rejects with ApiError', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const xhr = FakeXHR.last!
+    xhr.status = 413
+    xhr.responseText = JSON.stringify({ title: 'Zip too large', status: 413, detail: 'The limit is 100 bytes.' })
+    xhr.onload!()
+    const err = (await p.catch((e: unknown) => e)) as ApiError
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(413)
+    expect(err.problem.detail).toBe('The limit is 100 bytes.')
+  })
+
+  test('an accepted answer that is not JSON rejects rather than hanging', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const xhr = FakeXHR.last!
+    xhr.status = 202
+    xhr.responseText = '<html>accepted</html>'
+    xhr.onload!()
+    const err = (await p.catch((e: unknown) => e)) as ApiError
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.problem.detail).toContain('could not be read')
+  })
+
+  test('a transport failure rejects with ApiError, not with a bare event', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    FakeXHR.last!.onerror!()
+    const err = (await p.catch((e: unknown) => e)) as ApiError
+    expect(err).toBeInstanceOf(ApiError)
+    expect(err.status).toBe(0)
+    expect(err.problem.detail).toBe('The upload did not reach the server.')
+  })
+
+  test('abort rejects with AbortError and aborts the request', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const ctl = new AbortController()
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    ctl.abort()
+    const err = (await p.catch((e: unknown) => e)) as DOMException
+    expect(err.name).toBe('AbortError')
+    expect(FakeXHR.last!.aborted).toBe(true)
+  })
+
+  test('a signal that is already aborted sends nothing at all', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    FakeXHR.last = null
+    const ctl = new AbortController()
+    ctl.abort()
+    const settled = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal }).catch((e: unknown) => e)
+    // Asserted before the await, so a client that sends anyway fails here instead of timing out on a
+    // promise that an abort event will never settle.
+    expect(FakeXHR.last).toBeNull()
+    expect(((await settled) as DOMException).name).toBe('AbortError')
+  })
+})
