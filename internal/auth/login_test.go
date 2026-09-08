@@ -436,6 +436,29 @@ func TestLoginSetsBothCookiesAndRedirects(t *testing.T) {
 	require.ErrorIs(t, f.codec.Open(CookieSession, names["__Secure-dropshelf_visitor"].Value, &visitor), ErrBadCookie, "kinds are bound")
 }
 
+// Spec 9.3 step 3 says every address in this step is canonicalised before it is looked up or stored,
+// and the gate on allowedEmailDomains is part of the step: it split the raw claim on the "@" and
+// compared the remainder, so a padded address was measured against a domain the configured list
+// cannot match while ResolveUser went on to trim it. The mismatch refused the login rather than
+// admitting one, but the two halves of the step must read the same string.
+func TestLoginCanonicalisesTheAddressBeforeEveryGate(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{Emails: []string{"arman@example.com"}})
+	f.login.AllowedEmailDomains = []string{"example.com"}
+	f.iss.Claims["email"] = "  Arman@Example.COM  "
+
+	rr := f.completeBrowserLogin(t, "")
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	names := cookieNames(rr)
+	require.Contains(t, names, "__Host-dropshelf_session")
+
+	var claims SessionClaims
+	require.NoError(t, f.codec.Open(CookieSession, names["__Host-dropshelf_session"].Value, &claims))
+	u, err := f.st.Users().Get(context.Background(), claims.UserID)
+	require.NoError(t, err)
+	require.Equal(t, "arman@example.com", u.Email, "stored canonically")
+	require.True(t, u.IsAdmin, "and matched against the admin list in the same form")
+}
+
 func TestLoginDropsForeignReturnURL(t *testing.T) {
 	f := newLoginFixture(t, config.AdminsConfig{})
 	rr := f.completeBrowserLogin(t, "https://evil.example.com/steal")

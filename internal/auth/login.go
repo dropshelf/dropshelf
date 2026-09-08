@@ -155,6 +155,16 @@ func (l *Login) callback(w http.ResponseWriter, r *http.Request) {
 
 // finish applies the configured gates, resolves the user, issues both cookies and redirects.
 func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, returnTo string) {
+	// The address is canonicalised once, at the top, which is what spec 9.3 step 3 claims of this
+	// whole step. The gate below and ResolveUser must read the same string: emailAllowed splits on the
+	// "@" and compares the remainder, so a provider that padded the address would have it compare a
+	// domain the configured list cannot match, while ResolveUser, which canonicalises on its own,
+	// would go on to key every lookup and write on the trimmed form. That mismatch refused the login
+	// rather than admitting one, so it was not a hole, but the two halves of one step must not be
+	// allowed to read different strings.
+	canonical := *id
+	canonical.Email = canonicalEmail(id.Email)
+	id = &canonical
 	if !emailAllowed(id.Email, l.AllowedEmailDomains) {
 		l.deny(w, fmt.Errorf("%w: %s is not in %s", ErrEmailNotAllowed, id.Email, strings.Join(l.AllowedEmailDomains, ", ")))
 		return
@@ -294,8 +304,9 @@ func canonicalEmail(s string) string {
 // ResolveUser is spec 9.3 step 3 in one transaction. Refusals return before any write, so a refused
 // login leaves last_login_at and the identity row as they were.
 func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins config.AdminsConfig, now time.Time) (*store.User, error) {
-	// The address is canonicalised once, here, and every lookup and every write below uses that value
-	// rather than id.Email.
+	// Every lookup and every write below uses this value rather than id.Email. Login's finish has
+	// already canonicalised what it passes, but this is exported and reachable from anywhere, so it
+	// does not rely on its caller having done it; canonicalEmail is idempotent, so the two agree.
 	email := canonicalEmail(id.Email)
 	// Every user row is keyed by a unique email, the admin list is keyed by email, and attaching a
 	// second subject to an existing account is a match on email. An identity with no address can
