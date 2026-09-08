@@ -43,8 +43,14 @@ func (o OpenVisitor) Authenticate(_ http.ResponseWriter, r *http.Request) (*auth
 	return o.Auth.Authenticate(r)
 }
 
-func (o OpenVisitor) Challenge(w http.ResponseWriter, r *http.Request) {
-	http.Error(w, "unauthorized", http.StatusUnauthorized)
+// Challenge answers as a page rather than a browser error string, like every other answer a site
+// host gives: whoever met it would be a person who followed a link. It offers no dashboard link and
+// no login URL, because OpenVisitor is built only for auth.provider none, which has neither: it is
+// handed an authenticator and nothing else.
+func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Referrer-Policy", referrerPolicy)
+	RenderError(w, ErrorData{Status: http.StatusUnauthorized, Title: "Sign-in required",
+		Detail: "This site is private, and this server has no sign-in page to send you to."})
 }
 
 type Config struct {
@@ -81,7 +87,9 @@ func New(cfg Config, sites *SlugCache, manifests *ManifestCache, b blob.Store, v
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		w.Header().Set("Referrer-Policy", referrerPolicy)
+		RenderError(w, ErrorData{Status: http.StatusMethodNotAllowed, Title: "Method not allowed",
+			Detail: "This site answers GET and HEAD requests only.", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	// Step 1: authenticate before anything reveals whether the slug exists. Only a refused credential
@@ -104,7 +112,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// buries the failures an operator has to act on. Every VisitorAuth is covered by putting it
 			// here, including the bearer path underneath CookieVisitor.
 			h.log.Log(r.Context(), auth.LogLevelFor(err), "visitor authentication failed", "host", r.Host, "error", err)
-			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			h.unavailable(w)
 			return
 		}
 		h.visitor.Challenge(w, r)
@@ -121,7 +129,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		h.log.Error("site lookup failed", "slug", slug, "error", err)
-		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		h.unavailable(w)
 		return
 	}
 	if site.DeletedAt != nil {
@@ -141,7 +149,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m, err := h.manifests.Get(r.Context(), site.ID, *site.CurrentDeployID)
 	if err != nil {
 		h.log.Error("manifest fetch failed", "slug", slug, "deploy", *site.CurrentDeployID, "error", err)
-		http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+		h.unavailable(w)
 		return
 	}
 
@@ -219,6 +227,17 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 func (h *Handler) publishingPage(w http.ResponseWriter, slug string) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	RenderPublishing(w, slug)
+}
+
+// unavailable is every 503 a site host gives: the authenticator, the store or the bucket did not
+// answer. Retry-After is short because these are transient by nature and the browser is a person
+// waiting. Each caller logs the cause, and none of it reaches the page: a driver's error names what
+// this server is made of and tells a visitor nothing they can act on.
+func (h *Handler) unavailable(w http.ResponseWriter) {
+	w.Header().Set("Referrer-Policy", referrerPolicy)
+	w.Header().Set("Retry-After", "5")
+	RenderError(w, ErrorData{Status: http.StatusServiceUnavailable, Title: "Temporarily unavailable",
+		Detail: "The site could not be read right now. Try again in a moment.", DashboardURL: h.cfg.DashboardURL})
 }
 
 func reasonOf(deletedReason string) string {
@@ -328,7 +347,7 @@ func (h *Handler) streamCustom404(w http.ResponseWriter, r *http.Request, key st
 
 func (h *Handler) objectError(w http.ResponseWriter, key string, err error) {
 	h.log.Error("object fetch failed", "key", key, "error", err)
-	http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+	h.unavailable(w)
 }
 
 func (h *Handler) cacheHit() {

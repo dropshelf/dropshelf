@@ -182,6 +182,9 @@ func TestServeFileHeadersAndConditional(t *testing.T) {
 	require.Empty(t, rr.Body.String())
 	rr = f.get("POST", "site", "/", nil)
 	require.Equal(t, 405, rr.Code)
+	require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"))
+	require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), "branded page, not plain text")
+	require.Contains(t, rr.Body.String(), "Method not allowed")
 }
 
 // TestServeRedirectTargetIsEscaped pins the encoding of the directory redirect. An entry name may
@@ -518,3 +521,102 @@ func (f failingBlob) Get(context.Context, string, blob.GetOptions) (*blob.Object
 func (f failingBlob) Head(context.Context, string) (*blob.Info, error)          { return nil, f.err }
 func (f failingBlob) Delete(context.Context, []string) error                    { return f.err }
 func (f failingBlob) List(context.Context, string, func(blob.Info) error) error { return f.err }
+
+// TestServeBrandedErrorAnswers pins that a visitor never meets a bare browser error string on a site
+// host. Every answer here is a person who followed a link, so every one of them is a page from
+// dropshelf with the status-specific header that makes it correct: Allow on the 405, Retry-After on
+// each 503. The five 503 paths are asserted one at a time because they are five separate branches
+// that used to write five copies of the same plain sentence.
+func TestServeBrandedErrorAnswers(t *testing.T) {
+	requireBrandedError := func(t *testing.T, rr *httptest.ResponseRecorder, status int, title string) {
+		t.Helper()
+		require.Equal(t, status, rr.Code)
+		require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), "branded page, not plain text")
+		require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
+		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+		require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
+		require.Contains(t, rr.Body.String(), title)
+		require.True(t, strings.HasSuffix(strings.TrimSpace(rr.Body.String()), "</html>"), "a whole document")
+	}
+
+	t.Run("a method the site does not answer", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.publish(t, "site", map[string]string{"index.html": "x"})
+		rr := f.get("POST", "site", "/", nil)
+		requireBrandedError(t, rr, 405, "Method not allowed")
+		require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"))
+		require.Contains(t, rr.Body.String(), "https://drop.example.com", "and a way back to dropshelf")
+	})
+
+	t.Run("a site lookup that failed", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.h.sites = NewSlugCache(func(context.Context, string) (*store.Site, error) {
+			return nil, errors.New("sqlite: database is locked")
+		}, time.Second, f.nowFn)
+		rr := f.get("GET", "site", "/", nil)
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
+		require.Equal(t, "5", rr.Header().Get("Retry-After"))
+	})
+
+	t.Run("a manifest fetch that failed", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.publish(t, "out", map[string]string{"index.html": "x"})
+		f.blob.Store = failingBlob{err: errors.New("s3 down")}
+		rr := f.get("GET", "out", "/", nil)
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
+		require.Equal(t, "5", rr.Header().Get("Retry-After"))
+	})
+
+	t.Run("an object fetch that failed", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.publish(t, "obj", map[string]string{"index.html": "x", "other.html": "y"})
+		// The first request warms the manifest, so the second one fails on the object alone and takes
+		// objectError's branch rather than the manifest one above.
+		require.Equal(t, 200, f.get("GET", "obj", "/", nil).Code)
+		f.blob.Store = failingBlob{err: errors.New("s3 down")}
+		rr := f.get("GET", "obj", "/other.html", nil)
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
+		require.Equal(t, "5", rr.Header().Get("Retry-After"))
+	})
+
+	t.Run("an authentication outage", func(t *testing.T) {
+		f := newFixture(t, brokenVisitor{err: errors.New("dial tcp: connection refused")}, 5<<20)
+		f.publish(t, "auth", map[string]string{"index.html": "secret"})
+		rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
+		require.Equal(t, "5", rr.Header().Get("Retry-After"))
+		require.NotContains(t, rr.Body.String(), "secret")
+	})
+
+	t.Run("a first deploy still uploading", func(t *testing.T) {
+		// The publishing page is Plan 1's and unchanged. It is asserted here so the set of answers a
+		// site host can give is covered in one place: this one keeps its own Retry-After of 2 and its
+		// own private, no-cache, because it is a page that refreshes itself.
+		f := newFixture(t, nil, 5<<20)
+		ctx := context.Background()
+		days := 1
+		future := f.now.Add(time.Hour)
+		require.NoError(t, f.st.Sites().Create(ctx, &store.Site{ID: "P", Slug: "pending", OwnerID: "U",
+			RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}))
+		rr := f.get("GET", "pending", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.Equal(t, "2", rr.Header().Get("Retry-After"))
+		requirePageHeaders(t, rr)
+	})
+}
+
+// TestOpenVisitorChallengeIsAPage covers the one answer that is not the Handler's. OpenVisitor wraps
+// an authenticator that always succeeds, so Challenge is unreachable, but it is the answer a visitor
+// would meet if that ever changed and it is a page like every other. It carries no dashboard link:
+// OpenVisitor is handed an authenticator and nothing else.
+func TestOpenVisitorChallengeIsAPage(t *testing.T) {
+	rr := httptest.NewRecorder()
+	OpenVisitor{}.Challenge(rr, httptest.NewRequest("GET", "https://site.drop.example.com/", nil))
+	require.Equal(t, 401, rr.Code)
+	require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), "branded page, not plain text")
+	require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
+	require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
+	require.Contains(t, rr.Body.String(), "Sign-in required")
+	require.NotContains(t, rr.Body.String(), "<a href", "there is no dashboard URL to offer")
+}
