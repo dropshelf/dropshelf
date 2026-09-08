@@ -91,8 +91,10 @@ func TestTokenAuth(t *testing.T) {
 	now = T0
 	require.Equal(t, 200, req("Bearer "+plain).Code, "and it is the clock, not the token, that expired it")
 	dis := T0
-	u.DisabledAt = &dis
-	require.NoError(t, st.Users().Update(ctx, u))
+	require.NoError(t, st.Users().SetDisabled(ctx, u.ID, &dis))
+	disabled, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, disabled.DisabledAt, "the row really says disabled")
 	require.Equal(t, 401, req("Bearer "+plain).Code, "disabled user")
 }
 

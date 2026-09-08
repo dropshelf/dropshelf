@@ -94,17 +94,22 @@ type Page[T any] struct {
 	NextCursor string
 }
 
+// UserRepo stores one row per person. An email address identifies a user, and it does so
+// case-insensitively: both drivers index and compare the lowercased address, so two addresses
+// differing only in case cannot both exist and GetByEmail finds a row through any case variant. A
+// row keeps whatever form it was written in, so the canonical form is still the caller's to choose;
+// what the caller cannot do is create a second account for an address that is already taken.
+//
+// There is deliberately no whole-row write. Two writers touch a user row concurrently: a login owns
+// the profile columns, an admin owns disabled_at. Each reads the row before it writes, and under
+// Postgres READ COMMITTED that read takes no row lock, so a whole-row write would carry the other
+// writer's stale value back to the database and silently revert its commit. The two methods below
+// hold disjoint columns, which is what makes the interleaving harmless.
 type UserRepo interface {
-	Create(ctx context.Context, u *User) error // ErrConflict on duplicate email or id
+	Create(ctx context.Context, u *User) error // ErrConflict on duplicate email (ignoring case) or id
 	Get(ctx context.Context, id string) (*User, error)
+	// GetByEmail matches case-insensitively. ErrNotFound when no row holds the address.
 	GetByEmail(ctx context.Context, email string) (*User, error)
-	// Update writes the whole mutable row by id, disabled_at included. Two writers touch a user row
-	// concurrently: a login owns the profile columns, an admin owns disabled_at. Neither uses this
-	// method, because a whole-row write carries the other writer's stale value back to the database
-	// and under Postgres READ COMMITTED the read that produced it took no row lock, so the later
-	// commit silently reverts the earlier one. They use UpdateProfile and SetDisabled below.
-	// Update remains for callers that genuinely own every column, and for tests that arrange a row.
-	Update(ctx context.Context, u *User) error
 	// UpdateProfile writes email, name, picture, is_admin and last_login_at by id, and nothing else.
 	// It leaves disabled_at to SetDisabled, so a login holding a user read before a concurrent
 	// disable cannot re-enable the account. ErrConflict when email is taken, ErrNotFound when the

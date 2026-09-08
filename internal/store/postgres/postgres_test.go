@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/require"
@@ -15,9 +16,10 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store/storetest"
 )
 
-// open returns a migrated store in a schema of its own, so every subtest starts empty and the
-// suite can run in parallel with itself. The schema is dropped when the test ends.
-func open(t *testing.T) store.Store {
+// newSchema returns a store on a schema of its own with nothing applied to it, so every subtest
+// starts empty and the suite can run in parallel with itself. The schema is dropped when the test
+// ends. Migrating is the caller's, because one test drives Migrate itself.
+func newSchema(t *testing.T) *DB {
 	base := os.Getenv("DROPSHELF_TEST_POSTGRES_URL")
 	if base == "" {
 		t.Skip("DROPSHELF_TEST_POSTGRES_URL is not set")
@@ -37,8 +39,24 @@ func open(t *testing.T) store.Store {
 	}
 	db, err := Open(fmt.Sprintf("%s%ssearch_path=%s", base, sep, schema))
 	require.NoError(t, err)
+	return db
+}
+
+// open returns a migrated store in a schema of its own.
+func open(t *testing.T) store.Store {
+	db := newSchema(t)
 	require.NoError(t, db.Migrate(context.Background()))
 	return db
+}
+
+// migrationCount is how many migration files this driver embeds. Assertions count against it rather
+// than a literal, so they stay "each migration is recorded exactly once" as migrations are added.
+func migrationCount(t *testing.T) int {
+	t.Helper()
+	entries, err := migrationFS.ReadDir("migrations")
+	require.NoError(t, err)
+	require.NotEmpty(t, entries)
+	return len(entries)
 }
 
 func TestConformance(t *testing.T) { storetest.Run(t, open) }
@@ -48,7 +66,8 @@ func TestMigrateIsIdempotentAndSerialised(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 	// Two concurrent migrators against one schema: the advisory lock serialises them and the second
-	// finds every version already applied.
+	// finds every version already applied. This starts from a migrated schema, so what it pins is
+	// idempotence; TestConcurrentMigratorsRaceFromAnEmptySchema below is the concurrency case.
 	errs := make(chan error, 2)
 	for i := 0; i < 2; i++ {
 		go func() { errs <- s.Migrate(ctx) }()
@@ -57,7 +76,58 @@ func TestMigrateIsIdempotentAndSerialised(t *testing.T) {
 	require.NoError(t, <-errs)
 	var n int
 	require.NoError(t, s.(*DB).db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n))
-	require.Equal(t, 1, n)
+	require.Equal(t, migrationCount(t), n)
+}
+
+// TestConcurrentMigratorsRaceFromAnEmptySchema is the race pg_advisory_xact_lock exists for: several
+// replicas rolling out at once, all reaching an unmigrated database together. The idempotence test
+// above cannot see it, because open has already migrated before its migrators start, so every one of
+// them finds nothing to do and never runs a migration at all. This one has them all contend to be
+// the first, which is the only path that can apply a file twice or two files at once.
+//
+// It is worth its own test because the lock was rewritten during Plan 2: a session lock plus a
+// best-effort unlock became one pg_advisory_xact_lock inside the transaction that applies the
+// migrations, and only a hand-run probe ever exercised the concurrent path.
+func TestConcurrentMigratorsRaceFromAnEmptySchema(t *testing.T) {
+	db := newSchema(t)
+	defer db.Close()
+	// A deadline on the migrators, so a lock that blocks rather than queues fails this test instead
+	// of hanging the package until the go test timeout kills it.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	// Below the pool's 16 connections, so a migrator queues on the advisory lock and never on the
+	// pool: waiting for a connection would serialise them for the wrong reason.
+	const migrators = 6
+	start := make(chan struct{})
+	errs := make(chan error, migrators)
+	for range migrators {
+		go func() {
+			<-start // released together, so they arrive at the lock at once
+			errs <- db.Migrate(ctx)
+		}()
+	}
+	close(start)
+	for i := range migrators {
+		require.NoError(t, <-errs, "migrator %d", i)
+	}
+
+	// Every version recorded exactly once. A lock that stopped serialising shows up here as a
+	// duplicate-key failure above, or as a second row for one version.
+	var rows, versions int
+	require.NoError(t, db.db.QueryRowContext(ctx, "SELECT COUNT(*), COUNT(DISTINCT version) FROM schema_migrations").Scan(&rows, &versions))
+	require.Equal(t, migrationCount(t), rows, "each migration recorded exactly once")
+	require.Equal(t, rows, versions)
+
+	// And the schema the race left behind is the right one: a table from the first migration and the
+	// unique index from the last one both have to be there and working.
+	u := &store.User{ID: ulid.Make().String(), Email: "concurrent@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	require.NoError(t, db.Users().Create(ctx, u))
+	got, err := db.Users().GetByEmail(ctx, "CONCURRENT@Example.com")
+	require.NoError(t, err)
+	require.Equal(t, u.ID, got.ID)
+	dup := &store.User{ID: ulid.Make().String(), Email: "Concurrent@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	require.ErrorIs(t, db.Users().Create(ctx, dup), store.ErrConflict, "the lowercased unique index landed")
 }
 
 func TestBackupPointsAtPgDump(t *testing.T) {

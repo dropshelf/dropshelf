@@ -56,22 +56,11 @@ func (r *users) Get(ctx context.Context, id string) (*store.User, error) {
 	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }
 
+// GetByEmail matches case-insensitively, against the same lower(email) the unique index in
+// migration 0003 is built on. The store's own contract is what guarantees one address is one row,
+// so a caller that did not canonicalise finds the row rather than being told the address is free.
 func (r *users) GetByEmail(ctx context.Context, email string) (*store.User, error) {
-	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE email = ?`, email))
-}
-
-// Update writes every mutable column, disabled_at included. The two concurrent writers on a user row
-// use UpdateProfile and SetDisabled instead: see the interface comments in package store.
-func (r *users) Update(ctx context.Context, u *store.User) error {
-	res, err := r.q.ExecContext(ctx, `UPDATE users SET email = ?, name = ?, picture = ?, is_admin = ?, disabled_at = ?, last_login_at = ? WHERE id = ?`,
-		u.Email, u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.LastLoginAt), u.ID)
-	if isUnique(err) {
-		return store.ErrConflict
-	}
-	if err != nil {
-		return err
-	}
-	return affectedOrNotFound(res)
+	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE lower(email) = lower(?)`, email))
 }
 
 // UpdateProfile owns email, name, picture, is_admin and last_login_at. disabled_at is absent from the

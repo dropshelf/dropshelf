@@ -67,14 +67,33 @@ func testUsers(t *testing.T, open Opener) {
 	dup := user("a@example.com")
 	require.ErrorIs(t, s.Users().Create(ctx, dup), store.ErrConflict)
 
+	// Case-insensitive uniqueness is the store's own contract rather than the caller's discipline.
+	// The auth layer canonicalises every address it looks up or stores, so it is correct today, but a
+	// byte-exact column would let any future non-auth writer put one address in the table twice, and
+	// then a new subject presenting A@example.com could open an enabled account beside a disabled
+	// a@example.com. The database is where that has to be closed.
+	variant := user("A@Example.com")
+	require.ErrorIs(t, s.Users().Create(ctx, variant), store.ErrConflict, "a case variant is the same address")
+	_, err = s.Users().Get(ctx, variant.ID)
+	require.ErrorIs(t, err, store.ErrNotFound, "and the refused row was not written")
+
+	// GetByEmail matches case-insensitively, so a caller that did not canonicalise still finds the
+	// one row rather than being told the address is free.
+	byVariant, err := s.Users().GetByEmail(ctx, "A@EXAMPLE.COM")
+	require.NoError(t, err)
+	require.Equal(t, u.ID, byVariant.ID)
+	require.Equal(t, "a@example.com", byVariant.Email, "the row keeps the form it was written in")
+	_, err = s.Users().GetByEmail(ctx, "a@example.co")
+	require.ErrorIs(t, err, store.ErrNotFound, "and it is still an exact match apart from case")
+
 	_, err = s.Users().Get(ctx, "missing")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	dis := T.Add(time.Hour)
 	got.IsAdmin = true
-	got.DisabledAt = &dis
 	got.Name = "Renamed"
-	require.NoError(t, s.Users().Update(ctx, got))
+	require.NoError(t, s.Users().UpdateProfile(ctx, got))
+	require.NoError(t, s.Users().SetDisabled(ctx, u.ID, &dis))
 	again, err := s.Users().Get(ctx, u.ID)
 	require.NoError(t, err)
 	require.True(t, again.IsAdmin)
@@ -153,6 +172,11 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	require.NoError(t, s.Users().Create(ctx, other))
 	other.Email = "moved@example.com"
 	require.ErrorIs(t, s.Users().UpdateProfile(ctx, other), store.ErrConflict)
+	other.Email = "MOVED@Example.com"
+	require.ErrorIs(t, s.Users().UpdateProfile(ctx, other), store.ErrConflict, "a case variant is the same address here too")
+	unmoved, err := s.Users().Get(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, "other@example.com", unmoved.Email, "and the refused write left the row alone")
 }
 
 func testIdentities(t *testing.T, open Opener) {
@@ -584,10 +608,18 @@ func testTokens(t *testing.T, open Opener) {
 	second := token(u.ID, "laptop", "bbbbbbbb2222")
 	require.NoError(t, s.Tokens().Create(ctx, second))
 	require.ErrorIs(t, s.Tokens().Create(ctx, token(other.ID, "dup", "aaaaaaaa1111")), store.ErrConflict, "hash is unique across users")
+	// A duplicate id is the other half of Create's ErrConflict, and a separate contract: the hash
+	// below is one nothing holds, so only the id can refuse this row.
+	sameID := token(other.ID, "same id", "cccccccc3333")
+	sameID.ID = first.ID
+	require.ErrorIs(t, s.Tokens().Create(ctx, sameID), store.ErrConflict, "the id is unique too")
+	_, err := s.Tokens().GetByHash(ctx, "cccccccc3333")
+	require.ErrorIs(t, err, store.ErrNotFound, "and the refused row was not written under its own hash")
 
 	got, err := s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
 	require.NoError(t, err)
 	require.Equal(t, first.ID, got.ID)
+	require.Equal(t, u.ID, got.UserID, "and the refused row did not overwrite the one holding the id")
 	require.Equal(t, "aaaaaaaa", got.Prefix)
 	require.True(t, got.ExpiresAt.Equal(first.ExpiresAt))
 	require.Nil(t, got.LastUsedAt)

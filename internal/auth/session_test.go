@@ -47,7 +47,10 @@ func TestSessionAuthReadsTheUserRow(t *testing.T) {
 	u, err := st.Users().Get(context.Background(), "U")
 	require.NoError(t, err)
 	u.IsAdmin = false
-	require.NoError(t, st.Users().Update(context.Background(), u))
+	require.NoError(t, st.Users().UpdateProfile(context.Background(), u))
+	demoted, err := st.Users().Get(context.Background(), "U")
+	require.NoError(t, err)
+	require.False(t, demoted.IsAdmin, "the row really says not admin, so the cache is what answers below")
 	p, err = s.Authenticate(withSession(t, codec, claims))
 	require.NoError(t, err)
 	require.True(t, p.Admin, "still cached")
@@ -58,15 +61,15 @@ func TestSessionAuthReadsTheUserRow(t *testing.T) {
 
 	*now = now.Add(31 * time.Second)
 	dis := T0
-	u.DisabledAt = &dis
-	require.NoError(t, st.Users().Update(context.Background(), u))
+	require.NoError(t, st.Users().SetDisabled(context.Background(), "U", &dis))
 	_, err = s.Authenticate(withSession(t, codec, claims))
 	require.ErrorIs(t, err, ErrUnauthenticated, "cache expired, disabled user refused")
 
 	// The expiry check is asserted against a healthy user, so only the clock can refuse the request.
-	u.DisabledAt = nil
-	require.NoError(t, st.Users().Update(context.Background(), u))
+	require.NoError(t, st.Users().SetDisabled(context.Background(), "U", nil))
 	s.Invalidate("U")
+	_, err = s.Authenticate(withSession(t, codec, claims))
+	require.NoError(t, err, "re-enabled, so the refusals below are the clock and the cookie")
 	*now = T0.Add(2 * time.Hour)
 	_, err = s.Authenticate(withSession(t, codec, claims))
 	require.ErrorIs(t, err, ErrUnauthenticated, "expired cookie")
@@ -125,11 +128,11 @@ func TestRenewReissuesPastHalfTTL(t *testing.T) {
 	// is deliberately left holding the enabled row, so only renewal's own invalidation can see the
 	// change; a renewal that stopped forcing a fresh read would re-issue the cookies here instead.
 	*now = T0.Add(31 * time.Minute)
-	u, err := st.Users().Get(context.Background(), "U")
-	require.NoError(t, err)
 	dis := T0
-	u.DisabledAt = &dis
-	require.NoError(t, st.Users().Update(context.Background(), u))
+	require.NoError(t, st.Users().SetDisabled(context.Background(), "U", &dis))
+	row, err := st.Users().Get(context.Background(), "U")
+	require.NoError(t, err)
+	require.NotNil(t, row.DisabledAt, "the row says disabled, so only the warm cache can still serve it")
 	stale, err := s.Authenticate(withSession(t, codec, claims))
 	require.NoError(t, err, "the cache is warm and still serving the enabled row")
 	require.Equal(t, "U", stale.UserID)
@@ -211,7 +214,10 @@ func TestStaleReadCannotRepopulateTheCache(t *testing.T) {
 		u, err := st.Users().Get(context.Background(), "U")
 		require.NoError(t, err)
 		u.IsAdmin = false
-		require.NoError(t, st.Users().Update(context.Background(), u))
+		require.NoError(t, st.Users().UpdateProfile(context.Background(), u))
+		demoted, err := st.Users().Get(context.Background(), "U")
+		require.NoError(t, err)
+		require.False(t, demoted.IsAdmin, "the demotion committed while the read was parked")
 		s.Invalidate("U")
 
 		close(gated.release)
@@ -241,11 +247,11 @@ func TestStaleReadCannotRepopulateTheCache(t *testing.T) {
 		}()
 		<-gated.fetched
 
-		u, err := st.Users().Get(context.Background(), "U")
-		require.NoError(t, err)
 		dis := T0
-		u.DisabledAt = &dis
-		require.NoError(t, st.Users().Update(context.Background(), u))
+		require.NoError(t, st.Users().SetDisabled(context.Background(), "U", &dis))
+		row, err := st.Users().Get(context.Background(), "U")
+		require.NoError(t, err)
+		require.NotNil(t, row.DisabledAt, "the disable committed while the read was parked")
 		s.Invalidate("U")
 
 		close(gated.release)

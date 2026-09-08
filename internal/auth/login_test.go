@@ -81,15 +81,17 @@ func TestResolveUserCreatesLinksAndRefuses(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, demoted.IsAdmin, "no longer listed, no longer admin")
 
-	// A disabled user is refused, and the row is not touched. The row is re-read before it is
-	// disabled: Update writes the whole row, so the stale u from the first login would otherwise
-	// carry last_login_at back to T0 and make the assertion below prove nothing.
+	// A disabled user is refused, and the row is not touched. The row is read first to pin what
+	// last_login_at holds going in, so the assertion after the refused login below is a comparison
+	// against a known value rather than against whatever the disable happened to leave.
 	fresh, err := st.Users().Get(ctx, u.ID)
 	require.NoError(t, err)
 	require.True(t, fresh.LastLoginAt.Equal(T0.Add(time.Hour)))
 	dis := T0.Add(time.Minute)
-	fresh.DisabledAt = &dis
-	require.NoError(t, st.Users().Update(ctx, fresh))
+	require.NoError(t, st.Users().SetDisabled(ctx, u.ID, &dis))
+	disabled, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, disabled.DisabledAt, "the user really is disabled going into the login below")
 	_, err = ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0.Add(2*time.Hour))
 	require.ErrorIs(t, err, ErrUserDisabled)
 	again, err := st.Users().Get(ctx, u.ID)
@@ -231,8 +233,13 @@ func TestResolveUserCanonicalizesEmail(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, u.ID, linked.ID, "the same address in another case is the same address")
 		require.Equal(t, "a@example.com", linked.Email)
-		_, err = st.Users().GetByEmail(ctx, "A@Example.com")
-		require.ErrorIs(t, err, store.ErrNotFound, "and no second row under the variant")
+		// No second row under the variant: the address resolves to the one account that holds it,
+		// whichever case it is asked for. Both halves matter, because the store now compares
+		// case-insensitively too: a row created under the variant would have a different id here.
+		byVariant, err := st.Users().GetByEmail(ctx, "A@Example.com")
+		require.NoError(t, err)
+		require.Equal(t, u.ID, byVariant.ID)
+		require.Equal(t, "a@example.com", byVariant.Email, "and the stored form is still the canonical one")
 	})
 
 	// The email-change branch writes the canonical address, and this is the only case that reaches
@@ -290,14 +297,19 @@ func TestResolveUserCanonicalizesEmail(t *testing.T) {
 		u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0)
 		require.NoError(t, err)
 		dis := T0.Add(time.Minute)
-		u.DisabledAt = &dis
-		require.NoError(t, st.Users().Update(ctx, u))
+		require.NoError(t, st.Users().SetDisabled(ctx, u.ID, &dis))
+		disabled, err := st.Users().Get(ctx, u.ID)
+		require.NoError(t, err)
+		require.NotNil(t, disabled.DisabledAt, "the account really is disabled going into the login below")
 
 		_, err = ResolveUser(ctx, st, identity("a-upper", "A@Example.com", true), admins, T0.Add(time.Hour))
 		require.ErrorIs(t, err, ErrUserDisabled, "disabled means disabled, whatever case the provider sends")
-		_, err = st.Users().GetByEmail(ctx, "A@Example.com")
-		require.ErrorIs(t, err, store.ErrNotFound,
-			"no enabled replacement account, so no way to carry the configured admin flag back either")
+		// The variant still resolves to the one disabled account, so there is no enabled replacement
+		// beside it and no way to carry the configured admin flag back through one.
+		still, err := st.Users().GetByEmail(ctx, "A@Example.com")
+		require.NoError(t, err)
+		require.Equal(t, u.ID, still.ID, "no replacement account was created under the variant")
+		require.NotNil(t, still.DisabledAt, "and the one that holds the address is still disabled")
 		_, err = st.Identities().Get(ctx, "https://iss|a-upper")
 		require.ErrorIs(t, err, store.ErrNotFound, "and no identity row left behind")
 	})
@@ -524,8 +536,10 @@ func TestLoginDeniedPages(t *testing.T) {
 		u, err := f.st.Users().GetByEmail(context.Background(), "arman@example.com")
 		require.NoError(t, err)
 		dis := T0
-		u.DisabledAt = &dis
-		require.NoError(t, f.st.Users().Update(context.Background(), u))
+		require.NoError(t, f.st.Users().SetDisabled(context.Background(), u.ID, &dis))
+		disabled, err := f.st.Users().Get(context.Background(), u.ID)
+		require.NoError(t, err)
+		require.NotNil(t, disabled.DisabledAt, "the account really is disabled going into the login below")
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
 		require.Contains(t, rr.Body.String(), "disabled")

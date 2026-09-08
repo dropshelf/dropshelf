@@ -1,0 +1,18 @@
+-- users.email is indexed byte-exact by 0001, so two addresses differing only in case could both
+-- exist. Every writer in the auth layer canonicalises the address it stores, so the instance is
+-- correct today, but the guarantee belongs in the database rather than in the caller's discipline:
+-- a future non-auth writer would otherwise be able to put one address in the table twice, and a new
+-- subject presenting A@example.com could then open an enabled account beside a disabled
+-- a@example.com.
+--
+-- Building the index is what fails loudly rather than silently dropping a row: SQLite refuses to
+-- create a unique index over a table that already violates it, so a database holding duplicates
+-- aborts the migration inside its transaction and nothing is lost. Nothing has shipped, so no
+-- existing rows need migrating.
+--
+-- The byte-exact UNIQUE from 0001 stays. It is implied by this index and costs one more B-tree on a
+-- table with one row per person; dropping a column constraint in SQLite means rebuilding the table.
+--
+-- SQLite's lower() folds ASCII only, where Postgres's is locale-aware. The two therefore disagree
+-- for a non-ASCII local part, which no identity provider dropshelf supports emits.
+CREATE UNIQUE INDEX users_email_lower ON users (lower(email));

@@ -90,11 +90,11 @@ func TestCookieVisitorRenewsAndFailsClosed(t *testing.T) {
 	require.Equal(t, now.Unix(), renewed.IssuedAt)
 	require.Equal(t, now.Add(time.Hour).Unix(), renewed.ExpiresAt)
 
-	u, err := st.Users().Get(context.Background(), "U")
-	require.NoError(t, err)
 	dis := *now
-	u.DisabledAt = &dis
-	require.NoError(t, st.Users().Update(context.Background(), u))
+	require.NoError(t, st.Users().SetDisabled(context.Background(), "U", &dis))
+	row, err := st.Users().Get(context.Background(), "U")
+	require.NoError(t, err)
+	require.NotNil(t, row.DisabledAt, "the row really says disabled going into the renewal below")
 	rr = httptest.NewRecorder()
 	_, err = v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
 	require.ErrorIs(t, err, auth.ErrUnauthenticated, "renewal re-reads the user and refuses a disabled one")

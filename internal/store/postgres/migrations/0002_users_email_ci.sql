@@ -1,0 +1,19 @@
+-- users.email is indexed byte-exact by 0001, so two addresses differing only in case could both
+-- exist. Every writer in the auth layer canonicalises the address it stores, so the instance is
+-- correct today, but the guarantee belongs in the database rather than in the caller's discipline:
+-- a future non-auth writer would otherwise be able to put one address in the table twice, and a new
+-- subject presenting A@example.com could then open an enabled account beside a disabled
+-- a@example.com.
+--
+-- Building the index is what fails loudly rather than silently dropping a row: Postgres refuses to
+-- create a unique index over a table that already violates it, so a database holding duplicates
+-- aborts the migration and, because Migrate runs every migration inside one transaction, the whole
+-- run rolls back. Nothing has shipped, so no existing rows need migrating.
+--
+-- Not CONCURRENTLY: Postgres forbids that inside a transaction block, and Migrate holds
+-- pg_advisory_xact_lock for the whole run (see migrate.go). The users table has one row per person,
+-- so the exclusive lock this takes is measured in milliseconds.
+--
+-- The byte-exact UNIQUE from 0001 stays. It is implied by this index and costs one more index on a
+-- very small table.
+CREATE UNIQUE INDEX users_email_lower ON users (lower(email));
