@@ -37,8 +37,8 @@ const proxy: Record<string, ProxyOptions> = Object.fromEntries(
     {
       target: backend,
       changeOrigin: false,
-      configure: (server) => {
-        server.on('proxyReq', (proxyReq) => proxyReq.setHeader('Origin', origin))
+      configure: (proxyServer) => {
+        proxyServer.on('proxyReq', (proxyReq) => proxyReq.setHeader('Origin', origin))
       },
     } satisfies ProxyOptions,
   ]),

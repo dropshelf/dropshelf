@@ -37,8 +37,9 @@ const (
 	allowedMethods = "GET, HEAD"
 )
 
-// ProblemFunc writes one RFC 9457 error body. internal/api owns the control plane's only writer and
-// this package takes it as a parameter rather than keeping a copy of its own; internal/server passes
+// ProblemFunc writes one RFC 9457 error body. internal/api owns the writer the control plane answers
+// with, and this package takes it as a parameter rather than keeping a copy of its own, which is also
+// what keeps this package from importing internal/api for one struct; internal/server passes
 // api.WriteProblem. It must not be nil.
 type ProblemFunc func(w http.ResponseWriter, r *http.Request, status int, title, detail string)
 
