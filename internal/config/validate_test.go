@@ -191,6 +191,41 @@ func TestValidateRequiresPositiveTokenTTLAndTimeouts(t *testing.T) {
 	require.ErrorContains(t, Validate(c), "tokens.defaultTTL must be positive")
 }
 
+// TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget pins the one relationship between
+// the two drain budgets. On SIGTERM the listeners drain for server.timeouts.default and in-flight
+// deploys drain for server.timeouts.shutdown, and a deploy admitted just before the drain begins is
+// launched with the shutdown budget. With that budget the shorter of the two, a request whose body
+// finishes spooling after it has lapsed but inside the listener budget is launched and cancelled at
+// once: a client that already holds its 202 sees the deploy fail with "server shutting down", and a
+// first deploy leaves its site soft-deleted. The defaults are the right way round.
+func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T) {
+	c := valid()
+	require.Equal(t, Duration(30*time.Second), c.Server.Timeouts.Default, "the defaults are not the inversion")
+	require.Equal(t, Duration(50*time.Second), c.Server.Timeouts.Shutdown)
+	require.NoError(t, Validate(c))
+
+	c.Server.Timeouts.Shutdown = Duration(20 * time.Second)
+	err := Validate(c)
+	require.ErrorContains(t, err, "server.timeouts.shutdown")
+	require.ErrorContains(t, err, "20s")
+	require.ErrorContains(t, err, "30s")
+	require.ErrorContains(t, err, "cancelled", "the message says why, not just that it is refused")
+
+	// Equal is fine: a deploy admitted at the last moment gets exactly the listener's budget, and no
+	// request can outlive the listener drain and still be inside it.
+	c.Server.Timeouts.Shutdown = c.Server.Timeouts.Default
+	require.NoError(t, Validate(c))
+
+	// A zero shutdown is already refused as non-positive, and must not also draw the inversion, which
+	// would be a second problem for one mistake.
+	c = valid()
+	c.Server.Timeouts.Shutdown = 0
+	err = Validate(c)
+	require.ErrorContains(t, err, "server.timeouts.shutdown must be positive")
+	require.NotContains(t, err.(*ValidationErrors).Problems, "cancelled")
+	require.Len(t, err.(*ValidationErrors).Problems, 1)
+}
+
 func TestIsDev(t *testing.T) {
 	c := valid()
 	require.False(t, c.IsDev())

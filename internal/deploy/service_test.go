@@ -775,11 +775,29 @@ func TestCreateAndRedeployAreRefusedOnceTheDrainIsOver(t *testing.T) {
 // it found, because admit registers the run and the goroutine that registers its cancel starts a
 // moment later. track cancels it there, so it gives up on its first blocking call instead of
 // uploading into a process that is leaving.
+//
+// One run is held in flight for the whole of Shutdown. With nothing in flight the WaitGroup is
+// already at zero when Shutdown reaches its select, both of its cases are then ready, and Go picks
+// between them uniformly: the clean path returns without setting the cancelled flag and this test
+// fails for no reason. The hold keeps the WaitGroup off zero, so the expired budget is the only case
+// that can be ready and the sweep is reached by construction rather than by timing.
 func TestTrackCancelsARunThatRegistersAfterTheSweep(t *testing.T) {
 	e := newEnv(t, 4)
+	e.blob.hold = make(chan struct{})
+	defer close(e.blob.hold)
+	held, err := e.create(t, e.user, "held", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+
 	expired, cancel := context.WithCancel(context.Background())
 	cancel()
-	e.svc.Shutdown(expired) // nothing in flight: the sweep runs and leaves the service cancelled
+	e.svc.Shutdown(expired)
+
+	// The held run was cancelled and recorded as failed, which is what proves the sweep ran rather
+	// than the clean path: only the sweep cancels a run, and only a cancelled run fails this way.
+	d, err := e.st.Deploys().Get(context.Background(), held.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Contains(t, d.Error, "shutting down")
 
 	runCtx, runCancel := context.WithCancel(context.Background())
 	defer runCancel()

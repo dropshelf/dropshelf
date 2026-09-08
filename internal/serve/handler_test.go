@@ -429,6 +429,28 @@ func TestServeStoreOutageIsNotAChallenge(t *testing.T) {
 	require.Equal(t, 418, f.get("GET", "auth", "/", nil).Code)
 }
 
+// TestServeRefusesAVisitorAuthThatAnswersNothing pins the VisitorAuth contract at the boundary that
+// depends on it. A nil principal with a nil error is not an authenticated visitor, and the branch
+// used to check only the error, so such an implementation would have been served the site. The
+// control plane has the same guard, auth.Require's errNoPrincipal, added for the same reason: the
+// contract needs enforcing rather than trusting. CookieVisitor never does this today, which is
+// exactly why nothing would have caught a future implementation that did.
+//
+// It takes the 503 path rather than the challenge, because no credential was rejected: sending the
+// browser to the identity provider would be a round trip that ends back here.
+func TestServeRefusesAVisitorAuthThatAnswersNothing(t *testing.T) {
+	f := newFixture(t, brokenVisitor{err: nil}, 5<<20)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	require.Equal(t, 503, rr.Code)
+	require.NotContains(t, rr.Body.String(), "secret", "and the site is not served to nobody")
+	require.Empty(t, rr.Header().Get("Location"), "a broken contract is not a login redirect")
+	require.NotEqual(t, 418, rr.Code, "Challenge is not called: no credential was refused")
+
+	// An unknown slug takes the same answer, so the refusal is the authenticator and not the lookup.
+	require.Equal(t, 503, f.get("GET", "unknown-slug", "/", nil).Code)
+}
+
 func TestServeBlobOutage(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	f.publish(t, "out", map[string]string{"index.html": "x"})

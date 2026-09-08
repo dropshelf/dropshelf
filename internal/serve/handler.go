@@ -22,8 +22,15 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails. Authenticate may
-// write a renewed cookie to w and must write nothing else.
+// errNoPrincipal is what the visitor branch reports when a VisitorAuth answers with neither a
+// principal nor an error. It is deliberately not auth.ErrUnauthenticated: no credential was
+// rejected, the implementation broke its contract, and a boundary that turns a refusal into a login
+// challenge must not be told this was one. It mirrors auth.Require's guard on the control plane.
+var errNoPrincipal = errors.New("serve: visitor authenticator returned no principal and no error")
+
+// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails. Authenticate
+// must return a principal or an error, never neither. It may write a renewed cookie to w and must
+// write nothing else.
 type VisitorAuth interface {
 	Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error)
 	Challenge(w http.ResponseWriter, r *http.Request)
@@ -82,7 +89,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// and sending an already signed-in visitor to the identity provider over a database blip is a
 	// round trip that ends back here; a site host says 503 for its other dependency failures and says
 	// it here too.
-	if _, err := h.visitor.Authenticate(w, r); err != nil {
+	p, err := h.visitor.Authenticate(w, r)
+	if err == nil && p == nil {
+		// A nil principal with a nil error breaks the contract above. Treating it as authenticated
+		// would serve the site to nobody, so it takes the failure path rather than the challenge.
+		err = errNoPrincipal
+	}
+	if err != nil {
 		if !errors.Is(err, auth.ErrUnauthenticated) {
 			h.log.Error("visitor authentication failed", "host", r.Host, "error", err)
 			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)

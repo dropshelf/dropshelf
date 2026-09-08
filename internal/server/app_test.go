@@ -320,7 +320,12 @@ func TestRunDrainsAndFlipsReadiness(t *testing.T) {
 	c := devConfig(t)
 	c.Server.Listen = "127.0.0.1:0"
 	c.Server.MetricsListen = "127.0.0.1:0"
+	// Both drain budgets, so the drain is bounded and the pair is still one validation accepts: a
+	// shutdown budget shorter than the listener budget would launch a deploy admitted late in the
+	// drain and cancel it at once. The assertion is what keeps this fixture honest about that.
+	c.Server.Timeouts.Default = config.Duration(2 * time.Second)
 	c.Server.Timeouts.Shutdown = config.Duration(2 * time.Second)
+	require.NoError(t, config.Validate(c))
 	app := buildApp(t, c)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -352,8 +357,9 @@ func TestRunForcesTheDrainWhenAnUploadOutlastsIt(t *testing.T) {
 	c.Server.Listen = "127.0.0.1:0"
 	c.Server.MetricsListen = "127.0.0.1:0"
 	c.Server.Timeouts.Default = config.Duration(200 * time.Millisecond)  // the listeners' budget
-	c.Server.Timeouts.Shutdown = config.Duration(200 * time.Millisecond) // the deploys' budget
+	c.Server.Timeouts.Shutdown = config.Duration(200 * time.Millisecond) // the deploys' budget, never the shorter
 	c.Server.Timeouts.Upload = config.Duration(time.Hour)                // the handler's own, far longer
+	require.NoError(t, config.Validate(c))
 	app := buildApp(t, c)
 
 	// The application handler is wrapped rather than replaced: the request goes through the real API,

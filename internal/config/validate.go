@@ -86,6 +86,17 @@ func Validate(c *Config) error {
 	}
 	if c.Server.Timeouts.Shutdown.D() <= 0 {
 		ve.add("server.timeouts.shutdown must be positive")
+	} else if c.Server.Timeouts.Default.D() > c.Server.Timeouts.Shutdown.D() {
+		// On SIGTERM the listeners drain for timeouts.default and in-flight deploys drain for
+		// timeouts.shutdown, side by side. A deploy request admitted just before the drain begins is
+		// launched with the shutdown budget, so with that budget the shorter of the two there is a
+		// window where a request whose body finishes spooling after it has lapsed, but still inside
+		// the listener budget, is launched and cancelled the moment it starts. The client already
+		// holds its 202, so it sees the deploy fail with "server shutting down", and for a first
+		// deploy the site is soft-deleted with it. Equal budgets are fine: no request can outlive the
+		// listener drain and still be inside the deploy one.
+		ve.add("server.timeouts.shutdown %s must be at least server.timeouts.default %s: in-flight deploys drain on the shutdown budget and the listeners drain on the default one, so a deploy admitted late in the drain would be launched and cancelled at once",
+			c.Server.Timeouts.Shutdown, c.Server.Timeouts.Default)
 	}
 
 	if !oneOf(c.Database.Driver, "sqlite", "postgres") {
