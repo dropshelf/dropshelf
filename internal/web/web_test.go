@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -23,8 +25,19 @@ func testProblem(w http.ResponseWriter, r *http.Request, status int, title, deta
 
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
+	return getWith(t, h, path, nil)
+}
+
+// getWith is get with request headers, which is what a Range or a conditional case needs. The
+// headers are a plain map so a case reads as the one line it is.
+func getWith(t *testing.T, h http.Handler, path string, header map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
 	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com"+path, nil))
+	req := httptest.NewRequest("GET", "https://drop.example.com"+path, nil)
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	h.ServeHTTP(rr, req)
 	return rr
 }
 
@@ -69,13 +82,20 @@ func TestAssetsAreImmutable(t *testing.T) {
 	require.Equal(t, "public, max-age=31536000, immutable", rr.Header().Get("Cache-Control"))
 }
 
+// assetBody is the fixture asset's exact bytes, so a range case can name the slice it expects.
+const assetBody = "console.log('dropshelf')\n"
+
+// assetModTime is a real modification time on the fixture files, because a zero one makes
+// http.ServeContent skip Last-Modified and so puts a 304 out of reach.
+var assetModTime = time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
+
 // buildFS is shaped like what Vite writes: the index, one hashed asset, and one unhashed file at the
 // root. It is what lets the branches below be pinned in a checkout where nobody has run Node.
 func buildFS() fstest.MapFS {
 	return fstest.MapFS{
-		"index.html":             {Data: []byte(`<!doctype html><html><head><script type="module" crossorigin src="/assets/index-abc123.js"></script></head><body><div id="root"></div></body></html>`)},
-		"assets/index-abc123.js": {Data: []byte("console.log('dropshelf')\n")},
-		"favicon.ico":            {Data: []byte("\x00icon")},
+		"index.html":             {Data: []byte(`<!doctype html><html><head><script type="module" crossorigin src="/assets/index-abc123.js"></script></head><body><div id="root"></div></body></html>`), ModTime: assetModTime},
+		"assets/index-abc123.js": {Data: []byte(assetBody), ModTime: assetModTime},
+		"favicon.ico":            {Data: []byte("\x00icon"), ModTime: assetModTime},
 	}
 }
 
@@ -132,4 +152,103 @@ func TestPlaceholderSaysHowToBuild(t *testing.T) {
 	require.Contains(t, body, "make web")
 	// Nothing is served out of an empty build, whatever the name looks like.
 	require.Equal(t, 404, get(t, h, "/assets/index-abc123.js").Code)
+}
+
+// TestRangeFailureIsAProblemDocument is the regression for the one status http.ServeContent reaches
+// that this handler used to let out unmediated. A malformed or unsatisfiable Range makes net/http
+// write a plain-text body through its own error writer, which also deletes the Cache-Control this
+// handler set; the control plane answers every error with RFC 9457, so the response has to be
+// rewritten. Both content paths matter: the shell, which is what a Go-only build serves for every
+// client route, and a file out of the build.
+func TestRangeFailureIsAProblemDocument(t *testing.T) {
+	shell := handler(fstest.MapFS{}, testProblem) // the placeholder shell, no build present
+	built := handler(buildFS(), testProblem)
+	for _, c := range []struct {
+		name    string
+		h       http.Handler
+		path    string
+		hdr     string
+		wantCR  string // the Content-Range RFC 9110 section 14.4 wants on an unsatisfiable range
+		wantErr string // the plain text net/http would have written, which must not be the body
+	}{
+		{"shell unsatisfiable", shell, "/", "bytes=99999-", "bytes */" + placeholderLen(), "failed to overlap"},
+		{"shell malformed", shell, "/", "furlongs=1-2", "", "invalid range"},
+		{"shell client route", shell, "/tokens", "bytes=99999-", "bytes */" + placeholderLen(), "failed to overlap"},
+		{"asset unsatisfiable", built, "/assets/index-abc123.js", "bytes=99999-", "bytes */24", "failed to overlap"},
+		{"asset malformed", built, "/assets/index-abc123.js", "bytes=4-2", "", "invalid range"},
+		{"root file malformed", built, "/favicon.ico", "furlongs=1-2", "", "invalid range"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rr := getWith(t, c.h, c.path, map[string]string{"Range": c.hdr})
+			require.Equal(t, http.StatusRequestedRangeNotSatisfiable, rr.Code)
+			require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+			require.NotContains(t, rr.Body.String(), c.wantErr, "net/http's plain text must be discarded")
+
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got), "the body is a problem document")
+			require.Equal(t, float64(416), got["status"])
+			require.Equal(t, "Range not satisfiable", got["title"])
+			require.Equal(t, c.path, got["instance"])
+
+			// net/http's error writer deletes Cache-Control. An error response is never cacheable, so
+			// it carries the control plane's own default and never the asset branch's immutable
+			// directive, which a shared cache could otherwise replay for a later plain GET.
+			require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
+			require.Equal(t, c.wantCR, rr.Header().Get("Content-Range"))
+		})
+	}
+}
+
+// placeholderLen is the placeholder shell's size, which is what an unsatisfiable range on the shell
+// reports back. Reading it from the embedded bytes keeps the test from pinning a byte count that
+// editing one sentence of the page would change.
+func placeholderLen() string { return strconv.Itoa(len(placeholder)) }
+
+// TestSuccessfulRangeAndConditionalAreUntouched is the other half of the wrapper's contract: it must
+// rewrite a failure and nothing else. A 200, a 206 and a 304 all stay exactly what net/http wrote,
+// headers and body, because the wrapper passes any status below 400 straight through.
+func TestSuccessfulRangeAndConditionalAreUntouched(t *testing.T) {
+	h := handler(buildFS(), testProblem)
+
+	// 200, the whole asset.
+	rr := get(t, h, "/assets/index-abc123.js")
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, assetBody, rr.Body.String())
+	require.Equal(t, strconv.Itoa(len(assetBody)), rr.Header().Get("Content-Length"))
+	require.Equal(t, "bytes", rr.Header().Get("Accept-Ranges"))
+	require.Equal(t, assetCache, rr.Header().Get("Cache-Control"))
+
+	// 206, a satisfiable range of the asset. The body is the slice and nothing more.
+	rr = getWith(t, h, "/assets/index-abc123.js", map[string]string{"Range": "bytes=0-6"})
+	require.Equal(t, http.StatusPartialContent, rr.Code)
+	require.Equal(t, assetBody[0:7], rr.Body.String())
+	require.Equal(t, "bytes 0-6/24", rr.Header().Get("Content-Range"))
+	require.Equal(t, "7", rr.Header().Get("Content-Length"))
+	require.Equal(t, assetCache, rr.Header().Get("Cache-Control"), "a 206 keeps the immutable directive")
+
+	// 206 on the shell too, which is a different content source: a bytes.Reader over the index.
+	shellBody := get(t, h, "/tokens").Body.String()
+	rr = getWith(t, h, "/tokens", map[string]string{"Range": "bytes=0-8"})
+	require.Equal(t, http.StatusPartialContent, rr.Code)
+	require.Equal(t, shellBody[0:9], rr.Body.String())
+	require.Equal(t, "bytes 0-8/"+strconv.Itoa(len(shellBody)), rr.Header().Get("Content-Range"))
+	require.Equal(t, docCache, rr.Header().Get("Cache-Control"))
+
+	// 304, the asset's own modification time handed back as If-Modified-Since. writeNotModified
+	// drops Content-Type and Content-Length and keeps everything else, which includes the immutable
+	// directive a cache needs to see on a revalidation.
+	rr = getWith(t, h, "/assets/index-abc123.js", map[string]string{
+		"If-Modified-Since": assetModTime.Format(http.TimeFormat)})
+	require.Equal(t, http.StatusNotModified, rr.Code)
+	require.Empty(t, rr.Body.String(), "a 304 carries no body")
+	require.Equal(t, assetCache, rr.Header().Get("Cache-Control"))
+	require.Equal(t, assetModTime.Format(http.TimeFormat), rr.Header().Get("Last-Modified"))
+	require.Empty(t, rr.Header().Get("Content-Type"))
+
+	// The shell is deliberately served with a zero modification time and no ETag, so no conditional
+	// request can make it a 304: a redeploy replaces it and no cache may hold the old one.
+	rr = getWith(t, h, "/tokens", map[string]string{
+		"If-Modified-Since": assetModTime.Format(http.TimeFormat)})
+	require.Equal(t, 200, rr.Code)
+	require.Empty(t, rr.Header().Get("Last-Modified"))
 }
