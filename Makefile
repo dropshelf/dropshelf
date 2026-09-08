@@ -1,9 +1,23 @@
 GO      ?= go
 # The linter is pinned so a fresh clone, a laptop with an older binary already on PATH and CI all
-# report the same findings. GOLANGCI_LINT points at the pinned copy in GOPATH/bin, which is where
-# go install puts it and which need not be on PATH.
+# report the same findings. GOLANGCI_LINT is an absolute path, not a bare command name, so make
+# invokes the pinned copy directly instead of resolving "golangci-lint" through PATH.
+#
+# GOLANGCI_LINT's default mirrors go install's own placement rule (GOBIN if set, else GOPATH/bin),
+# so the directory the lint target installs into and the one it runs from can never disagree, even
+# on a machine where GOBIN is set to something other than GOPATH/bin. If GOLANGCI_LINT is overridden
+# instead (on the command line or in the environment), it names a binary the caller already manages:
+# the lint target runs it as given and skips the install step, rather than guessing where a binary
+# it did not place there should be (re)installed.
 GOLANGCI_LINT_VERSION ?= v2.13.2
-GOLANGCI_LINT ?= $(shell $(GO) env GOPATH)/bin/golangci-lint
+_GOLANGCI_LINT_GOBIN := $(shell $(GO) env GOBIN)
+ifeq ($(strip $(_GOLANGCI_LINT_GOBIN)),)
+_GOLANGCI_LINT_GOBIN := $(shell $(GO) env GOPATH)/bin
+endif
+GOLANGCI_LINT ?= $(_GOLANGCI_LINT_GOBIN)/golangci-lint
+# yes only when GOLANGCI_LINT is still the computed default above (origin "file"); anything else
+# means the caller overrode it.
+GOLANGCI_LINT_INSTALL := $(if $(filter file,$(origin GOLANGCI_LINT)),yes,no)
 LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev) \
            -X github.com/dropshelf/dropshelf/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
@@ -22,10 +36,12 @@ test-integration:
 	$(GO) test ./internal/store/postgres/ ./internal/blob/s3/ -count=1 -v
 
 # Installs the pinned linter when it is missing or the wrong version, so this target behaves the
-# same on a fresh laptop and in CI.
+# same on a fresh laptop and in CI. Skipped entirely when GOLANGCI_LINT was overridden (see above).
 lint:
-	@$(GOLANGCI_LINT) --version 2>/dev/null | grep -qF " $(patsubst v%,%,$(GOLANGCI_LINT_VERSION)) " || \
-		$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	@if [ "$(GOLANGCI_LINT_INSTALL)" = yes ]; then \
+		$(GOLANGCI_LINT) --version 2>/dev/null | grep -qF " $(patsubst v%,%,$(GOLANGCI_LINT_VERSION)) " || \
+			$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
+	fi
 	$(GOLANGCI_LINT) run ./...
 
 # Regenerates the checked-in document from the route table. A test fails when the two disagree.
