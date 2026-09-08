@@ -43,9 +43,11 @@ func boolInt(b bool) int {
 	return 0
 }
 
+// Create stores the canonical form of the address, not the form the caller passed, so one address is
+// one row whatever case or spacing reaches this method. u itself is left alone.
 func (r *users) Create(ctx context.Context, u *store.User) error {
 	_, err := r.q.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, u.Email, u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.CreatedAt), enc(u.LastLoginAt))
+		u.ID, store.CanonicalEmail(u.Email), u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.CreatedAt), enc(u.LastLoginAt))
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -56,19 +58,24 @@ func (r *users) Get(ctx context.Context, id string) (*store.User, error) {
 	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }
 
-// GetByEmail matches case-insensitively, against the same lower(email) the unique index in
-// migration 0003 is built on. The store's own contract is what guarantees one address is one row,
-// so a caller that did not canonicalise finds the row rather than being told the address is free.
+// GetByEmail canonicalises the argument in Go and compares it against the same lower(email) the
+// unique index in migration 0003 is built on. Canonicalising here rather than leaning on SQLite's
+// lower() is what makes the match case-insensitive for a non-ASCII local part too: every stored
+// address is already canonical, so lower(email) is the identity on it, and this driver and the
+// Postgres one answer the same for every input. The store's own contract is what guarantees one
+// address is one row, so a caller that did not canonicalise finds the row rather than being told the
+// address is free.
 func (r *users) GetByEmail(ctx context.Context, email string) (*store.User, error) {
-	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE lower(email) = lower(?)`, email))
+	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userCols+` FROM users WHERE lower(email) = ?`, store.CanonicalEmail(email)))
 }
 
 // UpdateProfile owns email, name, picture, is_admin and last_login_at. disabled_at is absent from the
 // SET list on purpose: u.DisabledAt is whatever the caller read, and writing it back would revert a
-// disable that committed in between.
+// disable that committed in between. The address is canonicalised as it is in Create, so a profile
+// move cannot leave a non-canonical row behind for a later lookup to miss.
 func (r *users) UpdateProfile(ctx context.Context, u *store.User) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE users SET email = ?, name = ?, picture = ?, is_admin = ?, last_login_at = ? WHERE id = ?`,
-		u.Email, u.Name, u.Picture, boolInt(u.IsAdmin), enc(u.LastLoginAt), u.ID)
+		store.CanonicalEmail(u.Email), u.Name, u.Picture, boolInt(u.IsAdmin), enc(u.LastLoginAt), u.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}

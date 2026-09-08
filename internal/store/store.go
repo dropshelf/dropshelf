@@ -95,10 +95,16 @@ type Page[T any] struct {
 }
 
 // UserRepo stores one row per person. An email address identifies a user, and it does so
-// case-insensitively: both drivers index and compare the lowercased address, so two addresses
-// differing only in case cannot both exist and GetByEmail finds a row through any case variant. A
-// row keeps whatever form it was written in, so the canonical form is still the caller's to choose;
-// what the caller cannot do is create a second account for an address that is already taken.
+// case-insensitively: every write puts the address through CanonicalEmail and every lookup does the
+// same to its argument, so two addresses differing only in case or in surrounding space cannot both
+// exist and GetByEmail finds a row through any variant. A row therefore holds the canonical form
+// rather than the form the caller passed, and a read returns that: the caller does not choose the
+// stored form, and it cannot create a second account for an address that is already taken.
+//
+// The canonicalisation is in Go, not in SQL, because the two drivers' lower() disagree for a
+// non-ASCII local part; CanonicalEmail says why. The unique index on lower(email) in each driver is
+// now the belt to that braces: it no longer carries the guarantee on its own, and it still stops a
+// duplicate that something outside these methods inserts.
 //
 // There is deliberately no whole-row write. Two writers touch a user row concurrently: a login owns
 // the profile columns, an admin owns disabled_at. Each reads the row before it writes, and under
@@ -106,11 +112,15 @@ type Page[T any] struct {
 // writer's stale value back to the database and silently revert its commit. The two methods below
 // hold disjoint columns, which is what makes the interleaving harmless.
 type UserRepo interface {
-	Create(ctx context.Context, u *User) error // ErrConflict on duplicate email (ignoring case) or id
+	// Create stores CanonicalEmail(u.Email) rather than u.Email, and leaves u alone. ErrConflict when
+	// the canonical address is taken or the id exists.
+	Create(ctx context.Context, u *User) error
 	Get(ctx context.Context, id string) (*User, error)
-	// GetByEmail matches case-insensitively. ErrNotFound when no row holds the address.
+	// GetByEmail canonicalises its argument, so it matches through any case or spacing variant.
+	// ErrNotFound when no row holds the address.
 	GetByEmail(ctx context.Context, email string) (*User, error)
 	// UpdateProfile writes email, name, picture, is_admin and last_login_at by id, and nothing else.
+	// It stores CanonicalEmail(u.Email), as Create does, and leaves u alone.
 	// It leaves disabled_at to SetDisabled, so a login holding a user read before a concurrent
 	// disable cannot re-enable the account. ErrConflict when email is taken, ErrNotFound when the
 	// row is missing.

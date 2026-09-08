@@ -1,9 +1,17 @@
 -- users.email is indexed byte-exact by 0001, so two addresses differing only in case could both
 -- exist. Every writer in the auth layer canonicalises the address it stores, so the instance is
--- correct today, but the guarantee belongs in the database rather than in the caller's discipline:
+-- correct today, but the guarantee belongs in the store rather than in the caller's discipline:
 -- a future non-auth writer would otherwise be able to put one address in the table twice, and a new
 -- subject presenting A@example.com could then open an enabled account beside a disabled
 -- a@example.com.
+--
+-- This index is not the mechanism that closes that. It cannot be: Postgres's lower() is locale-aware
+-- and so depends on how the cluster was initialised, where SQLite's folds ASCII only, so the two
+-- drivers would disagree for a non-ASCII local part. The mechanism is store.CanonicalEmail, which
+-- every driver applies to the address it writes and to the argument it looks up, so every stored
+-- value is canonical and lower(email) is the identity on it. What this index is now is the belt to
+-- that braces: a row inserted by something outside those methods still cannot duplicate an address
+-- that differs only in the case this cluster's lower() folds.
 --
 -- Building the index is what fails loudly rather than silently dropping a row: Postgres refuses to
 -- create a unique index over a table that already violates it, so a database holding duplicates
@@ -15,5 +23,6 @@
 -- so the exclusive lock this takes is measured in milliseconds.
 --
 -- The byte-exact UNIQUE from 0001 stays. It is implied by this index and costs one more index on a
--- very small table.
+-- very small table. With every write canonicalised it is the constraint that actually fires on a
+-- duplicate.
 CREATE UNIQUE INDEX users_email_lower ON users (lower(email));

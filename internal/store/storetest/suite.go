@@ -36,6 +36,7 @@ func Run(t *testing.T, open Opener) {
 		require.NoError(t, s.Ping(context.Background()))
 	})
 	t.Run("Users", func(t *testing.T) { testUsers(t, open) })
+	t.Run("UserEmailCanonical", func(t *testing.T) { testUserEmailCanonical(t, open) })
 	t.Run("UserFieldWrites", func(t *testing.T) { testUserFieldWrites(t, open) })
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
@@ -71,7 +72,8 @@ func testUsers(t *testing.T, open Opener) {
 	// The auth layer canonicalises every address it looks up or stores, so it is correct today, but a
 	// byte-exact column would let any future non-auth writer put one address in the table twice, and
 	// then a new subject presenting A@example.com could open an enabled account beside a disabled
-	// a@example.com. The database is where that has to be closed.
+	// a@example.com. The store is where that has to be closed; testUserEmailCanonical below covers the
+	// addresses the SQL index alone could not.
 	variant := user("A@Example.com")
 	require.ErrorIs(t, s.Users().Create(ctx, variant), store.ErrConflict, "a case variant is the same address")
 	_, err = s.Users().Get(ctx, variant.ID)
@@ -82,7 +84,7 @@ func testUsers(t *testing.T, open Opener) {
 	byVariant, err := s.Users().GetByEmail(ctx, "A@EXAMPLE.COM")
 	require.NoError(t, err)
 	require.Equal(t, u.ID, byVariant.ID)
-	require.Equal(t, "a@example.com", byVariant.Email, "the row keeps the form it was written in")
+	require.Equal(t, "a@example.com", byVariant.Email, "the row holds the canonical address")
 	_, err = s.Users().GetByEmail(ctx, "a@example.co")
 	require.ErrorIs(t, err, store.ErrNotFound, "and it is still an exact match apart from case")
 
@@ -100,6 +102,85 @@ func testUsers(t *testing.T, open Opener) {
 	require.Equal(t, "Renamed", again.Name)
 	require.NotNil(t, again.DisabledAt)
 	require.True(t, again.DisabledAt.Equal(dis))
+}
+
+// testUserEmailCanonical pins case-insensitive email uniqueness for an address a unique index on
+// lower(email) cannot carry on its own. SQLite's lower() folds ASCII only and Postgres's follows the
+// cluster's locale, so an index-only guarantee holds for a@ and A@ and quietly lapses for ä@ and Ä@:
+// both could exist, and a lookup for either would miss the other. That is exactly the future-writer
+// gap the index was added to close, so the store folds in Go instead, through
+// store.CanonicalEmail, on every write and on every lookup argument. The assertions below are
+// therefore identical for both drivers, and none of them depends on which SQL lower() is underneath.
+func testUserEmailCanonical(t *testing.T, open Opener) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+
+	// Creation stores the canonical address rather than the form the caller passed, which is what
+	// makes every later comparison a comparison of canonical forms.
+	u := user("Ä@Example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	got, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ä@example.com", got.Email, "the row holds the canonical address, not the caller's form")
+
+	// Creation refuses every variant of it. Surrounding space is not a new address either.
+	for _, variant := range []string{"ä@example.com", "Ä@EXAMPLE.COM", "ä@Example.com", "  ä@example.com  "} {
+		dup := user(variant)
+		require.ErrorIs(t, s.Users().Create(ctx, dup), store.ErrConflict, "%q is the same address", variant)
+		_, err := s.Users().Get(ctx, dup.ID)
+		require.ErrorIs(t, err, store.ErrNotFound, "and the refused row was not written")
+	}
+
+	// Lookup finds the one row through every variant, so a caller that did not canonicalise is told
+	// the address is taken rather than free.
+	for _, variant := range []string{"Ä@Example.com", "ä@example.com", "Ä@EXAMPLE.COM", "  ä@EXAMPLE.com  "} {
+		found, err := s.Users().GetByEmail(ctx, variant)
+		require.NoError(t, err, "%q must find the row that holds the address", variant)
+		require.Equal(t, u.ID, found.ID)
+	}
+	_, err = s.Users().GetByEmail(ctx, "a@example.com")
+	require.ErrorIs(t, err, store.ErrNotFound, "folding case is not folding the letter itself")
+
+	// A profile update goes through the same fold: a move onto a variant of a taken address is a
+	// conflict, and the refused write leaves the row alone.
+	other := user("ö@example.com")
+	require.NoError(t, s.Users().Create(ctx, other))
+	other.Email = "Ä@Example.com"
+	require.ErrorIs(t, s.Users().UpdateProfile(ctx, other), store.ErrConflict, "a non-ASCII case variant is taken here too")
+	unmoved, err := s.Users().Get(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ö@example.com", unmoved.Email, "and the refused write left the row alone")
+
+	// A move onto a free address canonicalises as a create does, so the moved row is still findable
+	// through any variant rather than only through the bytes the caller happened to write.
+	other.Email = "Ü@Example.COM"
+	require.NoError(t, s.Users().UpdateProfile(ctx, other))
+	moved, err := s.Users().Get(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, "ü@example.com", moved.Email, "the move stored the canonical address")
+	byVariant, err := s.Users().GetByEmail(ctx, "ü@EXAMPLE.com")
+	require.NoError(t, err)
+	require.Equal(t, other.ID, byVariant.ID)
+	_, err = s.Users().GetByEmail(ctx, "ö@example.com")
+	require.ErrorIs(t, err, store.ErrNotFound, "and the address it moved off is free again")
+
+	// U+0130 (İ) pins the same rule for a character outside the Latin-1 range the cases above use.
+	// Go's simple case mapping folds it to a bare "i", which is also what Postgres's lower() gives
+	// under a UTF-8 locale and is not what SQLite's gives, since SQLite leaves it untouched. Folding
+	// in Go is what makes both drivers store and find the same string for it, so an address a
+	// provider spelled this way lands on one account rather than two.
+	dotted := user("İ@example.com")
+	require.NoError(t, s.Users().Create(ctx, dotted))
+	stored, err := s.Users().Get(ctx, dotted.ID)
+	require.NoError(t, err)
+	require.Equal(t, "i@example.com", stored.Email)
+	for _, variant := range []string{"İ@example.com", "i@example.com", "İ@EXAMPLE.COM", "I@example.com"} {
+		found, err := s.Users().GetByEmail(ctx, variant)
+		require.NoError(t, err, "%q must find the row that holds the address", variant)
+		require.Equal(t, dotted.ID, found.ID)
+	}
+	require.ErrorIs(t, s.Users().Create(ctx, user("İ@Example.com")), store.ErrConflict, "and it is one address, not two")
 }
 
 // testUserFieldWrites pins the split between the two writers on a user row. A login owns the profile

@@ -163,7 +163,7 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 	// rather than admitting one, so it was not a hole, but the two halves of one step must not be
 	// allowed to read different strings.
 	canonical := *id
-	canonical.Email = canonicalEmail(id.Email)
+	canonical.Email = store.CanonicalEmail(id.Email)
 	id = &canonical
 	if !emailAllowed(id.Email, l.AllowedEmailDomains) {
 		l.deny(w, fmt.Errorf("%w: %s is not in %s", ErrEmailNotAllowed, id.Email, strings.Join(l.AllowedEmailDomains, ", ")))
@@ -290,24 +290,18 @@ func IsAdmin(id *Identity, admins config.AdminsConfig) bool {
 	return false
 }
 
-// canonicalEmail is the one form an address takes in this package: trimmed of surrounding space and
-// lowercased. The store compares emails byte for byte and its unique index does the same, so a variant
-// that reaches a lookup or a write uncanonicalised is a different address to the database: it would
-// neither link to nor be blocked by the account that already holds the address, and a new subject
-// presenting A@example.com could open an enabled account beside a disabled a@example.com. Addresses
-// are case-insensitive in practice at every provider dropshelf supports, so the case a provider happens
-// to send must never decide which account a login lands on.
-func canonicalEmail(s string) string {
-	return strings.ToLower(strings.TrimSpace(s))
-}
-
 // ResolveUser is spec 9.3 step 3 in one transaction. Refusals return before any write, so a refused
 // login leaves last_login_at and the identity row as they were.
 func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins config.AdminsConfig, now time.Time) (*store.User, error) {
-	// Every lookup and every write below uses this value rather than id.Email. Login's finish has
-	// already canonicalised what it passes, but this is exported and reachable from anywhere, so it
-	// does not rely on its caller having done it; canonicalEmail is idempotent, so the two agree.
-	email := canonicalEmail(id.Email)
+	// Every lookup and every write below uses this value rather than id.Email. store.CanonicalEmail is
+	// the store's own canonical form, and this package folds through it rather than keeping a second
+	// rule of its own: the case a provider happens to send must never decide which account a login
+	// lands on, and this layer and the database must not be able to disagree about which account that
+	// is. The store canonicalises what it writes and what it is asked for, so this call is now
+	// belt-and-braces rather than the only guard, but it is what keeps the address the admin list is
+	// keyed on and the address the row ends up holding the same string. It is idempotent, so Login's
+	// finish having already folded changes nothing.
+	email := store.CanonicalEmail(id.Email)
 	// Every user row is keyed by a unique email, the admin list is keyed by email, and attaching a
 	// second subject to an existing account is a match on email. An identity with no address can
 	// neither be created (the second such login would collide on the unique column) nor be linked
