@@ -18,8 +18,15 @@ export function useMe() {
   return useQuery({ queryKey: keys.me, queryFn: () => api<User>('/api/v1/me'), retry: false, staleTime: 30_000 })
 }
 
+/**
+ * useInstance reads the instance settings the shell and every later form depend on. retry is off, as
+ * it is for useMe and for the same two reasons: the shell blocks on this answer, so each retry behind
+ * the default growing delay is another second of Loading rather than an error the reader can act on,
+ * and a 401 here is a lost session, which no number of retries recovers. The reader retries by hand
+ * from the failure screen instead.
+ */
 export function useInstance() {
-  return useQuery({ queryKey: keys.instance, queryFn: () => api<Instance>('/api/v1/instance'), staleTime: Infinity })
+  return useQuery({ queryKey: keys.instance, queryFn: () => api<Instance>('/api/v1/instance'), retry: false, staleTime: Infinity })
 }
 
 export function useSites(all: boolean, q: string) {
@@ -66,11 +73,22 @@ export function useTokens() {
   return useQuery({ queryKey: keys.tokens, queryFn: () => api<Page<Token>>('/api/v1/tokens') })
 }
 
+/**
+ * useUpdateRetention changes one site's retention. The answer is the updated site, and both caches
+ * that hold it are invalidated rather than written: the lists, and the site detail, which is keyed
+ * differently and would otherwise go on showing the old retention and expiry under an open detail
+ * screen. Invalidating rather than calling setQueryData with the answer costs one read and buys two
+ * things: the server stays the single source of truth for the expiry it derived from the policy, and
+ * a detail read that was already in flight when the PATCH answered cannot land afterwards and put
+ * the pre-update site back, because the invalidation supersedes it.
+ */
 export function useUpdateRetention(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (retention: string) => api<Site>(`/api/v1/sites/${enc(slug)}`, { method: 'PATCH', body: { retention } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sites'] }),
+    onSuccess: async () => {
+      await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(slug) })])
+    },
   })
 }
 
