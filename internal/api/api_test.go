@@ -418,6 +418,7 @@ func TestDeployLifecycle(t *testing.T) {
 	require.Equal(t, 202, rr.Code, rr.Body.String())
 	id2 := out["deploy"].(map[string]any)["id"].(string)
 	rr, out = f.do(t, call{method: "GET", path: "/api/v1/deploys/" + id2 + "?wait=5s", user: "alice"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
 	require.Equal(t, "live", out["status"])
 	require.Equal(t, id2, out["site"].(map[string]any)["currentDeploy"].(map[string]any)["id"])
 

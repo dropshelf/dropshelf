@@ -25,7 +25,14 @@ func put(t *testing.T, s blob.Store, key, body, ct string) {
 
 func readAll(t *testing.T, o *blob.Object) string {
 	t.Helper()
-	defer o.Body.Close()
+	// The body is closed even when the read below fails, and Close is asserted: this suite is the
+	// contract both drivers are held to, and a Close that reports a failure is a driver failing it.
+	// t.Errorf rather than require.NoError because this runs while a failed read is unwinding.
+	defer func() {
+		if err := o.Body.Close(); err != nil {
+			t.Errorf("closing the object body: %v", err)
+		}
+	}()
 	b, err := io.ReadAll(o.Body)
 	require.NoError(t, err)
 	return string(b)
@@ -88,7 +95,7 @@ func Run(t *testing.T, open Opener) {
 		require.NoError(t, err)
 		got, err := io.ReadAll(o.Body)
 		require.NoError(t, err)
-		o.Body.Close()
+		require.NoError(t, o.Body.Close())
 		require.True(t, bytes.Equal(data, got))
 	})
 

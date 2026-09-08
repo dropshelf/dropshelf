@@ -145,7 +145,7 @@ func (u *disableAfterReadUsers) Get(ctx context.Context, id string) (*store.User
 	if err != nil {
 		return nil, err
 	}
-	u.tx.once.Do(func() { u.tx.err = u.UserRepo.SetDisabled(ctx, id, &u.tx.at) })
+	u.tx.once.Do(func() { u.tx.err = u.SetDisabled(ctx, id, &u.tx.at) })
 	if u.tx.err != nil {
 		return nil, u.tx.err
 	}

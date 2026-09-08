@@ -24,6 +24,21 @@ var T = time.Date(2026, 9, 5, 10, 0, 0, 123_000_000, time.UTC)
 
 func newID() string { return ulid.Make().String() }
 
+// openStore opens the driver for one test and closes it when that test ends. Close is asserted
+// rather than discarded: this suite is the contract both drivers are held to, and a Close that
+// reports a failure is a driver failing it. t.Errorf rather than require.NoError because a cleanup
+// that calls FailNow would abandon the cleanups queued behind it.
+func openStore(t *testing.T, open Opener) store.Store {
+	t.Helper()
+	s := open(t)
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("closing the store: %v", err)
+		}
+	})
+	return s
+}
+
 func user(email string) *store.User {
 	return &store.User{ID: newID(), Email: email, Name: "N", CreatedAt: T, LastLoginAt: T}
 }
@@ -31,8 +46,7 @@ func user(email string) *store.User {
 // Run executes the whole suite against the driver.
 func Run(t *testing.T, open Opener) {
 	t.Run("Ping", func(t *testing.T) {
-		s := open(t)
-		defer s.Close()
+		s := openStore(t, open)
 		require.NoError(t, s.Ping(context.Background()))
 	})
 	t.Run("Users", func(t *testing.T) { testUsers(t, open) })
@@ -49,8 +63,7 @@ func Run(t *testing.T, open Opener) {
 }
 
 func testUsers(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("a@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -112,8 +125,7 @@ func testUsers(t *testing.T, open Opener) {
 // store.CanonicalEmail, on every write and on every lookup argument. The assertions below are
 // therefore identical for both drivers, and none of them depends on which SQL lower() is underneath.
 func testUserEmailCanonical(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 
 	// Creation stores the canonical address rather than the form the caller passed, which is what
@@ -190,8 +202,7 @@ func testUserEmailCanonical(t *testing.T, open Opener) {
 // under Postgres READ COMMITTED neither read takes a row lock, and SQLite only escapes the same race
 // because BEGIN IMMEDIATE serialises its writers.
 func testUserFieldWrites(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 
 	// UpdateProfile writes the profile columns and leaves disabled_at alone, even when the user value
@@ -261,8 +272,7 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 }
 
 func testIdentities(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("i@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -273,7 +283,8 @@ func testIdentities(t *testing.T, open Opener) {
 	require.Equal(t, u.ID, got.UserID)
 	later := T.Add(2 * time.Hour)
 	require.NoError(t, s.Identities().Touch(ctx, id.Subject, later))
-	got, _ = s.Identities().Get(ctx, id.Subject)
+	got, err = s.Identities().Get(ctx, id.Subject)
+	require.NoError(t, err)
 	require.True(t, got.LastLoginAt.Equal(later))
 	_, err = s.Identities().Get(ctx, "nope")
 	require.ErrorIs(t, err, store.ErrNotFound)
@@ -287,8 +298,7 @@ func site(owner, slug string) *store.Site {
 }
 
 func testSites(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("s@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -310,7 +320,8 @@ func testSites(t *testing.T, open Opener) {
 	got.ExpiresAt = nil
 	got.UpdatedAt = T.Add(time.Minute)
 	require.NoError(t, s.Sites().Update(ctx, got))
-	got, _ = s.Sites().Get(ctx, a.ID)
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
 	require.Equal(t, "01DEPLOY", *got.CurrentDeployID)
 	require.Nil(t, got.RetentionDays, "pinned")
 	require.Nil(t, got.ExpiresAt)
@@ -345,7 +356,8 @@ func testSites(t *testing.T, open Opener) {
 	require.Equal(t, store.ReasonDeleted, byID.DeletedReason)
 	require.Equal(t, "alpha", byID.Slug, "and nothing else was written")
 
-	n, _ = s.Sites().CountLiveByOwner(ctx, u.ID)
+	n, err = s.Sites().CountLiveByOwner(ctx, u.ID)
+	require.NoError(t, err)
 	require.Equal(t, 0, n)
 	require.NoError(t, s.Sites().Create(ctx, site(u.ID, "alpha")), "slug reusable after soft delete")
 
@@ -355,8 +367,7 @@ func testSites(t *testing.T, open Opener) {
 }
 
 func testSiteListing(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u1, u2 := user("l1@example.com"), user("l2@example.com")
 	require.NoError(t, s.Users().Create(ctx, u1))
@@ -427,8 +438,7 @@ func testSiteListing(t *testing.T, open Opener) {
 }
 
 func testSiteClaims(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("c@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -501,8 +511,7 @@ func deploy(site, by string) *store.Deploy {
 }
 
 func testDeploys(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("d@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -520,7 +529,8 @@ func testDeploys(t *testing.T, open Opener) {
 
 	newLease := T.Add(10 * time.Minute)
 	require.NoError(t, s.Deploys().RenewLease(ctx, d1.ID, newLease))
-	got, _ = s.Deploys().Get(ctx, d1.ID)
+	got, err = s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
 	require.True(t, got.LeaseUntil.Equal(newLease))
 	require.ErrorIs(t, s.Deploys().RenewLease(ctx, "missing", newLease), store.ErrNotFound)
 
@@ -550,13 +560,13 @@ func testDeploys(t *testing.T, open Opener) {
 	require.Equal(t, 3, list[1].FileCount)
 
 	require.NoError(t, s.Deploys().DeleteBySite(ctx, st.ID))
-	list, _ = s.Deploys().ListBySite(ctx, st.ID)
+	list, err = s.Deploys().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
 	require.Empty(t, list)
 }
 
 func testDeployClaims(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("dc@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -585,7 +595,8 @@ func testDeployClaims(t *testing.T, open Opener) {
 	stored, err := s.Deploys().Get(ctx, lapsed.ID)
 	require.NoError(t, err)
 	require.True(t, stored.LeaseUntil.Equal(pendingLease), "and it is what was written")
-	again, _ := s.Deploys().ClaimLapsedPending(ctx, now, pendingLease, 10)
+	again, err := s.Deploys().ClaimLapsedPending(ctx, now, pendingLease, 10)
+	require.NoError(t, err)
 	require.Empty(t, again, "lease now held")
 
 	old := deploy(stC.ID, u.ID)
@@ -620,7 +631,8 @@ func testDeployClaims(t *testing.T, open Opener) {
 	sup[0].LeaseUntil = nil
 	require.NoError(t, s.Deploys().Update(ctx, &sup[0]))
 	noneLease := now.Add(2 * time.Hour)
-	none, _ := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), noneLease, 10)
+	none, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), noneLease, 10)
+	require.NoError(t, err)
 	require.Len(t, none, 1, "recent one is claimable once past the cutoff; purged one never again")
 	require.Equal(t, recent.ID, none[0].ID)
 	require.True(t, none[0].LeaseUntil.Equal(noneLease))
@@ -642,8 +654,7 @@ func testDeployClaims(t *testing.T, open Opener) {
 }
 
 func testTx(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u := user("tx@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
@@ -676,8 +687,7 @@ func token(user, name, hash string) *store.Token {
 }
 
 func testTokens(t *testing.T, open Opener) {
-	s := open(t)
-	defer s.Close()
+	s := openStore(t, open)
 	ctx := context.Background()
 	u, other := user("t@example.com"), user("o@example.com")
 	require.NoError(t, s.Users().Create(ctx, u))
