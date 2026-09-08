@@ -49,6 +49,28 @@ export default function Home() {
         <Button variant="secondary" onClick={flow.reset}>Try again</Button>
       </div>
     )
+  } else if (flow.phase.name === 'unwatched') {
+    // Not a failure and not a result: the server took the deploy and this page stopped being able to
+    // read it, so the card says that and nothing more. The deploy and the site are named because
+    // they are how the reader goes and looks, and Check again asks about this same deploy rather
+    // than sending the files a second time.
+    const { deploy, site, reason } = flow.phase
+    card = (
+      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-6">
+        <div role="alert" className="space-y-1">
+          <p className="font-medium text-amber">Still publishing</p>
+          <p className="text-sm">The server accepted this deploy and owns it from here. This page stopped being able to read how it is getting on: {reason}</p>
+          <p className="text-sm text-muted">
+            Deploy <span className="font-mono">{deploy.id}</span> of{' '}
+            <a href={site.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">{site.url}</a>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={() => void flow.resume()}>Check again</Button>
+          <Button variant="secondary" onClick={again}>Start over</Button>
+        </div>
+      </div>
+    )
   } else if (flow.phase.name !== 'idle') card = <Progress phase={flow.phase} onCancel={flow.canCancel ? flow.cancel : undefined} />
   else if (collection && instance.data) {
     card = <DeployForm collection={collection} instance={instance.data} onDiscard={() => setCollection(null)} onDeploy={(req) => void flow.start({ collection, ...req })} />

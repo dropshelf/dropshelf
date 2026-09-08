@@ -29,6 +29,7 @@ function flow(phase: Phase, over: Partial<ReturnType<typeof useDeployFlow>> = {}
   vi.mocked(useDeployFlow).mockReturnValue({
     phase,
     start: vi.fn(async () => {}),
+    resume: vi.fn(async () => {}),
     cancel: vi.fn(),
     reset: vi.fn(),
     canCancel: phase.name === 'zipping' || phase.name === 'uploading',
@@ -68,9 +69,10 @@ test('a running deploy replaces the drop zone with the progress card', async () 
   expect(cancel).toHaveBeenCalled()
 })
 
-// A failed deploy is an answer: the server's own sentence, and the form back with the same files so
-// the reader can change the name or the retention and send it again.
-test('a failed deploy shows the reason and keeps the files for another try', async () => {
+// A failed deploy is an answer: the server's own sentence, and Try again. That it comes back to the
+// form with the same files is behaviour of the real hook and Home together, so it is asserted in
+// Home.flow.test.tsx rather than against a mocked reset here.
+test('a failed deploy shows the reason and offers another try', async () => {
   stubFetch()
   const reset = vi.fn()
   flow({ name: 'failed', message: 'Another live site uses this name.' }, { reset })
@@ -78,6 +80,27 @@ test('a failed deploy shows the reason and keeps the files for another try', asy
   expect(await screen.findByRole('alert')).toHaveTextContent('The deploy failed')
   expect(screen.getByText('Another live site uses this name.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+  expect(reset).toHaveBeenCalled()
+})
+
+// A deploy this page stopped being able to read is not a deploy that failed. The card says only what
+// is known, names the deploy and the site so the reader can go and look, and offers to pick that
+// same deploy back up.
+test('a deploy the page lost sight of claims no outcome and offers to check again', async () => {
+  stubFetch()
+  const resume = vi.fn(async () => {})
+  const reset = vi.fn()
+  flow({ name: 'unwatched', deploy: { ...deploy, id: 'dep_7', status: 'pending' }, site, warnings: [], reason: 'Failed to fetch' }, { resume, reset })
+  renderApp(<Home />)
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('Still publishing')
+  expect(said).not.toHaveTextContent(/failed to publish|the deploy failed|went live/i)
+  expect(said).toHaveTextContent('Failed to fetch')
+  expect(said).toHaveTextContent('dep_7')
+  expect(screen.getByRole('link', { name: 'http://lunch.drop.localhost:8080' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: /check again/i }))
+  expect(resume).toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: /start over/i }))
   expect(reset).toHaveBeenCalled()
 })
 

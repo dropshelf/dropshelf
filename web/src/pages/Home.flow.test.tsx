@@ -1,0 +1,105 @@
+import { screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+
+// This file drives Home through the real useDeployFlow, because the two behaviours it covers belong
+// to the page and the hook together: what is still on screen after a deploy fails, and picking a
+// deploy back up after the poll gave up on it. Only the two things jsdom cannot do are faked, the
+// zip worker and the XMLHttpRequest upload; api() is the real one over a stubbed fetch, so the poll
+// really goes through the client and its problem documents.
+vi.mock('../lib/zip', () => ({ zipFiles: vi.fn() }))
+vi.mock('../api/client', async (orig) => {
+  const mod = await orig<typeof import('../api/client')>()
+  return { ...mod, upload: vi.fn() }
+})
+
+import { ApiError, upload } from '../api/client'
+import type { Deploy, DeployAccepted, Instance, Site } from '../api/types'
+import { zipFiles } from '../lib/zip'
+import Home from './Home'
+import { renderApp } from '../test/render'
+
+const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' } }
+
+const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a', name: 'A' }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const pending: Deploy = { id: 'dep_7', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
+const accepted: DeployAccepted = { deploy: pending, site }
+const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 4, site }
+
+/** poll is what the stubbed fetch answers for the deploy the upload was given. */
+let poll: () => Promise<Response>
+
+beforeEach(() => {
+  poll = () => Promise.reject(new TypeError('Failed to fetch'))
+  vi.mocked(zipFiles).mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input)
+      const path = url.split('?')[0]
+      if (path.endsWith('/api/v1/instance')) return Promise.resolve(new Response(JSON.stringify(instance)))
+      if (path.includes('/api/v1/slugs/')) return Promise.resolve(new Response(JSON.stringify({ available: true })))
+      if (path === `/api/v1/deploys/${pending.id}`) return poll()
+      return Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
+    }),
+  )
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
+})
+
+/** collect drops one file on the zone and returns the page at the deploy form. */
+async function collect() {
+  renderApp(<Home />)
+  const input = await screen.findByTestId('file-input')
+  await userEvent.upload(input, new File(['<h1>'], 'index.html'))
+  expect(await screen.findByText('1 file')).toBeInTheDocument()
+}
+
+// The likeliest refusals are a name the server took and a limit it enforces, and both are answered
+// by changing something in the same form: Try again must not throw the files away.
+test('a failed deploy keeps the collected files, and Try again comes back to the form with them', async () => {
+  vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }))
+  await collect()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The deploy failed')
+  expect(screen.getByText('Another live site uses this name.')).toBeInTheDocument()
+  expect(screen.queryByText('1 file')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+  // The same collection, back on the form it was collected into, with Deploy ready to send it again.
+  expect(await screen.findByText('1 file')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeEnabled()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: /site name/i })).toBeInTheDocument()
+})
+
+// The recovery the finding asks for, through the page: a poll that cannot be answered leaves the
+// reader something honest and something to do, and Check again reaches the same deploy.
+test('a deploy the poll gave up on can be picked back up from the page', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  await collect()
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  // Three retries with a growing pause, so this waits longer than the default second.
+  const said = await screen.findByRole('alert', undefined, { timeout: 5000 })
+  expect(said).toHaveTextContent('Still publishing')
+  expect(said).not.toHaveTextContent(/the deploy failed/i)
+  expect(said).toHaveTextContent('Failed to fetch')
+  expect(said).toHaveTextContent(pending.id)
+  expect(screen.getByRole('link', { name: site.url })).toBeInTheDocument()
+  const polls = vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).startsWith('/api/v1/deploys/')).length
+  expect(polls).toBe(4)
+
+  // The server had the answer all along, and Check again asks for that deploy rather than starting
+  // another upload.
+  poll = () => Promise.resolve(new Response(JSON.stringify(live)))
+  await userEvent.click(screen.getByRole('button', { name: /check again/i }))
+  await waitFor(() => expect(screen.getByRole('link', { name: /open/i })).toHaveAttribute('href', site.url))
+  expect(screen.getByText('1 file, 4 B')).toBeInTheDocument()
+  expect(upload).toHaveBeenCalledTimes(1)
+  expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(`/api/v1/deploys/${pending.id}?wait=25s`)
+})

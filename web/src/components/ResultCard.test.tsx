@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Deploy, Site } from '../api/types'
@@ -43,6 +43,42 @@ test('a browser with no clipboard API does not throw', async () => {
   render(<ResultCard site={site} deploy={deploy} warnings={[]} onAgain={vi.fn()} />)
   await userEvent.click(screen.getByRole('button', { name: /copy/i }))
   expect(await screen.findByRole('button', { name: /copy did not work/i })).toBeInTheDocument()
+})
+
+// Each copy is its own piece of feedback, so the two seconds start again from the click that earned
+// them rather than running out on a clock the first copy started.
+test('a second copy restarts the two-second label', async () => {
+  vi.useFakeTimers()
+  try {
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: vi.fn(async () => {}) } })
+    render(<ResultCard site={site} deploy={deploy} warnings={[]} onAgain={vi.fn()} />)
+    const button = screen.getByRole('button', { name: 'Copy URL' })
+    // fireEvent rather than userEvent, which drives timers of its own; the clipboard write resolves
+    // in a microtask, which the empty act flushes.
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(button).toHaveTextContent('Copied')
+
+    act(() => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(button).toHaveTextContent('Copied')
+    fireEvent.click(button)
+    await act(async () => {})
+
+    // 3s after the first copy and 1.5s after the second: a timer that was never restarted has fired
+    // by now and put the label back.
+    act(() => {
+      vi.advanceTimersByTime(1500)
+    })
+    expect(button).toHaveTextContent('Copied')
+    act(() => {
+      vi.advanceTimersByTime(600)
+    })
+    expect(button).toHaveTextContent('Copy URL')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('a deploy with one file and no warnings still reads correctly', () => {

@@ -312,25 +312,60 @@ test('a poll that fails once is retried', async () => {
   expect(vi.mocked(api)).toHaveBeenCalledTimes(2)
 })
 
-test('a poll that keeps failing says the deploy may still be running', async () => {
+// A poll nobody could answer is not the server saying the deploy failed. The server has owned the
+// deploy since it answered 202, so the flow stops watching and says so, keeping the id and the site
+// it was given: the deploy is whatever it is, and the reader can still go and look.
+test('a poll that keeps failing stops watching rather than claiming a failure', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockRejectedValue(new TypeError('Failed to fetch'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
-  await waitFor(() => expect(result.current.phase.name).toBe('failed'))
-  expect(result.current.phase).toMatchObject({ message: expect.stringContaining('Failed to fetch') })
-  expect(result.current.phase).toMatchObject({ message: expect.stringContaining('Reload') })
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
+  expect(result.current.phase).toMatchObject({
+    deploy: { id: 'D', status: 'pending' },
+    site: { slug: 'lunch' },
+    reason: expect.stringContaining('Failed to fetch'),
+  })
   expect(vi.mocked(api).mock.calls.length).toBeGreaterThan(1)
 })
 
-// A problem document about this deploy is an answer, not a hiccup: a deploy that does not exist will
-// not exist on the fourth attempt either.
-test('a poll refused with a problem document is not retried', async () => {
+// A problem document is an answer to the request and not a hiccup, so it is not repeated: a session
+// that has ended will have ended on the fourth attempt too. It is still not an answer about the
+// deploy, so this ends the same way, watching stopped rather than a failure announced.
+test('a poll refused with a problem document is not retried and still claims no outcome', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
-  vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Not found', status: 404, detail: 'No such deploy.' }))
+  vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
-  await waitFor(() => expect(result.current.phase.name).toBe('failed'))
-  expect(result.current.phase).toMatchObject({ message: 'No such deploy.' })
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
+  expect(result.current.phase).toMatchObject({ deploy: { id: 'D' }, reason: 'Your session has ended.' })
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
+})
+
+// Losing sight of a deploy is recoverable, and recovering means watching the deploy that was already
+// accepted rather than uploading the files a second time.
+test('resume watches the same deploy again and reports the site it finds', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockRejectedValueOnce(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
+  const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+
+  // Nothing to resume from an idle screen, so nothing is asked of the server.
+  await act(() => result.current.resume())
+  expect(result.current.phase.name).toBe('idle')
+  expect(api).not.toHaveBeenCalled()
+
+  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
+  // The warnings this deploy collected are carried through, so whichever page resumes can render the
+  // result exactly as it would have if the poll had never been interrupted.
+  expect(result.current.phase).toMatchObject({ warnings: [expect.stringContaining('index.html')] })
+
+  vi.mocked(api).mockResolvedValueOnce(live)
+  await act(() => result.current.resume())
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(result.current.phase).toMatchObject({ site: { slug: 'lunch' }, warnings: [expect.stringContaining('index.html')] })
+  expect(vi.mocked(api).mock.calls[1][0]).toBe('/api/v1/deploys/D?wait=25s')
+  // The archive was posted once: resume is not a second upload.
+  expect(upload).toHaveBeenCalledTimes(1)
 })
