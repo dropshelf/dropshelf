@@ -1,0 +1,139 @@
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import DeployForm from './DeployForm'
+import { summarize, type Collection } from '../lib/collect'
+import { renderApp } from '../test/render'
+import type { Instance } from '../api/types'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const instance: Instance = {
+  version: 't', authProvider: 'none', baseDomain: 'drop.localhost',
+  retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true },
+  limits: { maxZipBytes: 1000, maxFiles: 3, maxFileBytes: 1000, maxTotalBytes: 1000, maxSitesPerUser: 0 },
+  tokens: { defaultTTL: '90d', maxTTL: '365d' },
+}
+
+function stubAvailability(answers: Record<string, unknown>) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    const slug = decodeURIComponent(url.split('/api/v1/slugs/')[1] ?? '')
+    return new Response(JSON.stringify(answers[slug] ?? { available: true }), { status: 200 })
+  }))
+}
+
+const files = summarize([
+  { path: 'index.html', file: new File(['<h1>'], 'index.html') },
+  { path: 'a.css', file: new File(['x'], 'a.css') },
+])
+
+test('shows the summary, checks availability live and deploys with slug and retention', async () => {
+  stubAvailability({ taken: { available: false, reason: 'taken' }, admin: { available: false, reason: 'reserved' } })
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  expect(screen.getByText('2 files')).toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  const slug = screen.getByRole('textbox', { name: /site name/i })
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'taken')
+  expect(await screen.findByText(/already in use/i)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'admin')
+  expect(await screen.findByText(/reserved/i)).toBeInTheDocument()
+
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'Bad Name')
+  expect(await screen.findByText(/lowercase letters, digits and hyphens/i)).toBeInTheDocument()
+
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'lunch')
+  // The answer on screen has to be about the name in the field: an indicator that goes on showing
+  // the previous name's answer while this one is being checked is worse than saying nothing.
+  expect(screen.queryByText(/lowercase letters, digits and hyphens/i)).not.toBeInTheDocument()
+  expect(screen.getByText(/checking/i)).toBeInTheDocument()
+  expect(await screen.findByText(/available/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', { name: '30 days' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '30d' })
+})
+
+test('an empty slug means the server picks a name', async () => {
+  stubAvailability({})
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: '', retention: '7d' })
+})
+
+test('warns about a missing index.html and blocks over the limits', async () => {
+  stubAvailability({})
+  const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
+  const { unmount } = renderApp(<DeployForm collection={noIndex} instance={instance} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('status', { name: /warning/i })).toHaveTextContent(/index\.html/)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeEnabled()
+  unmount()
+
+  const tooMany = summarize(['a', 'b', 'c', 'd'].map((n) => ({ path: `${n}.html`, file: new File(['x'], `${n}.html`) })))
+  renderApp(<DeployForm collection={tooMany} instance={instance} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('alert')).toHaveTextContent(/4 files.*limit is 3/i)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+})
+
+test('a zip is summarised by name and blocked when it is over the zip limit', async () => {
+  stubAvailability({})
+  const zip: Collection = { kind: 'zip', file: new File([new Uint8Array(2500)], 'site.zip', { type: 'application/zip' }) }
+  renderApp(<DeployForm collection={zip} instance={instance} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByText('site.zip')).toBeInTheDocument()
+  expect(screen.getByRole('alert')).toHaveTextContent(/2\.5 kB.*limit is 1\.0 kB/)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+})
+
+// Task 5's normalize drops the noise a folder drop carries, so a drop of nothing but .DS_Store or a
+// .git directory arrives here as a collection with no files at all. The server refuses an empty
+// archive, so offering Deploy would only spend the reader's time.
+test('a collection with nothing in it refuses to deploy', async () => {
+  stubAvailability({})
+  renderApp(<DeployForm collection={summarize([])} instance={instance} onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('alert')).toHaveTextContent(/nothing to deploy/i)
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+  // The missing index.html warning is noise on top of a collection that has no files at all.
+  expect(screen.queryByRole('status', { name: /warning/i })).not.toBeInTheDocument()
+})
+
+// The availability check is a courtesy and the server is the authority, so a check that could not be
+// made must not be the thing that stops a deploy.
+test('a failed availability check says so and still allows the deploy', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ title: 'Service unavailable', status: 503 }), { status: 503 })))
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  const slug = screen.getByRole('textbox', { name: /site name/i })
+  await userEvent.type(slug, 'lunch')
+  expect(await screen.findByText(/could not be checked/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '7d' })
+})
+
+test('update mode locks the slug and hides retention', async () => {
+  stubAvailability({})
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} lockedSlug="lunch" onDeploy={onDeploy} onDiscard={() => {}} />)
+  expect(screen.queryByRole('textbox', { name: /site name/i })).not.toBeInTheDocument()
+  expect(screen.getByText('lunch')).toBeInTheDocument()
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  expect(screen.getByText(/retention .*unchanged.*clock/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '' })
+})
+
+test('discarding is offered next to the summary and beside the deploy button', async () => {
+  stubAvailability({})
+  const onDiscard = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={() => {}} onDiscard={onDiscard} />)
+  await userEvent.click(screen.getByRole('button', { name: /choose something else/i }))
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onDiscard).toHaveBeenCalledTimes(2)
+})
