@@ -3,11 +3,13 @@ package serve
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -69,6 +71,15 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, b, visitor, nowFn, nil, log)
 	return &fixture{h: h, st: db, blob: b, now: now, sites: sites, visitor: visitor, nowFn: nowFn, log: log}
+}
+
+// captureLog rebuilds the fixture's handler over a logger the test can read, at the given level so a
+// downgraded line is visible rather than filtered out before it is asserted on.
+func (f *fixture) captureLog(level slog.Level) *strings.Builder {
+	var buf strings.Builder
+	f.log = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: level}))
+	f.rebind(f.blob, 5<<20)
+	return &buf
 }
 
 // rebind points the fixture's handler at another blob store, with caches of its own. Publishing
@@ -427,6 +438,43 @@ func TestServeStoreOutageIsNotAChallenge(t *testing.T) {
 	f = newFixture(t, brokenVisitor{err: auth.ErrUnauthenticated}, 5<<20)
 	f.publish(t, "auth", map[string]string{"index.html": "secret"})
 	require.Equal(t, 418, f.get("GET", "auth", "/", nil).Code)
+}
+
+// TestServeLogsAVisitorFailureOnceAtTheRightLevel pins the log an operator actually sees when a
+// visitor authenticator fails, which is this boundary's line and only this one. CookieVisitor used to
+// log the same failure itself, so an outage was two entries per request, and the boundary's was an
+// unconditional Error: the debug downgrade for a client that hung up mid-request was undone one frame
+// up, and ordinary disconnects kept producing the noise the downgrade exists to remove. Asserting it
+// through ServeHTTP rather than through Authenticate is the point, because Authenticate alone cannot
+// see the second line.
+func TestServeLogsAVisitorFailureOnceAtTheRightLevel(t *testing.T) {
+	// A visitor who hung up mid-request reaches this branch through the same path as an outage, and
+	// the handling is identical, so only the level separates them.
+	f := newFixture(t, brokenVisitor{err: fmt.Errorf("serve: read visitor user U: %w", context.Canceled)}, 5<<20)
+	logged := f.captureLog(slog.LevelDebug)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
+	require.Equal(t, 503, rr.Code, "the request is still refused")
+	require.Equal(t, 1, strings.Count(logged.String(), "visitor authentication failed"), "reported once, not twice")
+	require.Contains(t, logged.String(), "level=DEBUG")
+	require.NotContains(t, logged.String(), "level=ERROR", "a client disconnect is not an error")
+
+	// Every other failure is still an error, so the downgrade did not silence the outages an operator
+	// has to act on.
+	f = newFixture(t, brokenVisitor{err: errors.New("serve: read visitor user U: dial tcp: connection refused")}, 5<<20)
+	logged = f.captureLog(slog.LevelDebug)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	require.Equal(t, 503, f.get("GET", "auth", "/", nil).Code)
+	require.Equal(t, 1, strings.Count(logged.String(), "visitor authentication failed"), "reported once here too")
+	require.Contains(t, logged.String(), "level=ERROR")
+	require.Contains(t, logged.String(), "connection refused", "and the cause is in the line")
+
+	// A refused credential is not an operational failure at all: it is answered, not logged.
+	f = newFixture(t, brokenVisitor{err: auth.ErrUnauthenticated}, 5<<20)
+	logged = f.captureLog(slog.LevelDebug)
+	f.publish(t, "auth", map[string]string{"index.html": "secret"})
+	require.Equal(t, 418, f.get("GET", "auth", "/", nil).Code)
+	require.NotContains(t, logged.String(), "visitor authentication failed")
 }
 
 // TestServeRefusesAVisitorAuthThatAnswersNothing pins the VisitorAuth contract at the boundary that

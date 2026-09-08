@@ -204,7 +204,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base str
 		w.onUserChange = w.sessions.Invalidate
 		w.control = auth.BearerFirst{Bearer: tokens, Fallback: w.sessions}
 		w.visitor = &serve.CookieVisitor{Codec: codec, Bearer: tokens, Users: st.Users(),
-			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now, Log: log.With("component", "serve")}
+			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now}
 		if cfg.IsDev() {
 			log.Warn("publicBaseURL is http: cookies are sent without Secure and without the __Host-/__Secure- prefixes")
 		}

@@ -134,7 +134,10 @@ func TestBuildAuthPopulatesTheLoggers(t *testing.T) {
 		w := newWiring(t, oidc.ClientContext(context.Background(), iss.Client()), c)
 		require.NotNil(t, w.control.(auth.BearerFirst).Bearer.(*auth.TokenAuth).Log)
 		require.NotNil(t, w.sessions.Log)
-		require.NotNil(t, w.visitor.(*serve.CookieVisitor).Log)
+		// The site-host visitor is the one authenticator with no logger, on purpose: it reports a
+		// failure by returning it and serve.Handler logs it once at the boundary, at the level
+		// auth.LogLevelFor picks. A logger here would make an outage two entries per request.
+		require.IsType(t, &serve.CookieVisitor{}, w.visitor)
 		require.NotNil(t, w.login.Log)
 		require.NotNil(t, w.onUserChange)
 	})

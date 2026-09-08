@@ -97,7 +97,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		if !errors.Is(err, auth.ErrUnauthenticated) {
-			h.log.Error("visitor authentication failed", "host", r.Host, "error", err)
+			// This boundary owns the line, and it is the only one: a VisitorAuth reports its failure by
+			// returning it, not by logging it as well, or an outage would be two entries per request at
+			// two different levels. The level is auth.LogLevelFor's, because an ordinary visitor
+			// hanging up mid-request arrives here through this very branch, and an error per disconnect
+			// buries the failures an operator has to act on. Every VisitorAuth is covered by putting it
+			// here, including the bearer path underneath CookieVisitor.
+			h.log.Log(r.Context(), auth.LogLevelFor(err), "visitor authentication failed", "host", r.Host, "error", err)
 			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
 			return
 		}

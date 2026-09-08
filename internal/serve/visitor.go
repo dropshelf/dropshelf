@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -17,6 +16,11 @@ import (
 // CookieVisitor is spec 9.2 step 1. The visitor cookie is trusted until it is past half its TTL, when
 // the user row is re-read and the cookie re-issued or cleared, so disabling a user cuts sites off
 // within half the TTL. A bearer token is accepted too, for scripts and agents.
+//
+// It has no logger. An operational failure here is reported by returning it: Handler.ServeHTTP, the
+// one caller, logs it at auth.LogLevelFor's level before answering 503, and a line here as well
+// would make an outage two entries per request at two different levels. The wrapped error below
+// carries the user id the boundary cannot know on its own.
 type CookieVisitor struct {
 	Codec         *auth.Codec
 	Bearer        auth.Authenticator
@@ -24,16 +28,6 @@ type CookieVisitor struct {
 	TTL           time.Duration
 	PublicBaseURL string
 	Now           func() time.Time
-	Log           *slog.Logger
-}
-
-// log reports an operational failure. A visitor with no logger of its own still reports one, because a
-// swallowed store failure here is indistinguishable from a revoked visitor.
-func (v *CookieVisitor) log() *slog.Logger {
-	if v.Log == nil {
-		return slog.Default()
-	}
-	return v.Log
 }
 
 func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error) {
@@ -55,8 +49,7 @@ func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*a
 			// would sign every visitor out over a database blip or a cancelled request, so the
 			// credential is left alone and the next request past half the TTL tries again. The request
 			// in hand is still refused, and the failure is reported as itself rather than as a revoked
-			// visitor.
-			v.log().Log(r.Context(), auth.LogLevelFor(err), "visitor renewal: read user", "user_id", c.UserID, "error", err)
+			// visitor: the caller distinguishes the two, logs this one and answers 503.
 			return nil, fmt.Errorf("serve: read visitor user %s: %w", c.UserID, err)
 		}
 		if err != nil || u.DisabledAt != nil {

@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -114,10 +112,13 @@ func (f failingUsers) Get(context.Context, string) (*store.User, error) { return
 // TestCookieVisitorKeepsTheCookieOnAStoreOutage separates a revoked visitor from a store that did not
 // answer. Clearing the cookie for both would sign every visitor out over a database blip, and each of
 // them would need a fresh round trip to the identity provider to get back in.
+//
+// The authenticator does not log any of this. It reports a failure by returning it, and the site-host
+// boundary logs it at auth.LogLevelFor's level; the level itself is pinned there, in
+// TestServeLogsAVisitorFailureOnceAtTheRightLevel, which is the only place it is observable in the
+// shape an operator sees.
 func TestCookieVisitorKeepsTheCookieOnAStoreOutage(t *testing.T) {
 	v, codec, db, now := visitorFixture(t)
-	var logged strings.Builder
-	v.Log = slog.New(slog.NewTextHandler(&logged, nil))
 	claims := &auth.SessionClaims{UserID: "U", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
 	*now = now.Add(31 * time.Minute) // past half the TTL, so the row is re-read
 
@@ -126,23 +127,16 @@ func TestCookieVisitorKeepsTheCookieOnAStoreOutage(t *testing.T) {
 	_, err := v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
 	require.ErrorIs(t, err, errStoreDown, "the store failure is reported as itself")
 	require.NotErrorIs(t, err, auth.ErrUnauthenticated, "an outage is not a revoked visitor")
+	require.Contains(t, err.Error(), "U", "and it names the user the boundary cannot know on its own")
 	require.Empty(t, rr.Result().Cookies(), "the visitor cookie survives the blip")
-	require.Contains(t, logged.String(), "visitor renewal: read user")
-	require.Contains(t, logged.String(), "store down")
 
-	// A cancelled request is the same case, and says nothing about the visitor either. It is not
-	// reported at the same level: a client that disconnects mid-request arrives here through this
-	// very branch, and an error line per disconnect buries the failures an operator has to act on.
-	v.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	// A cancelled request is the same case, and says nothing about the visitor either.
 	v.Users = failingUsers{UserRepo: db.Users(), err: context.Canceled}
-	logged.Reset()
 	rr = httptest.NewRecorder()
 	_, err = v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
+	require.ErrorIs(t, err, context.Canceled, "reported as itself, so the boundary can pick its level")
 	require.NotErrorIs(t, err, auth.ErrUnauthenticated)
 	require.Empty(t, rr.Result().Cookies(), "a cancelled request does not clear the cookie")
-	require.Contains(t, logged.String(), "visitor renewal: read user", "and it is still reported")
-	require.Contains(t, logged.String(), "level=DEBUG")
-	require.NotContains(t, logged.String(), "level=ERROR", "a client disconnect is not an error")
 
 	// A row that is genuinely gone is definitive: refused, and the cookie goes with it.
 	v.Users = failingUsers{UserRepo: db.Users(), err: store.ErrNotFound}
