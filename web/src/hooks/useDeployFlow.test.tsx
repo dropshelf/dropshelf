@@ -64,8 +64,10 @@ test('runs zipping, uploading and publishing, then reports the live site', async
   }
   expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d')
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/deploys/D?wait=25s')
-  // Task 8's list is showing the sites this deploy just changed.
+  // Task 8's list is showing the sites this deploy just changed, and the site's own detail, which is
+  // keyed apart from the lists and describes the deploy this one has replaced.
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['site', 'lunch'] })
 })
 
 // The three phases are the deliverable, so each one is observed while it is the one that is on: a

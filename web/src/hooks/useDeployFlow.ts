@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, api, upload } from '../api/client'
+import { keys } from '../api/queries'
 import type { Deploy, Site } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
@@ -208,8 +209,17 @@ export function useDeployFlow() {
         }
         if (deploy.status === 'pending') await pause(POLL_PAUSE_MS, ac.signal)
       }
-      // The deploy is terminal, so whatever the reader does next is looking at a changed list.
+      // The deploy is terminal, so whatever the reader does next is looking at a changed list, and
+      // at a site whose current deploy is no longer the one the detail cache holds. The detail is
+      // keyed differently from the lists, so it is invalidated by name alongside them: without it
+      // the update page goes on reading the site as it was before this deploy, which is how a
+      // retried first deploy that has just gone live ends up under a sentence saying nothing is
+      // serving. The name comes off the 202, which carries the site for a new deploy and an update
+      // alike, so one key covers both. Both are invalidated for every terminal status, including a
+      // failure: this flow does not know what the server recorded against the site, and the cost of
+      // being wrong the other way is a page describing a deploy that is gone.
       void qc.invalidateQueries({ queryKey: ['sites'] })
+      void qc.invalidateQueries({ queryKey: keys.site(accepted.site.slug) })
       if (deploy.status === 'live' || deploy.status === 'superseded') {
         if (deploy.status === 'superseded') warnings.push('Another deploy of this site has already replaced this one, so the site serves the newer version.')
         // The site on the poll's answer is the one the server built from the flip; the 202's own copy

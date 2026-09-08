@@ -32,6 +32,12 @@ const acceptedFirst: DeployAccepted = { deploy: pending, site }
 
 /** poll is what the stubbed fetch answers for the deploy the upload was given. */
 let poll: () => Promise<Response>
+/**
+ * detail is what the stubbed fetch answers for the site itself, and it is a variable rather than a
+ * captured argument because the server's answer changes: a deploy that goes live flips the site's
+ * current deploy, so a read after one is not the read before it.
+ */
+let detail: Site
 
 /**
  * stub answers the three reads the page is gated on. The site it answers with is a parameter because
@@ -39,13 +45,14 @@ let poll: () => Promise<Response>
  * the site with no current deploy, which is the one a first deploy failed on.
  */
 function stub(me: { id: string; admin: boolean }, answer: Site = site) {
+  detail = answer
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
       const p = String(input).split('?')[0]
       if (p.endsWith('/api/v1/me')) return Promise.resolve(new Response(JSON.stringify({ id: me.id, email: 'x', name: 'X', admin: me.admin })))
       if (p.endsWith('/api/v1/instance')) return Promise.resolve(new Response(JSON.stringify(instance)))
-      if (p.endsWith('/api/v1/sites/lunch')) return Promise.resolve(new Response(JSON.stringify(answer)))
+      if (p.endsWith('/api/v1/sites/lunch')) return Promise.resolve(new Response(JSON.stringify(detail)))
       if (p === `/api/v1/deploys/${pending.id}`) return poll()
       return Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
     }),
@@ -142,6 +149,31 @@ test('the update posts to the site rather than creating one', async () => {
   expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites/lunch/deploys')
 })
 
+// The site detail this page is written from lives under its own query key, so a deploy that reaches
+// a terminal state has to invalidate that key and not only the lists. Without it the page goes on
+// rendering the site as the read before the deploy described it, and a retried first deploy that
+// goes live puts a result card with a working Open link directly beneath a paragraph still saying
+// nothing is serving.
+test('a retried first deploy that goes live leaves the page saying a version is serving', async () => {
+  stub({ id: 'A', admin: false })
+  vi.mocked(upload).mockResolvedValue(acceptedFirst)
+  // The deploy going live is the flip, so from then on the server describes the site as serving it.
+  poll = () => {
+    detail = serving
+    return Promise.resolve(new Response(JSON.stringify({ ...pending, status: 'live', fileCount: 1, totalBytes: 4, site: serving })))
+  }
+  page()
+  await collect()
+  // The form carries the unconditional half of that sentence too, so the conditional half is what
+  // each of these queries is written against.
+  expect(screen.getByText(/no deploy is serving yet.*holding page/i)).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+  expect(await screen.findByRole('link', { name: /open in a new tab/i })).toHaveAttribute('href', serving.url)
+  await waitFor(() => expect(screen.getByText(/the current version keeps serving until the new one is live/i)).toBeInTheDocument())
+  expect(screen.queryByText(/no deploy is serving yet/i)).not.toBeInTheDocument()
+})
+
 // An update that failed changed nothing, and the version the site is serving is the one thing the
 // reader of that message needs. Try again keeps the files, because the slug is locked and there is
 // nothing to change: sending the same files again is the whole of what Try again can mean here.
@@ -192,7 +224,9 @@ test('an update the page lost sight of claims no outcome and offers that same de
   await userEvent.click(screen.getByRole('button', { name: /check again/i }))
   await waitFor(() => expect(screen.getByRole('link', { name: /open/i })).toBeInTheDocument())
   expect(upload).toHaveBeenCalledTimes(1)
-  expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(`/api/v1/deploys/${pending.id}?wait=25s`)
+  // The poll rather than the last request: a terminal deploy invalidates the site detail, so a read
+  // of the site follows it.
+  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain(`/api/v1/deploys/${pending.id}?wait=25s`)
 })
 
 // The card's meanwhile sentence is the same promise as the page's, in the other place it appears,
