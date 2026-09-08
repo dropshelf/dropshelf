@@ -1,0 +1,119 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import SitesList from './SitesList'
+import { renderApp } from '../test/render'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
+const admin = { ...me, id: 'ADMIN', admin: true }
+const soon = new Date(Date.now() + 3 * 3600_000).toISOString()
+const site = (slug: string, ownerId = 'A') => ({
+  slug,
+  url: `https://${slug}.drop.example.com`,
+  owner: { id: ownerId, email: `${ownerId.toLowerCase()}@example.com`, name: ownerId },
+  retention: '7d',
+  expiresAt: soon,
+  currentDeploy: { id: 'D', status: 'live', fileCount: 3, totalBytes: 2048, source: 'web', createdAt: new Date().toISOString() },
+  createdAt: '',
+  updatedAt: new Date().toISOString(),
+})
+
+// The instance answer is here because the retention dialog this list owns reads it. Everything else
+// is a page of sites, keyed by the three parameters the list can send.
+const instance = {
+  version: 't',
+  authProvider: 'none',
+  baseDomain: 'drop.example.com',
+  retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true },
+  limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
+  tokens: { defaultTTL: '90d', maxTTL: '365d' },
+}
+
+function stubSites(pages: Record<string, unknown>) {
+  const calls: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      calls.push(url.replace(/^https?:\/\/[^/]+/, ''))
+      if (url.includes('/api/v1/instance')) return new Response(JSON.stringify(instance))
+      const q = new URL(url, 'http://x').searchParams
+      const key = [q.get('all') ?? '', q.get('q') ?? '', q.get('cursor') ?? ''].join('|')
+      return new Response(JSON.stringify(pages[key] ?? { items: [] }))
+    }),
+  )
+  return calls
+}
+
+test('lists sites with expiry, actions, search and load more', async () => {
+  const calls = stubSites({
+    '||': { items: [site('lunch'), site('other', 'B')], nextCursor: 'c2' },
+    '||c2': { items: [site('third')] },
+    '|lun|': { items: [site('lunch')] },
+  })
+  renderApp(<SitesList all={false} me={me} />)
+  const rows = await screen.findAllByRole('row')
+  expect(rows).toHaveLength(3) // header + 2
+  const lunch = within(rows[1])
+  expect(lunch.getByRole('link', { name: 'lunch.drop.example.com' })).toHaveAttribute('target', '_blank')
+  expect(lunch.getByText('Expires in 3 hours')).toBeInTheDocument()
+  expect(lunch.getByText('3 files')).toBeInTheDocument()
+  // Every row action names its object, so ten rows are ten distinct controls to a screen reader.
+  expect(lunch.getByRole('link', { name: 'Update lunch' })).toHaveAttribute('href', '/sites/lunch/update')
+  expect(lunch.getByRole('button', { name: 'Retention for lunch' })).toBeInTheDocument()
+  expect(lunch.getByRole('button', { name: 'Delete lunch' })).toBeInTheDocument()
+  const other = within(rows[2])
+  expect(other.queryByRole('button', { name: 'Delete other' })).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  expect(await screen.findByText('third.drop.example.com')).toBeInTheDocument()
+  expect(calls).toContain('/api/v1/sites?cursor=c2')
+
+  await userEvent.type(screen.getByRole('searchbox', { name: /search/i }), 'lun')
+  await vi.waitFor(() => expect(calls).toContain('/api/v1/sites?q=lun'))
+  await vi.waitFor(() => expect(screen.queryByText('other.drop.example.com')).not.toBeInTheDocument())
+})
+
+test('empty state explains a drop site', async () => {
+  stubSites({})
+  renderApp(<SitesList all={false} me={me} />)
+  expect(await screen.findByText(/no sites yet/i)).toBeInTheDocument()
+})
+
+// A site whose only deploy failed has no current deploy either, so the row cannot say the site is
+// publishing: it says there is nothing serving yet and leaves the reader to look.
+test('a site with no deploy serving says only that', async () => {
+  stubSites({ '||': { items: [{ ...site('empty'), currentDeploy: null }] } })
+  renderApp(<SitesList all={false} me={me} />)
+  const rows = await screen.findAllByRole('row')
+  expect(within(rows[1]).getByText(/no deploy serving yet/i)).toBeInTheDocument()
+  expect(within(rows[1]).queryByText(/publishing/i)).not.toBeInTheDocument()
+})
+
+test('admins see the owner column and can disable another user', async () => {
+  stubSites({ 'true||': { items: [site('lunch', 'B'), site('mine', 'ADMIN')] } })
+  renderApp(<SitesList all={true} me={admin} />)
+  const rows = await screen.findAllByRole('row')
+  expect(within(rows[0]).getByRole('columnheader', { name: 'Owner' })).toBeInTheDocument()
+  expect(within(rows[1]).getByText('b@example.com')).toBeInTheDocument()
+  expect(within(rows[1]).getByRole('button', { name: 'Disable user b@example.com' })).toBeInTheDocument()
+  expect(within(rows[2]).queryByRole('button', { name: /disable user/i })).not.toBeInTheDocument()
+  expect(within(rows[1]).getByRole('button', { name: 'Delete lunch' })).toBeInTheDocument()
+})
+
+// The accessibility constraint the whole plan is written under: a dialog traps focus while it is up
+// and gives it back to whatever opened it. Nothing else on this branch has a dialog to assert it on.
+test('a dialog opened from a row traps focus and hands it back on Escape', async () => {
+  stubSites({ '||': { items: [site('lunch')] } })
+  renderApp(<SitesList all={false} me={me} />)
+  const open = await screen.findByRole('button', { name: 'Retention for lunch' })
+  await userEvent.click(open)
+  const dialog = await screen.findByRole('dialog', { name: /retention for lunch/i })
+  expect(dialog).toContainElement(document.activeElement as HTMLElement)
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  // Awaited, because the focus is given back a tick after the panel goes rather than with it.
+  await waitFor(() => expect(open).toHaveFocus())
+})

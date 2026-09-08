@@ -1,20 +1,26 @@
 import { useState } from 'react'
-import { useInstance } from '../api/queries'
+import { useSearchParams } from 'react-router'
+import { useInstance, useMe } from '../api/queries'
 import DeployForm from '../components/DeployForm'
 import DropZone from '../components/DropZone'
+import FailedCard from '../components/FailedCard'
 import Progress from '../components/Progress'
 import ResultCard from '../components/ResultCard'
-import Button from '../components/ui/Button'
+import SitesList from '../components/SitesList'
+import UnwatchedCard from '../components/UnwatchedCard'
 import { useDeployFlow } from '../hooks/useDeployFlow'
 import type { Collection } from '../lib/collect'
 
 /**
  * Home is the deploy screen (spec 11): a drop zone, the form a drop turns into, the three phases of
  * a running deploy, and the result. One of those four is on screen at a time, because they are one
- * conversation and not four panels. The list of sites below it is Task 8's.
+ * conversation and not four panels. Below it is the list of sites, which the header's own switch
+ * turns into the admin view of everyone's.
  */
 export default function Home() {
   const instance = useInstance()
+  const me = useMe()
+  const [params] = useSearchParams()
   const flow = useDeployFlow()
   const [collection, setCollection] = useState<Collection | null>(null)
 
@@ -29,47 +35,18 @@ export default function Home() {
 
   let card
   if (flow.phase.name === 'done') card = <ResultCard site={flow.phase.site} deploy={flow.phase.deploy} warnings={flow.phase.warnings} onAgain={again} />
-  else if (flow.phase.name === 'failed') {
-    // A redeploy that failed changed nothing: the site is serving what it served before, which is
-    // the one thing the reader of this message needs to know. A first deploy that failed has a site
-    // row with no live deploy behind it, so there is nothing to link to and nothing is said.
-    const previous = flow.phase.site?.currentDeploy ? flow.phase.site : null
+  else if (flow.phase.name === 'failed') card = <FailedCard title="The deploy failed" message={flow.phase.message} site={flow.phase.site} onRetry={flow.reset} />
+  else if (flow.phase.name === 'unwatched') {
+    // resume reads the phase it was called from, so it is called inline from the render that put this
+    // card up rather than through a handler captured earlier.
     card = (
-      <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-6">
-        <div role="alert" className="space-y-1">
-          <p className="font-medium text-red">The deploy failed</p>
-          <p className="text-sm">{flow.phase.message}</p>
-          {previous && (
-            <p className="text-sm text-muted">
-              The site is still serving its previous version:{' '}
-              <a href={previous.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">{previous.url}</a>
-            </p>
-          )}
-        </div>
-        <Button variant="secondary" onClick={flow.reset}>Try again</Button>
-      </div>
-    )
-  } else if (flow.phase.name === 'unwatched') {
-    // Not a failure and not a result: the server took the deploy and this page stopped being able to
-    // read it, so the card says that and nothing more. The deploy and the site are named because
-    // they are how the reader goes and looks, and Check again asks about this same deploy rather
-    // than sending the files a second time.
-    const { deploy, site, reason } = flow.phase
-    card = (
-      <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-6">
-        <div role="alert" className="space-y-1">
-          <p className="font-medium text-amber">Still publishing</p>
-          <p className="text-sm">The server accepted this deploy and owns it from here. This page stopped being able to read how it is getting on: {reason}</p>
-          <p className="text-sm text-muted">
-            Deploy <span className="font-mono">{deploy.id}</span> of{' '}
-            <a href={site.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">{site.url}</a>
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" onClick={() => void flow.resume()}>Check again</Button>
-          <Button variant="secondary" onClick={again}>Start over</Button>
-        </div>
-      </div>
+      <UnwatchedCard
+        deploy={flow.phase.deploy}
+        site={flow.phase.site}
+        reason={flow.phase.reason}
+        onCheckAgain={() => void flow.resume()}
+        onStartOver={again}
+      />
     )
   } else if (flow.phase.name !== 'idle') card = <Progress phase={flow.phase} onCancel={flow.canCancel ? flow.cancel : undefined} />
   else if (collection && instance.data) {
@@ -79,9 +56,10 @@ export default function Home() {
   return (
     <div className="space-y-8">
       <section aria-label="Deploy">{card}</section>
-      <section aria-label="Your sites">
-        <h1 className="text-xl font-semibold">Your sites</h1>
-      </section>
+      {/* all is gated on admin as well as on the parameter: the server refuses ?all=true from anyone
+          else with a 403, so a non-admin who types it into the address bar is shown their own sites
+          rather than an error about a view they were never offered. */}
+      <section aria-label="Sites">{me.data && <SitesList all={params.get('all') === 'true' && me.data.admin} me={me.data} />}</section>
     </div>
   )
 }

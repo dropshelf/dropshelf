@@ -12,6 +12,21 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * detailOf is the one sentence a failed request leaves on screen. A problem document's detail is
+ * written to be shown, so it wins over the title, and anything that is not an ApiError never reached
+ * the server and says so in its own message. Every dialog and list that reports a refusal inline
+ * uses this, rather than each of them unwrapping ApiError for itself.
+ *
+ * The shell's own whyNot in App.tsx is deliberately not this: it adds a sentence for a 503, because a
+ * store the server cannot reach is worth saying differently on a screen that has nothing else on it.
+ */
+export function detailOf(error: Error | null | undefined): string {
+  if (!error) return ''
+  if (error instanceof ApiError) return error.problem.detail || error.problem.title
+  return error.message
+}
+
 function problemFrom(text: string, status: number, statusText: string): Problem {
   try {
     const p = JSON.parse(text) as Partial<Problem>

@@ -1,0 +1,36 @@
+import type { Site } from '../api/types'
+import Button from './ui/Button'
+
+/**
+ * FailedCard is the server saying a deploy did not happen: its own sentence, and one try more. Both
+ * pages that run a deploy render it, and the only thing that differs between them is the heading,
+ * because "the deploy failed" and "the update failed" are different events to the reader.
+ *
+ * The previous version is named only when there is one. A redeploy that failed changed nothing, and
+ * the version still being served is the one thing that reader needs; a first deploy that failed
+ * leaves a site whose address answers 404, so there is nothing to link to and nothing is said.
+ */
+export default function FailedCard({ title, message, site, onRetry }: { title: string; message: string; site?: Site; onRetry: () => void }) {
+  const previous = site?.currentDeploy ? site : null
+  return (
+    <div className="space-y-3 rounded-xl border border-red-200 bg-red-50 p-6">
+      {/* The region covers the heading, the reason and the previous-version sentence, so a screen
+          reader is not told that something failed without being told what or what is still up. */}
+      <div role="alert" className="space-y-1">
+        <p className="font-medium text-red">{title}</p>
+        <p className="text-sm">{message}</p>
+        {previous && (
+          <p className="text-sm text-muted">
+            The site is still serving its previous version:{' '}
+            <a href={previous.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">
+              {previous.url}
+            </a>
+          </p>
+        )}
+      </div>
+      <Button variant="secondary" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  )
+}

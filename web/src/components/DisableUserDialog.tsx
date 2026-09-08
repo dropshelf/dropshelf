@@ -1,0 +1,56 @@
+import { detailOf } from '../api/client'
+import { useSetUserDisabled } from '../api/queries'
+import type { Owner } from '../api/types'
+import Dialog from './ui/Dialog'
+import Button from './ui/Button'
+
+// What disabling actually does, in the order the reader cares about. The dashboard goes at once,
+// because the session cache is invalidated and the next request re-reads the row. A site cookie
+// already in the browser is only cleared when it is next renewed, which is past half the session
+// lifetime, and the instance answer does not carry that lifetime: so this says what it is measured
+// against rather than a number of hours it cannot know.
+const consequences =
+  'They are signed out of the dashboard at once, and a site cookie already in their browser keeps working until it is renewed, within half the session lifetime. Their sites stay up. An admin can re-enable them from the API.'
+
+/**
+ * DisableUserDialog is the one destructive admin action on the sites screen. It names the person in
+ * the title and again on the button, because it is reached from a row in a list of other people's
+ * sites and the wrong row is the mistake worth making hard.
+ *
+ * Whether the account is already disabled cannot be shown: a Site carries its owner's id, email and
+ * name and nothing else, and the endpoint is idempotent, so disabling a disabled user changes
+ * nothing. Inventing a field for it here would be inventing an answer the server never sent.
+ */
+export default function DisableUserDialog({ owner, onClose }: { owner: Owner | null; onClose: () => void }) {
+  const set = useSetUserDisabled()
+
+  function close() {
+    set.reset()
+    onClose()
+  }
+
+  return (
+    <Dialog
+      open={owner !== null}
+      onOpenChange={(o) => {
+        if (!o) close()
+      }}
+      title={`Disable ${owner?.email ?? ''}`}
+      description={consequences}
+    >
+      {set.isError && (
+        <p role="alert" className="text-sm text-red">
+          {detailOf(set.error)}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="secondary" onClick={close}>
+          Cancel
+        </Button>
+        <Button variant="danger" disabled={set.isPending} onClick={() => owner && set.mutate({ id: owner.id, disabled: true }, { onSuccess: () => close() })}>
+          Disable {owner?.email}
+        </Button>
+      </div>
+    </Dialog>
+  )
+}

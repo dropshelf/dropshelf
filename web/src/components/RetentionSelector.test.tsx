@@ -156,3 +156,72 @@ test('every radio carries its own accessible name and both selectors on a page s
   expect(screen.getAllByRole('radio', { name: '7 days' })[0]).toBeChecked()
   expect(screen.getAllByRole('radio', { name: '1 day' })[1]).toBeChecked()
 })
+
+// A seeded generator, so this is a property test and still exactly the same test on every run. The
+// constant is the day it was written; changing it is changing the test.
+function rolls(seed: number) {
+  let s = seed % 2147483647
+  return () => {
+    s = (s * 48271) % 2147483647
+    return s / 2147483647
+  }
+}
+
+const presetOf: Record<string, string> = { '1 day': '1d', '7 days': '7d', '30 days': '30d' }
+
+// The invariant this selector exists to hold: what it shows and what it would submit agree. It is
+// worth a property test rather than another example because the component has two sources of truth
+// to keep in step, the mode it is in and the value its parent holds, and Task 8's dialog is a second
+// parent that drives the same pair.
+test('what the selector shows and what it would submit always agree', async () => {
+  function Host() {
+    const [value, setValue] = useState('7d')
+    return (
+      <>
+        <RetentionSelector value={value} onChange={setValue} rules={rules} from={from} idPrefix="p" />
+        <p data-testid="submitted">{value}</p>
+      </>
+    )
+  }
+  render(<Host />)
+  const next = rolls(20260908)
+
+  function agrees(step: number) {
+    const submitted = screen.getByTestId('submitted').textContent
+    const pinned = screen.getByRole<HTMLInputElement>('radio', { name: 'Pinned' })
+    const days = screen.queryByRole<HTMLInputElement>('spinbutton', { name: /days/i })
+    if (pinned.checked) {
+      expect(submitted, `step ${step}`).toBe('pinned')
+      return
+    }
+    if (days) {
+      // An empty field is a number on its way in rather than a retention, so the last accepted value
+      // stands until there are digits again. Anything else on screen is what would be sent.
+      if (days.value !== '') expect(submitted, `step ${step}`).toBe(`${days.value}d`)
+      return
+    }
+    const names = Object.keys(presetOf)
+    const checked = names.filter((n) => screen.getByRole<HTMLInputElement>('radio', { name: n }).checked)
+    expect(checked, `step ${step}`).toHaveLength(1)
+    expect(submitted, `step ${step}`).toBe(presetOf[checked[0]])
+  }
+
+  for (let step = 0; step < 40; step++) {
+    const roll = next()
+    if (roll < 0.4) {
+      const names = Object.keys(presetOf)
+      await userEvent.click(screen.getByRole('radio', { name: names[Math.floor(next() * names.length)] }))
+    } else if (roll < 0.55) {
+      await userEvent.click(screen.getByRole('radio', { name: 'Pinned' }))
+    } else if (roll < 0.7) {
+      await userEvent.click(screen.getByRole('radio', { name: 'Custom' }))
+    } else {
+      const days = screen.queryByRole('spinbutton', { name: /days/i })
+      if (days) {
+        await userEvent.clear(days)
+        await userEvent.type(days, String(1 + Math.floor(next() * 120)))
+      }
+    }
+    agrees(step)
+  }
+})

@@ -1,0 +1,115 @@
+import { useEffect, useState } from 'react'
+import { detailOf } from '../api/client'
+import { useSites } from '../api/queries'
+import type { Owner, Site, User } from '../api/types'
+import DeleteDialog from './DeleteDialog'
+import DisableUserDialog from './DisableUserDialog'
+import RetentionDialog from './RetentionDialog'
+import SiteRow from './SiteRow'
+import Button from './ui/Button'
+
+const th = 'whitespace-nowrap py-2 pr-3 font-medium'
+
+/**
+ * SitesList is spec 11's list: a row per site, a search box that filters by name through ?q=, and
+ * Load more, which pages with the cursor the server gave. With all it is the admin view of everyone's
+ * sites, which adds an owner column and the one destructive admin action on the screen.
+ *
+ * The three dialogs are mounted here rather than inside the row, once for the list: a dialog per row
+ * would put as many copies of each on the page as there are sites, and only one can ever be open.
+ */
+export default function SitesList({ all, me }: { all: boolean; me: User }) {
+  const [typed, setTyped] = useState('')
+  const [q, setQ] = useState('')
+  // Debounced, so a name typed one letter at a time is one query and not one per keystroke. The
+  // typed value is what the field shows, and q is what the server is asked about.
+  useEffect(() => {
+    const t = setTimeout(() => setQ(typed.trim()), 250)
+    return () => clearTimeout(t)
+  }, [typed])
+
+  const sites = useSites(all, q)
+  const [retention, setRetention] = useState<Site | null>(null)
+  const [deleting, setDeleting] = useState<Site | null>(null)
+  const [disabling, setDisabling] = useState<Owner | null>(null)
+  const items = sites.data?.pages.flatMap((p) => p.items) ?? []
+  const showOwner = all && me.admin
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-4">
+        <h1 className="text-xl font-semibold">{all ? 'All sites' : 'Your sites'}</h1>
+        {/* type="search" is the searchbox role, so the role attribute the brief carried is left off
+            and the name comes from the label alone. */}
+        <input
+          type="search"
+          aria-label="Search sites"
+          placeholder="Search by name"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          className="w-64 rounded border border-gray-300 px-2 py-1 text-sm"
+        />
+      </div>
+
+      {sites.isPending && (
+        <p role="status" className="text-sm text-muted">
+          Loading sites
+        </p>
+      )}
+      {/* The read has retries off, so the reason is on screen at once and asking again is the
+          reader's own move rather than something they wait behind. */}
+      {sites.isError && (
+        <div className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-4">
+          <p role="alert" className="text-sm text-red">
+            The sites could not be loaded. {detailOf(sites.error)}
+          </p>
+          <Button variant="secondary" onClick={() => void sites.refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {sites.isSuccess && items.length === 0 && (
+        <p className="rounded-xl border border-dashed border-gray-300 p-6 text-sm text-muted">
+          {q
+            ? 'No sites match that name.'
+            : 'No sites yet. A drop site is a folder of static files served at its own address for as long as you keep it. Drop one above to start.'}
+        </p>
+      )}
+
+      {items.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+          <table className="w-full min-w-3xl text-left">
+            <thead className="text-xs uppercase text-muted">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">Site</th>
+                {showOwner && <th scope="col" className={th}>Owner</th>}
+                <th scope="col" className={th}>Size</th>
+                <th scope="col" className={th}>Files</th>
+                <th scope="col" className={th}>Expiry</th>
+                <th scope="col" className={th}>Last deploy</th>
+                <th scope="col" className={th}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((s) => (
+                <SiteRow key={s.slug} site={s} me={me} showOwner={showOwner} onRetention={setRetention} onDelete={setDeleting} onDisableOwner={setDisabling} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {sites.hasNextPage && (
+        <Button variant="secondary" onClick={() => void sites.fetchNextPage()} disabled={sites.isFetchingNextPage}>
+          Load more
+        </Button>
+      )}
+
+      <RetentionDialog site={retention} onClose={() => setRetention(null)} />
+      <DeleteDialog site={deleting} onClose={() => setDeleting(null)} />
+      <DisableUserDialog owner={disabling} onClose={() => setDisabling(null)} />
+    </div>
+  )
+}
