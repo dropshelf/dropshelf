@@ -9,6 +9,54 @@ import (
 //go:embed docs/agents.md docs/scalar.html docs/llms.txt
 var docsFS embed.FS
 
+// The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the
+// control-plane origin: a browser attaches the session cookie to any same-origin request the page
+// makes and sets Origin on it, so the CSRF check passes and a hijacked bundle could mint a token as
+// whoever opened the documentation. Three things confine it.
+//
+// The version is exact. A bare .../npm/@scalar/api-reference URL serves whatever the CDN resolves the
+// package to today, so an upstream compromise or a malicious release would reach every reader with no
+// change here.
+//
+// scalarIntegrity is the base64 SHA-384 of the pinned file, which the browser checks before it runs
+// the bytes. To bump the version, fetch the new file, verify it against the npm registry's own
+// checksum, hash it, and replace both constants:
+//
+//	V=1.68.0; F=@scalar/api-reference@$V/dist/browser/standalone.js
+//	curl -sSL -o s.js "https://cdn.jsdelivr.net/npm/$F"
+//	curl -sSL "https://registry.npmjs.org/@scalar/api-reference/$V" | grep -o '"integrity":"[^"]*"'
+//	tar -xzOf <(curl -sSL "https://registry.npmjs.org/@scalar/api-reference/-/api-reference-$V.tgz") \
+//	  package/dist/browser/standalone.js | cmp - s.js
+//	openssl dgst -sha384 -binary s.js | openssl base64 -A
+//
+// The next plan vendors the bundle into this embed FS, which ends the CDN dependency altogether: /docs
+// does not render on an intranet without egress until then.
+const (
+	// scalarOrigin is the only origin the docs page may load a script from, and the only one named in
+	// docsCSP's script-src.
+	scalarOrigin    = "https://cdn.jsdelivr.net"
+	scalarScript    = scalarOrigin + "/npm/@scalar/api-reference@1.68.0/dist/browser/standalone.js"
+	scalarIntegrity = "sha384-PhSzhE9ihf7z/cKeRSKAeP+oJMMzotyFv0EjvNYgL798a2ODBQVuJLTP4Klle6IB"
+)
+
+// docsCSP is served on GET /docs alone, replacing the frame-ancestors-only policy SecurityHeaders
+// sets. It starts from default-src 'none' and opens only what the bundle was observed to need: the
+// pinned origin for the script, inline styles because Scalar injects its stylesheet as a <style>
+// element and styles elements inline, its own font host for the Inter faces the injected stylesheet
+// names, data: images for the icons it inlines, and same-origin fetches for /openapi.json and for the
+// try-it requests a reader sends against this instance. Everything else is closed, which is what
+// makes the confinement worth having: with connect-src at 'self' there is nowhere off-origin for a
+// compromised bundle to send a token, and no eval, no worker and no plugin content is admitted at all.
+// frame-ancestors is repeated because this header replaces rather than joins the one above.
+//
+// The page was loaded against this policy to find out what it actually needs. It renders and operates
+// fully; the only refusals are two fetches to api.scalar.com, Scalar's own public API registry, which
+// this page has no use for. Do not widen connect-src to quiet those two console lines: they are the
+// policy doing its job.
+const docsCSP = "default-src 'none'; script-src " + scalarOrigin + "; style-src 'unsafe-inline'; " +
+	"font-src https://fonts.scalar.com data:; img-src 'self' data:; connect-src 'self'; " +
+	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 // Docs serves the public discovery routes of spec 10.1: GET /docs (Scalar), GET /docs/agents.md,
 // GET /openapi.json and GET /llms.txt. None needs a credential; the caller mounts it outside auth.
 // The bodies are fixed at construction, so a request costs a header write and a copy.
@@ -32,12 +80,16 @@ func Docs(publicBaseURL string) (http.Handler, error) {
 	// llms.txt is the one file that has to name absolute URLs: it is read by crawlers and agents that
 	// have only the file, not the request that fetched it.
 	llms = bytes.ReplaceAll(llms, []byte("{{baseURL}}"), []byte(publicBaseURL))
+	// The pinned URL and its hash are substituted rather than written into the HTML, so the page, the
+	// policy it is served with and the bump instructions above have one source of truth.
+	scalar = bytes.ReplaceAll(scalar, []byte("{{scalarScript}}"), []byte(scalarScript))
+	scalar = bytes.ReplaceAll(scalar, []byte("{{scalarIntegrity}}"), []byte(scalarIntegrity))
 
 	files := map[string]docFile{
-		"/docs":           {"text/html; charset=utf-8", scalar},
-		"/docs/agents.md": {"text/markdown; charset=utf-8", agents},
-		"/openapi.json":   {"application/json", spec},
-		"/llms.txt":       {"text/plain; charset=utf-8", llms},
+		"/docs":           {contentType: "text/html; charset=utf-8", body: scalar, csp: docsCSP},
+		"/docs/agents.md": {contentType: "text/markdown; charset=utf-8", body: agents},
+		"/openapi.json":   {contentType: "application/json", body: spec},
+		"/llms.txt":       {contentType: "text/plain; charset=utf-8", body: llms},
 	}
 	// The four paths are matched here rather than by a ServeMux because ServeMux answers an unmatched
 	// path or method in plain text, and spec section 10 allows no error body but problem+json.
@@ -56,6 +108,9 @@ func Docs(publicBaseURL string) (http.Handler, error) {
 		}
 		w.Header().Set("Content-Type", f.contentType)
 		w.Header().Set("Cache-Control", "public, max-age=300")
+		if f.csp != "" {
+			w.Header().Set("Content-Security-Policy", f.csp)
+		}
 		_, _ = w.Write(f.body)
 	})
 	return SecurityHeaders(h), nil
@@ -64,8 +119,10 @@ func Docs(publicBaseURL string) (http.Handler, error) {
 // docsAllow is the Allow header of the discovery routes, and the set the handler admits.
 const docsAllow = "GET, HEAD"
 
-// docFile is one discovery response, built once at construction.
+// docFile is one discovery response, built once at construction. csp is empty for every file that
+// needs no policy beyond the one SecurityHeaders sets, which is all of them but the Scalar page.
 type docFile struct {
 	contentType string
 	body        []byte
+	csp         string
 }

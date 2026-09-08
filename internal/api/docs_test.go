@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -52,6 +54,49 @@ func TestDocsRoutes(t *testing.T) {
 		h.ServeHTTP(rr, httptest.NewRequest("POST", "https://drop.example.com/docs", nil))
 		return rr.Code
 	}())
+}
+
+// TestScalarScriptIsPinnedAndConfined covers the one third-party script dropshelf serves. /docs needs
+// no credential, but a browser sends the control-plane session cookie on any same-origin request the
+// page makes, so a hijacked bundle could mint a token as whoever opened the docs. The version is
+// pinned exactly, the bytes are checked against a subresource-integrity hash, and the response
+// carries a policy of its own that confines the page to that one origin.
+func TestScalarScriptIsPinnedAndConfined(t *testing.T) {
+	h, err := Docs("https://drop.example.com")
+	require.NoError(t, err)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com/docs", nil))
+	require.Equal(t, 200, rr.Code)
+	body := rr.Body.String()
+
+	// The script tag: an exact version, an sha384 integrity hash and the CORS attribute integrity
+	// checking requires. A bare @scalar/api-reference URL would serve whatever the CDN has today.
+	tag := regexp.MustCompile(`<script src="([^"]+)" integrity="([^"]+)" crossorigin="anonymous"></script>`).FindStringSubmatch(body)
+	require.Len(t, tag, 3, "the docs page loads one pinned, integrity-checked script")
+	src, integrity := tag[1], tag[2]
+	require.Regexp(t, `^https://[^/]+/npm/@scalar/api-reference@\d+\.\d+\.\d+/`, src, "an exact version, not a floating tag")
+	require.Regexp(t, `^sha384-[A-Za-z0-9+/]{64}$`, integrity)
+	require.NotContains(t, body, "cdn.jsdelivr.net/npm/@scalar/api-reference\"", "no unpinned URL left behind")
+
+	// The policy replaces the frame-ancestors-only default of SecurityHeaders on this route alone, and
+	// script-src names exactly the origin the pinned script comes from.
+	csp := rr.Header().Get("Content-Security-Policy")
+	origin, err := url.Parse(src)
+	require.NoError(t, err)
+	require.Contains(t, csp, "script-src "+origin.Scheme+"://"+origin.Host+";")
+	require.Contains(t, csp, "default-src 'none'")
+	require.Contains(t, csp, "connect-src 'self'", "the page reads /openapi.json and nothing else")
+	require.Contains(t, csp, "frame-ancestors 'none'", "the framing ban the security headers set must survive")
+	require.NotContains(t, csp, "unsafe-eval")
+	require.NotContains(t, csp, "script-src 'unsafe-inline'")
+
+	// The policy is scoped to /docs: every other discovery route keeps the default headers, so a
+	// future change to this one cannot silently loosen or tighten the rest.
+	for _, path := range []string{"/docs/agents.md", "/openapi.json", "/llms.txt"} {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com"+path, nil))
+		require.Equal(t, "frame-ancestors 'none'", rr.Header().Get("Content-Security-Policy"), path)
+	}
 }
 
 // The global constraint of spec section 10 admits one HTML exception and no plain-text one, so the
