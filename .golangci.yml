@@ -2,3 +2,20 @@ version: "2"
 linters:
   default: standard
   enable: [errcheck, govet, staticcheck, unused, ineffassign, misspell]
+  exclusions:
+    rules:
+      # Test cleanups legitimately close things whose outcome they do not own: a fixture's database
+      # handle closed on the way out is not the assertion the test came to make.
+      #
+      # The two conformance suites, internal/store/storetest and internal/blob/blobtest, are
+      # deliberately not excluded even though they only ever run from tests. They are ordinary
+      # source, they are the contract both drivers are held to, and an error dropped there is a hole
+      # in that contract rather than a tidy-up.
+      - path: _test\.go
+        linters: [errcheck]
+issues:
+  # The defaults cap the report at 50 findings per linter and 3 per identical message, which hid two
+  # thirds of this repository's backlog behind "Error return value of `rows.Close` is not checked"
+  # three times. A gate that reports some of the findings is not a gate.
+  max-issues-per-linter: 0
+  max-same-issues: 0
