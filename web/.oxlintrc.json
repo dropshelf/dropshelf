@@ -1,8 +1,14 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
+  "plugins": ["react", "typescript", "oxc", "jsx-a11y"],
   "rules": {
     "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
+    "react/only-export-components": ["warn", { "allowConstantExport": true }],
+    // The one jsx-a11y rule that is wrong about this dashboard. It fires on every <p role="status">
+    // and on the progress bar, and the elements it suggests instead are not those regions: <output>
+    // is the result of a calculation the reader asked for, and <progress> is a bar whose value the
+    // browser draws, where these are a phase name in a live region and a bar drawn from a percentage
+    // this dashboard computes and labels itself.
+    "jsx-a11y/prefer-tag-over-role": "off"
   }
 }
