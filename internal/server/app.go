@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/api"
@@ -42,6 +44,12 @@ const (
 	// carries an upload or a long poll, so it does not share the main listener's configured values.
 	metricsReadHeaderTimeout = 10 * time.Second
 	metricsIdleTimeout       = 60 * time.Second
+	// forcedJoinBudget bounds the wait for handler goroutines after a drain that ran out of time had
+	// their connections closed and their request contexts cancelled. A handler that has not returned
+	// by then is stuck somewhere neither reaches, and holding the process open no longer helps.
+	forcedJoinBudget = 5 * time.Second
+	// forcedJoinPoll is how often that wait re-reads the handler count.
+	forcedJoinPoll = 5 * time.Millisecond
 )
 
 // App wires every component from a Config.
@@ -57,6 +65,9 @@ type App struct {
 	// draining is closed by Run at the start of the drain. Handlers watch it to answer a long poll
 	// early rather than holding a connection open into the listener's drain window.
 	draining chan struct{}
+	// addr holds the address the main listener bound, which is what a configured port of 0 resolves
+	// to. Run stores it as net/http hands over the listener.
+	addr atomic.Value
 }
 
 // OpenStore returns the configured metadata store. Exported for the migrate subcommand.
@@ -325,12 +336,36 @@ func (a *App) Handler() http.Handler { return a.handler }
 // MetricsHandler is the metrics listener's handler. It is never mounted on the main listener.
 func (a *App) MetricsHandler() http.Handler { return a.metrics.Handler() }
 
+// Addr is the address the main listener bound, empty until Run has begun serving. A configured port
+// of 0 is resolved by the kernel, and this is where it becomes visible.
+func (a *App) Addr() string {
+	s, _ := a.addr.Load().(string)
+	return s
+}
+
 // Run serves the main and metrics listeners and runs the reaper until ctx is cancelled, then drains.
 func (a *App) Run(ctx context.Context) error {
-	main := NewHTTPServer(a.cfg.Server.Listen, a.handler, a.cfg.Server.Timeouts.ReadHeader.D(), a.cfg.Server.Timeouts.Idle.D())
+	// Request contexts hang off reqCtx, not off ctx: Plan 2's decision 9 leaves an upload that can
+	// still finish inside its own budget alone when SIGTERM arrives, so cancelling them is the
+	// drain's last resort rather than its first move.
+	reqCtx, cancelRequests := context.WithCancel(context.Background())
+	defer cancelRequests()
+	// handlers counts the goroutines inside the application handler. Forcing a listener closed does
+	// not join them, and a handler still running can reach the store that Close is about to release.
+	var handlers inflight
+
+	main := NewHTTPServer(reqCtx, a.cfg.Server.Listen, handlers.track(a.handler), a.cfg.Server.Timeouts.ReadHeader.D(), a.cfg.Server.Timeouts.Idle.D())
+	// BaseContext is handed the listener net/http is about to serve, which is the only place the
+	// bound address can be read. The context it returns is the one NewHTTPServer set; this only
+	// observes on the way past.
+	base := main.BaseContext
+	main.BaseContext = func(ln net.Listener) context.Context {
+		a.addr.Store(ln.Addr().String())
+		return base(ln)
+	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", a.metrics.Handler())
-	metricsSrv := NewHTTPServer(a.cfg.Server.MetricsListen, metricsMux, metricsReadHeaderTimeout, metricsIdleTimeout)
+	metricsSrv := NewHTTPServer(reqCtx, a.cfg.Server.MetricsListen, metricsMux, metricsReadHeaderTimeout, metricsIdleTimeout)
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- main.ListenAndServe() }()
@@ -357,35 +392,116 @@ func (a *App) Run(ctx context.Context) error {
 	// told to answer, the reaper stops, and then two drains run side by side: the listeners get
 	// timeouts.default for in-flight requests, and background deploys get timeouts.shutdown before
 	// the ones still running are cancelled and recorded as failed. Nothing touches the store after
-	// both have finished, and Close runs after that.
+	// both have finished, and Close runs after that. The listener drain is the one written out here
+	// rather than in a goroutine of its own, because what happens when it runs out of time, below,
+	// is what makes the deploy join underneath it mean anything.
 	a.log.Info("draining", "listeners", a.cfg.Server.Timeouts.Default.D(), "deploys", a.cfg.Server.Timeouts.Shutdown.D())
 	a.health.SetShuttingDown()
 	close(a.draining)
 	cancelReaper()
 
+	// The deploy drain runs alongside the listener drain, on its own budget.
 	var drains sync.WaitGroup
-	drains.Add(2)
-	go func() {
-		defer drains.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Default.D())
-		defer cancel()
-		_ = main.Shutdown(shutdownCtx)
-		_ = metricsSrv.Shutdown(shutdownCtx)
-	}()
+	drains.Add(1)
 	go func() {
 		defer drains.Done()
 		deployCtx, cancel := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Shutdown.D())
 		defer cancel()
 		a.deploys.Shutdown(deployCtx)
 	}()
+
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), a.cfg.Server.Timeouts.Default.D())
+	mainErr := main.Shutdown(shutdownCtx)
+	metricsErr := metricsSrv.Shutdown(shutdownCtx)
+	cancelShutdown()
+	if mainErr != nil || metricsErr != nil {
+		a.log.Warn("listener shutdown reported an error", "main", mainErr, "metrics", metricsErr)
+	}
+	// A Shutdown that reports its deadline left the connections open and their handlers running, and
+	// an upload handler's own deadline is far longer than this budget, so it can still be reading a
+	// body or calling into the deploy service and the store. The requests are cancelled first, which
+	// is decision 9's one exception: the budget that decision was protecting is already gone. Then the
+	// listeners are forced closed, because a cancelled context does not reach a handler blocked on a
+	// socket read and only a closed connection ends that. Then the handlers are joined, because
+	// closing a connection does not wait for the goroutine serving it. Only after all three does
+	// joining the deploy service mean anything, and only then may Close release the store.
+	forced := errors.Is(mainErr, context.DeadlineExceeded) || errors.Is(metricsErr, context.DeadlineExceeded)
+	if forced {
+		cancelRequests()
+		if err := main.Close(); err != nil {
+			a.log.Warn("forcing the main listener closed", "error", err)
+		}
+		if err := metricsSrv.Close(); err != nil {
+			a.log.Warn("forcing the metrics listener closed", "error", err)
+		}
+		joinCtx, cancelJoin := context.WithTimeout(context.Background(), forcedJoinBudget)
+		joined := handlers.join(joinCtx)
+		cancelJoin()
+		if !joined {
+			// The waits below hold the store open under whatever is stuck, which is the safer of the
+			// two outcomes: the pod's termination grace period is the outer bound, and being killed
+			// beats closing the store under a live handler.
+			a.log.Error("handlers still running after the forced close", "handlers", handlers.count(), "budget", forcedJoinBudget)
+		}
+	}
+	// Both deploy joins land here. The first is the drain on its own budget; the second covers a
+	// request that had been admitted but had not launched its run when the drain began, which the
+	// listeners above are what ended. Nothing can start a deploy any more, because Shutdown left the
+	// service refusing them, so once these return the store has no users left and Close may run.
 	drains.Wait()
-	// A request that was still in flight during the parallel phase could have launched a deploy
-	// after Shutdown had already swept, so the last runs are joined once the listeners are down and
-	// no further request can arrive. Shutdown left the service cancelled, so any such run gives up
-	// on its first blocking call rather than holding the process for its whole budget.
 	a.deploys.Wait()
 	<-reaperDone
+	a.log.Info("drain complete", "forced", forced)
 	return runErr
+}
+
+// inflight counts the handler goroutines a server is running, so a drain that had to force its
+// listeners closed can wait for them: closing a connection does not join the goroutine serving it,
+// and that goroutine can still reach the store.
+//
+// It is a mutex and a counter rather than a sync.WaitGroup deliberately. The join runs while
+// connections are being closed under handlers that may still be dispatching a request read from a
+// connection's buffer, and sync.WaitGroup forbids an Add that takes the counter off zero while a
+// Wait is in progress. A counter has no such rule, and net/http's own Shutdown polls for the same
+// reason.
+type inflight struct {
+	mu sync.Mutex
+	n  int
+}
+
+// track wraps h so that every request in it is counted for as long as the handler runs.
+func (i *inflight) track(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		i.mu.Lock()
+		i.n++
+		i.mu.Unlock()
+		defer func() {
+			i.mu.Lock()
+			i.n--
+			i.mu.Unlock()
+		}()
+		h.ServeHTTP(w, r)
+	})
+}
+
+func (i *inflight) count() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.n
+}
+
+// join waits until no handler is running or ctx is done, and reports whether the handlers are gone.
+func (i *inflight) join(ctx context.Context) bool {
+	for {
+		if i.count() == 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(forcedJoinPoll):
+		}
+	}
 }
 
 // Close releases the store. It must not be called before Run has returned.

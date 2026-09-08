@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -82,10 +83,20 @@ func TestRouterOrder(t *testing.T) {
 }
 
 func TestNewHTTPServerTimeouts(t *testing.T) {
-	s := NewHTTPServer(":8080", tag("control"), 5*time.Second, 60*time.Second)
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := NewHTTPServer(base, ":8080", tag("control"), 5*time.Second, 60*time.Second)
 	require.Equal(t, ":8080", s.Addr)
 	require.Equal(t, 5*time.Second, s.ReadHeaderTimeout)
 	require.Equal(t, 60*time.Second, s.IdleTimeout)
 	require.Zero(t, s.ReadTimeout, "handlers set read deadlines per request")
 	require.Zero(t, s.WriteTimeout, "handlers set write deadlines per request")
+
+	// Every request context descends from base, so cancelling it is what a forced drain uses to tell
+	// the handlers still running to stop.
+	require.NotNil(t, s.BaseContext, "without a BaseContext a forced drain has nothing to cancel")
+	reqCtx := s.BaseContext(nil)
+	require.NoError(t, reqCtx.Err())
+	cancel()
+	require.ErrorIs(t, reqCtx.Err(), context.Canceled)
 }

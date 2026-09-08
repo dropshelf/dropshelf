@@ -5,12 +5,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +22,7 @@ import (
 
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
 // quietLogger keeps the suite's output pristine. Build logs a warning for the none auth provider on
@@ -297,6 +302,103 @@ func TestRunDrainsAndFlipsReadiness(t *testing.T) {
 	rr = do(app.Handler(), "GET", "10.0.0.1:8080", "/readyz", nil, nil)
 	require.Equal(t, 503, rr.Code, "readiness stays down once draining began")
 	require.Contains(t, rr.Body.String(), "shutting down")
+}
+
+// TestRunForcesTheDrainWhenAnUploadOutlastsIt covers what the readiness test above cannot reach. An
+// upload whose body stalls holds a connection open past the listeners' budget, so http.Server's
+// Shutdown returns its deadline error and leaves both the connection and the handler running. That
+// handler has an upload deadline of its own that is far longer, and it calls into the deploy service
+// and the store, so the drain has to cancel the request contexts, force the listener closed and join
+// the handler before Run returns and Close is allowed to release the store.
+func TestRunForcesTheDrainWhenAnUploadOutlastsIt(t *testing.T) {
+	c := devConfig(t)
+	c.Server.Listen = "127.0.0.1:0"
+	c.Server.MetricsListen = "127.0.0.1:0"
+	c.Server.Timeouts.Default = config.Duration(200 * time.Millisecond)  // the listeners' budget
+	c.Server.Timeouts.Shutdown = config.Duration(200 * time.Millisecond) // the deploys' budget
+	c.Server.Timeouts.Upload = config.Duration(time.Hour)                // the handler's own, far longer
+	app := buildApp(t, c)
+
+	// The application handler is wrapped rather than replaced: the request goes through the real API,
+	// and the wrapper is only how the test sees the handler block on the body and, later, return.
+	body := zipOf(t, map[string]string{"index.html": "<h1>held</h1>"})
+	stalled := make(chan struct{})
+	var returned atomic.Bool
+	inner := app.handler
+	app.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			r.Body = &stalledBody{ReadCloser: r.Body, want: len(body), blocked: stalled}
+			defer returned.Store(true)
+		}
+		inner.ServeHTTP(w, r)
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- app.Run(ctx) }()
+	var addr string
+	require.Eventually(t, func() bool { addr = app.Addr(); return addr != "" }, 5*time.Second, 5*time.Millisecond,
+		"Run never began serving the main listener")
+
+	// An upload that declares one more byte than it sends. The handler blocks reading the rest, which
+	// is what neither the drain's budget nor a cancelled context can end: only closing the connection
+	// or the upload deadline an hour away does.
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = fmt.Fprintf(conn, "POST /api/v1/sites?slug=held HTTP/1.1\r\nHost: drop.localhost:8080\r\n"+
+		"Content-Type: application/zip\r\nOrigin: http://drop.localhost:8080\r\nContent-Length: %d\r\n\r\n", len(body)+1)
+	require.NoError(t, err)
+	_, err = conn.Write(body)
+	require.NoError(t, err)
+	// Waiting for the handler to be inside the read that cannot finish, rather than merely to have
+	// started, is what makes the rest of this deterministic: the drain below then always finds a
+	// deploy admitted and a request that only a closed connection can end.
+	select {
+	case <-stalled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the upload never blocked reading its body")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(20 * time.Second):
+		t.Fatal("Run did not return: the drain is waiting for a request its own budget had given up on")
+	}
+	require.True(t, returned.Load(),
+		"Run returned while the upload handler was still running, so Close releases the store underneath it")
+
+	// The refused upload is accounted for rather than abandoned: it never got past reading its body,
+	// so it left no site and no deploy row for the janitor to guess about.
+	_, err = app.store.Sites().GetBySlug(context.Background(), "held")
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// And the connection is gone, which is what actually ended that body read.
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+	_, err = conn.Read(make([]byte, 1))
+	require.Error(t, err, "the drain left the connection open after its budget had expired")
+}
+
+// stalledBody closes blocked as the handler enters the read that cannot return: every byte the
+// client declared has been consumed, and no more is coming. Read is only ever called by the one
+// handler goroutine, so the counter needs no lock of its own.
+type stalledBody struct {
+	io.ReadCloser
+	want    int
+	read    int
+	blocked chan struct{}
+	once    sync.Once
+}
+
+func (b *stalledBody) Read(p []byte) (int, error) {
+	if b.read >= b.want {
+		b.once.Do(func() { close(b.blocked) })
+	}
+	n, err := b.ReadCloser.Read(p)
+	b.read += n
+	return n, err
 }
 
 func zipOf(t *testing.T, files map[string]string) []byte {

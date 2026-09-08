@@ -129,7 +129,9 @@ func (h *handlers) writeDeployError(w http.ResponseWriter, r *http.Request, err 
 		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "Zip too large", fmt.Sprintf("The limit is %d bytes.", h.MaxZipBytes))
 		return
 	}
-	if errors.Is(err, deploy.ErrBusy) {
+	// A full replica and a draining one are both "not here, not now", so both carry the header that
+	// tells a client when to come back.
+	if errors.Is(err, deploy.ErrBusy) || errors.Is(err, deploy.ErrDraining) {
 		w.Header().Set("Retry-After", "5")
 	}
 	writeErr(w, r, err)

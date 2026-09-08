@@ -26,16 +26,19 @@ import (
 
 // gate lets a test hold every Put until released, so a deploy stays pending, and fail some or all of
 // them. failSuffix narrows the failure to the keys ending in it, which is how a test gets real
-// objects into the store before the deploy goes wrong.
+// objects into the store before the deploy goes wrong, and holdSuffix does the same for the hold: an
+// empty one holds everything, so a deploy that has to have uploaded something before it stalls sets
+// it to the manifest, which the uploader writes last.
 type gate struct {
 	blob.Store
 	hold       chan struct{}
+	holdSuffix string
 	fail       error
 	failSuffix string
 }
 
 func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
-	if g.hold != nil {
+	if g.hold != nil && strings.HasSuffix(key, g.holdSuffix) {
 		// The hold gives up when the run's context does, which is what a driver that honours its
 		// context does and what lets a shutdown cancel an upload that is still in flight.
 		select {
@@ -652,11 +655,23 @@ func TestFailureLeavesAnAlreadyFailedDeployRowAlone(t *testing.T) {
 
 // A deploy still uploading at shutdown is cancelled and recorded as failed, its site soft-deleted when
 // it was the first deploy, and its objects removed. Nothing is left for the janitor to discover later.
+//
+// The hold is on the manifest rather than on every Put, so both entries reach the store before the
+// run stalls: a deploy that never wrote an object would satisfy the empty-prefix assertion below
+// without cleaning anything up.
 func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	e := newEnv(t, 4)
 	e.blob.hold = make(chan struct{})
+	e.blob.holdSuffix = "manifest.json"
 	res, err := e.create(t, e.user, "slow", "", zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
 	require.NoError(t, err)
+	uploaded := func() int {
+		n := 0
+		require.NoError(t, e.blob.List(context.Background(), DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+		return n
+	}
+	require.Eventually(t, func() bool { return uploaded() == 2 }, 5*time.Second, 2*time.Millisecond,
+		"the entries land before the manifest, which is what the hold stops")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
@@ -670,9 +685,7 @@ func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	require.Contains(t, d.Error, "shutting down")
 	_, err = e.st.Sites().GetBySlug(context.Background(), "slow")
 	require.ErrorIs(t, err, store.ErrNotFound, "a failed first deploy frees its slug")
-	n := 0
-	require.NoError(t, e.blob.List(context.Background(), DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
-	require.Zero(t, n, "a cancelled deploy's objects are removed")
+	require.Zero(t, uploaded(), "the objects a cancelled deploy had already uploaded are removed")
 	close(e.blob.hold)
 }
 
@@ -688,28 +701,89 @@ func TestShutdownWaitsForDeploysThatFinishInTime(t *testing.T) {
 	require.Equal(t, store.DeployLive, d.Status)
 }
 
-// A deploy launched after Shutdown has already swept is cancelled as it registers, so it records its
-// own failure instead of uploading into a process that is about to exit. The hold is never released:
-// the only thing that can end this run is the cancel track hands it.
-func TestShutdownCancelsADeployLaunchedAfterTheSweep(t *testing.T) {
+// drainingNow reads the service's admission state under the mutex that guards it. The test file can
+// reach the field, but not without the lock the race detector expects.
+func drainingNow(s *Service) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.draining
+}
+
+// A deploy that arrives while a drain is completing is refused rather than admitted. This is the
+// concurrency rule the drain rests on: Shutdown waits on the WaitGroup while the listeners are still
+// draining, so an upload request can still reach Create, and sync.WaitGroup panics when an Add takes
+// the counter off zero as a Wait is releasing its waiters. Admission and registration happen together
+// under the mutex Shutdown closes admission with, so the Add cannot happen at all once the drain has
+// begun. Nothing here depends on hitting that window: the refusal is a state, not a race.
+func TestCreateIsRefusedWhileTheDrainIsCompleting(t *testing.T) {
 	e := newEnv(t, 4)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	e.svc.Shutdown(ctx)
-
 	e.blob.hold = make(chan struct{})
-	res, err := e.create(t, e.user, "late", "", zfile{name: "index.html", body: "x"})
+	res, err := e.create(t, e.user, "admitted", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
-	waited := make(chan struct{})
-	go func() { defer close(waited); e.svc.Wait() }()
-	select {
-	case <-waited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("a deploy launched after Shutdown had swept was never cancelled")
-	}
 
+	// A drain with a budget it will not need: it closes admission, then waits for the run above.
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		e.svc.Shutdown(ctx)
+	}()
+	require.Eventually(t, func() bool { return drainingNow(e.svc) }, 5*time.Second, time.Millisecond,
+		"Shutdown must close admission before it waits, or the wait it does can be raced by a registration")
+
+	_, err = e.create(t, e.user, "refused", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, ErrDraining, "a deploy registering while the drain completes must be refused")
+	_, err = e.st.Sites().GetBySlug(context.Background(), "refused")
+	require.ErrorIs(t, err, store.ErrNotFound, "and it leaves no row behind")
+
+	close(e.blob.hold)
+	select {
+	case <-drained:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Shutdown did not return once the run it was waiting for had finished")
+	}
 	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
 	require.NoError(t, err)
-	require.Equal(t, store.DeployFailed, d.Status)
-	require.Contains(t, d.Error, "shutting down")
+	require.Equal(t, store.DeployLive, d.Status, "the deploy admitted before the drain still finished")
+}
+
+// Once the drain is over the refusal stands for the rest of the process's life, on both entry points.
+// A replica that has drained must not start work its own Wait has already returned from.
+func TestCreateAndRedeployAreRefusedOnceTheDrainIsOver(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.create(t, e.user, "existing", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	site, err := e.st.Sites().GetBySlug(ctx, "existing")
+	require.NoError(t, err)
+
+	e.svc.Shutdown(ctx) // nothing is in flight, so this returns as soon as it has closed admission
+
+	_, err = e.create(t, e.user, "late", "", zfile{name: "index.html", body: "x"})
+	require.ErrorIs(t, err, ErrDraining)
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrDraining)
+	deps, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	require.Len(t, deps, 1, "a refused deploy writes no row")
+}
+
+// A run admitted before the drain began can still reach track after the sweep has cancelled the runs
+// it found, because admit registers the run and the goroutine that registers its cancel starts a
+// moment later. track cancels it there, so it gives up on its first blocking call instead of
+// uploading into a process that is leaving.
+func TestTrackCancelsARunThatRegistersAfterTheSweep(t *testing.T) {
+	e := newEnv(t, 4)
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.svc.Shutdown(expired) // nothing in flight: the sweep runs and leaves the service cancelled
+
+	runCtx, runCancel := context.WithCancel(context.Background())
+	defer runCancel()
+	e.svc.track("01LATE", runCancel)
+	require.ErrorIs(t, runCtx.Err(), context.Canceled, "a run registering after the sweep must be cancelled as it registers")
+	e.svc.untrack("01LATE")
 }

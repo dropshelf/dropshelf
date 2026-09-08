@@ -50,6 +50,10 @@ func MapError(err error) (int, string, string) {
 		return http.StatusRequestEntityTooLarge, "Zip too large", err.Error()
 	case errors.Is(err, deploy.ErrBusy):
 		return http.StatusServiceUnavailable, "Too many deploys in flight", "Retry shortly."
+	// A replica that is draining is also a 503 with a Retry-After, and for the same reason: the
+	// client's move is to retry, which behind more than one replica lands on one that is staying.
+	case errors.Is(err, deploy.ErrDraining):
+		return http.StatusServiceUnavailable, "Server is shutting down", "This replica is draining. Retry."
 	case errors.Is(err, deploy.ErrSlugTaken):
 		return http.StatusConflict, "Slug taken", "Another live site uses this name."
 	case errors.Is(err, deploy.ErrPending):

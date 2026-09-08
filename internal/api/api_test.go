@@ -313,6 +313,7 @@ func TestMapError(t *testing.T) {
 		{"wrapped validation", fmt.Errorf("upload: %w", &deploy.ValidationError{Msg: "bad"}), 422, "Zip rejected"},
 		{"too large", deploy.ErrTooLarge, 413, "Zip too large"},
 		{"busy", deploy.ErrBusy, 503, "Too many deploys in flight"},
+		{"draining", deploy.ErrDraining, 503, "Server is shutting down"},
 		{"slug taken", deploy.ErrSlugTaken, 409, "Slug taken"},
 		{"pending", deploy.ErrPending, 409, "Deploy in progress"},
 		{"site limit", deploy.ErrSiteLimit, 403, "Site limit reached"},
@@ -633,4 +634,33 @@ func TestGetDeployWaitEndsOnDrain(t *testing.T) {
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "pending", out["status"])
 	require.Less(t, time.Since(start), 5*time.Second)
+}
+
+// An upload that reaches a replica which has begun draining is refused, and the refusal has to say
+// "come back", not "you are wrong": 503 with a Retry-After, so the client retries and lands on a
+// replica that is staying. Nothing is written for the deploy that never started.
+func TestUploadWhileDrainingIsUnavailableWithRetryAfter(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "existing")
+	site, err := f.st.Sites().GetBySlug(context.Background(), "existing")
+	require.NoError(t, err)
+	expired, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.svc.Shutdown(expired) // nothing is in flight, so this only closes admission
+
+	for _, c := range []call{
+		{method: "POST", path: "/api/v1/sites?slug=late", user: "alice"},
+		{method: "POST", path: "/api/v1/sites/existing/deploys", user: "alice"},
+	} {
+		c.body, c.contentType = zipOf(t, map[string]string{"index.html": "<h1>late</h1>"}), "application/zip"
+		rr, out := f.do(t, c)
+		require.Equal(t, 503, rr.Code, rr.Body.String())
+		require.Equal(t, "5", rr.Header().Get("Retry-After"), c.path)
+		require.Equal(t, "Server is shutting down", out["title"], c.path)
+	}
+	_, err = f.st.Sites().GetBySlug(context.Background(), "late")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	deps, err := f.st.Deploys().ListBySite(context.Background(), site.ID)
+	require.NoError(t, err)
+	require.Len(t, deps, 1, "the refused redeploy left no row behind")
 }

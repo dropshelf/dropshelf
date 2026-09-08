@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -97,10 +98,15 @@ func unknownHost(w http.ResponseWriter, r *http.Request) {
 
 // NewHTTPServer applies the process-wide timeouts. Per-request deadlines are set by handlers via
 // http.ResponseController, so ReadTimeout and WriteTimeout stay zero.
-func NewHTTPServer(addr string, h http.Handler, readHeader, idle time.Duration) *http.Server {
+//
+// base is the parent of every request context the server creates. Cancelling it is how a drain that
+// has run out of time tells the handlers still running to stop: http.Server.Shutdown reports its
+// deadline and leaves them alone, so without this there is nothing to tell them anything.
+func NewHTTPServer(base context.Context, addr string, h http.Handler, readHeader, idle time.Duration) *http.Server {
 	return &http.Server{
 		Addr:              addr,
 		Handler:           h,
+		BaseContext:       func(net.Listener) context.Context { return base },
 		ReadHeaderTimeout: readHeader,
 		IdleTimeout:       idle,
 		MaxHeaderBytes:    64 << 10,

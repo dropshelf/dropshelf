@@ -42,6 +42,12 @@ var (
 	// stands in for the bare context error so the row tells an operator, and the client polling it,
 	// what actually happened.
 	ErrShuttingDown = errors.New("deploy: server shutting down")
+	// ErrDraining refuses a deploy on a replica that has begun draining. It is a sentinel of its own
+	// rather than ErrBusy because the two are different facts and both end up in a log line and a
+	// problem document: the slots are not full, the replica is leaving. Both answer 503 with a
+	// Retry-After, because in both cases retrying is the right move and behind more than one replica
+	// the retry lands somewhere that can serve it.
+	ErrDraining = errors.New("deploy: this replica is shutting down")
 )
 
 // defaultRunTimeout bounds one background deploy.
@@ -88,12 +94,15 @@ type Service struct {
 	Metrics         *obs.Metrics
 	OnChange        func(slug string)
 
+	// sem and wg are the run lifecycle. Both are only ever entered through admit, under mu, which is
+	// what lets Shutdown close admission and then wait without racing a registration.
 	sem chan struct{}
 	wg  sync.WaitGroup
 
 	mu        sync.Mutex
 	cancels   map[string]context.CancelFunc // running deploys by id, so Shutdown can end them
-	cancelled bool                          // set by Shutdown; a run that registers afterwards is cancelled at once
+	draining  bool                          // set by Shutdown before it waits; no further run is admitted
+	cancelled bool                          // set by Shutdown once its budget is spent; a run that registers afterwards is cancelled at once
 }
 
 // Init allocates the concurrency semaphore and fills defaults.
@@ -135,11 +144,14 @@ func CanManage(p auth.Principal, site *store.Site) bool {
 	return p.Admin || p.UserID == site.OwnerID
 }
 
-// Wait blocks until every background run has finished.
+// Wait blocks until every admitted deploy is over: the background runs, and any request that has
+// been admitted but has not launched its run yet.
 func (s *Service) Wait() { s.wg.Wait() }
 
-// track registers a run's cancel. A run whose goroutine reaches this after Shutdown has already swept
-// the map is cancelled here, so no run can slip between the sweep and the wait.
+// track registers a run's cancel. A run admitted before the drain began can still reach this after
+// Shutdown has swept the map, because admit registers the run and the goroutine that registers its
+// cancel starts a moment later, so it is cancelled here rather than left to upload into a process
+// that is leaving.
 func (s *Service) track(id string, cancel context.CancelFunc) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -159,11 +171,27 @@ func (s *Service) untrack(id string) {
 	s.mu.Unlock()
 }
 
-// Shutdown waits for background runs until ctx is done, then cancels the ones still running. A
-// cancelled run's Upload returns a context error, which run records through fail: the row says the
-// server was shutting down, the objects are removed and a first deploy frees its slug, so nothing is
-// left for the janitor to guess about. It returns once every run has finished either way.
+// Shutdown closes admission, waits for the background runs until ctx is done, then cancels the ones
+// still running. A cancelled run's Upload returns a context error, which run records through fail:
+// the row says the server was shutting down, the objects are removed and a first deploy frees its
+// slug, so nothing is left for the janitor to guess about. It returns once every run has finished
+// either way.
+//
+// What it waits on is admission, which a Create or Redeploy takes before it reads a body, so a
+// request still spooling one holds it too. Cancelling that is not this method's to do: the request
+// belongs to a handler, and only the listener that owns the handler can end it. The caller drains its
+// listeners alongside this and joins the handlers before it joins this, which is what bounds the
+// wait; ctx bounds only the runs.
 func (s *Service) Shutdown(ctx context.Context) {
+	// Admission closes first, under the mutex that also guards the WaitGroup's Add. sync.WaitGroup
+	// forbids an Add that takes the counter off zero while a Wait is in progress, and this Wait runs
+	// while the listeners are still draining, so an upload request can still reach Create. Refusing
+	// it here is what makes that misuse unreachable by construction rather than unlikely by timing:
+	// once draining is set no Add can follow, so the Wait below has nothing left to race.
+	s.mu.Lock()
+	s.draining = true
+	s.mu.Unlock()
+
 	done := make(chan struct{})
 	go func() {
 		s.wg.Wait()
@@ -171,11 +199,11 @@ func (s *Service) Shutdown(ctx context.Context) {
 	}()
 	select {
 	case <-done:
+		// Every admitted run has finished and no further one can be admitted, so there is nothing
+		// left to cancel.
+		return
 	case <-ctx.Done():
 	}
-	// The flag is set even when the budget was enough, so a run launched by a request that is still
-	// draining does not start an upload the caller is no longer waiting for. Cancelling an empty map
-	// costs nothing.
 	s.mu.Lock()
 	s.cancelled = true
 	for _, cancel := range s.cancels {
@@ -185,16 +213,32 @@ func (s *Service) Shutdown(ctx context.Context) {
 	<-done
 }
 
-func (s *Service) acquire() bool {
+// admit reserves one of this replica's concurrent deploy slots and registers the run with the
+// WaitGroup, both under the lifecycle mutex, so that a caller which reaches launch is already
+// accounted for in what Shutdown waits on. A replica that has begun draining admits nothing: see
+// Shutdown for why the refusal, rather than another wait, is what keeps the WaitGroup honest.
+func (s *Service) admit() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.draining {
+		return ErrDraining
+	}
 	select {
 	case s.sem <- struct{}{}:
-		return true
 	default:
-		return false
+		return ErrBusy
 	}
+	s.wg.Add(1)
+	return nil
 }
 
-func (s *Service) release() { <-s.sem }
+// release returns what admit reserved, either because the request never reached launch or because
+// the run it started is over. The WaitGroup drops last, so a deploy that still holds a slot is
+// always still counted in what Shutdown waits on.
+func (s *Service) release() {
+	<-s.sem
+	s.wg.Done()
+}
 
 // spool copies the body to a temp file under MaxZipBytes, checks its central directory against the
 // record ceiling MaxFiles implies, and only then opens it as a zip. The order is the point:
@@ -254,8 +298,8 @@ func (s *Service) prepare(req Request) (*os.File, *zip.Reader, *Inspection, erro
 // Create validates, spools, inspects and records a new site plus its pending deploy, then runs the
 // upload in the background. Errors before the return leave no rows behind.
 func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
-	if !s.acquire() {
-		return nil, ErrBusy
+	if err := s.admit(); err != nil {
+		return nil, err
 	}
 	ok := false
 	defer func() {
@@ -343,8 +387,8 @@ func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (
 	if !CanManage(req.Principal, site) {
 		return nil, ErrForbidden
 	}
-	if !s.acquire() {
-		return nil, ErrBusy
+	if err := s.admit(); err != nil {
+		return nil, err
 	}
 	ok := false
 	defer func() {
@@ -412,13 +456,13 @@ func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Pri
 
 // launch starts the background run. It is handed copies of the two rows rather than the pointers the
 // caller gets back in the Result, so nothing the run writes can race a handler still rendering them.
+// The run is already registered with the WaitGroup, by admit; there is no Add here, because an Add
+// this late could not be told apart from one racing Shutdown's Wait.
 func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew bool) {
 	if s.Metrics != nil {
 		s.Metrics.DeployStarted()
 	}
-	s.wg.Add(1)
 	go func() {
-		defer s.wg.Done()
 		defer s.release()
 		defer os.Remove(f.Name())
 		defer f.Close()

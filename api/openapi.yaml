@@ -550,7 +550,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Too many deploys in flight on this replica. Retry after Retry-After seconds.
+                    description: This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.
             summary: Create a site from a zip
     /api/v1/sites/{slug}:
         delete:
@@ -742,7 +742,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Too many deploys in flight on this replica.
+                    description: This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.
             summary: Redeploy a site from a zip
     /api/v1/slugs/{slug}:
         get:
