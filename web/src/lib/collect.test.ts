@@ -95,6 +95,22 @@ describe('collectFromFileList', () => {
     const c = await collectFromFileList([new File([new Uint8Array(4)], 'Site.ZIP')])
     expect(c).toMatchObject({ kind: 'zip' })
   })
+  // A folder picked with only a zip inside it must produce the same archive a drop of that folder
+  // would: the zip's contents, not the zip itself passed through untouched. webkitRelativePath is
+  // what tells a folder-picker entry apart from a standalone file chosen through a plain input.
+  test('a folder whose only file is a zip is deployed through normalisation, not passed through', async () => {
+    const z = new File([new Uint8Array(4)], 'archive.zip', { type: 'application/zip' })
+    Object.defineProperty(z, 'webkitRelativePath', { value: 'site/archive.zip' })
+    const c = await collectFromFileList([z])
+    expect(c.kind).toBe('files')
+    if (c.kind === 'files') expect(c.files.map((x) => x.path)).toEqual(['archive.zip'])
+  })
+  test('a folder whose only file is a zip under an ignored directory is dropped by the ignore rule', async () => {
+    const z = new File([new Uint8Array(4)], 'archive.zip', { type: 'application/zip' })
+    Object.defineProperty(z, 'webkitRelativePath', { value: 'site/.git/archive.zip' })
+    const c = await collectFromFileList([z])
+    expect(c).toMatchObject({ kind: 'files', files: [] })
+  })
 })
 
 // jsdom implements neither webkitGetAsEntry nor the entry API it returns, so the drag data store is

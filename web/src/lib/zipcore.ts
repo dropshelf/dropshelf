@@ -5,7 +5,9 @@ export type ZipInput = { path: string; bytes: Uint8Array }
 /** A ZipSource reads its bytes only when the archive is ready for them. */
 export type ZipSource = { path: string; open: () => Promise<Uint8Array> }
 
-const stored = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|mp4|webm|mp3|ogg|zip|gz|br|pdf)$/i
+// ttf and otf are not compressed containers, unlike woff/woff2: they typically deflate by a third to
+// a half, so they are left off this list and deflated like any other asset.
+const stored = /\.(png|jpe?g|gif|webp|avif|ico|woff2?|mp4|webm|mp3|ogg|zip|gz|br|pdf)$/i
 
 /** shouldStore is true for types that are already compressed, where deflate only costs time. */
 export function shouldStore(path: string): boolean {

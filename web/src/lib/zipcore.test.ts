@@ -61,6 +61,16 @@ test('createZip stores already-compressed entries and deflates the rest', async 
   expect(methodOfFirstEntry(await createZip([{ path: 'a.js', bytes }], () => {}, () => false))).toBe(8)
 })
 
+// ttf and otf are not compressed containers the way woff/woff2 are: they deflate by a third to a half,
+// so they are deflated like any other asset. woff and woff2 stay stored.
+test('createZip deflates fonts that compress and stores fonts that do not', async () => {
+  const bytes = enc.encode('x'.repeat(400))
+  expect(methodOfFirstEntry(await createZip([{ path: 'a.ttf', bytes }], () => {}, () => false))).toBe(8)
+  expect(methodOfFirstEntry(await createZip([{ path: 'a.otf', bytes }], () => {}, () => false))).toBe(8)
+  expect(methodOfFirstEntry(await createZip([{ path: 'a.woff', bytes }], () => {}, () => false))).toBe(0)
+  expect(methodOfFirstEntry(await createZip([{ path: 'a.woff2', bytes }], () => {}, () => false))).toBe(0)
+})
+
 test('createZipFrom opens one source at a time, in order', async () => {
   const open: string[] = []
   const source = (path: string) => ({

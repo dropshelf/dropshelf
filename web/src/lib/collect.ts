@@ -58,10 +58,17 @@ function isZip(file: File): boolean {
   return file.type === 'application/zip' || file.type === 'application/x-zip-compressed' || /\.zip$/i.test(file.name)
 }
 
-/** collectFromFileList handles <input type="file" webkitdirectory> and <input type="file" multiple>. */
+/**
+ * collectFromFileList handles <input type="file" webkitdirectory> and <input type="file" multiple>.
+ * The zip passthrough is restricted to a standalone file: one with no webkitRelativePath, which is
+ * how a plain file input's selection is told apart from a directory input's. A folder picked through
+ * webkitdirectory always has a relative path on every entry, even when only one entry survives, so a
+ * folder whose sole file happens to be a zip is normalised and run through the ignore rules like any
+ * other folder, and produces the same archive a drop of that folder would.
+ */
 export async function collectFromFileList(list: FileList | File[]): Promise<Collection> {
   const files = Array.from(list)
-  if (files.length === 1 && isZip(files[0])) return { kind: 'zip', file: files[0] }
+  if (files.length === 1 && !files[0].webkitRelativePath && isZip(files[0])) return { kind: 'zip', file: files[0] }
   const items = files.map((file) => ({ path: file.webkitRelativePath || file.name, file }))
   return summarize(normalize(items))
 }
