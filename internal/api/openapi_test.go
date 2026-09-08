@@ -115,6 +115,31 @@ func TestOpenAPISessionCookieFollowsTheScheme(t *testing.T) {
 	require.Contains(t, desc, "Sec-Fetch-Site: same-origin")
 }
 
+// auth.Require answers 503 with a problem document when the credential store cannot answer, as
+// distinct from the 401 for a refused credential. A document that described only the 401 would tell
+// a generated client, and the agent guide's reader, to discard a token that was never the problem,
+// so every operation has to describe the outage. The two upload operations already answer 503 for a
+// cause of their own and a status can only be described once, so theirs name both causes.
+func TestOpenAPIDescribesTheAuthenticationOutage(t *testing.T) {
+	doc, err := OpenAPI("https://drop.example.com")
+	require.NoError(t, err)
+	paths := doc["paths"].(map[string]any)
+	uploads := map[string]bool{"createSite": true, "redeploySite": true}
+	for _, rt := range (&handlers{}).routes() {
+		op := paths[rt.path].(map[string]any)[strings.ToLower(rt.method)].(map[string]any)
+		unavailable, ok := op["responses"].(map[string]any)["503"].(map[string]any)
+		require.True(t, ok, "%s describes no 503, so an outage reads as a rejected credential", rt.operationID)
+		desc := unavailable["description"].(string)
+		require.Contains(t, desc, "credential could not be checked", rt.operationID)
+		schema := unavailable["content"].(map[string]any)["application/problem+json"].(map[string]any)["schema"].(map[string]any)
+		require.Equal(t, "#/components/schemas/Problem", schema["$ref"], rt.operationID)
+		if uploads[rt.operationID] {
+			require.Contains(t, desc, "deploys in flight", rt.operationID)
+			require.Contains(t, desc, "Retry-After", rt.operationID)
+		}
+	}
+}
+
 // redocly's info-license rule, and a fact about the server: the repository ships Apache-2.0.
 func TestOpenAPIDeclaresTheLicense(t *testing.T) {
 	doc, err := OpenAPI("https://drop.example.com")

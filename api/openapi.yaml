@@ -430,6 +430,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Disable or re-enable a user
     /api/v1/deploys/{id}:
         get:
@@ -473,6 +479,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Deploy status
     /api/v1/instance:
         get:
@@ -491,6 +503,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Instance settings the dashboard needs
     /api/v1/me:
         get:
@@ -508,6 +526,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Current user
     /api/v1/sites:
         get:
@@ -565,6 +589,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: all=true without admin.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: List sites
         post:
             description: Answers 202 as soon as the rows exist; the upload runs in the background. Poll getDeploy with wait= for the outcome. deploy.source is web for a session and api for a bearer token.
@@ -644,7 +674,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.
+                    description: This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment.
             summary: Create a site from a zip
     /api/v1/sites/{slug}:
         delete:
@@ -684,6 +714,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: A deploy is in progress.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Delete a site
         get:
             description: 'Any authenticated user may read any site: the instance serves one organisation.'
@@ -714,6 +750,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Site metadata
         patch:
             operationId: updateSite
@@ -762,6 +804,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Change retention
     /api/v1/sites/{slug}/deploys:
         post:
@@ -836,7 +884,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.
+                    description: This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment.
             summary: Redeploy a site from a zip
     /api/v1/slugs/{slug}:
         get:
@@ -862,6 +910,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Is this slug available?
     /api/v1/tokens:
         get:
@@ -880,6 +934,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: My personal access tokens
         post:
             description: 'Returns the plaintext once. expiresIn defaults to the instance''s tokens.defaultTTL and is silently capped at tokens.maxTTL; read expiresAt in the response. Requires a session: a bearer token cannot mint tokens.'
@@ -916,6 +976,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Called with a bearer token, or CSRF.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             security:
                 - session: []
             summary: Create a personal access token
@@ -951,6 +1017,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             security:
                 - session: []
             summary: Revoke a token

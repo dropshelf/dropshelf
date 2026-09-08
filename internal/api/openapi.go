@@ -103,18 +103,27 @@ var sessionOnly = []object{{"session": []string{}}}
 // an error from OpenAPI rather than a silent gap.
 func operations() map[string]operation {
 	unauthorized := problem("No session cookie or bearer token, or the credential is expired or revoked.")
+	// Every route sits behind auth.Require, which answers 503 rather than 401 when the store backing
+	// the credential does not answer. It is listed on every operation for the reason the agent guide
+	// gives: a client told only about the 401 would discard or regenerate a credential that was never
+	// the problem.
+	authUnavailable := problem("The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.")
+	// The upload operations answer 503 for a cause of their own as well, and a status can be described
+	// only once, so this names both. Only the deploy cause carries a Retry-After.
+	deployUnavailable := problem("This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. " +
+		"Retry after Retry-After seconds when the response carries one, otherwise in a moment.")
 	forbiddenOwner := problem("The caller is neither the site's owner nor an admin, or the request failed the CSRF check.")
 	notFound := problem("Unknown slug or id.")
 	return map[string]operation{
 		"getMe": {summary: "Current user",
-			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized}},
+			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized, "503": authUnavailable}},
 		"getInstance": {summary: "Instance settings the dashboard needs",
 			description: "Auth mode, retention rules, upload limits and token lifetimes. Public consequences of the configuration, no secrets.",
-			responses:   object{"200": response("The instance.", ref("Instance")), "401": unauthorized}},
+			responses:   object{"200": response("The instance.", ref("Instance")), "401": unauthorized, "503": authUnavailable}},
 		"checkSlug": {summary: "Is this slug available?",
 			description: "200 either way: an unavailable name is an answer, not an error.",
 			params:      []object{pathParam("slug", "The name to check.")},
-			responses:   object{"200": response("Availability.", ref("SlugAvailability")), "401": unauthorized}},
+			responses:   object{"200": response("Availability.", ref("SlugAvailability")), "401": unauthorized, "503": authUnavailable}},
 		"listSites": {summary: "List sites",
 			description: "Sites the caller owns, newest update first. Admins may pass all=true for every site.",
 			params: []object{
@@ -124,7 +133,7 @@ func operations() map[string]operation {
 				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"}),
 			},
 			responses: object{"200": response("One page.", ref("SitePage")), "400": problem("Bad limit or a cursor this API did not issue."),
-				"401": unauthorized, "403": problem("all=true without admin.")}},
+				"401": unauthorized, "403": problem("all=true without admin."), "503": authUnavailable}},
 		"createSite": {summary: "Create a site from a zip",
 			description: "Answers 202 as soon as the rows exist; the upload runs in the background. Poll getDeploy with wait= for the outcome. deploy.source is web for a session and api for a bearer token.",
 			params: []object{
@@ -135,52 +144,56 @@ func operations() map[string]operation {
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Invalid slug or retention."), "401": unauthorized,
 				"403": problem("Per-user site limit reached, or CSRF."), "409": problem("Slug taken or reserved."), "413": problem("Zip larger than deploy.maxZipBytes."),
 				"415": problem("Content-Type is not application/zip."), "422": problem("The zip was rejected by the structural checks; detail names the entry."),
-				"503": problem("This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.")}},
+				"503": deployUnavailable}},
 		"getSite": {summary: "Site metadata",
 			description: "Any authenticated user may read any site: the instance serves one organisation.",
 			params:      []object{pathParam("slug", "The site.")},
-			responses:   object{"200": response("The site.", ref("Site")), "401": unauthorized, "404": notFound}},
+			responses:   object{"200": response("The site.", ref("Site")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
 		"updateSite": {summary: "Change retention",
 			params:      []object{pathParam("slug", "The site.")},
 			requestBody: jsonBody("The new retention.", ref("RetentionPatch")),
 			responses: object{"200": response("The updated site.", ref("Site")), "400": problem("Invalid retention."), "401": unauthorized,
-				"403": forbiddenOwner, "404": notFound}},
+				"403": forbiddenOwner, "404": notFound, "503": authUnavailable}},
 		"deleteSite": {summary: "Delete a site",
 			description: "Soft delete: the site stops serving at once and its objects are purged later. Refused while a deploy is pending.",
 			params:      []object{pathParam("slug", "The site.")},
-			responses:   object{"204": response("Deleted.", nil), "401": unauthorized, "403": forbiddenOwner, "404": notFound, "409": problem("A deploy is in progress.")}},
+			responses: object{"204": response("Deleted.", nil), "401": unauthorized, "403": forbiddenOwner, "404": notFound,
+				"409": problem("A deploy is in progress."), "503": authUnavailable}},
 		"redeploySite": {summary: "Redeploy a site from a zip",
 			description: "Same contract as createSite. The current version keeps serving until the new one is live.",
 			params:      []object{pathParam("slug", "The site.")},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "401": unauthorized, "403": forbiddenOwner, "404": notFound,
 				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
-				"422": problem("Zip rejected."), "503": problem("This replica has too many deploys in flight, or is shutting down. Retry after Retry-After seconds.")}},
+				"422": problem("Zip rejected."), "503": deployUnavailable}},
 		"getDeploy": {summary: "Deploy status",
 			description: "With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live.",
 			params: []object{pathParam("id", "The deploy id from createSite or redeploySite."),
 				queryParam("wait", "How long to wait for a terminal status, e.g. 30s.", object{"type": "string"})},
-			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized, "404": notFound}},
+			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized,
+				"404": notFound, "503": authUnavailable}},
 		"listTokens": {summary: "My personal access tokens",
 			description: "Never returns plaintext.",
-			responses:   object{"200": response("Every token of the caller, newest first.", ref("TokenPage")), "401": unauthorized}},
+			responses:   object{"200": response("Every token of the caller, newest first.", ref("TokenPage")), "401": unauthorized, "503": authUnavailable}},
 		"createToken": {summary: "Create a personal access token",
 			description: "Returns the plaintext once. expiresIn defaults to the instance's tokens.defaultTTL and is silently capped at tokens.maxTTL; read expiresAt in the response. Requires a session: a bearer token cannot mint tokens.",
 			requestBody: jsonBody("Name and lifetime.", ref("TokenCreate")),
 			security:    sessionOnly,
 			responses: object{"201": response("The new token, plaintext included.", ref("NewToken")), "400": problem("Missing name or bad expiresIn."),
-				"401": unauthorized, "403": problem("Called with a bearer token, or CSRF.")}},
+				"401": unauthorized, "403": problem("Called with a bearer token, or CSRF."), "503": authUnavailable}},
 		"deleteToken": {summary: "Revoke a token",
 			description: "Requires a session. A token that belongs to someone else is a 404.",
 			params:      []object{pathParam("id", "The token id.")},
 			security:    sessionOnly,
-			responses:   object{"204": response("Revoked.", nil), "401": unauthorized, "403": problem("Called with a bearer token, or CSRF."), "404": notFound}},
+			responses: object{"204": response("Revoked.", nil), "401": unauthorized, "403": problem("Called with a bearer token, or CSRF."),
+				"404": notFound, "503": authUnavailable}},
 		"updateUser": {summary: "Disable or re-enable a user",
 			description: "Admin only. A disabled user's sessions stop at once on the control plane and within half the session TTL on site hosts; their tokens stop at once.",
 			params:      []object{pathParam("id", "The user id, as it appears in a site's owner.")},
 			requestBody: jsonBody("The new state.", ref("UserPatch")),
 			responses: object{"200": response("The user.", ref("AdminUser")), "400": problem("disabled missing, or an admin disabling themselves."),
-				"401": unauthorized, "403": problem("Not an admin, or the request failed the CSRF check."), "404": notFound}},
+				"401": unauthorized, "403": problem("Not an admin, or the request failed the CSRF check."), "404": notFound,
+				"503": authUnavailable}},
 	}
 }
 
