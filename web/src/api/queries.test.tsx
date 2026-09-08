@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { renderApp } from '../test/render'
-import { useInstance, useSite, useSites, useUpdateRetention } from './queries'
+import { useInstance, useSite, useSites, useSlugAvailability, useUpdateRetention } from './queries'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -89,6 +89,36 @@ test('a failed instance answer is an error at once, not a retry the reader waits
   render(
     <QueryClientProvider client={client}>
       <InstanceProbe />
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText(/^error /)).toHaveTextContent('The store could not be reached. Try again in a moment.')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+/** SlugProbe reports the availability query's own state, with none of renderApp's test defaults. */
+function SlugProbe() {
+  const check = useSlugAvailability('lunch', true)
+  return <p>{check.isError ? `error ${check.error.message}` : `waiting ${check.status}`}</p>
+}
+
+test('a failed availability check is an error at once, not three retries under a field being typed into', async () => {
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(JSON.stringify({ type: 'about:blank', title: 'Service unavailable', status: 503, detail: 'The store could not be reached. Try again in a moment.' }), {
+        status: 503,
+        headers: { 'Content-Type': 'application/problem+json' },
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  // The production defaults are three retries with 1s, 2s and 4s of backoff, and status stays
+  // pending throughout, so a failure would be invisible for about seven seconds while the reader
+  // goes on typing. renderApp turns retries off and so cannot see any of that: only a client with
+  // the real defaults, or a browser, can. The indicator is a courtesy next to a field, and the
+  // server is the authority on the name either way, so the answer the form wants is the first one.
+  const client = new QueryClient()
+  render(
+    <QueryClientProvider client={client}>
+      <SlugProbe />
     </QueryClientProvider>,
   )
   expect(await screen.findByText(/^error /)).toHaveTextContent('The store could not be reached. Try again in a moment.')

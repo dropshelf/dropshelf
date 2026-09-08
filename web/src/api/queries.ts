@@ -49,11 +49,20 @@ export function useSite(slug: string) {
   return useQuery({ queryKey: keys.site(slug), queryFn: () => api<Site>(`/api/v1/sites/${enc(slug)}`) })
 }
 
+/**
+ * useSlugAvailability answers the name field as it is typed into. retry is off: the default is three
+ * attempts with 1s, 2s and 4s of backoff while status stays pending, which under a field being typed
+ * into means about seven seconds of an indicator that says nothing at all, and by then the reader has
+ * usually typed something else and this answer is about the wrong name. The form treats a failed
+ * check as "not known" rather than as a refusal, because an unavailable name is an answer the server
+ * gives with a 200 and the server has the last word on a name either way.
+ */
 export function useSlugAvailability(slug: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.slug(slug),
     queryFn: () => api<SlugAvailability>(`/api/v1/slugs/${enc(slug)}`),
     enabled,
+    retry: false,
     staleTime: 5_000,
   })
 }
