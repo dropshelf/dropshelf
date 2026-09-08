@@ -161,10 +161,14 @@ func TestOIDCLoginSessionAndSites(t *testing.T) {
 		require.Equal(t, 200, do(a.h, "GET", controlHost, p, nil, nil).Code, p)
 	}
 	// Only the four exact discovery paths are public; anything else under /docs/ is the control
-	// mux's own fallback, which answers problem+json.
-	rr = do(a.h, "GET", controlHost, "/docs/nope", nil, nil)
+	// mux's own fallback, which the dashboard owns: a file name it does not have answers problem+json,
+	// and an extensionless path is a client route it answers with its own shell.
+	rr = do(a.h, "GET", controlHost, "/docs/nope.md", nil, nil)
 	require.Equal(t, 404, rr.Code)
 	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	rr = do(a.h, "GET", controlHost, "/docs/nope", nil, nil)
+	require.Equal(t, 200, rr.Code)
+	require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"))
 
 	rr, cookies := a.login(t, "http://demo.drop.localhost:8080/menu")
 	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
@@ -388,4 +392,66 @@ func TestLoginRefusesForeignReturnAndDomains(t *testing.T) {
 	require.Equal(t, 403, rr.Code)
 	require.Contains(t, rr.Body.String(), "example.com")
 	require.Empty(t, cookies, "no session for a refused login")
+}
+
+// TestDashboardKeepsTheCacheAndCookieBoundary pins where session renewal sits on the dashboard mount,
+// which is the one mistake it can make. Only the exact root renews, and that response is
+// private, no-store, so no shared cache may store the credential it carries. Every other dashboard
+// path goes through the fallback, which is outside renewal, because the hashed assets it serves are
+// publicly cacheable forever and RFC 9111 section 7.3 is explicit that a Set-Cookie does not stop a
+// shared cache storing a response. This holds with or without a web build: it is the mount, not the
+// build, that is being asserted.
+func TestDashboardKeepsTheCacheAndCookieBoundary(t *testing.T) {
+	a := buildOIDCApp(t, nil)
+	_, cookies := a.login(t, "")
+	stale := a.staleSession(t, cookies["dropshelf_session"])
+	withStale := map[string]string{"Cookie": "dropshelf_session=" + stale}
+
+	rr := do(a.h, "GET", controlHost, "/", nil, withStale)
+	require.Equal(t, 200, rr.Code)
+	require.NotEmpty(t, rr.Header().Values("Set-Cookie"), "a page load past half the TTL renews")
+	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"),
+		"the index may carry a credential, so it must never be public")
+
+	// Whatever the fallback answers, and whatever the handler set Cache-Control to, it carries no
+	// credential: a client route, a file name that is not in the build, and a real file alike.
+	for _, p := range []string{"/tokens", "/assets/gone-abc123.js", "/favicon.ico"} {
+		rr = do(a.h, "GET", controlHost, p, nil, withStale)
+		require.Empty(t, rr.Header().Values("Set-Cookie"), p)
+	}
+}
+
+// TestDashboardHashedAssetIsImmutableAndCarriesNoCredential is the other half of that boundary: the
+// asset response has to override api.SecurityHeaders' private, no-store deliberately, and whichever
+// handler sets the header last wins, which is not obvious from the mount. Only a real build has a
+// hashed asset to ask for, so this skips in a checkout where nobody has run make web; the boundary
+// above does not.
+func TestDashboardHashedAssetIsImmutableAndCarriesNoCredential(t *testing.T) {
+	a := buildOIDCApp(t, nil)
+	_, cookies := a.login(t, "")
+	asset := hashedAsset(do(a.h, "GET", controlHost, "/", nil, nil).Body.String())
+	if asset == "" {
+		t.Skip("no web build in internal/web/dist; run make web")
+	}
+	stale := a.staleSession(t, cookies["dropshelf_session"])
+	rr := do(a.h, "GET", controlHost, asset, nil, map[string]string{"Cookie": "dropshelf_session=" + stale})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "public, max-age=31536000, immutable", rr.Header().Get("Cache-Control"),
+		"the hashed asset overrides the control plane's private, no-store")
+	require.Empty(t, rr.Header().Values("Set-Cookie"),
+		"an immutable, publicly cacheable response must never carry a credential")
+}
+
+// hashedAsset returns the first /assets/ URL an index document references, or "" when the document is
+// the placeholder page a binary built without the dashboard serves.
+func hashedAsset(index string) string {
+	i := strings.Index(index, "/assets/")
+	if i < 0 {
+		return ""
+	}
+	end := strings.IndexAny(index[i:], `"'`)
+	if end < 0 {
+		return ""
+	}
+	return index[i : i+end]
 }

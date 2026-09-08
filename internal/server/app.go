@@ -31,6 +31,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store/postgres"
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 	"github.com/dropshelf/dropshelf/internal/version"
+	"github.com/dropshelf/dropshelf/internal/web"
 )
 
 const (
@@ -374,13 +375,21 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	for _, p := range []string{"GET /docs", "GET /docs/agents.md", "GET /openapi.json", "GET /llms.txt"} {
 		controlMux.Handle(p, docs)
 	}
-	// The dashboard is inside the renewal wrapper: a page load is exactly the request that should keep
-	// a live tab's session alive. The site hosts renew their own inside serve.CookieVisitor.
-	controlMux.Handle("GET /{$}", renewing(api.SecurityHeaders(http.HandlerFunc(placeholderDashboard))))
-	// The API router registers nothing at /, and only the four exact discovery paths are mounted
-	// above, so without this fallback every other control-plane path, /docs/anything-else included,
-	// would answer with net/http's plain-text 404 instead of a problem document.
-	controlMux.Handle("/", api.SecurityHeaders(http.HandlerFunc(notFoundProblem)))
+	// The dashboard owns every control-plane path the API, auth and discovery routes do not: it serves
+	// the single-page app for a route and problem+json for a file name it does not have. The problem
+	// writer is passed in rather than copied, so internal/web keeps no RFC 9457 writer of its own.
+	dashboard := web.Handler(api.WriteProblem)
+	// The dashboard's own document is inside the renewal wrapper: a page load is exactly the request
+	// that should keep a live tab's session alive. The site hosts renew their own inside
+	// serve.CookieVisitor.
+	controlMux.Handle("GET /{$}", renewing(api.SecurityHeaders(dashboard)))
+	// The fallback is deliberately outside the renewal wrapper. The API router registers nothing at /,
+	// and only the four exact discovery paths are mounted above, so without it every other
+	// control-plane path, /docs/anything-else included, would answer with net/http's plain-text 404
+	// instead of a problem document; and every hashed asset is served through here. An immutable,
+	// publicly cacheable asset response carrying Set-Cookie is exactly what RFC 9111 section 7.3 lets
+	// a shared cache hand to the next caller, which is why only the exact root above renews.
+	controlMux.Handle("/", api.SecurityHeaders(dashboard))
 
 	health := obs.NewHealth(func(ctx context.Context) error {
 		if err := st.Ping(ctx); err != nil {
@@ -446,17 +455,6 @@ func clearDir(dir string) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-func notFoundProblem(w http.ResponseWriter, r *http.Request) {
-	api.WriteProblem(w, r, http.StatusNotFound, "Not found", "")
-}
-
-func placeholderDashboard(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(`<!doctype html><meta charset="utf-8"><title>dropshelf</title>
-<style>body{font-family:system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem;color:#1f2328}</style>
-<h1>dropshelf</h1><p>The dashboard arrives with Plan 3. The API is live at <code>/api/v1</code>; see <code>GET /api/v1/me</code>.</p>`))
 }
 
 // Handler is the main listener's handler: ops, control plane and site hosts.

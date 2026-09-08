@@ -117,14 +117,19 @@ func TestBuildAndServe(t *testing.T) {
 	}
 	require.Equal(t, 200, get("10.0.0.1:8080", "/healthz", nil).Code)
 	require.Equal(t, 200, get("10.0.0.1:8080", "/readyz", nil).Code)
-	require.Equal(t, 404, get("drop.localhost:8080", "/metrics", nil).Code, "metrics only on the metrics listener")
-	require.Equal(t, 200, get("drop.localhost:8080", "/", nil).Code, "placeholder dashboard page")
+	// /metrics on the control plane is an extensionless path, which the dashboard now answers with its
+	// own shell like any other client route. What this asserts is what it always asserted: the metrics
+	// endpoint itself is on the metrics listener alone.
+	rr := get("drop.localhost:8080", "/metrics", nil)
+	require.Equal(t, 200, rr.Code)
+	require.NotContains(t, rr.Body.String(), "dropshelf_build_info", "metrics only on the metrics listener")
+	require.Equal(t, 200, get("drop.localhost:8080", "/", nil).Code, "dashboard")
 	// The discovery routes are public in both auth modes, so they are mounted in none mode too.
 	for _, p := range []string{"/docs", "/docs/agents.md", "/openapi.json", "/llms.txt"} {
 		require.Equal(t, 200, get("drop.localhost:8080", p, nil).Code, p)
 	}
 	// In none mode the login route needs no round trip: it sends the browser straight back.
-	rr := get("drop.localhost:8080", "/auth/login", nil)
+	rr = get("drop.localhost:8080", "/auth/login", nil)
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	require.Equal(t, "http://drop.localhost:8080/", rr.Header().Get("Location"))
 	rr = get("drop.localhost:8080", "/api/v1/me", nil)
@@ -214,15 +219,22 @@ func TestOpenBlobBuildsTheS3Driver(t *testing.T) {
 }
 
 // TestControlPlaneUnknownPathIsProblemJSON pins the control mux's own fallback: the API router
-// registers nothing at /, so without it these paths would get net/http's plain-text 404.
+// registers nothing at /, so without it these paths would get net/http's plain-text 404. The
+// dashboard owns that fallback now, so the paths carry extensions: a file name it does not have is a
+// 404, while a bare /nope is a client route the app answers with its own shell.
 func TestControlPlaneUnknownPathIsProblemJSON(t *testing.T) {
 	h := buildApp(t, devConfig(t)).Handler()
-	for _, path := range []string{"/metrics", "/nope", "/api"} {
+	for _, path := range []string{"/metrics.json", "/nope.txt", "/api.js", "/assets/gone-abc123.js"} {
 		rr := do(h, "GET", "drop.localhost:8080", path, nil, nil)
 		require.Equal(t, 404, rr.Code, path)
 		require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"), path)
 		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"), path)
 	}
+	// A method the dashboard does not serve is a 405 with an Allow header, in the same problem+json.
+	rr405 := do(h, "POST", "drop.localhost:8080", "/nope", nil, nil)
+	require.Equal(t, 405, rr405.Code)
+	require.Equal(t, "GET, HEAD", rr405.Header().Get("Allow"))
+	require.Equal(t, "application/problem+json", rr405.Header().Get("Content-Type"))
 	// An unknown route below /api/v1/ is the API router's own fallback, also problem+json.
 	rr := do(h, "GET", "drop.localhost:8080", "/api/v1/nope", nil, nil)
 	require.Equal(t, 404, rr.Code)
