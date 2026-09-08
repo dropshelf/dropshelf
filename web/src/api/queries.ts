@@ -87,8 +87,18 @@ export function useSlugAvailability(slug: string, enabled: boolean) {
 // retry policy is about one long poll that could not be answered rather than about a query key. A
 // useDeploy hook here would be a second way to do that with no consumer, so there is none.
 
+/**
+ * useTokens reads every token the caller has. retry is off, for the reason its neighbours above have
+ * one: a query stays pending while a retry is pending, so three attempts behind the default growing
+ * delay are about seven seconds of "Loading tokens" with nothing on screen to act on. The answers
+ * this actually fails with are a 401, which is a lost session that no number of retries recovers, and
+ * a 503 from the store, and the page puts both in front of the reader with a Try again instead.
+ *
+ * There is no paging here and it is not an omission: the server never sets nextCursor on this route
+ * and TokenRepo.ListByUser takes no limit, so items is the whole list by construction.
+ */
 export function useTokens() {
-  return useQuery({ queryKey: keys.tokens, queryFn: () => api<Page<Token>>('/api/v1/tokens') })
+  return useQuery({ queryKey: keys.tokens, queryFn: () => api<Page<Token>>('/api/v1/tokens'), retry: false })
 }
 
 /**

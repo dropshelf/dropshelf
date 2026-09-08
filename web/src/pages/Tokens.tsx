@@ -1,3 +1,284 @@
+import { useId, useRef, useState, type FormEvent } from 'react'
+import { detailOf } from '../api/client'
+import { useCreateToken, useInstance, useRevokeToken, useTokens } from '../api/queries'
+import type { Instance, NewToken, Token } from '../api/types'
+import ExpiryMark from '../components/ExpiryMark'
+import Button from '../components/ui/Button'
+import CopyButton from '../components/ui/CopyButton'
+import Dialog from '../components/ui/Dialog'
+import { expiryOf, relative } from '../lib/expiry'
+import { dateFormat, daysOf } from '../lib/retention'
+
+// The lifetimes worth offering. They are a starting point rather than a rule: the instance's ceiling
+// clips them and the instance's own default joins them, in lifetimes() below.
+const choices = ['7d', '30d', '90d', '365d']
+
+/**
+ * daysIn reads the whole days out of an "Nd" lifetime, and is NaN for every other shape. The shape
+ * is checked before the number is trusted because a lifetime that is not a whole number of days
+ * reaches this dashboard as a Go duration ("12h0m0s"), which daysOf alone would read as 12 days.
+ */
+function daysIn(ttl: string): number {
+  return /^\d+d$/.test(ttl) ? daysOf(ttl) : NaN
+}
+
+function labelOf(ttl: string): string {
+  const d = daysIn(ttl)
+  if (!Number.isFinite(d)) return ttl
+  return d === 1 ? '1 day' : `${d} days`
+}
+
+/**
+ * lifetimes are the expiry choices this instance will actually honour. The server caps a longer
+ * expiresIn silently and answers with the shorter expiresAt, so a choice above maxTTL is not an
+ * error the reader can learn from: it is a token that expires sooner than the one they asked for,
+ * with nothing on screen having said so. Clipping the list is what stands between them and that.
+ *
+ * Three rules, in order. A maxTTL that is not a whole number of days cannot be compared with the
+ * four, so none of them is offered rather than one of them being offered and capped. An instance
+ * whose ceiling is under every choice still has to offer something, and the one lifetime it
+ * certainly honours is the ceiling itself. And the instance's own default is always in the list,
+ * because the select falls back to it: a value matching no option is a control that shows one
+ * lifetime and submits another, which is the mismatch the retention selector already spent a round
+ * closing. The server refuses a config whose defaultTTL is above its maxTTL, so adding the default
+ * cannot widen the ceiling.
+ */
+function lifetimes(rules: Instance['tokens']): string[] {
+  const max = daysIn(rules.maxTTL)
+  const under = Number.isFinite(max) ? choices.filter((c) => daysIn(c) <= max) : []
+  const offered = under.length > 0 ? under : [rules.maxTTL]
+  if (!offered.includes(rules.defaultTTL)) offered.push(rules.defaultTTL)
+  // In order of length. Anything whose length cannot be read sorts last, because there is nothing to
+  // sort it by, and stable sorting leaves two such lifetimes in the order they were added.
+  const order = (ttl: string) => (Number.isFinite(daysIn(ttl)) ? daysIn(ttl) : Number.MAX_SAFE_INTEGER)
+  return offered.sort((a, b) => order(a) - order(b))
+}
+
+const cell = 'whitespace-nowrap py-2 pr-3 text-sm'
+const th = 'whitespace-nowrap py-2 pr-3 font-medium'
+
+/**
+ * Tokens is spec 11's personal access token screen: create one with a name and a lifetime the
+ * instance allows, copy the plaintext in the one moment it exists, and see and revoke the rest.
+ *
+ * A token is the only credential this dashboard ever shows the reader, so two things are deliberate.
+ * The plaintext is on screen once, in a live region, and there is no second chance to read it, which
+ * is the server's behaviour and not a limitation of this page. And every row says when its token
+ * expires in words rather than only as a date, so a credential that stopped working last month does
+ * not read as one that is still live.
+ */
 export default function Tokens() {
-  return <h1 className="text-xl font-semibold">Personal access tokens</h1>
+  const instance = useInstance()
+  const tokens = useTokens()
+  const create = useCreateToken()
+  const revoke = useRevokeToken()
+  const [name, setName] = useState('')
+  const [expiresIn, setExpiresIn] = useState<string | null>(null)
+  const [fresh, setFresh] = useState<NewToken | null>(null)
+  const [revoking, setRevoking] = useState<Token | null>(null)
+  const nameId = useId()
+  const expiryId = useId()
+
+  // Where the focus goes when the row that opened the revoke dialog has gone with the revoke, and
+  // revoking the last token takes the table with it. The heading is on screen in every state this
+  // page has, and it names what the reader was working on. tabIndex -1 makes it focusable to script
+  // without putting a heading into the Tab order, where it does not belong.
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  const rules = instance.data?.tokens
+  const options = rules ? lifetimes(rules) : []
+  const selected = expiresIn ?? rules?.defaultTTL ?? ''
+  const now = new Date()
+
+  function submit(e: FormEvent) {
+    e.preventDefault()
+    create.mutate(
+      { name: name.trim(), expiresIn: selected },
+      {
+        onSuccess: (t) => {
+          setFresh(t)
+          setName('')
+        },
+      },
+    )
+  }
+
+  // One close for Cancel, for Escape and for a revoke that worked, so a refusal cannot follow the
+  // dialog to the next token: Cancel is a button and does not go through onOpenChange, so a reset
+  // written there alone would leave the last error under the dialog the reader opens next.
+  function closeRevoke() {
+    revoke.reset()
+    setRevoking(null)
+  }
+
+  return (
+    <div className="space-y-6">
+      <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+        Personal access tokens
+      </h1>
+      <p className="text-sm text-muted">
+        A token lets a script or an agent deploy as you. Send it as <code className="font-mono">Authorization: Bearer</code>. Tokens always expire and can be revoked here.
+      </p>
+
+      {/* The form's bounds are the instance's, so it is not put up before they arrive. Rendering it
+          against a guessed default would offer a lifetime this instance may cap without a word. */}
+      {rules && (
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
+          <div className="text-sm">
+            <label htmlFor={nameId} className="block font-medium">
+              Name
+            </label>
+            {/* maxLength counts UTF-16 code units and the server counts 64 runes, so this is a soft
+                guard for the ordinary case and the server has the last word: its 400 is what the
+                reader sees for a name this attribute let through. */}
+            <input
+              id={nameId}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={64}
+              required
+              className="mt-1 w-56 rounded border border-gray-300 px-2 py-1"
+              placeholder="ci, laptop, claude"
+            />
+          </div>
+          <div className="text-sm">
+            <label htmlFor={expiryId} className="block font-medium">
+              Expires in
+            </label>
+            <select id={expiryId} value={selected} onChange={(e) => setExpiresIn(e.target.value)} className="mt-1 rounded border border-gray-300 px-2 py-1">
+              {options.map((c) => (
+                <option key={c} value={c}>
+                  {labelOf(c)}
+                </option>
+              ))}
+            </select>
+          </div>
+          <Button type="submit" disabled={create.isPending || name.trim() === ''}>
+            Create token
+          </Button>
+          {create.isError && (
+            <p role="alert" className="w-full text-sm text-red">
+              {detailOf(create.error)}
+            </p>
+          )}
+        </form>
+      )}
+
+      {/* Always in the page, empty or not: a live region has to be there before its content changes
+          or the change is never announced, and the one thing on this screen a reader must act on at
+          once is a plaintext that will not be shown again. */}
+      <div aria-live="polite">
+        {fresh && (
+          <div className="space-y-2 rounded-xl border border-green-200 bg-green-50 p-4">
+            <p className="text-sm font-medium">Your new token, shown once. Copy it now.</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <code className="break-all rounded bg-white px-2 py-1 font-mono text-sm">{fresh.token}</code>
+              <CopyButton text={fresh.token} label="Copy token" />
+              <Button variant="secondary" onClick={() => setFresh(null)}>
+                Done
+              </Button>
+            </div>
+            {/* The expiry the server granted, which is not always the one that was asked for: a
+                longer expiresIn is capped silently, and this answer is the authority on what the
+                reader actually got. */}
+            <p className="text-sm text-muted">{`Expires ${dateFormat.format(new Date(fresh.expiresAt))}`}</p>
+          </div>
+        )}
+      </div>
+
+      {tokens.isPending && (
+        <p role="status" className="text-sm text-muted">
+          Loading tokens
+        </p>
+      )}
+      {/* The read has retries off, so the reason is on screen at once and asking again is the
+          reader's own move rather than something they wait behind. */}
+      {tokens.isError && (
+        <div className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-4">
+          <p role="alert" className="text-sm text-red">
+            The tokens could not be loaded. {detailOf(tokens.error)}
+          </p>
+          <Button variant="secondary" onClick={() => void tokens.refetch()}>
+            Try again
+          </Button>
+        </div>
+      )}
+      {tokens.data && tokens.data.items.length > 0 && (
+        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+          <table className="w-full text-left">
+            <thead className="text-xs uppercase text-muted">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">Name</th>
+                <th scope="col" className={th}>Token</th>
+                <th scope="col" className={th}>Created</th>
+                <th scope="col" className={th}>Last used</th>
+                <th scope="col" className={th}>Expires</th>
+                <th scope="col" className={th}>
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {tokens.data.items.map((t) => (
+                <tr key={t.id} className="border-t border-gray-100">
+                  <td className="px-3 py-2 text-sm font-medium">{t.name}</td>
+                  {/* The prefix with the scheme in front of it, which is how the token appears in a
+                      log or a CI variable: eight characters is enough to recognise one and not
+                      enough to use it. */}
+                  <td className={`${cell} font-mono text-muted`}>odp_{t.prefix}</td>
+                  <td className={`${cell} text-muted`}>{dateFormat.format(new Date(t.createdAt))}</td>
+                  <td className={`${cell} text-muted`}>{t.lastUsedAt ? relative(now, new Date(t.lastUsedAt)) : 'Never used'}</td>
+                  {/* A token has no retention policy, only the lifetime the server gave it, and
+                      expiryOf reads the half-period rule out of the retention it is given. An empty
+                      one leaves spec 18's two absolute thresholds, 48 hours and 24 hours, which are
+                      the ones that mean anything about a credential. */}
+                  <td className={cell}>
+                    <ExpiryMark expiry={expiryOf({ expiresAt: t.expiresAt, retention: '' }, now)} />
+                  </td>
+                  <td className="whitespace-nowrap py-2 pr-3 text-right">
+                    {/* Every row action names its object, so a screen reader is not read a column of
+                        identical Revokes. It says "Revoke token ci" where the confirming button in
+                        the dialog says "Revoke ci": two buttons under one name, with the dialog
+                        open, is a confirmation nothing tells apart from the thing it confirms. */}
+                    <Button variant="secondary" aria-label={`Revoke token ${t.name}`} onClick={() => setRevoking(t)}>
+                      Revoke
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {tokens.data && tokens.data.items.length === 0 && (
+        <p className="rounded-xl border border-dashed border-gray-300 p-6 text-sm text-muted">
+          No tokens yet. Create one above to deploy from a script, from CI or from an agent.
+        </p>
+      )}
+
+      <Dialog
+        open={revoking !== null}
+        onOpenChange={(o) => {
+          if (!o) closeRevoke()
+        }}
+        title={`Revoke ${revoking?.name ?? ''}`}
+        description="Anything using this token stops working at once. This cannot be undone."
+        fallbackFocus={heading}
+      >
+        {revoke.isError && (
+          <p role="alert" className="text-sm text-red">
+            {detailOf(revoke.error)}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={closeRevoke}>
+            Cancel
+          </Button>
+          <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking.id, { onSuccess: () => closeRevoke() })}>
+            Revoke {revoking?.name}
+          </Button>
+        </div>
+      </Dialog>
+    </div>
+  )
 }
