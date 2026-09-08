@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { detailOf } from '../api/client'
 import { useDeleteSite } from '../api/queries'
 import type { Site } from '../api/types'
@@ -12,7 +13,7 @@ import Button from './ui/Button'
  * A delete the server refuses is the one that matters: a deploy in flight answers 409, and that
  * sentence belongs in this dialog rather than in a toast the reader has to go and find.
  */
-export default function DeleteDialog({ site, onClose }: { site: Site | null; onClose: () => void }) {
+export default function DeleteDialog({ site, onClose, fallbackFocus }: { site: Site | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
   const del = useDeleteSite(site?.slug ?? '')
   const host = site?.url.replace(/^https?:\/\//, '') ?? ''
 
@@ -29,6 +30,7 @@ export default function DeleteDialog({ site, onClose }: { site: Site | null; onC
       }}
       title={`Delete ${site?.slug ?? ''}`}
       description="This cannot be undone."
+      fallbackFocus={fallbackFocus}
     >
       <p className="text-sm">
         <span className="font-mono">{host}</span> will stop working within a minute, and the name becomes available to anyone.

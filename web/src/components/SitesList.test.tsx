@@ -112,8 +112,53 @@ test('a dialog opened from a row traps focus and hands it back on Escape', async
   await userEvent.click(open)
   const dialog = await screen.findByRole('dialog', { name: /retention for lunch/i })
   expect(dialog).toContainElement(document.activeElement as HTMLElement)
+
+  // The trapping half of the constraint. Enough presses each way to walk past the panel's last
+  // control and wrap, so a Tab that reached the search box or the row behind the dialog fails here.
+  // The visited set is what keeps that from passing vacuously: the focus has to be moving.
+  const visited = new Set<Element | null>()
+  for (let i = 0; i < 12; i++) {
+    await userEvent.tab()
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    visited.add(document.activeElement)
+  }
+  for (let i = 0; i < 12; i++) {
+    await userEvent.tab({ shift: true })
+    expect(dialog).toContainElement(document.activeElement as HTMLElement)
+    visited.add(document.activeElement)
+  }
+  expect(visited.size).toBeGreaterThan(1)
+
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   // Awaited, because the focus is given back a tick after the panel goes rather than with it.
   await waitFor(() => expect(open).toHaveFocus())
+})
+
+// The other half of giving the focus back: a delete takes the row that held the opener with it, and
+// these dialogs have no Radix trigger, so Radix has nothing to restore to and the focus would land
+// on document.body, putting a keyboard reader back at the top of the document. Deleting the only
+// site is the case that has to work, because the row and the whole table go with it: the list
+// heading is on screen whatever the delete leaves behind, which is why it is the fallback.
+test('deleting the only site hands the focus to the list heading, not the document', async () => {
+  let items: unknown[] = [site('lunch')]
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') {
+        items = []
+        return new Response(null, { status: 204 })
+      }
+      if (String(input).includes('/api/v1/instance')) return new Response(JSON.stringify(instance))
+      return new Response(JSON.stringify({ items }))
+    }),
+  )
+  renderApp(<SitesList all={false} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete lunch' }))
+  const dialog = await screen.findByRole('dialog', { name: /delete lunch/i })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Delete lunch' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(await screen.findByText(/no sites yet/i)).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Your sites' })).toHaveFocus())
+  expect(document.body).not.toHaveFocus()
 })

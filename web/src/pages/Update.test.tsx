@@ -27,18 +27,25 @@ const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner
 const serving: Site = { ...site, currentDeploy: live }
 const pending: Deploy = { id: 'dep_7', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const accepted: DeployAccepted = { deploy: pending, site: serving }
+// The same 202 for a site that has nothing serving: a first deploy that failed, being retried.
+const acceptedFirst: DeployAccepted = { deploy: pending, site }
 
 /** poll is what the stubbed fetch answers for the deploy the upload was given. */
 let poll: () => Promise<Response>
 
-function stub(me: { id: string; admin: boolean }) {
+/**
+ * stub answers the three reads the page is gated on. The site it answers with is a parameter because
+ * whether that site has anything serving decides what the page may promise about it: the default is
+ * the site with no current deploy, which is the one a first deploy failed on.
+ */
+function stub(me: { id: string; admin: boolean }, answer: Site = site) {
   vi.stubGlobal(
     'fetch',
     vi.fn((input: RequestInfo | URL) => {
       const p = String(input).split('?')[0]
       if (p.endsWith('/api/v1/me')) return Promise.resolve(new Response(JSON.stringify({ id: me.id, email: 'x', name: 'X', admin: me.admin })))
       if (p.endsWith('/api/v1/instance')) return Promise.resolve(new Response(JSON.stringify(instance)))
-      if (p.endsWith('/api/v1/sites/lunch')) return Promise.resolve(new Response(JSON.stringify(site)))
+      if (p.endsWith('/api/v1/sites/lunch')) return Promise.resolve(new Response(JSON.stringify(answer)))
       if (p === `/api/v1/deploys/${pending.id}`) return poll()
       return Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
     }),
@@ -80,6 +87,29 @@ test('the owner gets the drop zone bound to the slug', async () => {
   expect(screen.getByRole('heading', { name: 'Update lunch' })).toBeInTheDocument()
   expect(await screen.findByRole('button', { name: /drag a folder/i })).toBeInTheDocument()
   expect(screen.getByText(/retention .*unchanged.*clock/i)).toBeInTheDocument()
+})
+
+// A site whose first deploy failed has nothing serving, its row still offers Update, and retrying
+// that first deploy is a reasonable thing to do. So the page cannot promise a current version that
+// keeps serving: the fixture every other test here uses is exactly that site.
+test('a site with nothing serving is told that rather than promised a current version', async () => {
+  stub({ id: 'A', admin: false })
+  page()
+  expect(await screen.findByRole('button', { name: /drag a folder/i })).toBeInTheDocument()
+  const said = screen.getByText(/retention .*unchanged.*clock/i)
+  // What such an address actually serves is the server's holding page (internal/serve/handler.go
+  // answers a 503 with it while a site has no current deploy), which is what this says.
+  expect(said).toHaveTextContent(/no deploy is serving yet.*holding page/i)
+  expect(said).not.toHaveTextContent(/keeps serving/i)
+})
+
+test('a site that is serving a version is promised it until the new one is live', async () => {
+  stub({ id: 'A', admin: false }, serving)
+  page()
+  expect(await screen.findByRole('button', { name: /drag a folder/i })).toBeInTheDocument()
+  const said = screen.getByText(/retention .*unchanged.*clock/i)
+  expect(said).toHaveTextContent(/the current version keeps serving until the new one is live/i)
+  expect(said).not.toHaveTextContent(/holding page/i)
 })
 
 // The server's 404 carries a title and no detail, so a page that pasted it read "This site could not
@@ -136,9 +166,9 @@ test('a failed update says the site is still serving its previous version, and T
 })
 
 /** unwatched leaves the page on the card for an update the server took and this page cannot read. */
-async function unwatched() {
-  stub({ id: 'A', admin: false })
-  vi.mocked(upload).mockResolvedValue(accepted)
+async function unwatched(taken: DeployAccepted = accepted) {
+  stub({ id: 'A', admin: false }, taken.site)
+  vi.mocked(upload).mockResolvedValue(taken)
   page()
   await collect()
   await userEvent.click(screen.getByRole('button', { name: 'Update' }))
@@ -154,6 +184,7 @@ test('an update the page lost sight of claims no outcome and offers that same de
   expect(said).not.toHaveTextContent(/the update failed|went live/i)
   expect(said).toHaveTextContent('Your session has ended.')
   expect(said).toHaveTextContent(pending.id)
+  expect(said).toHaveTextContent(/goes on serving the version it served before/i)
   expect(screen.getByRole('link', { name: site.url })).toBeInTheDocument()
 
   // Check again asks about that deploy, and does not send the archive a second time.
@@ -162,6 +193,17 @@ test('an update the page lost sight of claims no outcome and offers that same de
   await waitFor(() => expect(screen.getByRole('link', { name: /open/i })).toBeInTheDocument())
   expect(upload).toHaveBeenCalledTimes(1)
   expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(`/api/v1/deploys/${pending.id}?wait=25s`)
+})
+
+// The card's meanwhile sentence is the same promise as the page's, in the other place it appears,
+// and it is false for the same site: a retried first deploy has no version carrying on while this
+// one runs, so the card says what is true instead.
+test('an unwatched update of a site with nothing serving claims no version in the meantime', async () => {
+  const said = await unwatched(acceptedFirst)
+  expect(said).toHaveTextContent('Still publishing')
+  expect(said).toHaveTextContent(pending.id)
+  expect(said).not.toHaveTextContent(/served before/i)
+  expect(said).toHaveTextContent(/nothing was serving.*holding page/i)
 })
 
 // Start over is the one control on this page that throws the files away, which is why Try again above

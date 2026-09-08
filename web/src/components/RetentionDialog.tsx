@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type RefObject } from 'react'
 import { detailOf } from '../api/client'
 import { useInstance, useUpdateRetention } from '../api/queries'
 import type { Site } from '../api/types'
@@ -15,7 +15,7 @@ import RetentionSelector from './RetentionSelector'
  * value belongs to whichever site is open now, and so does its mutation: a save that failed for one
  * site must not leave its alert under the dialog the reader opens for the next one.
  */
-export default function RetentionDialog({ site, onClose }: { site: Site | null; onClose: () => void }) {
+export default function RetentionDialog({ site, onClose, fallbackFocus }: { site: Site | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
   const instance = useInstance()
   const update = useUpdateRetention(site?.slug ?? '')
   const [value, setValue] = useState('')
@@ -46,6 +46,7 @@ export default function RetentionDialog({ site, onClose }: { site: Site | null; 
       }}
       title={`Retention for ${site?.slug ?? ''}`}
       description="The expiry is counted from the last deploy."
+      fallbackFocus={fallbackFocus}
     >
       {site && instance.data && (
         <form

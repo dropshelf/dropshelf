@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { detailOf } from '../api/client'
 import { useSetUserDisabled } from '../api/queries'
 import type { Owner } from '../api/types'
@@ -21,7 +22,7 @@ const consequences =
  * name and nothing else, and the endpoint is idempotent, so disabling a disabled user changes
  * nothing. Inventing a field for it here would be inventing an answer the server never sent.
  */
-export default function DisableUserDialog({ owner, onClose }: { owner: Owner | null; onClose: () => void }) {
+export default function DisableUserDialog({ owner, onClose, fallbackFocus }: { owner: Owner | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
   const set = useSetUserDisabled()
 
   function close() {
@@ -37,6 +38,7 @@ export default function DisableUserDialog({ owner, onClose }: { owner: Owner | n
       }}
       title={`Disable ${owner?.email ?? ''}`}
       description={consequences}
+      fallbackFocus={fallbackFocus}
     >
       {set.isError && (
         <p role="alert" className="text-sm text-red">

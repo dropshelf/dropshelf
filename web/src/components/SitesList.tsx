@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { detailOf } from '../api/client'
 import { useSites } from '../api/queries'
 import type { Owner, Site, User } from '../api/types'
@@ -17,6 +17,8 @@ const th = 'whitespace-nowrap py-2 pr-3 font-medium'
  *
  * The three dialogs are mounted here rather than inside the row, once for the list: a dialog per row
  * would put as many copies of each on the page as there are sites, and only one can ever be open.
+ * They are opened from a row and so are closed with that row sometimes gone, which is why this is
+ * also the thing that names where the focus goes when it is.
  */
 export default function SitesList({ all, me }: { all: boolean; me: User }) {
   const [typed, setTyped] = useState('')
@@ -35,10 +37,19 @@ export default function SitesList({ all, me }: { all: boolean; me: User }) {
   const items = sites.data?.pages.flatMap((p) => p.items) ?? []
   const showOwner = all && me.admin
 
+  // Where the focus goes when the row that opened a dialog is not there to take it back: a delete
+  // removes its own row, and deleting the only site removes the table as well, so the fallback has
+  // to be something that is on screen in every state this list has. The heading is, empty list
+  // included, and it names the region the reader was working in. tabIndex -1 makes it focusable to
+  // script without putting a heading into the Tab order, where it does not belong.
+  const heading = useRef<HTMLHeadingElement>(null)
+
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-4">
-        <h1 className="text-xl font-semibold">{all ? 'All sites' : 'Your sites'}</h1>
+        <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+          {all ? 'All sites' : 'Your sites'}
+        </h1>
         {/* type="search" is the searchbox role, so the role attribute the brief carried is left off
             and the name comes from the label alone. */}
         <input
@@ -107,9 +118,9 @@ export default function SitesList({ all, me }: { all: boolean; me: User }) {
         </Button>
       )}
 
-      <RetentionDialog site={retention} onClose={() => setRetention(null)} />
-      <DeleteDialog site={deleting} onClose={() => setDeleting(null)} />
-      <DisableUserDialog owner={disabling} onClose={() => setDisabling(null)} />
+      <RetentionDialog site={retention} onClose={() => setRetention(null)} fallbackFocus={heading} />
+      <DeleteDialog site={deleting} onClose={() => setDeleting(null)} fallbackFocus={heading} />
+      <DisableUserDialog owner={disabling} onClose={() => setDisabling(null)} fallbackFocus={heading} />
     </div>
   )
 }

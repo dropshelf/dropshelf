@@ -8,7 +8,8 @@ import Button from './ui/Button'
  *
  * The previous version is named only when there is one. A redeploy that failed changed nothing, and
  * the version still being served is the one thing that reader needs; a first deploy that failed
- * leaves a site whose address answers 404, so there is nothing to link to and nothing is said.
+ * leaves a site with nothing serving, whose address shows the server's holding page, so there is no
+ * version to link to and nothing is said.
  */
 export default function FailedCard({ title, message, site, onRetry }: { title: string; message: string; site?: Site; onRetry: () => void }) {
   const previous = site?.currentDeploy ? site : null

@@ -71,7 +71,15 @@ export default function Update() {
           deploy={flow.phase.deploy}
           site={flow.phase.site}
           reason={flow.phase.reason}
-          meanwhile="Until it finishes, the site goes on serving the version it served before."
+          // What is carrying on in the meantime depends on there being something to carry on, which
+          // is what the site the 202 described says. A site whose first deploy failed is being
+          // updated by a reader retrying it, and there is no earlier version to promise them: what
+          // its address serves until this deploy lands is the server's own holding page.
+          meanwhile={
+            flow.phase.site.currentDeploy
+              ? 'Until it finishes, the site goes on serving the version it served before.'
+              : 'Nothing was serving at that address before this deploy, so it shows a holding page until this one is live.'
+          }
           onCheckAgain={() => void flow.resume()}
           onStartOver={again}
         />
@@ -93,8 +101,15 @@ export default function Update() {
     }
     body = (
       <div className="space-y-4">
+        {/* The second sentence is conditioned on there being a current deploy, the same way the
+            failed and unwatched cards are: this page is offered for a site whose first deploy
+            failed too, because retrying one is a reasonable thing to want, and such a site has no
+            version that keeps serving. */}
         <p className="text-sm text-muted">
-          Retention stays unchanged and the expiry clock restarts from this deploy. The current version keeps serving until the new one is live.
+          Retention stays unchanged and the expiry clock restarts from this deploy.{' '}
+          {site.data.currentDeploy
+            ? 'The current version keeps serving until the new one is live.'
+            : 'No deploy is serving yet, so the address shows a holding page until this one is live.'}
         </p>
         {card}
       </div>
