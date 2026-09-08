@@ -68,7 +68,8 @@ curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DR
 - Slugs are 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without `--`. Some names are reserved. `GET /api/v1/slugs/{slug}` says whether one is free before you upload.
 - Limits, by default: 100 MB zip, 5000 files, 25 MB per file, 500 MB unpacked. The instance may set others; `413` and `422` answers name the limit that was hit.
 - `409` means the slug is taken or a deploy for that site is already running. Wait for it, then retry.
-- `503` means this replica has too many deploys in flight. Wait the `Retry-After` seconds and retry.
+- `503` means this replica has too many deploys in flight, or is shutting down. Wait the `Retry-After` seconds and retry; a draining replica will not free the slot, so another one may answer sooner.
+- A `503` on any route can also mean the server could not check your credential. The token is fine: retry in a moment rather than replacing it.
 - Only the owner or an admin may redeploy, change or delete a site. Any member may read any site's metadata.
 - Opening a site needs the visitor to be signed in. A token works there too: `curl -H "Authorization: Bearer $DROPSHELF_TOKEN" "$SITE_URL/"`.
 
