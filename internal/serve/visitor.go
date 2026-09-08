@@ -56,7 +56,7 @@ func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*a
 			// credential is left alone and the next request past half the TTL tries again. The request
 			// in hand is still refused, and the failure is reported as itself rather than as a revoked
 			// visitor.
-			v.log().Error("visitor renewal: read user", "user_id", c.UserID, "error", err)
+			v.log().Log(r.Context(), auth.LogLevelFor(err), "visitor renewal: read user", "user_id", c.UserID, "error", err)
 			return nil, fmt.Errorf("serve: read visitor user %s: %w", c.UserID, err)
 		}
 		if err != nil || u.DisabledAt != nil {

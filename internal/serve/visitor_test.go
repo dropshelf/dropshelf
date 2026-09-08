@@ -130,12 +130,19 @@ func TestCookieVisitorKeepsTheCookieOnAStoreOutage(t *testing.T) {
 	require.Contains(t, logged.String(), "visitor renewal: read user")
 	require.Contains(t, logged.String(), "store down")
 
-	// A cancelled request is the same case, and says nothing about the visitor either.
+	// A cancelled request is the same case, and says nothing about the visitor either. It is not
+	// reported at the same level: a client that disconnects mid-request arrives here through this
+	// very branch, and an error line per disconnect buries the failures an operator has to act on.
+	v.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	v.Users = failingUsers{UserRepo: db.Users(), err: context.Canceled}
+	logged.Reset()
 	rr = httptest.NewRecorder()
 	_, err = v.Authenticate(rr, siteRequest(t, codec, auth.CookieVisitor, claims, nil))
 	require.NotErrorIs(t, err, auth.ErrUnauthenticated)
 	require.Empty(t, rr.Result().Cookies(), "a cancelled request does not clear the cookie")
+	require.Contains(t, logged.String(), "visitor renewal: read user", "and it is still reported")
+	require.Contains(t, logged.String(), "level=DEBUG")
+	require.NotContains(t, logged.String(), "level=ERROR", "a client disconnect is not an error")
 
 	// A row that is genuinely gone is definitive: refused, and the cookie goes with it.
 	v.Users = failingUsers{UserRepo: db.Users(), err: store.ErrNotFound}

@@ -21,7 +21,7 @@ type OIDC struct {
 	clientID   string
 	verifier   *oidc.IDTokenVerifier
 	oauth      oauth2.Config
-	endSession string
+	endSession *url.URL // nil when the issuer advertises no end_session_endpoint
 	now        func() time.Time
 }
 
@@ -44,13 +44,25 @@ func NewOIDC(ctx context.Context, cfg config.OIDCConfig, redirectURL string) (*O
 	if err := p.Claims(&extra); err != nil {
 		return nil, fmt.Errorf("auth: oidc discovery for %s: end_session_endpoint: %w", cfg.Issuer, err)
 	}
+	// The endpoint is parsed here rather than at logout time, for the same reason the decode above is
+	// surfaced from here: an endpoint the issuer advertises but that will not parse is invalid
+	// discovery metadata, and parsing it at the first logout would demote that instance to local-only
+	// logout silently, for the life of the process. An endpoint the issuer does not advertise at all
+	// stays the nil below, which is local-only logout by design.
+	var endSession *url.URL
+	if extra.EndSession != "" {
+		endSession, err = url.Parse(extra.EndSession)
+		if err != nil {
+			return nil, fmt.Errorf("auth: oidc discovery for %s: end_session_endpoint %q: %w", cfg.Issuer, extra.EndSession, err)
+		}
+	}
 	return &OIDC{
 		issuer:   cfg.Issuer,
 		clientID: cfg.ClientID,
 		verifier: p.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		oauth: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, Endpoint: p.Endpoint(),
 			RedirectURL: redirectURL, Scopes: cfg.Scopes},
-		endSession: extra.EndSession,
+		endSession: endSession,
 		now:        time.Now,
 	}, nil
 }
@@ -130,15 +142,15 @@ func stringClaim(claims map[string]any, name string) string {
 }
 
 // LogoutURL is RP-initiated logout when the issuer advertises end_session_endpoint. For Auth0 the
-// post_logout_redirect_uri must be allow-listed in the tenant.
+// post_logout_redirect_uri must be allow-listed in the tenant. An issuer that advertises no endpoint
+// gets local-only logout, which is the empty string; there is no other way for this to answer one,
+// because NewOIDC has already refused a value that would not parse.
 func (o *OIDC) LogoutURL(returnTo string) string {
-	if o.endSession == "" {
+	if o.endSession == nil {
 		return ""
 	}
-	u, err := url.Parse(o.endSession)
-	if err != nil {
-		return ""
-	}
+	// A copy, so the discovered endpoint keeps its own query across calls.
+	u := *o.endSession
 	q := u.Query()
 	q.Set("client_id", o.clientID)
 	q.Set("post_logout_redirect_uri", returnTo)

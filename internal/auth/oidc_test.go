@@ -178,6 +178,33 @@ func TestNewOIDCEndSessionEndpointDiscovery(t *testing.T) {
 		_, err := NewOIDC(ctx, cfg(srv.URL), "https://drop.example.com/auth/callback")
 		require.ErrorContains(t, err, "end_session_endpoint")
 	})
+
+	// An advertised endpoint that will not parse is the third case. Parsing it at logout time and
+	// answering "" would leave the instance on local-only logout for the life of the process, and
+	// the operator would learn of it the first time somebody signed out. It is a startup failure.
+	t.Run("an unparseable value fails startup", func(t *testing.T) {
+		srv := discoveryOnly(t, map[string]any{"end_session_endpoint": "https://iss.example.com:notaport/logout"})
+		ctx := oidc.ClientContext(context.Background(), srv.Client())
+		_, err := NewOIDC(ctx, cfg(srv.URL), "https://drop.example.com/auth/callback")
+		require.ErrorContains(t, err, "end_session_endpoint")
+		require.ErrorContains(t, err, "notaport", "the offending value is named, so the operator can fix it")
+	})
+
+	// A parseable endpoint is kept, and LogoutURL adds its parameters without consuming the value:
+	// two calls answer the same URL, and neither loses the query the issuer advertised.
+	t.Run("a parseable value is used for every logout", func(t *testing.T) {
+		srv := discoveryOnly(t, map[string]any{"end_session_endpoint": "https://iss.example.com/logout?tenant=t1"})
+		ctx := oidc.ClientContext(context.Background(), srv.Client())
+		p, err := NewOIDC(ctx, cfg(srv.URL), "https://drop.example.com/auth/callback")
+		require.NoError(t, err)
+		first := p.LogoutURL("https://drop.example.com/")
+		require.Equal(t, first, p.LogoutURL("https://drop.example.com/"))
+		u, err := url.Parse(first)
+		require.NoError(t, err)
+		require.Equal(t, "t1", u.Query().Get("tenant"), "the issuer's own query survives")
+		require.Equal(t, authtest.ClientID, u.Query().Get("client_id"))
+		require.Equal(t, "https://drop.example.com/", u.Query().Get("post_logout_redirect_uri"))
+	})
 }
 
 func TestOIDCProviderDenied(t *testing.T) {

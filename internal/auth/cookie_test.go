@@ -1,7 +1,10 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +14,22 @@ import (
 )
 
 var secrets = []string{"0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210"}
+
+// sealWithVersion is Seal with the wire version byte chosen by the caller, which is the shape a
+// second wire format would take: the byte on the front of the envelope and the same byte inside the
+// associated data. Nothing but this helper can produce one, because Seal only ever writes the
+// version this build implements.
+func sealWithVersion(t *testing.T, c *Codec, kind CookieKind, version byte, v any) string {
+	t.Helper()
+	plain, err := json.Marshal(v)
+	require.NoError(t, err)
+	a := c.aeads[0]
+	nonce := make([]byte, a.NonceSize())
+	_, err = rand.Read(nonce)
+	require.NoError(t, err)
+	out := append([]byte{version}, nonce...)
+	return base64.RawURLEncoding.EncodeToString(a.Seal(out, nonce, plain, aad(kind, version)))
+}
 
 func TestCookieNamesFollowTheScheme(t *testing.T) {
 	https, err := NewCodec(secrets, true, "drop.example.com")
@@ -23,6 +42,7 @@ func TestCookieNamesFollowTheScheme(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "dropshelf_session", http_.Name(CookieSession), "no prefixes over plain http")
 	require.Equal(t, "dropshelf_visitor", http_.Name(CookieVisitor))
+	require.Equal(t, "dropshelf_auth", http_.Name(CookieAuthState))
 }
 
 func TestSealOpenRoundTripAndKindBinding(t *testing.T) {
@@ -50,6 +70,66 @@ func TestSealOpenRoundTripAndKindBinding(t *testing.T) {
 
 	require.ErrorIs(t, c.Open(CookieSession, "not base64!", &out), ErrBadCookie)
 	require.ErrorIs(t, c.Open(CookieSession, "", &out), ErrBadCookie)
+}
+
+// TestOpenRefusesAnUnsupportedVersion covers the guard that makes a second wire format safe to
+// introduce. The envelope below is well formed in every other way, so only the version check can
+// refuse it, and the control assertion underneath proves the helper builds a value this build does
+// open when the version is the one it implements.
+func TestOpenRefusesAnUnsupportedVersion(t *testing.T) {
+	c, err := NewCodec(secrets, true, "drop.example.com")
+	require.NoError(t, err)
+	in := SessionClaims{UserID: "U1", IssuedAt: 100, ExpiresAt: 200}
+	var out SessionClaims
+
+	require.NoError(t, c.Open(CookieSession, sealWithVersion(t, c, CookieSession, wireVersion, in), &out),
+		"the helper builds a real envelope, so the refusal below is the version and not the helper")
+	require.Equal(t, in, out)
+
+	future := sealWithVersion(t, c, CookieSession, wireVersion+1, in)
+	require.ErrorIs(t, c.Open(CookieSession, future, &out), ErrBadCookie,
+		"a version this build does not implement fails closed")
+
+	// The version byte is inside the associated data, so it is authenticated rather than merely
+	// inspected: rewriting the prefix of a value sealed under another version does not make it open
+	// as this one. Without that binding the byte would be free to rewrite, which is what would make
+	// a second format dangerous rather than merely unknown.
+	raw, err := base64.RawURLEncoding.DecodeString(future)
+	require.NoError(t, err)
+	raw[0] = wireVersion
+	require.ErrorIs(t, c.Open(CookieSession, base64.RawURLEncoding.EncodeToString(raw), &out), ErrBadCookie,
+		"the version byte is authenticated, so downgrading it does not open the value")
+
+	// And the same the other way round: a value this build sealed cannot be promoted to a version it
+	// does not implement, so the byte cannot be used to steer Open at all.
+	ours, err := c.Seal(CookieSession, in)
+	require.NoError(t, err)
+	raw, err = base64.RawURLEncoding.DecodeString(ours)
+	require.NoError(t, err)
+	raw[0] = wireVersion + 1
+	require.ErrorIs(t, c.Open(CookieSession, base64.RawURLEncoding.EncodeToString(raw), &out), ErrBadCookie)
+}
+
+// TestOpenRefusesATruncatedEnvelope covers the length guard. A value shorter than the version byte,
+// the nonce and the tag cannot be opened, and without the check the slicing in Open would run off
+// the end of the buffer rather than answer ErrBadCookie.
+func TestOpenRefusesATruncatedEnvelope(t *testing.T) {
+	c, err := NewCodec(secrets, true, "drop.example.com")
+	require.NoError(t, err)
+	var out SessionClaims
+
+	// One byte shy of the shortest value the format can produce, which is the boundary case.
+	require.ErrorIs(t, c.Open(CookieSession, base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{wireVersion}, sealedMinLen-1)), &out), ErrBadCookie)
+	// Nothing but the version byte: non-empty, so the empty-string case above does not cover it.
+	require.ErrorIs(t, c.Open(CookieSession, base64.RawURLEncoding.EncodeToString([]byte{wireVersion}), &out), ErrBadCookie)
+	// A real value with its tail cut off, which is what a browser truncating a cookie would send.
+	sealed, err := c.Seal(CookieSession, SessionClaims{UserID: "U1"})
+	require.NoError(t, err)
+	raw, err := base64.RawURLEncoding.DecodeString(sealed)
+	require.NoError(t, err)
+	require.ErrorIs(t, c.Open(CookieSession, base64.RawURLEncoding.EncodeToString(raw[:sealedMinLen-1]), &out), ErrBadCookie)
+	// The whole value still opens, so the refusals above are the truncation and not the fixture.
+	require.NoError(t, c.Open(CookieSession, sealed, &out))
 }
 
 func TestRotationOpensOldCookies(t *testing.T) {

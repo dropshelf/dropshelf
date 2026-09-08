@@ -125,7 +125,16 @@ func CookieName(kind CookieKind, secure bool) string {
 // Name returns the cookie name for kind under this codec's scheme.
 func (c *Codec) Name(kind CookieKind) string { return CookieName(kind, c.secure) }
 
-// Seal encrypts v as JSON under the first key with kind as the associated data.
+// aad is the associated data every sealed value is bound to. The kind is in it so a cookie minted
+// for one kind can never open as another, and the wire version byte is in it so the byte on the
+// front of the envelope is authenticated rather than merely inspected. Open passes the byte it read
+// off the wire, so once a second format exists the prefix cannot be rewritten to steer Open: a
+// value sealed under one version fails the tag check under any other, whatever the guard below does.
+func aad(kind CookieKind, version byte) []byte {
+	return append([]byte(kind), version)
+}
+
+// Seal encrypts v as JSON under the first key, bound to the cookie kind and the wire version.
 func (c *Codec) Seal(kind CookieKind, v any) (string, error) {
 	plain, err := json.Marshal(v)
 	if err != nil {
@@ -139,7 +148,7 @@ func (c *Codec) Seal(kind CookieKind, v any) (string, error) {
 	out := make([]byte, 0, sealedMinLen+len(plain))
 	out = append(out, wireVersion)
 	out = append(out, nonce...)
-	out = a.Seal(out, nonce, plain, []byte(kind))
+	out = a.Seal(out, nonce, plain, aad(kind, wireVersion))
 	return base64.RawURLEncoding.EncodeToString(out), nil
 }
 
@@ -151,8 +160,9 @@ func (c *Codec) Open(kind CookieKind, value string, v any) error {
 		return ErrBadCookie
 	}
 	nonce, ct := raw[1:1+chacha20poly1305.NonceSizeX], raw[1+chacha20poly1305.NonceSizeX:]
+	ad := aad(kind, raw[0])
 	for _, a := range c.aeads {
-		plain, err := a.Open(nil, nonce, ct, []byte(kind))
+		plain, err := a.Open(nil, nonce, ct, ad)
 		if err != nil {
 			continue
 		}

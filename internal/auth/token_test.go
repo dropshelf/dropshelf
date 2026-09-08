@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http/httptest"
 	"strings"
@@ -192,6 +193,93 @@ func TestTokenUsageWriteFailuresAreSurfacedAndRetried(t *testing.T) {
 	_, err = authenticate()
 	require.NoError(t, err)
 	require.Equal(t, 4, tokens.count(), "and the minute expires as before")
+
+	// A cancelled request reaches this same path. Keeping the throttle where it was is right either
+	// way, but the level is not: the store did not fail, the client went away, and an error line per
+	// disconnect buries the failures an operator has to act on.
+	logged.Reset()
+	a.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	tokens.fail(context.Canceled)
+	now = T0.Add(3 * time.Minute)
+	_, err = authenticate()
+	require.NoError(t, err)
+	require.Equal(t, 5, tokens.count())
+	require.Contains(t, logged.String(), "token last_used_at write failed")
+	require.Contains(t, logged.String(), "level=DEBUG", "a client disconnect is not an error")
+	require.NotContains(t, logged.String(), "level=ERROR")
+}
+
+// panickyTokens panics inside TouchUsed while panics is set, and counts every attempt.
+type panickyTokens struct {
+	store.TokenRepo
+	mu       sync.Mutex
+	panics   bool
+	attempts int
+}
+
+func (p *panickyTokens) TouchUsed(ctx context.Context, id string, at time.Time) error {
+	p.mu.Lock()
+	p.attempts++
+	boom := p.panics
+	p.mu.Unlock()
+	if boom {
+		panic("token_test: TouchUsed exploded")
+	}
+	return p.TokenRepo.TouchUsed(ctx, id, at)
+}
+
+func (p *panickyTokens) stopPanicking() {
+	p.mu.Lock()
+	p.panics = false
+	p.mu.Unlock()
+}
+
+func (p *panickyTokens) count() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.attempts
+}
+
+// TestAPanickingUsageWriteDoesNotThrottleTheTokenForever pins the in-flight marker to a defer.
+// obs.Recover recovers a panic per request, so the process outlives one raised inside TouchUsed. A
+// marker deleted after the write rather than on the way out would be left behind by that panic, and
+// this token's last_used_at writes would then be throttled for the life of the process instead of
+// for a minute.
+func TestAPanickingUsageWriteDoesNotThrottleTheTokenForever(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: T0, LastLoginAt: T0}))
+	plain, hash, prefix, err := NewToken()
+	require.NoError(t, err)
+	require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: "T1", UserID: "U", Name: "ci", TokenHash: hash, Prefix: prefix, ExpiresAt: T0.Add(time.Hour), CreatedAt: T0}))
+
+	tokens := &panickyTokens{TokenRepo: st.Tokens(), panics: true}
+	a := &TokenAuth{Store: swapTokens{Store: st, tokens: tokens}, Now: func() time.Time { return T0 },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	authenticate := func() (*Principal, error) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+plain)
+		return a.Authenticate(r)
+	}
+
+	// The panic reaches the caller, which is where obs.Recover answers the request in the server.
+	func() {
+		defer func() { require.NotNil(t, recover(), "the panic is not swallowed here") }()
+		_, _ = authenticate()
+	}()
+	require.Equal(t, 1, tokens.count())
+
+	// The next request for the same token, inside the same minute, must still try: the panicking
+	// write landed nothing, so there is no usage data to protect with a minute of silence.
+	tokens.stopPanicking()
+	p, err := authenticate()
+	require.NoError(t, err)
+	require.Equal(t, "U", p.UserID)
+	require.Equal(t, 2, tokens.count(), "the in-flight marker was cleared on the way out of the panic")
+	tok, err := st.Tokens().GetByHash(ctx, hash)
+	require.NoError(t, err)
+	require.NotNil(t, tok.LastUsedAt, "and the retry landed")
+	require.True(t, tok.LastUsedAt.Equal(T0))
 }
 
 // TestTokenAuthDistinguishesAnOutageFromARejection matches the token path to the session path: a store

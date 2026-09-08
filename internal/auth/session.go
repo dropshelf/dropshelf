@@ -56,7 +56,7 @@ func (s *SessionAuth) Authenticate(r *http.Request) (*Principal, error) {
 	case err != nil:
 		// The store did not answer. The request is still refused, but the error is reported as itself
 		// rather than as a rejected credential, so an outage is not recorded as a bad cookie.
-		logOr(s.Log).Error("session authenticate: read user", "user_id", c.UserID, "error", err)
+		logOr(s.Log).Log(r.Context(), LogLevelFor(err), "session authenticate: read user", "user_id", c.UserID, "error", err)
 		return nil, fmt.Errorf("auth: read user %s: %w", c.UserID, err)
 	case u.DisabledAt != nil:
 		return nil, ErrUnauthenticated
@@ -125,7 +125,7 @@ func (s *SessionAuth) Renew(next http.Handler) http.Handler {
 				// cost each of them a round trip to the identity provider, so the credential is left
 				// alone and the next request past half the TTL tries again. Whether this request is
 				// served is Authenticate's decision, and it refuses for the same reason.
-				logOr(s.Log).Error("session renewal: read user", "user_id", c.UserID, "error", err)
+				logOr(s.Log).Log(r.Context(), LogLevelFor(err), "session renewal: read user", "user_id", c.UserID, "error", err)
 			case err != nil || u.DisabledAt != nil:
 				s.Codec.Clear(w, CookieSession)
 				s.Codec.Clear(w, CookieVisitor)

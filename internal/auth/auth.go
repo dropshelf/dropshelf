@@ -19,6 +19,21 @@ func logOr(l *slog.Logger) *slog.Logger {
 	return l
 }
 
+// LogLevelFor is the level an operational failure at an authentication boundary is reported at. A
+// context.Canceled reaches these paths through the same branch as a store that is genuinely down,
+// and the handling is the same either way (refuse the request, keep the credential), but the cause
+// is usually a client that went away mid-request. Reporting each of those at error level buries the
+// failures an operator has to act on, so cancellation is debug and everything else is an error.
+//
+// It is exported because the site host's visitor authenticator, in internal/serve, makes the same
+// call on the same kind of failure and the two must not drift.
+func LogLevelFor(err error) slog.Level {
+	if errors.Is(err, context.Canceled) {
+		return slog.LevelDebug
+	}
+	return slog.LevelError
+}
+
 type Kind string
 
 const (

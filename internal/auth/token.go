@@ -121,16 +121,23 @@ func (t *TokenAuth) touch(r *http.Request, id string, now time.Time) {
 	}
 	t.inflight[id] = struct{}{}
 	t.mu.Unlock()
+	// The in-flight marker is cleared in a defer, not after the write. obs.Recover recovers a panic
+	// per request, so the process survives one from inside TouchUsed, and a marker left behind would
+	// throttle this token's last_used_at writes for the life of the process rather than for a minute.
+	// Moving the throttle stays below, where a panic cannot reach it: a write that never returned has
+	// landed nothing, so the next request has to retry rather than find the throttle already moved.
+	defer func() {
+		t.mu.Lock()
+		delete(t.inflight, id)
+		t.mu.Unlock()
+	}()
 
 	err := t.Store.Tokens().TouchUsed(r.Context(), id, now)
-
-	t.mu.Lock()
-	delete(t.inflight, id)
-	if err == nil {
-		t.touched[id] = now
-	}
-	t.mu.Unlock()
 	if err != nil {
-		logOr(t.Log).Error("token last_used_at write failed", "token_id", id, "error", err)
+		logOr(t.Log).Log(r.Context(), LogLevelFor(err), "token last_used_at write failed", "token_id", id, "error", err)
+		return
 	}
+	t.mu.Lock()
+	t.touched[id] = now
+	t.mu.Unlock()
 }

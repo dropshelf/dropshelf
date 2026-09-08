@@ -285,10 +285,25 @@ func TestStoreOutageDoesNotDestroyTheSession(t *testing.T) {
 	require.Contains(t, logged.String(), "store down")
 
 	// A cancelled request is the same case: the store did not answer, so nothing is concluded from it.
+	// It is not reported at the same level, though. A client that disconnects mid-request arrives
+	// here through this very branch, and an error line per disconnect buries the failures an operator
+	// has to act on, so cancellation is debug and the outage above stays an error.
+	s.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	s.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: context.Canceled}}
+	logged.Reset()
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, withSession(t, codec, claims))
 	require.Empty(t, rr.Result().Cookies(), "a cancelled request does not clear the cookies")
+	require.Contains(t, logged.String(), "session renewal: read user", "and it is still reported")
+	require.Contains(t, logged.String(), "level=DEBUG")
+	require.NotContains(t, logged.String(), "level=ERROR", "a client disconnect is not an error")
+
+	logged.Reset()
+	_, err = s.Authenticate(withSession(t, codec, claims))
+	require.ErrorIs(t, err, context.Canceled)
+	require.Contains(t, logged.String(), "session authenticate: read user")
+	require.Contains(t, logged.String(), "level=DEBUG")
+	require.NotContains(t, logged.String(), "level=ERROR", "the same on the authenticate path")
 
 	// A row that is genuinely gone is the definitive case, and still clears both cookies.
 	s.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: store.ErrNotFound}}

@@ -235,6 +235,34 @@ func TestResolveUserCanonicalizesEmail(t *testing.T) {
 		require.ErrorIs(t, err, store.ErrNotFound, "and no second row under the variant")
 	})
 
+	// The email-change branch writes the canonical address, and this is the only case that reaches
+	// that write: the collision subtest below fails closed before it, and the move in
+	// TestResolveUserEmailChangeFailsClosedOnCollision uses an address that is already lowercase, so
+	// a write of the raw claim would be indistinguishable there.
+	t.Run("a move to a free mixed-case address is stored canonically", func(t *testing.T) {
+		st := openStore(t)
+		ctx := context.Background()
+		a, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), config.AdminsConfig{}, T0)
+		require.NoError(t, err)
+
+		// Subject a's address changed at the IdP to one nobody holds, sent padded and in mixed case.
+		moved, err := ResolveUser(ctx, st, identity("a", " A2@Example.COM ", true), config.AdminsConfig{}, T0.Add(time.Hour))
+		require.NoError(t, err)
+		require.Equal(t, a.ID, moved.ID, "the same subject, so the same account")
+		require.Equal(t, "a2@example.com", moved.Email)
+
+		stored, err := st.Users().Get(ctx, a.ID)
+		require.NoError(t, err)
+		require.Equal(t, "a2@example.com", stored.Email, "the row holds the canonical form, not the claim")
+		_, err = st.Users().GetByEmail(ctx, "a2@example.com")
+		require.NoError(t, err, "and the canonical address is what finds it")
+
+		// The old address is free again, so it is a new account rather than a second row for this one.
+		other, err := ResolveUser(ctx, st, identity("b", "a@example.com", true), config.AdminsConfig{}, T0.Add(2*time.Hour))
+		require.NoError(t, err)
+		require.NotEqual(t, a.ID, other.ID)
+	})
+
 	t.Run("a mixed-case collision fails closed", func(t *testing.T) {
 		st := openStore(t)
 		ctx := context.Background()
