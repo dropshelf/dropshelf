@@ -692,7 +692,14 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		s.Log.Error("could not load deploy to record its failure, leaving it to the janitor", "deploy", deployID, "error", err)
 		return
 	}
+	// published and uncertain are the two reasons this run may not clean up, and they are separate
+	// because they are different facts. published is something the row established: somebody's content
+	// is behind this prefix. uncertain is the absence of any fact at all, and the cleanup below has to
+	// stop for it just as hard, because the branch it guards is the destructive one and an unknown
+	// outcome must never take a destructive branch. That is the rule this whole cluster of findings is
+	// about, and it holds per arm rather than per function.
 	published := false
+	uncertain := false
 	switch fresh.Status {
 	case store.DeployLive:
 		// The flip committed and then reported an error, so this deploy is what the site serves.
@@ -712,6 +719,11 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// The janitor claimed the lapsed lease and failed the deploy first. Its row already carries a
 		// cause, and once its purge pass has run a purged_at as well. Writing over them would replace
 		// the explanation with this run's and hand a purged deploy back to the purge pass.
+		//
+		// The objects are still this run's to remove, and the row is what says so rather than this
+		// handler guessing: failed is a status nothing turns back, and a deploy cannot have been live
+		// before it, because every write of failed is conditional on pending now. So a row that says
+		// failed has never been what a site serves.
 		s.Log.Warn("deploy was already marked failed, leaving the row as it stands", "deploy", deployID, "error", cause)
 	default:
 		fresh.Status = store.DeployFailed
@@ -725,12 +737,25 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		fired, err := s.Store.Deploys().Transition(ctx, fresh, store.DeployPending)
 		switch {
 		case err != nil:
-			s.Log.Error("could not record failed deploy", "deploy", deployID, "error", err)
+			// An error is not a write that did not fire. A write that did not fire has an outcome, and
+			// the re-read below is how it is read; an error has none, because the statement may have
+			// committed and lost its response. And the trouble that broke it is the same trouble that
+			// can have timed out this run's flip while the server committed it anyway, so the row this
+			// handler read as pending may say live now and the site may already point at it. Deleting
+			// on that would empty the prefix a site is serving, which is the loss the rule above
+			// exists for, so nothing else is touched: the deploy keeps whatever status it has and the
+			// janitor recovers it, which is what the janitor is for and which is safe now that its own
+			// write is conditional on the status it read. If the row is still pending its lease lapses
+			// and the janitor claims it, fails it, purges these objects and frees the slug; if the row
+			// went live there is nothing to recover.
+			uncertain = true
+			s.Log.Error("could not record failed deploy, and an unknown outcome cleans up nothing: leaving the deploy to the janitor",
+				"deploy", deployID, "error", err)
 		case !fired:
 			published = s.publishedSince(ctx, deployID, cause)
 		}
 	}
-	if isNew && !published {
+	if isNew && !published && !uncertain {
 		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
 		// rather than waiting for its retention window.
 		//
@@ -738,6 +763,13 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// even with the switch above: the two are separate writes, so a redeploy can publish between
 		// them, and the status this run read says nothing about a deploy that is not this one. A
 		// false answer is a site that has published, which is a site nobody here may delete.
+		//
+		// An uncertain outcome skips it all the same, and the guard in the statement is not enough
+		// there: it can only refuse a publication that has already committed, and uncertain is
+		// precisely the state where this deploy's own flip may still be in flight at the server and
+		// commit next. Freeing the slug then would leave a soft-deleted site pointing at a live
+		// deploy. The janitor reaches this write from a status it has read and committed, so it does
+		// not have that problem.
 		freed, err := s.Store.Sites().SoftDeleteUnpublished(ctx, siteID, store.ReasonFailedFirstDeploy, now)
 		if err != nil {
 			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
@@ -747,9 +779,15 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		}
 	}
 	cancel()
-	if published {
+	if published || uncertain {
 		return
 	}
+	// Three paths reach here, and each of them has established that this deploy is not a publication
+	// rather than assumed it: the switch read failed from the row, the conditional write fired from
+	// pending, or the re-read after a write that did not fire returned failed. None of them can be
+	// overtaken afterwards either. Failed is terminal, and a write that fired committed failed from
+	// pending: a flip still in flight then finds failed at its own conditional write and refuses,
+	// and a flip that got there first would have made this write not fire.
 	octx, ocancel := context.WithTimeout(parent, cleanupTimeout)
 	defer ocancel()
 	if err := DeleteDeployObjects(octx, s.Blob, siteID, deployID); err != nil {
@@ -759,8 +797,12 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 
 // publishedSince reads a deploy row whose status moved while its failure was being recorded, and
 // reports whether what it moved to is a publication rather than a failure this run may clean up
-// after. A read that cannot be made answers yes: the row is the only thing that says whose the
-// objects are, and guessing wrong empties the prefix a site is serving, while guessing this way
+// after.
+//
+// A read that cannot be made answers yes, which is the same rule the caller's uncertain arm follows
+// and the conservative direction for the same reason: the row is the only thing that says whose the
+// objects are, so without it the answer is unknown, and an unknown outcome does not take the
+// destructive branch. Guessing wrong empties the prefix a site is serving, while answering this way
 // leaves the janitor a deploy it can claim once the lease lapses.
 func (s *Service) publishedSince(ctx context.Context, deployID string, cause error) bool {
 	again, err := s.Store.Deploys().Get(ctx, deployID)

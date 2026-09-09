@@ -101,6 +101,61 @@ func (d *janitorFirstRepo) Update(ctx context.Context, dep *store.Deploy) error 
 	return nil
 }
 
+// unknownOutcome wraps a store whose conditional deploy write reports one of the two outcomes the
+// failure path cannot decide anything from, and whose deploy reads can be made to fail from that
+// write onwards.
+//
+// err set is a write that reported an error, which says nothing about whether it landed: the
+// statement may have committed and lost its response. err nil is a write that reported that it did
+// not fire, which is decided by re-reading the row, and blindAfter is what takes that read away.
+// Either way nobody knows what the row says.
+//
+// Only those two calls are affected, so it composes with a posed read, and it counts the writes the
+// failure path attempted afterwards: an unknown outcome is meant to stop the handler, not to be
+// worked around.
+type unknownOutcome struct {
+	store.Store
+	err         error
+	blindAfter  error
+	transitions atomic.Int32
+	siteWrites  atomic.Int32
+}
+
+func (u *unknownOutcome) Deploys() store.DeployRepo {
+	return &unknownOutcomeDeploys{DeployRepo: u.Store.Deploys(), owner: u}
+}
+
+func (u *unknownOutcome) Sites() store.SiteRepo {
+	return &unknownOutcomeSites{SiteRepo: u.Store.Sites(), owner: u}
+}
+
+type unknownOutcomeDeploys struct {
+	store.DeployRepo
+	owner *unknownOutcome
+}
+
+func (d *unknownOutcomeDeploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	if d.owner.blindAfter != nil && d.owner.transitions.Load() > 0 {
+		return nil, d.owner.blindAfter
+	}
+	return d.DeployRepo.Get(ctx, id)
+}
+
+func (d *unknownOutcomeDeploys) Transition(ctx context.Context, dep *store.Deploy, from store.DeployStatus) (bool, error) {
+	d.owner.transitions.Add(1)
+	return false, d.owner.err
+}
+
+type unknownOutcomeSites struct {
+	store.SiteRepo
+	owner *unknownOutcome
+}
+
+func (s *unknownOutcomeSites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+	s.owner.siteWrites.Add(1)
+	return s.SiteRepo.SoftDeleteUnpublished(ctx, id, reason, at)
+}
+
 // lostAck wraps a store whose transactions commit and then report an error, the shape of a commit
 // whose acknowledgement never came back. Work that actually landed is reported as a failure.
 type lostAck struct {
@@ -657,6 +712,94 @@ func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
 	site, err := e.st.Sites().GetBySlug(ctx, "unreadable")
 	require.NoError(t, err, "the site is not soft-deleted either; failAbandoned does that when it claims the deploy")
 	require.Nil(t, site.DeletedAt)
+}
+
+// aLiveDeployReadAsPending is the arrangement both of the unknown-outcome tests below need. The
+// deploy is really live, the site really points at it and its objects are really in the store, which
+// is the state a flip whose commit landed late leaves behind; the handler's read of that row answers
+// pending, which is what it saw before that commit. Posing that read is the half of the gap SQLite
+// will not let a test drive, since BEGIN IMMEDIATE means nothing commits inside another
+// transaction's, and lifecycletest.StaleDeploy says what it does and does not establish. Everything
+// else is real, the write the handler makes included.
+func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, store.Store) {
+	t.Helper()
+	res, err := e.create(t, e.user, slugName, "", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	ctx := context.Background()
+	live, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, live.Status, "the flip committed, which is what makes these objects a site's content")
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.NotNil(t, site.CurrentDeployID)
+	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID, "and the site is serving them")
+
+	lease := e.now.Add(2 * time.Minute)
+	stale := &store.Deploy{ID: res.Deploy.ID, SiteID: res.Site.ID, Status: store.DeployPending, LeaseUntil: &lease}
+	return res, lifecycletest.StaleDeploy(e.st, stale)
+}
+
+// requireNothingWasCleanedUp is the invariant of both: the objects the site is serving are all still
+// there, the slug was not freed, and the rows say what they said.
+func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result, u *unknownOutcome) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
+	require.NoError(t, err, "an outcome nobody knows does not empty the prefix a site is serving")
+	_, err = e.blob.Head(ctx, ManifestKey(res.Site.ID, res.Deploy.ID))
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.Equal(t, 2, n, "the deploy's objects are all still there")
+
+	require.Equal(t, int32(0), u.siteWrites.Load(),
+		"and the slug is not freed either: the condition in that statement can only refuse a publication that has already committed")
+	after, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.Nil(t, after.DeletedAt)
+	require.NotNil(t, after.CurrentDeployID)
+	require.Equal(t, res.Deploy.ID, *after.CurrentDeployID, "the site still serves what it served")
+	again, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, again.Status, "and the live row is left for what it is")
+}
+
+// A conditional write that reports an error has an unknown outcome and not a failed one: the
+// statement may have committed with its response lost. The handler used to log that and carry on
+// into the cleanup, which is the destructive branch, and the store trouble that broke the write is
+// the same trouble that can time out this run's flip while the server commits it anyway. So the row
+// this handler read as pending can be live with the site pointing at it by the time the cleanup
+// runs, and the prefix it would empty is the one that site is serving. Nothing is touched instead,
+// and recovery is the janitor's, whose own write is conditional on the status it read.
+func TestFailureDeletesNothingWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
+	e := newEnv(t, 4)
+	res, posed := aLiveDeployReadAsPending(t, e, "unknown")
+	unknown := &unknownOutcome{Store: posed, err: errors.New("store unreachable")}
+	e.svc.Store = unknown
+
+	e.svc.fail(context.Background(), res.Site.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
+
+	require.Equal(t, int32(1), unknown.transitions.Load(),
+		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
+	requireNothingWasCleanedUp(t, e, res, unknown)
+}
+
+// The other way an outcome is unknown, and the branch the reviewer asked to have checked as well. A
+// write that does not fire has an outcome, and re-reading the row is how the handler learns it, so a
+// re-read that cannot be made leaves it knowing nothing again. It answers the same way: published,
+// which stops the cleanup, because the row is the only thing that says whose these objects are.
+func TestFailureDeletesNothingWhenAWriteThatDidNotFireCannotBeReRead(t *testing.T) {
+	e := newEnv(t, 4)
+	res, posed := aLiveDeployReadAsPending(t, e, "blind")
+	unknown := &unknownOutcome{Store: posed, blindAfter: errors.New("store unreachable")}
+	e.svc.Store = unknown
+
+	e.svc.fail(context.Background(), res.Site.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
+
+	require.Equal(t, int32(1), unknown.transitions.Load(), "the handler has to have reached the conditional write")
+	requireNothingWasCleanedUp(t, e, res, unknown)
 }
 
 // The janitor gets to a deploy whose lease lapsed first, and its row then carries the cause and, once
