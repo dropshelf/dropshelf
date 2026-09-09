@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -225,6 +227,131 @@ func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T
 	require.ErrorContains(t, err, "server.timeouts.shutdown must be positive")
 	require.NotContains(t, err.Error(), "cancelled")
 	require.Len(t, err.(*ValidationErrors).Problems, 1)
+}
+
+// TestValidateRefusesDataInsideTheSpoolDirectory pins the rule that keeps a restart from deleting the
+// instance. internal/server empties server.spoolDir on every Build, deliberately, because a spool
+// file belongs to a deploy the replica that made it cannot finish. With the sqlite file or the fs
+// blob root inside that directory the deletion is silent: the server answers /readyz with "ready"
+// and serves the dashboard with its database file already unlinked, and the first deploy is what
+// finally fails. Only the two local drivers can be placed there, so both are checked, and both
+// orderings of relative and absolute paths are compared as cleaned absolute paths.
+func TestValidateRefusesDataInsideTheSpoolDirectory(t *testing.T) {
+	// The exact shape of the container smoke command in this plan's own task 10 brief, which is what
+	// a reader would copy: the default spool directory with both local backends inside it.
+	c := valid()
+	c.Server.SpoolDir = "/tmp/dropshelf"
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:/tmp/dropshelf/o.db"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/tmp/dropshelf/blobs"
+	err := Validate(c)
+	require.Error(t, err)
+	msg := err.Error()
+	require.Contains(t, msg, "database.url")
+	require.Contains(t, msg, "/tmp/dropshelf/o.db")
+	require.Contains(t, msg, "storage.fs.root")
+	require.Contains(t, msg, "/tmp/dropshelf/blobs")
+	require.Contains(t, msg, "server.spoolDir /tmp/dropshelf", "the message names both paths")
+	require.Contains(t, msg, "emptied at every startup", "and says why, not just that it is refused")
+	require.Contains(t, msg, "outside the spool directory", "and what to change")
+	require.Len(t, err.(*ValidationErrors).Problems, 2, "one problem per setting, and nothing else")
+
+	// Equality counts as nesting: a blob root that is the spool directory loses its contents just as
+	// surely as one below it.
+	c = valid()
+	c.Server.SpoolDir = "/var/lib/dropshelf"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/var/lib/dropshelf"
+	require.ErrorContains(t, Validate(c), "storage.fs.root")
+
+	// A relative path in one setting and an absolute one in the other name the same place.
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c = valid()
+	c.Server.SpoolDir = "spool"
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:" + filepath.Join(dir, "spool", "o.db")
+	require.ErrorContains(t, Validate(c), "server.spoolDir")
+
+	c = valid()
+	c.Server.SpoolDir = filepath.Join(dir, "spool")
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "spool/blobs"
+	require.ErrorContains(t, Validate(c), "storage.fs.root")
+}
+
+// TestValidateAllowsDataBesideAndAroundTheSpoolDirectory is the other half of the rule. The reverse
+// nesting is harmless, since clearing a directory inside a blob root removes only the spool's own
+// contents, and the postgres and s3 drivers keep nothing on this filesystem at all.
+func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
+	// Siblings, which is what every configuration this repository ships uses.
+	c := valid()
+	c.Server.SpoolDir = "/var/lib/dropshelf/spool"
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:/var/lib/dropshelf/dropshelf.db"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/var/lib/dropshelf/blobs"
+	require.NoError(t, Validate(c))
+
+	// A prefix that is not a path component: /tmp/dropshelf-blobs is not inside /tmp/dropshelf.
+	c = valid()
+	c.Server.SpoolDir = "/tmp/dropshelf"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/tmp/dropshelf-blobs"
+	require.NoError(t, Validate(c))
+
+	// The reverse nesting: the spool inside the blob root, and inside the database's own directory.
+	c = valid()
+	c.Server.SpoolDir = "/data/blobs/spool"
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:/data/dropshelf.db"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/data/blobs"
+	require.NoError(t, Validate(c))
+
+	// Postgres and s3 are unaffected, even when the unused fs block points inside the spool: the
+	// driver decides what is on this filesystem.
+	c = valid()
+	c.Server.SpoolDir = "/tmp/dropshelf"
+	c.Database.Driver = "postgres"
+	c.Database.URL = "postgres://u:pw@h/db"
+	c.Storage.Driver = "s3"
+	c.Storage.FS.Root = "/tmp/dropshelf/blobs"
+	require.NoError(t, Validate(c))
+
+	// An in-memory sqlite database names no file to lose.
+	for _, dsn := range []string{"file::memory:", "file:/tmp/dropshelf/o.db?mode=memory"} {
+		c = valid()
+		c.Server.SpoolDir = "/tmp/dropshelf"
+		c.Database.Driver = "sqlite"
+		c.Database.URL = dsn
+		require.NoError(t, Validate(c), dsn)
+	}
+
+	// An empty spool directory names nothing to compare. filepath.Abs("") is the working directory,
+	// which every relative path would otherwise look nested inside.
+	t.Chdir(t.TempDir())
+	c = valid()
+	c.Server.SpoolDir = ""
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:.dropshelf-dev/dropshelf.db"
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = ".dropshelf-dev/blobs"
+	require.NoError(t, Validate(c))
+}
+
+// The shipped dev configuration is what make run and make dev start, and its three paths are the
+// ones a deployment guide will name, so the spool rule has to leave it alone. Its spool directory is
+// a sibling of the database file and the blob root rather than their parent.
+func TestValidateAcceptsTheShippedDevConfig(t *testing.T) {
+	text, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "config.yaml"))
+	require.NoError(t, err)
+	c, err := Parse(text, func(string) (string, bool) { return "", false })
+	require.NoError(t, err)
+	require.Equal(t, ".dropshelf-dev/spool", c.Server.SpoolDir)
+	require.Equal(t, "file:.dropshelf-dev/dropshelf.db", c.Database.URL)
+	require.Equal(t, ".dropshelf-dev/blobs", c.Storage.FS.Root)
 }
 
 func TestIsDev(t *testing.T) {

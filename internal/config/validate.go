@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -33,6 +34,57 @@ func oneOf(v string, allowed ...string) bool {
 		}
 	}
 	return false
+}
+
+// absPath cleans a configured path and makes it absolute, so a relative path in one setting and an
+// absolute one in another are still compared as the same place. It reports false for an empty path,
+// which names nothing to compare: filepath.Abs("") is the working directory, and every relative path
+// would then look nested inside it.
+func absPath(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", false
+	}
+	return abs, true
+}
+
+// withinDir reports whether path is dir itself or sits below it. Both arguments are cleaned absolute
+// paths. Equality counts as nesting, since a blob root that is the spool directory loses its contents
+// just as surely as one below it. The comparison goes through filepath.Rel rather than a string
+// prefix so that /tmp/dropshelf-blobs is not read as being inside /tmp/dropshelf, and a directory whose
+// own name begins with two dots is not read as being outside it.
+func withinDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// sqliteFilePath returns the file the sqlite driver would open, or "" when the URL names no file at
+// all: another scheme, an in-memory database, or a value url.Parse rejects. It parses rather than
+// trims for the same reason internal/server.ensureDBDir does, which is the other reader of this
+// value: a relative URL such as file:.dropshelf-dev/o.db carries its path in Opaque while an absolute
+// one carries it in Path.
+func sqliteFilePath(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "file" {
+		return ""
+	}
+	p := u.Path
+	if u.Opaque != "" {
+		p = u.Opaque
+		if unescaped, err := url.PathUnescape(p); err == nil {
+			p = unescaped
+		}
+	}
+	if p == "" || strings.HasPrefix(p, ":memory:") || u.Query().Get("mode") == "memory" {
+		return ""
+	}
+	return p
 }
 
 // Validate checks the configuration and reports every problem at once.
@@ -123,6 +175,26 @@ func Validate(c *Config) error {
 		}
 	default:
 		ve.add("storage.driver must be s3 or fs, got %q", c.Storage.Driver)
+	}
+
+	// internal/server empties server.spoolDir at every startup, deliberately: a spool file belongs to
+	// a deploy the replica that made it cannot finish. Anything inside that directory which has to
+	// survive a restart is therefore deleted before the first request, and nothing downstream notices,
+	// /readyz answers "ready" and the dashboard serves with the database file already unlinked under
+	// the running process. Only the two local drivers keep anything on this filesystem; postgres and
+	// s3 are unaffected. The reverse nesting, a spool directory inside the blob root, is harmless,
+	// because clearing it removes only the spool's own contents.
+	if spool, ok := absPath(c.Server.SpoolDir); ok {
+		if c.Database.Driver == "sqlite" {
+			if db, ok := absPath(sqliteFilePath(c.Database.URL)); ok && withinDir(spool, db) {
+				ve.add("database.url names the file %s, which is inside server.spoolDir %s: the spool directory is emptied at every startup, so the database would be deleted before the first request while the server still reports itself ready. Put the database file outside the spool directory, or give server.spoolDir a directory of its own", db, spool)
+			}
+		}
+		if c.Storage.Driver == "fs" {
+			if root, ok := absPath(c.Storage.FS.Root); ok && withinDir(spool, root) {
+				ve.add("storage.fs.root %s is inside server.spoolDir %s: the spool directory is emptied at every startup, so every deployed file would be deleted before the first request while the server still reports itself ready. Put storage.fs.root outside the spool directory, or give server.spoolDir a directory of its own", root, spool)
+			}
+		}
 	}
 
 	switch c.Auth.Provider {

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/dropshelf/dropshelf/internal/api"
@@ -138,13 +139,37 @@ func backup(cfg *config.Config, path string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// runtimeMemoryLimit reports the Go soft memory limit currently in force. A negative argument only
+// reads the limit, it does not change it.
+func runtimeMemoryLimit() int64 { return debug.SetMemoryLimit(-1) }
+
+// memoryLimitFields builds the fields of the startup memory-limit line from what
+// obs.ApplyMemoryLimit reported, and returns false when there is no line to log.
+//
+// The "env" source is the case worth the seam. The runtime parses GOMEMLIMIT and applies it before
+// main runs, so ApplyMemoryLimit deliberately touches nothing and returns no byte count of its own:
+// logging that zero would report a limit of zero bytes, which is neither the limit in force nor
+// nothing. current reads the limit back from the runtime instead, so every source reports the number
+// the process is actually running under and the two can be compared.
+func memoryLimitFields(limit int64, src string, current func() int64) ([]any, bool) {
+	switch src {
+	case "none":
+		return nil, false
+	case "env":
+		return []any{"source", src, "bytes", current()}, true
+	default:
+		return []any{"source", src, "bytes", limit}, true
+	}
+}
+
 // serve runs until SIGINT or SIGTERM, then drains. The store is closed after Run returns, which is
 // after the listeners have drained and every background deploy has finished.
 func serve(cfg *config.Config, log *slog.Logger, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if n, src := obs.ApplyMemoryLimit(os.LookupEnv, os.ReadFile); src != "none" {
-		log.Info("memory limit", "source", src, "bytes", n)
+	limit, src := obs.ApplyMemoryLimit(os.LookupEnv, os.ReadFile)
+	if fields, ok := memoryLimitFields(limit, src, runtimeMemoryLimit); ok {
+		log.Info("memory limit", fields...)
 	}
 	app, err := server.Build(ctx, cfg, log)
 	if err != nil {
