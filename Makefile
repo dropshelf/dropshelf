@@ -67,8 +67,34 @@ E2E_BROWSERS := chromium firefox$(if $(filter 1,$(E2E_WEBKIT)), webkit,)
 # the caller having to remember which machine they are on.
 E2E_WITH_DEPS := $(if $(filter Linux,$(shell uname -s)),--with-deps,)
 
+# The k6 acceptance gate in test/load. k6 runs in its own container, spec 15's own arrangement, so
+# nobody has to install it, and the two scripts reach the stack on the published host ports.
+#
+# K6_HOST_MODE decides how the container gets to those ports: on Linux the host's network namespace
+# is the container's, so they are on its own loopback, and on Docker Desktop for Mac or Windows the
+# host is a separate machine reached through host-gateway. Either way the two names the login chain
+# follows have to be in the container's hosts file, because *.localhost is a rule browsers apply and
+# neither glibc nor musl implements it: the control plane, and Dex's issuer host, which the redirect
+# chain leaves the control plane for.
+#
+# The site hosts are not mapped and cannot be. Their names are built from a timestamp inside the
+# run, so no entry made when the container starts could name them, which is why the scripts dial the
+# control plane's address and put the site's own name in the Host header instead, exactly as
+# scripts/smoke.sh does with curl --resolve.
+K6_IMAGE     ?= grafana/k6:latest
+K6_HOST_MODE ?= linux
+K6_BASE_URL    ?= http://drop.localhost:$(DROPSHELF_HOST_PORT)
+K6_METRICS_URL ?= http://drop.localhost:$(DROPSHELF_METRICS_HOST_PORT)/metrics
+ifeq ($(K6_HOST_MODE),linux)
+K6_NET := --network host --add-host drop.localhost:127.0.0.1 --add-host auth.drop.localhost:127.0.0.1
+else
+K6_NET := --add-host drop.localhost:host-gateway --add-host auth.drop.localhost:host-gateway
+endif
+K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) \
+        -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
+
 .PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev \
-        compose-up compose-dex compose-down compose-wait integration-local e2e e2e-deps
+        compose-up compose-dex compose-down compose-wait integration-local e2e e2e-deps load
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -183,6 +209,29 @@ e2e:
 	}
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
 	cd $(E2E_DIR) && E2E_BASE_URL=$(E2E_BASE_URL) E2E_WEBKIT=$(E2E_WEBKIT) npm test
+
+# The 50 MB fixture the deploy scenario uploads. It is generated rather than committed, and the
+# generator borrows fflate from the browser suite's dependencies, so make e2e-deps has to have run.
+test/load/fixture-50mb.zip:
+	node test/load/gen-fixture.mjs
+
+# load is spec 15's acceptance gate, and it fails on any threshold the specification states. It runs
+# against a stack that is already up, like make e2e, and it is not part of make test, which stays
+# hermetic.
+#
+# The dex profile is checked rather than assumed, for the reason make e2e gives, and one more of its
+# own: spec 15 measures with a visitor cookie on the path, so the auth branch is part of what is
+# being measured, and the default stack is auth.provider none, where there is no login to perform at
+# all. Then Task 12's wait, so a run cannot start against a server still opening its database; a
+# caller who came through make compose-dex has already waited and this returns at once.
+load: test/load/fixture-50mb.zip
+	@$(COMPOSE) ps --services --status running | grep -qx dropshelf-dex || { \
+		echo 'make load needs the dex stack: run make compose-dex first, with the same DROPSHELF_HOST_PORT.' >&2; \
+		exit 1; \
+	}
+	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
+	$(K6) run serve.js
+	$(K6) run deploy.js
 
 # Installs the dashboard's dependencies from the lockfile, which pins every package. The Node line
 # itself is pinned by package.json's engines entry, which web/.npmrc promotes from a warning to an
