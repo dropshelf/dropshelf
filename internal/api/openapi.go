@@ -150,6 +150,7 @@ func operations() map[string]operation {
 			params:      []object{pathParam("slug", "The site.")},
 			responses:   object{"200": response("The site.", ref("Site")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
 		"updateSite": {summary: "Change retention",
+			description: "Writes retention and nothing else, so it is safe to send while a deploy of the same site is running. The answer describes the site after the change, so a currentDeploy appearing in the answer to a request sent during a first deploy is that deploy having gone live.",
 			params:      []object{pathParam("slug", "The site.")},
 			requestBody: jsonBody("The new retention.", ref("RetentionPatch")),
 			responses: object{"200": response("The updated site.", ref("Site")), "400": problem("Invalid retention."), "401": unauthorized,
@@ -173,8 +174,8 @@ func operations() map[string]operation {
 			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized,
 				"404": notFound, "503": authUnavailable}},
 		"listTokens": {summary: "My personal access tokens",
-			description: "Never returns plaintext.",
-			responses:   object{"200": response("Every token of the caller, newest first.", ref("TokenPage")), "401": unauthorized, "503": authUnavailable}},
+			description: "Never returns plaintext. The list is complete and is not paged: every token of the caller is in items, and there is no cursor to follow.",
+			responses:   object{"200": response("Every token of the caller, newest first. Complete, not a page.", ref("TokenPage")), "401": unauthorized, "503": authUnavailable}},
 		"createToken": {summary: "Create a personal access token",
 			description: "Returns the plaintext once. expiresIn defaults to the instance's tokens.defaultTTL and is silently capped at tokens.maxTTL; read expiresAt in the response. Requires a session: a bearer token cannot mint tokens.",
 			requestBody: jsonBody("Name and lifetime.", ref("TokenCreate")),
@@ -240,7 +241,7 @@ func components(sessionCookie string) object {
 				"slug":          str("The subdomain label."),
 				"url":           str("Where the site is served."),
 				"owner":         ref("Owner"),
-				"retention":     str("Nd or pinned."),
+				"retention":     str("Always whole days as Nd, or pinned. Retention is stored and computed in whole days, so no finer value can appear here."),
 				"expiresAt":     nullable(timestamp("null when pinned.")),
 				"currentDeploy": object{"oneOf": []object{ref("Deploy"), {"type": "null"}}, "description": "null until the first deploy is live."},
 				"createdAt":     timestamp(""),
@@ -252,7 +253,7 @@ func components(sessionCookie string) object {
 				"reason":    object{"type": "string", "enum": []string{"taken", "reserved", "invalid"}, "description": "Present when available is false."},
 			}),
 			"DeployAccepted": schema([]string{"deploy", "site"}, object{"deploy": ref("Deploy"), "site": ref("Site")}),
-			"RetentionPatch": schema([]string{"retention"}, object{"retention": str("1d to the instance maximum, or pinned.")}),
+			"RetentionPatch": schema([]string{"retention"}, object{"retention": str("Whole days as Nd, from 1d to the instance maximum, or pinned. This changes retention and nothing else, so it is safe to send while a deploy of the same site is running.")}),
 			"Token": schema([]string{"id", "name", "prefix", "createdAt", "lastUsedAt", "expiresAt"}, object{
 				"id": str("ULID."), "name": str("The label given at creation."), "prefix": str("The first 8 characters after odp_, for recognising the token."),
 				"createdAt": timestamp(""), "lastUsedAt": nullable(timestamp("Updated at most once a minute.")), "expiresAt": timestamp(""),
@@ -273,14 +274,23 @@ func components(sessionCookie string) object {
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
 				"retention": schema([]string{"default", "presets", "maxCustom", "allowPinned"}, object{
-					"default": str("e.g. 7d"), "presets": arrayOf(str("")), "maxCustom": str("e.g. 365d"), "allowPinned": object{"type": "boolean"},
+					"default": str("Always whole days as Nd, e.g. 7d."), "presets": arrayOf(str("Whole days as Nd.")),
+					"maxCustom": str("Always whole days as Nd, e.g. 365d. The ceiling for a custom retention."), "allowPinned": object{"type": "boolean"},
 				}),
 				"limits": schema([]string{"maxZipBytes", "maxFiles", "maxFileBytes", "maxTotalBytes", "maxSitesPerUser"}, object{
 					"maxZipBytes": object{"type": "integer", "format": "int64"}, "maxFiles": object{"type": "integer"},
 					"maxFileBytes": object{"type": "integer", "format": "int64"}, "maxTotalBytes": object{"type": "integer", "format": "int64"},
 					"maxSitesPerUser": object{"type": "integer", "description": "0 means unlimited."},
 				}),
-				"tokens": schema([]string{"defaultTTL", "maxTTL"}, object{"defaultTTL": str("e.g. 90d"), "maxTTL": str("e.g. 365d")}),
+				// Unlike retention, a token lifetime is not held to whole days: internal/config asks only
+				// that both are positive and that the default is not above the ceiling. So a value that is
+				// a whole number of days renders as Nd and anything finer renders in Go's duration format,
+				// and a client that parses only Nd reads the wrong shape from an instance configured in
+				// hours.
+				"tokens": schema([]string{"defaultTTL", "maxTTL"}, object{
+					"defaultTTL": str("A token lifetime: whole days as Nd (e.g. 90d), or a Go duration when it is not a whole number of days (e.g. 12h0m0s)."),
+					"maxTTL":     str("A token lifetime: whole days as Nd (e.g. 365d), or a Go duration when it is not a whole number of days (e.g. 732h0m0s). A longer expiresIn is capped to this, not refused."),
+				}),
 			}),
 		},
 	}

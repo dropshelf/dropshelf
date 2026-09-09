@@ -127,13 +127,14 @@ components:
                         allowPinned:
                             type: boolean
                         default:
-                            description: e.g. 7d
+                            description: Always whole days as Nd, e.g. 7d.
                             type: string
                         maxCustom:
-                            description: e.g. 365d
+                            description: Always whole days as Nd, e.g. 365d. The ceiling for a custom retention.
                             type: string
                         presets:
                             items:
+                                description: Whole days as Nd.
                                 type: string
                             type: array
                     required:
@@ -145,10 +146,10 @@ components:
                 tokens:
                     properties:
                         defaultTTL:
-                            description: e.g. 90d
+                            description: 'A token lifetime: whole days as Nd (e.g. 90d), or a Go duration when it is not a whole number of days (e.g. 12h0m0s).'
                             type: string
                         maxTTL:
-                            description: e.g. 365d
+                            description: 'A token lifetime: whole days as Nd (e.g. 365d), or a Go duration when it is not a whole number of days (e.g. 732h0m0s). A longer expiresIn is capped to this, not refused.'
                             type: string
                     required:
                         - defaultTTL
@@ -213,7 +214,7 @@ components:
         RetentionPatch:
             properties:
                 retention:
-                    description: 1d to the instance maximum, or pinned.
+                    description: Whole days as Nd, from 1d to the instance maximum, or pinned. This changes retention and nothing else, so it is safe to send while a deploy of the same site is running.
                     type: string
             required:
                 - retention
@@ -237,7 +238,7 @@ components:
                 owner:
                     $ref: '#/components/schemas/Owner'
                 retention:
-                    description: Nd or pinned.
+                    description: Always whole days as Nd, or pinned. Retention is stored and computed in whole days, so no finer value can appear here.
                     type: string
                 slug:
                     description: The subdomain label.
@@ -758,6 +759,7 @@ paths:
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Site metadata
         patch:
+            description: Writes retention and nothing else, so it is safe to send while a deploy of the same site is running. The answer describes the site after the change, so a currentDeploy appearing in the answer to a request sent during a first deploy is that deploy having gone live.
             operationId: updateSite
             parameters:
                 - description: The site.
@@ -919,7 +921,7 @@ paths:
             summary: Is this slug available?
     /api/v1/tokens:
         get:
-            description: Never returns plaintext.
+            description: 'Never returns plaintext. The list is complete and is not paged: every token of the caller is in items, and there is no cursor to follow.'
             operationId: listTokens
             responses:
                 "200":
@@ -927,7 +929,7 @@ paths:
                         application/json:
                             schema:
                                 $ref: '#/components/schemas/TokenPage'
-                    description: Every token of the caller, newest first.
+                    description: Every token of the caller, newest first. Complete, not a page.
                 "401":
                     content:
                         application/problem+json:
