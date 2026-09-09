@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: dropshelf
+spec:
+  selector:
+    app.kubernetes.io/name: dropshelf
+  # http only. The metrics listener is scraped from the pods directly (see the annotations on the
+  # pod template), and a Service that published 9090 would be one annotation away from being routed
+  # to from outside the cluster. Adding a metrics port here is the right move only when a
+  # ServiceMonitor is going to select it.
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

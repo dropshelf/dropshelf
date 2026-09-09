@@ -1,0 +1,101 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dropshelf
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dropshelf
+      annotations:
+        # Metrics discovery. These three annotations assume a Prometheus that discovers pods itself,
+        # the kubernetes_sd_config role: pod job the community chart ships as "kubernetes-pods" and
+        # that every annotation-driven agent reads the same way. /metrics is served on its own
+        # listener (server.metricsListen, default :9090) and never on server.listen, which is why the
+        # port here is 9090 and not 8080.
+        #
+        # Under prometheus-operator instead, add a ServiceMonitor and a metrics port on the Service,
+        # and these annotations simply go unread. Nothing here routes 9090 anywhere: the Service
+        # publishes only http, and the Ingress names that port, so metrics stay inside the cluster.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: dropshelf
+      # 60s covers timeouts.shutdown (50s), which is how long an in-flight deploy gets after SIGTERM
+      # before it is cancelled. Shortening this without shortening that budget kills deploys the
+      # server still believes it may finish.
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # fsGroup makes every mounted volume group-owned by 65532 and group-writable, which is what
+        # lets the sqlite overlay's PersistentVolumeClaim be written by a process that is not root.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dropshelf
+          image: ghcr.io/dropshelf/dropshelf
+          args: ["serve"]
+          env:
+            - name: DROPSHELF_CONFIG
+              value: /etc/dropshelf/config.yaml
+          envFrom:
+            - secretRef:
+                name: dropshelf-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          # httpGet is the only probe kind this image can answer. It is distroless: no shell, no
+          # curl, no wget and no health subcommand, so an exec probe has nothing to run.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            requests:
+              cpu: 250m
+              memory: 256Mi
+            limits:
+              # Memory only, deliberately. A CPU limit throttles the deploy worker pool and the zip
+              # inflation for no benefit here, where the request already reserves the share.
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dropshelf
+              readOnly: true
+            - name: spool
+              mountPath: /tmp/dropshelf
+      volumes:
+        - name: config
+          configMap:
+            # Supplied by the overlay, not by the base. See overlays/*/configmap.yaml.
+            name: dropshelf-config
+        - name: spool
+          # server.spoolDir. The root filesystem is read-only, so this mount is the only writable
+          # path in the postgres overlay, and it is emptied at every startup by design. 2Gi covers
+          # four concurrent 100MB uploads plus the files they inflate to.
+          emptyDir:
+            sizeLimit: 2Gi

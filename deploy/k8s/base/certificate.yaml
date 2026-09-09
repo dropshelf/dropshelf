@@ -1,0 +1,20 @@
+# The one certificate mechanism this base ships, named in a file the reader can see rather than
+# generated invisibly from an Ingress annotation. It needs cert-manager and a ClusterIssuer that
+# solves DNS-01: the wildcard name below cannot be issued through HTTP-01 at all, because there is no
+# single host to serve the challenge from.
+#
+# An operator who already has a certificate, from their own PKI or a load balancer, deletes this file
+# from the base's resources and creates the dropshelf-tls Secret themselves. The Ingress carries no
+# issuer annotation either way, so nothing else changes.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dropshelf-tls
+spec:
+  secretName: dropshelf-tls
+  dnsNames:
+    - drop.example.com
+    - "*.drop.example.com"
+  issuerRef:
+    name: letsencrypt-dns
+    kind: ClusterIssuer

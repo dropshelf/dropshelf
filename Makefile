@@ -35,7 +35,7 @@ LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(VERSION)
 # otherwise decide the target was already up to date and run nothing.
 WEB := web
 
-.PHONY: build test test-integration lint run smoke openapi image image-push web web-deps web-test web-lint dev
+.PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -61,6 +61,14 @@ lint:
 # Regenerates the checked-in document from the route table. A test fails when the two disagree.
 openapi:
 	$(GO) run ./cmd/dropshelf openapi > api/openapi.yaml
+
+# Renders both Kustomize overlays and asserts the spec 13.2 values in the rendered Deployment.
+# Rendering alone would pass on a Deployment with no security context and no probes at all, and CI
+# runs this target as the only check these manifests get, so the script asserts every value by name
+# and says which one is missing. kubectl renders the overlays with its built-in kustomize, so there
+# is no separate binary to install.
+k8s-render:
+	./scripts/k8s-render-check.sh
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml

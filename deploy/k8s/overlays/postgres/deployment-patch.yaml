@@ -1,0 +1,14 @@
+# maxUnavailable: 0 keeps two replicas serving throughout a rollout, and maxSurge: 1 adds the new
+# one before the old one goes. Sites are immutable and the store is shared, so two versions of the
+# server can serve side by side for the length of a rollout.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dropshelf
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1

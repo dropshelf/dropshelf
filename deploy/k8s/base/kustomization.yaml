@@ -1,0 +1,23 @@
+# The base carries everything both overlays share. It is not a deployment target on its own: the
+# ConfigMap that deployment.yaml mounts lives in each overlay rather than here, so that the file an
+# operator edits is the one their overlay actually applies. Apply an overlay:
+#
+#   kubectl apply -k deploy/k8s/overlays/postgres
+#   kubectl apply -k deploy/k8s/overlays/sqlite
+#
+# secret.example.yaml is deliberately absent from resources below. It is a worked example of the
+# Secret an operator creates once, out of band, and applying a Secret full of placeholders would be
+# worse than having none.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: dropshelf
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+  - certificate.yaml
+images:
+  - name: ghcr.io/dropshelf/dropshelf
+    newTag: latest

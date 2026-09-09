@@ -1,0 +1,27 @@
+# One replica, and Recreate rather than RollingUpdate: the claim is ReadWriteOnce and the database
+# has a single writer, so the old pod has to be gone before the new one starts. A rollout is
+# therefore a short outage, which is the trade this overlay makes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dropshelf
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      containers:
+        - name: dropshelf
+          volumeMounts:
+            # Merged into the base's mounts, which keep the read-only config and the spool emptyDir.
+            # The process writes here as UID 65532, which works because the base's pod
+            # securityContext sets fsGroup: 65532 and the kubelet applies that ownership to the
+            # volume. A CSI driver published with fsGroupPolicy: None does not honour fsGroup, and on
+            # one of those this mount needs an init container to chown /data instead.
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: dropshelf-data

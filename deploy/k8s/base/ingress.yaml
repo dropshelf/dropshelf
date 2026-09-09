@@ -1,0 +1,50 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dropshelf
+  # No annotations by default, because no controller is assumed. Two things an operator adds here:
+  #
+  # 1. Their controller's tuning. For ingress-nginx the body size must exceed deploy.maxZipBytes and
+  #    the timeouts must cover timeouts.upload, which also covers the long poll:
+  #      nginx.ingress.kubernetes.io/proxy-body-size: 110m
+  #      nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+  #      nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+  #
+  # 2. An ingressClassName below, if the cluster has no default class.
+  #
+  # What does not belong here is cert-manager.io/cluster-issuer. That annotation makes cert-manager's
+  # ingress-shim create its own Certificate for dropshelf-tls, and certificate.yaml already requests
+  # exactly that Secret, so the two would own one Secret between them and renewal ownership would be
+  # ambiguous. certificate.yaml is the one certificate mechanism this base ships. An operator who
+  # supplies dropshelf-tls from somewhere else drops certificate.yaml from the base's resources and
+  # leaves this Ingress as it is.
+spec:
+  tls:
+    - hosts: ["drop.example.com", "*.drop.example.com"]
+      secretName: dropshelf-tls
+  rules:
+    - host: drop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                # The port is named, never numbered, so no route here can reach the metrics listener
+                # on 9090 from outside the cluster.
+                port:
+                  name: http
+    # One label, which is what sites need. A wildcard host matches a single DNS label, so
+    # lunch-votes.drop.example.com matches and a.b.drop.example.com does not. Slugs are single
+    # labels, so nothing is lost.
+    - host: "*.drop.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                port:
+                  name: http

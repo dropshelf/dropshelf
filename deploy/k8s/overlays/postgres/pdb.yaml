@@ -1,0 +1,11 @@
+# One replica must stay up, so a node drain moves them one at a time. The sqlite overlay has no
+# PodDisruptionBudget on purpose: with a single replica, minAvailable: 1 would block drains forever.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dropshelf
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dropshelf
