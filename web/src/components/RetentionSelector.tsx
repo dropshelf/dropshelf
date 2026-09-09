@@ -24,8 +24,12 @@ const chip =
  * RetentionSelector is one radio group: the instance's presets, Custom with a days field bounded by
  * maxCustom, and Pinned when the instance allows it. Every bound comes from the instance answer, so
  * an instance that forbids pinning or allows only 30 days offers exactly that. The preview says when
- * the site would expire, counted from `from`, which is the deploy for a form and the last deploy for
- * a site that already exists.
+ * the site would expire, counted from `from`, which defaults to now.
+ *
+ * Now is what both callers want, and for one reason rather than two: the server anchors an expiry on
+ * the event that sets it, so a deploy form is previewing a deploy about to happen and the retention
+ * dialog is previewing a change about to happen. `from` stays a prop so a test can fix the clock; no
+ * screen passes it.
  */
 export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix }: Props) {
   const generated = useId()

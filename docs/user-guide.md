@@ -28,9 +28,11 @@ Two things you may see instead:
 
 Opening a site, as opposed to the dashboard, also needs a sign-in. The first time you follow a link
 to `something.drop.example.com` the server sends you through the identity provider and back to that
-address. One known limitation: a site embedded in an iframe on a different domain, in Confluence or
-Slack for instance, cannot complete that redirect inside the frame. Open the site once in its own tab
-and the embed works for the rest of your session.
+address. One known limitation, and it has no workaround in this version: a site embedded in an iframe
+on a different domain, in Confluence or Slack for instance, cannot log in inside the frame. The
+visitor cookie is `SameSite=Lax`, which browsers do not send with a cross-site frame request, so the
+frame is answered with the login redirect however many times you have opened the site in its own tab.
+Link to the site instead of embedding it.
 
 ## Publishing a folder
 
@@ -170,11 +172,11 @@ Colour is never the only signal here. Each level has its own icon and its own se
 
 | Icon | Level | What it says | When |
 | --- | --- | --- | --- |
-| ○ | Pinned | Pinned | The site has no expiry. |
-| ● | Fine | Expires in 6 days | More than the warning thresholds away. |
-| ▲ | Warning | Expires in 40 hours | Under 48 hours left, or under half the retention period. The second rule is what keeps a one-day site from being amber the moment it is created. |
-| ■ | Urgent | Expires in 8 hours | Under 24 hours left. Under a minute it reads "Expires within a minute". |
-| ✕ | Gone | Expired | The window has closed. |
+| ○ | Pinned, grey | Pinned | The site has no expiry. |
+| ● | Green | Expires in 6 days | More than the warning thresholds away. |
+| ▲ | Amber | Expires in 40 hours | Under 48 hours left, or under half the retention period. |
+| ■ | Red | Expires in 8 hours | Under 24 hours left. Under a minute it reads "Expires within a minute". |
+| ✕ | Red | Expired | The window has closed. |
 
 ### What you can do to a site
 
@@ -191,15 +193,20 @@ sentence reads "No deploy is serving yet, so the address shows a holding page un
 live." instead. **Back to your sites** returns you to the list.
 
 **Retention** opens a dialog headed "Retention for `<name>`" with the same selector as the deploy
-form and the note "The expiry is counted from the last deploy." That is what the preview counts from,
-so the date you see is the date the server will use. **Save** applies it, and the dialog stays up with
-Save disabled until the list behind it has been refreshed, so you are never returned to a row still
-showing the old value. Changing retention changes retention and nothing else: it is safe to send
-while a deploy of the same site is running, and if that deploy goes live during the request the
-answer simply describes the site with its new deploy. On an instance running Postgres there is one
-narrow exception worth knowing: a retention change that commits at the exact moment a deploy of the
-same site publishes can be overwritten by that deploy, leaving the old window in place. It cannot
-affect what the site serves, and sending the change again fixes it.
+form and the note "The expiry is counted from when you save this change." That is what the preview
+counts from and what the server does, so the date you see is the date you get. A site deployed five
+days ago and changed to 7 days expires seven days from the change, not two days from now. That rule
+is also what keeps shortening a window from expiring a site behind your back: 1 day on a site
+deployed last week means a day from now, not a day from last week.
+
+**Save** applies it, and the dialog stays up with Save disabled until the list behind it has been
+refreshed, so you are never returned to a row still showing the old value. Changing retention changes
+retention and nothing else: it is safe to send while a deploy of the same site is running, and if
+that deploy goes live during the request the answer simply describes the site with its new deploy.
+On an instance running Postgres there is one narrow exception worth knowing: a retention change that
+commits at the exact moment a deploy of the same site publishes can be overwritten by that deploy,
+leaving the old window in place. It cannot affect what the site serves, and sending the change again
+fixes it.
 
 **Delete** opens a dialog headed "Delete `<name>`" with "This cannot be undone." and the consequence
 in full: "`<host>` will stop working within a minute, and the name becomes available to anyone." The

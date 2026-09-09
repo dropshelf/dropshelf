@@ -8,8 +8,10 @@ import RetentionSelector from './RetentionSelector'
 
 /**
  * RetentionDialog changes how long one site is kept. It is the selector from the deploy form with a
- * Save, and the expiry it previews is counted from the last deploy rather than from now, because
- * that is what the server counts from.
+ * Save, and the expiry it previews is counted from now, because that is what the server counts from:
+ * PATCH /api/v1/sites/{slug} recomputes expires_at as the request time plus the new policy, the same
+ * way a deploy recomputes it from its own flip. An expiry is anchored on the event that sets it. So
+ * the selector is given no `from` and takes its default, which is now.
  *
  * Two things follow from this dialog being mounted once for a whole list rather than per row. Its
  * value belongs to whichever site is open now, and so does its mutation: a save that failed for one
@@ -45,7 +47,7 @@ export default function RetentionDialog({ site, onClose, fallbackFocus }: { site
         if (!o) close()
       }}
       title={`Retention for ${site?.slug ?? ''}`}
-      description="The expiry is counted from the last deploy."
+      description="The expiry is counted from when you save this change."
       fallbackFocus={fallbackFocus}
     >
       {site && instance.data && (
@@ -64,7 +66,6 @@ export default function RetentionDialog({ site, onClose, fallbackFocus }: { site
             value={value}
             onChange={setValue}
             rules={instance.data.retention}
-            from={site.currentDeploy ? new Date(site.currentDeploy.createdAt) : new Date()}
             idPrefix="dialog"
           />
           {update.isError && (

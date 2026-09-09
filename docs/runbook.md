@@ -46,12 +46,25 @@ issued under the old one keep working while nothing new is signed with it.
 4. Remove the old secret, leaving only the new one, and roll again.
 
 **Confirm.** After step 2, an existing browser session keeps working and does not bounce to the
-identity provider: that is the old secret still verifying. After step 4, the same browser is signed
-out and sent back through the provider, which is the old cookies no longer verifying.
+identity provider: that is the old secret still verifying. What step 4 does not do is necessarily
+sign that browser out. A session past half of `auth.session.ttl` is re-issued on its next request to
+the dashboard or the API, and a re-issue seals the cookie under the first secret in the list, so a
+session that was used there during the waiting period is already on the new secret and stays signed
+in. Removing the old secret takes away the ability to verify a cookie that was never re-issued, and
+that is what to check instead: keep the value of one session cookie from before step 1, and after
+step 4 replay it.
 
-**If you skip step 3** and remove the old secret in one move, every signed-in person is signed out at
-once and has to log in again. That is inconvenient rather than damaging, and it is the recovery if a
-secret has actually leaked: do exactly that, deliberately.
+```bash
+curl -sS -o /dev/null -w '%{http_code}\n' https://drop.example.com/api/v1/me \
+  -H 'Cookie: __Host-dropshelf_session=<the value captured before the rotation>'
+```
+
+`200` before step 4 and `401` after it is the whole of the rotation: every secret in the list
+verifies, only the first one signs, and a credential outside the list is refused.
+
+**If you skip step 3** and remove the old secret in one move, everyone whose cookie has not been
+re-issued in the meantime is signed out at once and has to log in again. That is inconvenient rather
+than damaging, and it is the recovery if a secret has actually leaked: do exactly that, deliberately.
 
 ## 2. Disabling a user
 
@@ -76,8 +89,8 @@ no way back.
 
 | | When |
 | --- | --- |
-| The dashboard and the API | At once. The control plane reads the user row on every request, cached for 30 seconds, and this endpoint invalidates that cache on the replica that served it. |
-| Their personal access tokens | At once. Every token lookup checks the owner. |
+| The dashboard and the API, with a session cookie | At once on the replica that served the call, and within 30 seconds on the others. The control plane reads the user row on every request through a per-replica cache of 30 seconds, and this endpoint invalidates only its own replica's copy, so 30 seconds is the cross-replica bound. |
+| Their personal access tokens | At once, on every replica. Token authentication reads the owner's row itself rather than through that cache. |
 | Signing in again | At once. Login refuses a disabled user with a 403 page. |
 | An existing visitor cookie on site hosts | Within half of `auth.session.ttl`, twelve hours by default. A site host trusts the cookie until it is renewed, and renewal is what re-reads the row and fails closed. |
 | Their sites | Never. Sites stay up and keep their retention. Delete them separately if that is what you want. |
@@ -165,7 +178,8 @@ change that arithmetic: raising `deploy.maxZipBytes` or `deploy.maxTotalBytes`, 
 
 - **Or clear it now.** Deleting the pod is the fastest recovery: the `emptyDir` is remade empty, and
   nothing that has to survive lives there. Anything in that directory belongs to a deploy that this
-  replica can no longer finish, which is why the server empties it at every startup anyway.
+  replica can no longer finish, which is why the server empties it at every startup anyway. On the
+  Compose stack the same move is `make compose-recreate`, for the reason section 6 gives.
 
 **Confirm.** `/readyz` answers `ready`, and a real deploy succeeds. A probe alone is not enough here:
 the readiness check writes one empty file, so it passes on a directory with a few kilobytes left.
@@ -238,17 +252,42 @@ host rebooted. Cause: Docker remounts a `tmpfs` spool mount mode 755 on `start` 
 before the spool check existed the replica reported itself ready and refused every deploy in silence.
 Now it answers `not ready: spool: ... permission denied`, and that line is the cue.
 
-The remedy is to **recreate** the container rather than start it again, because a create
+The remedy is to **recreate the app container** rather than start it again, because a create
 re-establishes the mount's mode and a start does not:
 
 ```bash
-make compose-down && make compose-dex     # or docker compose down && docker compose up -d
+# the default stack
+make compose-recreate
+# the dex stack
+COMPOSE_PROFILES=dex COMPOSE_APP_SERVICE=dropshelf-dex make compose-recreate
 ```
 
-`docker compose stop` followed by `start` reproduces the fault. On Kubernetes the equivalent is
-deleting the pod, so the `emptyDir` is made afresh. Note the shape of it: a daemon restart or a host
-reboot *starts* containers, so a reboot can leave a stack that answers `/healthz` and refuses every
-deploy.
+That target is `docker compose up -d --force-recreate --no-deps <the app service>` and then a wait on
+`/readyz`. It names no volume and removes none, so Postgres, MinIO, Dex and every deployed site are
+untouched: only the container with the broken mount is replaced. A stack brought up on shifted ports
+needs the same `DROPSHELF_HOST_PORT` and `DROPSHELF_METRICS_HOST_PORT` here, because the new container
+republishes them.
+
+**Do not reach for `make compose-down`.** That target is `docker compose down -v`, and the `-v`
+deletes the stack's Postgres and MinIO volumes, so it would answer a mount permission problem by
+destroying the database and every stored object. It is the target for starting over from nothing, not
+the one for this.
+
+What each step was measured to do, on the Compose stack:
+
+- `docker compose stop` followed by `start` reproduces the fault. `/healthz` answers 200, sites that
+  are already live go on serving, a deploy answers 500, and `/readyz` says
+  `not ready: spool: open /tmp/dropshelf/.readyz-2881215967: permission denied`.
+- A plain `docker compose up -d` does **not** clear it. Compose finds a container whose configuration
+  has not changed, prints `Running`, and leaves the mount exactly as the start left it, so `/readyz`
+  answers the same line as before. `--force-recreate` is what turns that no-op into a create.
+- After the recreate, `/readyz` answers `ready` and a deploy answers 202. The Postgres system
+  identifier, the row counts and the objects in the bucket are the same as before the drill, and the
+  two volumes' creation timestamps are unchanged, which is what says they were never replaced.
+
+On Kubernetes the equivalent is deleting the pod, so the `emptyDir` is made afresh. Note the shape of
+it: a daemon restart or a host reboot *starts* containers, so a reboot can leave a stack that answers
+`/healthz` and refuses every deploy.
 
 **The one failure mode that is not covered.** A filesystem wedged for longer than a second is reported
 as a probe timeout by the kubelet, whose `timeoutSeconds` is unset and so 1: with `failureThreshold: 2`
@@ -375,9 +414,12 @@ reachable through the Ingress. Everything is prefixed `dropshelf_`.
 Three readings worth knowing before you need them.
 
 **A rising `reaper_errors_total`** means one or more reaper steps are failing every tick, and the
-steps are independent so the others still run. The consequence is not lost data but work not done:
-expired sites go on being served, deleted sites' objects stay in the bucket, and abandoned deploys go
-on holding their sites' pending slot, which is what users see as a lasting 409. The cause is almost
+steps are independent so the others still run. The consequence is not lost data but cleanup not done.
+An expired site still stops serving on time, because serving checks `expires_at` on every request
+(section 3), and what the failing expire step withholds is the soft delete that follows: the row is
+not marked deleted, so its name is not freed for reuse and its objects are not eligible for the purge
+pass. Deleted sites' objects stay in the bucket for the same reason, and abandoned deploys go on
+holding their sites' pending slot, which is what users see as a lasting 409. The cause is almost
 always the bucket refusing deletes or the store refusing writes. The step name is in the log line;
 `reaper_processed_total` tells you which steps are still completing. Note that a failure leaves the
 rows alone and the lease lapses, so the next sweep retries: a transient failure needs no intervention.

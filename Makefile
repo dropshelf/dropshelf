@@ -103,7 +103,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
 
 .PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render image image-push \
         web web-deps web-test web-lint dev \
-        compose-up compose-dex compose-backends compose-down compose-wait compose-logs \
+        compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
         integration-local integration-strict e2e e2e-deps load
 
 build:
@@ -214,6 +214,22 @@ compose-dex: image
 	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
 
+# Recreates the app container and nothing else. This is the recovery for the tmpfs restart trap the
+# runbook's section 6 describes: Docker remounts the spool tmpfs mode 755 on start where it was 1777
+# on create, so a stopped and started stack comes back refusing every deploy, and only a create
+# re-establishes the mode. --force-recreate is what makes a create happen for a container whose
+# configuration has not changed, which a plain up would leave alone, and --no-deps leaves Postgres,
+# MinIO and Dex exactly as they are. No volume is named and none is removed, so the database and the
+# bucket survive: that is the difference from compose-down, which is the destructive target.
+#
+# Set COMPOSE_PROFILES=dex and COMPOSE_APP_SERVICE=dropshelf-dex for the dex stack, the same pair
+# compose-wait takes. Both reach the recipe from the environment, so the profile Compose selects and
+# the service named here cannot disagree. No image dependency, deliberately: this recovers a running
+# stack rather than rolling out a new build.
+compose-recreate:
+	$(COMPOSE) up -d --force-recreate --no-deps $(COMPOSE_APP_SERVICE)
+	$(COMPOSE_WAIT) $(COMPOSE_APP_SERVICE)
+
 # Just the backends the driver conformance suites need, from the same compose file the development
 # stack uses, so CI and a laptop test against one definition of Postgres and MinIO rather than two.
 # No app service is named, so this starts no dropshelf container and builds no image.
@@ -228,6 +244,14 @@ compose-backends:
 	$(COMPOSE) run --rm minio-init
 
 # Both profiles, so one target tears down whichever stack is up, volumes included.
+#
+# This target deletes data: -v removes the Postgres and MinIO volumes, so every site, every user row
+# and every stored object goes with it. The name says down and the command is down -v, which is a
+# trap worth naming here. It keeps the name anyway, for two reasons. CI depends on the wipe, since a
+# self-hosted runner that kept the volumes would carry one job's rows into the next job's
+# conformance suites, and three workflows plus the README already call it by this name. What is not
+# acceptable is a reader reaching for it as a restart: compose-recreate above is the non-destructive
+# one, and it is what the runbook prescribes.
 compose-down:
 	COMPOSE_PROFILES=none,dex $(COMPOSE) down -v
 

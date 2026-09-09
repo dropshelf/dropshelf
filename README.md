@@ -32,7 +32,13 @@ make compose-dex
 Same address, now behind a local Dex. Sign in as `admin@example.com` with the password `password`,
 or as `user@example.com` with the same password to see the non-admin view. Dex's storage is in
 memory, so a restart of that container starts from a clean slate. Tear either stack down with
-`make compose-down`, which removes the volumes too.
+`make compose-down`, which removes the volumes too, so it takes the database and every deployed site
+with it.
+
+Two targets for a stack you want to keep. `make compose-recreate` replaces the app container and
+nothing else, which is the fix if a stack that was stopped and started comes back answering
+`not ready: spool: ... permission denied` and refusing every deploy: section 6 of
+[the runbook](docs/runbook.md) explains that one. `make compose-logs` prints every container's log.
 
 **About `*.localhost`.** Site addresses are subdomains, so `lunch-votes.drop.localhost:8080` has to
 resolve. Chrome, Firefox and Edge apply the `*.localhost` rule internally and need no
@@ -153,24 +159,25 @@ The defences that carry the most weight, in order:
 - **The container** is distroless, non-root, has a read-only root filesystem and no shell, and
   `govulncheck` runs in CI against the pinned toolchain.
 
-These risks are accepted rather than mitigated, and they are the same list as section 12 of the
-design document:
+These risks are accepted rather than mitigated. The list is section 12 of the design document word
+for word, cross references included, because a shortened accepted risk is a different risk:
 
 - **Cookie planting on site hosts.** A site can set a cookie named `__Secure-dropshelf_visitor` on
   `.drop.example.com`. Because the payload is encrypted and authenticated, the attacker cannot forge
   another identity. They can plant their own valid visitor cookie, so a victim browsing other sites
   may appear to be the attacker. In v0 the visitor identity only gates access, so the impact is nil.
-  Before v2 makes that identity authoritative, the per-site host-only cookie described in the design
-  document's D13 must be adopted.
+  Before v2 makes that identity authoritative (the identity API and document database writes), the
+  per-site host-only cookie described in D13 must be adopted: a visitor without a valid `__Host-`
+  cookie on the site host is bounced to the control plane, which mints a one-time code bound to that
+  host, and the site's reserved callback path sets a host-only cookie. The v2 doc carries this as a
+  prerequisite.
 - **SVG files can contain scripts.** They execute in the site's own origin, the same as any HTML the
   same author could upload.
 - **Any authenticated user can read any site's metadata and content.** That is the organisation trust
   model by design.
-- **Slug takeover.** A freed slug can be re-registered by anyone immediately, so a circulated link
-  may start pointing at someone else's content. The trust model accepts this.
-- **Cross-domain embeds cannot log in inside the frame.** A site embedded in an iframe on another
-  registrable domain cannot complete the login redirect there, because the visitor cookie is
-  `SameSite=Lax`. Opening the site directly once makes the embed work for the rest of the session.
+- **Slug takeover.** A freed slug can be re-registered by anyone immediately (D19), so a circulated
+  link may start pointing at someone else's content. The trust model accepts this.
+- **Cross-domain embeds** cannot log in inside the frame (section 9.2).
 
 Reserved slugs are the one place where the residual risk is actively narrowed: `slugs.reserved`
 blocks authentication-flavoured and brand-adjacent names, because a colleague-authored page on

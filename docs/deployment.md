@@ -100,7 +100,18 @@ patched copy would silently serve stale values to whoever edited the wrong one. 
 `server.baseDomain`, `server.publicBaseURL`, `server.trustedProxies`, the storage bucket and region,
 the OIDC issuer and client id, and `auth.admins.emails`.
 
-**Step two, the Secret.** It is not applied by either overlay, because applying a file of
+**Step two, the namespace.** Nothing has created it yet. The base declares it and the overlay you
+apply in step four brings it with it, but the Secret in step three goes into that namespace and has
+to be created after it exists, so apply the base's own file first:
+
+```bash
+kubectl apply -f deploy/k8s/base/namespace.yaml
+```
+
+Applying the same file declaratively, rather than `kubectl create namespace`, is what lets step four
+apply the namespace again without a warning about a resource it did not create.
+
+**Step three, the Secret.** It is not applied by either overlay, because applying a file of
 placeholders would be worse than having none. `deploy/k8s/base/secret.example.yaml` is a worked
 example; create the real one out of band:
 
@@ -116,7 +127,7 @@ On the `sqlite` overlay, leave `DROPSHELF_DATABASE_URL` out: that overlay's `con
 file on the persistent volume, an environment variable outranks the file, and a leftover key here
 would point the single replica somewhere else without saying so.
 
-**Step three, apply an overlay.**
+**Step four, apply an overlay.**
 
 ```bash
 kubectl apply -k deploy/k8s/overlays/postgres
@@ -203,28 +214,32 @@ digit fails the check rather than passing a text search.
 5. **`email_verified` and enterprise connections.** dropshelf reads the standard `email_verified` claim
    from the ID token, and a claim that is absent counts as unverified: with
    `requireVerifiedEmail: true` such a login is refused, and it can never attach a new subject to an
-   existing account. Database and social connections carry the claim. Some enterprise connections do
-   not, and for those the fix is a post-login Action that supplies it for the connections you trust:
+   existing account. Database and social connections carry the claim. Where the ID token arrives
+   without it, a post-login Action copies the value from the user profile:
 
    ```javascript
    exports.onExecutePostLogin = async (event, api) => {
-     const trusted = ['your-enterprise-connection']
-     if (event.user.email_verified !== true && trusted.includes(event.connection.name)) {
-       api.idToken.setCustomClaim('email_verified', true)
+     if (typeof event.user.email_verified === 'boolean') {
+       api.idToken.setCustomClaim('email_verified', event.user.email_verified)
      }
    }
    ```
 
-   Note what this Action is and is not. `email_verified` is a standard claim that Auth0 already puts
-   in the ID token from the user profile, so no Action is needed to carry it across in the ordinary
-   case; this one exists only to fill it in where a connection omits it, and it is an assertion by you
-   that the connection's directory verifies addresses. It is not a namespaced custom claim, which is
-   what an Action is usually reached for and what the admin claim below needs. That difference is also
-   the one thing to check before you rely on it: whether an Action may set a given standard claim is
-   decided by Auth0's own restricted-claims list, so confirm `email_verified` against their current
-   documentation rather than against this paragraph. The alternative is `requireVerifiedEmail: false`,
-   which drops the check for every connection at once, so the Action is the narrower instrument where
-   it works.
+   This copies and never decides. `event.user.email_verified` is the provider's own answer, so a
+   connection that says the address is unverified stays unverified and its login is still refused;
+   the Action only carries an answer that exists into the token that dropshelf reads. Write it the
+   other way, as `setCustomClaim('email_verified', true)` for connections you list, and you have
+   manufactured the answer instead of copying it, which turns a directory that does not verify
+   addresses into one that appears to, and appearing to is what decides which identities can sign in
+   and attach to an existing account. If a connection genuinely does not verify addresses, the
+   choices are to fix that in the directory or to set `requireVerifiedEmail: false`, which drops the
+   check for every connection at once and is a decision to make deliberately.
+
+   Two things about the shape of this Action. `email_verified` is a standard claim rather than a
+   namespaced custom one, which is the opposite of the admin claim below, so the namespacing rule
+   there does not apply here. And whether an Action may set a given standard claim at all is decided
+   by Auth0's own restricted-claims list, so confirm `email_verified` against their current
+   documentation rather than against this paragraph.
 
 6. **Admins from roles.** Two shapes are supported, and they are additive: a listed address, or a
    configured claim carrying a configured value.
@@ -238,8 +253,11 @@ digit fails the check rather than passing a text search.
          values: [dropshelf-admin]
    ```
 
-   The claim name has to be namespaced, because Auth0 drops unnamespaced custom claims from the ID
-   token. Add the roles with a post-login Action:
+   The claim name is a namespaced URI because `roles` is not one of the claims OIDC defines, and a
+   name outside that set has to be namespaced for Auth0 to put it in the ID token. The rule is about
+   which names are recognised rather than about custom claims as a category, which is why the
+   `email_verified` Action above needs no namespace and this one does. Confirm the current rule in
+   Auth0's documentation before you debug a missing claim. Add the roles with a post-login Action:
 
    ```javascript
    exports.onExecutePostLogin = async (event, api) => {
