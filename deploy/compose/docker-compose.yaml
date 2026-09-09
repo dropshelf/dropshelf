@@ -1,0 +1,165 @@
+# Single-host development stack: MinIO for blobs, Postgres for metadata, and one dropshelf container
+# with a read-only root filesystem. Bring it up with make compose-up, which builds the image first
+# and then waits for /readyz. The dex profile swaps the app service for one that authenticates
+# through a local Dex.
+#
+# Every credential below is a development value that never leaves this stack, which is why .env is
+# committed beside this file.
+services:
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: dropshelf
+      MINIO_ROOT_PASSWORD: dropshelf-secret
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio:/data
+    # The image ships mc at /usr/bin/mc with a built-in local alias pointing at itself, so this
+    # needs no alias setup.
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # One-shot: creates the buckets, then exits 0. The app has no bucket-creation rights by design.
+  # dropshelf is what the stack serves from and dropshelf-test is what make integration-local writes
+  # to, so a conformance run never touches deployed sites.
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        mc alias set local http://minio:9000 dropshelf dropshelf-secret
+        mc mb --ignore-existing local/dropshelf
+        mc mb --ignore-existing local/dropshelf-test
+        echo buckets ready
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: dropshelf
+      POSTGRES_PASSWORD: dropshelf
+      POSTGRES_DB: dropshelf
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U dropshelf"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  dropshelf:
+    profiles: ["none"]
+    # make compose-up builds the image with VERSION and COMMIT and tags it :dev, and this service
+    # runs that tag. The build stanza is the fallback for a plain docker compose up, which passes no
+    # build args, so a stack started that way reports "dropshelf dev (none)" for its version. That is
+    # fine for a development stack; go through make compose-up to get the real values.
+    build:
+      context: ../..
+    image: ghcr.io/dropshelf/dropshelf:dev
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    environment:
+      DROPSHELF_CONFIG: /config/config.yaml
+      DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@postgres:5432/dropshelf?sslmode=disable
+      # Environment beats the mounted file, so this is what follows a shifted host port. The default
+      # is exactly the publicBaseURL in config.yaml, so the two never disagree by accident.
+      DROPSHELF_SERVER_PUBLIC_BASE_URL: http://drop.localhost:${DROPSHELF_HOST_PORT:-8080}
+      AWS_ACCESS_KEY_ID: dropshelf
+      AWS_SECRET_ACCESS_KEY: dropshelf-secret
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+    # server.spoolDir has to be writable by UID 65532. A named volume arrives root-owned 0755 and
+    # the container exits 1; a tmpfs is mode 1777, which is why this is a tmpfs and not a volume.
+    tmpfs:
+      - /tmp/dropshelf:size=2g
+    read_only: true
+    ports:
+      - "${DROPSHELF_HOST_PORT:-8080}:8080"
+      - "${DROPSHELF_METRICS_HOST_PORT:-9090}:9090"
+    # Spec 15: the acceptance gate measures one vCPU and 512 MB.
+    cpus: 1
+    mem_limit: 512m
+
+  dex:
+    profiles: ["dex"]
+    image: ghcr.io/dexidp/dex:v2.41.1
+    # Dex does not expand environment variables in its configuration file: v2.41.1 logs the issuer
+    # as the literal $VAR and then fails with "can't parse issuer URL". So the one value that has to
+    # follow DROPSHELF_HOST_PORT, the registered redirect URI, is substituted here instead. Compose
+    # interpolates the port when it loads this file, which is also what makes docker compose config
+    # print the committed default.
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        sed 's|http://drop.localhost:8080/auth/callback|http://drop.localhost:${DROPSHELF_HOST_PORT:-8080}/auth/callback|' \
+          /etc/dex/config.yaml >/tmp/config.yaml
+        exec dex serve /tmp/config.yaml
+    volumes:
+      - ./dex.yaml:/etc/dex/config.yaml:ro
+    ports:
+      - "5556:5556"
+    # The issuer URL has to be one string for the browser and for the app container. Docker's
+    # embedded DNS resolves this network alias to this container, and the browser resolves any
+    # *.localhost name to the loopback, where 5556 is published. Both reach Dex at the same URL.
+    networks:
+      default:
+        aliases:
+          - auth.drop.localhost
+    # The image ships wget at /usr/bin/wget and a shell, so it can carry a healthcheck. That matters
+    # more than usual: the app runs OIDC discovery at startup and treats a failure as fatal rather
+    # than retrying, so dropshelf-dex must not start before Dex is answering.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5556/dex/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  dropshelf-dex:
+    profiles: ["dex"]
+    build:
+      context: ../..
+    image: ghcr.io/dropshelf/dropshelf:dev
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      dex:
+        condition: service_healthy
+    environment:
+      DROPSHELF_CONFIG: /config/config.yaml
+      DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@postgres:5432/dropshelf?sslmode=disable
+      DROPSHELF_SERVER_PUBLIC_BASE_URL: http://drop.localhost:${DROPSHELF_HOST_PORT:-8080}
+      DROPSHELF_AUTH_OIDC_CLIENT_SECRET: dropshelf-dev-secret
+      DROPSHELF_AUTH_SESSION_SECRETS: 0123456789abcdef0123456789abcdef-dev-only
+      AWS_ACCESS_KEY_ID: dropshelf
+      AWS_SECRET_ACCESS_KEY: dropshelf-secret
+    volumes:
+      - ./config.dex.yaml:/config/config.yaml:ro
+    tmpfs:
+      - /tmp/dropshelf:size=2g
+    read_only: true
+    ports:
+      - "${DROPSHELF_HOST_PORT:-8080}:8080"
+      - "${DROPSHELF_METRICS_HOST_PORT:-9090}:9090"
+    cpus: 1
+    mem_limit: 512m
+
+volumes:
+  minio:
+  postgres:

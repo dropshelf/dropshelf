@@ -1,0 +1,34 @@
+# The dex profile, spec 13.3: the same stack authenticating through the local Dex.
+#
+# The two secrets are not here. The compose file passes DROPSHELF_AUTH_OIDC_CLIENT_SECRET and
+# DROPSHELF_AUTH_SESSION_SECRETS, which is where a real deployment would keep them too.
+#
+# auth.oidc.issuer has to be the same string the browser is sent to. Docker's embedded DNS resolves
+# the compose network alias auth.drop.localhost to the Dex container, and the browser resolves any
+# *.localhost name to the loopback, where 5556 is published, so this one URL works from both sides.
+server:
+  baseDomain: drop.localhost
+  publicBaseURL: http://drop.localhost:8080
+database:
+  driver: postgres
+  autoMigrate: true
+storage:
+  driver: s3
+  s3:
+    bucket: dropshelf
+    region: us-east-1
+    endpoint: http://minio:9000
+    forcePathStyle: true
+auth:
+  provider: oidc
+  oidc:
+    issuer: http://auth.drop.localhost:5556/dex
+    clientId: dropshelf
+    requireVerifiedEmail: true
+  admins:
+    emails: [admin@example.com]
+  session:
+    ttl: 24h
+log:
+  level: info
+  format: text

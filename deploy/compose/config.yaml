@@ -1,0 +1,30 @@
+# The default Compose stack, spec 13.3: no identity provider, so every request is the local admin.
+# For a laptop and for the browser and load suites only.
+#
+# server.publicBaseURL below is the committed default. The compose file passes
+# DROPSHELF_SERVER_PUBLIC_BASE_URL with the same value, and environment beats file, so a stack
+# published on a different host port stays consistent without this file changing.
+#
+# server.spoolDir is left at its default, /tmp/dropshelf, which the compose file mounts as a tmpfs.
+# The server empties that directory at every startup, so nothing that has to survive a restart may
+# live inside it. Postgres and S3 keep nothing on this filesystem, so this stack is not at risk;
+# a single-host variant on sqlite and the fs driver has to keep its data directories beside the
+# spool, not under it.
+server:
+  baseDomain: drop.localhost
+  publicBaseURL: http://drop.localhost:8080
+database:
+  driver: postgres
+  autoMigrate: true
+storage:
+  driver: s3
+  s3:
+    bucket: dropshelf
+    region: us-east-1
+    endpoint: http://minio:9000
+    forcePathStyle: true
+auth:
+  provider: none
+log:
+  level: info
+  format: text

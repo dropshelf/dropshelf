@@ -35,7 +35,27 @@ LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(VERSION)
 # otherwise decide the target was already up to date and run nothing.
 WEB := web
 
-.PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev
+# The Compose stack in deploy/compose. Its .env carries the project name and the default profile,
+# and Compose loads that file on its own because the project directory is the directory of the first
+# -f argument.
+#
+# The container always listens on 8080 and 9090. The two variables below say only where the host
+# publishes them, and DROPSHELF_HOST_PORT also becomes the port in server.publicBaseURL, so a stack
+# moved off 8080 still agrees with itself. Their defaults are the spec 13.3 values, and the compose
+# file carries the same defaults for a plain docker compose invocation; override them on the command
+# line or through the environment on a machine where something already holds 8080.
+DROPSHELF_HOST_PORT         ?= 8080
+DROPSHELF_METRICS_HOST_PORT ?= 9090
+COMPOSE_PORTS := DROPSHELF_HOST_PORT=$(DROPSHELF_HOST_PORT) DROPSHELF_METRICS_HOST_PORT=$(DROPSHELF_METRICS_HOST_PORT)
+COMPOSE := $(COMPOSE_PORTS) docker compose -f deploy/compose/docker-compose.yaml
+# scripts/compose-wait.sh polls /readyz, because --wait cannot: the app image is distroless and so
+# carries no healthcheck. The script's own header says the rest.
+COMPOSE_WAIT := $(COMPOSE_PORTS) ./scripts/compose-wait.sh
+# Which app service compose-wait polls when it is called on its own. The dex profile's is dropshelf-dex.
+COMPOSE_APP_SERVICE ?= dropshelf
+
+.PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev \
+        compose-up compose-dex compose-down compose-wait integration-local
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -94,6 +114,38 @@ image:
 image-push:
 	docker buildx build --platform linux/amd64,linux/arm64 --push -t $(IMAGE):$(VERSION) \
 	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+# Brings the default stack up: MinIO, its bucket bootstrap, Postgres and one dropshelf container with
+# auth.provider none, at http://drop.localhost:8080. Depends on image so the stack always runs the
+# current tree. --wait covers the services that have healthchecks, and compose-wait covers the app,
+# which cannot have one.
+compose-up: image
+	$(COMPOSE) up -d --wait
+	$(COMPOSE_WAIT) dropshelf
+
+# The same stack with OIDC through Dex. A profile on the command line replaces the .env value rather
+# than adding to it, which is what keeps both app services from wanting the same port.
+compose-dex: image
+	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
+	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
+
+# Both profiles, so one target tears down whichever stack is up, volumes included.
+compose-down:
+	COMPOSE_PROFILES=none,dex $(COMPOSE) down -v
+
+# Waits for an already running stack, for a caller that did not start it itself. Set
+# COMPOSE_APP_SERVICE=dropshelf-dex and COMPOSE_PROFILES=dex for the dex profile.
+compose-wait:
+	$(COMPOSE_WAIT) $(COMPOSE_APP_SERVICE)
+
+# integration-local points Plan 2's driver suites at the running compose stack, on the published
+# ports rather than the compose network. The bucket is dropshelf-test, which minio-init creates
+# alongside the one the stack serves from, so a conformance run never touches deployed sites.
+integration-local:
+	DROPSHELF_TEST_POSTGRES_URL='postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable' \
+	DROPSHELF_TEST_S3_ENDPOINT=http://127.0.0.1:9000 DROPSHELF_TEST_S3_BUCKET=dropshelf-test \
+	AWS_ACCESS_KEY_ID=dropshelf AWS_SECRET_ACCESS_KEY=dropshelf-secret AWS_REGION=us-east-1 \
+	$(MAKE) test-integration
 
 # Installs the dashboard's dependencies from the lockfile, which pins every package. The Node line
 # itself is pinned by package.json's engines entry, which web/.npmrc promotes from a warning to an

@@ -1,0 +1,33 @@
+# Dex for the dex profile. Development only: the storage is in memory, so every login starts from a
+# clean slate after a restart, and the two users below have a published password.
+#
+# Dex does not expand environment variables in this file, so every value is literal. The compose
+# file rewrites the one value that has to follow DROPSHELF_HOST_PORT, the redirect URI, with a sed in
+# the service's entrypoint. Moving Dex off 5556 means changing both occurrences below and the
+# healthcheck in the compose file, because the issuer must be one string for the browser and for the
+# app container.
+issuer: http://auth.drop.localhost:5556/dex
+storage:
+  type: memory
+web:
+  http: 0.0.0.0:5556
+oauth2:
+  skipApprovalScreen: true
+staticClients:
+  - id: dropshelf
+    name: dropshelf
+    secret: dropshelf-dev-secret
+    redirectURIs:
+      - http://drop.localhost:8080/auth/callback
+enablePasswordDB: true
+# Both passwords are "password". The hash is bcrypt, as Dex requires. A static password user carries
+# email_verified: true in the ID token, which is what auth.oidc.requireVerifiedEmail asks for.
+staticPasswords:
+  - email: admin@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: admin
+    userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
+  - email: user@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: user
+    userID: 41331323-6f44-45e6-b3b9-2c4b60c02be5
