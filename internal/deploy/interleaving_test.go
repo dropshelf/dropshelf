@@ -75,11 +75,11 @@ func (f *flipAck) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 // was a first deploy: a site somebody has successfully published becomes unavailable, and eligible
 // for whole-site purging.
 //
-// What a correct fix does to this test: it passes. The fix is in fail's own reasoning rather than in
-// any lock, so nothing here can deadlock against it. A handler that treats a superseded deploy the
-// way it already treats a live one leaves the row alone and leaves the site alone, and all three
-// assertions below turn true at once. Measured rather than reasoned: with that one case added to the
-// status switch this test reports "F1b no longer reproduces" and passes.
+// The fix: the handler treats superseded as the publication it is, exactly as it already treated
+// live, and its first-deploy cleanup asks the statement that writes whether the site has published
+// rather than deciding from a status that says nothing about a later deploy. The one-line switch
+// change is what makes this test pass; the conditional delete is what closes the case no test
+// covers, where the first deploy really did fail and a redeploy published between the two writes.
 func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
@@ -87,10 +87,14 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
 
 	// The second replica's redeploy, published while the failure handler is stopped at its re-read of
-	// the deploy row. It runs on a schedule of its own like the other three, and the reason is a fix
-	// this finding invites: the handler's read and write are outside any transaction today, and a fix
-	// that put them in one under a row lock would have the redeploy's own flip waiting on that lock.
-	// Inline, that would be a deadlock; here the bound ends it and the handler finishes.
+	// the deploy row. It runs on a schedule of its own like the other three, and unlike the other
+	// three nothing here can block: the hook is planted with InTx unset, so it fires on the handler's
+	// own call rather than inside a transaction, and the handler holds no lock while it waits. So
+	// this could have been inline. It is a goroutine and a bounded wait anyway, for what comes next
+	// rather than for what is here: a fix that moved the handler's read and write into a transaction
+	// under a row lock would have the redeploy's flip waiting on that lock, and such a fix would
+	// plant this hook with InTx set and want exactly this arrangement. The witness assertion below
+	// is what says so out loud if the hook ever stops firing.
 	gap := lifecycletest.NewGap(5 * time.Second)
 	defer gap.Stop()
 	var orderErr, secondErr error
@@ -129,10 +133,9 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 	e.svc.Wait()
 	<-redeployDone
 
-	// The interleaving happened, and these assertions say so. They are on *testing.T rather than on
-	// the recorder, so a test that stopped reproducing because its hook stopped firing fails here
-	// instead of announcing a fix, and a read that could not be made fails here rather than reporting
-	// a defect it never observed.
+	// The interleaving happened, and these assertions say so. They are separate from the invariant
+	// assertions at the end for a reason that outlives the fix: a test that stopped driving the
+	// interleaving would otherwise pass while establishing nothing.
 	require.True(t, e.blob.Held(), "the first deploy has to have parked between its pending row and its flip")
 	require.True(t, gap.Reached(),
 		"the failure handler has to have reached its re-read of the deploy row; if a fix replaced that read, move this hook to the call it makes instead")
@@ -140,8 +143,8 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 	require.NoError(t, secondErr, "the second replica's redeploy is the successful publication this is about")
 	require.NotNil(t, second)
 	if gap.Interleaved() {
-		// This head, and any fix that leaves the handler's read outside a transaction: the site was
-		// serving the later deploy before the handler had read anything at all.
+		// The redeploy got in, which it does whenever the handler's read is outside a transaction:
+		// the site was serving the later deploy before the handler had read anything at all.
 		require.NotNil(t, atFailure)
 		require.NotNil(t, atFailure.CurrentDeployID)
 		require.Equal(t, second.Deploy.ID, *atFailure.CurrentDeployID,
@@ -159,14 +162,11 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 	claimed, err := e.st.Sites().ClaimForPurge(ctx, graced, graced, graced.Add(time.Minute), 10)
 	require.NoError(t, err)
 
-	lifecycletest.KnownFailing(t, "F1b", "a late first-deploy failure deletes a site a later deploy published",
-		func(k *lifecycletest.Known) {
-			assert.Nil(k, site.DeletedAt, "the site the later deploy published is soft-deleted")
-			assert.NotEqual(k, store.ReasonFailedFirstDeploy, site.DeletedReason)
-			assert.Empty(k, claimed, "and it is on the reaper's whole-site purge list")
-			assert.Equal(k, store.DeploySuperseded, firstAtFailure.Status,
-				"the first deploy was superseded, which is a publication and not a failure, and the handler wrote failed over it")
-		})
+	assert.Nil(t, site.DeletedAt, "the site the later deploy published is soft-deleted")
+	assert.NotEqual(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
+	assert.Empty(t, claimed, "and it is on the reaper's whole-site purge list")
+	assert.Equal(t, store.DeploySuperseded, firstAtFailure.Status,
+		"the first deploy was superseded, which is a publication and not a failure, and the handler wrote failed over it")
 }
 
 // TestAPublishNeverRevertsASuccessfulPin is finding F3b, and it overturns a triage decision this

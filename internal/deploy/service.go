@@ -652,13 +652,22 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		s.Log.Error("could not load deploy to record its failure, leaving it to the janitor", "deploy", deployID, "error", err)
 		return
 	}
-	live := false
+	published := false
 	switch fresh.Status {
 	case store.DeployLive:
 		// The flip committed and then reported an error, so this deploy is what the site serves.
 		// Neither its row nor the objects behind it are ours to remove.
-		live = true
+		published = true
 		s.Log.Warn("deploy reported a failure after it went live, leaving it alone", "deploy", deployID, "error", cause)
+	case store.DeploySuperseded:
+		// The same lost acknowledgement, one deploy later: this one's flip committed, and a redeploy
+		// published on top of it before this handler read the row. Superseded is a publication and
+		// not a failure, so the row is left alone for the same reason live is, and the site is left
+		// alone for a stronger one: a first deploy that reaches here having been superseded means
+		// somebody's later deploy is what the site serves, and the cleanup below would delete it.
+		published = true
+		s.Log.Warn("deploy reported a failure after it had been superseded by a later one, leaving it alone",
+			"deploy", deployID, "error", cause)
 	case store.DeployFailed:
 		// The janitor claimed the lapsed lease and failed the deploy first. Its row already carries a
 		// cause, and once its purge pass has run a purged_at as well. Writing over them would replace
@@ -678,18 +687,27 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		case err != nil:
 			s.Log.Error("could not record failed deploy", "deploy", deployID, "error", err)
 		case !fired:
-			live = s.publishedSince(ctx, deployID, cause)
+			published = s.publishedSince(ctx, deployID, cause)
 		}
 	}
-	if isNew && !live {
+	if isNew && !published {
 		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
-		// rather than waiting for its retention window. ErrNotFound means it is already gone.
-		if err := s.Store.Sites().SoftDelete(ctx, siteID, store.ReasonFailedFirstDeploy, now); err != nil && !errors.Is(err, store.ErrNotFound) {
+		// rather than waiting for its retention window.
+		//
+		// Whether it published is the statement's own condition and not this handler's to decide,
+		// even with the switch above: the two are separate writes, so a redeploy can publish between
+		// them, and the status this run read says nothing about a deploy that is not this one. A
+		// false answer is a site that has published, which is a site nobody here may delete.
+		freed, err := s.Store.Sites().SoftDeleteUnpublished(ctx, siteID, store.ReasonFailedFirstDeploy, now)
+		if err != nil {
 			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
+		} else if !freed {
+			s.Log.Warn("site was published or already gone by the time its first deploy failed, leaving it alone",
+				"site", siteID, "deploy", deployID)
 		}
 	}
 	cancel()
-	if live {
+	if published {
 		return
 	}
 	octx, ocancel := context.WithTimeout(parent, cleanupTimeout)
@@ -711,9 +729,9 @@ func (s *Service) publishedSince(ctx context.Context, deployID string, cause err
 			"deploy", deployID, "error", err)
 		return true
 	}
-	if again.Status == store.DeployLive {
-		s.Log.Warn("deploy went live while its failure was being recorded, leaving it alone",
-			"deploy", deployID, "error", cause)
+	if again.Status == store.DeployLive || again.Status == store.DeploySuperseded {
+		s.Log.Warn("deploy was published while its failure was being recorded, leaving it alone",
+			"deploy", deployID, "status", again.Status, "error", cause)
 		return true
 	}
 	// Anything else is a status this run may act on: failed is the janitor having got there first,
