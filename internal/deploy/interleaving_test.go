@@ -290,17 +290,17 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 // Postgres, for that reason. On SQLite the two transactions are serialised at BEGIN, which is what
 // made the claim true there and what hid it here.
 //
-// What a correct fix does to this test: it passes, and this is the test that had to be rebuilt for
-// it. The fix the review points at is an owner lock taken inside the transaction before the count.
-// An earlier version of this test ran the second request to completion inside the first one's
-// transaction, and under that fix the second request would have waited for the first, whose hook was
-// waiting for the second, both on unbounded background contexts: the next dispatch would have
-// debugged the test instead of the code. So the two requests are scheduled independently and the
-// first one's wait is bounded. Under the fix the second request blocks on the lock, the first stops
-// waiting and commits, and the second then counts one site and is refused, so one request is
-// admitted and one gets ErrSiteLimit. Nothing here asks the second request to be the one that wins,
-// which a serialising implementation need not arrange: what is asserted is that exactly one of them
-// took the slot. Measured on an owner lock taken before the count.
+// The fix is an owner lock taken inside the transaction before the count, and this is the test that
+// had to be rebuilt for it. An earlier version ran the second request to completion inside the
+// first one's transaction, and under that fix the second request would have waited for the first,
+// whose hook was waiting for the second, both on unbounded background contexts: the next dispatch
+// would have debugged the test instead of the code. So the two requests are scheduled independently
+// and the first one's wait is bounded. The second request blocks on the lock, the first stops waiting
+// and commits, and the second then counts one site and is refused, so one request is admitted and
+// one gets ErrSiteLimit. Nothing here asks the second request to be the one that loses, which a
+// serialising implementation need not arrange: what is asserted is that exactly one of them took the
+// slot. That is also why this test takes as long as the bound, which is the fix working rather than
+// anything stalling.
 func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -336,7 +336,7 @@ func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 	}()
 
 	// One hook at both ends of the check: after the count the limit is decided from, and before the
-	// insert it admits. An owner lock is taken before the count and leaves both firing; a fix that
+	// insert it admits. The owner lock is taken before the count and leaves both firing; a fix that
 	// replaced the count with a conditional insert would leave the second one.
 	atGap := lifecycletest.Once(func() { gap.Reach() })
 	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true,
@@ -378,12 +378,9 @@ func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 	live, err := e.st.Sites().CountLiveByOwner(ctx, e.user.UserID)
 	require.NoError(t, err)
 
-	lifecycletest.KnownFailing(t, "F4b", "two requests both take the last site slot",
-		func(k *lifecycletest.Known) {
-			assert.Equal(k, 1, admitted,
-				"both requests were admitted, so the count one of them ran inside its transaction excluded the other")
-			assert.Equal(k, 1, live, "and the owner is over the site limit that check exists to enforce")
-		})
+	assert.Equal(t, 1, admitted,
+		"both requests were admitted, so the count one of them ran inside its transaction excluded the other")
+	assert.Equal(t, 1, live, "and the owner is over the site limit that check exists to enforce")
 }
 
 // TestAGeneratedSlugCollisionRetryFindsAFreeName is finding F5b, and it is the one of the five that

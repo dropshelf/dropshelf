@@ -322,7 +322,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 			return nil, err
 		}
 	}
-	if err := s.checkSiteLimit(ctx, s.Store, req.Principal); err != nil {
+	if err := s.checkSiteLimit(ctx, s.Store, req.Principal, false); err != nil {
 		return nil, err
 	}
 	f, zr, insp, err := s.prepare(req)
@@ -339,9 +339,11 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 
 	err = s.Store.Tx(ctx, func(tx store.Store) error {
 		// The pre-flight check above is a courtesy that rejects without reading the body. This one is
-		// the rule: it runs in the same transaction as the insert, so two concurrent requests cannot
-		// both see room for the last site.
-		if err := s.checkSiteLimit(ctx, tx, req.Principal); err != nil {
+		// the rule, and what makes it one is the owner lock it takes rather than the transaction it
+		// runs in: a plain COUNT under READ COMMITTED cannot see another request's uncommitted
+		// insert, so counting and inserting in one transaction let two concurrent requests both see
+		// room for the last site and both commit. store.SiteRepo.LockOwner says the rest.
+		if err := s.checkSiteLimit(ctx, tx, req.Principal, true); err != nil {
 			return err
 		}
 		created := false
@@ -440,9 +442,22 @@ func (s *Service) requireLive(ctx context.Context, siteID string) error {
 	return nil
 }
 
-func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Principal) error {
+// checkSiteLimit refuses a request that would take an owner past MaxSitesPerUser.
+//
+// serialise says whether to lock the owner first, and it is the difference between the rule and a
+// courtesy. Inside the transaction that also inserts the site it is set, so this owner's
+// count-and-create is exclusive against another request's for the rest of that transaction. The
+// pre-flight call outside the transaction passes false, both because a lock there would be released
+// before the insert it is meant to cover and because the store refuses to take one outside a
+// transaction at all.
+func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Principal, serialise bool) error {
 	if s.MaxSitesPerUser <= 0 || p.Admin {
-		return nil
+		return nil // nothing is counted, so there is nothing to serialise either
+	}
+	if serialise {
+		if err := st.Sites().LockOwner(ctx, p.UserID); err != nil {
+			return err
+		}
 	}
 	n, err := st.Sites().CountLiveByOwner(ctx, p.UserID)
 	if err != nil {
