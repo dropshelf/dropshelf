@@ -137,21 +137,25 @@ const served = "<h1>served</h1>"
 // with purged_at null is exactly what it is for, and empties the prefix the live site is serving
 // from.
 //
-// What a correct fix does to this test. The flip runs on a schedule of its own inside a
-// lifecycletest.Gap, so a fix that takes a row lock on the janitor's re-read makes the flip wait for
-// the janitor rather than deadlocking against it, and the janitor gives up waiting and finishes. The
-// two fixes the review points at then end differently and this test passes on both, because what it
-// asserts is the invariant and not which writer won:
+// The fix, and what this test says about it. Both of the deploy's status transitions are now
+// conditional on the status their own read returned: the janitor writes failed only from pending,
+// and the flip writes live only from pending. Guarding one of the two would have passed this test
+// and left the other direction open, which is a flip writing live over a deploy the janitor had
+// already failed and purged, so the store has no unconditional status write left at all.
 //
-//   - Conditional transitions, so the janitor's write no longer matches a row that has gone live.
-//     The flip wins the gap as it does here, the janitor's write matches nothing, and the site
-//     serves.
+// The flip runs on a schedule of its own inside a lifecycletest.Gap, and that is what keeps this
+// test honest across a different fix as well: a locked re-read on the janitor's side would make the
+// flip wait for the janitor rather than deadlock against it, and the janitor would give up waiting
+// and finish. The two end with different writers winning, and the assertions below are written
+// about the invariant rather than about the winner, so both pass:
+//
+//   - Conditional transitions, which is what landed. The flip wins the gap, the janitor's write
+//     matches nothing, and the site serves.
 //   - A locked re-read as well, so the flip cannot commit inside the gap at all. The janitor wins,
 //     the deploy is failed and purged, and the site is soft-deleted with nothing ever having pointed
 //     at that prefix.
 //
 // Both are the invariant holding: a site is never left pointing at a deploy whose objects are gone.
-// Only this head breaks it.
 func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	e := newPGEnv(t)
 	ctx := context.Background()
@@ -215,9 +219,10 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	require.NoError(t, e.r.RunOnce(ctx))
 	<-flipDone
 
-	// The two writers met, and these assertions say so. They are on *testing.T rather than on the
-	// recorder, so a test that stopped reproducing because its hook stopped firing fails here instead
-	// of announcing a fix.
+	// The two writers met, and these assertions say so. They are separate from the invariant
+	// assertions at the end for a reason that outlives the fix: a test that stopped driving the
+	// interleaving would otherwise pass while establishing nothing, and these are what make that a
+	// red test with an instruction in it.
 	require.True(t, e.held.Held(), "the deploy has to have parked between its pending row and its flip")
 	require.True(t, gap.Reached(),
 		"the janitor has to have reached its read-write gap on this deploy; if a fix replaced both the re-read and the write it makes, move this hook to the calls it makes instead")
@@ -228,8 +233,8 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	require.NotNil(t, serving)
 
 	if gap.Interleaved() {
-		// This head, and any fix that leaves the flip free to commit in the gap. The site was live and
-		// answering for its files while the janitor's transaction was still open, which is the whole
+		// The flip won the gap, which the fix that landed lets it do. The site was live and answering
+		// for its files while the janitor's transaction was still open, which is the whole
 		// precondition of the loss: what the janitor goes on to write, it writes over a published site.
 		require.Equal(t, store.DeployLive, flipped.Status, "the flip committed inside the janitor's read-write gap")
 		require.NotNil(t, serving.CurrentDeployID)
@@ -238,9 +243,8 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 		require.Equal(t, served, duringBody, "with the body the deploy uploaded")
 	}
 
-	// What is on the record after the tick, all of it read here rather than inside the marker below.
-	// A read that fails is a test that established nothing, and it has to say so as a failure: that is
-	// the difference between this and a defect reproducing.
+	// What is on the record after the tick, read here so that a read which fails is a failure of its
+	// own rather than a claim about the invariant that follows.
 	after, err := e.st.Sites().Get(ctx, res.Site.ID)
 	require.NoError(t, err)
 	got, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
@@ -257,33 +261,35 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	// below is the site host unable to read the objects and never this test unable to reach its store.
 	status, page := e.request(ctx, "served", "/")
 
-	lifecycletest.KnownFailing(t, "F1", "the janitor marks a live deploy failed and then purges the objects the site is serving",
-		func(k *lifecycletest.Known) {
-			if after.CurrentDeployID != nil && *after.CurrentDeployID == res.Deploy.ID {
-				// The site is still serving this deploy, so everything the site promises about it has to
-				// hold: the row says live, nothing has purged it, its objects are there, and a request
-				// for its one file is answered with that file. On this head not one of those is true.
-				assert.Equal(k, store.DeployLive, got.Status, "the janitor wrote failed over a deploy that had gone live")
-				assert.Empty(k, got.Error)
-				assert.Nil(k, got.PurgedAt, "and the purge pass in the same tick claimed it")
-				assert.NoError(k, manifestErr, "the manifest of the deploy the live site points at is gone")
-				assert.NoError(k, indexErr, "and so is index.html")
-				assert.Equal(k, http.StatusOK, status,
-					"so the live site no longer answers for its files: the site host cannot read them and says 503")
-				// The body is asserted only against a 200, so that this report carries the status a
-				// visitor got rather than a page of error HTML. The claim is unweakened: the two
-				// together are what serving the file means, and a 200 that carried anything else would
-				// fail here.
-				if status == http.StatusOK {
-					assert.Equal(k, served, page, "and answers it with the file the deploy uploaded")
-				}
-			} else {
-				// The janitor won the race, which a fix that locks its re-read makes it do. Then nothing
-				// ever pointed at the purged prefix and the visitor is owed an honest answer about a site
-				// that never published, which is a page and not an outage.
-				assert.NotEqual(k, http.StatusServiceUnavailable, status,
-					"nothing is serving this deploy, so a visitor is owed the site's own page rather than an outage")
-				assert.Nil(k, after.CurrentDeployID, "and the site points at no deploy at all")
-			}
-		})
+	if after.CurrentDeployID != nil && *after.CurrentDeployID == res.Deploy.ID {
+		// The site is still serving this deploy, so everything the site promises about it has to
+		// hold: the row says live, nothing has purged it, its objects are there, and a request for
+		// its one file is answered with that file. Before the fix not one of those was true.
+		assert.Equal(t, store.DeployLive, got.Status, "the janitor wrote failed over a deploy that had gone live")
+		assert.Empty(t, got.Error)
+		assert.Nil(t, got.PurgedAt, "and the purge pass in the same tick claimed it")
+		assert.NoError(t, manifestErr, "the manifest of the deploy the live site points at is gone")
+		assert.NoError(t, indexErr, "and so is index.html")
+		assert.Equal(t, http.StatusOK, status,
+			"so the live site no longer answers for its files: the site host cannot read them and says 503")
+		// The body is asserted only against a 200, so that a failure report carries the status a
+		// visitor got rather than a page of error HTML. The claim is unweakened: the two together
+		// are what serving the file means, and a 200 that carried anything else would fail here.
+		if status == http.StatusOK {
+			assert.Equal(t, served, page, "and answers it with the file the deploy uploaded")
+		}
+	} else {
+		// The janitor won the race, which a fix that locks its re-read would make it do. Then
+		// nothing ever pointed at the purged prefix, and this is the load-bearing claim: no site row
+		// names a deploy whose objects are gone.
+		assert.Nil(t, after.CurrentDeployID, "the site points at no deploy at all")
+		// The status is worth asserting and worth reading carefully. It is not the difference
+		// between a page and an outage: the publishing page is a 503 by design, so a live site with
+		// nothing serving would answer 503 here and be right to. What makes 503 wrong on this path
+		// is that the janitor's own pass soft-deletes a site whose first deploy it failed, and a
+		// deleted row is answered from the row itself with the site's 404 page. A 503 here would mean
+		// the row said something else.
+		assert.NotEqual(t, http.StatusServiceUnavailable, status,
+			"the janitor failed this site's only deploy and soft-deleted it, so a visitor gets its deleted page")
+	}
 }

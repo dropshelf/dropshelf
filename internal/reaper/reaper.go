@@ -276,12 +276,15 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 // failAbandoned marks one claimed deploy failed and, when its site has never had a live deploy,
 // soft-deletes the site so its slug is free at once.
 //
-// Both writes are conditional on a re-read inside the transaction. ClaimLapsedPending only moves
-// lease_until, it leaves the row pending, so the run that owns the deploy can still commit its flip
-// in the window between the claim and this write. Writing the claimed copy back would turn that live
-// deploy into a failed one, and the purge pass would then empty the very prefix the site's
-// current_deploy_id points at. The store opens transactions with BEGIN IMMEDIATE, so this read and
-// the flip's own read cannot both win.
+// Neither write is a decision made from the read above it. Both are conditional statements, and the
+// reason is the same for each: this transaction's reads take no row lock on Postgres, whose
+// transactions are READ COMMITTED, so the run that owns the deploy can commit its flip after either
+// read and before the write it feeds. ClaimLapsedPending does not close that window, it only moves
+// lease_until and leaves the row pending. Writing the claimed copy back would turn a deploy that had
+// gone live into a failed one, and the purge pass in the same tick claims a failed deploy with
+// purged_at null and empties the very prefix the site's current_deploy_id points at. An earlier
+// version of this comment rested on the store opening transactions BEGIN IMMEDIATE, which is
+// SQLite's guarantee alone and is exactly how this survived two reviews.
 //
 // It reports the slug to invalidate, empty when no site was deleted, and whether the deploy was
 // failed by this call.
@@ -295,7 +298,7 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 			return err
 		}
 		if d.Status != store.DeployPending {
-			// The run finished after the claim. The lease this claim wrote means nothing to any
+			// The run finished before this read. The lease this claim wrote means nothing to any
 			// other status, so there is nothing to undo.
 			return nil
 		}
@@ -303,8 +306,15 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 		d.Error = abandonedError
 		d.FinishedAt = &now
 		d.LeaseUntil = nil
-		if err := tx.Deploys().Update(ctx, d); err != nil {
+		fired, err := tx.Deploys().Transition(ctx, d, store.DeployPending)
+		if err != nil {
 			return err
+		}
+		if !fired {
+			// The run finished after that read: its flip has taken the deploy out of pending and the
+			// site may already be serving it. Nothing is written and nothing is deleted, which
+			// leaves this deploy to whoever owns it now.
+			return nil
 		}
 		failed = true
 		site, err := tx.Sites().Get(ctx, d.SiteID)
@@ -314,16 +324,17 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 		if err != nil {
 			return err
 		}
-		if site.CurrentDeployID != nil || site.DeletedAt != nil {
-			return nil
-		}
-		if err := tx.Sites().SoftDelete(ctx, site.ID, store.ReasonFailedFirstDeploy, now); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return nil // already deleted by someone else, and its slug is already free
-			}
+		// The read above is for the slug to invalidate. Whether the site may be freed is the
+		// statement's own condition, evaluated where it is written: a flip committing between this
+		// read and this write would otherwise have the site soft-deleted behind a deploy that had
+		// just published it, and the whole-site purge then empties it.
+		deleted, err := tx.Sites().SoftDeleteUnpublished(ctx, site.ID, store.ReasonFailedFirstDeploy, now)
+		if err != nil {
 			return err
 		}
-		slug = site.Slug
+		if deleted {
+			slug = site.Slug
+		}
 		return nil
 	})
 	if err != nil {
@@ -371,6 +382,13 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 // markPurged records that a deploy's objects are gone. The row is re-read inside the transaction
 // rather than written back from the claimed copy, so a cause the deploy's own failure path recorded
 // in between survives, and a row another replica already purged or already deleted is success.
+//
+// The write carries no status change, so the status it is conditional on is the one that read
+// returned. What the condition buys is the same thing it buys the two transitions: a row something
+// else has moved between the read and the write is not written back from this copy. It is the
+// weakest of the three cases, because both statuses this is ever called with are terminal and
+// nothing turns either back, and it is written this way because the store has no unconditional
+// status write left to reach for.
 func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool, error) {
 	marked := false
 	err := r.Store.Tx(ctx, func(tx store.Store) error {
@@ -384,15 +402,14 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 		if d.PurgedAt != nil {
 			return nil
 		}
+		was := d.Status
 		d.PurgedAt = &now
 		d.LeaseUntil = nil
-		if err := tx.Deploys().Update(ctx, d); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				return nil
-			}
+		fired, err := tx.Deploys().Transition(ctx, d, was)
+		if err != nil {
 			return err
 		}
-		marked = true
+		marked = fired
 		return nil
 	})
 	return marked, err

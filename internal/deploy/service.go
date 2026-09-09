@@ -594,7 +594,10 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 			if err == nil && prev.Status == store.DeployLive {
 				prev.Status = store.DeploySuperseded
 				prev.SupersededAt = &now
-				if err := tx.Deploys().Update(ctx, prev); err != nil {
+				// A write that does not fire means the deploy this is superseding is no longer live,
+				// so the branch's own precondition has stopped holding and there is nothing left to
+				// supersede. The site is about to point somewhere else either way.
+				if _, err := tx.Deploys().Transition(ctx, prev, store.DeployLive); err != nil {
 					return err
 				}
 			}
@@ -604,8 +607,16 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 		dep.TotalBytes = m.TotalBytes
 		dep.FinishedAt = &now
 		dep.LeaseUntil = nil
-		if err := tx.Deploys().Update(ctx, dep); err != nil {
+		// The status the re-read above returned is checked by the statement that writes, and that is
+		// the other half of the janitor's fix rather than a courtesy. This read takes no row lock, so
+		// the janitor can fail and purge this deploy after it: an unconditional write would then put
+		// a site on a prefix that is being emptied, which is the same loss from the other side.
+		fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
+		if err != nil {
 			return err
+		}
+		if !fired {
+			return errors.New("deploy is no longer pending, its lease lapsed and the janitor failed it while this flip was committing")
 		}
 		cur.CurrentDeployID = &deployID
 		// Retention counts from the newest deploy, so the window is recomputed here. The days it is
@@ -658,8 +669,16 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		fresh.Error = cause.Error()
 		fresh.FinishedAt = &now
 		fresh.LeaseUntil = nil
-		if err := s.Store.Deploys().Update(ctx, fresh); err != nil {
+		// The read above is outside any transaction, so the row can move between it and this write
+		// on either driver. The status it returned is therefore checked by the statement that
+		// writes, and a write that does not fire is the same lost acknowledgement one step later:
+		// the row is read again and the decision below is made from what it says now.
+		fired, err := s.Store.Deploys().Transition(ctx, fresh, store.DeployPending)
+		switch {
+		case err != nil:
 			s.Log.Error("could not record failed deploy", "deploy", deployID, "error", err)
+		case !fired:
+			live = s.publishedSince(ctx, deployID, cause)
 		}
 	}
 	if isNew && !live {
@@ -678,4 +697,26 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	if err := DeleteDeployObjects(octx, s.Blob, siteID, deployID); err != nil {
 		s.Log.Warn("cleanup after failed deploy incomplete, janitor will retry", "deploy", deployID, "error", err)
 	}
+}
+
+// publishedSince reads a deploy row whose status moved while its failure was being recorded, and
+// reports whether what it moved to is a publication rather than a failure this run may clean up
+// after. A read that cannot be made answers yes: the row is the only thing that says whose the
+// objects are, and guessing wrong empties the prefix a site is serving, while guessing this way
+// leaves the janitor a deploy it can claim once the lease lapses.
+func (s *Service) publishedSince(ctx context.Context, deployID string, cause error) bool {
+	again, err := s.Store.Deploys().Get(ctx, deployID)
+	if err != nil {
+		s.Log.Error("could not re-read a deploy whose status moved while its failure was recorded, leaving it to the janitor",
+			"deploy", deployID, "error", err)
+		return true
+	}
+	if again.Status == store.DeployLive {
+		s.Log.Warn("deploy went live while its failure was being recorded, leaving it alone",
+			"deploy", deployID, "error", cause)
+		return true
+	}
+	// Anything else is a status this run may act on: failed is the janitor having got there first,
+	// which its own case above already leaves alone, and pending back again is not reachable.
+	return false
 }
