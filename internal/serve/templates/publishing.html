@@ -19,9 +19,8 @@
 <main>
 {{if .Waiting}}
   <h1>Publishing <code>{{.Slug}}</code></h1>
-  {{/* True of a deploy that is still running and of one that has just gone live on another replica,
-       which this replica's cached site row has yet to catch up with. Neither is a claim about an
-       upload that may already be over. */}}
+  {{/* True of a deploy that is still running and of one that has succeeded with nothing serving it
+       yet. Neither is a claim about an upload that may already be over. */}}
   <p>This site has a deploy that is not serving yet. This page refreshes itself every two seconds.</p>
 {{else}}
   <h1>Nothing is serving <code>{{.Slug}}</code></h1>

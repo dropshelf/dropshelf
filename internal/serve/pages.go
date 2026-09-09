@@ -80,9 +80,9 @@ func errorHeaders(w http.ResponseWriter, contentType string) {
 type PublishingState string
 
 const (
-	// Deploying is a site whose newest deploy is pending or live: either a deploy is running, or one
-	// has just gone live and this replica's cached site row has not caught up with the flip. Both
-	// resolve on their own, so this is the page that waits.
+	// Deploying is a site whose newest deploy is pending or live while the site's row, read at the
+	// same moment, points at no deploy: either a deploy is running, or one has succeeded and nothing
+	// is serving it yet. Both are a deploy that is not serving, so this is the page that waits.
 	Deploying PublishingState = "deploying"
 	// UnknownDeploy is a site with no deploy this server could read a status from. It is the answer
 	// for a row with no deploy at all, which the deploy path cannot produce because a site and its

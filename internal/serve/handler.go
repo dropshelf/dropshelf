@@ -63,17 +63,59 @@ type cachedObject struct {
 	data []byte
 }
 
-// LatestDeploy reports the site's newest deploy, or store.ErrNotFound when the site has none. It is
-// read on one branch only, the site that resolves with nothing serving, so it is never on the path
-// of a request a live site answers.
-type LatestDeploy func(ctx context.Context, siteID string) (*store.Deploy, error)
+// SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
+// id, and that site's newest deploy. Both answers come from the store and neither is cached, because
+// the only branch that reads them is the branch where a cached row is what put the truth out of
+// reach. See siteAtOneMoment for the rule they are read under.
+//
+// Site answers for a soft-deleted row rather than hiding it, since a site deleted since this replica
+// cached its row is an answer and not an absence, and returns store.ErrNotFound only when the row is
+// gone. NewestDeploy returns store.ErrNotFound when the site has no deploy at all. Neither may
+// return a nil value with a nil error.
+type SiteReader interface {
+	Site(ctx context.Context, siteID string) (*store.Site, error)
+	NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error)
+}
+
+// StoreSiteReader is the one implementation of SiteReader, over the metadata store. internal/server
+// wires it and this package's own tests use it, so there is no second copy of the newest-deploy
+// selection able to drift away from the one that decides which page a visitor sees.
+type StoreSiteReader struct {
+	sites   store.SiteRepo
+	deploys store.DeployRepo
+}
+
+// NewStoreSiteReader is the only way to build one, so no two callers can wire two behaviours.
+func NewStoreSiteReader(st store.Store) StoreSiteReader {
+	return StoreSiteReader{sites: st.Sites(), deploys: st.Deploys()}
+}
+
+// Site reads the row by primary key. Sites().Get answers for a soft-deleted row, which the lookup
+// behind the slug cache does too, so the two see the same lifecycle states.
+func (s StoreSiteReader) Site(ctx context.Context, siteID string) (*store.Site, error) {
+	return s.sites.Get(ctx, siteID)
+}
+
+// NewestDeploy answers with the site's newest deploy. ListBySite is ordered newest first and covered
+// by the deploys(site_id, created_at) index, so this is one indexed row read however many deploys
+// the site has.
+func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
+	deps, err := s.deploys.ListBySite(ctx, siteID)
+	if err != nil {
+		return nil, err
+	}
+	if len(deps) == 0 {
+		return nil, store.ErrNotFound
+	}
+	return &deps[0], nil
+}
 
 // Handler serves site hosts.
 type Handler struct {
 	cfg       Config
 	sites     *SlugCache
 	manifests *ManifestCache
-	latest    LatestDeploy
+	rows      SiteReader
 	objects   *LRU[*cachedObject]
 	blob      blob.Store
 	visitor   VisitorAuth
@@ -83,11 +125,11 @@ type Handler struct {
 	sf        singleflight.Group
 }
 
-// New builds the site host. Every argument is required, latest included: without it the holding page
+// New builds the site host. Every argument is required, rows included: without it the holding page
 // would be back to guessing which state a site with nothing serving is in.
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, latest LatestDeploy, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
 	return &Handler{
-		cfg: cfg, sites: sites, manifests: manifests, latest: latest, blob: b, visitor: visitor, now: now, metrics: m, log: log,
+		cfg: cfg, sites: sites, manifests: manifests, rows: rows, blob: b, visitor: visitor, now: now, metrics: m, log: log,
 		objects: NewLRU(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
 	}
 }
@@ -140,17 +182,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w)
 		return
 	}
-	if site.DeletedAt != nil {
-		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason), When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
-		return
-	}
-	if site.ExpiresAt != nil && !now.Before(*site.ExpiresAt) {
-		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "expired", When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+	if h.answerFromRow(w, slug, site, now) {
 		return
 	}
 	if site.CurrentDeployID == nil {
-		h.nothingServing(w, r, slug, site.ID)
-		return
+		// The one state a row does not settle on its own. nothingServing establishes it from two
+		// observations of its own and answers, or hands back the row it read when that row is further
+		// along than the cached one. What comes back has a deploy serving and is neither deleted nor
+		// expired, which is why the steps below can read it the way they read any other live row.
+		site = h.nothingServing(w, r, slug, site.ID, now)
+		if site == nil {
+			return
+		}
 	}
 
 	// Step 3: manifest.
@@ -237,55 +280,168 @@ func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
 	RenderPublishing(w, d)
 }
 
-// nothingServing answers a site whose slug resolves to a row with no deploy serving. The row alone
-// cannot tell a first deploy that is running from one that failed: both leave exactly this row, and
-// they owe a visitor opposite answers, since one is worth waiting for and the other never resolves.
-// The site's newest deploy is what separates them, so it is read here rather than assumed.
+// expired reports whether the row's retention window has closed as of now.
+func expired(site *store.Site, now time.Time) bool {
+	return site.ExpiresAt != nil && !now.Before(*site.ExpiresAt)
+}
+
+// rowSettles reports whether a site row decides a request without the deploys being consulted: it is
+// soft-deleted or expired, which answerFromRow writes, or it has a deploy serving, which is served.
+// A live row with nothing serving is the only row that needs a second observation, and it is what
+// sends a request into nothingServing.
+func rowSettles(site *store.Site, now time.Time) bool {
+	return site.DeletedAt != nil || expired(site, now) || site.CurrentDeployID != nil
+}
+
+// answerFromRow writes the answer a site row gives on its own and reports whether it gave one. A
+// soft-deleted row and an expired one each say everything a visitor is owed, and neither claim
+// depends on anything outside the row.
 //
-// This is the one branch that reads it, and no request a live site answers reaches this branch: the
-// states that do are a first deploy in flight, the slug cache's TTL after that deploy went live, and
-// a failed first deploy whose soft-delete did not land. So the cost is one indexed row read on a
-// path that serves no files, which is why it needs no cache of its own.
-func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID string) {
-	dep, err := h.latest(r.Context(), siteID)
-	if err == nil && dep == nil {
-		// A nil deploy with a nil error breaks LatestDeploy's contract: a site with no deploy is
-		// store.ErrNotFound. Reading a status off the nil would panic and assuming one is what this
-		// branch exists to stop, so it takes the failure path below, where it is logged as the fault it
-		// is. It mirrors errNoPrincipal's guard on the authenticator.
-		err = fmt.Errorf("serve: latest deploy lookup returned no deploy and no error for site %s", siteID)
+// Both rows a request can be decided by go through it: the one the slug cache answered with, and the
+// one nothingServing re-read from the store. A row is judged by its own state that way, never by
+// another row's, which is the same rule the pairing below is built on.
+func (h *Handler) answerFromRow(w http.ResponseWriter, slug string, site *store.Site, now time.Time) bool {
+	switch {
+	case site.DeletedAt != nil:
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason),
+			When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		return true
+	case expired(site, now):
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "expired",
+			When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+		return true
 	}
+	return false
+}
+
+// siteMoment is the pair of observations every answer below is drawn from: one site's row and that
+// site's newest deploy, read so that both were true at the same moment. newest is nil when the site
+// has no deploy at all, which is an answer rather than a failure.
+type siteMoment struct {
+	row    *store.Site
+	newest *store.Deploy
+}
+
+// siteAtOneMoment reads that pair, and it is the whole rule this branch exists to keep:
+//
+//	an answer about a site may only combine observations that were true at the same moment.
+//
+// Two observations decide what a visitor of a site with nothing serving is owed, and the row a
+// request arrives here with is not one of them: it comes from the slug cache and may be up to that
+// cache's TTL behind the store. Pair that row with a deploy read now and the pair describes a
+// moment that never existed. A first deploy goes live on another replica, a redeploy fails behind
+// it, and this replica pairs a stale "nothing is serving" with a fresh "the newest deploy failed" and
+// tells the visitor of a live site that nothing was ever published, on a page that carries no
+// refresh and so never corrects itself.
+//
+// So both observations are re-read here, past the cache, and the order of the two reads is what
+// makes them agree. It is not interchangeable:
+//
+//   - The newest deploy is read first and the row second. sites.current_deploy_id goes from null to a
+//     deploy id once and is never written back to null while the row lives: internal/deploy sets it
+//     inside the flip transaction, and no other writer touches the column. So a row that says nothing
+//     is serving when it is read said the same at every earlier moment, the deploy read above
+//     included. Read the other way round the pair guarantees nothing, because a first deploy can go
+//     live and a redeploy fail in the gap between the two reads, which is exactly the race above.
+//   - The row is read by site id rather than by slug. A purged slug can be taken by a new site, and a
+//     row fetched by name would then answer for a different site than the deploy did.
+//
+// store.ErrNotFound can only come from the row read: NewestDeploy's is the site with no deploy, which
+// is reported as a nil newest instead. The cost is two indexed row reads on a path that serves no
+// files, which is why neither needs a cache of its own. A request for a site that is live reaches it
+// only while this replica holds a row from before the flip, and such a request drops that row, so the
+// pair is read once per stale entry rather than once per request.
+func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMoment, error) {
+	newest, err := h.rows.NewestDeploy(ctx, siteID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
+		newest = nil
+	case err != nil:
+		return siteMoment{}, fmt.Errorf("newest deploy of site %s: %w", siteID, err)
+	case newest == nil:
+		// A nil deploy with a nil error breaks SiteReader's contract: a site with no deploy is
+		// store.ErrNotFound. Reading a status off the nil would panic and assuming one is what this
+		// branch exists to stop, so it is a failure the caller logs as the fault it is. It mirrors
+		// errNoPrincipal's guard on the authenticator.
+		return siteMoment{}, fmt.Errorf("newest deploy of site %s: reader answered with no deploy and no error", siteID)
+	}
+	row, err := h.rows.Site(ctx, siteID)
+	if err != nil {
+		return siteMoment{}, fmt.Errorf("row of site %s: %w", siteID, err)
+	}
+	if row == nil {
+		return siteMoment{}, fmt.Errorf("row of site %s: reader answered with no site and no error", siteID)
+	}
+	return siteMoment{row: row, newest: newest}, nil
+}
+
+// nothingServing answers a site whose cached row has no deploy serving. The row alone cannot tell a
+// first deploy that is running from one that failed: both leave exactly this row, and they owe a
+// visitor opposite answers, since one is worth waiting for and the other never resolves. The site's
+// newest deploy is what separates them, so it is read here rather than assumed, under the rule on
+// siteAtOneMoment.
+//
+// It returns nil when it has written the answer, and a row when that row still has to be served: the
+// re-read found a deploy serving, so the cached row was simply behind. Whatever it returns, no answer
+// it gives is drawn from the cached row.
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID string, now time.Time) *store.Site {
+	m, err := h.siteAtOneMoment(r.Context(), siteID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		// The row itself is gone: the site was purged between the lookup that filled this replica's
+		// cache and now. The reaper's PurgeGrace is twice the slug cache's TTL so that this does not
+		// happen, so it is logged, and the visitor is told what is true of the name now.
+		h.log.Warn("site row is gone while its slug is still cached", "slug", slug, "site", siteID)
+		h.sites.Invalidate(slug)
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		return nil
+	case err != nil:
+		// The store did not answer, which is a dependency failure like any other on this host and gets
+		// the same 503 rather than a page that guesses at the site's state.
+		h.log.Error("site state could not be established", "slug", slug, "site", siteID, "error", err)
+		h.unavailable(w)
+		return nil
+	}
+	if rowSettles(m.row, now) {
+		// The cached row was behind: this one has a deploy serving, or the site has been deleted or has
+		// expired since. The stale entry is dropped, so the next request for this slug resolves with
+		// the row that is current rather than repeating this pair of reads, and the answer is this
+		// row's own.
+		h.sites.Invalidate(slug)
+		if h.answerFromRow(w, slug, m.row, now) {
+			return nil
+		}
+		return m.row
+	}
+	// Nothing is serving as of the row read, and the deploy was read before it, so the two describe
+	// one moment and the deploy can be judged.
+	switch {
+	case m.newest == nil:
 		// No deploy row at all. The deploy path cannot produce this, since a site and its first deploy
 		// are written in one transaction, so it is named rather than explained away, and logged for
 		// whoever has to explain it: the page carries no refresh, so this is a line per visit.
 		h.log.Warn("site has no deploy on record and nothing serving", "slug", slug, "site", siteID)
 		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
-		return
-	case err != nil:
-		// The store did not answer, which is a dependency failure like any other on this host and gets
-		// the same 503 rather than a page that guesses at the site's state.
-		h.log.Error("latest deploy lookup failed", "slug", slug, "site", siteID, "error", err)
-		h.unavailable(w)
-		return
-	}
-	switch dep.Status {
-	case store.DeployPending, store.DeployLive:
-		// Pending is a deploy in flight. Live with no current deploy on the row is the flip this
-		// replica's cached row predates, which its TTL resolves. Both are worth waiting for.
+	case m.newest.Status == store.DeployPending, m.newest.Status == store.DeployLive:
+		// Pending is a deploy in flight, which is what this state almost always is. Live with nothing
+		// serving is a deploy that succeeded and a row that does not point at it, which is worth
+		// waiting for in the same way: the page says a deploy is not serving yet, which is exactly
+		// what such a pair says, and it refreshes into whichever answer the row settles on.
 		h.publishingPage(w, PublishingData{Slug: slug, State: Deploying})
-	case store.DeployFailed:
-		// Nothing was published and nothing is on its way, so this is a 404 with the reason on it
-		// rather than a 503 that invites a retry no deploy will answer.
+	case m.newest.Status == store.DeployFailed:
+		// The one terminal claim on this branch, and the pair above is what makes it sound: the row was
+		// read after this deploy and still had nothing serving, so nothing was published and nothing is
+		// on its way. It is a 404 with the reason on it rather than a 503 that invites a retry no
+		// deploy will answer.
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "failed", DashboardURL: h.cfg.DashboardURL})
 	default:
 		// Superseded is the only status left, and a site with one and nothing serving is a shape the
 		// deploy path does not write. The page says the server cannot tell, which is the truth.
 		h.log.Warn("site has no deploy serving and its newest deploy explains neither", "slug", slug,
-			"site", siteID, "deploy", dep.ID, "status", dep.Status)
+			"site", siteID, "deploy", m.newest.ID, "status", m.newest.Status)
 		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
 	}
+	return nil
 }
 
 // unavailable is every 503 a site host gives: the authenticator, the store or the bucket did not

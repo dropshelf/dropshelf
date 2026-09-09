@@ -317,28 +317,18 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		OnChange:   slugCache.Invalidate,
 	}
 
-	// What the site host reads when a slug resolves to a site with no deploy serving: a first deploy
-	// that is running and one that failed leave the same row, and the newest deploy is what tells the
-	// two apart. ListBySite is ordered newest first and covered by the deploys(site_id, created_at)
-	// index, and a site on this branch has one or two rows, since no deploy of it has ever gone live.
-	latestDeploy := func(ctx context.Context, siteID string) (*store.Deploy, error) {
-		deps, err := st.Deploys().ListBySite(ctx, siteID)
-		if err != nil {
-			return nil, err
-		}
-		if len(deps) == 0 {
-			return nil, store.ErrNotFound
-		}
-		return &deps[0], nil
-	}
-
 	siteHandler := serve.New(
 		serve.Config{
 			DashboardURL:     cfg.Server.PublicOrigin(),
 			MaxObjectBytes:   int64(cfg.Cache.MaxObjectBytes),
 			ObjectCacheBytes: int64(cfg.Cache.MaxBytes),
 		},
-		slugCache, manifests, latestDeploy, bl, authn.visitor, now, metrics, log.With("component", "serve"))
+		// What the site host reads past its slug cache when a slug resolves to a row with no deploy
+		// serving: the row again, by id, and the site's newest deploy, which is what tells a first
+		// deploy that is running from one that failed. The reader is the serve package's own, rather
+		// than a lookup assembled here, so the selection that decides which page a visitor sees has
+		// one implementation and its tests exercise that one.
+		slugCache, manifests, serve.NewStoreSiteReader(st), bl, authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{
