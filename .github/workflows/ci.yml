@@ -63,10 +63,12 @@ jobs:
       # writes to, which a services: block could not do: MinIO needs a command to start at all, and
       # nothing there creates a bucket.
       - run: make compose-backends
-      # Runs the same two suites make test-integration runs, then reads the log back and fails if any
-      # test skipped or if either driver's conformance suite did not pass by name. A skipped test is
-      # a passing test, so without that assertion a runner whose MinIO never arrived would report
-      # success having checked nothing.
+      # Runs the same suites make test-integration runs, the two driver conformance ones and the
+      # lifecycle interleaving tests, then reads the log back and fails if a skip was unaccounted for
+      # or if either driver's conformance suite did not pass by name. A skipped test is a passing
+      # test, so without that assertion a runner whose MinIO never arrived would report success
+      # having checked nothing. The accounting is in the target: a test reproducing a defect nobody
+      # has fixed yet reports through a marked skip, and every other skip still fails this step.
       - run: make integration-strict
       - if: always()
         run: make compose-down
