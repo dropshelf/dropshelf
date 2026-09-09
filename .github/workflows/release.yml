@@ -1,0 +1,55 @@
+name: release
+
+# A v* tag publishes the image. This is the only workflow in the repository that pushes anything.
+#
+# It pushes through make image-push, the same target a person runs by hand, so the multi-architecture
+# build has one definition: the platforms, the build args and the Dockerfile stages are the target's
+# business and not this file's. VERSION and COMMIT have to be passed, here as everywhere, because
+# .dockerignore excludes .git and an image built without them reports "dev (none)" for its version.
+#
+# The image tag is the tag name unchanged, so a release built from this workflow and one built by
+# hand on the same tagged checkout produce the same name for the same commit: v0.1.0 stays v0.1.0
+# rather than becoming 0.1.0 in one place and v0.1.0 in the other. IMAGE_EXTRA_TAGS adds latest,
+# which spec 13.1 has track the newest release, on the same build, so the two tags are one digest.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # Nothing is emulated by today's Dockerfile: both build stages run on the build platform and
+      # the final stage only copies a binary in. QEMU is registered anyway, so a RUN added to that
+      # last stage later produces a slow build rather than an exec format error.
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          make image-push \
+            IMAGE="ghcr.io/${OWNER}/dropshelf" \
+            VERSION="${VERSION}" \
+            COMMIT="${COMMIT}" \
+            IMAGE_EXTRA_TAGS=latest
+        env:
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+      # Reads the published manifest list back. This is the one check that the push produced a
+      # multi-architecture index and not a single-platform image, which is what spec 13.1 asks for
+      # and what a Kubernetes cluster of mixed nodes needs.
+      - run: docker buildx imagetools inspect "ghcr.io/${OWNER}/dropshelf:${VERSION}"
+        env:
+          OWNER: ${{ github.repository_owner }}
+          VERSION: ${{ github.ref_name }}

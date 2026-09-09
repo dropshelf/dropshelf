@@ -18,6 +18,14 @@ GOLANGCI_LINT ?= $(_GOLANGCI_LINT_GOBIN)/golangci-lint
 # yes only when GOLANGCI_LINT is still the computed default above (origin "file"); anything else
 # means the caller overrode it.
 GOLANGCI_LINT_INSTALL := $(if $(filter file,$(origin GOLANGCI_LINT)),yes,no)
+# govulncheck is pinned for the same reason the linter is, and it is a sharper one: an unpinned
+# @latest makes every CI run depend on whatever was published that morning, so a release of the tool
+# can turn a branch red without a line of this repository changing. The pin lives here, beside the
+# linter's, because these two lines are the whole of this repository's tool versions and a human
+# bumping one will see the other. Dependabot cannot read a "go run" pin; putting govulncheck in
+# go.mod as a tool dependency would let it, at the cost of dragging that tool's module graph into
+# the Dockerfile's "go mod download" layer, which is not a trade worth making for a monthly bump.
+GOVULNCHECK_VERSION ?= v1.7.0
 # VERSION and COMMIT are what "dropshelf version" reports. They are derived from git here so a local
 # build and an image built from the same checkout agree, and both are overridable: the image build
 # has no repository to ask, because .dockerignore excludes .git, so it receives them as build args.
@@ -93,8 +101,10 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev \
-        compose-up compose-dex compose-down compose-wait integration-local e2e e2e-deps load
+.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render image image-push \
+        web web-deps web-test web-lint dev \
+        compose-up compose-dex compose-backends compose-down compose-wait compose-logs \
+        integration-local integration-strict e2e e2e-deps load
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -105,8 +115,13 @@ test:
 # Runs the driver conformance suites against real backends. Set DROPSHELF_TEST_POSTGRES_URL and the
 # DROPSHELF_TEST_S3_* variables (see internal/store/postgres and internal/blob/s3) before calling;
 # without them the tests for that driver skip.
+#
+# The package list is a variable because integration-strict below runs the same two packages, and
+# two lists that could disagree would make the strict variant check a suite the plain one does not.
+INTEGRATION_PKGS := ./internal/store/postgres/ ./internal/blob/s3/
+
 test-integration:
-	$(GO) test ./internal/store/postgres/ ./internal/blob/s3/ -count=1 -v
+	$(GO) test $(INTEGRATION_PKGS) -count=1 -v
 
 # Installs the pinned linter when it is missing or the wrong version, so this target behaves the
 # same on a fresh laptop and in CI. Skipped entirely when GOLANGCI_LINT was overridden (see above).
@@ -117,9 +132,27 @@ lint:
 	fi
 	$(GOLANGCI_LINT) run ./...
 
+# Reports known vulnerabilities in this module's dependencies and in the standard library of the
+# toolchain that runs it. Source mode, so a finding means the vulnerable symbol is actually reachable
+# from this code. It needs the network: the vulnerability database lives at vuln.go.dev.
+#
+# The standard library half is worth knowing about before it surprises you. Findings here follow the
+# Go release you are on, not this repository: a machine one patch behind gets a page of standard
+# library CVEs and no finding about this code at all. That is not a false positive, it is a reason to
+# update Go. CI runs this on the newest stable release rather than on the floor in go.mod, and
+# .github/workflows/ci.yml says why.
+vulncheck:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
 # Regenerates the checked-in document from the route table. A test fails when the two disagree.
 openapi:
 	$(GO) run ./cmd/dropshelf openapi > api/openapi.yaml
+
+# The drift gate: regenerate, then fail if the checked-in copy moved. A test already fails when the
+# document and the route table disagree, so this catches the other half, a generator change nobody
+# committed the output of. The diff itself is the error message.
+openapi-check: openapi
+	git diff --exit-code -- api/openapi.yaml
 
 # Renders both Kustomize overlays and asserts the spec 13.2 values in the rendered Deployment.
 # Rendering alone would pass on a Deployment with no security context and no probes at all, and CI
@@ -150,8 +183,15 @@ image:
 # image-push builds both architectures and pushes; the release workflow calls this. Every caller has
 # to pass VERSION and COMMIT, this target and the release workflow alike: .dockerignore excludes .git,
 # so a build that omits them produces an image whose "dropshelf version" reports dev and none.
+#
+# IMAGE_EXTRA_TAGS is what the release adds latest with: spec 13.1 has latest track the newest
+# release, and naming both tags on one build is what keeps them the same digest rather than two
+# builds of the same commit. It is empty by default, so a manual push publishes the version tag
+# alone and cannot move latest by accident.
+IMAGE_EXTRA_TAGS ?=
 image-push:
 	docker buildx build --platform linux/amd64,linux/arm64 --push -t $(IMAGE):$(VERSION) \
+	  $(foreach tag,$(IMAGE_EXTRA_TAGS),-t $(IMAGE):$(tag)) \
 	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
 # Brings the default stack up: MinIO, its bucket bootstrap, Postgres and one dropshelf container with
@@ -168,23 +208,72 @@ compose-dex: image
 	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
 
+# Just the backends the driver conformance suites need, from the same compose file the development
+# stack uses, so CI and a laptop test against one definition of Postgres and MinIO rather than two.
+# No app service is named, so this starts no dropshelf container and builds no image.
+#
+# minio-init is a run and not part of --wait because --wait fails on a service it was asked to start
+# that then exits, exit code 0 included: it tolerates that only for a service some other service
+# waits on with service_completed_successfully, which is how make compose-up gets away with it. run
+# gives the same one-shot with its exit code as this target's, so a bucket that could not be created
+# fails here rather than as a confusing S3 failure later.
+compose-backends:
+	$(COMPOSE) up -d --wait minio postgres
+	$(COMPOSE) run --rm minio-init
+
 # Both profiles, so one target tears down whichever stack is up, volumes included.
 compose-down:
 	COMPOSE_PROFILES=none,dex $(COMPOSE) down -v
+
+# Every container's log, whichever profile is up, on stdout. CI redirects this into a file it
+# attaches to a failed run; a person can read it directly. Both profiles are named for the reason
+# compose-down names both.
+compose-logs:
+	@COMPOSE_PROFILES=none,dex $(COMPOSE) logs --no-color
 
 # Waits for an already running stack, for a caller that did not start it itself. Set
 # COMPOSE_APP_SERVICE=dropshelf-dex and COMPOSE_PROFILES=dex for the dex profile.
 compose-wait:
 	$(COMPOSE_WAIT) $(COMPOSE_APP_SERVICE)
 
-# integration-local points Plan 2's driver suites at the running compose stack, on the published
-# ports rather than the compose network. The bucket is dropshelf-test, which minio-init creates
-# alongside the one the stack serves from, so a conformance run never touches deployed sites.
-integration-local:
+# The environment that points Plan 2's driver suites at the compose stack, on the published ports
+# rather than the compose network. The bucket is dropshelf-test, which minio-init creates alongside
+# the one the stack serves from, so a conformance run never touches deployed sites. One definition,
+# used by both targets below, because a CI run and a local run reaching different backends would
+# make each other's results meaningless.
+INTEGRATION_ENV := \
 	DROPSHELF_TEST_POSTGRES_URL='postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable' \
 	DROPSHELF_TEST_S3_ENDPOINT=http://127.0.0.1:9000 DROPSHELF_TEST_S3_BUCKET=dropshelf-test \
-	AWS_ACCESS_KEY_ID=dropshelf AWS_SECRET_ACCESS_KEY=dropshelf-secret AWS_REGION=us-east-1 \
-	$(MAKE) test-integration
+	AWS_ACCESS_KEY_ID=dropshelf AWS_SECRET_ACCESS_KEY=dropshelf-secret AWS_REGION=us-east-1
+
+# integration-local runs those suites against a stack a developer already has up.
+integration-local:
+	$(INTEGRATION_ENV) $(MAKE) test-integration
+
+# integration-strict is what CI runs, and it distrusts a green result. Both suites skip when their
+# backend variables are unset, and a skipped test is a passing test, so a job whose Postgres or
+# MinIO never arrived, or whose bucket was never created, would report success having checked
+# nothing. So the log is read back: nothing may have skipped, and both drivers' conformance suites
+# must have passed by name. TestConformance is the entry point of storetest and of blobtest alike,
+# once per package, which is why two is the number.
+#
+# The status goes through a file because the run is piped into tee, so a person watching CI sees the
+# output as it happens rather than after; pipefail would do instead, and is not in POSIX sh.
+integration-strict:
+	@log=$$(mktemp) status=$$(mktemp); \
+	trap 'rm -f "$$log" "$$status"' EXIT INT TERM; \
+	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
+	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
+	if grep -q -- '--- SKIP' "$$log"; then \
+		echo 'integration FAILED: a test skipped, which means its backend was not configured or not reachable' >&2; \
+		exit 1; \
+	fi; \
+	ran=$$(grep -c '^--- PASS: TestConformance ' "$$log" || true); \
+	if [ "$$ran" != 2 ]; then \
+		echo "integration FAILED: expected both driver conformance suites to pass, saw $$ran" >&2; \
+		exit 1; \
+	fi; \
+	echo 'integration OK: the Postgres and S3 conformance suites both ran, and nothing skipped'
 
 # Installs the browser suite's dependencies from its lockfile, and the browsers themselves.
 e2e-deps:

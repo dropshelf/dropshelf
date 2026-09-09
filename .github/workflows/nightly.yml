@@ -1,0 +1,51 @@
+name: nightly
+
+# Spec 15's acceptance gate, nightly. It is not part of ci.yml because it measures: the thresholds
+# are stated in the k6 scripts, and they are only meaningful against a stack with one vCPU and 512 MB
+# that nothing else on the host is competing with. A shared runner under a pull request's load is not
+# that, so this runs on its own, on a schedule, where a regression shows up as a failed threshold
+# rather than as a slow pull request.
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: test/e2e/package-lock.json
+      - uses: docker/setup-buildx-action@v4
+      # The dex profile, for the reason make load itself checks for it: spec 15 measures with a
+      # visitor cookie on the path, so the auth branch is part of what is being measured, and the
+      # default stack is auth.provider none, where there is no login to perform at all. The committed
+      # default ports are used, so the k6 scripts' base URLs need no override.
+      - run: make compose-dex
+      # The 50 MB fixture make load generates borrows fflate from the browser suite's dependencies,
+      # the only npm project in this tree that has it. This is npm ci rather than make e2e-deps
+      # because the browsers are not needed: k6 runs in its own container and no browser is involved.
+      - run: cd test/e2e && npm ci
+      # K6_HOST_MODE is left at its default, linux, which is what a Linux runner needs: the k6
+      # container shares the host's network namespace, so the stack's published ports are on its own
+      # loopback and the two hostnames the login chain follows are added to its hosts file. The other
+      # mode, host-gateway, is for Docker Desktop on macOS and Windows.
+      - run: make load
+      - if: failure()
+        run: make compose-logs > compose.log
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: load-failure
+          path: compose.log
+      - if: always()
+        run: make compose-down
