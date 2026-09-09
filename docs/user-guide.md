@@ -1,0 +1,281 @@
+# Using dropshelf
+
+This is the guide for the dashboard: signing in, publishing a folder, naming it, choosing how long it
+lives, and the handful of things that can go differently. Every button and every message quoted here
+is the text the screen actually shows.
+
+If you are an agent or a script rather than a person, read `/docs/agents.md` on your instance
+instead, or the OpenAPI document at `/openapi.json`.
+
+## Signing in
+
+Open the instance address, for example `https://drop.example.com`. If you have no session you get a
+short page headed **dropshelf** with the line "Sign in to deploy and manage sites." and a **Sign in**
+button, which sends you to your organisation's identity provider and back.
+
+Once you are in, the header carries the product name, your name or email with your avatar, and an
+**Account menu** holding **Tokens**, **Documentation** and **Sign out**.
+
+Two things you may see instead:
+
+- **A banner across the top** reading "Open access: this instance has no sign-in. Anyone who can
+  reach it is an admin here, and every site is open to them." That instance is configured with no
+  identity provider, so everything you do is done as one shared local account and every site is
+  readable by anyone who can reach the service. It is meant for a laptop or a trusted network.
+- **A page saying your account could not be loaded,** with a **Try again** button. That is the
+  server failing to answer, not a rejected sign-in. If the answer says the credential could not be
+  checked, the session is fine and retrying in a moment is the right move.
+
+Opening a site, as opposed to the dashboard, also needs a sign-in. The first time you follow a link
+to `something.drop.example.com` the server sends you through the identity provider and back to that
+address. One known limitation: a site embedded in an iframe on a different domain, in Confluence or
+Slack for instance, cannot complete that redirect inside the frame. Open the site once in its own tab
+and the embed works for the rest of your session.
+
+## Publishing a folder
+
+The large dashed target says **"Drag a folder or .zip here, or click to choose a folder"**, with
+"A build output folder with index.html at the top, or a zip of one." underneath it. It is a button:
+you can drag onto it, click it to open the folder picker, or reach it with the keyboard and press
+Enter or Space. Below it, "Or **choose files or a .zip**" opens the plain file picker, which is the
+easier route in browsers where the folder picker is awkward.
+
+What to drop is the *contents* of your build output, with `index.html` at the top level. That is what
+makes the site's root address serve your page: the server resolves `/` to `index.html`, so a folder
+whose `index.html` sits one directory down publishes fine but its root answers 404.
+
+Three things are dropped for you and never uploaded: `.DS_Store`, `Thumbs.db`, and anything under a
+path segment called `.git` or `node_modules`. A drop that consists of nothing else arrives empty,
+and the form says so: "There is nothing to deploy: that folder is empty, or holds only files dropshelf
+leaves out, such as .DS_Store, Thumbs.db, .git and node_modules."
+
+While the browser is walking the folder the zone reads **"Reading files"**. If the walk cannot
+finish, which happens when a file is removed underneath it or the picker did not really grant
+permission, you get "Those files could not be read: ... Try again, or zip the folder and drop the
+zip."
+
+### Folder or zip: one real difference
+
+A folder is zipped in your browser, in a background worker, and the zip is what gets uploaded. A zip
+you drop is uploaded exactly as it is and is not inspected here at all.
+
+That is the whole reason the missing-`index.html` warning appears for one and not the other. Drop a
+folder with no top-level `index.html` and the form warns before you deploy:
+
+> There is no index.html at the top level, so the site's root will answer 404. Pages under other
+> paths still work.
+
+Drop a zip with the same problem and nothing warns you. The server does notice, and records the
+warning in the deploy's manifest, but v0 has no API field carrying it, so no screen can show it.
+The deploy succeeds either way; the site's root address is what answers 404. Surfacing the server's
+own manifest warnings is a v1 item.
+
+### Choosing a name
+
+Leave the **Site name** field empty and the server generates one, in the shape `adjective-noun-NN`.
+The hint under the field says exactly that: "Leave this empty and the server picks a name."
+
+Type a name and the field checks it as you type, settling for a moment before it asks the server, so
+the answer is about the name you have finished typing. Under the field you will see one of:
+
+| What it says | What it means |
+| --- | --- |
+| Checking that name | The request is in flight. |
+| Available | Free right now. |
+| Already in use by another site. | Another live site holds it. |
+| This name is reserved on this instance. | The name is on the instance's reserved list, which covers authentication-flavoured and brand-adjacent names. |
+| This name is not valid. | The server rejected the shape. |
+| Use 1 to 63 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen. | The field itself can see the name breaks the rule, so it says the rule. |
+| That name could not be checked, so the server may still refuse it. | The availability request failed. Deploy is not blocked: the server decides in the end. |
+
+The name becomes the whole hostname, `<name>.drop.example.com`, which the field shows the domain part
+of beside it. Names cannot be changed later. A name freed by a delete or an expiry is immediately
+available to anyone.
+
+### Choosing how long it lives
+
+The fieldset is **"Keep the site for"**, and its chips are the instance's own presets, by default
+**1 day**, **7 days**, **30 days** and **90 days**, plus **Custom** and, where the instance allows
+it, **Pinned**. Each chip is a real radio button, so arrow keys move between them.
+
+- **A preset or Custom** sets a number of days. Choosing **Custom** opens a **Days** field bounded by
+  the instance maximum, with "1 to 365, the most this instance allows" beside it (365 is the
+  default; your instance may say something else). A number above the ceiling is clamped to it as you
+  type, so the field always shows what will actually be sent.
+- **Pinned** means the site never expires. It has to be pinned deliberately; nothing pins itself.
+
+Below the chips a line previews the outcome: "Expires 15 Sep 2026, 10:04" for a dated policy, or
+"Never expires while pinned".
+
+Then press **Deploy**. **Cancel**, or the **Choose something else** link beside the file summary,
+puts you back at the drop zone.
+
+### The three phases, and cancelling
+
+- **"Zipping 412 of 2,000 files"** with a bar. Only for a folder; a zip skips this.
+- **"Uploading 63%"**, the percentage coming from the upload itself.
+- **"Publishing"**, with an indeterminate bar, while the dashboard polls the server.
+
+A **Cancel** button is offered during the first two phases and not during the third. That is not an
+omission. Once the server has answered 202 it owns the deploy, and there is no call that takes it
+back.
+
+### The result
+
+A green card headed **Live**, with the full address as text and as a link, the file count and total
+size, any warnings, and three controls: **Open in a new tab**, **Copy URL**, and **Deploy another**.
+The address is on screen as selectable text as well as inside the link, so a browser that refuses
+clipboard access still leaves you something to copy by hand. **Copy URL** briefly becomes "Copied",
+or "Copy did not work" if the browser refused.
+
+### When it does not go to plan
+
+**A deploy that failed** gives a red card headed **"The deploy failed"** (or **"The update failed"**
+on the update page) with the server's own sentence for why: a limit that was exceeded, a zip that
+could not be read, a name that was taken. **Try again** keeps your files, because the likeliest
+causes are answered by changing something in the same form rather than by dropping the folder again.
+If you were updating a site that was already live, the card also says "The site is still serving its
+previous version:" and links to it, because a failed redeploy changes nothing.
+
+**A deploy the page stopped being able to follow** gives an amber card headed **"Still publishing"**:
+
+> The server accepted this deploy and owns it from here. This page stopped being able to read how it
+> is getting on: ...
+
+This is not a failure. The server has the deploy and will finish it. The card names the deploy id
+and the site so you can go and look, and offers **Check again**, which asks about that same deploy
+rather than uploading anything again, and **Start over**. Two things are worth knowing. The deploy id
+lives only on that page: no v0 screen lists deploys, so closing the tab loses it. And if the reason
+the page cannot read the deploy is that the server answered 404 for that id, **Check again** will
+answer 404 again. A live deploy is visible as the site itself, so this only really matters for a
+deploy that ends up failing.
+
+## Your sites
+
+Below the drop zone is a table headed **Your sites**, with a **Search sites** box that filters by
+name, and a **Load more** button when there are more rows than one page. The columns are **Site**,
+**Size**, **Files**, **Expiry**, **Last deploy** and the actions.
+
+With nothing to show it says "No sites yet. A drop site is a folder of static files served at its own
+address for as long as you keep it. Drop one above to start.", or "No sites match that name." when a
+search filtered everything out.
+
+**A site with no deploy serving** shows "No deploy serving yet" in the Files column and leaves Size
+and Last deploy blank. Two different states look like that, a first deploy still running and a first
+deploy that failed, and nothing in the row can tell them apart, so the row says only what it knows.
+
+### The expiry column
+
+Colour is never the only signal here. Each level has its own icon and its own sentence:
+
+| Icon | Level | What it says | When |
+| --- | --- | --- | --- |
+| ○ | Pinned | Pinned | The site has no expiry. |
+| ● | Fine | Expires in 6 days | More than the warning thresholds away. |
+| ▲ | Warning | Expires in 40 hours | Under 48 hours left, or under half the retention period. The second rule is what keeps a one-day site from being amber the moment it is created. |
+| ■ | Urgent | Expires in 8 hours | Under 24 hours left. Under a minute it reads "Expires within a minute". |
+| ✕ | Gone | Expired | The window has closed. |
+
+### What you can do to a site
+
+**Update**, **Retention** and **Delete** appear on your own rows, and on every row if you are an
+admin. Each one names its site to a screen reader, so a column of ten buttons called Delete is not
+ten identical announcements.
+
+**Update** opens a page headed "Update `<name>`" with the drop zone bound to that site. The name is
+fixed and the retention policy is not asked for again. The page says what that means before you
+start: "Retention stays unchanged and the expiry clock restarts from this deploy. The current
+version keeps serving until the new one is live." So a 7-day site redeployed today expires seven days
+from today, not from when it was first created. If the site has nothing serving yet, the second
+sentence reads "No deploy is serving yet, so the address shows a holding page until this one is
+live." instead. **Back to your sites** returns you to the list.
+
+**Retention** opens a dialog headed "Retention for `<name>`" with the same selector as the deploy
+form and the note "The expiry is counted from the last deploy." That is what the preview counts from,
+so the date you see is the date the server will use. **Save** applies it, and the dialog stays up with
+Save disabled until the list behind it has been refreshed, so you are never returned to a row still
+showing the old value. Changing retention changes retention and nothing else: it is safe to send
+while a deploy of the same site is running, and if that deploy goes live during the request the
+answer simply describes the site with its new deploy. On an instance running Postgres there is one
+narrow exception worth knowing: a retention change that commits at the exact moment a deploy of the
+same site publishes can be overwritten by that deploy, leaving the old window in place. It cannot
+affect what the site serves, and sending the change again fixes it.
+
+**Delete** opens a dialog headed "Delete `<name>`" with "This cannot be undone." and the consequence
+in full: "`<host>` will stop working within a minute, and the name becomes available to anyone." The
+confirming button repeats the name, **Delete `<name>`**, so it cannot be pressed by muscle memory
+from another row. A delete is refused with a message in the dialog while a deploy of that site is
+still running.
+
+What a visitor sees after a delete: for a short window the address answers a page headed **"This site
+was deleted"** naming the date, and once the server has purged the row, which is a few seconds later
+plus however long until the next reaper pass, the generic **"No site at this address"** page. Both
+are 404s, and neither reloads itself.
+
+### Tokens
+
+**Tokens** in the account menu opens **Personal access tokens**: "A token lets a script or an agent
+deploy as you. Send it as `Authorization: Bearer`. Tokens always expire and can be revoked here."
+
+Create one with a **Name** (something like `ci`, `laptop`, `claude`) and an **Expires in** choice,
+then **Create token**. The choices are the instance's: the list is clipped to what the instance will
+actually honour, because a longer lifetime is capped silently rather than refused, and the instance's
+own default is always among them. Most instances offer whole days, but a lifetime can be shorter than
+a day, in which case it is named in hours.
+
+The new token appears in a green panel: **"Your new token, shown once. Copy it now."**, the plaintext
+itself, **Copy token**, **Done**, and the expiry the server actually granted, which is what to trust
+if you asked for longer than the instance allows. There is no second chance to read it. That is the
+server's behaviour, not a limitation of this page: only a hash of the token is stored.
+
+The table below lists **Name**, **Token**, **Created**, **Last used**, **Expires** and **Revoke**.
+The Token column shows `odp_` and the first eight characters, which is how the token appears in a log
+or a CI variable: enough to recognise, not enough to use. Last used reads "Never used" until it has
+been, and is updated at most once a minute. The Expires column uses the same icons and thresholds as
+a site's expiry, so a credential that stopped working last month does not read like one that is still
+live.
+
+**Revoke** asks first, in a dialog headed "Revoke `<name>`" with "Anything using this token stops
+working at once. This cannot be undone.", and the confirming button names the token again.
+
+A token can do almost everything you can: deploy, redeploy, change retention, delete, read any
+site's metadata, and open a site. It cannot create or revoke tokens; that needs a session.
+
+## Keyboard and screen readers
+
+Every control is reachable and operable from the keyboard, the drop zone included. Every dialog traps
+focus while it is open, closes on Escape or a click outside, and hands focus back to whatever opened
+it; where that thing has gone, which is what a delete leaves behind, focus goes to the heading of the
+list you were working in. Every live region, the availability note, the phase name, the fresh
+plaintext, is in the page before its text changes, so the change is announced rather than missed.
+
+## If you are an admin
+
+Admins see one extra control and one extra action.
+
+**Show all sites** is a switch in the header. Turning it on adds everyone's sites to the list and an
+**Owner** column, and lets you Update, change Retention for and Delete any of them.
+
+**Disable user** appears beside an owner's email in that column, on everyone's rows but your own,
+because the server refuses to let an admin disable their own account. The dialog is headed "Disable
+`<email>`" and says what happens: "They are signed out of the dashboard at once, and a site cookie
+already in their browser keeps working until it is renewed, within half the session lifetime. Their
+sites stay up. An admin can re-enable them from the API." Whether an account is already disabled is
+not shown, because a site row carries only its owner's id, email and name; the action is idempotent,
+so disabling a disabled user changes nothing. Re-enabling is `PATCH /api/v1/admin/users/{id}` with
+`{"disabled": false}`, which the dashboard does not offer in v0.
+
+## Limits you may meet
+
+The instance caps the compressed upload, the file count, the per-file size and the total unpacked
+size. The defaults are 100 MiB compressed, 5,000 files, 25 MiB per file and 500 MiB unpacked; your
+instance may set others, and the message names the limit that was hit.
+
+The form checks what it can before it starts zipping, so you are not left waiting for a refusal. For
+a folder that is the file count, the per-file size and the total, all of which it can measure. For a
+zip it is the compressed size alone, because what is inside is unknown until the server opens it. The
+server is the authority either way, and its refusal is a message on this screen.
+
+There is one more limit that no screen shows: an instance can cap how many live sites one person may
+own, 100 by default. Nothing warns you as you approach it, so the way you find out is a deploy
+refused with 403 once you are at it. Deleting a site frees a slot at once. Admins are exempt.

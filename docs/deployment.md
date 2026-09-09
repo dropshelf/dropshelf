@@ -1,0 +1,555 @@
+# Deploying dropshelf
+
+This is the operator's guide: what has to exist before you start, what the image expects, how to
+apply the Kubernetes manifests, how to point it at an identity provider, every configuration key, how
+to run it on a single host without Kubernetes, and how to upgrade.
+
+One thing to read before anything else, because it is the trap that eats data rather than a
+preference.
+
+> **`server.spoolDir` is emptied at every startup, deliberately.** A spool file belongs to a deploy
+> that the replica which created it can no longer finish, so the directory is cleared before the
+> first request. It follows that the spool directory, the SQLite database file and the `fs` blob root
+> must be three separate directories, and that neither of the latter two may sit inside the spool.
+> Configuration validation refuses that nesting at startup and names the setting, so you cannot reach
+> it by accident any more. It used to be reachable, and the failure was silent: the server deleted
+> both, reported itself ready, served the dashboard, and failed its first deploy while the database
+> file had already been unlinked underneath the running process. Postgres and S3 keep nothing on this
+> filesystem, so a deployment on those two is not exposed at all.
+
+## 1. Prerequisites
+
+**DNS.** Two records to whatever fronts the service, usually your Ingress controller's load balancer:
+`drop.example.com` for the control plane, and a wildcard `*.drop.example.com` for the sites. A
+wildcard matches one DNS label, which is exactly what a slug is, so nothing is lost by it.
+
+**A wildcard certificate** covering both names, in a Secret called `dropshelf-tls` in the namespace.
+There are two supported ways to get it, and they are alternatives rather than layers:
+
+- **cert-manager with a DNS-01 `ClusterIssuer`.** `deploy/k8s/base/certificate.yaml` requests exactly
+  this, for the two names above, from an issuer named `letsencrypt-dns`. Edit the names and the issuer
+  reference to match your cluster. It must be DNS-01: a wildcard cannot be issued through HTTP-01 at
+  all, because there is no single host to serve the challenge from.
+- **A certificate you supply yourself,** from your own PKI or from a load balancer. Delete
+  `certificate.yaml` from the base's `resources` list and create the `dropshelf-tls` Secret out of
+  band. Leave the Ingress exactly as it is.
+
+What not to do is add a `cert-manager.io/cluster-issuer` annotation to the Ingress. That makes
+cert-manager's ingress-shim create a second `Certificate` for the same `dropshelf-tls` Secret, and two
+owners of one Secret is a conflict over renewal rather than a redundancy. The Ingress carries no
+issuer annotation in either arrangement.
+
+**Object storage.** An S3 bucket, or MinIO or another S3-compatible store. dropshelf never creates the
+bucket: create it yourself and give the instance read and write access to it. Credentials come from
+the standard AWS chain, so IRSA or workload identity on the ServiceAccount is the preferred route and
+`AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` are the fallback. The `fs` driver exists and is for a
+single host, not for a replicated deployment.
+
+**A metadata database.** SQLite is supported and is limited to one replica, because the database has
+a single writer and the volume is `ReadWriteOnce`. For more than one replica you need Postgres 14 or
+later.
+
+**An OIDC client** at your identity provider. Section 4 covers Auth0 and section 5 covers the others.
+You can also run with `auth.provider: none`, which means no sign-in at all, every request acting as
+one synthetic local admin, and every site open to anyone who can reach the service. That is a trusted
+network or an authenticating proxy in front, and the dashboard says so with a permanent banner.
+
+Kubernetes 1.28 or later.
+
+## 2. The image
+
+```
+ghcr.io/<owner>/dropshelf:<version>
+```
+
+Built for `linux/amd64` and `linux/arm64` from `gcr.io/distroless/static:nonroot`. The base carries a
+CA bundle, which OIDC discovery and S3 over HTTPS both need, and nothing else: no shell, no package
+manager, no `curl`. Its measured size when this was written was 10.0 MiB compressed and 30.1 MiB
+unpacked.
+
+- **Entrypoint** is `/dropshelf`, with the default command `serve`. The other subcommands are
+  `version`, `migrate`, `backup` and `openapi`.
+- **`DROPSHELF_CONFIG`** names the configuration file. There is no default: with the variable unset and
+  no `--config` flag, dropshelf reads no file at all and runs on defaults plus environment variables,
+  which is what lets a container be configured entirely from its environment.
+- **UID 65532**, group 65532, and the image sets `USER 65532:65532` itself. Run it with
+  `runAsNonRoot`.
+- **A read-only root filesystem** is what every deployment here uses. One writable mount is required,
+  at `server.spoolDir`, because deploys spool their uploads there. Nothing else is written.
+- **Ports** 8080 for the application and 9090 for `/metrics`. The metrics listener is separate by
+  design and `/metrics` is never routed on 8080, so an Ingress cannot expose it.
+- **No healthcheck** is defined, and one cannot be: an exec probe has nothing to run in a distroless
+  image. Use HTTP probes against `/healthz` and `/readyz`, both of which are matched by path on any
+  host, so no `Host` header trick is needed.
+- **Version reporting.** `VERSION` and `COMMIT` are build arguments, because `.dockerignore` excludes
+  `.git` and the build has no repository to ask. An image built without them reports `dev (none)`
+  from `dropshelf version` and in the `dropshelf_build_info` metric.
+
+## 3. Kubernetes
+
+`deploy/k8s/` is a Kustomize base with two overlays. The base is not a deployment target on its own:
+the ConfigMap that the Deployment mounts lives in each overlay, so the file you edit is the one your
+overlay actually applies.
+
+**Step one, the configuration.** Edit the chosen overlay's `configmap.yaml`, not the base's, because
+the base has none. Both overlays carry a complete `config.yaml` of their own, so
+`deploy/k8s/overlays/postgres/configmap.yaml` and `deploy/k8s/overlays/sqlite/configmap.yaml` are
+peers. That is deliberate: `config.yaml` is a single YAML string inside a ConfigMap, and a strategic
+merge patch cannot change one block of it without restating the whole string, so a base copy plus a
+patched copy would silently serve stale values to whoever edited the wrong one. At minimum set
+`server.baseDomain`, `server.publicBaseURL`, `server.trustedProxies`, the storage bucket and region,
+the OIDC issuer and client id, and `auth.admins.emails`.
+
+**Step two, the Secret.** It is not applied by either overlay, because applying a file of
+placeholders would be worse than having none. `deploy/k8s/base/secret.example.yaml` is a worked
+example; create the real one out of band:
+
+```bash
+kubectl -n dropshelf create secret generic dropshelf-secrets \
+  --from-literal=DROPSHELF_DATABASE_URL='postgres://dropshelf:...@host:5432/dropshelf?sslmode=require' \
+  --from-literal=DROPSHELF_AUTH_OIDC_CLIENT_SECRET='...' \
+  --from-literal=DROPSHELF_AUTH_SESSION_SECRETS="$(openssl rand -hex 32)"
+```
+
+Add `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` unless the ServiceAccount carries the identity.
+On the `sqlite` overlay, leave `DROPSHELF_DATABASE_URL` out: that overlay's `config.yaml` names the
+file on the persistent volume, an environment variable outranks the file, and a leftover key here
+would point the single replica somewhere else without saying so.
+
+**Step three, apply an overlay.**
+
+```bash
+kubectl apply -k deploy/k8s/overlays/postgres
+# or
+kubectl apply -k deploy/k8s/overlays/sqlite
+```
+
+| | `postgres` | `sqlite` |
+| --- | --- | --- |
+| Replicas | 2 | 1 |
+| Strategy | `RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` | `Recreate` |
+| Storage for metadata | The Secret's `DROPSHELF_DATABASE_URL` | A 5Gi `PersistentVolumeClaim` at `/data` |
+| PodDisruptionBudget | `minAvailable: 1` | None, on purpose: with one replica any budget blocks node drains forever |
+
+Sites are immutable and the store is shared, which is why two versions of the server can serve side
+by side for the length of a rolling update. The `sqlite` overlay cannot do that: the claim is
+`ReadWriteOnce` and the database has one writer, so the old pod has to be gone before the new one
+starts, and a rollout there is a short outage. On a CSI driver published with `fsGroupPolicy: None`,
+which does not honour the pod's `fsGroup`, that claim needs an init container to `chown /data`
+instead.
+
+**The Ingress** carries no annotations by default, because no controller is assumed. For
+ingress-nginx, add its tuning to `deploy/k8s/base/ingress.yaml`:
+
+```yaml
+nginx.ingress.kubernetes.io/proxy-body-size: 110m
+nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+```
+
+The body size must exceed `deploy.maxZipBytes`, which is 100 MiB by default. The two timeouts must
+cover `server.timeouts.upload`, 15 minutes by default, which also covers the long poll on
+`GET /deploys/{id}?wait=`. Add an `ingressClassName` if the cluster has no default class. The backend
+port is named rather than numbered in both rules, so no route there can reach the metrics listener.
+
+**The grace period and the shutdown budget go together.** `terminationGracePeriodSeconds: 60` in the
+base is sized for `server.timeouts.shutdown`, 50 seconds, which is how long an in-flight deploy gets
+after SIGTERM before it is cancelled. Shortening the grace period without shortening that budget
+kills deploys the server still believes it may finish. Validation also refuses a `timeouts.default`
+longer than `timeouts.shutdown`, because the listeners drain on the first budget and in-flight
+deploys on the second, and with the deploy budget the shorter of the two a request admitted late in
+the drain would be launched and cancelled at once.
+
+**Resources** are 250m CPU and 256Mi memory requested, with a 512Mi memory limit and no CPU limit.
+The memory limit is what the cache sizes are chosen against: the process reads its cgroup memory limit
+at startup and sets Go's soft memory limit to 80 percent of it, leaving the rest to the page cache,
+goroutine stacks and the runtime's own overhead. Setting `GOMEMLIMIT` yourself overrides that, because
+the runtime honours it before this code runs; either way the startup log carries a `memory limit` line
+naming the value and where it came from. There is no CPU limit on purpose: a limit throttles the deploy
+worker pool and the zip inflation for no benefit, since the request already reserves the share, and
+the performance targets in the design document are stated for one full vCPU.
+
+**Metrics** are annotated on the pod template for a Prometheus that discovers pods itself
+(`prometheus.io/scrape`, `port`, `path`). Under prometheus-operator, add a ServiceMonitor and a metrics
+port on the Service instead, and those annotations simply go unread. The Service publishes only
+`http`, so metrics stay inside the cluster either way.
+
+**Verifying a render** without applying it: `make k8s-render` renders both overlays and asserts the
+deployment values at their YAML paths, so a probe pointing at the wrong path or a UID with an extra
+digit fails the check rather than passing a text search.
+
+## 4. Auth0
+
+1. **Create a Regular Web Application.** Note the domain, the client id and the client secret.
+2. **Allowed Callback URLs:** `https://drop.example.com/auth/callback`.
+3. **Allowed Logout URLs:** `https://drop.example.com/`. `POST /auth/logout` clears both cookies and
+   then redirects to the provider's logout endpoint with this as the `returnTo`, which Auth0 refuses
+   unless it is allow-listed.
+4. **Configuration:**
+
+   ```yaml
+   auth:
+     provider: oidc
+     oidc:
+       issuer: https://your-tenant.eu.auth0.com/
+       clientId: your-client-id
+       requireVerifiedEmail: true
+     admins:
+       emails: [you@example.com]
+   ```
+
+   The client secret and the session secrets come from the environment, never from this file.
+
+5. **`email_verified` and enterprise connections.** dropshelf reads the standard `email_verified` claim
+   from the ID token, and a claim that is absent counts as unverified: with
+   `requireVerifiedEmail: true` such a login is refused, and it can never attach a new subject to an
+   existing account. Database and social connections carry the claim. Some enterprise connections do
+   not, and for those the fix is a post-login Action that supplies it for the connections you trust:
+
+   ```javascript
+   exports.onExecutePostLogin = async (event, api) => {
+     const trusted = ['your-enterprise-connection']
+     if (event.user.email_verified !== true && trusted.includes(event.connection.name)) {
+       api.idToken.setCustomClaim('email_verified', true)
+     }
+   }
+   ```
+
+   Note what this Action is and is not. `email_verified` is a standard claim that Auth0 already puts
+   in the ID token from the user profile, so no Action is needed to carry it across in the ordinary
+   case; this one exists only to fill it in where a connection omits it, and it is an assertion by you
+   that the connection's directory verifies addresses. It is not a namespaced custom claim, which is
+   what an Action is usually reached for and what the admin claim below needs. The alternative is
+   `requireVerifiedEmail: false`, which drops the check for every connection at once, so the Action is
+   the narrower instrument.
+
+6. **Admins from roles.** Two shapes are supported, and they are additive: a listed address, or a
+   configured claim carrying a configured value.
+
+   ```yaml
+   auth:
+     admins:
+       emails: [you@example.com]
+       claim:
+         name: https://drop.example.com/roles
+         values: [dropshelf-admin]
+   ```
+
+   The claim name has to be namespaced, because Auth0 drops unnamespaced custom claims from the ID
+   token. Add the roles with a post-login Action:
+
+   ```javascript
+   exports.onExecutePostLogin = async (event, api) => {
+     api.idToken.setCustomClaim('https://drop.example.com/roles', event.authorization?.roles ?? [])
+   }
+   ```
+
+   dropshelf accepts the claim as either a single string or an array of strings, which is how Auth0
+   roles arrive, and a match against any configured value makes the user an admin. The flag is
+   recomputed at every login and is never stored in the cookie, so removing a role takes effect the
+   next time that person signs in, and disabling the account takes effect at once.
+
+## 5. Any other OIDC provider
+
+Entra ID, Okta, Keycloak and Dex all work the same way. Three values, and only three:
+
+```yaml
+auth:
+  provider: oidc
+  oidc:
+    issuer: https://login.microsoftonline.com/<tenant>/v2.0
+    clientId: <client id>
+```
+
+with `DROPSHELF_AUTH_OIDC_CLIENT_SECRET` in the environment. The issuer must be the value whose
+`/.well-known/openid-configuration` document describes the provider; discovery runs once at startup
+and a failure is fatal, so a wrong issuer is a crash loop with a clear message rather than a broken
+login later. The flow is the authorization code flow with PKCE and a nonce, and `prompt` is left
+unset so an existing session at the provider completes silently.
+
+**Scopes** default to `[openid, profile, email]`. `email` is not optional: dropshelf identifies people
+by address, and an identity that carries no address at all is refused rather than matched against the
+other accounts that have none.
+
+**`requireVerifiedEmail`** needs the provider to put `email_verified: true` in the ID token. Absent
+counts as unverified. Entra ID does not emit the claim, so an Entra deployment either adds it through
+a claims mapping policy or sets `requireVerifiedEmail: false` and relies on the directory. Okta and
+Keycloak emit it when the user's address is verified. Dex emits it for its static password users,
+which is what the development stack relies on.
+
+**The redirect URI** to register is always `<publicBaseURL>/auth/callback`, and the post-logout URL is
+`<publicBaseURL>/`.
+
+**Restricting who may sign in** is `auth.oidc.allowedEmailDomains`, an empty list meaning any
+address. It is a domain check on the verified address, not a substitute for configuring the provider's
+own access rules.
+
+## 6. Configuration reference
+
+One YAML file, its path from `--config` or `DROPSHELF_CONFIG`. **There is no default path:** with
+neither set, dropshelf reads no file and runs on the built-in defaults plus environment overrides.
+Precedence is environment variables, then the file, then the defaults.
+
+**The environment rule.** Join the key path with underscores, split camelCase words at each
+upper-case letter keeping acronyms together, upper-case the result and prefix `DROPSHELF_`. So
+`server.baseDomain` is `DROPSHELF_SERVER_BASE_DOMAIN`, `auth.oidc.clientSecret` is
+`DROPSHELF_AUTH_OIDC_CLIENT_SECRET`, and `tokens.defaultTTL` is `DROPSHELF_TOKENS_DEFAULT_TTL`. List
+values are comma separated. Every key below has such a variable, and the table names it.
+
+Values in the file may also reference the environment as `${VAR}` or `${VAR:-default}`. The expansion
+runs over the whole file before the YAML is parsed, comments included, so naming an unset variable
+without a default is a startup error even inside a commented-out block.
+
+**Sizes** parse as binary multiples: `100MB` is 100 MiB. **Durations** use Go syntax plus `d` for a
+period of 24 hours.
+
+Validation runs at startup and reports every problem at once rather than the first. Secrets are
+redacted from logs and from the startup configuration dump.
+
+### server
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `server.baseDomain` | none, **required** | `DROPSHELF_SERVER_BASE_DOMAIN` |
+| `server.publicBaseURL` | none, **required** | `DROPSHELF_SERVER_PUBLIC_BASE_URL` |
+| `server.listen` | `:8080` | `DROPSHELF_SERVER_LISTEN` |
+| `server.metricsListen` | `:9090` | `DROPSHELF_SERVER_METRICS_LISTEN` |
+| `server.trustedProxies` | empty | `DROPSHELF_SERVER_TRUSTED_PROXIES` |
+| `server.spoolDir` | `/tmp/dropshelf` | `DROPSHELF_SERVER_SPOOL_DIR` |
+| `server.timeouts.readHeader` | `10s` | `DROPSHELF_SERVER_TIMEOUTS_READ_HEADER` |
+| `server.timeouts.idle` | `2m` | `DROPSHELF_SERVER_TIMEOUTS_IDLE` |
+| `server.timeouts.upload` | `15m` | `DROPSHELF_SERVER_TIMEOUTS_UPLOAD` |
+| `server.timeouts.longPollMax` | `1m` | `DROPSHELF_SERVER_TIMEOUTS_LONG_POLL_MAX` |
+| `server.timeouts.default` | `30s` | `DROPSHELF_SERVER_TIMEOUTS_DEFAULT` |
+| `server.timeouts.shutdown` | `50s` | `DROPSHELF_SERVER_TIMEOUTS_SHUTDOWN` |
+
+`baseDomain` is a bare hostname: no scheme, no port, no path. `publicBaseURL` must be an http or https
+URL whose hostname equals `baseDomain`, with no path other than `/`, no query and no fragment. They
+are a coupled pair and validation enforces it, because the router classifies a request by
+`baseDomain`, so the dashboard sends `Origin: <scheme>://<baseDomain>` and a `publicBaseURL` on another
+host would fail the CSRF check on every write. The origin is normalised the way a browser writes one,
+host lower-cased and the scheme's default port dropped.
+
+`trustedProxies` is a list of CIDRs whose `X-Forwarded-For` is honoured. Set it to the Ingress
+controller's pod range or client IPs never reach the logs. `metricsListen` may not be empty.
+`readHeader` and `idle` must be positive, because net/http reads zero as no limit and that leaves the
+listener open to slowloris.
+
+### database
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `database.driver` | `sqlite` | `DROPSHELF_DATABASE_DRIVER` |
+| `database.url` | `file:/data/dropshelf.db` | `DROPSHELF_DATABASE_URL` |
+| `database.autoMigrate` | `true` | `DROPSHELF_DATABASE_AUTO_MIGRATE` |
+
+`driver` is `sqlite` or `postgres`. `url` must be a URL with a scheme, `file:/data/dropshelf.db` or
+`postgres://user:pass@host/db?sslmode=require`; keyword DSNs are not supported. On `sqlite` the file
+may not be inside `server.spoolDir`. The value is never echoed in a validation error, because a URL
+carries a password.
+
+### storage
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `storage.driver` | `s3` | `DROPSHELF_STORAGE_DRIVER` |
+| `storage.s3.bucket` | none, **required for s3** | `DROPSHELF_STORAGE_S3_BUCKET` |
+| `storage.s3.region` | `eu-north-1` | `DROPSHELF_STORAGE_S3_REGION` |
+| `storage.s3.endpoint` | empty | `DROPSHELF_STORAGE_S3_ENDPOINT` |
+| `storage.s3.prefix` | empty | `DROPSHELF_STORAGE_S3_PREFIX` |
+| `storage.s3.forcePathStyle` | `false` | `DROPSHELF_STORAGE_S3_FORCE_PATH_STYLE` |
+| `storage.s3.checksums` | `auto` | `DROPSHELF_STORAGE_S3_CHECKSUMS` |
+| `storage.fs.root` | `/data/blobs` | `DROPSHELF_STORAGE_FS_ROOT` |
+
+`driver` is `s3` or `fs`. Set `endpoint` and `forcePathStyle: true` for MinIO. `checksums` is `auto`,
+`whenRequired` or `whenSupported`: `auto` means the AWS SDK's own default on AWS and `whenRequired`
+when an endpoint is set, which is what keeps older S3-compatible stores working. On `fs`, `root` may
+not be inside `server.spoolDir`.
+
+### auth
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `auth.provider` | `oidc` | `DROPSHELF_AUTH_PROVIDER` |
+| `auth.oidc.issuer` | none, **required for oidc** | `DROPSHELF_AUTH_OIDC_ISSUER` |
+| `auth.oidc.clientId` | none, **required for oidc** | `DROPSHELF_AUTH_OIDC_CLIENT_ID` |
+| `auth.oidc.clientSecret` | none, **required for oidc** | `DROPSHELF_AUTH_OIDC_CLIENT_SECRET` |
+| `auth.oidc.scopes` | `[openid, profile, email]` | `DROPSHELF_AUTH_OIDC_SCOPES` |
+| `auth.oidc.allowedEmailDomains` | empty, meaning any | `DROPSHELF_AUTH_OIDC_ALLOWED_EMAIL_DOMAINS` |
+| `auth.oidc.requireVerifiedEmail` | `true` | `DROPSHELF_AUTH_OIDC_REQUIRE_VERIFIED_EMAIL` |
+| `auth.admins.emails` | empty | `DROPSHELF_AUTH_ADMINS_EMAILS` |
+| `auth.admins.claim.name` | empty | `DROPSHELF_AUTH_ADMINS_CLAIM_NAME` |
+| `auth.admins.claim.values` | empty | `DROPSHELF_AUTH_ADMINS_CLAIM_VALUES` |
+| `auth.session.secrets` | empty, **at least one required for oidc** | `DROPSHELF_AUTH_SESSION_SECRETS` |
+| `auth.session.ttl` | `24h` | `DROPSHELF_AUTH_SESSION_TTL` |
+
+`provider` is `oidc` or `none`. Each session secret must be at least 32 bytes; the first signs and all
+of them verify, which is what makes rotation a prepend. `ttl` must be positive, and renewal happens
+past half of it.
+
+### deploy, limits and tokens
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `deploy.maxZipBytes` | `100MB` | `DROPSHELF_DEPLOY_MAX_ZIP_BYTES` |
+| `deploy.maxFiles` | `5000` | `DROPSHELF_DEPLOY_MAX_FILES` |
+| `deploy.maxFileBytes` | `25MB` | `DROPSHELF_DEPLOY_MAX_FILE_BYTES` |
+| `deploy.maxTotalBytes` | `500MB` | `DROPSHELF_DEPLOY_MAX_TOTAL_BYTES` |
+| `deploy.uploadConcurrency` | `16` | `DROPSHELF_DEPLOY_UPLOAD_CONCURRENCY` |
+| `deploy.maxConcurrentDeploys` | `4` | `DROPSHELF_DEPLOY_MAX_CONCURRENT_DEPLOYS` |
+| `deploy.leaseTTL` | `2m` | `DROPSHELF_DEPLOY_LEASE_TTL` |
+| `deploy.supersededGracePeriod` | `1m` | `DROPSHELF_DEPLOY_SUPERSEDED_GRACE_PERIOD` |
+| `limits.maxSitesPerUser` | `100` | `DROPSHELF_LIMITS_MAX_SITES_PER_USER` |
+| `tokens.defaultTTL` | `90d` | `DROPSHELF_TOKENS_DEFAULT_TTL` |
+| `tokens.maxTTL` | `365d` | `DROPSHELF_TOKENS_MAX_TTL` |
+
+`maxConcurrentDeploys` is per replica: beyond it a deploy request is refused with 503 and a
+`Retry-After`, and the client should retry, possibly against another replica. `leaseTTL` is how long a
+pending deploy's lease lives, so a replica that dies blocks redeploys to that site for about that long
+rather than forever. `limits.maxSitesPerUser` counts live sites owned, `0` disables the limit, and
+admins are exempt. Both token lifetimes must be positive and `defaultTTL` may not exceed `maxTTL`; a
+request asking for longer than `maxTTL` is capped silently, not refused, so the response's `expiresAt`
+is the authority.
+
+Unlike retention, a token lifetime is not held to whole days. `12h` is a legitimate value, and the
+server then renders it in Go's own duration format, `12h0m0s`, wherever it reports it.
+
+### retention and slugs
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `retention.default` | `7d` | `DROPSHELF_RETENTION_DEFAULT` |
+| `retention.presets` | `[1d, 7d, 30d, 90d]` | `DROPSHELF_RETENTION_PRESETS` |
+| `retention.maxCustom` | `365d` | `DROPSHELF_RETENTION_MAX_CUSTOM` |
+| `retention.allowPinned` | `true` | `DROPSHELF_RETENTION_ALLOW_PINNED` |
+| `slugs.reserved` | 26 names, see below | `DROPSHELF_SLUGS_RESERVED` |
+
+Every retention value must be a positive whole number of days, and validation enforces it: retention
+is stored and computed in whole days below the configuration, so `12h` would floor to zero and every
+new site would expire the moment it was created. `default` may not exceed `maxCustom`, and neither may
+any preset. The presets drive the dashboard's chips; the API accepts any `Nd` from `1d` to `maxCustom`,
+and `pinned` when `allowPinned` is true.
+
+The default reserved list is `www, api, admin, mail, static, assets, docs, status, auth, login,
+logout, signin, sso, oauth, account, accounts, secure, security, password, mcp, cli, dropshelf, help,
+support, it, hr`. Setting the key replaces the list rather than adding to it.
+
+### cache, reaper and log
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `cache.maxBytes` | `128MB` | `DROPSHELF_CACHE_MAX_BYTES` |
+| `cache.maxObjectBytes` | `5MB` | `DROPSHELF_CACHE_MAX_OBJECT_BYTES` |
+| `cache.manifestMaxBytes` | `40MB` | `DROPSHELF_CACHE_MANIFEST_MAX_BYTES` |
+| `reaper.interval` | `1m` | `DROPSHELF_REAPER_INTERVAL` |
+| `log.level` | `info` | `DROPSHELF_LOG_LEVEL` |
+| `log.format` | `json` | `DROPSHELF_LOG_FORMAT` |
+
+`maxObjectBytes` is the cut-off above which an object streams through uncached; it may not exceed
+`maxBytes`. `manifestMaxBytes` bounds the manifest JSON as fetched, while what the cache retains is the
+parsed manifest, which measures 1.3 to 1.6 times its own encoding: that is why the default is 40MB
+rather than something larger against a 512Mi container. `log.level` is `debug`, `info`, `warn` or
+`error`; `log.format` is `json` or `text`.
+
+### Secrets
+
+Four variables an operator supplies rather than writing into the file:
+
+| Variable | Used for |
+| --- | --- |
+| `DROPSHELF_DATABASE_URL` | `database.url`, which carries a password |
+| `DROPSHELF_AUTH_OIDC_CLIENT_SECRET` | `auth.oidc.clientSecret` |
+| `DROPSHELF_AUTH_SESSION_SECRETS` | `auth.session.secrets`, comma separated for rotation |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | The S3 driver, when not using IRSA or instance credentials |
+
+Write the client secret as a variable rather than as a `${...}` reference in the file: a client secret
+is arbitrary text that can carry characters YAML reads as syntax, and the environment override never
+passes through the YAML parser.
+
+## 7. Running without Kubernetes
+
+### The Compose stack as a single-host deployment
+
+`deploy/compose/docker-compose.yaml` is a development stack, and it is also the shortest path to a
+working single host. It runs MinIO with a bucket bootstrap, Postgres, and one dropshelf container with
+a read-only root filesystem, a `tmpfs` spool and the spec's resource ceiling. What to change before it
+is anything but a laptop:
+
+- **`server.publicBaseURL` and `server.baseDomain`** in `deploy/compose/config.yaml`, to the real
+  names. Then the DNS records from section 1, pointing at this host.
+- **TLS in front.** The container speaks plain http. Put a reverse proxy or a load balancer in front
+  of it holding the wildcard certificate, and set `publicBaseURL` to the `https://` address, which is
+  what turns the cookie prefixes and the `Secure` flag back on. Set `server.trustedProxies` to the
+  proxy's address.
+- **An identity provider.** The default profile is `auth.provider: none`, which is open access. Use
+  `deploy/compose/config.dex.yaml` as the shape of an OIDC configuration and point it at your real
+  provider.
+- **Every credential in the file.** The MinIO root user, the Postgres password, the Dex client secret
+  and the session secret in that Compose file are development values, committed on purpose because
+  they never leave a laptop. All of them have to be replaced.
+- **MinIO and Postgres.** Both keep their data in named volumes with no backup. For anything that
+  matters, point the instance at a managed database and a real bucket instead.
+
+### The single-replica shape on SQLite and local files
+
+The smallest deployment is one container, one SQLite file and a directory of blobs. It is a single
+replica by definition: SQLite has one writer, and the object cache and manifest cache are per process.
+
+```bash
+docker run --rm --read-only --tmpfs /tmp/dropshelf \
+  -e DROPSHELF_SERVER_SPOOL_DIR=/tmp/dropshelf/spool \
+  -e DROPSHELF_SERVER_BASE_DOMAIN=drop.localhost \
+  -e DROPSHELF_SERVER_PUBLIC_BASE_URL=http://drop.localhost:8080 \
+  -e DROPSHELF_DATABASE_URL=file:/tmp/dropshelf/o.db \
+  -e DROPSHELF_STORAGE_DRIVER=fs \
+  -e DROPSHELF_STORAGE_FS_ROOT=/tmp/dropshelf/blobs \
+  -e DROPSHELF_AUTH_PROVIDER=none \
+  -p 8080:8080 ghcr.io/dropshelf/dropshelf:dev serve
+```
+
+That is a throwaway: everything is on a `tmpfs` and goes with the container. Note the shape of it,
+because it is the shape a real single-host deployment needs too. **Three sibling directories.** The
+spool is `/tmp/dropshelf/spool`, the database is `/tmp/dropshelf/o.db` and the blob root is
+`/tmp/dropshelf/blobs`, and none of the three is inside another. Leaving `server.spoolDir` at its
+default of `/tmp/dropshelf` with a database at `file:/tmp/dropshelf/o.db` is the natural mistake, and
+validation refuses it by name: the spool directory is emptied at every startup, so both would be
+deleted before the first request.
+
+For something durable, mount two volumes and keep them apart from the spool:
+
+- a volume at `/data` with `DROPSHELF_DATABASE_URL=file:/data/dropshelf.db` and
+  `DROPSHELF_STORAGE_FS_ROOT=/data/blobs`, which are the defaults,
+- and a writable mount at `/tmp/dropshelf` for the spool, which may be a `tmpfs` and holds nothing that
+  has to survive.
+
+The container writes as UID 65532, so a mounted host directory has to be writable by that uid.
+
+## 8. Upgrades
+
+**Back up first.** `docs/runbook.md` has the procedure for both drivers. This is not a formality: there
+are no down migrations.
+
+**Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
+`pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once
+serialise and the second finds nothing to do. To keep schema changes out of the serving path instead,
+set `autoMigrate: false` and run `dropshelf migrate` as a Job or an init container: it applies the
+schema and exits without ever opening a listener.
+
+**The N-1 rule.** Every migration is compatible with the previous minor release's binary, because a
+rolling update runs old and new pods against the new schema at the same time. So upgrade one minor
+version at a time, and do not skip a release. On the `sqlite` overlay the question does not arise,
+since `Recreate` means the old pod is gone before the new one starts.
+
+**The upgrade itself** is a change of image tag: edit `newTag` in the base's `images` block, or set it
+on the overlay, and apply. On the `postgres` overlay this is a rolling update with no downtime, since
+sites are immutable and two versions can serve side by side. On the `sqlite` overlay it is a short
+outage.
+
+Versioning is semver. The v0 phase ships as `0.x` releases.
+
+## What is not here
+
+Deliberately absent from v0, and named so nobody goes looking: there is no Helm chart, no CLI, no MCP
+server, no rollback to a previous deploy, and no admin panel beyond disabling a user. Backups of the
+bucket are the operator's own arrangement: enable bucket versioning or replication if the organisation
+needs deleted sites to be recoverable, because dropshelf itself does not keep them.
