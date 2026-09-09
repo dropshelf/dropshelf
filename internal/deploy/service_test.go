@@ -6,9 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"sort"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -18,40 +16,11 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
-	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
-
-// gate lets a test hold every Put until released, so a deploy stays pending, and fail some or all of
-// them. failSuffix narrows the failure to the keys ending in it, which is how a test gets real
-// objects into the store before the deploy goes wrong, and holdSuffix does the same for the hold: an
-// empty one holds everything, so a deploy that has to have uploaded something before it stalls sets
-// it to the manifest, which the uploader writes last.
-type gate struct {
-	blob.Store
-	hold       chan struct{}
-	holdSuffix string
-	fail       error
-	failSuffix string
-}
-
-func (g *gate) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
-	if g.hold != nil && strings.HasSuffix(key, g.holdSuffix) {
-		// The hold gives up when the run's context does, which is what a driver that honours its
-		// context does and what lets a shutdown cancel an upload that is still in flight.
-		select {
-		case <-g.hold:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if g.fail != nil && strings.HasSuffix(key, g.failSuffix) {
-		return g.fail
-	}
-	return g.Store.Put(ctx, key, r, size, opts)
-}
 
 // leaseStore wraps a store to watch the heartbeat: it counts renewals and can fail every one of them.
 // A fixed clock writes the same lease_until every time, so counting the calls is the only way to see
@@ -148,21 +117,25 @@ func (l *lostAck) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 type env struct {
 	svc   *Service
 	st    store.Store
-	blob  *gate
+	blob  *lifecycletest.HeldBlob
 	admin auth.Principal
 	user  auth.Principal
 	now   time.Time
 }
 
 func newEnv(t *testing.T, maxConcurrent int) *env {
-	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	return newEnvOn(t, lifecycletest.SQLite(t), maxConcurrent)
+}
+
+// newEnvOn is newEnv over a store the caller chose. Every test in this file wants SQLite, which is
+// what make test can run; the interleaving tests in interleaving_test.go want the driver whose
+// transactions are READ COMMITTED, and they are the reason this takes the store rather than opening
+// one.
+func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 	ctx := context.Background()
-	require.NoError(t, db.Migrate(ctx))
 	inner, err := fs.New(t.TempDir())
 	require.NoError(t, err)
-	g := &gate{Store: inner}
+	g := lifecycletest.NewHeldBlob(inner)
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 
 	none, err := auth.NewNone(ctx, db, now)
@@ -357,7 +330,7 @@ func TestConflictsAndLimits(t *testing.T) {
 
 func TestPendingAndBusy(t *testing.T) {
 	e := newEnv(t, 1)
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 	res, err := e.create(t, e.admin, "slow", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 
@@ -372,7 +345,7 @@ func TestPendingAndBusy(t *testing.T) {
 	_, err = e.svc.Redeploy(context.Background(), site, Request{Principal: e.admin, Body: body, ContentLength: n})
 	require.ErrorIs(t, err, ErrPending)
 
-	close(e.blob.hold)
+	release()
 	e.svc.Wait()
 	d, _ := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
 	require.Equal(t, store.DeployLive, d.Status)
@@ -392,7 +365,7 @@ func TestCreateRejectsAnOversizedDirectoryBeforeReadingTheZip(t *testing.T) {
 
 func TestUploadFailureCleansUp(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.fail = errors.New("bucket on fire")
+	e.blob.Fail(errors.New("bucket on fire"), "")
 	res, err := e.create(t, e.admin, "boom", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	e.svc.Wait()
@@ -410,11 +383,11 @@ func TestUploadFailureCleansUp(t *testing.T) {
 
 func TestDeleteDuringDeployFailsTheDeploy(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 	res, err := e.create(t, e.admin, "race", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	require.NoError(t, e.st.Sites().SoftDelete(context.Background(), res.Site.ID, store.ReasonDeleted, e.now))
-	close(e.blob.hold)
+	release()
 	e.svc.Wait()
 	d, _ := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
 	require.Equal(t, store.DeployFailed, d.Status)
@@ -425,7 +398,7 @@ func TestDeleteDuringDeployFailsTheDeploy(t *testing.T) {
 // must not repoint the site at a deploy whose objects are already being removed.
 func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 	res, err := e.create(t, e.admin, "lapsed", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 
@@ -439,7 +412,7 @@ func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 	d.LeaseUntil = nil
 	require.NoError(t, e.st.Deploys().Update(ctx, d))
 
-	close(e.blob.hold)
+	release()
 	e.svc.Wait()
 
 	site, err := e.st.Sites().Get(ctx, res.Site.ID)
@@ -461,7 +434,7 @@ func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {
 	site, err := e.st.Sites().GetBySlug(ctx, "keep")
 	require.NoError(t, err)
 
-	e.blob.fail = errors.New("bucket on fire")
+	e.blob.Fail(errors.New("bucket on fire"), "")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
 	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
@@ -525,13 +498,13 @@ func TestRunAbandonsWhenItCannotRenewItsLease(t *testing.T) {
 	ls := &leaseStore{Store: e.st, fail: errors.New("db unreachable")}
 	e.svc.Store = ls
 	e.svc.LeaseTTL = 40 * time.Millisecond // four renewal intervals of 10ms
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 
 	res, err := e.create(t, e.admin, "abandoned", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return ls.renews.Load() >= 4 }, 5*time.Second, 2*time.Millisecond,
 		"the heartbeat keeps trying until the failures span a whole lease")
-	close(e.blob.hold)
+	release()
 	e.svc.Wait()
 
 	ctx := context.Background()
@@ -555,13 +528,13 @@ func TestHeartbeatRenewsTheLeaseWhileTheUploadRuns(t *testing.T) {
 	ls := &leaseStore{Store: e.st}
 	e.svc.Store = ls
 	e.svc.LeaseTTL = 40 * time.Millisecond // renewals every 10ms
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 
 	res, err := e.create(t, e.admin, "long", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return ls.renews.Load() >= 1 }, 5*time.Second, 2*time.Millisecond,
 		"a deploy still uploading past a renewal interval must renew its lease")
-	close(e.blob.hold)
+	release()
 	e.svc.Wait()
 
 	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
@@ -576,8 +549,7 @@ func TestFailedDeployRemovesTheObjectsItAlreadyUploaded(t *testing.T) {
 	e := newEnv(t, 4)
 	// Only the manifest write fails, so every entry lands first: this is the failure that leaves the
 	// most behind, and the one a cleanup has to actually do something about.
-	e.blob.fail = errors.New("bucket on fire")
-	e.blob.failSuffix = "manifest.json"
+	e.blob.Fail(errors.New("bucket on fire"), "manifest.json")
 
 	res, err := e.create(t, e.admin, "halfway", "", zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
 	require.NoError(t, err)
@@ -604,8 +576,7 @@ func TestFailedDeployRemovesTheObjectsItAlreadyUploaded(t *testing.T) {
 func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
 	e := newEnv(t, 4)
 	// Only the manifest write fails, so every entry is in the store when the failure path starts.
-	e.blob.fail = errors.New("bucket on fire")
-	e.blob.failSuffix = "manifest.json"
+	e.blob.Fail(errors.New("bucket on fire"), "manifest.json")
 	unreadable := &unreadableDeploys{Store: e.st, err: errors.New("store unreachable")}
 	e.svc.Store = unreadable
 
@@ -661,8 +632,7 @@ func TestFailureLeavesAnAlreadyFailedDeployRowAlone(t *testing.T) {
 // without cleaning anything up.
 func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.hold = make(chan struct{})
-	e.blob.holdSuffix = "manifest.json"
+	release := e.blob.Hold("manifest.json")
 	res, err := e.create(t, e.user, "slow", "", zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
 	require.NoError(t, err)
 	uploaded := func() int {
@@ -686,7 +656,7 @@ func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	_, err = e.st.Sites().GetBySlug(context.Background(), "slow")
 	require.ErrorIs(t, err, store.ErrNotFound, "a failed first deploy frees its slug")
 	require.Zero(t, uploaded(), "the objects a cancelled deploy had already uploaded are removed")
-	close(e.blob.hold)
+	release()
 }
 
 func TestShutdownWaitsForDeploysThatFinishInTime(t *testing.T) {
@@ -717,7 +687,7 @@ func drainingNow(s *Service) bool {
 // begun. Nothing here depends on hitting that window: the refusal is a state, not a race.
 func TestCreateIsRefusedWhileTheDrainIsCompleting(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.hold = make(chan struct{})
+	release := e.blob.Hold("")
 	res, err := e.create(t, e.user, "admitted", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 
@@ -737,7 +707,7 @@ func TestCreateIsRefusedWhileTheDrainIsCompleting(t *testing.T) {
 	_, err = e.st.Sites().GetBySlug(context.Background(), "refused")
 	require.ErrorIs(t, err, store.ErrNotFound, "and it leaves no row behind")
 
-	close(e.blob.hold)
+	release()
 	select {
 	case <-drained:
 	case <-time.After(10 * time.Second):
@@ -783,8 +753,8 @@ func TestCreateAndRedeployAreRefusedOnceTheDrainIsOver(t *testing.T) {
 // that can be ready and the sweep is reached by construction rather than by timing.
 func TestTrackCancelsARunThatRegistersAfterTheSweep(t *testing.T) {
 	e := newEnv(t, 4)
-	e.blob.hold = make(chan struct{})
-	defer close(e.blob.hold)
+	release := e.blob.Hold("")
+	defer release()
 	held, err := e.create(t, e.user, "held", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 

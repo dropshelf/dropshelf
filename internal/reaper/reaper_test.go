@@ -17,6 +17,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
@@ -32,65 +33,6 @@ func (f *flaky) Delete(ctx context.Context, keys []string) error {
 		return errors.New("bucket unavailable")
 	}
 	return f.Store.Delete(ctx, keys)
-}
-
-// hookStore fires a callback right after a claim returns. That is where every interesting race in
-// this package lives: a claim only moves lease_until, so the row can change between the claim and
-// the write that acts on what it returned. Tx delegates to the wrapped store, so the callbacks the
-// reaper runs inside a transaction see the real store and not this wrapper.
-type hookStore struct {
-	store.Store
-	afterClaimLapsedPending func()
-	afterClaimForPurge      func()
-	afterListBySite         func()
-}
-
-func (h *hookStore) Deploys() store.DeployRepo {
-	return &hookDeploys{DeployRepo: h.Store.Deploys(), after: h.afterClaimLapsedPending, afterList: h.afterListBySite}
-}
-
-func (h *hookStore) Sites() store.SiteRepo {
-	return &hookSites{SiteRepo: h.Store.Sites(), after: h.afterClaimForPurge}
-}
-
-type hookDeploys struct {
-	store.DeployRepo
-	after     func()
-	afterList func()
-}
-
-func (h *hookDeploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
-	out, err := h.DeployRepo.ClaimLapsedPending(ctx, now, leaseUntil, limit)
-	if h.after != nil {
-		h.after()
-	}
-	return out, err
-}
-
-func (h *hookDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	out, err := h.DeployRepo.ListBySite(ctx, siteID)
-	if h.afterList != nil {
-		h.afterList()
-	}
-	return out, err
-}
-
-type hookSites struct {
-	store.SiteRepo
-	after func()
-}
-
-func (h *hookSites) ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
-	out, err := h.SiteRepo.ClaimForPurge(ctx, deletedBefore, now, leaseUntil, limit)
-	if h.after != nil {
-		h.after()
-	}
-	return out, err
-}
-
-func once(fn func()) func() {
-	var o sync.Once
-	return func() { o.Do(fn) }
 }
 
 type env struct {
@@ -172,11 +114,11 @@ func TestExpireThenPurge(t *testing.T) {
 	// Purge happens in the same tick, after expire, so the only place the expired row is visible is
 	// between the two steps: this reads it as the purge step's claim saw it.
 	var atPurge *store.Site
-	e.r.Store = &hookStore{Store: e.st, afterClaimForPurge: once(func() {
+	e.r.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{AfterSiteClaimForPurge: lifecycletest.Once(func() {
 		var err error
 		atPurge, err = e.st.Sites().Get(ctx, s.ID)
 		require.NoError(t, err)
-	})}
+	})})
 
 	require.NoError(t, e.r.RunOnce(ctx))
 	require.NotNil(t, atPurge)
@@ -261,7 +203,7 @@ func TestJanitorLeavesADeployThatWentLive(t *testing.T) {
 	lapsed := e.now.Add(-time.Second)
 	d := e.deployWithObjects(t, s, "DRACE", store.DeployPending, &lapsed)
 
-	e.r.Store = &hookStore{Store: e.st, afterClaimLapsedPending: once(func() {
+	e.r.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{AfterDeployClaimLapsedPending: lifecycletest.Once(func() {
 		fresh, err := e.st.Deploys().Get(ctx, d.ID)
 		require.NoError(t, err)
 		fresh.Status = store.DeployLive
@@ -270,7 +212,7 @@ func TestJanitorLeavesADeployThatWentLive(t *testing.T) {
 		fresh.LeaseUntil = nil
 		require.NoError(t, e.st.Deploys().Update(ctx, fresh))
 		e.serving(t, s, d)
-	})}
+	})})
 
 	require.NoError(t, e.r.RunOnce(ctx))
 
@@ -389,9 +331,9 @@ func TestPurgeKeepsTheRowsWhenADeployStartsMidPurge(t *testing.T) {
 	e.serving(t, s, old)
 
 	lease := e.now.Add(2 * time.Minute)
-	e.r.Store = &hookStore{Store: e.st, afterListBySite: once(func() {
+	e.r.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{AfterDeployListBySite: lifecycletest.Once(func() {
 		e.deployWithObjects(t, s, "DNEW", store.DeployPending, &lease)
-	})}
+	})})
 
 	require.NoError(t, e.r.RunOnce(ctx))
 	_, err := e.st.Sites().Get(ctx, s.ID)
@@ -425,10 +367,10 @@ func TestPurgeToleratesRowsAlreadyGone(t *testing.T) {
 	s := e.site(t, "raced", &past)
 	e.deployWithObjects(t, s, "DG", store.DeployLive, nil)
 
-	e.r.Store = &hookStore{Store: e.st, afterClaimForPurge: once(func() {
+	e.r.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{AfterSiteClaimForPurge: lifecycletest.Once(func() {
 		require.NoError(t, e.st.Deploys().DeleteBySite(ctx, s.ID))
 		require.NoError(t, e.st.Sites().HardDelete(ctx, s.ID))
-	})}
+	})})
 
 	require.NoError(t, e.r.RunOnce(ctx), "rows another replica already removed are success, not an error")
 	require.Equal(t, 0, e.count(t, deploy.SitePrefix(s.ID)))

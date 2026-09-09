@@ -2,96 +2,22 @@ package api
 
 import (
 	"context"
-	"io"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// heldBlob is an object store whose Put waits until the test lets it through. Holding a deploy there
-// holds it exactly where a real one spends its time, between the pending row a request answers 202
-// with and the flip that points the site at it, and it holds it for as long as a test needs rather
-// than for as long as a sleep guesses. Nothing else about the deploy is changed: the same uploader
-// writes the same objects through the same flip once the hold is released.
-type heldBlob struct {
-	blob.Store
-	mu   sync.Mutex
-	hold chan struct{}
-}
-
-// holdPuts blocks every Put from now on and returns the release. Calling the release lets the held
-// deploy finish; f.svc.Wait then waits for its flip to commit.
-func (h *heldBlob) holdPuts() (release func()) {
-	c := make(chan struct{})
-	h.mu.Lock()
-	h.hold = c
-	h.mu.Unlock()
-	return func() {
-		h.mu.Lock()
-		if h.hold == c {
-			h.hold = nil
-		}
-		h.mu.Unlock()
-		close(c)
-	}
-}
-
-func (h *heldBlob) Put(ctx context.Context, key string, r io.Reader, size int64, opts blob.PutOptions) error {
-	h.mu.Lock()
-	hold := h.hold
-	h.mu.Unlock()
-	if hold != nil {
-		select {
-		case <-hold:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return h.Store.Put(ctx, key, r, size, opts)
-}
-
-// hookStore fires a callback the first time a handler reads a site by slug. That read is where
-// patchSite obtains the row it then writes, and it is outside any transaction, so it is the one
-// place a test can commit the concurrent deploy that makes the row stale. Everything else, Tx
-// included, delegates to the real store, so the deploy the callback drives goes through production
-// code and the write under test is the real one.
-type hookStore struct {
-	store.Store
-	afterGetBySlug func()
-}
-
-func (h *hookStore) Sites() store.SiteRepo {
-	return &hookSites{SiteRepo: h.Store.Sites(), after: h.afterGetBySlug}
-}
-
-type hookSites struct {
-	store.SiteRepo
-	after func()
-}
-
-func (h *hookSites) GetBySlug(ctx context.Context, slug string) (*store.Site, error) {
-	out, err := h.SiteRepo.GetBySlug(ctx, slug)
-	if h.after != nil {
-		h.after()
-	}
-	return out, err
-}
-
-func once(fn func()) func() {
-	var o sync.Once
-	return func() { o.Do(fn) }
-}
-
 // interleave rebuilds the handler over a store that runs fn once, right after a handler has read a
-// site by slug. The deploy service keeps the unwrapped store, so what fn drives is production.
+// site by slug. That read is where patchSite obtains the row it then writes, and it is outside any
+// transaction, so it is the one place a test can commit the concurrent deploy that makes the row
+// stale. The deploy service keeps the unwrapped store, so what fn drives is production.
 func (f *fixture) interleave(fn func()) {
 	deps := f.deps
-	deps.Store = &hookStore{Store: f.st, afterGetBySlug: once(fn)}
+	deps.Store = lifecycletest.Wrap(f.st, lifecycletest.Hooks{AfterSiteGetBySlug: lifecycletest.Once(fn)})
 	f.h = New(deps)
 }
 
@@ -115,7 +41,7 @@ func TestARetentionChangeNeverWritesTheDeployPointer(t *testing.T) {
 	t.Run("a first deploy that goes live while the change is in flight", func(t *testing.T) {
 		f := newFixture(t)
 		ctx := context.Background()
-		release := f.bl.holdPuts()
+		release := f.bl.Hold("")
 		rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites?slug=raced&retention=30d", user: "alice",
 			body: zipOf(t, map[string]string{"index.html": "<h1>live</h1>"}), contentType: "application/zip"})
 		require.Equal(t, 202, rr.Code, rr.Body.String())
@@ -158,7 +84,7 @@ func TestARetentionChangeNeverWritesTheDeployPointer(t *testing.T) {
 		ctx := context.Background()
 		first := f.deploySite(t, "alice", "swapped")
 
-		release := f.bl.holdPuts()
+		release := f.bl.Hold("")
 		rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites/swapped/deploys", user: "alice",
 			body: zipOf(t, map[string]string{"index.html": "<h1>second</h1>"}), contentType: "application/zip"})
 		require.Equal(t, 202, rr.Code, rr.Body.String())

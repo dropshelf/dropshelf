@@ -20,6 +20,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -42,7 +43,7 @@ type fixture struct {
 	st   store.Store
 	// bl is the deploy service's object store, wrapped so a test can hold a deploy where production
 	// holds it longest: between its pending row and the flip that points the site at it.
-	bl    *heldBlob
+	bl    *lifecycletest.HeldBlob
 	svc   *deploy.Service
 	now   time.Time
 	users map[string]*auth.Principal
@@ -60,7 +61,7 @@ func newFixture(t *testing.T) *fixture {
 	require.NoError(t, err)
 	// Every fixture gets the wrapper, and with nothing held it is a pass-through, so the deploys the
 	// other tests drive are unchanged.
-	bl := &heldBlob{Store: objects}
+	bl := lifecycletest.NewHeldBlob(objects)
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	for _, u := range []*store.User{
 		{ID: "ADMIN", Email: "admin@example.com", Name: "Admin", IsAdmin: true, CreatedAt: now, LastLoginAt: now},
