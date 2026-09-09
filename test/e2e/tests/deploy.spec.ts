@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { login } from '../lib/auth'
+import { deleteSiteIfPresent } from '../lib/sites'
 import { siteURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
@@ -22,6 +23,14 @@ async function pickRetention(scope: Page | Locator, name: string) {
 }
 
 test.describe.serial('deploy lifecycle', () => {
+  // The site is deleted by the last test as part of what that test asserts, but only if the file
+  // gets that far: a failure anywhere after the deploy skips the rest of a serial file, and the
+  // third test pins the site, so what would be left behind is a site that never expires. This runs
+  // whatever the tests did, and finding nothing to delete is one of the outcomes it expects.
+  test.afterAll(async ({ browser }) => {
+    await deleteSiteIfPresent(browser, slug)
+  })
+
   test('drop a zip, wait for live, open the site', async ({ page, context }) => {
     await login(page, 'admin@example.com')
     await page.getByTestId('file-input').setInputFiles({ name: 'site.zip', mimeType: 'application/zip', buffer: zipDir(fixtureDir) })
@@ -88,9 +97,12 @@ test.describe.serial('deploy lifecycle', () => {
     // internal/api/sites.go's deleteSite).
     const res = await page.request.get(`${url}/`)
     expect(res.status()).toBe(404)
-    // The generic page, not the "This site was deleted" one: SiteRepo.GetBySlug returns live rows
-    // only, so a deleted slug is simply unknown to the site host. The wording is the server's own
-    // (internal/serve/templates/notfound.html).
-    expect(await res.text()).toContain('No site at this address')
+    // The named page rather than the generic one: the site host resolves a slug with
+    // SiteRepo.GetBySlugIncludingDeleted, so a soft-deleted row still answers and says what happened
+    // to the site. The visitor is authenticated before the slug is looked at, so this is only ever
+    // shown to a member, and spec 12 already lets any member read any site. The wording is the
+    // server's own (internal/serve/templates/notfound.html); once the reaper purges the row the
+    // generic page returns, which is why this is asserted here and not a minute later.
+    expect(await res.text()).toContain('This site was deleted')
   })
 })

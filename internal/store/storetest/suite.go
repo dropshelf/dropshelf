@@ -54,6 +54,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("UserFieldWrites", func(t *testing.T) { testUserFieldWrites(t, open) })
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
+	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
@@ -364,6 +365,69 @@ func testSites(t *testing.T, open Opener) {
 	require.NoError(t, s.Sites().HardDelete(ctx, a.ID))
 	_, err = s.Sites().Get(ctx, a.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// testSiteSlugIncludingDeleted pins the lookup the site host resolves a slug with. It is the one
+// lookup that sees deleted rows, and every rule about which row it picks is here: the live row wins,
+// the newest deletion wins among the rest, and a purged name is unknown again.
+func testSiteSlugIncludingDeleted(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("del@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+
+	_, err := s.Sites().GetBySlugIncludingDeleted(ctx, "never-existed")
+	require.ErrorIs(t, err, store.ErrNotFound, "a name no row holds is not found")
+
+	first := site(u.ID, "reused")
+	require.NoError(t, s.Sites().Create(ctx, first))
+	got, err := s.Sites().GetBySlugIncludingDeleted(ctx, "reused")
+	require.NoError(t, err)
+	require.Equal(t, first.ID, got.ID, "a live row is what a live slug resolves to")
+	require.Nil(t, got.DeletedAt)
+
+	// Deleted, and now the difference from GetBySlug: the site host has to be able to say the site
+	// was deleted, and when, rather than that the name was never used.
+	deletedFirst := T.Add(time.Hour)
+	require.NoError(t, s.Sites().SoftDelete(ctx, first.ID, store.ReasonDeleted, deletedFirst))
+	_, err = s.Sites().GetBySlug(ctx, "reused")
+	require.ErrorIs(t, err, store.ErrNotFound, "GetBySlug still sees live rows only")
+	got, err = s.Sites().GetBySlugIncludingDeleted(ctx, "reused")
+	require.NoError(t, err)
+	require.Equal(t, first.ID, got.ID, "and the deleted row is what this lookup answers with")
+	require.NotNil(t, got.DeletedAt)
+	require.True(t, got.DeletedAt.Equal(deletedFirst))
+	require.Equal(t, store.ReasonDeleted, got.DeletedReason)
+
+	// A second life for the same name, deleted later. Two deleted rows now hold the slug, and the
+	// newest deletion is the one a visitor following a link just lost.
+	second := site(u.ID, "reused")
+	require.NoError(t, s.Sites().Create(ctx, second))
+	deletedSecond := T.Add(2 * time.Hour)
+	require.NoError(t, s.Sites().SoftDelete(ctx, second.ID, store.ReasonExpired, deletedSecond))
+	got, err = s.Sites().GetBySlugIncludingDeleted(ctx, "reused")
+	require.NoError(t, err)
+	require.Equal(t, second.ID, got.ID, "the most recently deleted row wins")
+	require.True(t, got.DeletedAt.Equal(deletedSecond))
+	require.Equal(t, store.ReasonExpired, got.DeletedReason, "with its own reason, not the older row's")
+
+	// The reuse case: a live row for a slug that has been deleted twice. The live row wins outright,
+	// so a site host shows the new site rather than a page about somebody else's deletion.
+	third := site(u.ID, "reused")
+	require.NoError(t, s.Sites().Create(ctx, third))
+	got, err = s.Sites().GetBySlugIncludingDeleted(ctx, "reused")
+	require.NoError(t, err)
+	require.Equal(t, third.ID, got.ID, "the live row wins over every deleted one")
+	require.Nil(t, got.DeletedAt)
+
+	// And what the reaper leaves behind. With every row purged the name is unknown again, which is
+	// the generic page returning rather than a defect.
+	require.NoError(t, s.Sites().SoftDelete(ctx, third.ID, store.ReasonDeleted, T.Add(3*time.Hour)))
+	for _, id := range []string{first.ID, second.ID, third.ID} {
+		require.NoError(t, s.Sites().HardDelete(ctx, id))
+	}
+	_, err = s.Sites().GetBySlugIncludingDeleted(ctx, "reused")
+	require.ErrorIs(t, err, store.ErrNotFound, "a purged name is not found again")
 }
 
 func testSiteListing(t *testing.T, open Opener) {

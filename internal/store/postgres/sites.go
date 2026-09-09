@@ -70,6 +70,17 @@ func (r *sites) GetBySlug(ctx context.Context, slug string) (*store.Site, error)
 	return scanSite(r.q.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE slug = $1 AND deleted_at IS NULL`, slug))
 }
 
+// GetBySlugIncludingDeleted answers the site host's lookup: the live row when there is one, else the
+// newest deleted one. The first sort key is a boolean, false for a live row, so ascending puts that
+// row ahead of every deleted one, and sites_slug_live allows at most one of them, so nothing after
+// the first key can change the answer when a live row exists. Among deleted rows the second key
+// orders by deleted_at descending; their deleted_at is never null, so the driver's choice of where
+// nulls sort never comes into it.
+func (r *sites) GetBySlugIncludingDeleted(ctx context.Context, slug string) (*store.Site, error) {
+	return scanSite(r.q.QueryRowContext(ctx, `SELECT `+siteCols+` FROM sites WHERE slug = $1
+		ORDER BY (deleted_at IS NOT NULL), deleted_at DESC LIMIT 1`, slug))
+}
+
 func (r *sites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
 	var n int
 	err := r.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM sites WHERE owner_id = $1 AND deleted_at IS NULL`, ownerID).Scan(&n)

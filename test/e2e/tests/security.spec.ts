@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
+import { deleteSiteIfPresent } from '../lib/sites'
 import { baseURL, siteURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
@@ -25,15 +26,10 @@ test.describe.serial('a site cannot act on the control plane', () => {
     await page.close()
   })
 
+  // The same teardown the deploy file uses, and for the same reason: the deploy above can fail after
+  // the site exists, and then there is a site to remove and no test left to remove it.
   test.afterAll(async ({ browser }) => {
-    const page = await browser.newPage()
-    await login(page, 'admin@example.com')
-    await page.getByRole('row', { name: new RegExp(slug) }).getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('dialog').getByRole('button', { name: `Delete ${slug}` }).click()
-    // The row going is the delete having landed. Closing the page on the click alone would race the
-    // request the dialog sent, and a cancelled delete leaves the site behind for every later run.
-    await expect(page.getByRole('row', { name: new RegExp(slug) })).toHaveCount(0)
-    await page.close()
+    await deleteSiteIfPresent(browser, slug)
   })
 
   test('a cross-origin form POST is rejected before it does anything', async ({ page }) => {
@@ -57,7 +53,15 @@ test.describe.serial('a site cannot act on the control plane', () => {
     // differs by browser, so navigating this page over it would be a race rather than a test.
     const dashboard = await page.context().newPage()
     await dashboard.goto('/tokens')
-    await expect(dashboard.getByRole('heading', { name: 'Personal access tokens' })).toBeVisible()
+    // The list having loaded, rather than the page having rendered. The heading is on screen while
+    // the read is still in flight and when it has failed (web/src/pages/Tokens.tsx), so waiting for
+    // it and then asserting absence would pass having never seen a token list, which is the emptiest
+    // possible way for a security case to be green. The table and the empty-state line are each
+    // rendered only from a successful read, so one of the two on screen is the list itself, and only
+    // then does no row named stolen mean that nothing was created.
+    const list = dashboard.getByRole('table')
+    const empty = dashboard.getByText('No tokens yet')
+    await expect(list.or(empty)).toBeVisible()
     await expect(dashboard.getByRole('row', { name: /stolen/ })).toHaveCount(0)
     await dashboard.close()
   })

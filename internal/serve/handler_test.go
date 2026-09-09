@@ -67,7 +67,11 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 		require.NoError(t, err)
 		visitor = OpenVisitor{Auth: none}
 	}
-	sites := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) { return db.Sites().GetBySlug(ctx, slug) }, time.Second, nowFn)
+	// The lookup the server wires in internal/server/app.go, which is the one that sees deleted rows:
+	// a fixture on GetBySlug would leave the handler's deleted branch unreachable here and pass.
+	sites := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
+		return db.Sites().GetBySlugIncludingDeleted(ctx, slug)
+	}, time.Second, nowFn)
 	manifests := NewManifestCache(b, 1<<20, nil)
 	// The outage test drives the handler's error logging on purpose, so the logger is discarded to
 	// keep a passing run's output clean.
@@ -451,8 +455,18 @@ func TestServeSiteStates(t *testing.T) {
 	f.h.sites.Invalidate("gone")
 	rr = f.get("GET", "gone", "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "No site at this address", "deleted rows are invisible by slug, so the generic page shows")
+	require.Contains(t, rr.Body.String(), "This site was deleted", "a visitor who followed a link is told what happened to it")
+	require.Contains(t, rr.Body.String(), f.now.Format(time.RFC1123), "and when")
 	requirePageHeaders(t, rr)
+
+	// The same name deployed again. The live row wins over the deletion it replaced, so the answer is
+	// about the new site: it has no deploy yet, which is the publishing page rather than any 404.
+	reused := &store.Site{ID: "R", Slug: "gone", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Sites().Create(ctx, reused))
+	f.h.sites.Invalidate("gone")
+	rr = f.get("GET", "gone", "/", nil)
+	require.Equal(t, 503, rr.Code, "the reused slug resolves to the new site, not to the old deletion")
+	require.NotContains(t, rr.Body.String(), "This site was deleted")
 }
 
 func TestServeChallengesUnauthenticated(t *testing.T) {

@@ -264,8 +264,13 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
 	}
 
+	// The site host's lookup, which is the one that sees deleted rows: a visitor who followed a link
+	// to a site that has since been deleted is told that, rather than that the name was never used
+	// (spec 5.2). The control plane keeps GetBySlug, where a deleted row is invisible and the name is
+	// free again. The visitor is authenticated before this runs, so the deletion is named only to a
+	// member, and spec 12 already lets any member read any site.
 	slugCache := serve.NewSlugCache(func(ctx context.Context, s string) (*store.Site, error) {
-		return st.Sites().GetBySlug(ctx, s)
+		return st.Sites().GetBySlugIncludingDeleted(ctx, s)
 	}, slugCacheTTL, now)
 	manifests := serve.NewManifestCache(bl, int64(cfg.Cache.ManifestMaxBytes), metrics)
 

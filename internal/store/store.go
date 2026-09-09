@@ -142,6 +142,26 @@ type SiteRepo interface {
 	Create(ctx context.Context, s *Site) error // ErrConflict when the slug has a live row
 	Get(ctx context.Context, id string) (*Site, error)
 	GetBySlug(ctx context.Context, slug string) (*Site, error) // live rows only
+	// GetBySlugIncludingDeleted returns the live row for a slug when there is one, and otherwise the
+	// most recently soft-deleted row that holds it. ErrNotFound when no row of either kind does.
+	//
+	// It exists for the site host, which has to be able to tell a visitor that a site was deleted
+	// rather than that it never existed (spec 5.2). GetBySlug cannot serve that page, because its
+	// live-rows-only contract makes a deleted row indistinguishable from an unknown name, and that
+	// contract is what the control plane depends on: an invisible deleted row is what frees the slug
+	// for a new site, which the delete dialog promises. So this is a second lookup rather than a
+	// change to that one, and the two are read by different callers.
+	//
+	// The live row wins, so a slug someone has since reused shows the new site and never the deletion
+	// it replaced; a slug can hold only one live row, which each driver's partial unique index
+	// enforces, so that rule always names a single answer. Among deleted rows the newest deletion
+	// wins, because that is the one a visitor followed a link to.
+	//
+	// The deleted row is not permanent: the reaper purges it once the grace period has passed, and
+	// from then on this lookup answers ErrNotFound and the site host serves the generic "no site at
+	// this address" page. That is correct rather than a regression, and worth knowing when reading
+	// the site host's tests: the named page is what a recent deletion gets, not a forever one.
+	GetBySlugIncludingDeleted(ctx context.Context, slug string) (*Site, error)
 	ListByOwner(ctx context.Context, ownerID string, opts ListOptions) (Page[Site], error)
 	ListAll(ctx context.Context, opts ListOptions) (Page[Site], error)
 	CountLiveByOwner(ctx context.Context, ownerID string) (int, error)
