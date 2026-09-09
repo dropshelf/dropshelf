@@ -17,12 +17,21 @@ import (
 // This file holds the branch-final review's findings F1b, F3b, F4b and F5b, one test each. They are
 // reproductions and not fixes: each drives the interleaving the finding describes and asserts the
 // invariant it breaks, and each reports through lifecycletest.KnownFailing, so the failure is on the
-// record without a red suite. Read KnownFailing's comment for what its three outcomes mean.
+// record without a red suite. Read KnownFailing's comment for what its four outcomes mean.
 //
-// Inside a KnownFailing body the reads a test needs to get to its assertions use require, so the
-// body stops rather than dereferencing something that is not there, and the assertions about the
-// defect itself use assert, so the report carries every invariant that is broken rather than only
-// the first one.
+// Two rules run through all of them.
+//
+// The two kinds of assertion are split. Everything a test needs in order to assert anything at all
+// goes against *testing.T and fails loudly: the arrangement, the witness that the interleaving
+// happened, and every read of a row or an object. Only the invariants that define the defect go
+// against the recorder. A prerequisite that went to the recorder would turn a database error during
+// setup into a marked skip, which is the very shape these tests exist to catch.
+//
+// Each has to pass on the correct fix as well as fail on this head, so the other operation is
+// scheduled independently and waited for with a bound, through lifecycletest.Gap. A fix that
+// serialises the two operations then completes rather than deadlocking against the test, and the
+// assertions are written about the outcome rather than about which writer won. Each test says what
+// the fix its finding points at does to it.
 //
 // Which driver each finding needs is decided per finding and not for symmetry. F1b is a fault in the
 // order of two reads and a write, so it reproduces on SQLite and stays hermetic. The other three are
@@ -65,29 +74,48 @@ func (f *flipAck) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 // writes failed over the superseded row, and then soft-deletes the site unconditionally because this
 // was a first deploy: a site somebody has successfully published becomes unavailable, and eligible
 // for whole-site purging.
+//
+// What a correct fix does to this test: it passes. The fix is in fail's own reasoning rather than in
+// any lock, so nothing here can deadlock against it. A handler that treats a superseded deploy the
+// way it already treats a live one leaves the row alone and leaves the site alone, and all three
+// assertions below turn true at once. Measured rather than reasoned: with that one case added to the
+// status switch this test reports "F1b no longer reproduces" and passes.
 func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	// The second replica: the same store and object store, its own service, its own request.
 	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
 
-	// What the second replica published, read at the moment the failure handler is about to read the
-	// deploy row. Captured rather than asserted here, because this hook runs on the run's goroutine.
+	// The second replica's redeploy, published while the failure handler is stopped at its re-read of
+	// the deploy row. It runs on a schedule of its own like the other three, and the reason is a fix
+	// this finding invites: the handler's read and write are outside any transaction today, and a fix
+	// that put them in one under a row lock would have the redeploy's own flip waiting on that lock.
+	// Inline, that would be a deadlock; here the bound ends it and the handler finishes.
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var orderErr, secondErr error
 	var second *Result
-	var secondErr error
 	var atFailure *store.Site
-	var firstAtFailure *store.Deploy
-	hooked := lifecycletest.Wrap(e.st, lifecycletest.Hooks{BeforeDeployGet: lifecycletest.Once(func() {
+	redeployDone := make(chan struct{})
+	// The body is built here rather than on the goroutine, because zipBody asserts on t and only the
+	// test's own goroutine may do that.
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	go func() {
+		defer close(redeployDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
 		site, err := e.st.Sites().GetBySlug(ctx, "late")
 		if err != nil {
 			secondErr = err
 			return
 		}
-		body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
 		second, secondErr = other.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 		other.Wait()
 		atFailure, _ = e.st.Sites().Get(ctx, site.ID)
-	})})
+	}()
+	hooked := lifecycletest.Wrap(e.st, lifecycletest.Hooks{BeforeDeployGet: lifecycletest.Once(func() { gap.Reach() })})
 	ack := &flipAck{Store: hooked, err: errors.New("commit ack lost")}
 	e.svc.Store = ack
 
@@ -99,31 +127,40 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 	ack.armed.Store(true)
 	release()
 	e.svc.Wait()
-	firstAtFailure, _ = e.st.Deploys().Get(ctx, first.Deploy.ID)
+	<-redeployDone
 
 	// The interleaving happened, and these assertions say so. They are on *testing.T rather than on
 	// the recorder, so a test that stopped reproducing because its hook stopped firing fails here
-	// instead of announcing a fix.
+	// instead of announcing a fix, and a read that could not be made fails here rather than reporting
+	// a defect it never observed.
 	require.True(t, e.blob.Held(), "the first deploy has to have parked between its pending row and its flip")
+	require.True(t, gap.Reached(),
+		"the failure handler has to have reached its re-read of the deploy row; if a fix replaced that read, move this hook to the call it makes instead")
+	require.NoError(t, orderErr, "the redeploy must not be sent before the handler is at that read")
 	require.NoError(t, secondErr, "the second replica's redeploy is the successful publication this is about")
 	require.NotNil(t, second)
-	require.NotNil(t, atFailure)
-	require.NotNil(t, atFailure.CurrentDeployID)
-	require.Equal(t, second.Deploy.ID, *atFailure.CurrentDeployID,
-		"before the failure handler read anything, the site was serving the later deploy")
-	require.Nil(t, atFailure.DeletedAt, "and the site was live at that moment")
-	require.NotNil(t, firstAtFailure)
+	if gap.Interleaved() {
+		// This head, and any fix that leaves the handler's read outside a transaction: the site was
+		// serving the later deploy before the handler had read anything at all.
+		require.NotNil(t, atFailure)
+		require.NotNil(t, atFailure.CurrentDeployID)
+		require.Equal(t, second.Deploy.ID, *atFailure.CurrentDeployID,
+			"before the failure handler read anything, the site was serving the later deploy")
+		require.Nil(t, atFailure.DeletedAt, "and the site was live at that moment")
+	}
+
+	firstAtFailure, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	site, err := e.st.Sites().GetBySlugIncludingDeleted(ctx, "late")
+	require.NoError(t, err)
+	// A soft-deleted row is what the reaper's whole-site purge claims, and that pass empties the site
+	// prefix and removes every row, so this is a lost site and not a lost field.
+	graced := e.now.Add(time.Hour)
+	claimed, err := e.st.Sites().ClaimForPurge(ctx, graced, graced, graced.Add(time.Minute), 10)
+	require.NoError(t, err)
 
 	lifecycletest.KnownFailing(t, "F1b", "a late first-deploy failure deletes a site a later deploy published",
 		func(k *lifecycletest.Known) {
-			site, err := e.st.Sites().GetBySlugIncludingDeleted(ctx, "late")
-			require.NoError(k, err)
-			// A soft-deleted row is what the reaper's whole-site purge claims, and that pass empties
-			// the site prefix and removes every row, so this is a lost site and not a lost field.
-			graced := e.now.Add(time.Hour)
-			claimed, err := e.st.Sites().ClaimForPurge(ctx, graced, graced, graced.Add(time.Minute), 10)
-			require.NoError(k, err)
-
 			assert.Nil(k, site.DeletedAt, "the site the later deploy published is soft-deleted")
 			assert.NotEqual(k, store.ReasonFailedFirstDeploy, site.DeletedReason)
 			assert.Empty(k, claimed, "and it is on the reaper's whole-site purge list")
@@ -143,6 +180,16 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 // whole-row write the flip makes from what it read. SQLite opens every transaction BEGIN IMMEDIATE,
 // so the same test there would block its own pin behind the flip's transaction rather than
 // demonstrate anything.
+//
+// What a correct fix does to this test: it passes, on either of the two shapes, and this is the one
+// of the five where the arrangement had to earn that. The fix the production comment names is a
+// locked re-read in the store, and under it the pin blocks on the flip's transaction rather than
+// landing in the gap. So the pin runs on its own goroutine and the gap is bounded: the flip stops
+// waiting, commits, and the pin applies afterwards and survives. A field-scoped write for the
+// pointer instead lets the pin land in the gap as it does here, and survive because the flip's write
+// no longer carries the retention columns. Both end with the pin in the row, which is what this
+// asserts. Measured on the locked re-read, which is the shape that would have deadlocked the
+// previous version of this test.
 func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -156,14 +203,33 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 	require.NotNil(t, site.ExpiresAt, "the site starts on a 30 day policy")
 	require.NotNil(t, site.RetentionDays)
 
-	// The pin lands inside the flip's read-write gap, through the field-scoped write the retention
-	// endpoint uses, which is the write that answers the user 200.
-	var pinErr error
+	// The pin is the field-scoped write the retention endpoint answers 200 from, and it runs on a
+	// schedule of its own: a fix that locks the flip's re-read makes it wait for the flip, and this is
+	// what keeps that from being a deadlock.
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var orderErr, pinErr error
 	var pinned *store.Site
-	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true, AfterSiteGet: lifecycletest.Once(func() {
+	pinDone := make(chan struct{})
+	go func() {
+		defer close(pinDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
 		pinErr = db.Sites().SetRetention(ctx, site.ID, nil, nil, e.now)
 		pinned, _ = db.Sites().Get(ctx, site.ID)
-	})})
+	}()
+
+	// One hook at both ends of the flip's read-write gap on the site row, so a fix that replaces the
+	// re-read still leaves the write firing it, and the pin still lands inside the gap it is about.
+	atGap := lifecycletest.Once(func() { gap.Reach() })
+	atSite := func(s *store.Site) {
+		if s != nil && s.ID == site.ID {
+			atGap()
+		}
+	}
+	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true, AfterSiteGet: atSite, BeforeSiteUpdate: atSite})
 
 	release := e.blob.Hold("")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
@@ -171,30 +237,40 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 	require.NoError(t, err)
 	release()
 	e.svc.Wait()
+	<-pinDone
 
 	require.True(t, e.blob.Held(), "the redeploy has to have parked before its flip")
+	require.True(t, gap.Reached(),
+		"the flip has to have reached its read-write gap on the site row; if a fix replaced both the re-read and the write, move this hook to the calls it makes instead")
+	require.NoError(t, orderErr, "the pin must not be sent before the flip is inside that gap")
 	require.NoError(t, pinErr, "the pin was acknowledged: this is the success the user was given")
 	require.NotNil(t, pinned)
-	require.Nil(t, pinned.RetentionDays, "and it had landed in the row while the flip was mid-transaction")
-	require.Nil(t, pinned.ExpiresAt)
 	live, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, live.Status, "the flip this test is about did commit")
+	if gap.Interleaved() {
+		// This head, and any fix that leaves the flip's re-read unlocked: the pin was in the row while
+		// the flip was still mid-transaction, so what the flip goes on to write, it writes over an
+		// acknowledged change.
+		require.Nil(t, pinned.RetentionDays, "the pin had landed in the row while the flip was mid-transaction")
+		require.Nil(t, pinned.ExpiresAt)
+	}
+
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	// Which would be a lost site and not a lost setting: the expiry the flip restored is a date the
+	// reaper acts on, and the user had removed it.
+	var claimed []store.Site
+	if after.ExpiresAt != nil {
+		claimed, err = e.st.Sites().ClaimExpired(ctx, after.ExpiresAt.Add(time.Second), 10)
+		require.NoError(t, err)
+	}
 
 	lifecycletest.KnownFailing(t, "F3b", "a publish reverts a successful pin",
 		func(k *lifecycletest.Known) {
-			after, err := e.st.Sites().Get(ctx, site.ID)
-			require.NoError(k, err)
 			assert.Nil(k, after.RetentionDays, "the flip wrote its own older retention days back over the pin")
 			assert.Nil(k, after.ExpiresAt, "so the site carries an expiry the user was told it would not have")
-
-			// Which is a lost site and not a lost setting: the expiry the flip restored is a date the
-			// reaper acts on, and the user had removed it.
-			if after.ExpiresAt != nil {
-				claimed, err := e.st.Sites().ClaimExpired(ctx, after.ExpiresAt.Add(time.Second), 10)
-				require.NoError(k, err)
-				assert.Empty(k, claimed, "the pinned site expires and is purged on the schedule the user removed")
-			}
+			assert.Empty(k, claimed, "and the pinned site expires and is purged on the schedule the user removed")
 		})
 }
 
@@ -204,6 +280,18 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 //
 // Postgres, for that reason. On SQLite the two transactions are serialised at BEGIN, which is what
 // made the claim true there and what hid it here.
+//
+// What a correct fix does to this test: it passes, and this is the test that had to be rebuilt for
+// it. The fix the review points at is an owner lock taken inside the transaction before the count.
+// An earlier version of this test ran the second request to completion inside the first one's
+// transaction, and under that fix the second request would have waited for the first, whose hook was
+// waiting for the second, both on unbounded background contexts: the next dispatch would have
+// debugged the test instead of the code. So the two requests are scheduled independently and the
+// first one's wait is bounded. Under the fix the second request blocks on the lock, the first stops
+// waiting and commits, and the second then counts one site and is refused, so one request is
+// admitted and one gets ErrSiteLimit. Nothing here asks the second request to be the one that wins,
+// which a serialising implementation need not arrange: what is asserted is that exactly one of them
+// took the slot. Measured on an owner lock taken before the count.
 func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -211,43 +299,81 @@ func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 	e.svc.MaxSitesPerUser = 1
 
 	// The second replica, with the same limit. Its request is a whole Create through production code,
-	// committed inside the first one's transaction rather than posed in the store.
+	// on a goroutine of its own rather than inside the first one's transaction.
 	other := newService(t, db, e.blob, 4, func() time.Time { return e.now })
 	other.MaxSitesPerUser = 1
 
-	var otherErr error
-	var otherResult *Result
-	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true, AfterSiteCountLiveByOwner: lifecycletest.Once(func() {
-		body, n := zipBody(t, zfile{name: "index.html", body: "b"})
-		otherResult, otherErr = other.Create(ctx, Request{Principal: e.user, Slug: "second", Retention: "30d",
-			Body: body, ContentLength: n, Source: "api"})
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var orderErr, secondErr error
+	var secondResult *Result
+	secondDone := make(chan struct{})
+	// Built here rather than on the goroutine, because zipBody asserts on t and only the test's own
+	// goroutine may do that.
+	secondBody, secondLen := zipBody(t, zfile{name: "index.html", body: "b"})
+	go func() {
+		defer close(secondDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
+		secondResult, secondErr = other.Create(ctx, Request{Principal: e.user, Slug: "second", Retention: "30d",
+			Body: secondBody, ContentLength: secondLen, Source: "api"})
+		// The commit is what this interleaving is about, so the gap is released here rather than after
+		// the run that follows it: the less this holds the first request open for, the less the bound
+		// has to cover.
+		gap.Done()
 		other.Wait()
-	})})
+	}()
+
+	// One hook at both ends of the check: after the count the limit is decided from, and before the
+	// insert it admits. An owner lock is taken before the count and leaves both firing; a fix that
+	// replaced the count with a conditional insert would leave the second one.
+	atGap := lifecycletest.Once(func() { gap.Reach() })
+	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true,
+		AfterSiteCountLiveByOwner: atGap,
+		BeforeSiteCreate:          func(*store.Site) { atGap() }})
 
 	body, n := zipBody(t, zfile{name: "index.html", body: "a"})
 	firstResult, firstErr := e.svc.Create(ctx, Request{Principal: e.user, Slug: "first", Retention: "30d",
 		Body: body, ContentLength: n, Source: "api"})
 	e.svc.Wait()
+	<-secondDone
 
-	// The interleaving happened: the other request took the one slot and committed while this one
-	// held its transaction open on a count that said the slot was free.
-	require.NoError(t, otherErr, "the second request is the one that legitimately takes the last slot")
-	require.NotNil(t, otherResult)
-	taken, err := e.st.Sites().GetBySlug(ctx, "second")
+	// The two requests met: the first counted inside its transaction and stopped there, and the second
+	// began only after it did.
+	require.True(t, gap.Reached(),
+		"the first request has to have reached its site-limit check inside its transaction; if a fix replaced both the count and the insert, move this hook to the calls it makes instead")
+	require.NoError(t, orderErr, "the second request must not begin before the first has counted")
+	admitted := 0
+	for _, err := range []error{firstErr, secondErr} {
+		if err == nil {
+			admitted++
+			continue
+		}
+		require.ErrorIs(t, err, ErrSiteLimit,
+			"a request that failed for any other reason says nothing about the site limit")
+	}
+	require.NotZero(t, admitted,
+		"one of the two requests has to be admitted: a limit that refuses both is a different defect from this one")
+	if secondResult != nil {
+		taken, err := e.st.Sites().GetBySlug(ctx, "second")
+		require.NoError(t, err)
+		require.Equal(t, secondResult.Site.ID, taken.ID)
+	}
+	if firstResult != nil {
+		taken, err := e.st.Sites().GetBySlug(ctx, "first")
+		require.NoError(t, err)
+		require.Equal(t, firstResult.Site.ID, taken.ID)
+	}
+	live, err := e.st.Sites().CountLiveByOwner(ctx, e.user.UserID)
 	require.NoError(t, err)
-	require.Equal(t, otherResult.Site.ID, taken.ID)
 
 	lifecycletest.KnownFailing(t, "F4b", "two requests both take the last site slot",
 		func(k *lifecycletest.Known) {
-			n, err := e.st.Sites().CountLiveByOwner(ctx, e.user.UserID)
-			require.NoError(k, err)
-			assert.Equal(k, 1, n, "the owner is over the site limit the shared transaction was supposed to enforce")
-			assert.ErrorIs(k, firstErr, ErrSiteLimit,
-				"the request whose count ran before the other one committed was admitted anyway")
-			if firstResult != nil {
-				_, err = e.st.Sites().GetBySlug(ctx, "first")
-				assert.ErrorIs(k, err, store.ErrNotFound, "and its site is live")
-			}
+			assert.Equal(k, 1, admitted,
+				"both requests were admitted, so the count one of them ran inside its transaction excluded the other")
+			assert.Equal(k, 1, live, "and the owner is over the site limit that check exists to enforce")
 		})
 }
 
@@ -261,6 +387,12 @@ func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 // slug the first attempt is about to insert and gives it to somebody else's site first, on another
 // connection, so the insert that follows fails exactly as a real collision does. What a correct
 // implementation does from there is generate another name and succeed, which is what this asserts.
+//
+// What a correct fix does to this test: it passes, and it cannot deadlock on one. There is no
+// interleaving to serialise, and the rival's insert takes no lock the transaction under test holds,
+// because the slug it takes is one that transaction has not inserted. A retry that survives its
+// failed statement, which on this driver means a savepoint around the insert, finds the free name and
+// the deploy goes live. Measured with a savepoint around the site insert.
 func TestAGeneratedSlugCollisionRetryFindsAFreeName(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -291,14 +423,16 @@ func TestAGeneratedSlugCollisionRetryFindsAFreeName(t *testing.T) {
 	require.NoError(t, gerr)
 	require.Equal(t, rival.ID, rivalSite.OwnerID, "the name the first attempt tried belongs to somebody else")
 
+	// The deploy the retry created, readable only once there is one. On this head there is not, which
+	// is the defect; on a fixed head this read has to be loud, and k.Prereq() is what makes it so from
+	// inside the body: a store that could not answer it is a failure and not a defect reproducing.
 	lifecycletest.KnownFailing(t, "F5b", "a generated-slug collision retry cannot succeed",
 		func(k *lifecycletest.Known) {
-			// require, not assert: everything below reads through res.
 			require.NoError(k, err, "the retry runs inside a transaction the failed insert has aborted")
 			require.NotNil(k, res)
 			assert.NotEqual(k, collidedOn, res.Site.Slug, "a retry finds a free name rather than the taken one")
 			live, gerr := e.st.Deploys().Get(ctx, res.Deploy.ID)
-			require.NoError(k, gerr)
+			require.NoError(k.Prereq(), gerr, "the deploy the retry created has to be readable")
 			assert.Equal(k, store.DeployLive, live.Status)
 		})
 }

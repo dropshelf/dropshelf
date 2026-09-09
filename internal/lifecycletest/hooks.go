@@ -18,6 +18,13 @@ import (
 //
 // Every field is optional and every hook is called synchronously, on the goroutine making the call.
 // Wrap them in Once when the call site is one production reaches more than once.
+//
+// A read-write gap has two ends, and a fix closes it by changing one of them: a locked re-read
+// replaces the read, and a conditional write replaces the write. So a test that has to keep firing
+// across a fix plants one Once at both ends, the After hook on the read and the Before hook on the
+// write, and whichever end the fix leaves alone still fires it inside the gap. A fix that replaces
+// both ends fires neither, and then the test's own witness assertion fails loudly and says to move
+// the hook, which is a red test with an instruction in it rather than a false pass or a hang.
 type Hooks struct {
 	// InTx decides where the hooks fire, and the two places are exclusive because a test wants one
 	// or the other and never both.
@@ -36,9 +43,19 @@ type Hooks struct {
 	// internal/deploy, which decides from that row whether the deploy is still this replica's to
 	// clean up.
 	BeforeDeployGet func()
-	// AfterDeployGet fires once a deploy row has been read by id. It is the janitor's re-read and the
-	// flip's, both of which then write from the copy the read returned.
-	AfterDeployGet func()
+	// AfterDeployGet fires once a deploy row has been read by id, carrying the row the read returned
+	// and nil when it failed. It is the janitor's re-read and the flip's, both of which then write
+	// from the copy the read returned.
+	//
+	// It carries the row because more than one call site reaches it in a single tick, and a hook that
+	// has to fire at one of them says which by looking at what was read rather than by counting
+	// calls.
+	AfterDeployGet func(d *store.Deploy)
+	// BeforeDeployUpdate fires before a deploy row is written whole, carrying the row about to be
+	// written. It is the far end of the same gap AfterDeployGet is the near end of, for the janitor's
+	// write and the flip's, so a fix that takes a row lock on the read still leaves this firing
+	// inside the gap.
+	BeforeDeployUpdate func(d *store.Deploy)
 	// AfterDeployClaimLapsedPending fires once the janitor's claim has returned. The claim only moves
 	// lease_until, so the run that owns the deploy can still commit its flip after it.
 	AfterDeployClaimLapsedPending func()
@@ -50,9 +67,14 @@ type Hooks struct {
 	// is where a test can take the slug out from under a generated one, which is a collision and not
 	// a race: the insert that follows fails for the reason a real collision fails.
 	BeforeSiteCreate func(s *store.Site)
-	// AfterSiteGet fires once a site row has been read by id. It is the flip's re-read, and the gap
-	// between it and the flip's whole-row write is where a concurrent retention change lands.
-	AfterSiteGet func()
+	// AfterSiteGet fires once a site row has been read by id, carrying the row the read returned and
+	// nil when it failed. It is the flip's re-read, and the gap between it and the flip's whole-row
+	// write is where a concurrent retention change lands.
+	AfterSiteGet func(s *store.Site)
+	// BeforeSiteUpdate fires before a site row is written whole, carrying the row about to be
+	// written. It is the far end of the gap AfterSiteGet is the near end of, which is the flip's, so a
+	// fix that re-reads the site row under a row lock still leaves this firing inside the gap.
+	BeforeSiteUpdate func(s *store.Site)
 	// AfterSiteGetBySlug fires once a site row has been read by slug. It is the read a control-plane
 	// handler obtains the row it then writes from, and it is outside any transaction.
 	AfterSiteGetBySlug func()
@@ -116,7 +138,7 @@ func (r *hookSites) Create(ctx context.Context, s *store.Site) error {
 func (r *hookSites) Get(ctx context.Context, id string) (*store.Site, error) {
 	out, err := r.SiteRepo.Get(ctx, id)
 	if r.h.AfterSiteGet != nil {
-		r.h.AfterSiteGet()
+		r.h.AfterSiteGet(out)
 	}
 	return out, err
 }
@@ -127,6 +149,13 @@ func (r *hookSites) GetBySlug(ctx context.Context, slug string) (*store.Site, er
 		r.h.AfterSiteGetBySlug()
 	}
 	return out, err
+}
+
+func (r *hookSites) Update(ctx context.Context, s *store.Site) error {
+	if r.h.BeforeSiteUpdate != nil {
+		r.h.BeforeSiteUpdate(s)
+	}
+	return r.SiteRepo.Update(ctx, s)
 }
 
 func (r *hookSites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
@@ -156,9 +185,16 @@ func (r *hookDeploys) Get(ctx context.Context, id string) (*store.Deploy, error)
 	}
 	out, err := r.DeployRepo.Get(ctx, id)
 	if r.h.AfterDeployGet != nil {
-		r.h.AfterDeployGet()
+		r.h.AfterDeployGet(out)
 	}
 	return out, err
+}
+
+func (r *hookDeploys) Update(ctx context.Context, d *store.Deploy) error {
+	if r.h.BeforeDeployUpdate != nil {
+		r.h.BeforeDeployUpdate(d)
+	}
+	return r.DeployRepo.Update(ctx, d)
 }
 
 func (r *hookDeploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {

@@ -21,6 +21,12 @@
 // read-write gap on Postgres is inside a transaction, so a hook that fired outside one would
 // demonstrate something else.
 //
+// Passing on the correct fix is the second requirement, and it is as much the point as the first: a
+// test that hangs on the fix its own finding recommends costs the next dispatch its time and teaches
+// it to distrust the instrument. Gap is what that takes. It runs the second operation on a schedule
+// of its own and bounds the wait, so a fix that serialises the two completes instead of deadlocking,
+// and a test's assertions are written about the outcome rather than about which writer won.
+//
 // KnownFailing is how a test that reproduces a defect nobody has fixed yet stays in the suite
 // without blocking it. Read its comment before adding another.
 package lifecycletest
@@ -29,6 +35,7 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // Barrier is the one-shot rendezvous every hold in this package is built from, and it is a barrier
@@ -85,6 +92,75 @@ func (b *Barrier) Release() { b.openOnce.Do(func() { close(b.open) }) }
 // Reached reports whether anything ever parked here. It is the witness a test asserts on so that it
 // cannot pass because the interleaving it is about never happened.
 func (b *Barrier) Reached() bool { return b.reached.Load() }
+
+// Gap is a read-write gap held open for another operation to commit inside, and it is what a test
+// for a race needs in order to do both of the things such a test has to do: fail on the defect, and
+// pass on the correct fix.
+//
+// One operation runs to its gap and stops there. The other is scheduled independently and commits
+// inside it. The ordering is a rendezvous rather than a sleep, so the defect reproduces on a loaded
+// machine exactly as it does on an idle one, and the second operation cannot start early.
+//
+// The bound is the other half, and it is what a fix needs. A correct fix may be one that stops the
+// second operation from getting in at all, by taking a lock the first operation holds, and two
+// operations each waiting for the other would then hang for ever: the test would have to be debugged
+// before the code could be. So the side inside the gap gives up after the bound and finishes. The
+// fix serialises the two, which is what it is for, and the test completes and reports on the outcome
+// instead of hanging.
+//
+// The bound is never reached on a head that has the defect, which is what keeps the reproduction
+// deterministic: nothing here is timing until the interleaving has already been made impossible.
+type Gap struct {
+	open        *Barrier
+	filled      *Barrier
+	ctx         context.Context
+	cancel      context.CancelFunc
+	entered     atomic.Bool
+	interleaved atomic.Bool
+}
+
+// NewGap returns a gap whose held side waits at most bound for the other operation. Stop it when the
+// test ends, so nothing is left parked if it returns early.
+func NewGap(bound time.Duration) *Gap {
+	ctx, cancel := context.WithTimeout(context.Background(), bound)
+	return &Gap{open: NewBarrier(), filled: NewBarrier(), ctx: ctx, cancel: cancel}
+}
+
+// Reach is what a hook inside the operation under test calls. It announces that the operation is in
+// its gap, waits there for the other one, and reports whether the other one got in.
+func (g *Gap) Reach() bool {
+	g.entered.Store(true)
+	g.open.Release()
+	in := g.filled.Wait(g.ctx) == nil
+	g.interleaved.Store(in)
+	return in
+}
+
+// Await blocks until the operation under test is inside its gap, and reports an error when it never
+// arrived within the bound. The other operation calls it so that it cannot run early: an error here
+// means the test established nothing, not that the fix works.
+func (g *Gap) Await() error { return g.open.Wait(g.ctx) }
+
+// Done says the other operation is finished with the gap, and lets the held side out. It is safe to
+// call more than once, so a test can defer it and call it at the exact point it means as well.
+func (g *Gap) Done() { g.filled.Release() }
+
+// Reached reports whether the operation under test ever announced its gap, which is to say whether
+// the hook fired at all. It is the witness a test asserts on *testing.T: a hook that stopped firing
+// has to be a red test rather than a pass.
+func (g *Gap) Reached() bool { return g.entered.Load() }
+
+// Interleaved reports whether the other operation committed inside the gap. That is what a head
+// carrying the defect does. A fix that serialises the two makes it false, and that is the fix
+// working rather than a failure, so what a test asserts then is the outcome and not this.
+func (g *Gap) Interleaved() bool { return g.interleaved.Load() }
+
+// Stop releases both sides and drops the bound.
+func (g *Gap) Stop() {
+	g.filled.Release()
+	g.open.Release()
+	g.cancel()
+}
 
 // Once wraps fn so that it runs at most once, however many times the call it hangs off is made. A
 // hook fires at a call site production reaches more than once, and what a test wants is the first
