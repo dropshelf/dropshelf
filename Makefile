@@ -112,16 +112,27 @@ build:
 test:
 	$(GO) test ./... -race -count=1
 
-# Runs the driver conformance suites against real backends. Set DROPSHELF_TEST_POSTGRES_URL and the
-# DROPSHELF_TEST_S3_* variables (see internal/store/postgres and internal/blob/s3) before calling;
-# without them the tests for that driver skip.
+# Runs the driver conformance suites and the lifecycle interleaving tests against real backends. Set
+# DROPSHELF_TEST_POSTGRES_URL and the DROPSHELF_TEST_S3_* variables (see internal/store/postgres and
+# internal/blob/s3) before calling; without them the tests for that driver skip.
 #
-# The package list is a variable because integration-strict below runs the same two packages, and
-# two lists that could disagree would make the strict variant check a suite the plain one does not.
+# The package list is a variable because integration-strict below runs the same packages, and two
+# lists that could disagree would make the strict variant check a suite the plain one does not.
 INTEGRATION_PKGS := ./internal/store/postgres/ ./internal/blob/s3/
 
+# The packages holding the lifecycle interleaving tests, which live beside the code each finding is
+# in rather than in a suite of their own. They are a second variable because they are a different
+# kind of check from the conformance suites, and they are run by both targets below because a suite
+# CI does not run is a suite that rots.
+#
+# internal/deploy also holds one interleaving test that needs no backend, so that one runs under make
+# test as well. What -v adds here is the only way any of them says what it found: a test that
+# reproduces a defect nobody has fixed yet reports through a skip, and go test says nothing at all
+# about a skipped test without it. See internal/lifecycletest.KnownFailing.
+LIFECYCLE_PKGS := ./internal/deploy/ ./internal/reaper/
+
 test-integration:
-	$(GO) test $(INTEGRATION_PKGS) -count=1 -v
+	$(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v
 
 # Installs the pinned linter when it is missing or the wrong version, so this target behaves the
 # same on a fresh laptop and in CI. Skipped entirely when GOLANGCI_LINT was overridden (see above).
@@ -280,22 +291,31 @@ INTEGRATION_ENV := \
 integration-local:
 	$(INTEGRATION_ENV) $(MAKE) test-integration
 
-# integration-strict is what CI runs, and it distrusts a green result. Both suites skip when their
-# backend variables are unset, and a skipped test is a passing test, so a job whose Postgres or
+# integration-strict is what CI runs, and it distrusts a green result. Every suite here skips when
+# its backend variables are unset, and a skipped test is a passing test, so a job whose Postgres or
 # MinIO never arrived, or whose bucket was never created, would report success having checked
-# nothing. So the log is read back: nothing may have skipped, and both drivers' conformance suites
-# must have passed by name. TestConformance is the entry point of storetest and of blobtest alike,
-# once per package, which is why two is the number.
+# nothing. So the log is read back: no skip may be unaccounted for, and both drivers' conformance
+# suites must have passed by name. TestConformance is the entry point of storetest and of blobtest
+# alike, once per package, which is why two is the number.
+#
+# The skip check counts rather than forbidding, because one kind of skip is expected. A lifecycle
+# interleaving test that reproduces a defect nobody has fixed yet reports through a skip carrying
+# the marker internal/lifecycletest.KnownFailing writes, exactly once per test, which is what tells
+# it apart from a backend that was never configured. So the two counts have to match: an unmarked
+# skip is still a failure here, and a defect the next dispatch fixes takes its marked skip away with
+# it, which leaves both counts at zero and this check saying the same thing.
 #
 # The status goes through a file because the run is piped into tee, so a person watching CI sees the
 # output as it happens rather than after; pipefail would do instead, and is not in POSIX sh.
 integration-strict:
 	@log=$$(mktemp) status=$$(mktemp); \
 	trap 'rm -f "$$log" "$$status"' EXIT INT TERM; \
-	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
+	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
 	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
-	if grep -q -- '--- SKIP' "$$log"; then \
-		echo 'integration FAILED: a test skipped, which means its backend was not configured or not reachable' >&2; \
+	skipped=$$(grep -c -- '--- SKIP' "$$log" || true); \
+	known=$$(grep -c 'KNOWN FAILING' "$$log" || true); \
+	if [ "$$skipped" != "$$known" ]; then \
+		echo "integration FAILED: $$skipped tests skipped and $$known of them are recorded known failures, so a backend was not configured or not reachable" >&2; \
 		exit 1; \
 	fi; \
 	ran=$$(grep -c '^--- PASS: TestConformance ' "$$log" || true); \
@@ -303,7 +323,7 @@ integration-strict:
 		echo "integration FAILED: expected both driver conformance suites to pass, saw $$ran" >&2; \
 		exit 1; \
 	fi; \
-	echo 'integration OK: the Postgres and S3 conformance suites both ran, and nothing skipped'
+	echo "integration OK: the Postgres and S3 conformance suites both ran, and the only skips were $$known recorded known failures"
 
 # Installs the browser suite's dependencies from its lockfile, and the browsers themselves.
 e2e-deps:

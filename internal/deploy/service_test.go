@@ -144,15 +144,23 @@ func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 	u := &store.User{ID: "01USER", Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, db.Users().Create(ctx, u))
 
+	svc := newService(t, db, g, maxConcurrent, func() time.Time { return now })
+	return &env{svc: svc, st: db, blob: g, admin: *admin, user: auth.Principal{UserID: u.ID, Email: u.Email, Kind: auth.KindSession}, now: now}
+}
+
+// newService builds one replica's deploy service over a store and an object store the caller owns.
+// Two of these over one store is two replicas, which is what the interleaving tests need: one of
+// them carries the hooks and the other is the operation whose commit lands in the gap.
+func newService(t *testing.T, db store.Store, objects blob.Store, maxConcurrent int, now func() time.Time) *Service {
 	svc := &Service{
-		Store: db, Blob: g, Uploader: &Uploader{Blob: g, Concurrency: 2, SpoolDir: t.TempDir()},
+		Store: db, Blob: objects, Uploader: &Uploader{Blob: objects, Concurrency: 2, SpoolDir: t.TempDir()},
 		Limits: lim, MaxZipBytes: 1 << 20, MaxConcurrent: maxConcurrent, LeaseTTL: 2 * time.Minute,
 		Retention: retention.Rules{Default: 7, MaxCustom: 365, AllowPinned: true},
 		Slugs:     slug.NewChecker([]string{"admin"}), MaxSitesPerUser: 2, SpoolDir: t.TempDir(),
-		Now: func() time.Time { return now }, Log: slog.Default(),
+		Now: now, Log: slog.Default(),
 	}
 	svc.Init()
-	return &env{svc: svc, st: db, blob: g, admin: *admin, user: auth.Principal{UserID: u.ID, Email: u.Email, Kind: auth.KindSession}, now: now}
+	return svc
 }
 
 func zipBody(t *testing.T, files ...zfile) (io.Reader, int64) {
