@@ -41,30 +41,77 @@ issued under the old one keep working while nothing new is signed with it.
    ```
 
 3. **Wait out `auth.session.ttl`,** 24 hours by default. Every cookie signed with the old secret has
-   expired by then.
+   expired by then, the one captured for the check below included, which is what observation 4 turns
+   on.
 
 4. Remove the old secret, leaving only the new one, and roll again.
 
-**Confirm.** After step 2, an existing browser session keeps working and does not bounce to the
-identity provider: that is the old secret still verifying. What step 4 does not do is necessarily
-sign that browser out. A session past half of `auth.session.ttl` is re-issued on its next request to
-the dashboard or the API, and a re-issue seals the cookie under the first secret in the list, so a
-session that was used there during the waiting period is already on the new secret and stays signed
-in. Removing the old secret takes away the ability to verify a cookie that was never re-issued, and
-that is what to check instead: keep the value of one session cookie from before step 1, and after
-step 4 replay it.
+**Confirm.** Four observations, three of them during the procedure rather than after it, and each
+one can come back wrong. Before step 1, sign in to the dashboard in a browser, leave that tab open,
+and copy the value of its session cookie: `__Host-dropshelf_session` over https, `dropshelf_session`
+over plain http. That one session is what the observations follow. This function replays a captured
+value and prints both the answer and any cookie the server re-issued while answering:
 
 ```bash
-curl -sS -o /dev/null -w '%{http_code}\n' https://drop.example.com/api/v1/me \
-  -H 'Cookie: __Host-dropshelf_session=<the value captured before the rotation>'
+me() { # me <cookie value>
+  curl -sS -o /dev/null -D - -w 'status %{http_code}\n' https://drop.example.com/api/v1/me \
+    -H "Cookie: __Host-dropshelf_session=$1" \
+    | sed -n 's/^[Ss]et-[Cc]ookie: \(__Host-dropshelf_session=[^;]*\).*/renewed \1/p; /^status /p'
+}
 ```
 
-`200` before step 4 and `401` after it is the whole of the rotation: every secret in the list
-verifies, only the first one signs, and a credential outside the list is refused.
+1. **After step 2, the captured cookie still answers `200`.** Every secret in the list verifies, so
+   a cookie sealed under the old one is still good. A `401` says the old secret is not in the list
+   the running pods hold: step 1 replaced it rather than prepending it, or the roll picked up some
+   other value. Every session that has not been re-issued since is already signed out, so put the
+   old secret back after the new one, roll, and begin again. A `200` here does not by itself say the
+   new secret is loaded; observation 3 is what shows that.
+
+2. **During step 3, that session is re-issued and the new value differs from the old.** Renewal
+   happens on the first request past half of `auth.session.ttl`, twelve hours by default, so once
+   the session is past that point one page load, or one `me`, prints a `renewed` line carrying a
+   value that is not the one you sent. Keep it. No `renewed` line means the session has not reached
+   half its TTL yet, so wait and repeat rather than concluding renewal is broken. A session that
+   makes no request at all during the wait is never re-issued, which is what observation 4 is about.
+
+3. **After step 4, the re-issued value still answers `200`.** Only the new secret is in the list
+   now, so a cookie that still verifies can only have been sealed under it: this is the observation
+   that the new secret is the one signing. A `401` says the secret that was signing during the wait
+   is not the one that survived step 4, either because the new secret was not first in the list or
+   because the roll in step 2 never took effect. Everything re-issued during the wait was sealed
+   under the old secret and step 4 has just signed all of it out; those people log in again, and the
+   order of the list is what to check before the next rotation.
+
+4. **After step 4, the old secret is out of use, which is the one thing a replay cannot show you.**
+   A session cookie carries its own expiry, `now + auth.session.ttl` as of the moment it was issued
+   or last re-issued, and an expired cookie is refused before any secret is considered
+   (`internal/auth/session.go`). Step 3 waits a full TTL, so by step 4 the cookie captured before
+   step 1 has aged out on its own and answers `401` whether the old secret was removed or not.
+   Read what the pods hold instead:
+
+   ```bash
+   kubectl -n dropshelf get secret dropshelf-secrets \
+     -o go-template='{{index .data "DROPSHELF_AUTH_SESSION_SECRETS" | base64decode}}{{"\n"}}' | tr , '\n'
+   kubectl -n dropshelf get pods -l app.kubernetes.io/name=dropshelf \
+     -o custom-columns=NAME:.metadata.name,START:.status.startTime
+   ```
+
+   The first command prints the list the Secret now holds, which should be one line and should be
+   the new secret. Two lines means step 4's edit did not land and the old key is still verifying.
+   The second command prints when each pod started, and every one of those has to be later than the
+   moment you applied the Secret, because the list reaches the process through `envFrom` at pod
+   start: a pod that was not replaced still holds the old key in memory whatever the Secret now
+   says, and still accepts cookies sealed under it. A pod older than the edit means the roll did not
+   happen or did not finish, so roll again and read both again.
 
 **If you skip step 3** and remove the old secret in one move, everyone whose cookie has not been
 re-issued in the meantime is signed out at once and has to log in again. That is inconvenient rather
 than damaging, and it is the recovery if a secret has actually leaked: do exactly that, deliberately.
+It is also the one timeline in which replaying the captured cookie proves something, because less
+than `auth.session.ttl` has passed since it was issued and it has not aged out: `me` on it answers
+`200` before the roll and `401` after, and that `401` is the old secret being refused rather than a
+cookie expiring. Observations 1 to 3 have no waiting period to happen in, and the sign-out is the
+point rather than a fault; observation 4's reading of what the pods hold applies here too.
 
 ## 2. Disabling a user
 

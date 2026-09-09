@@ -235,11 +235,11 @@ digit fails the check rather than passing a text search.
    choices are to fix that in the directory or to set `requireVerifiedEmail: false`, which drops the
    check for every connection at once and is a decision to make deliberately.
 
-   Two things about the shape of this Action. `email_verified` is a standard claim rather than a
-   namespaced custom one, which is the opposite of the admin claim below, so the namespacing rule
-   there does not apply here. And whether an Action may set a given standard claim at all is decided
-   by Auth0's own restricted-claims list, so confirm `email_verified` against their current
-   documentation rather than against this paragraph.
+   Two things about the shape of this Action. `email_verified` is a standard OIDC claim rather than
+   a custom one, so its name is fixed by the specification and the namespacing convention the admin
+   claim below follows has nothing to say about it. And whether an Action may set a given standard
+   claim at all is decided by Auth0's own restricted-claims list, so confirm `email_verified`
+   against their current documentation rather than against this paragraph.
 
 6. **Admins from roles.** Two shapes are supported, and they are additive: a listed address, or a
    configured claim carrying a configured value.
@@ -253,11 +253,15 @@ digit fails the check rather than passing a text search.
          values: [dropshelf-admin]
    ```
 
-   The claim name is a namespaced URI because `roles` is not one of the claims OIDC defines, and a
-   name outside that set has to be namespaced for Auth0 to put it in the ID token. The rule is about
-   which names are recognised rather than about custom claims as a category, which is why the
-   `email_verified` Action above needs no namespace and this one does. Confirm the current rule in
-   Auth0's documentation before you debug a missing claim. Add the roles with a post-login Action:
+   The claim name in the example is a namespaced URI, and that is a convention rather than anything
+   dropshelf imposes: `IsAdmin` in `internal/auth/login.go` looks the configured name up verbatim in
+   the ID token's claims, so the name to configure is whichever one your provider actually emits.
+   Namespacing is worth doing because `roles` is not one of the claims OIDC defines, so an
+   unqualified name can collide with a claim something else puts in the same token where a URI on a
+   domain you own cannot, and because namespacing custom claims is what Auth0's own documentation
+   recommends. Which names a provider will carry in an ID token, and under what conditions, is the
+   provider's rule and not this repository's, so read their current documentation before you debug a
+   claim that is not arriving. Add the roles with a post-login Action:
 
    ```javascript
    exports.onExecutePostLogin = async (event, api) => {
