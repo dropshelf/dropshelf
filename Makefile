@@ -18,8 +18,14 @@ GOLANGCI_LINT ?= $(_GOLANGCI_LINT_GOBIN)/golangci-lint
 # yes only when GOLANGCI_LINT is still the computed default above (origin "file"); anything else
 # means the caller overrode it.
 GOLANGCI_LINT_INSTALL := $(if $(filter file,$(origin GOLANGCI_LINT)),yes,no)
-LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(shell git describe --tags --always --dirty 2>/dev/null || echo dev) \
-           -X github.com/dropshelf/dropshelf/internal/version.Commit=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+# VERSION and COMMIT are what "dropshelf version" reports. They are derived from git here so a local
+# build and an image built from the same checkout agree, and both are overridable: the image build
+# has no repository to ask, because .dockerignore excludes .git, so it receives them as build args.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT  ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+IMAGE   ?= ghcr.io/dropshelf/dropshelf
+LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(VERSION) \
+           -X github.com/dropshelf/dropshelf/internal/version.Commit=$(COMMIT)
 
 # WEB is the dashboard's own project. Nothing in the Go build depends on the targets below: when
 # internal/web/dist holds no build, internal/web serves a committed placeholder page that says to run
@@ -29,7 +35,7 @@ LDFLAGS := -X github.com/dropshelf/dropshelf/internal/version.Version=$(shell gi
 # otherwise decide the target was already up to date and run nothing.
 WEB := web
 
-.PHONY: build test test-integration lint run smoke openapi web web-deps web-test web-lint dev
+.PHONY: build test test-integration lint run smoke openapi image image-push web web-deps web-test web-lint dev
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -62,8 +68,23 @@ run: build
 smoke: build
 	./scripts/smoke.sh
 
-# Installs the dashboard's dependencies from the lockfile, which is the pin: nothing else names a
-# version of Node or of a package.
+# image builds for the local platform and loads the result into the daemon, for compose and for
+# manual runs. --load takes one platform, which is why this target names none: image-push is the
+# multi-architecture build.
+image:
+	docker buildx build --load -t $(IMAGE):$(VERSION) -t $(IMAGE):dev \
+	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+# image-push builds both architectures and pushes; the release workflow calls this. Every caller has
+# to pass VERSION and COMMIT, this target and the release workflow alike: .dockerignore excludes .git,
+# so a build that omits them produces an image whose "dropshelf version" reports dev and none.
+image-push:
+	docker buildx build --platform linux/amd64,linux/arm64 --push -t $(IMAGE):$(VERSION) \
+	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+# Installs the dashboard's dependencies from the lockfile, which pins every package. The Node line
+# itself is pinned by package.json's engines entry, which web/.npmrc promotes from a warning to an
+# npm ci failure, so this target, the Dockerfile's web stage and CI all run the same major.
 web-deps:
 	cd $(WEB) && npm ci
 
