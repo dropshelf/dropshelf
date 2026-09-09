@@ -85,6 +85,28 @@ export function deployZip(token, slug, zipBytes, retention) {
 }
 
 /**
+ * hardFail records a failed check under name and then throws message.
+ *
+ * Every throw in this file goes through it, because a bare throw is invisible to a k6 threshold. An
+ * exception inside a VU iteration ends that one iteration and nothing else: the run carries on, no
+ * metric records that anything went wrong, and the samples the rest of that iteration would have
+ * taken are never taken. Measured on the committed code: deploy.js with three iterations, one of
+ * which throws the way a failed status poll throws, exits 0 with `checks: rate==1` and
+ * `deploy_live_seconds: p(95)<15` both green, having measured two deploys and called it three. A
+ * failed check first means the checks threshold sees it, so a run that lost an iteration cannot come
+ * back green. Where a lost iteration would also lose a reading that no check covers, the scenario
+ * counts its readings and thresholds the count as well.
+ */
+export function hardFail(name, message) {
+  // The predicate object is built rather than written with a computed key, so this stays inside the
+  // ES5 surface k6's runtime is certain to accept for a check's condition map.
+  const failed = {}
+  failed[name] = () => false
+  check(null, failed)
+  throw new Error(message)
+}
+
+/**
  * waitLive long-polls one deploy until it leaves pending, and returns its terminal status, or
  * 'timeout' when maxSeconds ran out. A poll that does not answer 200 is thrown rather than retried:
  * a deploy whose status cannot be read is a broken run, not a slow one, and the message says which
@@ -98,7 +120,9 @@ export function waitLive(token, deployID, maxSeconds) {
       timeout: '60s',
       tags: { name: 'GET /api/v1/deploys/:id' },
     })
-    if (res.status !== 200) throw new Error(`polling deploy ${deployID}: ${res.status} ${body(res)}`)
+    if (res.status !== 200) {
+      hardFail('deploy poll answered 200', `polling deploy ${deployID}: ${res.status} ${body(res)}`)
+    }
     const status = res.json('status')
     if (status !== 'pending') return status
   }
@@ -127,18 +151,94 @@ export function siteGet(host, path, visitor, name) {
 }
 
 /**
+ * metricsSnapshot reads the exposition text once. One body serves every metric a reading needs, so
+ * counters compared against each other are read at the same instant rather than a request apart.
+ */
+export function metricsSnapshot() {
+  const res = http.get(METRICS, { tags: { name: 'GET /metrics' } })
+  if (res.status !== 200) hardFail('metrics endpoint answered 200', `${METRICS} answered ${res.status}`)
+  return String(res.body)
+}
+
+/**
+ * metricSum sums one counter in an exposition body over the series carrying every label in labels
+ * (omit labels for all of them), and fails the run when the reading cannot be taken.
+ *
+ * The strictness is the point. A sum that starts at zero and is returned as zero when nothing
+ * matched reads exactly like a real zero, so a metric that has been renamed, relabelled or removed
+ * would leave both snapshots at zero and every delta assertion in this gate passing having observed
+ * nothing at all. That is the worst way for a performance gate to fail, because the run is green:
+ * measured on the committed parse against this stack, the real name summed to 16,490 and
+ * dropshelf_blob_ops_renamed_total summed to 0, and `blob_ops_during_404: count==0` passed on the
+ * second reading. So: at least one matching series, a finite value from every one of them, and a
+ * name that ends where the metric's name ends, since a prefix match would also take
+ * dropshelf_blob_ops_total_renamed and a histogram's _sum and _bucket companions.
+ */
+export function metricSum(body, name, labels) {
+  const want = labels || {}
+  let sum = 0
+  let series = 0
+  for (const line of body.split('\n')) {
+    if (line.charAt(0) === '#') continue // a HELP or TYPE comment carries the name but no sample
+    const value = seriesValue(line, name, want)
+    if (value === null) continue // a different metric, or a series without every wanted label
+    if (!Number.isFinite(value)) {
+      hardFail(`${name} reads as a number`, `${name} has a sample that is not finite: ${line}`)
+    }
+    sum += value
+    series++
+  }
+  if (series === 0) {
+    hardFail(`${name} was found in ${METRICS}`,
+      `no series matched ${name}${labelText(want)} in ${METRICS}: this gate cannot assert anything about a metric it did not read`)
+  }
+  return sum
+}
+
+/**
+ * seriesValue returns one exposition line's value when the line is a sample of name carrying every
+ * label in want, null when the line is some other series, and NaN when it matched but holds no
+ * readable value. NaN rather than 0 matters: Number('') is 0, so an empty value would otherwise be
+ * summed as a real zero.
+ */
+function seriesValue(line, name, want) {
+  if (!line.startsWith(name)) return null
+  const rest = line.slice(name.length)
+  let labelPart = ''
+  let valuePart = ''
+  if (rest.charAt(0) === '{') {
+    const close = rest.indexOf('}')
+    if (close < 0) return null
+    labelPart = rest.slice(1, close)
+    valuePart = rest.slice(close + 1)
+  } else if (rest.charAt(0) === ' ') {
+    valuePart = rest
+  } else {
+    return null // the name continues, so this is a different metric
+  }
+  for (const key of Object.keys(want)) {
+    if (labelPart.indexOf(`${key}="${want[key]}"`) < 0) return null
+  }
+  // A sample may carry a timestamp after the value, which is not part of it.
+  const fields = valuePart.trim().split(/\s+/)
+  if (fields[0] === '') return NaN
+  return Number(fields[0])
+}
+
+/** labelText renders a label set for a failure message. */
+function labelText(labels) {
+  const keys = Object.keys(labels)
+  if (keys.length === 0) return ''
+  return `{${keys.map((k) => `${k}="${labels[k]}"`).join(',')}}`
+}
+
+/**
  * blobOpsTotal sums dropshelf_blob_ops_total over its op label (the name Plan 1 registered in
  * internal/obs/metrics.go). The labels are not read, so an op added later is counted without this
  * having to know its name.
  */
 export function blobOpsTotal() {
-  const res = http.get(METRICS, { tags: { name: 'GET /metrics' } })
-  if (res.status !== 200) throw new Error(`${METRICS} answered ${res.status}`)
-  let sum = 0
-  for (const line of String(res.body).split('\n')) {
-    if (line.startsWith('dropshelf_blob_ops_total')) sum += Number(line.split(' ').pop())
-  }
-  return sum
+  return metricSum(metricsSnapshot(), 'dropshelf_blob_ops_total')
 }
 
 /** body is the first part of a response body, for a failure message. */

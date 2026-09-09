@@ -8,15 +8,29 @@
 // measurement survives, and each iteration creates and removes what it measures.
 
 import { check } from 'k6'
-import { Trend } from 'k6/metrics'
+import { Counter, Trend } from 'k6/metrics'
 import { createToken, deleteSite, deployZip, loginThroughDex, waitLive } from './lib.js'
 
 const zip = open('./fixture-50mb.zip', 'b')
+const DEPLOYS = 3
 const liveSeconds = new Trend('deploy_live_seconds')
+const deploysMeasured = new Counter('deploys_measured')
 
 export const options = {
-  scenarios: { deploy: { executor: 'per-vu-iterations', vus: 1, iterations: 3, maxDuration: '10m' } },
-  thresholds: { deploy_live_seconds: ['p(95)<15'], checks: ['rate==1'] },
+  scenarios: { deploy: { executor: 'per-vu-iterations', vus: 1, iterations: DEPLOYS, maxDuration: '10m' } },
+  thresholds: {
+    deploy_live_seconds: ['p(95)<15'],
+    // How many of the three deploys were actually timed. An iteration that throws, which is what a
+    // status poll that does not answer 200 does, ends there: it records no duration and reaches no
+    // check, and the percentile is then taken over the deploys that did work. Measured on the
+    // committed script with one iteration in three throwing, the run exited 0 with p(95)=2.03 and
+    // checks at 100 percent, having measured two deploys. lib.js records a failed check before it
+    // throws, which this script's rate==1 catches, and this counter states the arithmetic the
+    // percentile rests on. (The count has to live on a counter: k6 rejects a count threshold on a
+    // trend, which supports only avg, min, max, med and p.)
+    deploys_measured: [`count==${DEPLOYS}`],
+    checks: ['rate==1'],
+  },
 }
 
 export function setup() {
@@ -30,6 +44,7 @@ export default function (data) {
   const accepted = deployZip(data.token, slug, zip, '1d')
   const status = waitLive(data.token, accepted.deploy.id, 120)
   liveSeconds.add((Date.now() - start) / 1000)
+  deploysMeasured.add(1)
   check(status, { 'deploy live': (s) => s === 'live' })
   deleteSite(data.token, slug)
 }

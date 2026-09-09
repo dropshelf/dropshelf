@@ -4,14 +4,38 @@
 // The scenarios run one after another rather than together, so each measures only its own traffic.
 // The 404 scenario goes first, right after setup reads the blob counter, and a one-iteration
 // scenario reads the counter again when the 404s are over: the difference is what the 404s cost the
-// bucket, and spec 15 says it must be zero.
+// bucket, and spec 15 says it must be zero. The cold-miss window is bracketed the same way, by one
+// iteration that reads the object cache's counters on either side of it, because a percentile over
+// requests the server answered from memory would not be a cold-miss number at all.
 //
 // Run it through make load, which needs the dex stack up (make compose-dex): the gate measures the
 // auth branch, so every site request carries a visitor cookie obtained once at the start of the run.
 
-import { check } from 'k6'
+import { check, sleep } from 'k6'
+import exec from 'k6/execution'
 import { Counter, Trend } from 'k6/metrics'
-import { blobOpsTotal, createToken, deleteSite, deployZip, loginThroughDex, siteGet, siteHost, waitLive } from './lib.js'
+import { blobOpsTotal, createToken, deleteSite, deployZip, hardFail, loginThroughDex, metricSum, metricsSnapshot, siteGet, siteHost, waitLive } from './lib.js'
+
+// Every number a scenario and its thresholds share is declared once here, so that the traffic and
+// the assertion made about it cannot drift apart.
+//
+// Spec 15's cached-hit arrival rate, and the window it is held for.
+const CACHED_HIT_RATE = 5000
+const CACHED_HIT_SECONDS = 60
+const CACHED_HIT_ARRIVALS = CACHED_HIT_RATE * CACHED_HIT_SECONDS
+// The fixture and the cold-miss scenario are sized together, and the path index below is derived
+// from the same numbers. Every cold-miss request takes an object that no request has touched yet,
+// so the fixture has to hold more objects than the scenario makes requests: 1,500 arrivals against
+// 2,000 objects.
+const COLD_MISS_OBJECTS = 2000
+const COLD_MISS_RATE = 50
+const COLD_MISS_SECONDS = 30
+const COLD_MISS_ARRIVALS = COLD_MISS_RATE * COLD_MISS_SECONDS
+// The cold-miss window on the run's clock, and the reading that brackets it: it starts in the gap
+// after the cached-hit scenario and waits until two seconds past the end of the window.
+const COLD_MISS_AT = 100
+const CACHE_READ_AT = 97
+const CACHE_READ_WAIT = COLD_MISS_AT + COLD_MISS_SECONDS + 2 - CACHE_READ_AT
 
 export const options = {
   // setup logs in, mints a token and deploys the fixture, which is more than the 60 second default.
@@ -25,12 +49,20 @@ export const options = {
       executor: 'shared-iterations', exec: 'countAfter404', vus: 1, iterations: 1, startTime: '32s',
     },
     cached_hit: {
-      executor: 'constant-arrival-rate', exec: 'cachedHit', rate: 5000, timeUnit: '1s', duration: '60s',
-      preAllocatedVUs: 200, maxVUs: 600, startTime: '35s',
+      executor: 'constant-arrival-rate', exec: 'cachedHit', rate: CACHED_HIT_RATE, timeUnit: '1s',
+      duration: `${CACHED_HIT_SECONDS}s`, preAllocatedVUs: 200, maxVUs: 600, startTime: '35s',
+    },
+    // One iteration brackets the cold-miss window: it takes the object cache's counters in the gap
+    // before the window and again in the gap after it, so what it reports belongs to the cold-miss
+    // scenario and nothing else. Two scenarios could not do this, because a k6 VU shares no state
+    // with another, so the pair of readings has to be one iteration that waits through the window.
+    cold_miss_cache: {
+      executor: 'shared-iterations', exec: 'coldMissCache', vus: 1, iterations: 1,
+      startTime: `${CACHE_READ_AT}s`, maxDuration: `${CACHE_READ_WAIT + 30}s`,
     },
     cold_miss: {
-      executor: 'constant-arrival-rate', exec: 'coldMiss', rate: 50, timeUnit: '1s', duration: '30s',
-      preAllocatedVUs: 20, maxVUs: 100, startTime: '100s',
+      executor: 'constant-arrival-rate', exec: 'coldMiss', rate: COLD_MISS_RATE, timeUnit: '1s',
+      duration: `${COLD_MISS_SECONDS}s`, preAllocatedVUs: 20, maxVUs: 100, startTime: `${COLD_MISS_AT}s`,
     },
   },
   thresholds: {
@@ -39,20 +71,61 @@ export const options = {
     // because k6 divides a metric's rate by the length of the whole run rather than by the window
     // the tag selects: 300,000 requests delivered inside a 60 second scenario of a 160 second run
     // are reported as 1,875 per second, so a rate threshold would fail on arithmetic whatever the
-    // server did. A count is independent of the run's length, and a constant-arrival-rate scenario
-    // that cannot keep up drops the iterations it has no VU for, which lowers the count, so this
-    // still fails on a server that slows down, and on arrivals that come late.
+    // server did.
+    //
+    // The count carries a slack of ten arrivals, and the assertion that no arrival was dropped is
+    // made directly instead. k6's arrival scheduler does not deliver exactly the product at the
+    // window's edge: three consecutive runs of this script against this stack delivered 300,001,
+    // 300,001 and 299,999, with no dropped iterations in any of them and p50 within half a
+    // microsecond each time, so `count>=300000` failed the run that was in fact the fastest of the
+    // three. That is an artefact of the boundary and it is O(1); a server that cannot keep up loses
+    // arrivals in a way k6 counts, as dropped iterations, which is what the second line asserts and
+    // is where a real regression appears. Ten is five times the spread measured.
     'http_req_duration{scenario:cached_hit}': ['p(50)<2', 'p(99)<10'],
-    'http_reqs{scenario:cached_hit}': ['count>=300000'],
+    'http_reqs{scenario:cached_hit}': [`count>=${CACHED_HIT_ARRIVALS - 10}`],
+    'dropped_iterations{scenario:cached_hit}': ['count==0'],
     'http_req_duration{scenario:cold_miss}': ['p(99)<100'],
     'http_req_duration{scenario:not_found}': ['p(99)<5'],
     blob_ops_during_404: ['count==0'],
+    // What makes the cold-miss percentile above mean what it says. Every path in that scenario is
+    // an object nothing has touched, so the server's own object cache must report no hit at all
+    // over the window, and one first touch for all but a handful of the 1,500 arrivals. Without
+    // these two the percentile is unfalsifiable: the committed index sent about nine in ten of
+    // those requests to an object already in the cache, and the run was green.
+    cold_miss_cache_hits: ['count==0'],
+    cold_miss_first_touches: [`count>=${Math.floor(COLD_MISS_ARRIVALS * 0.99)}`],
+    // The three readings the two assertions above rest on: one after the 404 window and two around
+    // the cold-miss window. A reading that cannot be taken throws, and a k6 exception inside a VU
+    // iteration ends that iteration silently, which would leave both deltas with no samples and
+    // both `count==0` thresholds green having observed nothing. A counter with no samples fails a
+    // count threshold, so this is what turns a lost reading into a red run.
+    metric_readings: ['count==3'],
     checks: ['rate>0.999'],
   },
 }
 
 const blobOpsDuring404 = new Counter('blob_ops_during_404')
+const coldMissCacheHits = new Counter('cold_miss_cache_hits')
+const coldMissFirstTouches = new Counter('cold_miss_first_touches')
+const metricReadings = new Counter('metric_readings')
 const coldMissMs = new Trend('cold_miss_ms', true)
+
+/**
+ * objectCache reads the server's object cache counters, and the bucket gets alongside them, from
+ * one exposition body. A hit is a request the in-process LRU answered (internal/serve.Handler
+ * cachedBytes), a miss is a first touch, and a first touch is what spec 15 means by a cold miss:
+ * the bucket get that follows it is the latency being measured.
+ */
+function objectCache() {
+  const body = metricsSnapshot()
+  const reading = {
+    hits: metricSum(body, 'dropshelf_cache_hits_total', { cache: 'object' }),
+    misses: metricSum(body, 'dropshelf_cache_misses_total', { cache: 'object' }),
+    gets: metricSum(body, 'dropshelf_blob_ops_total', { op: 'get' }),
+  }
+  metricReadings.add(1)
+  return reading
+}
 
 export function setup() {
   const { visitor, session } = loginThroughDex('admin@example.com', 'password')
@@ -60,7 +133,7 @@ export function setup() {
   // The cold-miss scenario needs many distinct objects; a small fixture with 2,000 files is
   // generated inline so nothing on disk is required for this script.
   const files = { 'index.html': 'hello' }
-  for (let i = 0; i < 2000; i++) files[`f/${i}.txt`] = `file ${i} ` + 'x'.repeat(200)
+  for (let i = 0; i < COLD_MISS_OBJECTS; i++) files[`f/${i}.txt`] = `file ${i} ` + 'x'.repeat(200)
   const zip = zipOf(files)
   const slug = `k6-serve-${Date.now()}`
   const accepted = deployZip(token, slug, zip, '1d')
@@ -74,6 +147,14 @@ export function setup() {
   const warm = siteGet(host, '/', visitor, '/')
   check(warm, { 'fixture serves': (r) => r.status === 200 })
   if (warm.status !== 200) throw new Error(`fixture site ${host} answered ${warm.status}`)
+  // A second request to the same path, which the object cache answers. Its only job is to bring
+  // dropshelf_cache_hits_total{cache="object"} into existence before any reading looks for it: a
+  // Prometheus counter's child is created on its first observation, and a reading that finds no
+  // matching series fails the run rather than returning zero, which is the point of reading it
+  // strictly. On this stack the two counters already exist; on a stack started a moment ago the
+  // hits child would not, and the gate would go red for a reason that is not the server's.
+  const warmAgain = siteGet(host, '/', visitor, '/')
+  check(warmAgain, { 'fixture serves from cache': (r) => r.status === 200 })
   const before404 = blobOpsTotal()
   return { visitor, host, slug, token, before404 }
 }
@@ -83,11 +164,50 @@ export function cachedHit(data) {
 }
 
 export function coldMiss(data) {
-  // Each VU walks its own slice of the 2,000 files once, so most requests are first touches.
-  const i = (__VU * 1000 + __ITER) % 2000
+  // The index is unique across the whole scenario, and it has to be: this is the one scenario whose
+  // number means nothing unless every request is a first touch.
+  //
+  // A per-VU index cannot do it. constant-arrival-rate hands each arrival to whichever VU is free,
+  // so __ITER counts that VU's own iterations, nothing tells a VU how many it will run, and the
+  // pool grows from preAllocatedVUs towards maxVUs on demand. A slice sized in advance is therefore
+  // either too narrow, and a VU that runs more iterations than its slice holds walks back over
+  // objects it has already fetched, or it is carved for VUs that never get allocated. The committed
+  // expression was the sharp case of that: (__VU * 1000 + __ITER) % 2000 gives __VU * 1000 % 2000 as
+  // 0 for every even VU and 1000 for every odd one, so the whole scenario walked two sequences of
+  // paths and every VU of the same parity asked for the same object at the same iteration number.
+  // Measured on this stack with that expression in place: 1,501 requests reached 151 distinct
+  // objects, the server counted 151 first touches and 1,350 object cache hits over the window, and
+  // every spec 15 threshold was green, so the percentile reported for cold misses was nine tenths
+  // a measurement of cache hits.
+  //
+  // exec.scenario.iterationInTest is k6's own scenario-wide, zero-based iteration number, unique
+  // for the whole scenario across every VU, which is exactly the index this needs. 1,500 arrivals
+  // against 2,000 objects fit, so it never has to wrap, and the guard below says so out loud rather
+  // than wrapping quietly onto an object that is already warm.
+  const i = exec.scenario.iterationInTest
+  if (i >= COLD_MISS_OBJECTS) {
+    hardFail('cold-miss index inside the fixture',
+      `cold-miss iteration ${i} has no untouched object left: the fixture holds ${COLD_MISS_OBJECTS}`)
+  }
   const res = siteGet(data.host, `/f/${i}.txt`, data.visitor, '/f/:n.txt')
   coldMissMs.add(res.timings.duration)
   check(res, { 'miss 200': (r) => r.status === 200 })
+}
+
+/**
+ * coldMissCache is one iteration that reads the object cache counters on either side of the
+ * cold-miss window and records what the window cost, so the percentile above is falsifiable: a hit
+ * inside that window means the request was answered from memory and never went to the bucket.
+ */
+export function coldMissCache() {
+  const before = objectCache()
+  sleep(CACHE_READ_WAIT)
+  const after = objectCache()
+  const hits = after.hits - before.hits
+  const misses = after.misses - before.misses
+  console.log(`cold-miss window: ${misses} first touches, ${hits} object cache hits, ${after.gets - before.gets} bucket gets, over ${COLD_MISS_ARRIVALS} arrivals`)
+  coldMissCacheHits.add(hits)
+  coldMissFirstTouches.add(misses)
 }
 
 export function notFound(data) {
@@ -97,12 +217,14 @@ export function notFound(data) {
 
 // countAfter404 runs once, after the 404 scenario and before anything touches the bucket again. A
 // 404 is answered from the manifest, so the counter must read exactly what setup saw. The delta is
-// added even when it is zero, so the threshold judges a metric that has been observed.
+// added even when it is zero, so the threshold judges a metric that has been observed, and the
+// reading counts itself, so a reading that could not be taken at all takes the run down with it.
 export function countAfter404(data) {
   const after = blobOpsTotal()
   const delta = after - data.before404
   console.log(`blob ops: ${data.before404} before the 404 scenario, ${after} after, delta ${delta}`)
   blobOpsDuring404.add(delta)
+  metricReadings.add(1)
 }
 
 export function teardown(data) {
