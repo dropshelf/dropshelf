@@ -113,15 +113,29 @@ func (r *sites) CountLive(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// LockOwner takes nothing. Every transaction on this driver begins BEGIN IMMEDIATE, so a second
+// writer is already waiting at BEGIN and the count that follows cannot run beside another request's
+// insert. The contract is still checked, so a caller that would get no exclusion on Postgres is
+// caught by this driver's suite too rather than only by the one that needs a live backend.
+func (r *sites) LockOwner(_ context.Context, _ string) error {
+	if !r.inTx {
+		return store.ErrOutsideTx
+	}
+	return nil
+}
+
 // Update writes the mutable columns of a live row. Lifecycle columns (deleted_at, deleted_reason,
-// lease_until) belong to SoftDelete, ClaimExpired and ClaimForPurge, so Update never touches them and
-// never matches a soft-deleted row: a caller holding a Site loaded before a concurrent delete cannot
-// resurrect it or clear a purge lease that a worker is already acting on.
+// lease_until) belong to SoftDelete, SoftDeleteUnpublished, ClaimExpired and ClaimForPurge, so
+// Update never touches them and never matches a soft-deleted row: a caller holding a Site loaded
+// before a concurrent delete cannot resurrect it or clear a purge lease that a worker is already
+// acting on.
 //
 // Every other column it writes comes from s under no version guard, so it is refused outside a
 // transaction: a row read before the write is a row something else may have moved, and current_deploy_id
 // is the column the serving path's whole argument rests on. store.SiteRepo has the case that made this
-// a guard rather than a comment.
+// a guard rather than a comment, and the case that made the guard insufficient on the other driver,
+// which is why the flip publishes through the field-scoped writes below and this has no production
+// caller left.
 func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	if !r.inTx {
 		return store.ErrWholeRowOutsideTx
@@ -139,6 +153,19 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	return affectedOrNotFound(res)
 }
 
+// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row. It names them
+// in the statement rather than taking a Site, so no column a caller read earlier can ride along:
+// the retention columns are not in this UPDATE at all. store.SiteRepo says what a publication reads
+// afterwards and why.
+func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET current_deploy_id = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL`, deployID, enc(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
 // SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.
 // It names them in the statement rather than taking a Site, so no column a caller read earlier can
 // ride along: the deploy pointer is not in this UPDATE at all.
@@ -149,6 +176,17 @@ func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresA
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
+// a flip that commits while a failure path is deciding cannot have its site deleted underneath it.
+func (r *sites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = ?, deleted_reason = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL AND current_deploy_id IS NULL`, enc(at), reason, enc(at), id)
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
 }
 
 func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time) error {

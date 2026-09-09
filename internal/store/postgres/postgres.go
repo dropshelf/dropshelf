@@ -86,6 +86,39 @@ func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 	return tx.Commit()
 }
 
+// savepointName is the one name this driver's savepoints take. Postgres lets the same name be
+// established more than once and resolves ROLLBACK TO and RELEASE against the most recent, so a
+// nested Savepoint behaves like the stack it is without the names having to be generated.
+const savepointName = "dropshelf_sp"
+
+// Savepoint is why store.Store has the method: on this driver a failed statement aborts the whole
+// transaction, so a retry loop around an insert needs a boundary to roll back to. The rollback is
+// what makes the transaction usable again, so a rollback that itself fails is reported alongside
+// fn's error rather than hidden behind it, because the caller's next attempt is not going to work.
+func (d *DB) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	if d.tx == nil {
+		return store.ErrOutsideTx
+	}
+	if _, err := d.q.ExecContext(ctx, "SAVEPOINT "+savepointName); err != nil {
+		return fmt.Errorf("postgres: savepoint: %w", err)
+	}
+	if err := fn(d); err != nil {
+		if _, rerr := d.q.ExecContext(ctx, "ROLLBACK TO SAVEPOINT "+savepointName); rerr != nil {
+			return errors.Join(err, fmt.Errorf("postgres: rollback to savepoint: %w", rerr))
+		}
+		// Rolling back to a savepoint leaves it established, so a retry would stack a second one of
+		// the same name. The scope is over either way, so it is released here too.
+		if _, rerr := d.q.ExecContext(ctx, "RELEASE SAVEPOINT "+savepointName); rerr != nil {
+			return errors.Join(err, fmt.Errorf("postgres: release savepoint: %w", rerr))
+		}
+		return err
+	}
+	if _, err := d.q.ExecContext(ctx, "RELEASE SAVEPOINT "+savepointName); err != nil {
+		return fmt.Errorf("postgres: release savepoint: %w", err)
+	}
+	return nil
+}
+
 func (d *DB) Ping(ctx context.Context) error {
 	var one int
 	return d.db.QueryRowContext(ctx, "SELECT 1").Scan(&one)
@@ -112,12 +145,23 @@ func notFoundIfNoRows(err error) error {
 	return err
 }
 
-func affectedOrNotFound(res sql.Result) error {
+// affected reports whether a conditional write fired. A zero count is the condition not holding,
+// which is a fact the caller acts on rather than an error, so it is kept apart from
+// affectedOrNotFound below.
+func affected(res sql.Result) (bool, error) {
 	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func affectedOrNotFound(res sql.Result) error {
+	ok, err := affected(res)
 	if err != nil {
 		return err
 	}
-	if n == 0 {
+	if !ok {
 		return store.ErrNotFound
 	}
 	return nil

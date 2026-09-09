@@ -55,12 +55,16 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
 	t.Run("SiteFieldWrites", func(t *testing.T) { testSiteFieldWrites(t, open) })
+	t.Run("SitePublishAndUnpublishedDelete", func(t *testing.T) { testSitePublishAndUnpublishedDelete(t, open) })
+	t.Run("SiteOwnerLock", func(t *testing.T) { testSiteOwnerLock(t, open) })
 	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
+	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
+	t.Run("Savepoint", func(t *testing.T) { testSavepoint(t, open) })
 	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
 }
 
@@ -461,6 +465,104 @@ func testSiteFieldWrites(t *testing.T, open Opener) {
 	require.ErrorIs(t, s.Sites().SetRetention(ctx, newID(), &days, &exp, T), store.ErrNotFound, "nor a row that never existed")
 }
 
+// testSitePublishAndUnpublishedDelete pins the two field-scoped writes the lifecycle publishes and
+// gives up with, and the reason both exist rather than being decisions a caller makes from a row it
+// read. On Postgres a re-read inside a transaction takes no row lock and the failure path's read is
+// outside a transaction altogether, so a caller that reads, decides and then writes is deciding
+// from a copy. Here the condition is in the statement that writes.
+func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("publish@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	a := site(u.ID, "publish")
+	require.NoError(t, s.Sites().Create(ctx, a))
+	d := deploy(a.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	// A site with nothing serving is what a failed first deploy frees, and the condition is met.
+	unpublished := site(u.ID, "unpublished")
+	require.NoError(t, s.Sites().Create(ctx, unpublished))
+	freed, err := s.Sites().SoftDeleteUnpublished(ctx, unpublished.ID, store.ReasonFailedFirstDeploy, T.Add(time.Minute))
+	require.NoError(t, err)
+	require.True(t, freed, "a site that never published is a site a failed first deploy frees")
+	gone, err := s.Sites().Get(ctx, unpublished.ID)
+	require.NoError(t, err)
+	require.NotNil(t, gone.DeletedAt)
+	require.Equal(t, store.ReasonFailedFirstDeploy, gone.DeletedReason)
+	// And a second call finds nothing left to free rather than rewriting the timestamp.
+	again, err := s.Sites().SoftDeleteUnpublished(ctx, unpublished.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.False(t, again, "a row that is already deleted has nothing left to free")
+
+	// Publication moves the pointer and updated_at, and carries no other column: the retention this
+	// row holds was written after the copy above was read, and it survives.
+	pinnedAt := T.Add(30 * time.Minute)
+	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, nil, nil, pinnedAt))
+	publishedAt := T.Add(time.Hour)
+	require.NoError(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, publishedAt))
+	got, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.CurrentDeployID)
+	require.Equal(t, d.ID, *got.CurrentDeployID)
+	require.True(t, got.UpdatedAt.Equal(publishedAt))
+	require.Nil(t, got.RetentionDays, "publication carries no retention of its own")
+	require.Nil(t, got.ExpiresAt)
+	require.Equal(t, "publish", got.Slug, "and nothing else moved")
+	require.Equal(t, u.ID, got.OwnerID)
+
+	// The site has published now, so the failure path's delete refuses it. This is the interleaving
+	// that made the condition a statement: a flip commits, and the first deploy's cleanup then asks
+	// to free the slug of a site somebody is serving.
+	freed, err = s.Sites().SoftDeleteUnpublished(ctx, a.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Hour))
+	require.NoError(t, err)
+	require.False(t, freed, "a site that has published is not a site a failed first deploy may delete")
+	served, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Nil(t, served.DeletedAt, "and the row is untouched")
+	require.True(t, served.UpdatedAt.Equal(publishedAt))
+
+	// An outright delete still goes through SoftDelete, which is the user's own act and does not ask
+	// whether anything is serving. From then on publication cannot resurrect the row.
+	require.NoError(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(3*time.Hour)))
+	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, T.Add(4*time.Hour)), store.ErrNotFound,
+		"a flip whose site was deleted while its deploy ran fails rather than bringing the site back")
+	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, newID(), d.ID, T), store.ErrNotFound, "nor a row that never existed")
+}
+
+// testSiteOwnerLock pins LockOwner's contract, which is the half a single-process test can pin: it
+// is refused outside a transaction, and inside one it does not fail. The exclusion itself is a
+// property of two concurrent transactions, so it is demonstrated where two of them can be driven,
+// in internal/deploy's interleaving tests against a live Postgres.
+func testSiteOwnerLock(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("lock@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+
+	require.ErrorIs(t, s.Sites().LockOwner(ctx, u.ID), store.ErrOutsideTx,
+		"a lock released before the insert it is meant to cover is not a lock, so asking for one outside a transaction is refused")
+	require.NoError(t, s.Tx(ctx, func(tx store.Store) error {
+		if err := tx.Sites().LockOwner(ctx, u.ID); err != nil {
+			return err
+		}
+		// Twice in one transaction is what a retry looks like, and it must not deadlock against
+		// itself: an advisory lock is re-entrant for the transaction holding it.
+		if err := tx.Sites().LockOwner(ctx, u.ID); err != nil {
+			return err
+		}
+		n, err := tx.Sites().CountLiveByOwner(ctx, u.ID)
+		if err != nil {
+			return err
+		}
+		require.Zero(t, n)
+		return tx.Sites().Create(ctx, site(u.ID, "locked"))
+	}))
+	n, err := s.Sites().CountLiveByOwner(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, n, "the lock is released with the transaction and the insert it covered stands")
+}
+
 // testSiteSlugIncludingDeleted pins the lookup the site host resolves a slug with. It is the one
 // lookup that sees deleted rows, and every rule about which row it picks is here: the live row wins,
 // the newest deletion wins among the rest, and a purged name is unknown again.
@@ -723,6 +825,82 @@ func testDeploys(t *testing.T, open Opener) {
 	require.Empty(t, list)
 }
 
+// testDeployTransition pins the conditional write every status change goes through, and it is the
+// contract two Criticals turned on: the janitor writing failed over a deploy that had gone live, and
+// a flip writing live over a deploy the janitor had failed and purged. store.DeployRepo has both.
+// What the store owes each caller is that the status it read is checked by the statement that
+// writes, and that a write which did not fire says so instead of looking like success.
+func testDeployTransition(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("trans@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "trans")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	d := deploy(st.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	// The flip: pending to live, from the status its own read returned.
+	fin := T.Add(time.Minute)
+	live := *d
+	live.Status, live.FileCount, live.TotalBytes, live.FinishedAt, live.LeaseUntil = store.DeployLive, 3, 1234, &fin, nil
+	fired, err := s.Deploys().Transition(ctx, &live, store.DeployPending)
+	require.NoError(t, err)
+	require.True(t, fired, "the row was pending, which is what this caller read")
+	got, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, got.Status)
+	require.Equal(t, 3, got.FileCount)
+	require.Nil(t, got.LeaseUntil)
+
+	// The janitor, arriving with a copy read before that flip. This is the write that turned a
+	// published site into a purged one, and it does not fire.
+	stale := *d
+	require.Equal(t, store.DeployPending, stale.Status, "the copy the janitor claimed")
+	stale.Status, stale.Error, stale.FinishedAt, stale.LeaseUntil = store.DeployFailed, "abandoned", &fin, nil
+	fired, err = s.Deploys().Transition(ctx, &stale, store.DeployPending)
+	require.NoError(t, err)
+	require.False(t, fired, "the row is no longer pending, so a write from that copy is refused")
+	unchanged, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, unchanged.Status, "and it wrote nothing at all")
+	require.Empty(t, unchanged.Error)
+	require.Equal(t, 3, unchanged.FileCount)
+
+	// The other direction, which is the same defect mirrored: a flip whose re-read saw pending
+	// writing live over a deploy the janitor failed and purged in between.
+	failed := *d
+	failed.Status, failed.Error, failed.PurgedAt = store.DeployFailed, "abandoned", &fin
+	fired, err = s.Deploys().Transition(ctx, &failed, store.DeployLive)
+	require.NoError(t, err)
+	require.True(t, fired)
+	revived := *d
+	revived.Status = store.DeployLive
+	fired, err = s.Deploys().Transition(ctx, &revived, store.DeployPending)
+	require.NoError(t, err)
+	require.False(t, fired, "a failed and purged deploy cannot be written live from a stale pending read")
+	still, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, still.Status)
+	require.NotNil(t, still.PurgedAt, "and its purge stamp stands")
+
+	// A write that carries no status change passes the status it read, and gets the same guarantee.
+	purge := *still
+	purged := T.Add(2 * time.Minute)
+	purge.PurgedAt, purge.LeaseUntil = &purged, nil
+	fired, err = s.Deploys().Transition(ctx, &purge, store.DeployFailed)
+	require.NoError(t, err)
+	require.True(t, fired)
+
+	// A row that is gone is reported the same way a row that moved is: false, and no error. A caller
+	// that may not act on a deploy it can no longer find has one answer for both.
+	missing := *d
+	missing.ID = newID()
+	fired, err = s.Deploys().Transition(ctx, &missing, store.DeployPending)
+	require.NoError(t, err)
+	require.False(t, fired, "a deploy nobody can find is not one this caller may act on either")
+}
+
 func testDeployClaims(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
@@ -838,6 +1016,60 @@ func testTx(t *testing.T, open Opener) {
 	}))
 	_, err = s.Sites().GetBySlug(ctx, "kept")
 	require.NoError(t, err)
+}
+
+// testSavepoint pins the shape the deploy service's generated-slug retry needs: an insert that
+// fails on a unique constraint, and then another insert in the same transaction that succeeds. On
+// Postgres the first failure aborts the transaction, so without a savepoint every attempt after it
+// fails with "current transaction is aborted" and the retry can never find the free name it
+// generated. That was a plain functional bug and not a race, which is why it belongs in this suite
+// rather than in an interleaving test.
+func testSavepoint(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("sp@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	taken := site(u.ID, "taken")
+	require.NoError(t, s.Sites().Create(ctx, taken))
+
+	require.ErrorIs(t, s.Savepoint(ctx, func(store.Store) error { return nil }), store.ErrOutsideTx,
+		"a rollback boundary outside a transaction is not a boundary")
+
+	require.NoError(t, s.Tx(ctx, func(tx store.Store) error {
+		collided := site(u.ID, "taken")
+		err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Sites().Create(ctx, collided) })
+		require.ErrorIs(t, err, store.ErrConflict, "the collision reaches the caller unwrapped, which is what it retries on")
+
+		// The transaction is still usable, which is the whole point: a second attempt takes a free
+		// name and commits with the rest of the work.
+		free := site(u.ID, "free")
+		if err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Sites().Create(ctx, free) }); err != nil {
+			return err
+		}
+		d := deploy(free.ID, u.ID)
+		return tx.Deploys().Create(ctx, d)
+	}))
+
+	got, err := s.Sites().GetBySlug(ctx, "free")
+	require.NoError(t, err)
+	require.Equal(t, u.ID, got.OwnerID, "the attempt that succeeded is committed")
+	list, err := s.Deploys().ListBySite(ctx, got.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "and so is the work that followed it in the same transaction")
+
+	// The rolled-back attempt left nothing, and the row it collided with is untouched.
+	page, err := s.Sites().ListByOwner(ctx, u.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, page.Items, 2, "only the two rows that were meant to exist")
+
+	// An error the boundary rolls back does not end the transaction either, so a caller can decide
+	// to give up on its own terms rather than being given a transaction it cannot use.
+	require.NoError(t, s.Tx(ctx, func(tx store.Store) error {
+		err := tx.Savepoint(ctx, func(store.Store) error { return errors.New("gave up") })
+		require.ErrorContains(t, err, "gave up")
+		_, err = tx.Sites().GetBySlug(ctx, "free")
+		return err
+	}))
 }
 
 func token(user, name, hash string) *store.Token {

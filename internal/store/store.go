@@ -23,6 +23,13 @@ var (
 	//
 	// SiteRepo.Update is the only method that returns it, and SiteRepo says why.
 	ErrWholeRowOutsideTx = errors.New("store: whole-row write outside a transaction")
+	// ErrOutsideTx is returned by an operation that means nothing outside a transaction:
+	// SiteRepo.LockOwner, whose exclusion lasts exactly as long as the transaction that took it, and
+	// Store.Savepoint, which is a rollback boundary inside one. Like ErrWholeRowOutsideTx it is a
+	// programming error rather than a state a request can reach, and it is a separate error because
+	// the misuse is a different one: this is a caller that asked for exclusion or for a boundary and
+	// would otherwise have silently received neither.
+	ErrOutsideTx = errors.New("store: operation requires a transaction")
 )
 
 type User struct {
@@ -148,22 +155,21 @@ type IdentityRepo interface {
 // SiteRepo stores one row per site. Two writers touch a live row concurrently, and what keeps their
 // interleaving harmless is that they hold disjoint columns:
 //
-//   - The flip in internal/deploy owns current_deploy_id. It re-reads the site and the deploy inside
-//     the transaction that writes them, and the id it writes is the deploy it has just made live, so
-//     the column goes from null to a deploy id once and then only forward. It is never written back
-//     to null, and a site has at most one pending deploy at a time, which is what serialises one
-//     flip against the next.
+//   - The flip in internal/deploy owns current_deploy_id, and writes it through SetCurrentDeploy.
+//     The id it writes is the deploy it has just made live, so the column goes from null to a
+//     deploy id once and then only forward. It is never written back to null, and a site has at most
+//     one pending deploy at a time, which is what serialises one flip against the next.
 //   - The retention change in internal/api owns retention_days and expires_at, and writes them
 //     through SetRetention. The deploy pointer is not on that path at all.
 //
 // internal/serve rests on the first of those. It reads a site's newest deploy and then the site's
 // row, so a row that says nothing is serving is known to have said so when the deploy was read, and
 // the two observations describe one moment. What holds that up is this interface rather than the
-// deploy path's own care, which is why Update refuses to run outside a transaction and why the
-// retention change has a method of its own instead of writing the row back whole.
+// deploy path's own care, which is why every writer of a live row below is field-scoped and why the
+// whole-row Update refuses to run outside a transaction.
 //
-// The lifecycle columns (deleted_at, deleted_reason, lease_until) belong to SoftDelete, ClaimExpired
-// and ClaimForPurge; nothing else writes them.
+// The lifecycle columns (deleted_at, deleted_reason, lease_until) belong to SoftDelete,
+// SoftDeleteUnpublished, ClaimExpired and ClaimForPurge; nothing else writes them.
 type SiteRepo interface {
 	Create(ctx context.Context, s *Site) error // ErrConflict when the slug has a live row
 	Get(ctx context.Context, id string) (*Site, error)
@@ -192,24 +198,53 @@ type SiteRepo interface {
 	ListAll(ctx context.Context, opts ListOptions) (Page[Site], error)
 	CountLiveByOwner(ctx context.Context, ownerID string) (int, error)
 	CountLive(ctx context.Context) (int, error) // sites with deleted_at null
+	// LockOwner serialises one owner's count-and-create against another request's for the rest of the
+	// transaction it is called in, and it is what makes CountLiveByOwner authoritative. A plain
+	// COUNT under Postgres READ COMMITTED excludes nothing: one transaction's count cannot see
+	// another's uncommitted insert and cannot be made to, so two concurrent requests both see room
+	// for the last site and both commit. Counting and inserting in one transaction is not on its own
+	// the rule the deploy service's comment used to claim it was.
+	//
+	// Outside a transaction it is ErrOutsideTx rather than a lock nobody holds. On SQLite it takes
+	// nothing, because every transaction there begins BEGIN IMMEDIATE and a second writer is already
+	// waiting at that point; the method exists so a caller does not have to know which driver it is
+	// talking to.
+	LockOwner(ctx context.Context, ownerID string) error
 	// Update writes the mutable columns of a live row by id, all of them from s: slug, owner_id,
 	// current_deploy_id, retention_days, expires_at and updated_at. It leaves the lifecycle columns
 	// (deleted_at, deleted_reason, lease_until) to the methods below and returns ErrNotFound when the
 	// row is missing or already soft-deleted, so a stale Site cannot resurrect it or clear its lease.
 	//
-	// It is the only method that writes current_deploy_id, and it may be called only on a Site the
-	// caller re-read inside the transaction it is writing in. There is no version guard: every column
-	// above is carried from s, so a caller holding a row read earlier reverts whatever committed in
-	// between. That is not hypothetical. The retention change did exactly this, and a deploy flipping
-	// inside its request had its pointer written back to null, which left a published site answering
-	// "nothing is serving" on every replica; the redeploy variant put a site back on a deploy the
-	// reaper then purged.
+	// There is no version guard: every column above is carried from s, so a caller holding a row read
+	// earlier reverts whatever committed in between. That is not hypothetical. The retention change
+	// did exactly this, and a deploy flipping inside its request had its pointer written back to
+	// null, which left a published site answering "nothing is serving" on every replica; the redeploy
+	// variant put a site back on a deploy the reaper then purged. Re-reading the row inside the
+	// transaction that writes it is not enough on Postgres either, where that read takes no row lock:
+	// the flip did re-read, and a retention change committing in the gap was still written back.
 	//
-	// So a call outside a transaction is ErrWholeRowOutsideTx rather than a lost update nobody sees.
-	// That leaves one caller, the flip in internal/deploy, which re-reads both rows in its own
-	// transaction. Any other caller wants a field-scoped write, and SetRetention is the one this
-	// interface has; adding another is the cheaper answer than widening this one.
+	// So a call outside a transaction is ErrWholeRowOutsideTx rather than a lost update nobody sees,
+	// and no production caller is left: the flip publishes through SetCurrentDeploy and SetRetention,
+	// which name their own columns. What this is still here for is the store's own conformance suite
+	// and the tests that arrange a row directly. A new caller wants a field-scoped write instead;
+	// adding one is the cheaper answer than reaching for this.
 	Update(ctx context.Context, s *Site) error
+	// SetCurrentDeploy points a live row at the deploy that has just gone live and writes
+	// updated_at, by id, and nothing else. It takes the two ids rather than a Site so that no column
+	// a caller read earlier can ride along: a retention change, a slug or an owner that committed in
+	// between is not on this path. ErrNotFound when the row is missing or already soft-deleted,
+	// which is what fails a flip whose site was deleted while its deploy was running rather than
+	// resurrecting the site.
+	//
+	// It is the only method that writes current_deploy_id, which is what lets internal/serve pair a
+	// deploy read with a row read and treat the two as one moment.
+	//
+	// Inside a transaction it does one more thing, and the flip depends on it: the statement takes
+	// the row's write lock, so a SetRetention that has not committed yet waits for that transaction
+	// and one that has is visible to a read made after this call. That is what lets a publication
+	// recompute the expiry window from the retention the row actually holds rather than from a copy
+	// read before the change.
+	SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error
 	// SetRetention writes retention_days, expires_at and updated_at of a live row by id, and nothing
 	// else. A nil days is pinned retention, and a nil expiresAt goes with it. ErrNotFound when the row
 	// is missing or already soft-deleted.
@@ -221,6 +256,19 @@ type SiteRepo interface {
 	SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error
 	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
+	// SoftDeleteUnpublished sets deleted_at and the reason on a live row that has never published,
+	// which is to say one whose current_deploy_id is null, and reports whether it fired.
+	//
+	// The condition is in the statement rather than in the caller because both callers are failure
+	// paths that read the row first, and that read establishes nothing: it takes no row lock on
+	// Postgres, and one of the two makes it outside a transaction altogether. A flip committing in
+	// the gap would otherwise have a first deploy's cleanup soft-delete a site somebody has just
+	// published, and the reaper's whole-site purge then empties it, which is a lost site rather than
+	// a lost field.
+	//
+	// False means there was nothing for a failure path to free: the site had published, or it was
+	// already deleted, or the row is gone. Both callers pass ReasonFailedFirstDeploy.
+	SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error)
 	// ClaimExpired atomically marks up to limit expired live sites as deleted with ReasonExpired and returns them.
 	ClaimExpired(ctx context.Context, now time.Time, limit int) ([]Site, error)
 	// ClaimForPurge atomically leases up to limit soft-deleted sites whose deleted_at is at or before
@@ -231,10 +279,40 @@ type SiteRepo interface {
 	HardDelete(ctx context.Context, id string) error
 }
 
+// DeployRepo stores one row per deploy. A deploy's status is the lifecycle's whole state machine and
+// three writers move it: the run that owns the deploy, through the flip and through its failure
+// path, and the janitor when a lease lapses. Each of them reads the row before it writes, so each of
+// them needs the write to be conditional on what it read, which is what Transition is for and why
+// nothing here moves a status without it.
 type DeployRepo interface {
 	Create(ctx context.Context, d *Deploy) error // ErrConflict when the site already has a pending deploy
 	Get(ctx context.Context, id string) (*Deploy, error)
-	Update(ctx context.Context, d *Deploy) error // whole row by id
+	// Update writes the mutable columns of d by id, whatever the row holds now, and returns
+	// ErrNotFound when there is no such row.
+	//
+	// It is not the way a status moves: Transition is, and it says why. No production caller is
+	// left, and what this is still here for is the store's own conformance suite and the tests that
+	// arrange a row directly.
+	Update(ctx context.Context, d *Deploy) error
+	// Transition writes the same columns Update does, by id, but only while the stored row still
+	// holds the status from, and reports whether the write fired. The condition is evaluated by the
+	// statement that writes rather than by the caller, so a row that moved after the caller read it
+	// is not written back from a copy that has gone stale.
+	//
+	// Which is not a hypothetical. Under Postgres READ COMMITTED a re-read inside a transaction
+	// takes no row lock, so the janitor could read a pending deploy, have the run that owns it commit
+	// its flip, and then write failed over live; the purge pass in the same tick claims a failed
+	// deploy with purged_at null and empties the prefix the live site is serving from. The mirror
+	// image is just as real: a flip whose re-read saw pending could write live over a deploy the
+	// janitor had already failed and purged, which points a site at objects that are gone. Both
+	// directions have to be conditional, and closing one of them would leave the other open.
+	//
+	// False is not an error, it is the fact that the row moved, and every caller has an answer for
+	// it. It also covers a row that is gone, because a deploy nobody can find is not one this caller
+	// may act on either. A caller whose write carries no status change passes the status its own read
+	// returned, and what the condition buys there is the same thing: a row something else has moved
+	// is not written back from this copy.
+	Transition(ctx context.Context, d *Deploy, from DeployStatus) (bool, error)
 	RenewLease(ctx context.Context, id string, until time.Time) error
 	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
@@ -275,6 +353,19 @@ type Store interface {
 	Deploys() DeployRepo
 	Tokens() TokenRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error
+	// Savepoint runs fn against a nested scope of the transaction it is called in, so that a
+	// statement fn makes which fails does not take the transaction around it with it. Returning an
+	// error from fn rolls that scope back and returns the error unwrapped, and the transaction is
+	// usable afterwards. Outside a transaction it is ErrOutsideTx rather than a boundary that is not
+	// there.
+	//
+	// It exists for one shape: an insert whose unique violation is a retry rather than a fault,
+	// which is what a generated slug's collision is. On Postgres a failed statement aborts the whole
+	// transaction, so without a boundary the second attempt fails with "current transaction is
+	// aborted" instead of taking the free name that is sitting there, and every attempt after it
+	// fails the same way. SQLite does not need one, and gets one anyway, so that a retry loop
+	// behaves the same on both drivers rather than one of them getting away with it.
+	Savepoint(ctx context.Context, fn func(tx Store) error) error
 	Migrate(ctx context.Context) error
 	Ping(ctx context.Context) error
 	Close() error

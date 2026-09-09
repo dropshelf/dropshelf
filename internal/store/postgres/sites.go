@@ -98,15 +98,27 @@ func (r *sites) CountLive(ctx context.Context) (int, error) {
 	return n, err
 }
 
+// LockOwner takes the transaction-scoped advisory lock that makes CountLiveByOwner authoritative
+// for this owner. hashtext maps the owner id onto the single bigint an advisory lock is keyed by; a
+// collision serialises two owners who have nothing to do with each other, which costs one of them a
+// wait and can never admit a site the limit should have refused.
+func (r *sites) LockOwner(ctx context.Context, ownerID string) error {
+	if !r.inTx {
+		return store.ErrOutsideTx
+	}
+	_, err := r.q.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::bigint)`, ownerID)
+	return err
+}
+
 // Update writes the mutable columns of a live row and never the lifecycle ones, so a stale Site can
 // neither resurrect a deleted row nor clear a lease a purge worker holds.
 //
 // Every column it writes comes from s under no version guard, so it is refused outside a transaction:
 // a row read before the write is a row something else may have moved, and current_deploy_id is the
 // column the serving path's whole argument rests on. store.SiteRepo has the case that made this a
-// guard rather than a comment. The refusal matters more on this driver than on SQLite's, because a
-// READ COMMITTED transaction's re-read takes no row lock, so the window is real rather than closed by
-// a single writer.
+// guard rather than a comment, and the case that made the guard insufficient: a re-read inside a
+// READ COMMITTED transaction takes no row lock either, so the flip publishes through the two
+// field-scoped writes below instead and this has no production caller left.
 func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	if !r.inTx {
 		return store.ErrWholeRowOutsideTx
@@ -117,6 +129,22 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	if isUnique(err) {
 		return store.ErrConflict
 	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row. It names them
+// in the statement rather than taking a Site, so no column a caller read earlier can ride along:
+// the retention columns are not in this UPDATE at all.
+//
+// The statement also takes the row's write lock for the rest of the transaction it runs in, which
+// is what lets the flip read the retention the row actually holds afterwards. store.SiteRepo says
+// why a publication needs that.
+func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET current_deploy_id = $1, updated_at = $2
+		WHERE id = $3 AND deleted_at IS NULL`, deployID, ms(at), id)
 	if err != nil {
 		return err
 	}
@@ -142,6 +170,17 @@ func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time)
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
+// a flip that commits while a failure path is deciding cannot have its site deleted underneath it.
+func (r *sites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = $1, deleted_reason = $2, updated_at = $1
+		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL`, ms(at), reason, id)
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
 }
 
 func (r *sites) ClaimExpired(ctx context.Context, now time.Time, limit int) ([]store.Site, error) {

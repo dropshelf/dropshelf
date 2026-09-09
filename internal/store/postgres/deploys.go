@@ -57,11 +57,18 @@ func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = $1`, id))
 }
 
+// deploySet and deployArgs are the mutable columns and their values, shared by the whole-row write
+// and the conditional one so the two can never come to write different columns.
+const deploySet = `status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
+	finished_at = $6, superseded_at = $7, purged_at = $8, lease_until = $9`
+
+func deployArgs(d *store.Deploy) []any {
+	return []any{string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
+		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), d.ID}
+}
+
 func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
-	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
-		finished_at = $6, superseded_at = $7, purged_at = $8, lease_until = $9 WHERE id = $10`,
-		string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
-		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), d.ID)
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $10`, deployArgs(d)...)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -69,6 +76,22 @@ func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// Transition is Update with the status the caller read in the WHERE clause, which is the whole of
+// the difference: this driver's transactions are READ COMMITTED, so a re-read inside one takes no
+// row lock and the row can move between the read and the write. store.DeployRepo has the two
+// interleavings that made this conditional rather than careful.
+func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.DeployStatus) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $10 AND status = $11`,
+		append(deployArgs(d), string(from))...)
+	if isUnique(err) {
+		return false, store.ErrConflict
+	}
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
 }
 
 func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
