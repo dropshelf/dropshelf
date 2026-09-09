@@ -51,10 +51,12 @@ type Hooks struct {
 	// has to fire at one of them says which by looking at what was read rather than by counting
 	// calls.
 	AfterDeployGet func(d *store.Deploy)
-	// BeforeDeployUpdate fires before a deploy row is written whole, carrying the row about to be
-	// written. It is the far end of the same gap AfterDeployGet is the near end of, for the janitor's
-	// write and the flip's, so a fix that takes a row lock on the read still leaves this firing
-	// inside the gap.
+	// BeforeDeployUpdate fires before a deploy row is written, carrying the row about to be written.
+	// Both writes reach it, the whole-row one and the conditional one, which are the same write with
+	// and without its guard: every production status change is the conditional one now, and the
+	// whole-row write is what a test uses to arrange a row. It is the far end of the same gap
+	// AfterDeployGet is the near end of, for the janitor's write and the flip's, so a fix that takes
+	// a row lock on the read still leaves this firing inside the gap.
 	BeforeDeployUpdate func(d *store.Deploy)
 	// AfterDeployClaimLapsedPending fires once the janitor's claim has returned. The claim only moves
 	// lease_until, so the run that owns the deploy can still commit its flip after it.
@@ -68,13 +70,21 @@ type Hooks struct {
 	// a race: the insert that follows fails for the reason a real collision fails.
 	BeforeSiteCreate func(s *store.Site)
 	// AfterSiteGet fires once a site row has been read by id, carrying the row the read returned and
-	// nil when it failed. It is the flip's re-read, and the gap between it and the flip's whole-row
-	// write is where a concurrent retention change lands.
+	// nil when it failed. It is the flip's re-read, and the gap between it and the pointer write the
+	// flip makes afterwards is where a concurrent retention change lands.
 	AfterSiteGet func(s *store.Site)
 	// BeforeSiteUpdate fires before a site row is written whole, carrying the row about to be
-	// written. It is the far end of the gap AfterSiteGet is the near end of, which is the flip's, so a
-	// fix that re-reads the site row under a row lock still leaves this firing inside the gap.
+	// written. No production code makes that write any more: the flip, which was its one caller,
+	// publishes through the field-scoped writes instead. It is still here because the store still
+	// has the method and a test may still drive it, and because a caller that reached for it again is
+	// worth being able to observe.
 	BeforeSiteUpdate func(s *store.Site)
+	// BeforeSiteSetCurrentDeploy fires before the flip's field-scoped pointer write, carrying the two
+	// ids it is about to write. It is the far end of the gap AfterSiteGet is the near end of, so a
+	// fix that replaces the flip's re-read still leaves this firing inside the gap, and it fires
+	// before the statement rather than after, so the row lock that statement takes is not yet held:
+	// whatever a callback drives here can still commit.
+	BeforeSiteSetCurrentDeploy func(id, deployID string)
 	// AfterSiteGetBySlug fires once a site row has been read by slug. It is the read a control-plane
 	// handler obtains the row it then writes from, and it is outside any transaction.
 	AfterSiteGetBySlug func()
@@ -158,6 +168,13 @@ func (r *hookSites) Update(ctx context.Context, s *store.Site) error {
 	return r.SiteRepo.Update(ctx, s)
 }
 
+func (r *hookSites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+	if r.h.BeforeSiteSetCurrentDeploy != nil {
+		r.h.BeforeSiteSetCurrentDeploy(id, deployID)
+	}
+	return r.SiteRepo.SetCurrentDeploy(ctx, id, deployID, at)
+}
+
 func (r *hookSites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
 	n, err := r.SiteRepo.CountLiveByOwner(ctx, ownerID)
 	if r.h.AfterSiteCountLiveByOwner != nil {
@@ -195,6 +212,13 @@ func (r *hookDeploys) Update(ctx context.Context, d *store.Deploy) error {
 		r.h.BeforeDeployUpdate(d)
 	}
 	return r.DeployRepo.Update(ctx, d)
+}
+
+func (r *hookDeploys) Transition(ctx context.Context, d *store.Deploy, from store.DeployStatus) (bool, error) {
+	if r.h.BeforeDeployUpdate != nil {
+		r.h.BeforeDeployUpdate(d)
+	}
+	return r.DeployRepo.Transition(ctx, d, from)
 }
 
 func (r *hookDeploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {

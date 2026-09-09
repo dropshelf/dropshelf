@@ -342,22 +342,24 @@ type siteMoment struct {
 //   - The newest deploy is read first and the row second, which is sound because
 //     sites.current_deploy_id goes from null to a deploy id once and is never written back to null
 //     while the row lives. What holds that up is the store's API rather than the deploy path's own
-//     care: store.SiteRepo.Update is the only method that writes the column, it is refused outside a
-//     transaction, and its one caller is the flip in internal/deploy, which re-reads both rows in
-//     that transaction and writes the id of a deploy it has just made live. A site has at most one
+//     care: store.SiteRepo.SetCurrentDeploy is the only method that writes the column, it names that
+//     column and updated_at and carries nothing else, and its one caller is the flip in
+//     internal/deploy, which passes the id of a deploy it has just made live. A site has at most one
 //     pending deploy at a time, so one flip is serialised against the next. Every other write to a
-//     site row is field-scoped and does not carry the column: retention goes through SetRetention,
-//     and the lifecycle columns belong to SoftDelete, ClaimExpired and ClaimForPurge. So a row that
-//     says nothing is serving when it is read said the same at every earlier moment, the deploy read
-//     above included. Read the other way round the pair guarantees nothing, because a first deploy
-//     can go live and a redeploy fail in the gap between the two reads, which is exactly the race
-//     above.
+//     site row is field-scoped too and does not carry the column: retention goes through
+//     SetRetention, and the lifecycle columns belong to SoftDelete, SoftDeleteUnpublished,
+//     ClaimExpired and ClaimForPurge. So a row that says nothing is serving when it is read said the
+//     same at every earlier moment, the deploy read above included. Read the other way round the
+//     pair guarantees nothing, because a first deploy can go live and a redeploy fail in the gap
+//     between the two reads, which is exactly the race above.
 //
 //     This was not always true, and the earlier version of this comment claimed it from the deploy
 //     path alone. The retention change in internal/api read a site row, decoded a request body off
 //     the network and wrote the row back whole, so a flip inside that window was reverted and the
-//     column did go back to null on a published site. It is the store's ownership of the column that
-//     makes the ordering sound, which is why that is what this names.
+//     column did go back to null on a published site. The flip itself then wrote the row whole from
+//     a copy it re-read inside its own transaction, which on Postgres takes no row lock, so it
+//     reverted a concurrent retention change the same way. Both are why every writer of the column
+//     is a statement that names it, which is what this names in turn.
 //
 //   - The row is read by site id rather than by slug. A purged slug can be taken by a new site, and a
 //     row fetched by name would then answer for a different site than the deploy did.

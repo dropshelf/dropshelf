@@ -181,15 +181,20 @@ func TestALateFirstDeployFailureLeavesASitePublishedByALaterDeploy(t *testing.T)
 // so the same test there would block its own pin behind the flip's transaction rather than
 // demonstrate anything.
 //
-// What a correct fix does to this test: it passes, on either of the two shapes, and this is the one
-// of the five where the arrangement had to earn that. The fix the production comment names is a
-// locked re-read in the store, and under it the pin blocks on the flip's transaction rather than
-// landing in the gap. So the pin runs on its own goroutine and the gap is bounded: the flip stops
-// waiting, commits, and the pin applies afterwards and survives. A field-scoped write for the
-// pointer instead lets the pin land in the gap as it does here, and survive because the flip's write
-// no longer carries the retention columns. Both end with the pin in the row, which is what this
-// asserts. Measured on the locked re-read, which is the shape that would have deadlocked the
-// previous version of this test.
+// The fix, and why it is the second of the two shapes the review offered. A locked re-read in the
+// store would have the pin block on the flip's transaction rather than landing in the gap; a
+// field-scoped pointer write lets the pin land in the gap as it does here and survive anyway,
+// because the flip's writes no longer carry the retention columns and it recomputes the window from
+// a read taken after the pointer write, under the row lock that write takes. What landed is the
+// second, for two reasons beyond this test: the locked re-read would have the flip take the site
+// row before the deploy row while the janitor takes them the other way round, which is a lock order
+// inversion this branch does not need, and the field-scoped write leaves the whole-row site write
+// with no production caller at all.
+//
+// Either way this test passes, and the arrangement is what earns that: the pin runs on its own
+// goroutine and the gap is bounded, so the locked re-read would end with the flip giving up its wait,
+// committing, and the pin applying on top. Both end with the pin in the row, which is what is
+// asserted. Measured on the field-scoped write.
 func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -223,13 +228,20 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 
 	// One hook at both ends of the flip's read-write gap on the site row, so a fix that replaces the
 	// re-read still leaves the write firing it, and the pin still lands inside the gap it is about.
+	// The write end is the field-scoped pointer write the fix moved the flip onto, and it fires
+	// before the statement, so the row lock that statement takes is not held while the pin runs.
 	atGap := lifecycletest.Once(func() { gap.Reach() })
 	atSite := func(s *store.Site) {
 		if s != nil && s.ID == site.ID {
 			atGap()
 		}
 	}
-	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true, AfterSiteGet: atSite, BeforeSiteUpdate: atSite})
+	e.svc.Store = lifecycletest.Wrap(db, lifecycletest.Hooks{InTx: true, AfterSiteGet: atSite,
+		BeforeSiteSetCurrentDeploy: func(id, _ string) {
+			if id == site.ID {
+				atGap()
+			}
+		}})
 
 	release := e.blob.Hold("")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
@@ -249,9 +261,9 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, live.Status, "the flip this test is about did commit")
 	if gap.Interleaved() {
-		// This head, and any fix that leaves the flip's re-read unlocked: the pin was in the row while
-		// the flip was still mid-transaction, so what the flip goes on to write, it writes over an
-		// acknowledged change.
+		// The pin got in, which it does whenever the flip's re-read is unlocked: it was in the row
+		// while the flip was still mid-transaction, so whatever the flip goes on to write, it writes
+		// over an acknowledged change.
 		require.Nil(t, pinned.RetentionDays, "the pin had landed in the row while the flip was mid-transaction")
 		require.Nil(t, pinned.ExpiresAt)
 	}
@@ -266,12 +278,9 @@ func TestAPublishNeverRevertsASuccessfulPin(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	lifecycletest.KnownFailing(t, "F3b", "a publish reverts a successful pin",
-		func(k *lifecycletest.Known) {
-			assert.Nil(k, after.RetentionDays, "the flip wrote its own older retention days back over the pin")
-			assert.Nil(k, after.ExpiresAt, "so the site carries an expiry the user was told it would not have")
-			assert.Empty(k, claimed, "and the pinned site expires and is purged on the schedule the user removed")
-		})
+	assert.Nil(t, after.RetentionDays, "the flip wrote its own older retention days back over the pin")
+	assert.Nil(t, after.ExpiresAt, "so the site carries an expiry the user was told it would not have")
+	assert.Empty(t, claimed, "and the pinned site expires and is purged on the schedule the user removed")
 }
 
 // TestTwoRequestsCannotBothTakeTheLastSiteSlot is finding F4b. The comment on the check claims that

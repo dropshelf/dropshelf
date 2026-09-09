@@ -564,11 +564,18 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 
 // flip is spec section 9.1 step 8: one transaction makes the deploy live and repoints the site.
 //
-// It is the only caller of the whole-row store.SiteRepo.Update, and the reason it may be: the site
-// row is re-read inside this transaction, a line below, and the deploy pointer it writes is computed
-// here rather than carried from a read. That is what lets internal/serve read a site's newest deploy
-// and then its row and treat the two as one moment. Every other writer of a site row is field-scoped,
-// and the store refuses the whole-row write outside a transaction so that it stays that way.
+// Every write it makes names its own columns, and none of them carries a value this function read
+// earlier. That is the rule, and it is what internal/serve's pairing of a deploy read with a row
+// read rests on. It used to be a whole-row write from a copy re-read inside this transaction, on the
+// reasoning that the re-read was enough; it was not, because a re-read under Postgres READ COMMITTED
+// takes no row lock, and a retention change committing in the gap was written back over. A user was
+// told a pin had succeeded and the site expired on the schedule they had removed.
+//
+// So the pointer goes through SiteRepo.SetCurrentDeploy, and the expiry window is recomputed from a
+// read made after that write rather than before it. The order is the whole of it: that statement
+// takes the row's write lock, so a retention change either committed before it and is what the read
+// below returns, or waits for this transaction and applies on top of it. Either way the last word is
+// the user's.
 func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest) error {
 	now := s.Now()
 	return s.Store.Tx(ctx, func(tx store.Store) error {
@@ -618,18 +625,25 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 		if !fired {
 			return errors.New("deploy is no longer pending, its lease lapsed and the janitor failed it while this flip was committing")
 		}
-		cur.CurrentDeployID = &deployID
-		// Retention counts from the newest deploy, so the window is recomputed here. The days it is
-		// computed from are the ones the re-read above carried, and on Postgres that re-read takes no
-		// row lock: a retention change committing between it and this write is therefore reverted.
-		// That costs a client its retention setting and nothing more, because a retention change
-		// cannot touch current_deploy_id at all; closing it wants a locked re-read in the store rather
-		// than a change here. SQLite is not exposed to it, its transactions being BEGIN IMMEDIATE.
-		cur.ExpiresAt = retention.FromDays(cur.RetentionDays).ExpiresAt(now)
-		cur.UpdatedAt = now
-		// Update requires a live row, so a delete that lands between the check above and here fails
-		// the deploy with store.ErrNotFound instead of resurrecting the site.
-		return tx.Sites().Update(ctx, cur)
+		// The pointer write requires a live row, so a delete that lands between the check above and
+		// here fails the deploy with store.ErrNotFound instead of resurrecting the site. It also
+		// takes the row's write lock for the rest of this transaction, which is what the read below
+		// depends on.
+		if err := tx.Sites().SetCurrentDeploy(ctx, siteID, deployID, now); err != nil {
+			return err
+		}
+		// Retention counts from the newest deploy, so the window is recomputed here. It is computed
+		// from a read made after the write above rather than from the copy read at the top of this
+		// function: this transaction now holds the row, so the retention this returns is the current
+		// one and cannot move again before the commit. A pin that landed while the upload was running
+		// is therefore recomputed as pinned, which is a nil window, instead of being replaced by the
+		// days a copy from before it carried.
+		published, err := tx.Sites().Get(ctx, siteID)
+		if err != nil {
+			return err
+		}
+		return tx.Sites().SetRetention(ctx, siteID, published.RetentionDays,
+			retention.FromDays(published.RetentionDays).ExpiresAt(now), now)
 	})
 }
 
