@@ -137,10 +137,16 @@ lint:
 # from this code. It needs the network: the vulnerability database lives at vuln.go.dev.
 #
 # The standard library half is worth knowing about before it surprises you. Findings here follow the
-# Go release you are on, not this repository: a machine one patch behind gets a page of standard
+# toolchain you are on, not this repository: a machine one patch behind gets a page of standard
 # library CVEs and no finding about this code at all. That is not a false positive, it is a reason to
-# update Go. CI runs this on the newest stable release rather than on the floor in go.mod, and
-# .github/workflows/ci.yml says why.
+# update Go.
+#
+# Which toolchain that is, here and in CI, is go.mod's toolchain directive: go1.26.8, the same one
+# the Dockerfile builds the shipped binary with. So this target scans what ships. A standard-library
+# finding is then a real one, and the fix is to raise that directive and the Dockerfile's base image
+# together; internal/toolchaincheck fails make test if only one of them moves. Overriding the
+# selection (GOTOOLCHAIN=local, say) scans your own toolchain instead and answers a different
+# question from the one CI asks.
 vulncheck:
 	$(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 

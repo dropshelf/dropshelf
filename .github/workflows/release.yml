@@ -10,7 +10,8 @@ name: release
 # The image tag is the tag name unchanged, so a release built from this workflow and one built by
 # hand on the same tagged checkout produce the same name for the same commit: v0.1.0 stays v0.1.0
 # rather than becoming 0.1.0 in one place and v0.1.0 in the other. IMAGE_EXTRA_TAGS adds latest,
-# which spec 13.1 has track the newest release, on the same build, so the two tags are one digest.
+# which spec 13.1 has track the newest release, on the same build, so the two tags are one digest;
+# the last step reads that back from the registry rather than leaving it as a claim here.
 
 on:
   push:
@@ -36,20 +37,55 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # The owner is lowercased before it becomes a repository path. A registry path must be
+      # lowercase, github.repository_owner is spelled however the account is spelled, and Docker
+      # rejects a mixed-case path rather than normalising it, so on an owner with a capital letter
+      # the push and the inspection below both failed with "repository name must be lowercase". The
+      # expression language has no lowercase function, so it is normalised once here and the push and
+      # the inspection read the one value it wrote, rather than each building the name again.
+      - run: echo "IMAGE=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/dropshelf" >> "$GITHUB_ENV"
+        env:
+          OWNER: ${{ github.repository_owner }}
       - run: |
           make image-push \
-            IMAGE="ghcr.io/${OWNER}/dropshelf" \
-            VERSION="${VERSION}" \
-            COMMIT="${COMMIT}" \
+            IMAGE="$IMAGE" \
+            VERSION="$VERSION" \
+            COMMIT="$COMMIT" \
             IMAGE_EXTRA_TAGS=latest
         env:
-          OWNER: ${{ github.repository_owner }}
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
-      # Reads the published manifest list back. This is the one check that the push produced a
-      # multi-architecture index and not a single-platform image, which is what spec 13.1 asks for
-      # and what a Kubernetes cluster of mixed nodes needs.
-      - run: docker buildx imagetools inspect "ghcr.io/${OWNER}/dropshelf:${VERSION}"
+      # Reads the published index back and fails unless both required platforms are in it.
+      #
+      # Printing the inspection was not a check: it succeeds on a single-platform image, so the step
+      # could report a release nobody could run on arm64 and the run would still be green. The
+      # assertion is over the raw manifest, where a single-platform push has no .manifests array at
+      # all and any() over it is false, so that case fails here rather than at a cluster's first
+      # arm64 node. The readable inspection is printed as well, for a person reading a release run.
+      #
+      # The digest comparison is the other claim this file makes, that naming :latest on the same
+      # build is what keeps the two tags one artefact rather than two builds of one commit. Two tags
+      # on one index have one manifest, so the raw bytes are identical; a :latest left behind by an
+      # earlier release, or republished separately, is not.
+      - name: the published index carries both platforms, and latest is this release
+        run: |
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > index.json
+          docker buildx imagetools inspect "$IMAGE:$VERSION"
+          for want in linux/amd64 linux/arm64; do
+            os="${want%%/*}" arch="${want##*/}"
+            jq -e --arg os "$os" --arg arch "$arch" \
+              'any(.manifests[]?; .platform.os == $os and .platform.architecture == $arch)' \
+              index.json > /dev/null || {
+                echo "release FAILED: $IMAGE:$VERSION carries no $want manifest, so it is not the" \
+                     "multi-architecture index spec 13.1 requires" >&2
+                exit 1
+              }
+          done
+          docker buildx imagetools inspect "$IMAGE:latest" --raw > index-latest.json
+          cmp -s index.json index-latest.json || {
+            echo "release FAILED: $IMAGE:latest is not the index this release published" >&2
+            exit 1
+          }
+          echo "release OK: $IMAGE:$VERSION carries linux/amd64 and linux/arm64, and :latest is the same index"
         env:
-          OWNER: ${{ github.repository_owner }}
           VERSION: ${{ github.ref_name }}

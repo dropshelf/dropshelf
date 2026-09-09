@@ -2,6 +2,22 @@ module github.com/dropshelf/dropshelf
 
 go 1.26.0
 
+// The one Go toolchain this repository uses. It is deliberately a patch version and not a line:
+// govulncheck reports the standard library of the toolchain that built the code, so "which patch"
+// is a security property here and not a detail. go1.26.0, the "go" directive above, carries 24
+// vulnerabilities reachable from this code; they are all fixed by go1.26.6, and go1.26.8 is the
+// newest patch of the line the image is built from.
+//
+// This line is the single source of truth for three consumers: actions/setup-go prefers a toolchain
+// directive over the go directive when it reads go-version-file: go.mod, so every CI job and the
+// vulnerability scan resolve it; and Dockerfile's build stage pins golang:1.26.8, which
+// internal/toolchaincheck asserts is this exact version. Raising it here without raising the
+// Dockerfile fails "make test".
+//
+// The "go" directive above stays where it is. It is the language floor, which is what a consumer of
+// this module has to satisfy, and it is not the toolchain anything builds with.
+toolchain go1.26.8
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.46.0
 	github.com/aws/aws-sdk-go-v2/config v1.33.3
