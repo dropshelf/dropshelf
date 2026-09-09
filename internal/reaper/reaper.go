@@ -286,6 +286,10 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 // version of this comment rested on the store opening transactions BEGIN IMMEDIATE, which is
 // SQLite's guarantee alone and is exactly how this survived two reviews.
 //
+// The two writes are in that order for a second reason as well: every writer that touches both rows
+// takes the deploy row before the site row, here, in the flip and in the whole-site purge below.
+// Two of them in the other order would deadlock, and Postgres would have to break it.
+//
 // It reports the slug to invalidate, empty when no site was deleted, and whether the deploy was
 // failed by this call.
 func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (slug string, failed bool, err error) {

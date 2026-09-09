@@ -597,6 +597,11 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 // takes the row's write lock, so a retention change either committed before it and is what the read
 // below returns, or waits for this transaction and applies on top of it. Either way the last word is
 // the user's.
+//
+// One order to keep, and it is why this locks the site row through its own write rather than through
+// a locked re-read at the top: every writer that touches both rows takes the deploy row before the
+// site row. This does, the janitor's failAbandoned does, and the reaper's whole-site purge does.
+// Reversing it here would put a flip and a janitor pass in a deadlock Postgres would have to break.
 func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest) error {
 	now := s.Now()
 	return s.Store.Tx(ctx, func(tx store.Store) error {
