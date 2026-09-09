@@ -14,24 +14,23 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// This file holds the branch-final review's findings F1b, F3b, F4b and F5b, one test each. They are
-// reproductions and not fixes: each drives the interleaving the finding describes and asserts the
-// invariant it breaks, and each reports through lifecycletest.KnownFailing, so the failure is on the
-// record without a red suite. Read KnownFailing's comment for what its four outcomes mean.
+// This file holds the branch-final review's findings F1b, F3b, F4b and F5b, one test each. Each was
+// written as a reproduction, reported through lifecycletest.KnownFailing while nobody had fixed the
+// defect, and now passes because the defect is gone: the markers came off with the fixes, in the
+// commit that made each one pass. Each test says which fix it is measuring.
 //
-// Two rules run through all of them.
+// Two rules run through all of them, and both outlive the markers.
 //
-// The two kinds of assertion are split. Everything a test needs in order to assert anything at all
-// goes against *testing.T and fails loudly: the arrangement, the witness that the interleaving
-// happened, and every read of a row or an object. Only the invariants that define the defect go
-// against the recorder. A prerequisite that went to the recorder would turn a database error during
-// setup into a marked skip, which is the very shape these tests exist to catch.
+// The two kinds of assertion are still split, and it is still what keeps them honest. The
+// arrangement and the witness that the interleaving happened come first and say so in their
+// messages, so a test that stopped driving its interleaving fails on the witness rather than passing
+// on invariants it never put under pressure. The invariants the finding is about come last.
 //
-// Each has to pass on the correct fix as well as fail on this head, so the other operation is
+// Each has to pass on the correct fix as well as fail without it, so the other operation is
 // scheduled independently and waited for with a bound, through lifecycletest.Gap. A fix that
-// serialises the two operations then completes rather than deadlocking against the test, and the
-// assertions are written about the outcome rather than about which writer won. Each test says what
-// the fix its finding points at does to it.
+// serialises the two operations completes rather than deadlocking against the test, and the
+// assertions are written about the outcome rather than about which writer won. That is what lets a
+// later, different fix be judged by these tests rather than against them.
 //
 // Which driver each finding needs is decided per finding and not for symmetry. F1b is a fault in the
 // order of two reads and a write, so it reproduces on SQLite and stays hermetic. The other three are
@@ -394,11 +393,11 @@ func TestTwoRequestsCannotBothTakeTheLastSiteSlot(t *testing.T) {
 // connection, so the insert that follows fails exactly as a real collision does. What a correct
 // implementation does from there is generate another name and succeed, which is what this asserts.
 //
-// What a correct fix does to this test: it passes, and it cannot deadlock on one. There is no
+// The fix is a savepoint around the site insert, so the failed statement rolls back to a boundary
+// instead of taking the transaction with it. Nothing here can deadlock on it: there is no
 // interleaving to serialise, and the rival's insert takes no lock the transaction under test holds,
-// because the slug it takes is one that transaction has not inserted. A retry that survives its
-// failed statement, which on this driver means a savepoint around the insert, finds the free name and
-// the deploy goes live. Measured with a savepoint around the site insert.
+// because the slug it takes is one that transaction has not inserted. The retry finds the free name
+// and the deploy goes live.
 func TestAGeneratedSlugCollisionRetryFindsAFreeName(t *testing.T) {
 	db := lifecycletest.Postgres(t)
 	e := newEnvOn(t, db, 4)
@@ -429,16 +428,14 @@ func TestAGeneratedSlugCollisionRetryFindsAFreeName(t *testing.T) {
 	require.NoError(t, gerr)
 	require.Equal(t, rival.ID, rivalSite.OwnerID, "the name the first attempt tried belongs to somebody else")
 
-	// The deploy the retry created, readable only once there is one. On this head there is not, which
-	// is the defect; on a fixed head this read has to be loud, and k.Prereq() is what makes it so from
-	// inside the body: a store that could not answer it is a failure and not a defect reproducing.
-	lifecycletest.KnownFailing(t, "F5b", "a generated-slug collision retry cannot succeed",
-		func(k *lifecycletest.Known) {
-			require.NoError(k, err, "the retry runs inside a transaction the failed insert has aborted")
-			require.NotNil(k, res)
-			assert.NotEqual(k, collidedOn, res.Site.Slug, "a retry finds a free name rather than the taken one")
-			live, gerr := e.st.Deploys().Get(ctx, res.Deploy.ID)
-			require.NoError(k.Prereq(), gerr, "the deploy the retry created has to be readable")
-			assert.Equal(k, store.DeployLive, live.Status)
-		})
+	// The retry's outcome, and every read of it is loud. That is the point the recorder could not
+	// make: while this was a known failure its first assertion accepted any error from Create, so a
+	// store fault inside the operation would have been recorded as the defect reproducing and counted
+	// by the strict gate as its expected skip. Against *testing.T an error names itself and fails.
+	require.NoError(t, err, "the retry has to survive the failed insert rather than run inside a transaction it aborted")
+	require.NotNil(t, res)
+	assert.NotEqual(t, collidedOn, res.Site.Slug, "a retry finds a free name rather than the taken one")
+	live, gerr := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, gerr, "the deploy the retry created has to be readable")
+	assert.Equal(t, store.DeployLive, live.Status)
 }

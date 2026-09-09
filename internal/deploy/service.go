@@ -352,7 +352,13 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 			if site.Slug == "" {
 				site.Slug = slug.Generate(rand.Reader)
 			}
-			err := tx.Sites().Create(ctx, site)
+			// The insert runs inside a savepoint, because on Postgres a failed statement aborts the
+			// transaction around it: without a boundary to roll back to, every attempt after the
+			// first fails with "current transaction is aborted" rather than taking the free name it
+			// just generated, and the whole retry is dead code on that driver. That is a plain
+			// functional bug rather than a race, and it was invisible because the only driver any
+			// suite exercised was the one where a failed statement leaves the transaction usable.
+			err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Sites().Create(ctx, site) })
 			if err == nil {
 				created = true
 				break

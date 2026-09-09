@@ -133,6 +133,19 @@ func (s *hookStore) Tx(ctx context.Context, fn func(tx store.Store) error) error
 	})
 }
 
+// Savepoint carries the hooks into the nested scope the way Tx carries them into the transaction.
+// Without this the store handed to a savepoint's callback would be the real one, so a hook on a
+// call made inside a savepoint would silently not fire, which is the shape a test for the
+// generated-slug retry needs most.
+func (s *hookStore) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		if !s.h.InTx {
+			return fn(tx)
+		}
+		return fn(&hookStore{Store: tx, h: s.h, fire: true})
+	})
+}
+
 type hookSites struct {
 	store.SiteRepo
 	h Hooks
