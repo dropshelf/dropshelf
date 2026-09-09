@@ -112,10 +112,28 @@ func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
 	m := f.upload(t, site.ID, depID, files)
 	dep := &store.Deploy{ID: depID, SiteID: site.ID, Status: store.DeployLive, FileCount: m.FileCount, TotalBytes: m.TotalBytes, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, dep))
-	site.CurrentDeployID = &depID
-	require.NoError(t, f.st.Sites().Update(ctx, site))
+	f.pointAt(t, site, depID)
 	f.site = site
 	f.blob.gets.Store(0)
+}
+
+// pointAt writes a site's deploy pointer the way deploy.Service's flip does: inside a transaction, on
+// a row re-read there. SiteRepo.Update is refused anywhere else, and this is the write whose ordering
+// against the deploy read the whole nothing-serving branch rests on, so the fixture poses it the way
+// production makes it rather than a way production cannot.
+func (f *fixture) pointAt(t *testing.T, site *store.Site, depID string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, f.st.Tx(ctx, func(tx store.Store) error {
+		cur, err := tx.Sites().Get(ctx, site.ID)
+		if err != nil {
+			return err
+		}
+		cur.CurrentDeployID = &depID
+		cur.UpdatedAt = f.now
+		return tx.Sites().Update(ctx, cur)
+	}))
+	site.CurrentDeployID = &depID
 }
 
 // upload writes one deploy's objects and manifest through the real uploader and returns the manifest.
@@ -147,9 +165,7 @@ func (f *fixture) goLive(t *testing.T, site *store.Site, dep *store.Deploy, file
 	dep.Status, dep.FileCount, dep.TotalBytes = store.DeployLive, m.FileCount, m.TotalBytes
 	dep.FinishedAt, dep.LeaseUntil = &finished, nil
 	require.NoError(t, f.st.Deploys().Update(ctx, dep))
-	live := dep.ID
-	site.CurrentDeployID = &live
-	require.NoError(t, f.st.Sites().Update(ctx, site))
+	f.pointAt(t, site, dep.ID)
 	f.blob.gets.Store(0)
 }
 
@@ -475,8 +491,8 @@ func TestServeSiteStates(t *testing.T) {
 
 	f.publish(t, "old", map[string]string{"index.html": "x"})
 	past := f.now.Add(-time.Minute)
+	require.NoError(t, f.st.Sites().SetRetention(ctx, f.site.ID, f.site.RetentionDays, &past, f.now))
 	f.site.ExpiresAt = &past
-	require.NoError(t, f.st.Sites().Update(ctx, f.site))
 	f.h.sites.Invalidate("old")
 	rr = f.get("GET", "old", "/", nil)
 	require.Equal(t, 404, rr.Code)
@@ -587,9 +603,12 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 	})
 
 	// A deploy that has gone live and a site row that does not point at it. The flip writes both in
-	// one transaction, so this pair is a shape the deploy path does not leave behind, but it is worth
-	// waiting for in the same way a pending deploy is: a deploy of this site succeeded. The page's
-	// sentence has to be true of a deploy that has finished as well as one that has not.
+	// one transaction and store.SiteRepo keeps every other writer off the pointer, so no writer this
+	// server has leaves this pair behind; it was reachable until the retention change stopped writing
+	// the row back whole, which is what TestARetentionChangeNeverWritesTheDeployPointer holds shut.
+	// The page is still owed an answer for it, and it is the waiting one, because what the pair says
+	// is that a deploy of this site succeeded. The page's sentence therefore has to be true of a
+	// deploy that has finished as well as one that has not.
 	t.Run("a deploy that has gone live with the row not pointing at it", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
 		live := &store.Deploy{ID: "D-live", Status: store.DeployLive, Source: "web", CreatedBy: "U", CreatedAt: f.now}
@@ -642,10 +661,10 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 		requirePageHeaders(t, rr)
 	})
 
-	// The branch that exists for a status nobody anticipated, anticipated. Superseded with nothing
-	// serving is another shape the deploy path does not write, so there is no state to report and no
-	// resolution to promise: the same uncertain page, which neither refreshes nor names a retry
-	// interval a client could follow.
+	// The branch that exists for a status nobody anticipated, anticipated. A superseded deploy is one
+	// a newer deploy replaced, so a superseded deploy being the site's newest contradicts itself:
+	// there is no state to report and no resolution to promise, and the answer is the same uncertain
+	// page, which neither refreshes nor names a retry interval a client could follow.
 	t.Run("a newest deploy whose status explains neither", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
 		f.newSite(t, "odd", f.supersededDeploy("D-odd"))

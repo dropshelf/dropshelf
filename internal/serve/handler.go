@@ -96,9 +96,11 @@ func (s StoreSiteReader) Site(ctx context.Context, siteID string) (*store.Site, 
 	return s.sites.Get(ctx, siteID)
 }
 
-// NewestDeploy answers with the site's newest deploy. ListBySite is ordered newest first and covered
-// by the deploys(site_id, created_at) index, so this is one indexed row read however many deploys
-// the site has.
+// NewestDeploy answers with the site's newest deploy. ListBySite is ordered newest first over the
+// deploys(site_id, created_at) index and carries no LIMIT, so this reads and decodes every deploy of
+// the site and keeps the first. That is affordable because of what a site is on this branch, one or
+// two deploys, and not because of the query: a site with a long redeploy history would want a
+// newest-only lookup in the store rather than this loop over its whole history.
 func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
 	deps, err := s.deploys.ListBySite(ctx, siteID)
 	if err != nil {
@@ -337,12 +339,26 @@ type siteMoment struct {
 // So both observations are re-read here, past the cache, and the order of the two reads is what
 // makes them agree. It is not interchangeable:
 //
-//   - The newest deploy is read first and the row second. sites.current_deploy_id goes from null to a
-//     deploy id once and is never written back to null while the row lives: internal/deploy sets it
-//     inside the flip transaction, and no other writer touches the column. So a row that says nothing
-//     is serving when it is read said the same at every earlier moment, the deploy read above
-//     included. Read the other way round the pair guarantees nothing, because a first deploy can go
-//     live and a redeploy fail in the gap between the two reads, which is exactly the race above.
+//   - The newest deploy is read first and the row second, which is sound because
+//     sites.current_deploy_id goes from null to a deploy id once and is never written back to null
+//     while the row lives. What holds that up is the store's API rather than the deploy path's own
+//     care: store.SiteRepo.Update is the only method that writes the column, it is refused outside a
+//     transaction, and its one caller is the flip in internal/deploy, which re-reads both rows in
+//     that transaction and writes the id of a deploy it has just made live. A site has at most one
+//     pending deploy at a time, so one flip is serialised against the next. Every other write to a
+//     site row is field-scoped and does not carry the column: retention goes through SetRetention,
+//     and the lifecycle columns belong to SoftDelete, ClaimExpired and ClaimForPurge. So a row that
+//     says nothing is serving when it is read said the same at every earlier moment, the deploy read
+//     above included. Read the other way round the pair guarantees nothing, because a first deploy
+//     can go live and a redeploy fail in the gap between the two reads, which is exactly the race
+//     above.
+//
+//     This was not always true, and the earlier version of this comment claimed it from the deploy
+//     path alone. The retention change in internal/api read a site row, decoded a request body off
+//     the network and wrote the row back whole, so a flip inside that window was reverted and the
+//     column did go back to null on a published site. It is the store's ownership of the column that
+//     makes the ordering sound, which is why that is what this names.
+//
 //   - The row is read by site id rather than by slug. A purged slug can be taken by a new site, and a
 //     row fetched by name would then answer for a different site than the deploy did.
 //
@@ -435,8 +451,10 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// deploy will answer.
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "failed", DashboardURL: h.cfg.DashboardURL})
 	default:
-		// Superseded is the only status left, and a site with one and nothing serving is a shape the
-		// deploy path does not write. The page says the server cannot tell, which is the truth.
+		// Superseded is the only status left, and nothing this server knows explains it: a deploy is
+		// superseded by a newer one, so a superseded deploy being the newest is a contradiction. The
+		// page says the server cannot tell, which is the truth, rather than guessing at which side of
+		// the contradiction to believe.
 		h.log.Warn("site has no deploy serving and its newest deploy explains neither", "slug", slug,
 			"site", siteID, "deploy", m.newest.ID, "status", m.newest.Status)
 		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})

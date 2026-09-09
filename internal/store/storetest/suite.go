@@ -54,6 +54,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("UserFieldWrites", func(t *testing.T) { testUserFieldWrites(t, open) })
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
+	t.Run("SiteFieldWrites", func(t *testing.T) { testSiteFieldWrites(t, open) })
 	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
@@ -298,6 +299,14 @@ func site(owner, slug string) *store.Site {
 	return &store.Site{ID: newID(), Slug: slug, OwnerID: owner, RetentionDays: &days, ExpiresAt: &exp, CreatedAt: T, UpdatedAt: T}
 }
 
+// updateInTx is how this suite makes a whole-row site write, because a transaction is where
+// SiteRepo.Update requires one to be: outside one it is refused, and testSiteFieldWrites asserts
+// that. The re-read the contract also asks for is the caller's own to do; each case here passes the
+// row it means to test, stale copies included.
+func updateInTx(ctx context.Context, s store.Store, site *store.Site) error {
+	return s.Tx(ctx, func(tx store.Store) error { return tx.Sites().Update(ctx, site) })
+}
+
 func testSites(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
@@ -320,7 +329,7 @@ func testSites(t *testing.T, open Opener) {
 	got.RetentionDays = nil
 	got.ExpiresAt = nil
 	got.UpdatedAt = T.Add(time.Minute)
-	require.NoError(t, s.Sites().Update(ctx, got))
+	require.NoError(t, updateInTx(ctx, s, got))
 	got, err = s.Sites().Get(ctx, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "01DEPLOY", *got.CurrentDeployID)
@@ -350,7 +359,7 @@ func testSites(t *testing.T, open Opener) {
 	stale.DeletedAt = nil
 	stale.DeletedReason = ""
 	stale.UpdatedAt = T.Add(2 * time.Hour)
-	require.ErrorIs(t, s.Sites().Update(ctx, &stale), store.ErrNotFound, "Update does not resurrect a soft-deleted site")
+	require.ErrorIs(t, updateInTx(ctx, s, &stale), store.ErrNotFound, "Update does not resurrect a soft-deleted site")
 	byID, err = s.Sites().Get(ctx, a.ID)
 	require.NoError(t, err)
 	require.NotNil(t, byID.DeletedAt, "the row is still deleted")
@@ -365,6 +374,91 @@ func testSites(t *testing.T, open Opener) {
 	require.NoError(t, s.Sites().HardDelete(ctx, a.ID))
 	_, err = s.Sites().Get(ctx, a.ID)
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// testSiteFieldWrites pins the column ownership store.SiteRepo describes, on both drivers, because
+// it is what the site host's answers rest on: current_deploy_id is the flip's alone, and a retention
+// change cannot carry it.
+//
+// The case it exists for is a real one. The retention change read a site row, decoded a request body
+// off the network, and wrote the row back whole, so a deploy that flipped in that window was
+// reverted: a first deploy going live had its pointer written back to null, which left a published
+// site saying nothing was published on every replica, and a redeploy going live put the site back on
+// the deploy it had just superseded, whose objects the reaper purges once its grace elapses. So
+// SetRetention writes two columns and updated_at by id and carries nothing else, and the whole-row
+// Update is refused outside a transaction rather than trusted to be called carefully.
+func testSiteFieldWrites(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("fields@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	a := site(u.ID, "fields")
+	require.NoError(t, s.Sites().Create(ctx, a))
+	d := deploy(a.ID, u.ID)
+	d.Status, d.LeaseUntil = store.DeployLive, nil
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	// The flip: a row re-read inside the transaction that writes it, which is Update's only use.
+	flipped, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	flipped.CurrentDeployID = &d.ID
+	flipped.UpdatedAt = T.Add(time.Minute)
+	require.NoError(t, updateInTx(ctx, s, flipped))
+
+	// The retention change, made from a copy of the row read before that flip. The copy says nothing
+	// is serving and carries the old retention; neither can reach the row, because the write names
+	// its own columns rather than taking the copy.
+	stale := *a
+	require.Nil(t, stale.CurrentDeployID, "the copy the retention change would have written back")
+	pinnedAt := T.Add(2 * time.Hour)
+	require.NoError(t, s.Sites().SetRetention(ctx, stale.ID, nil, nil, pinnedAt))
+
+	got, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.CurrentDeployID, "a retention change must not write the deploy pointer back to null")
+	require.Equal(t, d.ID, *got.CurrentDeployID)
+	require.Nil(t, got.RetentionDays, "pinned")
+	require.Nil(t, got.ExpiresAt)
+	require.True(t, got.UpdatedAt.Equal(pinnedAt))
+	require.Equal(t, "fields", got.Slug, "and nothing else moved")
+	require.Equal(t, u.ID, got.OwnerID)
+	require.True(t, got.CreatedAt.Equal(T))
+
+	// And back to a window, the other direction a client can ask for.
+	days := 30
+	exp := T.Add(30 * 24 * time.Hour)
+	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, &days, &exp, T.Add(3*time.Hour)))
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 30, *got.RetentionDays)
+	require.True(t, got.ExpiresAt.Equal(exp))
+	require.Equal(t, d.ID, *got.CurrentDeployID, "still serving what it was serving")
+
+	// Update outside a transaction is refused, and it writes nothing on the way out. This is the call
+	// the retention change used to make, with the columns it used to carry.
+	loose := *got
+	loose.CurrentDeployID = nil
+	loose.RetentionDays, loose.ExpiresAt = nil, nil
+	loose.UpdatedAt = T.Add(4 * time.Hour)
+	require.ErrorIs(t, s.Sites().Update(ctx, &loose), store.ErrWholeRowOutsideTx,
+		"a whole-row site write outside a transaction is the lost update, not a call to be made carefully")
+	unchanged, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, d.ID, *unchanged.CurrentDeployID, "the refused call left the row alone")
+	require.Equal(t, 30, *unchanged.RetentionDays)
+	require.True(t, unchanged.UpdatedAt.Equal(T.Add(3*time.Hour)))
+
+	// SetRetention holds the same line SoftDelete's own contract does: a soft-deleted row is not
+	// visible to it, so a retention change cannot keep alive a site the reaper is about to purge.
+	require.NoError(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(5*time.Hour)))
+	require.ErrorIs(t, s.Sites().SetRetention(ctx, a.ID, &days, &exp, T.Add(6*time.Hour)), store.ErrNotFound,
+		"SetRetention does not write a soft-deleted row")
+	deleted, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.NotNil(t, deleted.DeletedAt)
+	require.True(t, deleted.UpdatedAt.Equal(T.Add(5*time.Hour)), "and did not touch updated_at either")
+
+	require.ErrorIs(t, s.Sites().SetRetention(ctx, newID(), &days, &exp, T), store.ErrNotFound, "nor a row that never existed")
 }
 
 // testSiteSlugIncludingDeleted pins the lookup the site host resolves a slug with. It is the one
@@ -557,7 +651,7 @@ func testSiteClaims(t *testing.T, open Opener) {
 	leased := purge[0]
 	leased.LeaseUntil = nil
 	leased.UpdatedAt = now.Add(time.Minute)
-	require.ErrorIs(t, s.Sites().Update(ctx, &leased), store.ErrNotFound, "Update cannot touch a claimed site")
+	require.ErrorIs(t, updateInTx(ctx, s, &leased), store.ErrNotFound, "Update cannot touch a claimed site")
 	held, err := s.Sites().Get(ctx, expired.ID)
 	require.NoError(t, err)
 	require.NotNil(t, held.LeaseUntil)

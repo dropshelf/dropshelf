@@ -11,7 +11,12 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-type sites struct{ q querier }
+// sites reads and writes the sites table. inTx says whether q is a transaction, which is what
+// Update requires; see store.SiteRepo.
+type sites struct {
+	q    querier
+	inTx bool
+}
 
 const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
 
@@ -95,13 +100,35 @@ func (r *sites) CountLive(ctx context.Context) (int, error) {
 
 // Update writes the mutable columns of a live row and never the lifecycle ones, so a stale Site can
 // neither resurrect a deleted row nor clear a lease a purge worker holds.
+//
+// Every column it writes comes from s under no version guard, so it is refused outside a transaction:
+// a row read before the write is a row something else may have moved, and current_deploy_id is the
+// column the serving path's whole argument rests on. store.SiteRepo has the case that made this a
+// guard rather than a comment. The refusal matters more on this driver than on SQLite's, because a
+// READ COMMITTED transaction's re-read takes no row lock, so the window is real rather than closed by
+// a single writer.
 func (r *sites) Update(ctx context.Context, s *store.Site) error {
+	if !r.inTx {
+		return store.ErrWholeRowOutsideTx
+	}
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = $1, owner_id = $2, current_deploy_id = $3, retention_days = $4, expires_at = $5,
 		updated_at = $6 WHERE id = $7 AND deleted_at IS NULL`,
 		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt), ms(s.UpdatedAt), s.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.
+// It names them in the statement rather than taking a Site, so no column a caller read earlier can
+// ride along: the deploy pointer is not in this UPDATE at all.
+func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET retention_days = $1, expires_at = $2, updated_at = $3
+		WHERE id = $4 AND deleted_at IS NULL`, nullInt(days), msPtr(expiresAt), ms(at), id)
 	if err != nil {
 		return err
 	}

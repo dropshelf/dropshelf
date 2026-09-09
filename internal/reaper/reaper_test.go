@@ -124,6 +124,25 @@ func (e *env) site(t *testing.T, slug string, expires *time.Time) *store.Site {
 	return s
 }
 
+// serving points a site at a deploy the way the flip in internal/deploy does: inside a transaction,
+// on a row re-read there. SiteRepo.Update is refused anywhere else, because a whole-row write from a
+// row read outside the transaction is what reverted a flip's pointer once already.
+func (e *env) serving(t *testing.T, s *store.Site, d *store.Deploy) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, e.st.Tx(ctx, func(tx store.Store) error {
+		cur, err := tx.Sites().Get(ctx, s.ID)
+		if err != nil {
+			return err
+		}
+		cur.CurrentDeployID = &d.ID
+		cur.UpdatedAt = e.now
+		return tx.Sites().Update(ctx, cur)
+	}))
+	s.CurrentDeployID = &d.ID
+	s.UpdatedAt = e.now
+}
+
 func (e *env) deployWithObjects(t *testing.T, site *store.Site, id string, status store.DeployStatus, lease *time.Time) *store.Deploy {
 	ctx := context.Background()
 	for _, p := range []string{"index.html", "a.txt"} {
@@ -146,8 +165,7 @@ func TestExpireThenPurge(t *testing.T) {
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "old", &past)
 	d := e.deployWithObjects(t, s, "D1", store.DeployLive, nil)
-	s.CurrentDeployID = &d.ID
-	require.NoError(t, e.st.Sites().Update(ctx, s))
+	e.serving(t, s, d)
 	future := e.now.Add(time.Hour)
 	e.site(t, "young", &future)
 
@@ -185,8 +203,7 @@ func TestPurgeWaitsForTheGracePeriod(t *testing.T) {
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "graced", &past)
 	d := e.deployWithObjects(t, s, "DG", store.DeployLive, nil)
-	s.CurrentDeployID = &d.ID
-	require.NoError(t, e.st.Sites().Update(ctx, s))
+	e.serving(t, s, d)
 
 	require.NoError(t, e.r.RunOnce(ctx))
 	got, err := e.st.Sites().Get(ctx, s.ID)
@@ -212,8 +229,7 @@ func TestJanitorFailsLapsedPending(t *testing.T) {
 
 	existing := e.site(t, "existing", &future)
 	live := e.deployWithObjects(t, existing, "DL", store.DeployLive, nil)
-	existing.CurrentDeployID = &live.ID
-	require.NoError(t, e.st.Sites().Update(ctx, existing))
+	e.serving(t, existing, live)
 	dRe := e.deployWithObjects(t, existing, "DR", store.DeployPending, &lapsed)
 
 	require.NoError(t, e.r.RunOnce(ctx))
@@ -253,9 +269,7 @@ func TestJanitorLeavesADeployThatWentLive(t *testing.T) {
 		fresh.FinishedAt = &finished
 		fresh.LeaseUntil = nil
 		require.NoError(t, e.st.Deploys().Update(ctx, fresh))
-		s.CurrentDeployID = &d.ID
-		s.UpdatedAt = e.now
-		require.NoError(t, e.st.Sites().Update(ctx, s))
+		e.serving(t, s, d)
 	})}
 
 	require.NoError(t, e.r.RunOnce(ctx))
@@ -278,8 +292,7 @@ func TestSupersededCleanupRespectsGrace(t *testing.T) {
 	future := e.now.Add(time.Hour)
 	s := e.site(t, "s", &future)
 	live := e.deployWithObjects(t, s, "LIVE", store.DeployLive, nil)
-	s.CurrentDeployID = &live.ID
-	require.NoError(t, e.st.Sites().Update(ctx, s))
+	e.serving(t, s, live)
 	old := e.deployWithObjects(t, s, "OLD", store.DeploySuperseded, nil)
 	oldAt := e.now.Add(-2 * time.Minute)
 	old.SupersededAt = &oldAt
@@ -337,8 +350,7 @@ func TestPurgeSkipsSiteWithADeployInFlight(t *testing.T) {
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "inflight", &past)
 	live := e.deployWithObjects(t, s, "DLIVE", store.DeployLive, nil)
-	s.CurrentDeployID = &live.ID
-	require.NoError(t, e.st.Sites().Update(ctx, s))
+	e.serving(t, s, live)
 	held := e.now.Add(4 * time.Minute) // a lease the replica running the deploy is still renewing
 	pending := e.deployWithObjects(t, s, "DPEND", store.DeployPending, &held)
 
@@ -374,8 +386,7 @@ func TestPurgeKeepsTheRowsWhenADeployStartsMidPurge(t *testing.T) {
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "midpurge", &past)
 	old := e.deployWithObjects(t, s, "DOLD", store.DeployLive, nil)
-	s.CurrentDeployID = &old.ID
-	require.NoError(t, e.st.Sites().Update(ctx, s))
+	e.serving(t, s, old)
 
 	lease := e.now.Add(2 * time.Minute)
 	e.r.Store = &hookStore{Store: e.st, afterListBySite: once(func() {
@@ -435,8 +446,7 @@ func TestRunOnceRunsEveryStepAndJoinsErrors(t *testing.T) {
 
 	b := e.site(t, "b", &future)
 	bLive := e.deployWithObjects(t, b, "DB", store.DeployLive, nil)
-	b.CurrentDeployID = &bLive.ID
-	require.NoError(t, e.st.Sites().Update(ctx, b))
+	e.serving(t, b, bLive)
 	sup := e.deployWithObjects(t, b, "DS", store.DeploySuperseded, nil)
 	supAt := e.now.Add(-2 * time.Minute)
 	sup.SupersededAt = &supAt
@@ -444,8 +454,7 @@ func TestRunOnceRunsEveryStepAndJoinsErrors(t *testing.T) {
 
 	c := e.site(t, "c", &future)
 	cLive := e.deployWithObjects(t, c, "DC", store.DeployLive, nil)
-	c.CurrentDeployID = &cLive.ID
-	require.NoError(t, e.st.Sites().Update(ctx, c))
+	e.serving(t, c, cLive)
 	lapsed := e.now.Add(-time.Second)
 	e.deployWithObjects(t, c, "DP", store.DeployPending, &lapsed)
 
@@ -482,8 +491,7 @@ func TestTwoReapersShareTheWork(t *testing.T) {
 	for _, name := range []string{"one", "two", "three", "four", "five", "six"} {
 		s := e.site(t, name, &past)
 		d := e.deployWithObjects(t, s, "D-"+name, store.DeployLive, nil)
-		s.CurrentDeployID = &d.ID
-		require.NoError(t, e.st.Sites().Update(ctx, s))
+		e.serving(t, s, d)
 		sites = append(sites, s)
 	}
 

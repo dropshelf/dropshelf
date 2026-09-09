@@ -11,7 +11,12 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-type sites struct{ q querier }
+// sites reads and writes the sites table. inTx says whether q is a transaction, which is what
+// Update requires; see store.SiteRepo.
+type sites struct {
+	q    querier
+	inTx bool
+}
 
 const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
 
@@ -112,7 +117,15 @@ func (r *sites) CountLive(ctx context.Context) (int, error) {
 // lease_until) belong to SoftDelete, ClaimExpired and ClaimForPurge, so Update never touches them and
 // never matches a soft-deleted row: a caller holding a Site loaded before a concurrent delete cannot
 // resurrect it or clear a purge lease that a worker is already acting on.
+//
+// Every other column it writes comes from s under no version guard, so it is refused outside a
+// transaction: a row read before the write is a row something else may have moved, and current_deploy_id
+// is the column the serving path's whole argument rests on. store.SiteRepo has the case that made this
+// a guard rather than a comment.
 func (r *sites) Update(ctx context.Context, s *store.Site) error {
+	if !r.inTx {
+		return store.ErrWholeRowOutsideTx
+	}
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = ?, owner_id = ?, current_deploy_id = ?, retention_days = ?, expires_at = ?,
 		updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
 		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
@@ -120,6 +133,18 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	if isUnique(err) {
 		return store.ErrConflict
 	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.
+// It names them in the statement rather than taking a Site, so no column a caller read earlier can
+// ride along: the deploy pointer is not in this UPDATE at all.
+func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET retention_days = ?, expires_at = ?, updated_at = ?
+		WHERE id = ? AND deleted_at IS NULL`, nullInt(days), encPtr(expiresAt), enc(at), id)
 	if err != nil {
 		return err
 	}

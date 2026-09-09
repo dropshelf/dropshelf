@@ -182,6 +182,20 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 
 // patchSite changes retention. The value goes through the instance rules, so a client cannot pin a
 // site on an instance that forbids pinning or ask for more days than maxCustom allows.
+//
+// It writes retention and nothing else, which is a guarantee and not an implementation note: the
+// write is SetRetention, which names retention_days, expires_at and updated_at by site id, so no
+// other column of the row it read above can be carried into it. That matters because the row is read
+// before a request body arrives off the network and written after, and a deploy of the same site can
+// flip inside that window. This handler used to write the row back whole, which reverted the flip's
+// deploy pointer: a first deploy going live had its pointer written back to null, leaving a published
+// site telling every visitor that nothing was published, and a redeploy going live had the site put
+// back on the deploy it had just superseded, whose objects the reaper purges once its grace elapses.
+// store.SiteRepo is where that ownership is written down; TestARetentionChangeNeverWritesTheDeployPointer
+// is the demonstration.
+//
+// The row is re-read for the answer, so the client is told the site as it now stands, deploy pointer
+// included, rather than the copy this request read before the flip.
 func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil {
@@ -205,15 +219,21 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.Now()
-	site.RetentionDays = policy.Days
-	site.ExpiresAt = policy.ExpiresAt(now)
-	site.UpdatedAt = now
-	if err := h.Store.Sites().Update(r.Context(), site); err != nil {
+	if err := h.Store.Sites().SetRetention(r.Context(), site.ID, policy.Days, policy.ExpiresAt(now), now); err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	h.changed(site.Slug)
-	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site))
+	// By id, not by slug: the answer has to describe the site this request changed, and a slug is
+	// only that site's name for as long as the row lives. The retention change itself has already
+	// committed by here, so this read reports rather than decides; a row purged out from under it is
+	// the one case that fails, and ErrNotFound is then the truth about the site.
+	fresh, err := h.Store.Sites().Get(r.Context(), site.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), fresh))
 }
 
 // deleteSite is a soft delete: the row is marked and the reaper purges the objects and rows later.

@@ -37,9 +37,12 @@ func (h headerAuth) Authenticate(r *http.Request) (*auth.Principal, error) {
 }
 
 type fixture struct {
-	h     http.Handler
-	deps  Deps // kept so a test can rebuild the handler with one setting changed
-	st    store.Store
+	h    http.Handler
+	deps Deps // kept so a test can rebuild the handler with one setting changed
+	st   store.Store
+	// bl is the deploy service's object store, wrapped so a test can hold a deploy where production
+	// holds it longest: between its pending row and the flip that points the site at it.
+	bl    *heldBlob
 	svc   *deploy.Service
 	now   time.Time
 	users map[string]*auth.Principal
@@ -53,8 +56,11 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { db.Close() })
 	ctx := context.Background()
 	require.NoError(t, db.Migrate(ctx))
-	bl, err := fs.New(t.TempDir())
+	objects, err := fs.New(t.TempDir())
 	require.NoError(t, err)
+	// Every fixture gets the wrapper, and with nothing held it is a pass-through, so the deploys the
+	// other tests drive are unchanged.
+	bl := &heldBlob{Store: objects}
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	for _, u := range []*store.User{
 		{ID: "ADMIN", Email: "admin@example.com", Name: "Admin", IsAdmin: true, CreatedAt: now, LastLoginAt: now},
@@ -90,7 +96,7 @@ func newFixture(t *testing.T) *fixture {
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
 			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}},
 		Now: func() time.Time { return f.now }, Log: log}
-	f.h, f.deps, f.st, f.svc, f.now, f.users = New(deps), deps, db, svc, now, users
+	f.h, f.deps, f.st, f.bl, f.svc, f.now, f.users = New(deps), deps, db, bl, svc, now, users
 	return f
 }
 

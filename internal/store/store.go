@@ -16,6 +16,13 @@ var (
 	// It is caller error, not a server fault: the API layer maps it to 400, so a client sending
 	// a garbage cursor= never produces a 500.
 	ErrInvalidCursor = errors.New("store: invalid cursor")
+	// ErrWholeRowOutsideTx is returned by a whole-row write called outside a transaction. It is a
+	// programming error rather than a state a request can reach, and it is a distinct error so that
+	// it cannot be mistaken for ErrNotFound and answered as a missing row: the caller has to move to
+	// a field-scoped write or into a transaction that re-read the row.
+	//
+	// SiteRepo.Update is the only method that returns it, and SiteRepo says why.
+	ErrWholeRowOutsideTx = errors.New("store: whole-row write outside a transaction")
 )
 
 type User struct {
@@ -138,6 +145,25 @@ type IdentityRepo interface {
 	Touch(ctx context.Context, subject string, at time.Time) error
 }
 
+// SiteRepo stores one row per site. Two writers touch a live row concurrently, and what keeps their
+// interleaving harmless is that they hold disjoint columns:
+//
+//   - The flip in internal/deploy owns current_deploy_id. It re-reads the site and the deploy inside
+//     the transaction that writes them, and the id it writes is the deploy it has just made live, so
+//     the column goes from null to a deploy id once and then only forward. It is never written back
+//     to null, and a site has at most one pending deploy at a time, which is what serialises one
+//     flip against the next.
+//   - The retention change in internal/api owns retention_days and expires_at, and writes them
+//     through SetRetention. The deploy pointer is not on that path at all.
+//
+// internal/serve rests on the first of those. It reads a site's newest deploy and then the site's
+// row, so a row that says nothing is serving is known to have said so when the deploy was read, and
+// the two observations describe one moment. What holds that up is this interface rather than the
+// deploy path's own care, which is why Update refuses to run outside a transaction and why the
+// retention change has a method of its own instead of writing the row back whole.
+//
+// The lifecycle columns (deleted_at, deleted_reason, lease_until) belong to SoftDelete, ClaimExpired
+// and ClaimForPurge; nothing else writes them.
 type SiteRepo interface {
 	Create(ctx context.Context, s *Site) error // ErrConflict when the slug has a live row
 	Get(ctx context.Context, id string) (*Site, error)
@@ -166,10 +192,33 @@ type SiteRepo interface {
 	ListAll(ctx context.Context, opts ListOptions) (Page[Site], error)
 	CountLiveByOwner(ctx context.Context, ownerID string) (int, error)
 	CountLive(ctx context.Context) (int, error) // sites with deleted_at null
-	// Update writes the mutable columns of a live row by id. It leaves the lifecycle columns
+	// Update writes the mutable columns of a live row by id, all of them from s: slug, owner_id,
+	// current_deploy_id, retention_days, expires_at and updated_at. It leaves the lifecycle columns
 	// (deleted_at, deleted_reason, lease_until) to the methods below and returns ErrNotFound when the
 	// row is missing or already soft-deleted, so a stale Site cannot resurrect it or clear its lease.
+	//
+	// It is the only method that writes current_deploy_id, and it may be called only on a Site the
+	// caller re-read inside the transaction it is writing in. There is no version guard: every column
+	// above is carried from s, so a caller holding a row read earlier reverts whatever committed in
+	// between. That is not hypothetical. The retention change did exactly this, and a deploy flipping
+	// inside its request had its pointer written back to null, which left a published site answering
+	// "nothing is serving" on every replica; the redeploy variant put a site back on a deploy the
+	// reaper then purged.
+	//
+	// So a call outside a transaction is ErrWholeRowOutsideTx rather than a lost update nobody sees.
+	// That leaves one caller, the flip in internal/deploy, which re-reads both rows in its own
+	// transaction. Any other caller wants a field-scoped write, and SetRetention is the one this
+	// interface has; adding another is the cheaper answer than widening this one.
 	Update(ctx context.Context, s *Site) error
+	// SetRetention writes retention_days, expires_at and updated_at of a live row by id, and nothing
+	// else. A nil days is pinned retention, and a nil expiresAt goes with it. ErrNotFound when the row
+	// is missing or already soft-deleted.
+	//
+	// It takes the two fields rather than a Site so that there is no column a caller could carry into
+	// it by accident: a stale copy of the row cannot revert the deploy pointer, the slug, the owner or
+	// the lifecycle columns, because none of them is on this path. It needs no transaction for the
+	// same reason, which is what lets the retention change read, decide and write without holding one.
+	SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error
 	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
 	// ClaimExpired atomically marks up to limit expired live sites as deleted with ReasonExpired and returns them.

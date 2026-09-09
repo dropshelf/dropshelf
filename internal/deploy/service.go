@@ -563,6 +563,12 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 }
 
 // flip is spec section 9.1 step 8: one transaction makes the deploy live and repoints the site.
+//
+// It is the only caller of the whole-row store.SiteRepo.Update, and the reason it may be: the site
+// row is re-read inside this transaction, a line below, and the deploy pointer it writes is computed
+// here rather than carried from a read. That is what lets internal/serve read a site's newest deploy
+// and then its row and treat the two as one moment. Every other writer of a site row is field-scoped,
+// and the store refuses the whole-row write outside a transaction so that it stays that way.
 func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest) error {
 	now := s.Now()
 	return s.Store.Tx(ctx, func(tx store.Store) error {
@@ -602,6 +608,12 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 			return err
 		}
 		cur.CurrentDeployID = &deployID
+		// Retention counts from the newest deploy, so the window is recomputed here. The days it is
+		// computed from are the ones the re-read above carried, and on Postgres that re-read takes no
+		// row lock: a retention change committing between it and this write is therefore reverted.
+		// That costs a client its retention setting and nothing more, because a retention change
+		// cannot touch current_deploy_id at all; closing it wants a locked re-read in the store rather
+		// than a change here. SQLite is not exposed to it, its transactions being BEGIN IMMEDIATE.
 		cur.ExpiresAt = retention.FromDays(cur.RetentionDays).ExpiresAt(now)
 		cur.UpdatedAt = now
 		// Update requires a live row, so a delete that lands between the check above and here fails

@@ -54,9 +54,13 @@ func Open(url string) (*DB, error) {
 
 func (d *DB) Users() store.UserRepo          { return &users{q: d.q} }
 func (d *DB) Identities() store.IdentityRepo { return &identities{q: d.q} }
-func (d *DB) Sites() store.SiteRepo          { return &sites{q: d.q} }
-func (d *DB) Deploys() store.DeployRepo      { return &deploys{q: d.q} }
-func (d *DB) Tokens() store.TokenRepo        { return &tokens{q: d.q} }
+
+// Sites tells the repository whether it is transaction-scoped, because SiteRepo.Update may only run
+// inside a transaction. d.tx is non-nil exactly for the store Tx hands its callback.
+func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q, inTx: d.tx != nil} }
+
+func (d *DB) Deploys() store.DeployRepo { return &deploys{q: d.q} }
+func (d *DB) Tokens() store.TokenRepo   { return &tokens{q: d.q} }
 
 // Tx runs fn in a transaction at the default READ COMMITTED level, which the claim queries rely on.
 // A nested call reuses the enclosing transaction. A panicking callback is rolled back and re-panicked.
