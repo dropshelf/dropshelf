@@ -4,11 +4,18 @@ import Button from './Button'
 type Copied = 'no' | 'yes' | 'failed'
 
 /**
- * Feedback is one copy's answer, numbered. The number is what makes a second copy a new piece of
- * state rather than the same one written again: without it, setting 'yes' over 'yes' changes nothing,
- * React does not re-render, and the timer below goes on counting down from the first click.
+ * Feedback is one copy's answer, numbered, and it says which value it is the answer about.
+ *
+ * The number is what makes a second copy a new piece of state rather than the same one written
+ * again: without it, setting 'yes' over 'yes' changes nothing, React does not re-render, and the
+ * timer below goes on counting down from the first click.
+ *
+ * The value is what stops an answer being read as an answer about something else. Creating a second
+ * token while the first copy's two seconds are still running puts a new plaintext under this button,
+ * and a "Copied" carried over to it tells the reader they have a token on their clipboard which they
+ * have not copied.
  */
-type Feedback = { state: Copied; nth: number }
+type Feedback = { state: Copied; nth: number; text: string }
 
 /**
  * CopyButton is the dashboard's one copy control: the result card copies a site's address with it and
@@ -21,15 +28,18 @@ type Feedback = { state: Copied; nth: number }
  * same wherever it happens.
  */
 export default function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState<Feedback>({ state: 'no', nth: 0 })
+  const [copied, setCopied] = useState<Feedback>({ state: 'no', nth: 0, text })
   const labels: Record<Copied, string> = { no: label, yes: 'Copied', failed: 'Copy did not work' }
+  // Only an answer about the text now on screen is the reader's answer. A change of text is a
+  // different thing to copy, so the button asks to copy it rather than claiming it is already done.
+  const shown = copied.text === text ? copied.state : 'no'
 
   // The label goes back on its own. The timer is cleared when the button goes away, so a result the
   // reader has already moved on from cannot set state, and each copy gets its own two seconds
   // because the effect runs again for every numbered answer.
   useEffect(() => {
     if (copied.state === 'no') return
-    const timer = setTimeout(() => setCopied((c) => ({ state: 'no', nth: c.nth })), 2000)
+    const timer = setTimeout(() => setCopied((c) => ({ ...c, state: 'no' })), 2000)
     return () => clearTimeout(timer)
   }, [copied])
 
@@ -42,12 +52,12 @@ export default function CopyButton({ text, label }: { text: string; label: strin
       // the button says so instead of leaving a click that did nothing.
       state = 'failed'
     }
-    setCopied((c) => ({ state, nth: c.nth + 1 }))
+    setCopied((c) => ({ state, nth: c.nth + 1, text }))
   }
 
   return (
     <Button variant="secondary" onClick={() => void copy()}>
-      {labels[copied.state]}
+      {labels[shown]}
     </Button>
   )
 }

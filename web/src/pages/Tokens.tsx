@@ -7,26 +7,11 @@ import Button from '../components/ui/Button'
 import CopyButton from '../components/ui/CopyButton'
 import Dialog from '../components/ui/Dialog'
 import { expiryOf, relative } from '../lib/expiry'
-import { dateFormat, daysOf } from '../lib/retention'
+import { dateFormat, lifetimeLabel, msOf } from '../lib/retention'
 
 // The lifetimes worth offering. They are a starting point rather than a rule: the instance's ceiling
 // clips them and the instance's own default joins them, in lifetimes() below.
 const choices = ['7d', '30d', '90d', '365d']
-
-/**
- * daysIn reads the whole days out of an "Nd" lifetime, and is NaN for every other shape. The shape
- * is checked before the number is trusted because a lifetime that is not a whole number of days
- * reaches this dashboard as a Go duration ("12h0m0s"), which daysOf alone would read as 12 days.
- */
-function daysIn(ttl: string): number {
-  return /^\d+d$/.test(ttl) ? daysOf(ttl) : NaN
-}
-
-function labelOf(ttl: string): string {
-  const d = daysIn(ttl)
-  if (!Number.isFinite(d)) return ttl
-  return d === 1 ? '1 day' : `${d} days`
-}
 
 /**
  * lifetimes are the expiry choices this instance will actually honour. The server caps a longer
@@ -34,24 +19,28 @@ function labelOf(ttl: string): string {
  * error the reader can learn from: it is a token that expires sooner than the one they asked for,
  * with nothing on screen having said so. Clipping the list is what stands between them and that.
  *
- * Three rules, in order. A maxTTL that is not a whole number of days cannot be compared with the
- * four, so none of them is offered rather than one of them being offered and capped. An instance
- * whose ceiling is under every choice still has to offer something, and the one lifetime it
- * certainly honours is the ceiling itself. And the instance's own default is always in the list,
- * because the select falls back to it: a value matching no option is a control that shows one
- * lifetime and submits another, which is the mismatch the retention selector already spent a round
- * closing. The server refuses a config whose defaultTTL is above its maxTTL, so adding the default
- * cannot widen the ceiling.
+ * Every lifetime here goes through msOf, because a token TTL is not held to the whole days retention
+ * is: internal/config asks only that these two are positive and that the default is not above the
+ * ceiling, so a ceiling of 732h and a default of 12h both reach this page as Go durations. Read as
+ * milliseconds they compare with the four choices like anything else, which is why a ceiling in
+ * hours still offers the whole-day choices under it and a sub-day default sorts first.
+ *
+ * Two rules follow. An instance whose ceiling is under every choice still has to offer something,
+ * and the one lifetime it certainly honours is the ceiling itself. And the instance's own default is
+ * always in the list, because the select falls back to it: a value matching no option is a control
+ * that shows one lifetime and submits another, which is the mismatch the retention selector already
+ * spent a round closing. The server refuses a config whose defaultTTL is above its maxTTL, so adding
+ * the default cannot widen the ceiling.
  */
 function lifetimes(rules: Instance['tokens']): string[] {
-  const max = daysIn(rules.maxTTL)
-  const under = Number.isFinite(max) ? choices.filter((c) => daysIn(c) <= max) : []
+  const max = msOf(rules.maxTTL)
+  const under = choices.filter((c) => msOf(c) <= max)
   const offered = under.length > 0 ? under : [rules.maxTTL]
   if (!offered.includes(rules.defaultTTL)) offered.push(rules.defaultTTL)
-  // In order of length. Anything whose length cannot be read sorts last, because there is nothing to
-  // sort it by, and stable sorting leaves two such lifetimes in the order they were added.
-  const order = (ttl: string) => (Number.isFinite(daysIn(ttl)) ? daysIn(ttl) : Number.MAX_SAFE_INTEGER)
-  return offered.sort((a, b) => order(a) - order(b))
+  // In order of length. A lifetime msOf cannot read loses every comparison and stable sorting leaves
+  // it where it was, which is last: there is nothing to sort it by, and it can only be a maxTTL or a
+  // defaultTTL this dashboard has never seen the shape of.
+  return offered.sort((a, b) => msOf(a) - msOf(b))
 }
 
 const cell = 'whitespace-nowrap py-2 pr-3 text-sm'
@@ -148,7 +137,7 @@ export default function Tokens() {
             <select id={expiryId} value={selected} onChange={(e) => setExpiresIn(e.target.value)} className="mt-1 rounded border border-gray-300 px-2 py-1">
               {options.map((c) => (
                 <option key={c} value={c}>
-                  {labelOf(c)}
+                  {lifetimeLabel(c)}
                 </option>
               ))}
             </select>

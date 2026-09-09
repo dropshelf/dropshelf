@@ -116,6 +116,33 @@ test('offers the instance default even when it is none of the four choices', asy
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"ci","expiresIn":"14d"}' })))
 })
 
+// internal/config forces retention to a whole number of days and puts no such rule on a token TTL,
+// so 732h is a ceiling an operator can set today and the instance answer carries it as a Go
+// duration. The whole-day choices under it are ones this instance honours in full, so a ceiling this
+// page cannot read as days is no reason to withhold them.
+test('a ceiling in hours still offers the whole-day choices below it', async () => {
+  server({ instance: { ...instance, tokens: { defaultTTL: '30d', maxTTL: '732h0m0s' } } })
+  renderApp(<Tokens />)
+  const expiry = await screen.findByRole('combobox', { name: /expires/i })
+  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['7 days', '30 days'])
+  expect(expiry).toHaveValue('30d')
+})
+
+// Half a day is a reasonable lifetime for a CI credential and the server accepts it, so it has to be
+// named in words like every other choice and sorted where its length puts it, which is first. It
+// reaches the page as "12h0m0s" and goes back to the server in the shape it arrived in.
+test('a sub-day default is named in words and offered first', async () => {
+  const calls = server({ instance: { ...instance, tokens: { defaultTTL: '12h0m0s', maxTTL: '365d' } } })
+  renderApp(<Tokens />)
+  const expiry = await screen.findByRole('combobox', { name: /expires/i })
+  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['12 hours', '7 days', '30 days', '90 days', '365 days'])
+  expect(expiry).toHaveValue('12h0m0s')
+
+  await userEvent.type(screen.getByRole('textbox', { name: /name/i }), 'ci')
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"ci","expiresIn":"12h0m0s"}' })))
+})
+
 // A ceiling under every choice still has to offer something, and the one lifetime such an instance
 // certainly honours is the ceiling itself. Anything else would be capped without a word on screen.
 test('an instance whose ceiling is under every choice offers the ceiling', async () => {
