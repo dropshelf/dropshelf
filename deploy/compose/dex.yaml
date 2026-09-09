@@ -3,9 +3,13 @@
 #
 # Dex does not expand environment variables in this file, so every value is literal. The compose
 # file rewrites the one value that has to follow DROPSHELF_HOST_PORT, the redirect URI, with a sed in
-# the service's entrypoint. Moving Dex off 5556 means changing both occurrences below and the
-# healthcheck in the compose file, because the issuer must be one string for the browser and for the
-# app container.
+# the service's entrypoint.
+#
+# Dex's own port is 5556 and is deliberately not parameterised: the issuer has to be one string for
+# the browser and for the app container, so neither side of it can be moved on its own. Moving Dex
+# means changing all five values that carry the port, the issuer and the listen address below, the
+# published port and the healthcheck URL in docker-compose.yaml, and auth.oidc.issuer in
+# config.dex.yaml. Nothing else in this stack wants 5556, which is why it is left alone.
 issuer: http://auth.drop.localhost:5556/dex
 storage:
   type: memory

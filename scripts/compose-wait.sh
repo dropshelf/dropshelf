@@ -27,6 +27,9 @@ PORT=${DROPSHELF_HOST_PORT:-8080}
 TIMEOUT=${DROPSHELF_READY_TIMEOUT:-120}
 URL="http://127.0.0.1:${PORT}/readyz"
 INTERVAL=1
+# The longest a single probe may take. curl -m bounds the whole operation, and the loop lowers this
+# to whatever is left of the deadline, so a probe cannot outlive the deadline it started under.
+PROBE_TIMEOUT=5
 # How often to repeat an unchanged status, so a long wait still shows progress without one line per
 # second of it.
 REPEAT_AFTER=15
@@ -46,11 +49,11 @@ trap 'rm -f "$BODY" "$ERR"' EXIT INT TERM
 STATUS=''
 
 # probe sets STATUS to what the app said, or to why nothing could be asked, and returns 0 only when
-# the answer was 200.
+# the answer was 200. Its argument is how many seconds this one probe may take.
 probe() {
 	code=''
 	rc=0
-	code=$(curl -sS -m 5 -o "$BODY" -w '%{http_code}' "$URL" 2>"$ERR") || rc=$?
+	code=$(curl -sS -m "$1" -o "$BODY" -w '%{http_code}' "$URL" 2>"$ERR") || rc=$?
 	if [ "$rc" -ne 0 ]; then
 		STATUS=$(tr -d '\r' <"$ERR" | grep -v '^[[:space:]]*$' | tail -1)
 		[ -n "$STATUS" ] || STATUS="curl exited $rc"
@@ -94,11 +97,37 @@ stopped=0
 
 say "waiting up to ${TIMEOUT}s for $SERVICE to answer ready at $URL"
 while :; do
+	# A probe takes seconds of its own, up to PROBE_TIMEOUT of them, so the deadline is decided
+	# here, before the probe, against a clock read here. Checking it only after the probe, against
+	# a timestamp sampled before it, lets the loop start a probe it has no time left for and then
+	# report a readiness that arrived after the deadline as ready. Three later tasks rely on this
+	# wait meaning what it says, the browser suite most of all: it runs with retries at zero partly
+	# because this polling exists. A failed probe falls through to the sleep and is judged by this
+	# same check on the next pass.
+	now=$(date +%s)
+	remaining=$((deadline - now))
+	if [ "$remaining" -le 0 ]; then
+		give_up "$SERVICE did not answer ready within ${TIMEOUT}s"
+	fi
+	# This probe gets PROBE_TIMEOUT seconds or the time that is left, whichever is smaller.
+	budget=$PROBE_TIMEOUT
+	[ "$budget" -le "$remaining" ] || budget=$remaining
+	ready=0
+	if probe "$budget"; then
+		ready=1
+	fi
+	# Re-read the clock: the probe above consumed some of the wait.
 	now=$(date +%s)
 	elapsed=$((now - start))
-	if probe; then
-		say "$SERVICE is ready after ${elapsed}s ($STATUS)"
-		exit 0
+	if [ "$ready" -eq 1 ]; then
+		if [ "$now" -lt "$deadline" ]; then
+			say "$SERVICE is ready after ${elapsed}s ($STATUS)"
+			exit 0
+		fi
+		# curl honours its own -m, so reaching here means the answer overran the budget it was
+		# given. A readiness that arrives after the deadline is refused rather than reported as
+		# ready, because a caller that is told ready acts immediately.
+		give_up "$SERVICE answered ready only after ${elapsed}s, past its ${TIMEOUT}s deadline"
 	fi
 	if [ "$STATUS" != "$last_status" ] || [ $((now - last_said)) -ge "$REPEAT_AFTER" ]; then
 		printf 'compose-wait:   %4ss not ready yet: %s\n' "$elapsed" "$STATUS"
@@ -117,8 +146,5 @@ while :; do
 		fi
 		;;
 	esac
-	if [ "$now" -ge "$deadline" ]; then
-		give_up "$SERVICE did not answer ready within ${TIMEOUT}s"
-	fi
 	sleep "$INTERVAL"
 done
