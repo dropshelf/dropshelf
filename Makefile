@@ -54,8 +54,21 @@ COMPOSE_WAIT := $(COMPOSE_PORTS) ./scripts/compose-wait.sh
 # Which app service compose-wait polls when it is called on its own. The dex profile's is dropshelf-dex.
 COMPOSE_APP_SERVICE ?= dropshelf
 
+# The browser suite in test/e2e. It drives the dex profile of the Compose stack, so its base URL has
+# to be the one that stack publishes: E2E_BASE_URL is derived from DROPSHELF_HOST_PORT here, so one
+# override moves the stack and the suite together.
+E2E_DIR      := test/e2e
+E2E_BASE_URL ?= http://drop.localhost:$(DROPSHELF_HOST_PORT)
+# WebKit is opt-in in playwright.config.ts (spec 16: on older macOS the *.localhost site names need a
+# hosts entry), so one variable decides both what is installed and what runs.
+E2E_BROWSERS := chromium firefox$(if $(filter 1,$(E2E_WEBKIT)), webkit,)
+# playwright install --with-deps installs system packages with the Linux package manager. That is
+# what the CI job needs and not what a macOS laptop wants, so the flag follows the host rather than
+# the caller having to remember which machine they are on.
+E2E_WITH_DEPS := $(if $(filter Linux,$(shell uname -s)),--with-deps,)
+
 .PHONY: build test test-integration lint run smoke openapi k8s-render image image-push web web-deps web-test web-lint dev \
-        compose-up compose-dex compose-down compose-wait integration-local
+        compose-up compose-dex compose-down compose-wait integration-local e2e e2e-deps
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
@@ -146,6 +159,30 @@ integration-local:
 	DROPSHELF_TEST_S3_ENDPOINT=http://127.0.0.1:9000 DROPSHELF_TEST_S3_BUCKET=dropshelf-test \
 	AWS_ACCESS_KEY_ID=dropshelf AWS_SECRET_ACCESS_KEY=dropshelf-secret AWS_REGION=us-east-1 \
 	$(MAKE) test-integration
+
+# Installs the browser suite's dependencies from its lockfile, and the browsers themselves.
+e2e-deps:
+	cd $(E2E_DIR) && npm ci && npx playwright install $(E2E_WITH_DEPS) $(E2E_BROWSERS)
+
+# Runs the browser suite against a stack that is already up, on the local host ports; it is not run
+# from make test, which stays hermetic.
+#
+# The profile is checked rather than assumed. Every sign-in case needs real OIDC and the default
+# stack is auth.provider none, where there is no sign-in screen at all, and the two profiles publish
+# the same host port, so a readiness probe cannot tell them apart: with the wrong stack up the wait
+# would pass and every assertion about signing in would fail for a reason that is nowhere on screen.
+#
+# Then the wait, which is Task 12's own polling rather than a second waiting mechanism. docker
+# compose up --wait returns as soon as the app's process exists, because the image is distroless and
+# carries no healthcheck, so a suite that started on that would meet a server still running
+# migrations. A caller who came through make compose-dex has already waited, and this returns at once.
+e2e:
+	@$(COMPOSE) ps --services --status running | grep -qx dropshelf-dex || { \
+		echo 'make e2e needs the dex stack: run make compose-dex first, with the same DROPSHELF_HOST_PORT.' >&2; \
+		exit 1; \
+	}
+	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
+	cd $(E2E_DIR) && E2E_BASE_URL=$(E2E_BASE_URL) E2E_WEBKIT=$(E2E_WEBKIT) npm test
 
 # Installs the dashboard's dependencies from the lockfile, which pins every package. The Node line
 # itself is pinned by package.json's engines entry, which web/.npmrc promotes from a warning to an

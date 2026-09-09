@@ -1,0 +1,35 @@
+import { randomBytes } from 'node:crypto'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { zipSync } from 'fflate'
+
+/** zipDir zips a directory's contents (not the directory itself) and returns the bytes. */
+export function zipDir(dir: string, extra: Record<string, string> = {}): Buffer {
+  const files: Record<string, Uint8Array> = {}
+  const walk = (d: string) => {
+    for (const name of readdirSync(d)) {
+      const p = join(d, name)
+      if (statSync(p).isDirectory()) walk(p)
+      else files[relative(dir, p).split('\\').join('/')] = new Uint8Array(readFileSync(p))
+    }
+  }
+  walk(dir)
+  for (const [k, v] of Object.entries(extra)) files[k] = new TextEncoder().encode(v)
+  return Buffer.from(zipSync(files, { level: 6 }))
+}
+
+/**
+ * runId names one run of one project, and every slug this suite creates starts with e2e-<runId>-.
+ * The stack is meant to stay up between runs, because make compose-down takes its volumes with it,
+ * so a leftover from an interrupted run must never be something a later run trips over. Six hex
+ * characters from the system random source, rather than a slice of Math.random's text, which is
+ * shorter than the slice asked for whenever the fraction it printed was short.
+ */
+export const runId = randomBytes(3).toString('hex')
+
+/**
+ * fixtureDir is test/fixtures/site, the same tree the Go smoke test deploys. __dirname rather than
+ * import.meta.url: package.json declares commonjs, so Playwright transpiles these files to
+ * CommonJS, where import.meta is a syntax error at load time.
+ */
+export const fixtureDir = join(__dirname, '../../fixtures/site')
