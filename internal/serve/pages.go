@@ -15,7 +15,7 @@ var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 // NotFoundData feeds the branded 404 page. Every field is HTML-escaped by html/template.
 type NotFoundData struct {
 	Slug         string
-	Reason       string // unknown, expired, deleted, path
+	Reason       string // unknown, expired, deleted, failed, path
 	When         string
 	DashboardURL string
 }
@@ -74,11 +74,46 @@ func errorHeaders(w http.ResponseWriter, contentType string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
-func RenderPublishing(w http.ResponseWriter, slug string) {
+// PublishingState is what the site host managed to establish about a site whose slug resolves to a
+// row with no deploy serving. It decides both sentences of the holding page and whether the page
+// refreshes itself, so a caller that cannot tell must say so rather than pick the hopeful one.
+type PublishingState string
+
+const (
+	// Deploying is a site whose newest deploy is pending or live: either a deploy is running, or one
+	// has just gone live and this replica's cached site row has not caught up with the flip. Both
+	// resolve on their own, so this is the page that waits.
+	Deploying PublishingState = "deploying"
+	// UnknownDeploy is a site with no deploy this server could read a status from. It is the answer
+	// for a row with no deploy at all, which the deploy path cannot produce because a site and its
+	// first deploy are one transaction, and for a status that means nothing here. It never refreshes.
+	UnknownDeploy PublishingState = "unknown"
+)
+
+// PublishingData feeds the holding page. Every field is HTML-escaped by html/template.
+type PublishingData struct {
+	Slug  string
+	State PublishingState
+}
+
+// Waiting reports whether this page has a deploy to wait for, which is what decides the wording, the
+// meta refresh and the Retry-After. The template asks this rather than comparing the state to a
+// string of its own, so the three of them cannot drift apart.
+func (d PublishingData) Waiting() bool { return d.State == Deploying }
+
+// RenderPublishing writes the holding page for a site with nothing serving yet, always as a 503:
+// the slug names a site and no representation of it exists.
+//
+// Retry-After is set for Deploying alone, and its two seconds are the meta refresh's. On the other
+// state there is nothing to promise: a client that retries at an interval this server named would
+// be following a hint it had no grounds for.
+func RenderPublishing(w http.ResponseWriter, d PublishingData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-cache")
-	w.Header().Set("Retry-After", "2")
+	if d.Waiting() {
+		w.Header().Set("Retry-After", "2")
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(http.StatusServiceUnavailable)
-	_ = pages.ExecuteTemplate(w, "publishing.html", struct{ Slug string }{slug})
+	_ = pages.ExecuteTemplate(w, "publishing.html", d)
 }

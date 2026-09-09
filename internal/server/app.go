@@ -317,13 +317,28 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		OnChange:   slugCache.Invalidate,
 	}
 
+	// What the site host reads when a slug resolves to a site with no deploy serving: a first deploy
+	// that is running and one that failed leave the same row, and the newest deploy is what tells the
+	// two apart. ListBySite is ordered newest first and covered by the deploys(site_id, created_at)
+	// index, and a site on this branch has one or two rows, since no deploy of it has ever gone live.
+	latestDeploy := func(ctx context.Context, siteID string) (*store.Deploy, error) {
+		deps, err := st.Deploys().ListBySite(ctx, siteID)
+		if err != nil {
+			return nil, err
+		}
+		if len(deps) == 0 {
+			return nil, store.ErrNotFound
+		}
+		return &deps[0], nil
+	}
+
 	siteHandler := serve.New(
 		serve.Config{
 			DashboardURL:     cfg.Server.PublicOrigin(),
 			MaxObjectBytes:   int64(cfg.Cache.MaxObjectBytes),
 			ObjectCacheBytes: int64(cfg.Cache.MaxBytes),
 		},
-		slugCache, manifests, bl, authn.visitor, now, metrics, log.With("component", "serve"))
+		slugCache, manifests, latestDeploy, bl, authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{
@@ -396,6 +411,11 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// a shared cache hand to the next caller, which is why only the exact root above renews.
 	controlMux.Handle("/", api.SecurityHeaders(dashboard))
 
+	// The three dependencies a request needs: the metadata store, the object store and the spool
+	// directory every deploy stages its upload in. The answer is cached for readyCacheTTL, so a busy
+	// load balancer cannot turn the probe into traffic of its own, and the spool check belongs inside
+	// that cache with the other two rather than beside it: one probe per five seconds per replica is
+	// what makes a filesystem call affordable here.
 	health := obs.NewHealth(func(ctx context.Context) error {
 		if err := st.Ping(ctx); err != nil {
 			return fmt.Errorf("store: %w", err)
@@ -403,6 +423,9 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		// A missing key is a healthy answer from a reachable store, which is all this probes.
 		if _, err := bl.Head(ctx, "_dropshelf/readyz"); err != nil && !errors.Is(err, blob.ErrNotFound) {
 			return fmt.Errorf("blob: %w", err)
+		}
+		if err := spoolWritable(cfg.Server.SpoolDir); err != nil {
+			return fmt.Errorf("spool: %w", err)
 		}
 		return nil
 	}, readyCacheTTL)
@@ -445,6 +468,41 @@ func patternRoute(r *http.Request) string {
 // anything derived from the URL would grow a histogram per file and never shrink.
 func constantRoute(name string) func(*http.Request) string {
 	return func(*http.Request) string { return name }
+}
+
+// spoolWritable establishes that the spool directory can still take a file, which is what every
+// deploy does first: internal/deploy spools the upload there before it reads a byte of the zip. It
+// is the readiness probe's third dependency, and it earned its place. Docker remounts a tmpfs mode
+// 755 on start where it was 1777 on create, so a stopped and started stack comes back with a spool
+// its unprivileged user cannot write in; the MkdirAll in Build still succeeds, because the directory
+// is there, and without this check readiness answers 200 while every deploy answers 500.
+//
+// The probe runs at the kubelet's interval on every replica, so it is the cheapest thing that
+// actually establishes the property: one create of an empty file and one unlink, no bytes written
+// and no fsync. Asking the kernel for the permission bits instead would answer a different question,
+// since a read-only mount, a full filesystem and a directory that has gone missing all refuse a
+// create while the mode says write. Nothing is left behind, which matters as much: the spool is an
+// emptyDir a 500MB deploy needs the room in.
+//
+// It takes no context deliberately. A create that is merely slow returns and reports the truth, so a
+// loaded disk cannot make this a false negative; a filesystem wedged for longer than the kubelet's
+// own probe timeout fails that probe from the outside, which is the same answer this would have
+// given and the correct one, because a spool that cannot be written in that time cannot serve a
+// deploy either.
+func spoolWritable(dir string) error {
+	f, err := os.CreateTemp(dir, ".readyz-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	err = f.Close()
+	// A directory that takes a create and refuses the unlink is not one a deploy can use: the spool
+	// would grow by a file per probe and by every file a deploy spools. So it is reported rather than
+	// logged and passed over, and the file it names is the evidence.
+	if rmErr := os.Remove(name); rmErr != nil && err == nil {
+		err = rmErr
+	}
+	return err
 }
 
 // clearDir removes the contents of dir but not dir itself.

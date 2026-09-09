@@ -43,6 +43,7 @@ type fixture struct {
 
 	// The pieces New was given, so a test can rebuild the handler over a different blob store.
 	sites   *SlugCache
+	latest  LatestDeploy
 	visitor VisitorAuth
 	nowFn   func() time.Time
 	log     *slog.Logger
@@ -72,12 +73,24 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	sites := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
 		return db.Sites().GetBySlugIncludingDeleted(ctx, slug)
 	}, time.Second, nowFn)
+	// The lookup the server wires too, over the real query rather than a stub, so the ordering the
+	// answers depend on is the store's own: newest deploy first.
+	latest := func(ctx context.Context, siteID string) (*store.Deploy, error) {
+		deps, err := db.Deploys().ListBySite(ctx, siteID)
+		if err != nil {
+			return nil, err
+		}
+		if len(deps) == 0 {
+			return nil, store.ErrNotFound
+		}
+		return &deps[0], nil
+	}
 	manifests := NewManifestCache(b, 1<<20, nil)
 	// The outage test drives the handler's error logging on purpose, so the logger is discarded to
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, b, visitor, nowFn, nil, log)
-	return &fixture{h: h, st: db, blob: b, now: now, sites: sites, visitor: visitor, nowFn: nowFn, log: log}
+	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, latest, b, visitor, nowFn, nil, log)
+	return &fixture{h: h, st: db, blob: b, now: now, sites: sites, latest: latest, visitor: visitor, nowFn: nowFn, log: log}
 }
 
 // captureLog rebuilds the fixture's handler over a logger the test can read, at the given level so a
@@ -93,7 +106,7 @@ func (f *fixture) captureLog(level slog.Level) *strings.Builder {
 // writes through the real store first, so a test can swap in one that behaves differently on reads.
 func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20},
-		f.sites, NewManifestCache(b, 1<<20, nil), b, f.visitor, f.nowFn, nil, f.log)
+		f.sites, NewManifestCache(b, 1<<20, nil), f.latest, b, f.visitor, f.nowFn, nil, f.log)
 }
 
 // publish creates a live site with the given files through the real uploader.
@@ -352,7 +365,7 @@ func (m *memBlob) Get(_ context.Context, key string, _ blob.GetOptions) (*blob.O
 func TestObjectCacheFetchesOnceUnderConcurrency(t *testing.T) {
 	const body = "the object's bytes"
 	b := &memBlob{data: []byte(body)}
-	h := New(Config{MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20}, nil, nil, b, nil, nil, nil,
+	h := New(Config{MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20}, nil, nil, nil, b, nil, nil, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	e := deploy.FileEntry{Size: int64(len(body)), SHA256: "x", ContentType: "text/plain"}
 	ctx := context.Background()
@@ -433,8 +446,10 @@ func TestServeSiteStates(t *testing.T) {
 	ctx := context.Background()
 	days := 1
 	future := f.now.Add(time.Hour)
-	pending := &store.Site{ID: "P", Slug: "pending", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
-	require.NoError(t, f.st.Sites().Create(ctx, pending))
+	// A site and its first deploy are one transaction, so the pending row goes in with the site here
+	// as it does in production. It is the row that says a deploy is on its way, and the holding page
+	// is now what it says rather than what the empty site row leaves a reader to assume.
+	f.newSite(t, "pending", f.pendingDeploy("D-pending"))
 	rr = f.get("GET", "pending", "/", nil)
 	require.Equal(t, 503, rr.Code)
 	require.Equal(t, "2", rr.Header().Get("Retry-After"))
@@ -460,13 +475,142 @@ func TestServeSiteStates(t *testing.T) {
 	requirePageHeaders(t, rr)
 
 	// The same name deployed again. The live row wins over the deletion it replaced, so the answer is
-	// about the new site: it has no deploy yet, which is the publishing page rather than any 404.
+	// about the new site: its first deploy is still running, which is the holding page rather than
+	// any 404.
 	reused := &store.Site{ID: "R", Slug: "gone", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
 	require.NoError(t, f.st.Sites().Create(ctx, reused))
+	reusedDeploy := f.pendingDeploy("D-reused")
+	reusedDeploy.SiteID = reused.ID
+	require.NoError(t, f.st.Deploys().Create(ctx, reusedDeploy))
 	f.h.sites.Invalidate("gone")
 	rr = f.get("GET", "gone", "/", nil)
 	require.Equal(t, 503, rr.Code, "the reused slug resolves to the new site, not to the old deletion")
 	require.NotContains(t, rr.Body.String(), "This site was deleted")
+}
+
+// A failed first deploy frees its slug at once rather than waiting for a retention window, so the
+// deploy service, and the janitor after it, soft-delete the site with reason failed_first_deploy.
+// That row is what most visitors of a site whose first deploy failed actually meet, and the page for
+// it said the site "was deleted on" that timestamp: an act nobody performed, at a time nothing was
+// published. The reason has an answer of its own now.
+func TestServeSiteWhoseFirstDeployFailedIsNotReportedAsDeleted(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	site := f.newSite(t, "flopped", f.failedDeploy("D-flopped"))
+	require.NoError(t, f.st.Sites().SoftDelete(context.Background(), site.ID, store.ReasonFailedFirstDeploy, f.now))
+	f.h.sites.Invalidate("flopped")
+
+	rr := f.get("GET", "flopped", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "Nothing was published here")
+	require.Contains(t, rr.Body.String(), "failed")
+	require.NotContains(t, rr.Body.String(), "was deleted", "nobody deleted this site")
+	require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "and no date on the row says when anything was published")
+	requirePageHeaders(t, rr)
+}
+
+// newSite creates a live site with no deploy serving, which is the state every case below starts
+// from, and the deploys the case wants behind it. The site host resolves a slug to a row that says
+// only that nothing is serving, so what a visitor is owed comes from the deploys.
+func (f *fixture) newSite(t *testing.T, slug string, deploys ...*store.Deploy) *store.Site {
+	t.Helper()
+	ctx := context.Background()
+	days := 1
+	future := f.now.Add(time.Hour)
+	site := &store.Site{ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days,
+		ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Sites().Create(ctx, site))
+	for _, d := range deploys {
+		d.SiteID = site.ID
+		require.NoError(t, f.st.Deploys().Create(ctx, d))
+	}
+	f.h.sites.Invalidate(slug)
+	return site
+}
+
+func (f *fixture) pendingDeploy(id string) *store.Deploy {
+	lease := f.now.Add(2 * time.Minute)
+	return &store.Deploy{ID: id, Status: store.DeployPending, Source: "web", CreatedBy: "U",
+		CreatedAt: f.now, LeaseUntil: &lease}
+}
+
+func (f *fixture) failedDeploy(id string) *store.Deploy {
+	finished := f.now
+	return &store.Deploy{ID: id, Status: store.DeployFailed, Error: "zip: not a valid archive",
+		Source: "web", CreatedBy: "U", CreatedAt: f.now, FinishedAt: &finished}
+}
+
+// TestServeSiteWithNothingServing covers the answers a site whose slug resolves but which has no
+// deploy serving yet can get. The site row cannot tell a first deploy that is running from one that
+// failed, and the two owe a visitor opposite things: the first is worth waiting for and the second
+// never resolves, so a page that refreshes itself every two seconds for as long as the tab is open
+// is exactly wrong for it. The site's newest deploy is what separates them, and the server has it.
+func TestServeSiteWithNothingServing(t *testing.T) {
+	const refresh = `http-equiv="refresh"`
+
+	t.Run("a deploy that is still running", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.newSite(t, "running", f.pendingDeploy("D-running"))
+		rr := f.get("GET", "running", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.Equal(t, "2", rr.Header().Get("Retry-After"))
+		require.Contains(t, rr.Body.String(), refresh, "a deploy is on its way, so waiting is the answer")
+		require.Contains(t, rr.Body.String(), "refreshes itself")
+		requirePageHeaders(t, rr)
+	})
+
+	// The site row this replica has cached predates the flip, and the deploy behind it has already
+	// gone live. The site appears here within the slug cache's TTL, so this is the waiting page too,
+	// and its sentence has to be true of a deploy that has finished as well as one that has not.
+	t.Run("a deploy that has gone live on another replica", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		live := &store.Deploy{ID: "D-live", Status: store.DeployLive, Source: "web", CreatedBy: "U", CreatedAt: f.now}
+		f.newSite(t, "flipping", live)
+		rr := f.get("GET", "flipping", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.Contains(t, rr.Body.String(), refresh)
+		require.NotContains(t, rr.Body.String(), "uploading", "the upload is over; the page must not say otherwise")
+	})
+
+	// The defect: nothing is uploading, nothing will be, and the committed page tells every visitor
+	// the first deploy is still uploading and goes on refreshing itself for as long as the tab is open.
+	t.Run("a first deploy that failed", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.newSite(t, "broken", f.failedDeploy("D-broken"))
+		rr := f.get("GET", "broken", "/", nil)
+		require.Equal(t, 404, rr.Code, "nothing is published at this address and nothing is on its way")
+		require.NotContains(t, rr.Body.String(), refresh, "a refresh here never resolves")
+		require.Empty(t, rr.Header().Get("Retry-After"), "and a retry gains the visitor nothing")
+		require.Contains(t, rr.Body.String(), "failed")
+		require.NotContains(t, rr.Body.String(), "uploading")
+		require.NotContains(t, rr.Body.String(), "was deleted", "nobody deleted it")
+		requirePageHeaders(t, rr)
+	})
+
+	// A retry after the first failure, still with nothing live: the newest deploy decides, so this is
+	// the running page rather than the failed one.
+	t.Run("a second deploy after a first that failed", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		first := f.failedDeploy("D-first")
+		first.CreatedAt = f.now.Add(-time.Minute)
+		f.newSite(t, "retried", first, f.pendingDeploy("D-second"))
+		rr := f.get("GET", "retried", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.Contains(t, rr.Body.String(), refresh)
+	})
+
+	// A site row with no deploy behind it at all is a state the deploy path cannot produce, since the
+	// site and its first deploy are one transaction. So the page says what the server can establish,
+	// which is that nothing is serving and it cannot tell whether anything will, and it does not
+	// refresh: a page that reloads itself forever on a state nobody can resolve is the defect again.
+	t.Run("a site with no deploy on record", func(t *testing.T) {
+		f := newFixture(t, nil, 5<<20)
+		f.newSite(t, "bare")
+		rr := f.get("GET", "bare", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.NotContains(t, rr.Body.String(), refresh)
+		require.Contains(t, rr.Body.String(), "could not tell")
+		requirePageHeaders(t, rr)
+	})
 }
 
 func TestServeChallengesUnauthenticated(t *testing.T) {
@@ -651,20 +795,41 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 		require.NotContains(t, rr.Body.String(), "secret")
 	})
 
-	t.Run("a first deploy still uploading", func(t *testing.T) {
-		// The publishing page is Plan 1's and unchanged. It is asserted here so the set of answers a
-		// site host can give is covered in one place: this one keeps its own Retry-After of 2 and its
-		// own private, no-cache, because it is a page that refreshes itself.
+	t.Run("a first deploy still running", func(t *testing.T) {
+		// The holding page is asserted here so the set of answers a site host can give is covered in
+		// one place: this one keeps its own Retry-After of 2 and its own private, no-cache, because it
+		// is a page that refreshes itself. Which of the holding page's states a site gets, and the two
+		// that carry no refresh at all, are TestServeSiteWithNothingServing's.
 		f := newFixture(t, nil, 5<<20)
-		ctx := context.Background()
-		days := 1
-		future := f.now.Add(time.Hour)
-		require.NoError(t, f.st.Sites().Create(ctx, &store.Site{ID: "P", Slug: "pending", OwnerID: "U",
-			RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}))
+		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
 		rr := f.get("GET", "pending", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.Equal(t, "2", rr.Header().Get("Retry-After"))
 		requirePageHeaders(t, rr)
+	})
+
+	t.Run("a deploy lookup that failed", func(t *testing.T) {
+		// The store not answering is a dependency failure like the site lookup above, and it takes the
+		// same 503: a page that guessed at the site's state instead would be the defect this branch
+		// was written to remove.
+		f := newFixture(t, nil, 5<<20)
+		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.latest = func(context.Context, string) (*store.Deploy, error) {
+			return nil, errors.New("sqlite: database is locked")
+		}
+		rr := f.get("GET", "pending", "/", nil)
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
+		require.Equal(t, "5", rr.Header().Get("Retry-After"))
+	})
+
+	t.Run("a deploy lookup that answered with neither a deploy nor an error", func(t *testing.T) {
+		// LatestDeploy's contract broken. Reading a status off the nil would panic and assuming one is
+		// what this branch exists to stop, so it is the state the server cannot establish.
+		f := newFixture(t, nil, 5<<20)
+		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.latest = func(context.Context, string) (*store.Deploy, error) { return nil, nil }
+		rr := f.get("GET", "pending", "/", nil)
+		requireBrandedError(t, rr, 503, "Temporarily unavailable")
 	})
 }
 

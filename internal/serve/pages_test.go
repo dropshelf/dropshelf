@@ -24,6 +24,7 @@ func TestNotFoundReasons(t *testing.T) {
 		"unknown": "No site at this address",
 		"expired": "expired",
 		"deleted": "deleted",
+		"failed":  "failed",
 		"path":    "not found on this site",
 	} {
 		rr := httptest.NewRecorder()
@@ -32,12 +33,51 @@ func TestNotFoundReasons(t *testing.T) {
 	}
 }
 
+// The expired page told the visitor the site "has been removed", which the server has not
+// established: expiry soft-deletes the row and the objects stay in the bucket until the reaper's
+// purge pass has run, a grace period later. What is true is that the site expired and is not served
+// any more, so that is what it says.
+func TestExpiredPageDoesNotClaimTheFilesAreGone(t *testing.T) {
+	rr := httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "expired", When: "Mon, 07 Sep 2026 10:00:00 UTC"})
+	body := rr.Body.String()
+	require.NotContains(t, body, "removed")
+	require.Contains(t, body, "expired on Mon, 07 Sep 2026 10:00:00 UTC")
+	require.Contains(t, body, "no longer served")
+}
+
+// A first deploy that failed leaves nothing published, and the site row that says so carries either
+// no deploy at all or the reason failed_first_deploy. Neither is a deletion anyone performed, so the
+// page names the failure instead of reporting an act nobody took.
+func TestFailedPageNamesTheFailureRatherThanADeletion(t *testing.T) {
+	rr := httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "failed", DashboardURL: "https://drop.example.com"})
+	body := rr.Body.String()
+	require.Contains(t, body, "Nothing was published here")
+	require.Contains(t, body, "failed")
+	require.NotContains(t, body, "was deleted")
+	require.NotContains(t, body, "expired")
+	require.Contains(t, body, "https://drop.example.com", "and a way back to dropshelf")
+}
+
+// The holding page's two states. Both are a 503, because the slug names a site and no
+// representation of it exists; what separates them is the refresh and the Retry-After that goes with
+// it, which only a deploy on its way earns.
 func TestPublishing(t *testing.T) {
 	rr := httptest.NewRecorder()
-	RenderPublishing(rr, "x")
+	RenderPublishing(rr, PublishingData{Slug: "x", State: Deploying})
 	require.Equal(t, 503, rr.Code)
 	require.Equal(t, "2", rr.Header().Get("Retry-After"))
 	require.Contains(t, rr.Body.String(), `http-equiv="refresh"`)
+	require.Contains(t, rr.Body.String(), "not serving yet")
+	require.NotContains(t, rr.Body.String(), "uploading", "the deploy may have finished already")
+
+	rr = httptest.NewRecorder()
+	RenderPublishing(rr, PublishingData{Slug: "x", State: UnknownDeploy})
+	require.Equal(t, 503, rr.Code)
+	require.Empty(t, rr.Header().Get("Retry-After"), "no interval this server has grounds to name")
+	require.NotContains(t, rr.Body.String(), `http-equiv="refresh"`, "a reload resolves nothing here")
+	require.Contains(t, rr.Body.String(), "could not tell")
 }
 
 // TestNotFoundEscapesEveryField walks the fields a visitor can influence. The slug is user chosen
@@ -81,7 +121,7 @@ func TestNotFoundHeadersAndStatus(t *testing.T) {
 
 func TestPublishingEscapesTheSlug(t *testing.T) {
 	rr := httptest.NewRecorder()
-	RenderPublishing(rr, "<script>alert(1)</script>")
+	RenderPublishing(rr, PublishingData{Slug: "<script>alert(1)</script>", State: Deploying})
 	body := rr.Body.String()
 	require.NotContains(t, body, "<script>alert(1)</script>")
 	require.Contains(t, body, "&lt;script&gt;")

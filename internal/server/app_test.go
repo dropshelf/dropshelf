@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -142,6 +143,76 @@ func TestBuildAndServe(t *testing.T) {
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	require.Equal(t, 200, mrr.Code)
 	require.Contains(t, mrr.Body.String(), "dropshelf_build_info")
+}
+
+// readyz drives one readiness probe through the whole application handler. Every test below calls it
+// once and only once before the state it poses, because the answer is cached for readyCacheTTL: a
+// 200 read first would be served from that cache for five seconds, and a test that read one would
+// pass whatever the probe does.
+func readyz(app *App) *httptest.ResponseRecorder {
+	return do(app.Handler(), "GET", "10.0.0.1:8080", "/readyz", nil, nil)
+}
+
+// TestReadyzRefusesAnUnwritableSpool is the defect task 13 met on the Compose stack. Docker remounts
+// a tmpfs mode 755 on start where it was 1777 on create, so after a stop and a start the
+// unprivileged user cannot write in the spool. The MkdirAll in Build still succeeds, because the
+// directory is there; every deploy then answers 500 identically in every browser while /readyz goes
+// on answering 200. A daemon restart or a host reboot starts containers rather than recreating them,
+// so a reboot can leave a stack reporting itself ready and refusing every deploy.
+func TestReadyzRefusesAnUnwritableSpool(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a directory whose mode forbids it, so this state cannot be posed as root")
+	}
+	c := devConfig(t)
+	app := buildApp(t, c)
+	require.NoError(t, os.Chmod(c.Server.SpoolDir, 0o555))
+	// Restored whatever the assertions do, so the temporary directory can still be removed.
+	t.Cleanup(func() { _ = os.Chmod(c.Server.SpoolDir, 0o755) })
+
+	rr := readyz(app)
+	require.Equal(t, 503, rr.Code, "a spool the process cannot write in cannot take a single deploy")
+	require.Contains(t, rr.Body.String(), "spool", "and the body names the dependency that failed")
+}
+
+// A spool directory that has gone missing is the same defect in another disguise, and the one an
+// emptyDir remount leaves. It is worth its own case because it is the half that holds as root, where
+// a mode cannot forbid a write.
+func TestReadyzRefusesAMissingSpool(t *testing.T) {
+	c := devConfig(t)
+	app := buildApp(t, c)
+	require.NoError(t, os.RemoveAll(c.Server.SpoolDir))
+
+	rr := readyz(app)
+	require.Equal(t, 503, rr.Code, "a spool that is not there cannot take a deploy either")
+	require.Contains(t, rr.Body.String(), "spool")
+}
+
+// The probe runs at the kubelet's interval on every replica, so what it leaves behind matters as
+// much as what it reports: the spool is a 2Gi emptyDir that a 500MB deploy needs the room in, and a
+// probe file per interval would fill it eventually.
+func TestReadyzLeavesNothingInTheSpool(t *testing.T) {
+	c := devConfig(t)
+	app := buildApp(t, c)
+
+	rr := readyz(app)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	entries, err := os.ReadDir(c.Server.SpoolDir)
+	require.NoError(t, err)
+	require.Empty(t, entries, "the probe removed what it wrote")
+}
+
+// The probe itself, run as often as a long-lived replica runs it. One call cannot show accumulation
+// and the endpoint's cache is what stops a test from making many, so the check is exercised directly
+// here: what it costs is one create and one unlink of an empty file, and the directory it probes has
+// to look untouched afterwards.
+func TestSpoolWritableLeavesNothingBehind(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 100; i++ {
+		require.NoError(t, spoolWritable(dir))
+	}
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Empty(t, entries, "a hundred probes, nothing left in the directory")
 }
 
 // The dashboard renders its retention selector, its upload limits and its token form from

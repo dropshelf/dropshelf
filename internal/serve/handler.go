@@ -63,11 +63,17 @@ type cachedObject struct {
 	data []byte
 }
 
+// LatestDeploy reports the site's newest deploy, or store.ErrNotFound when the site has none. It is
+// read on one branch only, the site that resolves with nothing serving, so it is never on the path
+// of a request a live site answers.
+type LatestDeploy func(ctx context.Context, siteID string) (*store.Deploy, error)
+
 // Handler serves site hosts.
 type Handler struct {
 	cfg       Config
 	sites     *SlugCache
 	manifests *ManifestCache
+	latest    LatestDeploy
 	objects   *LRU[*cachedObject]
 	blob      blob.Store
 	visitor   VisitorAuth
@@ -77,9 +83,11 @@ type Handler struct {
 	sf        singleflight.Group
 }
 
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+// New builds the site host. Every argument is required, latest included: without it the holding page
+// would be back to guessing which state a site with nothing serving is in.
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, latest LatestDeploy, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
 	return &Handler{
-		cfg: cfg, sites: sites, manifests: manifests, blob: b, visitor: visitor, now: now, metrics: m, log: log,
+		cfg: cfg, sites: sites, manifests: manifests, latest: latest, blob: b, visitor: visitor, now: now, metrics: m, log: log,
 		objects: NewLRU(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
 	}
 }
@@ -141,7 +149,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if site.CurrentDeployID == nil {
-		h.publishingPage(w, slug)
+		h.nothingServing(w, r, slug, site.ID)
 		return
 	}
 
@@ -224,9 +232,60 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 	RenderNotFound(w, http.StatusNotFound, d)
 }
 
-func (h *Handler) publishingPage(w http.ResponseWriter, slug string) {
+func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
-	RenderPublishing(w, slug)
+	RenderPublishing(w, d)
+}
+
+// nothingServing answers a site whose slug resolves to a row with no deploy serving. The row alone
+// cannot tell a first deploy that is running from one that failed: both leave exactly this row, and
+// they owe a visitor opposite answers, since one is worth waiting for and the other never resolves.
+// The site's newest deploy is what separates them, so it is read here rather than assumed.
+//
+// This is the one branch that reads it, and no request a live site answers reaches this branch: the
+// states that do are a first deploy in flight, the slug cache's TTL after that deploy went live, and
+// a failed first deploy whose soft-delete did not land. So the cost is one indexed row read on a
+// path that serves no files, which is why it needs no cache of its own.
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID string) {
+	dep, err := h.latest(r.Context(), siteID)
+	if err == nil && dep == nil {
+		// A nil deploy with a nil error breaks LatestDeploy's contract: a site with no deploy is
+		// store.ErrNotFound. Reading a status off the nil would panic and assuming one is what this
+		// branch exists to stop, so it takes the failure path below, where it is logged as the fault it
+		// is. It mirrors errNoPrincipal's guard on the authenticator.
+		err = fmt.Errorf("serve: latest deploy lookup returned no deploy and no error for site %s", siteID)
+	}
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		// No deploy row at all. The deploy path cannot produce this, since a site and its first deploy
+		// are written in one transaction, so it is named rather than explained away, and logged for
+		// whoever has to explain it: the page carries no refresh, so this is a line per visit.
+		h.log.Warn("site has no deploy on record and nothing serving", "slug", slug, "site", siteID)
+		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
+		return
+	case err != nil:
+		// The store did not answer, which is a dependency failure like any other on this host and gets
+		// the same 503 rather than a page that guesses at the site's state.
+		h.log.Error("latest deploy lookup failed", "slug", slug, "site", siteID, "error", err)
+		h.unavailable(w)
+		return
+	}
+	switch dep.Status {
+	case store.DeployPending, store.DeployLive:
+		// Pending is a deploy in flight. Live with no current deploy on the row is the flip this
+		// replica's cached row predates, which its TTL resolves. Both are worth waiting for.
+		h.publishingPage(w, PublishingData{Slug: slug, State: Deploying})
+	case store.DeployFailed:
+		// Nothing was published and nothing is on its way, so this is a 404 with the reason on it
+		// rather than a 503 that invites a retry no deploy will answer.
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "failed", DashboardURL: h.cfg.DashboardURL})
+	default:
+		// Superseded is the only status left, and a site with one and nothing serving is a shape the
+		// deploy path does not write. The page says the server cannot tell, which is the truth.
+		h.log.Warn("site has no deploy serving and its newest deploy explains neither", "slug", slug,
+			"site", siteID, "deploy", dep.ID, "status", dep.Status)
+		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
+	}
 }
 
 // unavailable is every 503 a site host gives: the authenticator, the store or the bucket did not
@@ -240,11 +299,19 @@ func (h *Handler) unavailable(w http.ResponseWriter) {
 		Detail: "The site could not be read right now. Try again in a moment.", DashboardURL: h.cfg.DashboardURL})
 }
 
+// reasonOf turns a soft-deleted row's reason into the page's. failed_first_deploy is its own answer
+// rather than a deletion: the row is removed by the deploy service or the janitor after a first
+// deploy failed, nobody deleted the site, and telling a visitor it was deleted on that timestamp
+// reports an act no one performed.
 func reasonOf(deletedReason string) string {
-	if deletedReason == store.ReasonExpired {
+	switch deletedReason {
+	case store.ReasonExpired:
 		return "expired"
+	case store.ReasonFailedFirstDeploy:
+		return "failed"
+	default:
+		return "deleted"
 	}
-	return "deleted"
 }
 
 // etagMatches implements the If-None-Match list comparison, including the * wildcard.

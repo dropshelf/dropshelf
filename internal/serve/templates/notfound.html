@@ -20,10 +20,17 @@
   <p>The site <code>{{.Slug}}</code> exists, but this path does not.</p>
 {{else if eq .Reason "expired"}}
   <h1>This site expired</h1>
-  <p><code>{{.Slug}}</code> expired on {{.When}} and has been removed.</p>
+  {{/* Not "has been removed": expiry ends the serving, and the objects go on the reaper's next
+       purge pass, a grace period later. What is refused is established; what is deleted is not. */}}
+  <p><code>{{.Slug}}</code> expired on {{.When}} and is no longer served.</p>
 {{else if eq .Reason "deleted"}}
   <h1>This site was deleted</h1>
   <p><code>{{.Slug}}</code> was deleted on {{.When}}.</p>
+{{else if eq .Reason "failed"}}
+  {{/* A first deploy that failed: no date, because the one on the row is when the name was released
+       and not when anything was published, and no talk of a deletion, because nobody performed one. */}}
+  <h1>Nothing was published here</h1>
+  <p>The deploy that would have published <code>{{.Slug}}</code> failed, so there is nothing to serve.</p>
 {{else}}
   <h1>No site at this address</h1>
   <p>Nothing has been deployed as <code>{{.Slug}}</code>.</p>
