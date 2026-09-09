@@ -1,0 +1,219 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dropshelf
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+---
+apiVersion: v1
+data:
+  config.yaml: |
+    server:
+      baseDomain: drop.example.com
+      publicBaseURL: https://drop.example.com
+      # The Ingress controller's pod CIDR, so client IPs reach the logs.
+      trustedProxies: ["10.0.0.0/8"]
+      timeouts:
+        shutdown: 50s
+    database:
+      driver: sqlite
+      # On the persistent volume, and nowhere near server.spoolDir: the server empties the spool
+      # directory at every startup, and validation refuses a sqlite file inside it for that reason.
+      # /data is the claim, /tmp/dropshelf is the emptyDir, so the two never meet.
+      #
+      # Leave DROPSHELF_DATABASE_URL out of the Secret on this overlay. An environment variable
+      # outranks the file, so a leftover key there would silently point this replica elsewhere.
+      url: file:/data/dropshelf.db
+      autoMigrate: true
+    storage:
+      driver: s3
+      s3:
+        bucket: dropshelf-sites
+        region: eu-north-1
+    auth:
+      provider: oidc
+      oidc:
+        issuer: https://your-tenant.eu.auth0.com/
+        clientId: your-client-id
+        # clientSecret comes from DROPSHELF_AUTH_OIDC_CLIENT_SECRET in the Secret. It is not written
+        # as a ${...} reference here: a client secret is arbitrary text that can carry characters
+        # YAML reads as syntax, and the environment override never passes through the YAML parser. A
+        # missing one is its own startup error already.
+        requireVerifiedEmail: true
+      admins:
+        emails: [you@example.com]
+      # session.secrets comes from DROPSHELF_AUTH_SESSION_SECRETS in the Secret, comma separated to
+      # rotate: the first signs, all verify.
+    log:
+      level: info
+      format: json
+kind: ConfigMap
+metadata:
+  name: dropshelf-config
+  namespace: dropshelf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+spec:
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+  selector:
+    app.kubernetes.io/name: dropshelf
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dropshelf-data
+  namespace: dropshelf
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/name: dropshelf
+  name: dropshelf
+  namespace: dropshelf
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dropshelf
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      annotations:
+        prometheus.io/path: /metrics
+        prometheus.io/port: "9090"
+        prometheus.io/scrape: "true"
+      labels:
+        app.kubernetes.io/name: dropshelf
+    spec:
+      containers:
+      - args:
+        - serve
+        env:
+        - name: DROPSHELF_CONFIG
+          value: /etc/dropshelf/config.yaml
+        envFrom:
+        - secretRef:
+            name: dropshelf-secrets
+        image: ghcr.io/dropshelf/dropshelf:latest
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+          periodSeconds: 10
+        name: dropshelf
+        ports:
+        - containerPort: 8080
+          name: http
+        - containerPort: 9090
+          name: metrics
+        readinessProbe:
+          failureThreshold: 2
+          httpGet:
+            path: /readyz
+            port: http
+          periodSeconds: 5
+        resources:
+          limits:
+            memory: 512Mi
+          requests:
+            cpu: 250m
+            memory: 256Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+        volumeMounts:
+        - mountPath: /data
+          name: data
+        - mountPath: /etc/dropshelf
+          name: config
+          readOnly: true
+        - mountPath: /tmp/dropshelf
+          name: spool
+      securityContext:
+        fsGroup: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      serviceAccountName: dropshelf
+      terminationGracePeriodSeconds: 60
+      volumes:
+      - name: data
+        persistentVolumeClaim:
+          claimName: dropshelf-data
+      - configMap:
+          name: dropshelf-config
+        name: config
+      - emptyDir:
+          sizeLimit: 2Gi
+        name: spool
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dropshelf-tls
+  namespace: dropshelf
+spec:
+  dnsNames:
+  - drop.example.com
+  - '*.drop.example.com'
+  issuerRef:
+    kind: ClusterIssuer
+    name: letsencrypt-dns
+  secretName: dropshelf-tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+spec:
+  rules:
+  - host: drop.example.com
+    http:
+      paths:
+      - backend:
+          service:
+            name: dropshelf
+            port:
+              name: http
+        path: /
+        pathType: Prefix
+  - host: '*.drop.example.com'
+    http:
+      paths:
+      - backend:
+          service:
+            name: dropshelf
+            port:
+              name: http
+        path: /
+        pathType: Prefix
+  tls:
+  - hosts:
+    - drop.example.com
+    - '*.drop.example.com'
+    secretName: dropshelf-tls

@@ -64,11 +64,16 @@ openapi:
 
 # Renders both Kustomize overlays and asserts the spec 13.2 values in the rendered Deployment.
 # Rendering alone would pass on a Deployment with no security context and no probes at all, and CI
-# runs this target as the only check these manifests get, so the script asserts every value by name
-# and says which one is missing. kubectl renders the overlays with its built-in kustomize, so there
-# is no separate binary to install.
+# runs this target as the only check these manifests get.
+#
+# cmd/k8srendercheck asserts typed values at YAML paths, not substrings of the rendered text: a
+# search for 65532 is satisfied by runAsUser: 655320 and a search for the two probe paths is
+# satisfied by two probes pointing at each other's path, which is how the greps this replaced
+# accepted four materially wrong Deployments. internal/k8scheck holds the assertions and its tests
+# hold the negative cases, so make test checks that this gate still bites. kubectl renders the
+# overlays with its built-in kustomize, so there is no separate binary to install.
 k8s-render:
-	./scripts/k8s-render-check.sh
+	$(GO) run ./cmd/k8srendercheck
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml
