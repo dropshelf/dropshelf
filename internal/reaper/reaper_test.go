@@ -66,21 +66,12 @@ func (e *env) site(t *testing.T, slug string, expires *time.Time) *store.Site {
 	return s
 }
 
-// serving points a site at a deploy the way the flip in internal/deploy does: inside a transaction,
-// on a row re-read there. SiteRepo.Update is refused anywhere else, because a whole-row write from a
-// row read outside the transaction is what reverted a flip's pointer once already.
+// serving points a site at a deploy the way the flip in internal/deploy does, through the one store
+// method that writes the column. A whole-row write from a row read earlier is what reverted a flip's
+// pointer once and a pin the next time, which is why there is a statement for this column alone.
 func (e *env) serving(t *testing.T, s *store.Site, d *store.Deploy) {
 	t.Helper()
-	ctx := context.Background()
-	require.NoError(t, e.st.Tx(ctx, func(tx store.Store) error {
-		cur, err := tx.Sites().Get(ctx, s.ID)
-		if err != nil {
-			return err
-		}
-		cur.CurrentDeployID = &d.ID
-		cur.UpdatedAt = e.now
-		return tx.Sites().Update(ctx, cur)
-	}))
+	require.NoError(t, e.st.Sites().SetCurrentDeploy(context.Background(), s.ID, d.ID, e.now))
 	s.CurrentDeployID = &d.ID
 	s.UpdatedAt = e.now
 }
@@ -195,6 +186,15 @@ func TestJanitorFailsLapsedPending(t *testing.T) {
 // window between the claim and the janitor's write. A whole-row write from the claimed copy would
 // turn that live deploy back into a failed one, and the purge step would then empty the prefix the
 // site's current_deploy_id points at.
+//
+// Which window this covers is worth naming, because it is not the one finding F1 was about and this
+// test could never have seen that one. The hook fires after the claim and before failAbandoned opens
+// its transaction, so what stops the write here is the status check on the re-read inside it: the
+// row already says live when the janitor reads it. F1's window is the next one along, between that
+// re-read and the write it feeds, and it is why the write is conditional as well as the read
+// checked. TestJanitorLeavesADeployThatWentLiveAfterItsReRead below covers that one on this driver,
+// and internal/reaper/interleaving_test.go drives it against a live Postgres with two real
+// transactions.
 func TestJanitorLeavesADeployThatWentLive(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -225,6 +225,57 @@ func TestJanitorLeavesADeployThatWentLive(t *testing.T) {
 	site, err := e.st.Sites().Get(ctx, s.ID)
 	require.NoError(t, err)
 	require.Nil(t, site.DeletedAt, "and the site is not soft-deleted behind the deploy that just landed")
+	require.Empty(t, e.changed)
+}
+
+// TestJanitorLeavesADeployThatWentLiveAfterItsReRead is finding F1's own window, hermetically. The
+// janitor claims a lapsed pending deploy, the run that owns it commits its flip, and the janitor's
+// re-read still answers pending: on Postgres because a READ COMMITTED re-read takes no row lock,
+// here because that one read is posed. Either way the only thing left to stop failed landing on top
+// of live is the write, which names the status it expects to find and therefore matches nothing.
+//
+// Everything but the read is real. The claim runs against a row that is genuinely pending at that
+// moment, the flip is a real committed write made after it, and the statement the janitor writes
+// with is production's own against the real row.
+func TestJanitorLeavesADeployThatWentLiveAfterItsReRead(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	future := e.now.Add(time.Hour)
+	s := e.site(t, "gap", &future)
+	lapsed := e.now.Add(-time.Second)
+	d := e.deployWithObjects(t, s, "DGAP", store.DeployPending, &lapsed)
+	// The copy the claim returns, which is what the re-read goes on answering with once the flip has
+	// moved the row on.
+	claimed, err := e.st.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPending, claimed.Status)
+
+	// The flip, committed after the claim and before the janitor's transaction opens, exactly as in
+	// the test above. From there the row says live and the janitor's re-read says pending, which is
+	// the pair F1 turned on.
+	e.r.Store = lifecycletest.Wrap(lifecycletest.StaleDeploy(e.st, claimed),
+		lifecycletest.Hooks{AfterDeployClaimLapsedPending: lifecycletest.Once(func() {
+			live := *claimed
+			live.Status, live.FinishedAt, live.LeaseUntil = store.DeployLive, &e.now, nil
+			fired, ferr := e.st.Deploys().Transition(ctx, &live, store.DeployPending)
+			require.NoError(t, ferr)
+			require.True(t, fired, "the flip has to commit for this test to be about anything")
+			e.serving(t, s, d)
+		})})
+
+	require.NoError(t, e.r.RunOnce(ctx))
+
+	got, err := e.st.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, got.Status, "the janitor wrote failed over a deploy that had gone live")
+	require.Empty(t, got.Error)
+	require.Nil(t, got.PurgedAt, "and the purge pass in the same tick claimed it")
+	require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, d.ID)), "so the live site keeps its objects")
+	site, err := e.st.Sites().Get(ctx, s.ID)
+	require.NoError(t, err)
+	require.Nil(t, site.DeletedAt, "and the site is not soft-deleted behind the deploy that just landed")
+	require.NotNil(t, site.CurrentDeployID, "which is the invariant: no site points at a deploy whose objects are gone")
+	require.Equal(t, d.ID, *site.CurrentDeployID)
 	require.Empty(t, e.changed)
 }
 

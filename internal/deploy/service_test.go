@@ -431,6 +431,51 @@ func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 	require.Equal(t, store.DeployFailed, d.Status)
 }
 
+// TestFlipSkippedWhenTheDeployLostItsLeaseAfterTheReRead is the other half of the test above, and
+// the half the reviewers of finding F1 asked for by name: both of a deploy's status transitions have
+// to be conditional, and a fix that guarded only the janitor's would pass every test that finding
+// came with. This is the flip's own guard.
+//
+// The janitor fails and purges the deploy after the flip has re-read it, so the flip holds a copy
+// that says pending while the row says failed. On Postgres that is what a READ COMMITTED re-read
+// gets by itself; here the read is posed, because SQLite's BEGIN IMMEDIATE will not let anything
+// commit inside the flip's transaction. lifecycletest.StaleDeploy says what that does and does not
+// establish. The write is production's own statement against the real row, and it is the only thing
+// left that can stop a site being pointed at a prefix the purge pass has emptied.
+func TestFlipSkippedWhenTheDeployLostItsLeaseAfterTheReRead(t *testing.T) {
+	e := newEnv(t, 4)
+	release := e.blob.Hold("")
+	res, err := e.create(t, e.admin, "overtaken", "", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	// The copy the flip's re-read goes on answering with.
+	pending, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPending, pending.Status)
+	e.svc.Store = lifecycletest.StaleDeploy(e.st, pending)
+
+	// The janitor, arriving first: the row is failed and its objects are on the purge pass's list.
+	failed := *pending
+	finished := e.now
+	failed.Status, failed.Error, failed.FinishedAt, failed.LeaseUntil = store.DeployFailed, "lease lapsed", &finished, nil
+	fired, err := e.st.Deploys().Transition(ctx, &failed, store.DeployPending)
+	require.NoError(t, err)
+	require.True(t, fired, "the janitor has to have failed the deploy for this test to be about anything")
+
+	release()
+	e.svc.Wait()
+
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.Nil(t, site.CurrentDeployID,
+		"the flip wrote live over a deploy the janitor had failed, and pointed the site at a prefix being emptied")
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status, "and the cause the janitor recorded stands")
+	require.Equal(t, "lease lapsed", d.Error)
+}
+
 // Cleanup after a failed redeploy stays inside that deploy's own prefix: the live deploy keeps both
 // its objects and the site pointer.
 func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {

@@ -102,6 +102,60 @@ func Wrap(st store.Store, h Hooks) store.Store {
 	return &hookStore{Store: st, h: h, fire: !h.InTx}
 }
 
+// StaleDeploy returns st with one deploy read posed: every Get of stale.ID answers with a copy of
+// stale, whatever the row actually says, inside transactions and out. Everything else, the writes
+// included, is st.
+//
+// It is for one thing, and it is the half of a read-write gap that SQLite will not let a test drive.
+// A conditional write is the far end of such a gap, and what has to reach it is a read that returned
+// a status the row no longer holds. On Postgres that happens by itself, because a READ COMMITTED
+// re-read takes no row lock, and a test there should drive it with two real transactions and a Gap
+// rather than reach for this. On SQLite it cannot happen at all: transactions are BEGIN IMMEDIATE,
+// so nothing commits inside another transaction's. Posing the read is what lets the hermetic suite
+// still hold the write to its condition, which matters because the write is the same statement on
+// both drivers and a fix that removed its guard would otherwise be caught only where a backend is
+// configured.
+//
+// What it does not establish is that the interleaving is reachable. That claim belongs to a test
+// against the driver where it is.
+func StaleDeploy(st store.Store, stale *store.Deploy) store.Store {
+	return &staleStore{Store: st, stale: stale}
+}
+
+type staleStore struct {
+	store.Store
+	stale *store.Deploy
+}
+
+func (s *staleStore) Deploys() store.DeployRepo {
+	return &staleDeploys{DeployRepo: s.Store.Deploys(), stale: s.stale}
+}
+
+func (s *staleStore) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&staleStore{Store: tx, stale: s.stale})
+	})
+}
+
+func (s *staleStore) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&staleStore{Store: tx, stale: s.stale})
+	})
+}
+
+type staleDeploys struct {
+	store.DeployRepo
+	stale *store.Deploy
+}
+
+func (r *staleDeploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
+	if id == r.stale.ID {
+		out := *r.stale
+		return &out, nil
+	}
+	return r.DeployRepo.Get(ctx, id)
+}
+
 // hookStore is a store whose repositories fire h's hooks when fire is set. Wrap builds the outer
 // one; Tx builds the inner one, and which of the two fires is Hooks.InTx.
 type hookStore struct {

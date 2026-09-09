@@ -117,22 +117,14 @@ func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
 	f.blob.gets.Store(0)
 }
 
-// pointAt writes a site's deploy pointer the way deploy.Service's flip does: inside a transaction, on
-// a row re-read there. SiteRepo.Update is refused anywhere else, and this is the write whose ordering
-// against the deploy read the whole nothing-serving branch rests on, so the fixture poses it the way
-// production makes it rather than a way production cannot.
+// pointAt writes a site's deploy pointer the way deploy.Service's flip does, through the one store
+// method that writes the column: a statement naming current_deploy_id and updated_at and carrying
+// nothing else. This is the write whose ordering against the deploy read the whole nothing-serving
+// branch rests on, so the fixture poses it the way production makes it rather than a way production
+// cannot.
 func (f *fixture) pointAt(t *testing.T, site *store.Site, depID string) {
 	t.Helper()
-	ctx := context.Background()
-	require.NoError(t, f.st.Tx(ctx, func(tx store.Store) error {
-		cur, err := tx.Sites().Get(ctx, site.ID)
-		if err != nil {
-			return err
-		}
-		cur.CurrentDeployID = &depID
-		cur.UpdatedAt = f.now
-		return tx.Sites().Update(ctx, cur)
-	}))
+	require.NoError(t, f.st.Sites().SetCurrentDeploy(context.Background(), site.ID, depID, f.now))
 	site.CurrentDeployID = &depID
 }
 

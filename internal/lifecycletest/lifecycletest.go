@@ -39,8 +39,9 @@ import (
 )
 
 // Barrier is the one-shot rendezvous every hold in this package is built from, and it is a barrier
-// rather than a sleep: nothing here is timing, so a loaded machine changes how long a test takes
-// and never what it observes.
+// rather than a sleep: a rendezvous is not timing, so a loaded machine changes how long a test
+// takes and never what it observes. Gap's bound is the one place this package does depend on a
+// duration, and NewGap says what that dependence is and what it cannot be told apart from.
 //
 // Wait parks whoever reaches it. Release lets them all through. Arrived is the other direction, for
 // the side that has to know the first operation is genuinely stopped before it drives the second.
@@ -121,6 +122,23 @@ type Gap struct {
 
 // NewGap returns a gap whose held side waits at most bound for the other operation. Stop it when the
 // test ends, so nothing is left parked if it returns early.
+//
+// The bound is this package's one dependence on a duration, and it is worth being precise about what
+// it can and cannot distinguish. Reaching it means the other operation did not get into the gap
+// within bound, and there are two reasons for that: a fix serialised the two, which is the fix
+// working, or the other operation stalled on something unrelated, which is a fault. The bound cannot
+// tell those apart, and a test that reaches it reports on the outcome either way, so the fault would
+// show up as whichever assertion the stalled operation failed to satisfy rather than as a timeout.
+//
+// What keeps that from mattering is the size of it relative to the work inside a gap, which is a
+// handful of indexed row writes on a local backend: a caller passes seconds where the work is
+// milliseconds. Raising it further trades one improbable misreport for slower runs on every fix that
+// does serialise, since those spend the whole bound by design, and two of the tests in this
+// repository now do. So it stays generous rather than long, and this comment rather than the number
+// is the correction.
+//
+// It is never reached on a head that has the defect, which is what keeps a reproduction
+// deterministic: nothing here is timing until the interleaving has already been made impossible.
 func NewGap(bound time.Duration) *Gap {
 	ctx, cancel := context.WithTimeout(context.Background(), bound)
 	return &Gap{open: NewBarrier(), filled: NewBarrier(), ctx: ctx, cancel: cancel}
@@ -155,11 +173,15 @@ func (g *Gap) Reached() bool { return g.entered.Load() }
 // working rather than a failure, so what a test asserts then is the outcome and not this.
 func (g *Gap) Interleaved() bool { return g.interleaved.Load() }
 
-// Stop releases both sides and drops the bound.
+// Stop drops the bound and then releases both sides, and the order is the point. A test that
+// returns early is a test that has already failed, and its cleanup runs next: that cleanup drops the
+// schema the operations are working against. Cancelling first makes Await report an error, so a
+// second operation that had not started does not start at all. Releasing first would let it run
+// against a store being torn down and report that instead of the failure the test came with.
 func (g *Gap) Stop() {
+	g.cancel()
 	g.filled.Release()
 	g.open.Release()
-	g.cancel()
 }
 
 // Once wraps fn so that it runs at most once, however many times the call it hangs off is made. A

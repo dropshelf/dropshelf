@@ -102,6 +102,13 @@ func (k *Known) Name() string { return k.name }
 // belongs on k.Prereq(). Nothing may use *testing.T inside the body: the body runs on its own
 // goroutine, and t.FailNow from there is not the test's to call.
 //
+// No test uses this at the moment, which is the state it is meant to be left in: the five findings
+// it was built for are fixed and each took its marker off in the commit that made its test pass.
+// It stays because the next defect of that class will be found the same way, by someone reading
+// code, and because make integration-strict is written to count markers rather than to forbid them,
+// so a reproduction can be committed ahead of its fix without a red suite. Read the four outcomes
+// above before adding one.
+//
 // This skips the test, so it is the last thing a test does.
 func KnownFailing(t *testing.T, finding, defect string, body func(k *Known)) {
 	t.Helper()
