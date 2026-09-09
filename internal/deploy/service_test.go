@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
@@ -141,7 +142,13 @@ func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 	none, err := auth.NewNone(ctx, db, now)
 	require.NoError(t, err)
 	admin, _ := none.Authenticate(nil)
-	u := &store.User{ID: "01USER", Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
+	// The owner id is unique per environment rather than a fixed literal, because SiteRepo.LockOwner
+	// is a Postgres advisory lock and those are keyed per database, not per schema. Two packages'
+	// tests run in parallel against one backend, each on a schema of its own, so a shared owner id
+	// would have one package's site-limit transaction serialise another package's Create for as long
+	// as it held the lock. Nothing would be wrong, and every timing in the run would say something
+	// other than what it means.
+	u := &store.User{ID: ulid.Make().String(), Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, db.Users().Create(ctx, u))
 
 	svc := newService(t, db, g, maxConcurrent, func() time.Time { return now })

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -49,7 +50,10 @@ func newPGEnv(t *testing.T) *pgEnv {
 	objects, err := fs.New(t.TempDir())
 	require.NoError(t, err)
 	held := lifecycletest.NewHeldBlob(objects)
-	u := &store.User{ID: "01USER", Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
+	// A unique owner id, for the reason internal/deploy's own environment gives: LockOwner is a
+	// per-database advisory lock, so a fixed literal would have this package's deploys wait on
+	// another package's site-limit transaction and put that wait in these tests' timings.
+	u := &store.User{ID: ulid.Make().String(), Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, db.Users().Create(ctx, u))
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
