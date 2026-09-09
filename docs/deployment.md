@@ -219,9 +219,12 @@ digit fails the check rather than passing a text search.
    in the ID token from the user profile, so no Action is needed to carry it across in the ordinary
    case; this one exists only to fill it in where a connection omits it, and it is an assertion by you
    that the connection's directory verifies addresses. It is not a namespaced custom claim, which is
-   what an Action is usually reached for and what the admin claim below needs. The alternative is
-   `requireVerifiedEmail: false`, which drops the check for every connection at once, so the Action is
-   the narrower instrument.
+   what an Action is usually reached for and what the admin claim below needs. That difference is also
+   the one thing to check before you rely on it: whether an Action may set a given standard claim is
+   decided by Auth0's own restricted-claims list, so confirm `email_verified` against their current
+   documentation rather than against this paragraph. The alternative is `requireVerifiedEmail: false`,
+   which drops the check for every connection at once, so the Action is the narrower instrument where
+   it works.
 
 6. **Admins from roles.** Two shapes are supported, and they are additive: a listed address, or a
    configured claim carrying a configured value.
@@ -272,10 +275,11 @@ by address, and an identity that carries no address at all is refused rather tha
 other accounts that have none.
 
 **`requireVerifiedEmail`** needs the provider to put `email_verified: true` in the ID token. Absent
-counts as unverified. Entra ID does not emit the claim, so an Entra deployment either adds it through
-a claims mapping policy or sets `requireVerifiedEmail: false` and relies on the directory. Okta and
-Keycloak emit it when the user's address is verified. Dex emits it for its static password users,
-which is what the development stack relies on.
+counts as unverified, and such a login is refused. So check the ID token your provider actually
+issues before you turn it on. Where the claim is missing, and Entra ID does not emit it by default,
+the two ways out are to add it at the provider, through a claims mapping policy or the equivalent, or
+to set `requireVerifiedEmail: false` and rely on the directory having verified the address. Dex emits
+it for its static password users, which is what the development stack relies on.
 
 **The redirect URI** to register is always `<publicBaseURL>/auth/callback`, and the post-logout URL is
 `<publicBaseURL>/`.
