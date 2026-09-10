@@ -139,6 +139,25 @@ causes are answered by changing something in the same form rather than by droppi
 If you were updating a site that was already live, the card also says "The site is still serving its
 previous version:" and links to it, because a failed redeploy changes nothing.
 
+**An upload whose answer never arrived** gives an amber card headed **"It is not known whether the
+upload arrived"**. The server takes an upload and starts publishing before your browser has read its
+answer, so when that answer is lost, to a dropped connection or to Cancel after the last byte has
+gone, nobody on this side can tell you whether a deploy exists. The card says what went out, why the
+answer was lost, and what asking about the name found, and it is careful about that last part: a site
+of that name may have been there before your upload, in which case the server refused yours, and no
+site of that name may only mean the server is still reading your archive, because it records the site
+after it has taken the whole thing. If the server did answer, and only its answer was unreadable, the
+card is headed **"Still publishing"** instead and names the site it created, because a 202 is written
+only once the deploy exists.
+
+**Check again** asks about the name again and sends nothing. **Try again** is offered wherever the
+name is fixed, which is an update or a deploy that asked for a name, and it puts your files back in
+the form with that name still in it: sending them again then either publishes the one site of that
+name or is refused as a conflict, so it cannot leave you with two sites. A deploy that asked for no
+name is the one case with no **Try again** at all, because a second attempt would ask for a second
+generated name; look for it in **Your sites** below, newest first. If the name turns out to belong to
+somebody else's site, the card says so, and the name field is what to change.
+
 **A deploy the page stopped being able to follow** gives an amber card headed **"Still publishing"**:
 
 > The server accepted this deploy and owns it from here. This page stopped being able to read how it

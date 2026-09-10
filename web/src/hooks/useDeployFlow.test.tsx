@@ -10,7 +10,8 @@ vi.mock('../api/client', async (orig) => {
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api, upload, ApiError, UploadUnresolved } from '../api/client'
-import type { Deploy, DeployAccepted, Site } from '../api/types'
+import { keys } from '../api/queries'
+import type { Deploy, DeployAccepted, Site, User } from '../api/types'
 import { zipFiles } from '../lib/zip'
 import { summarize } from '../lib/collect'
 import { useDeployFlow } from './useDeployFlow'
@@ -25,6 +26,9 @@ const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner
 const pending: Deploy = { id: 'D', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 1, site }
 const accepted: DeployAccepted = { deploy: pending, site }
+// The signed-in reader, whom the shell has always loaded by the time a deploy runs. The site above
+// is owned by A, so this is its owner.
+const me: User = { id: 'A', email: 'a', name: 'A', admin: false }
 
 /** deferred is a promise the test settles by hand, so each phase can be observed while it is on. */
 function deferred<T>() {
@@ -322,19 +326,25 @@ test('reset stops a running deploy and clears the phase', async () => {
 
 // Case one, a lost response. It used to say "The upload did not reach the server" and enter failed,
 // which invited a retry that would have created a second site.
-test('a lost upload answer is unconfirmed and is settled by looking the site up', async () => {
+//
+// What the lookup answers is recorded as an observation and not as a verdict: a site of that name is
+// there whether this upload created it or the server refused this upload because it was already
+// there, and the phase carries the site rather than a conclusion about it.
+test('a lost upload answer is unconfirmed and carries what the lookup saw', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockResolvedValue(site)
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
-  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(result.current.phase).toMatchObject({
     accepted: false,
     slug: 'lunch',
     redeploy: false,
     reason: expect.stringContaining('lost before its answer arrived'),
-    lookup: { state: 'found', site: { slug: 'lunch' } },
+    // whose is unknown here because nothing has loaded the reader: the two tests below are the two
+    // answers that are available when the shell has.
+    lookup: { state: 'present', site: { slug: 'lunch' }, whose: 'unknown' },
   })
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/sites/lunch')
   // The list is what the deploy left behind whether or not this page read the 202, so it is
@@ -342,14 +352,38 @@ test('a lost upload answer is unconfirmed and is settled by looking the site up'
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
 })
 
-// A 404 for a name that was asked for is the server answering: nothing was created, so this is the
-// one outcome here where a retry is safe and the card is allowed to say so.
-test('no site of that name means the archive never landed', async () => {
+// A 404 is what is there now and nothing more. The server prepares the archive before it records the
+// site, so this same answer comes back for a deploy that is landing, and the phase records the
+// absence rather than reading it as an archive that never arrived.
+test('no site of that name is recorded as an absence, not as an upload that never arrived', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Not Found', status: 404 }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
-  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'absent' } }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'missing' } }))
+})
+
+// The one thing a lookup does settle, and it settles it in one direction only. A site this upload
+// created is owned by whoever is signed in, so a site owned by anybody else was not created by this
+// upload: nothing of the reader's is published under that name.
+test('a site of that name owned by somebody else is marked as theirs', async () => {
+  client.setQueryData(keys.me, me)
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockResolvedValue({ ...site, owner: { id: 'B', email: 'b', name: 'Bo' } })
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'theirs' } }))
+})
+
+// The reader's own site of that name settles nothing: it can be this upload's, or one from last
+// week that the server refused this upload for.
+test('a site of that name owned by the reader is marked as yours and settles nothing', async () => {
+  client.setQueryData(keys.me, me)
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockResolvedValue(site)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'yours' } }))
 })
 
 // Anything but a 404 is this browser failing to ask, which is not an answer about the deploy and is
@@ -382,7 +416,7 @@ test('an unreadable acceptance is an acceptance, and the phase says so', async (
   vi.mocked(api).mockResolvedValue(site)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
-  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(result.current.phase).toMatchObject({ accepted: true })
 })
 
@@ -431,7 +465,7 @@ test('recheck asks about the site again and never uploads twice', async () => {
 
   vi.mocked(api).mockResolvedValueOnce(site)
   await act(() => result.current.recheck())
-  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(upload).toHaveBeenCalledTimes(1)
   expect(vi.mocked(api)).toHaveBeenCalledTimes(2)
 })

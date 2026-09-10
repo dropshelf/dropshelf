@@ -94,7 +94,7 @@ test('a real cancel after the archive was sent is reported rather than lost with
   // The request was still aborted: what changed is what the flow says about it, not what it does.
   expect(FakeXHR.last!.aborted).toBe(true)
   // And the question the cancel raised was actually asked, of a server that could still answer.
-  await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'found' } }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present' } }))
   expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain('/api/v1/sites/lunch')
 })
 

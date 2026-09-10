@@ -24,13 +24,21 @@ export default function Home() {
   const [params] = useSearchParams()
   const flow = useDeployFlow()
   const [collection, setCollection] = useState<Collection | null>(null)
+  // The name the last attempt asked for, kept so that the form a reader comes back to starts from
+  // it. This is what makes Try again safe on the card for an upload with no answer: an empty field
+  // asks the server to generate a name, so a form that came back empty could publish the same
+  // archive as a second site. It is recorded when the deploy is sent rather than when the card
+  // offers the retry, so every way back to the form gets it.
+  const [asked, setAsked] = useState('')
 
   // Deploy another starts over from nothing, which is what a finished deploy leaves the reader
-  // wanting. Try again below is deliberately not this: it keeps the files, because the likeliest
-  // failures are a name the server refused and a limit it enforces, and both are answered by
-  // changing something in the same form rather than by dropping the folder again.
+  // wanting, and it is the one control here that drops the name as well as the files. Try again
+  // below is deliberately not this: it keeps both, because the likeliest failures are a name the
+  // server refused and a limit it enforces, and both are answered by changing something in the same
+  // form rather than by dropping the folder again.
   function again() {
     setCollection(null)
+    setAsked('')
     flow.reset()
   }
 
@@ -40,8 +48,9 @@ export default function Home() {
   else if (flow.phase.name === 'unconfirmed') {
     // recheck reads the phase it was called from, so it is called inline from the render that put
     // this card up rather than through a handler captured earlier. Try again is flow.reset, the same
-    // as a failure's: it keeps the files and puts the form back, because the name is the thing the
-    // reader may want to change before sending them a second time.
+    // as a failure's: it keeps the files and puts the form back, with the name this upload asked for
+    // still in it, which is what the card promises and what stops a second attempt asking for a
+    // generated name.
     card = (
       <UnconfirmedCard
         reason={flow.phase.reason}
@@ -68,7 +77,18 @@ export default function Home() {
     )
   } else if (flow.phase.name !== 'idle') card = <Progress phase={flow.phase} onCancel={flow.canCancel ? flow.cancel : undefined} />
   else if (collection && instance.data) {
-    card = <DeployForm collection={collection} instance={instance.data} onDiscard={() => setCollection(null)} onDeploy={(req) => void flow.start({ collection, ...req })} />
+    card = (
+      <DeployForm
+        collection={collection}
+        instance={instance.data}
+        initialSlug={asked}
+        onDiscard={() => setCollection(null)}
+        onDeploy={(req) => {
+          setAsked(req.slug)
+          void flow.start({ collection, ...req })
+        }}
+      />
+    )
   } else card = <DropZone onCollect={setCollection} disabled={!instance.data} />
 
   return (

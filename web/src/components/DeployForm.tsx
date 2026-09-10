@@ -9,7 +9,14 @@ import RetentionSelector from './RetentionSelector'
 
 export type DeployRequest = { slug: string; retention: string }
 
-type Props = { collection: Collection; instance: Instance; lockedSlug?: string; onDeploy: (req: DeployRequest) => void; onDiscard: () => void }
+type Props = {
+  collection: Collection
+  instance: Instance
+  initialSlug?: string
+  lockedSlug?: string
+  onDeploy: (req: DeployRequest) => void
+  onDiscard: () => void
+}
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value)
@@ -59,10 +66,16 @@ const tones = { ok: 'text-green-700', bad: 'text-red', muted: 'text-muted' }
  * availability indicator, how long the site should live, and Deploy. With lockedSlug it is the update
  * form for a site that already exists, where the name is fixed and the retention policy is not asked
  * for again.
+ *
+ * initialSlug is the name a previous attempt asked for, and it is what a form the reader has come
+ * back to starts from. An empty field is a request for a generated name, so a form that came back
+ * empty after an upload whose answer was never read turned a second attempt into a second site. It
+ * is a starting value and not a lock: when the name turns out to belong to somebody else, editing it
+ * is the way on, and the availability indicator answers about whatever is in the field.
  */
-export default function DeployForm({ collection, instance, lockedSlug, onDeploy, onDiscard }: Props) {
+export default function DeployForm({ collection, instance, initialSlug, lockedSlug, onDeploy, onDiscard }: Props) {
   const id = useId()
-  const [slug, setSlug] = useState('')
+  const [slug, setSlug] = useState(initialSlug ?? '')
   const [retention, setRetention] = useState(instance.retention.default)
 
   // One derived flag, so that an update and a deploy cannot disagree about which form this is.

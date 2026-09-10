@@ -3,26 +3,42 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { keys } from '../api/queries'
 import { isDeploy } from '../api/types'
-import type { Deploy, Site } from '../api/types'
+import type { Deploy, Site, User } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 
 /**
- * SiteLookup is what asking the server about this site answered, and it is the whole of what an
- * unconfirmed upload can be settled by. Each state is one sentence the card has to be able to say.
+ * SiteLookup is what asking the server about this name answered. Each state is an observation and
+ * not a verdict, because a lookup cannot establish what became of this upload in either direction,
+ * and the first version of this phase read it as though it could:
  *
- * `skipped` is the two uploads a lookup cannot settle. A deploy that asked for no name has none to
- * look up, because the server generates one, so the sites list is the only place it can be
+ * - A site of that name being there is not proof the upload was received. Any authenticated member
+ *   may read any site (internal/api/sites.go, the trust model of spec section 10), so the site can
+ *   be somebody else's; and a lost 409 for a name that was already taken is followed by a lookup
+ *   that finds exactly that site. So `present` says a site of that name answered, and no more.
+ * - A 404 is not proof the archive never arrived. internal/deploy prepares the archive before it
+ *   records the site, so a lookup can land in the window between the two, and a deploy that is on
+ *   its way looks exactly like one that never started. So `missing` says nothing of that name
+ *   answered at the moment it was asked, and no more.
+ *
+ * `whose` is the one thing a lookup does settle, and only in one direction. A site this upload
+ * created is owned by whoever is signed in, so a site owned by somebody else was not created by this
+ * upload, which means nothing of the reader's is published under that name. `yours` settles nothing:
+ * the site can be the one this upload created or one the reader made last week, which is the one the
+ * server would have refused this upload for. `unknown` is nobody being signed in as far as this
+ * browser can see, which the shell makes impossible in practice and which is reported as itself
+ * rather than guessed at.
+ *
+ * `skipped` is the two uploads a lookup cannot speak to at all. A deploy that asked for no name has
+ * none to look up, because the server generates one, so the sites list is the only place it can be
  * recognised. A redeploy has a name, and the site of that name is there whether or not the archive
- * landed, so looking it up would answer a different question from the one being asked; what matters
- * about a redeploy is that it cannot become a second site, which is the card's business and not the
- * lookup's.
+ * landed, so looking it up would answer a different question from the one being asked.
  */
 export type SiteLookup =
   | { state: 'skipped' }
   | { state: 'looking' }
-  | { state: 'found'; site: Site }
-  | { state: 'absent' }
+  | { state: 'present'; site: Site; whose: 'yours' | 'theirs' | 'unknown' }
+  | { state: 'missing' }
   | { state: 'failed'; reason: string }
 
 /**
@@ -306,15 +322,16 @@ export function useDeployFlow() {
   )
 
   /**
-   * reconcile settles an upload whose answer was never read, as far as anything in this browser can
-   * settle it, and it does that by asking the server rather than by deciding. The sites list is
-   * refreshed either way, because it is the record a deploy leaves whether or not this page read the
-   * 202, and on the home screen it is on the same page as the card.
+   * reconcile asks the server what it has under the name this upload asked for, and records the
+   * answer as an observation. It settles nothing on its own: SiteLookup says what each answer does
+   * and does not establish, and the card is written from that rather than from a conclusion drawn
+   * here. The sites list is refreshed either way, because it is the record a deploy leaves whether
+   * or not this page read the 202, and on the home screen it is on the same page as the card.
    *
-   * A name asked for by a new deploy can be looked up, and the answer is close to conclusive: a name
-   * the server would not have given this deploy is a name it would have refused with a 409, so a
-   * site of that name that is there now is this upload, and a 404 means the archive never landed.
-   * The two uploads that cannot be settled this way are `skipped`, and SiteLookup says why.
+   * The one conclusion drawn here is whose the site is, from the signed-in reader the shell has
+   * already loaded. It is read from the cache rather than requested, because every page that runs a
+   * deploy renders inside a shell that blocks on that answer, so it is there; and if it is not, the
+   * answer is `unknown` and the card says less rather than something it made up.
    */
   const reconcile = useCallback(
     async (
@@ -334,13 +351,14 @@ export function useDeployFlow() {
       set(phase({ state: 'looking' }))
       try {
         const site = await api<Site>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal })
-        set(phase({ state: 'found', site }))
+        const me = qc.getQueryData<User>(keys.me)
+        set(phase({ state: 'present', site, whose: me ? (me.id === site.owner.id ? 'yours' : 'theirs') : 'unknown' }))
       } catch (e) {
         if (isAbort(e)) throw e
-        // A 404 is the server answering, and for a name that was asked for it is the answer: there
-        // is no such site, so nothing was created. Anything else is this browser failing to ask, and
-        // is reported as that rather than folded into either outcome.
-        if (e instanceof ApiError && e.status === 404) set(phase({ state: 'absent' }))
+        // A 404 is the server answering the question that was asked, which is what is there now, and
+        // that is all it is recorded as. Anything else is this browser failing to ask at all, and is
+        // reported as that rather than folded into either observation.
+        if (e instanceof ApiError && e.status === 404) set(phase({ state: 'missing' }))
         else set(phase({ state: 'failed', reason: messageOf(e) }))
       }
     },

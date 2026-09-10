@@ -221,7 +221,10 @@ test('an update with no answer names the site it was for and still offers a retr
   expect(said).toHaveTextContent('It is not known whether the upload arrived')
   expect(said).not.toHaveTextContent(/the update failed/i)
   expect(said).toHaveTextContent('This was an update of lunch, so nothing new can have been created')
-  expect(said).toHaveTextContent(/refused while a deploy of lunch is still running/i)
+  // What the second attempt does and why it is safe, which is the name being fixed: the server
+  // publishes one deploy of that site or refuses the second with a conflict.
+  expect(said).toHaveTextContent('Try again puts these files back in the form with lunch as the name')
+  expect(said).toHaveTextContent(/refuses the second attempt with a conflict/i)
   // Nothing to check: the site of that name is there whether or not the archive landed, so a lookup
   // would answer a different question from the one being asked.
   expect(screen.queryByRole('button', { name: /check again/i })).not.toBeInTheDocument()

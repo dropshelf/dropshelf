@@ -166,3 +166,25 @@ test('discarding is offered next to the summary and beside the deploy button', a
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(onDiscard).toHaveBeenCalledTimes(2)
 })
+
+// The form a reader comes back to after an upload whose answer was never read has to start from the
+// name that went out. An empty field asks the server to generate a name, which is how a second
+// attempt at the same archive became a second site, and the field stays editable because the name
+// turning out to be somebody else's is one of the things that answer can mean.
+test('a name a previous attempt asked for is what the form starts from, and can still be changed', async () => {
+  stubAvailability({ lunch: { available: false, reason: 'taken' } })
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} initialSlug="lunch" onDeploy={onDeploy} onDiscard={() => {}} />)
+  const slug = screen.getByRole('textbox', { name: /site name/i })
+  expect(slug).toHaveValue('lunch')
+  // The indicator answers about it without being touched, so a name the first attempt did take says
+  // so before anything is sent a second time.
+  expect(await screen.findByText(/already in use/i)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Deploy' })).toBeDisabled()
+
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'lunch-votes')
+  expect(await screen.findByText(/available/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch-votes', retention: '7d' })
+})
