@@ -1,9 +1,11 @@
 // Package lifecycletest is the instrument for the lifecycle races this repository's transactional
-// premises rest on. It puts one operation's commit inside another operation's read-write gap,
-// deterministically, so that a defect of that class is a failing test rather than an argument about
-// a window nobody can reach. Every defect of this class found on this branch was found by reading
-// code, and the reason is that the only concurrency the suites exercised was SQLite's, which
-// serialises writers at BEGIN.
+// premises rest on. It puts one operation's commit inside another operation's read-write gap in a
+// deterministic order, on timing that is not, so that a defect of that class is a failing test
+// rather than an argument about a window nobody can reach. NewGap says what that distinction costs
+// a test and what a test has to assert for its pass to mean anything.
+//
+// Every defect of this class found on this branch was found by reading code, and the reason is that
+// the only concurrency the suites exercised was SQLite's, which serialises writers at BEGIN.
 //
 // Nothing here is new. It generalises the technique internal/api/retention_test.go used to
 // demonstrate the lost update that SiteRepo.SetRetention now exists to prevent, which is the one

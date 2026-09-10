@@ -697,7 +697,9 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	// is behind this prefix. uncertain is the absence of any fact at all, and the cleanup below has to
 	// stop for it just as hard, because the branch it guards is the destructive one and an unknown
 	// outcome must never take a destructive branch. That is the rule this whole cluster of findings is
-	// about, and it holds per arm rather than per function.
+	// about, and it holds per arm rather than per function. The arm it governs is the object delete at
+	// the bottom. The slug arm below is not one it governs, and the comment there names the two
+	// statements that decide that one instead.
 	published := false
 	uncertain := false
 	switch fresh.Status {
@@ -742,12 +744,26 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 			// committed and lost its response. And the trouble that broke it is the same trouble that
 			// can have timed out this run's flip while the server committed it anyway, so the row this
 			// handler read as pending may say live now and the site may already point at it. Deleting
-			// on that would empty the prefix a site is serving, which is the loss the rule above
-			// exists for, so nothing else is touched: the deploy keeps whatever status it has and the
-			// janitor recovers it, which is what the janitor is for and which is safe now that its own
-			// write is conditional on the status it read. If the row is still pending its lease lapses
-			// and the janitor claims it, fails it, purges these objects and frees the slug; if the row
-			// went live there is nothing to recover.
+			// the objects on that would empty the prefix a site is serving, which is the loss the rule
+			// above exists for, so they are left alone and the janitor recovers them, which is what the
+			// janitor is for and which is safe now that its own write is conditional on the status it
+			// read.
+			//
+			// Three states reach this arm and the janitor does not recover them the same way, which is
+			// why the objects are all it is left. Still pending, the write having truly not landed: its
+			// lease lapses, ClaimLapsedPending claims it and failAbandoned fails it, and the purge pass
+			// removes the objects. Live, this run's flip having committed with its response lost: there
+			// is nothing to recover and nothing here may touch it. Failed with the response lost, which
+			// is the state that makes an outcome unknown in the first place and the one this comment
+			// used to omit: ClaimLapsedPending selects on status = 'pending', so it never claims this
+			// row, failAbandoned and the one SoftDeleteUnpublished it holds are therefore never reached
+			// for it, and the purge pass claims it instead as an unpurged failed deploy and removes the
+			// objects without touching the site.
+			//
+			// So on that third state the slug is this handler's to free or nobody's: expires_at is null
+			// under a pinned policy and ClaimExpired selects on it, which leaves the user deleting the
+			// site by hand. That is why the write below is not gated on this arm, and the two statements
+			// quoted there are why gating it was never what kept the site safe.
 			uncertain = true
 			s.Log.Error("could not record failed deploy, and an unknown outcome cleans up nothing: leaving the deploy to the janitor",
 				"deploy", deployID, "error", err)
@@ -755,7 +771,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 			published = s.publishedSince(ctx, deployID, cause)
 		}
 	}
-	if isNew && !published && !uncertain {
+	if isNew && !published {
 		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
 		// rather than waiting for its retention window.
 		//
@@ -764,12 +780,19 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// them, and the status this run read says nothing about a deploy that is not this one. A
 		// false answer is a site that has published, which is a site nobody here may delete.
 		//
-		// An uncertain outcome skips it all the same, and the guard in the statement is not enough
-		// there: it can only refuse a publication that has already committed, and uncertain is
-		// precisely the state where this deploy's own flip may still be in flight at the server and
-		// commit next. Freeing the slug then would leave a soft-deleted site pointing at a live
-		// deploy. The janitor reaches this write from a status it has read and committed, so it does
-		// not have that problem.
+		// An uncertain outcome reaches this too, and the two statements are what make that safe, so
+		// read them rather than the order they run in. The flip's pointer write is SET
+		// current_deploy_id WHERE id = ? AND deleted_at IS NULL; this one is SET deleted_at WHERE
+		// id = ? AND deleted_at IS NULL AND current_deploy_id IS NULL. Each requires exactly what the
+		// other has just written away, so they are mutually exclusive whichever lands first. This one
+		// first: the flip's pointer write matches no row, which is store.ErrNotFound, and its whole
+		// transaction rolls back, the deploy's live transition with it, so there is no publication to
+		// have deleted under. The flip first: current_deploy_id is set, this matches no row and
+		// reports false. Overlapping is those same two outcomes and not a third, because on Postgres
+		// the flip holds the site row's write lock from its pointer write through its commit, so this
+		// statement waits and then evaluates its condition against the row the flip left; on SQLite a
+		// write transaction is exclusive, so the two never overlap at all. There is no interleaving on
+		// either driver that ends with a soft-deleted site pointing at a live deploy.
 		freed, err := s.Store.Sites().SoftDeleteUnpublished(ctx, siteID, store.ReasonFailedFirstDeploy, now)
 		if err != nil {
 			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
@@ -785,9 +808,14 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	// Three paths reach here, and each of them has established that this deploy is not a publication
 	// rather than assumed it: the switch read failed from the row, the conditional write fired from
 	// pending, or the re-read after a write that did not fire returned failed. None of them can be
-	// overtaken afterwards either. Failed is terminal, and a write that fired committed failed from
-	// pending: a flip still in flight then finds failed at its own conditional write and refuses,
-	// and a flip that got there first would have made this write not fire.
+	// overtaken afterwards either. Failed is terminal, and both writes that can take this row out of
+	// pending are conditional on status = 'pending' in the statement, so at most one of them fires
+	// whatever the order. For this run's own flip the order is fixed as well, and it is the reverse of
+	// what this comment used to claim: run calls fail only once flip has returned, so the flip's
+	// statement executed first and a write that fired here is one that fired after the flip's did not.
+	// A flip that meets failed at its own conditional write and refuses is the janitor-claimed case,
+	// which reaper.failAbandoned documents: the janitor writes failed while another replica is still
+	// uploading, and that run's flip is the one that finds it.
 	octx, ocancel := context.WithTimeout(parent, cleanupTimeout)
 	defer ocancel()
 	if err := DeleteDeployObjects(octx, s.Blob, siteID, deployID); err != nil {

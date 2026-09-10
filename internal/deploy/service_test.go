@@ -743,6 +743,9 @@ func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, s
 
 // requireNothingWasCleanedUp is the invariant of both: the objects the site is serving are all still
 // there, the slug was not freed, and the rows say what they said.
+//
+// It does not count the slug write, because the two tests do not reach that arm the same way and the
+// counter says which reason stopped them. Each asserts its own count.
 func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result, u *unknownOutcome) {
 	t.Helper()
 	ctx := context.Background()
@@ -754,8 +757,6 @@ func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result, u *unknownOut
 	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 2, n, "the deploy's objects are all still there")
 
-	require.Equal(t, int32(0), u.siteWrites.Load(),
-		"and the slug is not freed either: the condition in that statement can only refuse a publication that has already committed")
 	after, err := e.st.Sites().Get(ctx, res.Site.ID)
 	require.NoError(t, err)
 	require.Nil(t, after.DeletedAt)
@@ -783,6 +784,8 @@ func TestFailureDeletesNothingWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
 
 	require.Equal(t, int32(1), unknown.transitions.Load(),
 		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
+	require.Equal(t, int32(1), unknown.siteWrites.Load(),
+		"an unknown outcome does not gate the slug write, because the two statements cannot both apply: what refuses it here is the condition in the statement, and a first deploy that really did fail gets its slug back")
 	requireNothingWasCleanedUp(t, e, res, unknown)
 }
 
@@ -799,6 +802,8 @@ func TestFailureDeletesNothingWhenAWriteThatDidNotFireCannotBeReRead(t *testing.
 	e.svc.fail(context.Background(), res.Site.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
 
 	require.Equal(t, int32(1), unknown.transitions.Load(), "the handler has to have reached the conditional write")
+	require.Equal(t, int32(0), unknown.siteWrites.Load(),
+		"and this one stops an arm earlier than the test above: a re-read that cannot be made answers published, which is the guard on the slug write as much as on the objects")
 	requireNothingWasCleanedUp(t, e, res, unknown)
 }
 
