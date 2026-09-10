@@ -384,7 +384,7 @@ openapi: 3.1.0
 paths:
     /api/v1/admin/users/{id}:
         patch:
-            description: Admin only. A disabled user's sessions stop at once on the control plane and within half the session TTL on site hosts; their tokens stop at once.
+            description: Admin only. On the control plane a disabled user's sessions stop at once on the replica that handled this call and within 30 seconds on the others, which is how long each caches a user row; on site hosts they stop within half the session TTL. Their tokens stop at once everywhere, because a bearer token reads the user row on every request.
             operationId: updateUser
             parameters:
                 - description: The user id, as it appears in a site's owner.

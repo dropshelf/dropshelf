@@ -148,7 +148,9 @@ The defences that carry the most weight, in order:
 - **Two cookies, one of them `__Host-` prefixed,** with the kind bound into the encryption so a
   visitor cookie cannot be presented as a session cookie.
 - **Sessions are revocable.** The admin flag is never in the cookie, renewal re-reads the user row
-  and fails closed, and the control plane re-reads it per request.
+  and fails closed, and the control plane re-reads that row behind a 30 second in-process cache
+  (spec 9.3). So disabling a user, or changing their admin flag, takes effect at once on the replica
+  that made the change and within 30 seconds on every other one.
 - **Slug lookup happens after authentication,** so an unauthenticated client learns nothing about
   which names exist.
 - **Tokens** are shown once, stored as a SHA-256 hash, always expire, are prefixed `odp_` so secret

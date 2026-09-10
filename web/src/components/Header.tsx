@@ -1,7 +1,7 @@
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Switch from '@radix-ui/react-switch'
 import { Link, useSearchParams } from 'react-router'
-import type { User } from '../api/types'
+import type { Instance, User } from '../api/types'
 
 const item = 'block w-full rounded px-2 py-1.5 text-left text-sm outline-none data-[highlighted]:bg-gray-100'
 
@@ -12,10 +12,15 @@ const item = 'block w-full rounded px-2 py-1.5 text-left text-sm outline-none da
 // the name and the visible words cannot drift apart.
 const allSites = 'Show all sites'
 
-export default function Header({ user }: { user: User }) {
+export default function Header({ user, authProvider }: { user: User; authProvider: Instance['authProvider'] }) {
   const [params, setParams] = useSearchParams()
   const all = params.get('all') === 'true'
   const initials = (user.name || user.email).slice(0, 2).toUpperCase()
+  // There is nothing to sign out of in none mode. Every request is the local admin, no cookie is
+  // issued, and POST /auth/logout clears nothing and redirects to /, so the reader would press Sign
+  // out and arrive back on the same page as the same person. The banner says the instance has no
+  // sign-in; offering the other half of a pair that does not exist is what this hides.
+  const canSignOut = authProvider !== 'none'
 
   function setAll(on: boolean) {
     const next = new URLSearchParams(params)
@@ -54,17 +59,21 @@ export default function Header({ user }: { user: User }) {
               <DropdownMenu.Item asChild>
                 <a href="/docs" className={item}>Documentation</a>
               </DropdownMenu.Item>
-              <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
               {/* A plain form post: the server clears both cookies and answers with a 303 the browser follows
                   to the identity provider's logout page. A fetch could not follow that redirect.
                   onSelect is prevented so the menu stays open until the navigation starts. Closing it
                   unmounts this portal, form included, and a submit button whose form has left the
                   document submits nothing: the item would look like it worked and post nothing at all. */}
-              <form method="post" action="/auth/logout">
-                <DropdownMenu.Item asChild onSelect={(event) => event.preventDefault()}>
-                  <button type="submit" className={item}>Sign out</button>
-                </DropdownMenu.Item>
-              </form>
+              {canSignOut && (
+                <>
+                  <DropdownMenu.Separator className="my-1 h-px bg-gray-200" />
+                  <form method="post" action="/auth/logout">
+                    <DropdownMenu.Item asChild onSelect={(event) => event.preventDefault()}>
+                      <button type="submit" className={item}>Sign out</button>
+                    </DropdownMenu.Item>
+                  </form>
+                </>
+              )}
             </DropdownMenu.Content>
           </DropdownMenu.Portal>
         </DropdownMenu.Root>

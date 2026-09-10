@@ -22,7 +22,9 @@ test('names the person, disables them with PATCH, closes, and shows a refusal in
   const onClose = vi.fn()
   const { rerender } = renderApp(<DisableUserDialog owner={owner} onClose={onClose} />)
   expect(await screen.findByRole('dialog', { name: /disable b@example.com/i })).toBeInTheDocument()
-  expect(screen.getByText(/signed out of the dashboard at once/i)).toBeInTheDocument()
+  // The bound, not the immediacy: a replica other than the one handling this call trusts its cached
+  // user row for up to thirty seconds, so "at once" was true only where the change landed.
+  expect(screen.getByText(/signed out of the dashboard within thirty seconds/i)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Disable b@example.com' }))
   await vi.waitFor(() => expect(onClose).toHaveBeenCalled())
   expect(calls).toContainEqual(expect.objectContaining({ url: expect.stringContaining('/api/v1/admin/users/B'), method: 'PATCH', body: '{"disabled":true}' }))

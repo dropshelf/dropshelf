@@ -5,13 +5,16 @@ import type { Owner } from '../api/types'
 import Dialog from './ui/Dialog'
 import Button from './ui/Button'
 
-// What disabling actually does, in the order the reader cares about. The dashboard goes at once,
-// because the session cache is invalidated and the next request re-reads the row. A site cookie
-// already in the browser is only cleared when it is next renewed, which is past half the session
-// lifetime, and the instance answer does not carry that lifetime: so this says what it is measured
-// against rather than a number of hours it cannot know.
+// What disabling actually does, in the order the reader cares about. The dashboard goes within thirty
+// seconds: the replica that handles this call invalidates its own session cache, so it re-reads the
+// row on the next request, but every other replica trusts what it has for up to the cache lifetime
+// (spec 9.3, thirty seconds). Nothing here can know which replica the disabled user's next request
+// lands on, so the bound is what this says rather than the immediacy one replica would see. A site
+// cookie already in the browser is only cleared when it is next renewed, which is past half the
+// session lifetime, and the instance answer does not carry that lifetime: so this says what it is
+// measured against rather than a number of hours it cannot know.
 const consequences =
-  'They are signed out of the dashboard at once, and a site cookie already in their browser keeps working until it is renewed, within half the session lifetime. Their sites stay up. An admin can re-enable them from the API.'
+  'They are signed out of the dashboard within thirty seconds, and a site cookie already in their browser keeps working until it is renewed, within half the session lifetime. Their sites stay up. An admin can re-enable them from the API.'
 
 /**
  * DisableUserDialog is the one destructive admin action on the sites screen. It names the person in

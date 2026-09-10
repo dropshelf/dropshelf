@@ -7,7 +7,7 @@ import { renderApp } from '../test/render'
 const alice = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
 
 test('shows the user and the account menu with tokens, docs and a sign-out form', async () => {
-  renderApp(<Header user={alice} />)
+  renderApp(<Header user={alice} authProvider="oidc" />)
   expect(screen.getByText('Alice')).toBeInTheDocument()
   expect(screen.queryByLabelText('Show all sites')).not.toBeInTheDocument()
   const trigger = screen.getByRole('button', { name: /account menu/i })
@@ -32,8 +32,21 @@ test('shows the user and the account menu with tokens, docs and a sign-out form'
   expect(form.isConnected).toBe(true)
 })
 
+// In none mode every request is the local admin, no cookie is issued, and logout clears nothing and
+// returns to /, so the item would look like a control and be one press back to the same page as the
+// same person. The rest of the menu stays, because Tokens and Documentation still work.
+test('none mode offers no sign out, since there is nothing to sign out of', async () => {
+  renderApp(<Header user={alice} authProvider="none" />)
+  const trigger = screen.getByRole('button', { name: /account menu/i })
+  trigger.focus()
+  await userEvent.keyboard('{Enter}')
+  expect(await screen.findByRole('menuitem', { name: 'Tokens' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Sign out' })).not.toBeInTheDocument()
+  expect(document.querySelector('form[action="/auth/logout"]')).toBeNull()
+})
+
 test('admins get the all-sites switch, which writes ?all=true', async () => {
-  renderApp(<Header user={{ ...alice, admin: true }} />)
+  renderApp(<Header user={{ ...alice, admin: true }} authProvider="oidc" />)
   const sw = screen.getByRole('switch', { name: 'Show all sites' })
   // The name has to be on the control itself. jsdom's name computation is happy to take it from the
   // wrapping label, but a real browser's accessibility tree showed this switch unnamed, so the

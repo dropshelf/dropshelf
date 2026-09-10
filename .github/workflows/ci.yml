@@ -30,11 +30,14 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      # go.mod is the only place a Go version is named in this repository, and what setup-go installs
-      # from it is the toolchain directive rather than the go directive, which it prefers: go1.26.8,
-      # the patch the Dockerfile builds the shipped binary with and the patch the vulncheck job
-      # scans. make test below includes internal/toolchaincheck, which fails if those three separate,
-      # so no workflow here may name a Go version of its own or set GOTOOLCHAIN.
+      # go.mod's toolchain directive is the single source of truth for the Go version, and no workflow
+      # here names one: what setup-go installs from the file is that directive rather than the go
+      # directive, which it prefers, so every job and the vulncheck job resolve go1.26.8 from it.
+      # The Dockerfile is the one other place a Go version is spelled, on its build stage, and it is
+      # held equal to this one by internal/toolchaincheck rather than derived from it, so raising one
+      # without the other fails make test below instead of shipping a binary built on a toolchain
+      # nothing scanned. No workflow may name a Go version of its own or set GOTOOLCHAIN, which is
+      # the one input that would make setup-go fall back to the go directive.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

@@ -21,7 +21,10 @@ Two things you may see instead:
 - **A banner across the top** reading "Open access: this instance has no sign-in. Anyone who can
   reach it is an admin here, and every site is open to them." That instance is configured with no
   identity provider, so everything you do is done as one shared local account and every site is
-  readable by anyone who can reach the service. It is meant for a laptop or a trusted network.
+  readable by anyone who can reach the service. It is meant for a laptop or a trusted network. The
+  account menu there holds **Tokens** and **Documentation** and no **Sign out**, because there is
+  nothing to sign out of: there is no session to end, and pressing it would return you to the same
+  page as the same shared account.
 - **A page saying your account could not be loaded,** with a **Try again** button. That is the
   server failing to answer, not a rejected sign-in. If the answer says the credential could not be
   checked, the session is fine and retrying in a moment is the right move.
@@ -284,9 +287,12 @@ Admins see one extra control and one extra action.
 
 **Disable user** appears beside an owner's email in that column, on everyone's rows but your own,
 because the server refuses to let an admin disable their own account. The dialog is headed "Disable
-`<email>`" and says what happens: "They are signed out of the dashboard at once, and a site cookie
-already in their browser keeps working until it is renewed, within half the session lifetime. Their
-sites stay up. An admin can re-enable them from the API." Whether an account is already disabled is
+`<email>`" and says what happens: "They are signed out of the dashboard within thirty seconds, and a
+site cookie already in their browser keeps working until it is renewed, within half the session
+lifetime. Their sites stay up. An admin can re-enable them from the API." The thirty seconds is the
+control plane's own bound: each replica trusts a user row it has read for that long, so the change is
+immediate on the replica that handles it and takes up to that long on the others. Whether an account
+is already disabled is
 not shown, because a site row carries only its owner's id, email and name; the action is idempotent,
 so disabling a disabled user changes nothing. Re-enabling is `PATCH /api/v1/admin/users/{id}` with
 `{"disabled": false}`, which the dashboard does not offer in v0.

@@ -189,7 +189,7 @@ func operations() map[string]operation {
 			responses: object{"204": response("Revoked.", nil), "401": unauthorized, "403": problem("Called with a bearer token, or CSRF."),
 				"404": notFound, "503": authUnavailable}},
 		"updateUser": {summary: "Disable or re-enable a user",
-			description: "Admin only. A disabled user's sessions stop at once on the control plane and within half the session TTL on site hosts; their tokens stop at once.",
+			description: "Admin only. On the control plane a disabled user's sessions stop at once on the replica that handled this call and within 30 seconds on the others, which is how long each caches a user row; on site hosts they stop within half the session TTL. Their tokens stop at once everywhere, because a bearer token reads the user row on every request.",
 			params:      []object{pathParam("id", "The user id, as it appears in a site's owner.")},
 			requestBody: jsonBody("The new state.", ref("UserPatch")),
 			responses: object{"200": response("The user.", ref("AdminUser")), "400": problem("disabled missing, or an admin disabling themselves."),

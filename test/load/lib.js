@@ -87,15 +87,22 @@ export function deployZip(token, slug, zipBytes, retention) {
 /**
  * hardFail records a failed check under name and then throws message.
  *
- * Every throw in this file goes through it, because a bare throw is invisible to a k6 threshold. An
- * exception inside a VU iteration ends that one iteration and nothing else: the run carries on, no
- * metric records that anything went wrong, and the samples the rest of that iteration would have
- * taken are never taken. Measured on the committed code: deploy.js with three iterations, one of
- * which throws the way a failed status poll throws, exits 0 with `checks: rate==1` and
- * `deploy_live_seconds: p(95)<15` both green, having measured two deploys and called it three. A
- * failed check first means the checks threshold sees it, so a run that lost an iteration cannot come
- * back green. Where a lost iteration would also lose a reading that no check covers, the scenario
- * counts its readings and thresholds the count as well.
+ * A bare throw is invisible to a k6 threshold. An exception inside a VU iteration ends that one
+ * iteration and nothing else: the run carries on, no metric records that anything went wrong, and
+ * the samples the rest of that iteration would have taken are never taken. Measured on the committed
+ * code: deploy.js with three iterations, one of which throws the way a failed status poll throws,
+ * exits 0 with `checks: rate==1` and `deploy_live_seconds: p(95)<15` both green, having measured two
+ * deploys and called it three. A failed check first means the checks threshold sees it, so a run that
+ * lost an iteration cannot come back green. Where a lost iteration would also lose a reading that no
+ * check covers, the scenario counts its readings and thresholds the count as well.
+ *
+ * So what has to come through here is a throw that can happen inside an iteration with no check
+ * beside it. Three bare throws remain above and none of them is that. createToken and deployZip
+ * record a failed check on the same response immediately before throwing, which is the half that
+ * matters, since the checks threshold sees the failure whether or not the throw itself is visible.
+ * loginThroughDex's missing-cookie throw records no check of its own and needs none: it is reached
+ * only from setup(), where an exception aborts the whole run rather than quietly costing it one
+ * iteration.
  */
 export function hardFail(name, message) {
   // The predicate object is built rather than written with a computed key, so this stays inside the

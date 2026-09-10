@@ -65,7 +65,7 @@ function Shell() {
   }
   return (
     <div className="min-h-full">
-      <Header user={me.data} />
+      <Header user={me.data} authProvider={instance.data.authProvider} />
       {instance.data.authProvider === 'none' && <Banner />}
       <main className="mx-auto max-w-5xl px-4 py-6">
         <Outlet />

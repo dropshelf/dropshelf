@@ -82,10 +82,18 @@ me() { # me <cookie value>
    under the old secret and step 4 has just signed all of it out; those people log in again, and the
    order of the list is what to check before the next rotation.
 
+   There is a third cause and it is benign, so check it first: the re-issued value carries its own
+   expiry, `now + auth.session.ttl` as of the moment it was re-issued, so once a full TTL has passed
+   since that `renewed` line it has aged out on its own, exactly as observation 4 says the captured
+   value does. It fails in the safe direction and it looks identical from here, so an operator who
+   has not looked at the clock goes off checking list order for nothing.
+
 4. **After step 4, the old secret is out of use, which is the one thing a replay cannot show you.**
    A session cookie carries its own expiry, `now + auth.session.ttl` as of the moment it was issued
-   or last re-issued, and an expired cookie is refused before any secret is considered
-   (`internal/auth/session.go`). Step 3 waits a full TTL, so by step 4 the cookie captured before
+   or last re-issued, and that expiry is inside the sealed payload: a secret in the list has to open
+   the cookie before anything can read it, and the expiry is checked immediately after
+   (`internal/auth/session.go`). So the two refusals are one line apart and indistinguishable from
+   out here, both a plain `401`. Step 3 waits a full TTL, so by step 4 the cookie captured before
    step 1 has aged out on its own and answers `401` whether the old secret was removed or not.
    Read what the pods hold instead:
 

@@ -110,11 +110,12 @@ func (d *janitorFirstRepo) Update(ctx context.Context, dep *store.Deploy) error 
 // not fire, which is decided by re-reading the row, and blindAfter is what takes that read away.
 // Either way nobody knows what the row says.
 //
-// spendBudget is that first shape arriving the slow way, and it is a third shape rather than a
-// flavour of the first: the write waits out the context it was given and then reports its deadline,
-// which is what a row write does against a store that has stopped answering rather than refused.
-// What the handler is left with afterwards is not just an error but a spent budget, and a write that
-// has to run after it either has one of its own or has nothing.
+// spendBudget is that first shape arriving the slow way, so it is a flavour of it and not a third
+// shape: the write waits out the context it was given and then reports its deadline, which is what a
+// row write does against a store that has stopped answering rather than refused, and the outcome is
+// the same error that says nothing about whether the write landed. What differs is not what the
+// handler knows afterwards but what it has left, a spent budget as well as an error, and a write
+// that has to run after it either has one of its own or has nothing.
 //
 // Only the deploy read and the conditional write are posed, so it composes with a posed read, and
 // it counts the writes the failure path attempted afterwards: an unknown outcome is meant to stop
