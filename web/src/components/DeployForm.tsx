@@ -26,7 +26,7 @@ function useDebounced<T>(value: T, ms: number): T {
  * zipping and uploading something the server was always going to refuse, and the server stays the
  * authority, answering with a problem document either way.
  *
- * An empty collection is the case worth naming: Task 5's normalize drops the noise a folder drop
+ * An empty collection is the case worth naming: the collector's prepare drops the noise a folder drop
  * carries, so a drop of nothing but .DS_Store or a .git directory arrives here with no files at all,
  * and internal/deploy refuses an archive with no entries.
  *

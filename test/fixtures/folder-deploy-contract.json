@@ -1,0 +1,78 @@
+{
+  "$comment": [
+    "One folder, carried through both layers. This table is the seam between the dashboard's collector",
+    "and internal/deploy.Inspect, and it is read by two tests that never meet: web/src/lib/",
+    "deployContract.test.ts drives the real collector and the real zip encoder and asserts the archive",
+    "column, and internal/deploy/deploycontract_test.go builds a zip of that archive column and asserts",
+    "the published column. Neither test writes this file. A change to either layer's rules therefore",
+    "fails one of them, which is the interaction no single-layer suite could see.",
+    "",
+    "The server owns normalisation: it strips the common root, the browser does not. drop is what the",
+    "browser is handed (webkitRelativePath, or an entry's fullPath), archive is what it uploads, and",
+    "published is the address each file serves at. A null drop is an archive no folder drop can",
+    "produce, so only the server half runs it; those cases are how a zip a person built themselves is",
+    "pinned to the same published addresses as a drop of the same folder.",
+    "",
+    "hasIndex is the dashboard's missing-root-index warning. It has to agree with the published",
+    "column, and both tests assert that agreement rather than trusting this file: hasIndex is true",
+    "exactly when published holds index.html."
+  ],
+  "cases": [
+    {
+      "name": "a folder whose files all sit in one subdirectory keeps that subdirectory",
+      "drop": ["project/docs/index.html", "project/docs/help.html"],
+      "archive": ["project/docs/index.html", "project/docs/help.html"],
+      "published": ["docs/index.html", "docs/help.html"],
+      "hasIndex": false
+    },
+    {
+      "name": "a zip a person built of the same folder publishes at the same addresses",
+      "drop": null,
+      "archive": ["project/docs/index.html", "project/docs/help.html"],
+      "published": ["docs/index.html", "docs/help.html"],
+      "hasIndex": false
+    },
+    {
+      "name": "an ordinary build output publishes at its own root",
+      "drop": ["dist/index.html", "dist/assets/app.js"],
+      "archive": ["dist/index.html", "dist/assets/app.js"],
+      "published": ["index.html", "assets/app.js"],
+      "hasIndex": true
+    },
+    {
+      "name": "dropping the contents rather than the folder publishes the same addresses",
+      "drop": ["index.html", "assets/app.js"],
+      "archive": ["index.html", "assets/app.js"],
+      "published": ["index.html", "assets/app.js"],
+      "hasIndex": true
+    },
+    {
+      "name": "the noise a folder drop carries is pruned in the browser and the root still strips",
+      "drop": ["dist/index.html", "dist/.DS_Store", "dist/.git/HEAD", "dist/node_modules/dep/index.js"],
+      "archive": ["dist/index.html"],
+      "published": ["index.html"],
+      "hasIndex": true
+    },
+    {
+      "name": "pruning node_modules does not change which root the server strips",
+      "drop": ["project/docs/index.html", "project/node_modules/dep/index.js"],
+      "archive": ["project/docs/index.html"],
+      "published": ["docs/index.html"],
+      "hasIndex": false
+    },
+    {
+      "name": "two folders dropped together share no root, so nothing strips",
+      "drop": ["a/x.html", "b/y.html"],
+      "archive": ["a/x.html", "b/y.html"],
+      "published": ["a/x.html", "b/y.html"],
+      "hasIndex": false
+    },
+    {
+      "name": "a Finder zip of a folder, which only a person can build",
+      "drop": null,
+      "archive": ["__MACOSX/._site", "site/index.html", "site/.DS_Store", "site/assets/app.js"],
+      "published": ["index.html", "assets/app.js"],
+      "hasIndex": true
+    }
+  ]
+}

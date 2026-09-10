@@ -3,7 +3,8 @@ import {
   collectFromDataTransfer,
   collectFromFileList,
   isIgnored,
-  normalize,
+  prepare,
+  strippedRoot,
   summarize,
   type Collected,
 } from './collect'
@@ -30,36 +31,55 @@ describe('isIgnored', () => {
   })
 })
 
-describe('normalize', () => {
-  test('strips one common root folder', () => {
-    const out = normalize([f('dist/index.html'), f('dist/assets/app.js'), f('dist/.DS_Store')])
-    expect(out.map((c) => c.path)).toEqual(['index.html', 'assets/app.js'])
+// prepare tidies and filters and nothing else. The common root belongs to the server, spec 9.1 step
+// 3, and stripping it here as well is what published a nested folder at the wrong addresses; the
+// cross-layer table in deployContract.test.ts is what holds the two ends together now.
+describe('prepare', () => {
+  test('keeps the common root folder, which the server strips', () => {
+    const out = prepare([f('dist/index.html'), f('dist/assets/app.js'), f('dist/.DS_Store')])
+    expect(out.map((c) => c.path)).toEqual(['dist/index.html', 'dist/assets/app.js'])
+  })
+  test('keeps the subdirectory a nested folder puts every file in', () => {
+    const out = prepare([f('project/docs/index.html'), f('project/docs/help.html')])
+    expect(out.map((c) => c.path)).toEqual(['project/docs/index.html', 'project/docs/help.html'])
   })
   test('keeps paths when index.html is already at the root', () => {
-    const out = normalize([f('index.html'), f('docs/index.html')])
+    const out = prepare([f('index.html'), f('docs/index.html')])
     expect(out.map((c) => c.path)).toEqual(['index.html', 'docs/index.html'])
   })
   test('keeps paths when there is more than one top-level entry', () => {
-    const out = normalize([f('a/x.html'), f('b/y.html')])
+    const out = prepare([f('a/x.html'), f('b/y.html')])
     expect(out.map((c) => c.path)).toEqual(['a/x.html', 'b/y.html'])
   })
-  test('a single root file is not a folder', () => {
-    expect(normalize([f('index.html')]).map((c) => c.path)).toEqual(['index.html'])
+  test('a single root file is left alone', () => {
+    expect(prepare([f('index.html')]).map((c) => c.path)).toEqual(['index.html'])
   })
-  test('backslashes and leading slashes are normalised', () => {
-    expect(normalize([f('\\site\\index.html'), f('/site/a.css')]).map((c) => c.path)).toEqual(['index.html', 'a.css'])
+  test('backslashes and leading slashes are tidied', () => {
+    expect(prepare([f('\\site\\index.html'), f('/site/a.css')]).map((c) => c.path)).toEqual(['site/index.html', 'site/a.css'])
   })
-  // A folder alongside a loose file at the top level is two top-level entries, so nothing is stripped.
-  test('keeps the root when a file sits beside the folder', () => {
-    const out = normalize([f('dist/index.html'), f('README.md')])
-    expect(out.map((c) => c.path)).toEqual(['dist/index.html', 'README.md'])
+  test('a collection of nothing but noise prepares to nothing', () => {
+    expect(prepare([f('dist/.DS_Store'), f('dist/.git/HEAD')])).toEqual([])
   })
-  test('strips the root of a deep tree with one entry per level', () => {
-    const out = normalize([f('dist/a/b/c/page.html')])
-    expect(out.map((c) => c.path)).toEqual(['a/b/c/page.html'])
+})
+
+// strippedRoot is a mirror of internal/deploy.Inspect's own rule and is only ever read, never
+// applied. Its cases are the server's: one shared first segment, and nothing at the root.
+describe('strippedRoot', () => {
+  test('names the one common root', () => {
+    expect(strippedRoot(['dist/index.html', 'dist/assets/app.js'])).toBe('dist')
+    expect(strippedRoot(['project/docs/index.html', 'project/docs/help.html'])).toBe('project')
+    expect(strippedRoot(['dist/a/b/c/page.html'])).toBe('dist')
   })
-  test('a collection of nothing but noise normalises to nothing', () => {
-    expect(normalize([f('dist/.DS_Store'), f('dist/.git/HEAD')])).toEqual([])
+  test('names none when something sits at the root', () => {
+    expect(strippedRoot(['index.html', 'docs/help.html'])).toBe('')
+    expect(strippedRoot(['dist/index.html', 'README.md'])).toBe('')
+    expect(strippedRoot(['index.html'])).toBe('')
+  })
+  test('names none when the first segments differ', () => {
+    expect(strippedRoot(['a/x.html', 'b/y.html'])).toBe('')
+  })
+  test('names none for nothing at all', () => {
+    expect(strippedRoot([])).toBe('')
   })
 })
 
@@ -69,17 +89,30 @@ describe('summarize', () => {
     expect(s).toMatchObject({ kind: 'files', totalBytes: 15, hasIndex: true })
     expect(summarize([f('about.html')])).toMatchObject({ hasIndex: false })
   })
+  // hasIndex is about the published site, so it looks past the root the server will strip. Without
+  // that, every folder drop would carry the missing-root-index warning.
+  test('looks past the root the server will strip', () => {
+    expect(summarize([f('dist/index.html'), f('dist/a.css')])).toMatchObject({ hasIndex: true })
+    expect(summarize([f('dist/about.html')])).toMatchObject({ hasIndex: false })
+  })
+  // The case the double strip got wrong in both directions: no index at the published root, and the
+  // warning has to say so.
+  test('warns for a folder whose index sits one level down', () => {
+    expect(summarize([f('project/docs/index.html'), f('project/docs/help.html')])).toMatchObject({ hasIndex: false })
+  })
 })
 
 describe('collectFromFileList', () => {
-  test('uses webkitRelativePath from a folder picker and strips the root', async () => {
+  test('uses webkitRelativePath from a folder picker and keeps the root', async () => {
     const a = new File(['x'], 'index.html')
     Object.defineProperty(a, 'webkitRelativePath', { value: 'site/index.html' })
     const b = new File(['y'], 'app.js')
     Object.defineProperty(b, 'webkitRelativePath', { value: 'site/assets/app.js' })
     const c = await collectFromFileList([a, b])
     expect(c.kind).toBe('files')
-    if (c.kind === 'files') expect(c.files.map((x) => x.path)).toEqual(['index.html', 'assets/app.js'])
+    if (c.kind === 'files') expect(c.files.map((x) => x.path)).toEqual(['site/index.html', 'site/assets/app.js'])
+    // The root is still on the paths, and the warning already knows the server will take it off.
+    expect(c).toMatchObject({ hasIndex: true })
   })
   test('a single zip passes through', async () => {
     const z = new File([new Uint8Array(4)], 'site.zip', { type: 'application/zip' })
@@ -98,12 +131,12 @@ describe('collectFromFileList', () => {
   // A folder picked with only a zip inside it must produce the same archive a drop of that folder
   // would: the zip's contents, not the zip itself passed through untouched. webkitRelativePath is
   // what tells a folder-picker entry apart from a standalone file chosen through a plain input.
-  test('a folder whose only file is a zip is deployed through normalisation, not passed through', async () => {
+  test('a folder whose only file is a zip is deployed as a folder, not passed through', async () => {
     const z = new File([new Uint8Array(4)], 'archive.zip', { type: 'application/zip' })
     Object.defineProperty(z, 'webkitRelativePath', { value: 'site/archive.zip' })
     const c = await collectFromFileList([z])
     expect(c.kind).toBe('files')
-    if (c.kind === 'files') expect(c.files.map((x) => x.path)).toEqual(['archive.zip'])
+    if (c.kind === 'files') expect(c.files.map((x) => x.path)).toEqual(['site/archive.zip'])
   })
   test('a folder whose only file is a zip under an ignored directory is dropped by the ignore rule', async () => {
     const z = new File([new Uint8Array(4)], 'archive.zip', { type: 'application/zip' })
@@ -178,15 +211,15 @@ function tree(t: Tree): Root[] {
 }
 
 describe('collectFromDataTransfer', () => {
-  test('walks a dropped folder and strips its root', async () => {
+  test('walks a dropped folder and keeps its root, which the server strips', async () => {
     const c = await collectFromDataTransfer(
       dropOf(tree({ dist: { 'index.html': '<h1>hi</h1>', assets: { 'app.js': 'x' }, '.DS_Store': 'junk' } })),
     )
     expect(c.kind).toBe('files')
     if (c.kind !== 'files') return
-    expect(c.files.map((x) => x.path).sort()).toEqual(['assets/app.js', 'index.html'])
+    expect(c.files.map((x) => x.path).sort()).toEqual(['dist/assets/app.js', 'dist/index.html'])
     expect(c.hasIndex).toBe(true)
-    expect(await c.files.find((x) => x.path === 'index.html')?.file.text()).toBe('<h1>hi</h1>')
+    expect(await c.files.find((x) => x.path === 'dist/index.html')?.file.text()).toBe('<h1>hi</h1>')
   })
 
   test('keeps reading a directory until the reader returns an empty batch', async () => {
@@ -195,7 +228,7 @@ describe('collectFromDataTransfer', () => {
     const c = await collectFromDataTransfer(dropOf(tree({ site: many })))
     if (c.kind !== 'files') throw new Error('expected files')
     expect(c.files).toHaveLength(25)
-    expect(c.files.map((x) => x.path)).toContain('p24.html')
+    expect(c.files.map((x) => x.path)).toContain('site/p24.html')
   })
 
   test('reads every dropped item before the first await', async () => {
@@ -221,7 +254,7 @@ describe('collectFromDataTransfer', () => {
       ),
     )
     if (c.kind !== 'files') throw new Error('expected files')
-    expect(c.files.map((x) => x.path)).toEqual(['index.html'])
+    expect(c.files.map((x) => x.path)).toEqual(['dist/index.html'])
     expect(touched).toEqual(['/dist', '/dist/index.html'])
   })
 

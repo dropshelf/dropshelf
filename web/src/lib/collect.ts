@@ -29,28 +29,59 @@ function clean(path: string): string {
 }
 
 /**
- * normalize drops ignored entries and strips one common root folder, so dropping `dist/` and dropping
- * its contents produce the same archive. Requiring every path to be nested is what keeps the root in
- * place when something already sits at the top level, index.html most of all.
+ * prepare tidies each path and drops the entries a folder drop carries with it. It deliberately does
+ * not reshape the tree: the common root stays exactly where the drop put it.
+ *
+ * Stripping the common root is the server's, spec 9.1 step 3, and internal/deploy.Inspect is the one
+ * place it happens. It has to be the server's, because a zip a person built themselves is uploaded
+ * uninspected and only the server ever sees inside it, so the server would have to hold the rule
+ * whatever this file did. Holding it here as well is not a second safety net, it is a second strip:
+ * a folder whose files all sit in one subdirectory lost the root here and lost the subdirectory
+ * there, and published as though that subdirectory had never existed.
+ *
+ * So the addresses a deploy publishes at are decided in one place, and dropping `dist/` still
+ * publishes what dropping its contents publishes: not because the two produce the same archive any
+ * more, but because the server strips the root of the first. What stays here is the question rather
+ * than the answer, `strippedRoot` below, which is only ever read to describe what will publish.
  */
-export function normalize(items: Collected[]): Collected[] {
-  const kept = items.map((c) => ({ ...c, path: clean(c.path) })).filter((c) => c.path !== '' && !isIgnored(c.path))
-  if (kept.length === 0) return kept
-  const roots = new Set(kept.map((c) => c.path.split('/')[0]))
-  const allNested = kept.every((c) => c.path.includes('/'))
-  if (roots.size === 1 && allNested) {
-    const root = [...roots][0]
-    return kept.map((c) => ({ ...c, path: c.path.slice(root.length + 1) }))
-  }
-  return kept
+export function prepare(items: Collected[]): Collected[] {
+  return items.map((c) => ({ ...c, path: clean(c.path) })).filter((c) => c.path !== '' && !isIgnored(c.path))
 }
 
+/**
+ * strippedRoot answers which common root the server will strip from these archive paths, or "" for
+ * none. It is a mirror of internal/deploy.Inspect and has to stay one: every path shares one first
+ * segment and nothing sits at the root. The two are pinned together by
+ * test/fixtures/folder-deploy-contract.json, which this suite and the server's own read.
+ *
+ * Nothing here uses it to change a path. It exists so the dashboard can name the address a file will
+ * serve at before it has uploaded anything, which is what the missing-root-index warning claims.
+ */
+export function strippedRoot(paths: readonly string[]): string {
+  let root: string | null = null
+  for (const p of paths) {
+    const i = p.indexOf('/')
+    if (i < 0) return ''
+    const first = p.slice(0, i)
+    if (root === null) root = first
+    else if (first !== root) return ''
+  }
+  return root ?? ''
+}
+
+/**
+ * summarize describes the collection the reader is about to deploy. hasIndex is about the published
+ * site and not about the archive: the root the server will strip is taken off first, so the warning
+ * the form shows says the same thing the deploy does.
+ */
 export function summarize(files: Collected[]): Collection {
+  const root = strippedRoot(files.map((c) => c.path))
+  const index = root === '' ? 'index.html' : `${root}/index.html`
   return {
     kind: 'files',
     files,
     totalBytes: files.reduce((n, c) => n + c.file.size, 0),
-    hasIndex: files.some((c) => c.path === 'index.html'),
+    hasIndex: files.some((c) => c.path === index),
   }
 }
 
@@ -63,14 +94,14 @@ function isZip(file: File): boolean {
  * The zip passthrough is restricted to a standalone file: one with no webkitRelativePath, which is
  * how a plain file input's selection is told apart from a directory input's. A folder picked through
  * webkitdirectory always has a relative path on every entry, even when only one entry survives, so a
- * folder whose sole file happens to be a zip is normalised and run through the ignore rules like any
- * other folder, and produces the same archive a drop of that folder would.
+ * folder whose sole file happens to be a zip is run through the ignore rules like any other folder
+ * and deployed as its contents, which is the same archive a drop of that folder would produce.
  */
 export async function collectFromFileList(list: FileList | File[]): Promise<Collection> {
   const files = Array.from(list)
   if (files.length === 1 && !files[0].webkitRelativePath && isZip(files[0])) return { kind: 'zip', file: files[0] }
   const items = files.map((file) => ({ path: file.webkitRelativePath || file.name, file }))
-  return summarize(normalize(items))
+  return summarize(prepare(items))
 }
 
 function fileOf(entry: FileSystemFileEntry): Promise<File> {
@@ -89,7 +120,7 @@ async function readAll(entry: FileSystemDirectoryEntry): Promise<FileSystemEntry
 }
 
 async function walk(entry: FileSystemEntry, out: Collected[]): Promise<void> {
-  // Pruning here as well as in normalize is what keeps a mistaken drop of a project root cheap: a
+  // Pruning here as well as in prepare is what keeps a mistaken drop of a project root cheap: a
   // node_modules walked in full is tens of thousands of readEntries and file() calls, all discarded.
   if (IGNORED_FILES.has(entry.name) || IGNORED_DIRS.has(entry.name)) return
   // isFile and isDirectory are the API's own discriminators; TypeScript types them as plain booleans.
@@ -131,5 +162,5 @@ export async function collectFromDataTransfer(dt: DataTransfer): Promise<Collect
     if (root.entry) await walk(root.entry, out)
     else if (root.file) out.push({ path: root.file.name, file: root.file })
   }
-  return summarize(normalize(out))
+  return summarize(prepare(out))
 }
