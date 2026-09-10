@@ -95,6 +95,25 @@ function abortError(): DOMException {
   return new DOMException('The deploy was cancelled', 'AbortError')
 }
 
+/**
+ * Lifetimes are the two a single run has, and they are two because the work a reader can cancel and
+ * the question that cancel raises cannot share a controller.
+ *
+ * `work` is the zip, the upload and the poll: what Cancel ends. `ask` is asking the server what it
+ * already has, and it has to outlive the cancel, because a cancel after the whole archive was sent
+ * is precisely when that question needs asking. Handing the lookup the controller that was just
+ * aborted made the request fail before it was sent, which run read as a cancellation and reported as
+ * an idle screen, losing the only record that an archive had gone out unanswered.
+ *
+ * Both end together everywhere that this run stops mattering: a newer run, a reset, and the unmount.
+ */
+type Lifetimes = { work: AbortController; ask: AbortController }
+
+function halt(life: Lifetimes | null) {
+  life?.work.abort()
+  life?.ask.abort()
+}
+
 /** pause waits, or rejects at once if the flow is cancelled while it does. */
 function pause(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -125,10 +144,10 @@ function newSitePath(slug: string, retention: string): string {
 }
 
 /**
- * useDeployFlow drives spec 11's three phases. Zipping and uploading share one AbortController, so
- * Cancel ends whichever is running; publishing is not cancellable because the server has owned the
- * deploy since it answered 202 and there is no call to make it stop, so the hook keeps polling until
- * the deploy is terminal. The same controller is aborted when the hook unmounts, which is the one
+ * useDeployFlow drives spec 11's three phases. Zipping and uploading share one controller, so Cancel
+ * ends whichever is running; publishing is not cancellable because the server has owned the deploy
+ * since it answered 202 and there is no call to make it stop, so the hook keeps polling until the
+ * deploy is terminal. Both of a run's lifetimes are aborted when the hook unmounts, which is the one
  * case where the poll is dropped: nothing is left to show the answer to.
  *
  * Watching a deploy can also stop without the deploy stopping, and that is the `unwatched` phase and
@@ -141,15 +160,18 @@ function newSitePath(slug: string, retention: string): string {
  * `unconfirmed` with `recheck`, the same shape as `unwatched` one step earlier. A cancel with bytes
  * still to send is the ordinary one and still returns to idle, because the server spools the whole
  * archive before it creates a row.
+ *
+ * That is why a run has two lifetimes rather than one controller: the cancel that raises the
+ * question must not be the thing that stops it being asked. See Lifetimes above.
  */
 export function useDeployFlow() {
   const [phase, setPhase] = useState<Phase>({ name: 'idle' })
-  const ctl = useRef<AbortController | null>(null)
+  const ctl = useRef<Lifetimes | null>(null)
   const qc = useQueryClient()
 
   useEffect(
     () => () => {
-      ctl.current?.abort()
+      halt(ctl.current)
       // Cleared as well as aborted: the run's own handlers land a microtask later, and the guard
       // below is what stops them writing a phase into a hook nobody is rendering any more.
       ctl.current = null
@@ -186,31 +208,35 @@ export function useDeployFlow() {
   }, [guarded])
 
   /**
-   * run owns the controller, the phase guard and the two exits every task shares: a cancel, which
-   * leaves nothing on screen, and a refusal, which is a failure with its own sentence. Both start
-   * and resume go through it, so neither can leave a run going behind the other's phase.
+   * run owns the run's lifetimes, the phase guard and the two exits every task shares: a cancel,
+   * which leaves nothing on screen, and a refusal, which is a failure with its own sentence. Both
+   * start and resume go through it, so neither can leave a run going behind the other's phase.
+   *
+   * A cancel reaching this catch means the cancelled work had nothing to report. The one thing a
+   * cancel does leave to report, an archive that was fully sent, is reported by the task itself: it
+   * has its own lifetime for asking the server, so it never arrives here.
    */
-  const run = useCallback(async (task: (ac: AbortController, set: (p: Phase) => void) => Promise<void>) => {
+  const run = useCallback(async (task: (life: Lifetimes, set: (p: Phase) => void) => Promise<void>) => {
     // Nothing in the dashboard starts a second deploy while one is running, and if something does
     // the older one is stopped rather than left uploading beside it. Every write is guarded by
-    // ctl.current === ac, so the run that has just been superseded cannot report anything: its abort
-    // arrives as a rejection one microtask later, by which time this run owns the phase.
-    ctl.current?.abort()
-    const ac = new AbortController()
-    ctl.current = ac
+    // ctl.current === life, so the run that has just been superseded cannot report anything: its
+    // abort arrives as a rejection one microtask later, by which time this run owns the phase.
+    halt(ctl.current)
+    const life: Lifetimes = { work: new AbortController(), ask: new AbortController() }
+    ctl.current = life
     const set = (p: Phase) => {
-      if (ctl.current === ac) setPhase(p)
+      if (ctl.current === life) setPhase(p)
     }
     try {
-      await task(ac, set)
+      await task(life, set)
     } catch (e) {
       // A cancel is not a failure, and it is the one exit that leaves nothing on screen.
       if (isAbort(e)) set({ name: 'idle' })
       else set({ name: 'failed', message: messageOf(e) })
     } finally {
-      // Only if this run still owns it: a newer run has already put its own controller here, and
-      // clearing that one would leave its Cancel with nothing to abort.
-      if (ctl.current === ac) ctl.current = null
+      // Only if this run still owns it: a newer run has already put its own lifetimes here, and
+      // clearing those would leave its Cancel with nothing to abort.
+      if (ctl.current === life) ctl.current = null
     }
   }, [])
 
@@ -222,7 +248,7 @@ export function useDeployFlow() {
    * a 5xx and a gateway that answered with something else are worth asking again about.
    */
   const watch = useCallback(
-    async (accepted: { deploy: Deploy; site: Site }, given: string[], ac: AbortController, set: (p: Phase) => void) => {
+    async (accepted: { deploy: Deploy; site: Site }, given: string[], signal: AbortSignal, set: (p: Phase) => void) => {
       // Copied on entry, because the superseded warning below is appended to it and resume hands
       // this the array off the phase it was rendered with, which is React state.
       const warnings = [...given]
@@ -231,7 +257,7 @@ export function useDeployFlow() {
       let failures = 0
       while (deploy.status === 'pending') {
         try {
-          const answer = await api<unknown>(`/api/v1/deploys/${encodeURIComponent(deploy.id)}?wait=${POLL_WAIT}`, { signal: ac.signal })
+          const answer = await api<unknown>(`/api/v1/deploys/${encodeURIComponent(deploy.id)}?wait=${POLL_WAIT}`, { signal })
           // An answer this flow cannot read is not an answer about the deploy, so it is thrown into
           // the same arm as a request that never arrived: asked again, and then reported as watching
           // stopped. Reading a missing status as a deploy that did not go live would be the same
@@ -248,10 +274,10 @@ export function useDeployFlow() {
             set({ name: 'unwatched', deploy, site: deploy.site ?? accepted.site, warnings, reason: messageOf(e) })
             return
           }
-          await pause(POLL_PAUSE_MS * failures, ac.signal)
+          await pause(POLL_PAUSE_MS * failures, signal)
           continue
         }
-        if (deploy.status === 'pending') await pause(POLL_PAUSE_MS, ac.signal)
+        if (deploy.status === 'pending') await pause(POLL_PAUSE_MS, signal)
       }
       // The deploy is terminal, so whatever the reader does next is looking at a changed list, and
       // at a site whose current deploy is no longer the one the detail cache holds. The detail is
@@ -293,7 +319,7 @@ export function useDeployFlow() {
   const reconcile = useCallback(
     async (
       base: { reason: string; accepted: boolean; slug: string; redeploy: boolean; warnings: string[] },
-      ac: AbortController,
+      signal: AbortSignal,
       set: (p: Phase) => void,
     ) => {
       const phase = (lookup: SiteLookup): Phase => ({ name: 'unconfirmed', ...base, lookup })
@@ -307,7 +333,7 @@ export function useDeployFlow() {
       }
       set(phase({ state: 'looking' }))
       try {
-        const site = await api<Site>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal: ac.signal })
+        const site = await api<Site>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal })
         set(phase({ state: 'found', site }))
       } catch (e) {
         if (isAbort(e)) throw e
@@ -323,7 +349,7 @@ export function useDeployFlow() {
 
   const start = useCallback(
     (o: StartOptions) =>
-      run(async (ac, set) => {
+      run(async ({ work, ask }, set) => {
         const warnings: string[] = []
         if (o.collection.kind === 'files' && !o.collection.hasIndex) warnings.push('No index.html at the top level, so the site root answers 404.')
         let body: Blob
@@ -332,28 +358,30 @@ export function useDeployFlow() {
         } else {
           const total = o.collection.files.length
           set({ name: 'zipping', done: 0, total })
-          body = await zipFiles(o.collection.files, { signal: ac.signal, onProgress: (p) => set({ name: 'zipping', done: p.done, total: p.total }) })
+          body = await zipFiles(o.collection.files, { signal: work.signal, onProgress: (p) => set({ name: 'zipping', done: p.done, total: p.total }) })
         }
         set({ name: 'uploading', sent: 0, total: body.size })
         const path = o.redeploySlug ? `/api/v1/sites/${encodeURIComponent(o.redeploySlug)}/deploys` : newSitePath(o.slug, o.retention)
         let accepted
         try {
-          accepted = await upload({ path, body, signal: ac.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })
+          accepted = await upload({ path, body, signal: work.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })
         } catch (e) {
           // An upload with no answer is not a failure and not a cancellation, and it is the one exit
           // from this task that does not go through run's catch: run turns an abort into idle and
           // everything else into a failure, and both of those are claims this does not get to make.
           if (e instanceof UploadUnresolved) {
+            // The asking lifetime, never the cancelled one: this is the exit a cancel after the
+            // last byte takes, and the lookup has to be a request that can still be made.
             await reconcile(
               { reason: e.message, accepted: e.accepted, slug: o.redeploySlug || o.slug, redeploy: Boolean(o.redeploySlug), warnings },
-              ac,
+              ask.signal,
               set,
             )
             return
           }
           throw e
         }
-        await watch(accepted, warnings, ac, set)
+        await watch(accepted, warnings, work.signal, set)
       }),
     [reconcile, run, watch],
   )
@@ -366,7 +394,7 @@ export function useDeployFlow() {
   const recheck = useCallback(async () => {
     if (phase.name !== 'unconfirmed') return
     const { reason, accepted, slug, redeploy, warnings } = phase
-    await run((ac, set) => reconcile({ reason, accepted, slug, redeploy, warnings }, ac, set))
+    await run((life, set) => reconcile({ reason, accepted, slug, redeploy, warnings }, life.ask.signal, set))
   }, [phase, reconcile, run])
 
   /**
@@ -377,17 +405,20 @@ export function useDeployFlow() {
   const resume = useCallback(async () => {
     if (phase.name !== 'unwatched') return
     const { deploy, site, warnings } = phase
-    await run((ac, set) => watch({ deploy, site }, warnings, ac, set))
+    await run((life, set) => watch({ deploy, site }, warnings, life.work.signal, set))
   }, [phase, run, watch])
 
+  // Cancel ends the work and leaves the asking alone. Nothing offers a Cancel in a phase where a
+  // question is outstanding, and if something did, cancelling the question would be cancelling the
+  // one thing that can still tell the reader what the server has.
   const cancel = useCallback(() => {
-    ctl.current?.abort()
+    ctl.current?.work.abort()
   }, [])
 
   // reset is Deploy another and Try again. It stops a run as well, so that a reset from a phase
   // this hook does not offer a Cancel in cannot leave one running behind an idle screen.
   const reset = useCallback(() => {
-    ctl.current?.abort()
+    halt(ctl.current)
     setPhase({ name: 'idle' })
   }, [])
 

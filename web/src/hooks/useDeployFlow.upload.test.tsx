@@ -80,6 +80,34 @@ async function started(slug: string) {
   return hook
 }
 
+// The case the hook's own suite could not see, because there the upload is a mock and the unresolved
+// outcome is handed to the hook already made: here Cancel is pressed, the production client decides
+// what that cancel means from its own view of the request, and the hook is left to report it. It
+// used to end on an idle screen, because reconciliation was handed the controller that had just been
+// aborted, so the lookup failed before it was sent and run read that as the cancellation.
+test('a real cancel after the archive was sent is reported rather than lost with the cancel', async () => {
+  const { result } = await started('lunch')
+  // The whole body is out, which is what makes this cancel one that cannot promise anything.
+  act(() => FakeXHR.last!.upload.onload!())
+  act(() => result.current.cancel())
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', slug: 'lunch', accepted: false }))
+  // The request was still aborted: what changed is what the flow says about it, not what it does.
+  expect(FakeXHR.last!.aborted).toBe(true)
+  // And the question the cancel raised was actually asked, of a server that could still answer.
+  await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'found' } }))
+  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain('/api/v1/sites/lunch')
+})
+
+// The ordinary cancel keeps its meaning, from the same client and the same button: with bytes still
+// to send the server cannot have a row, so there is nothing to reconcile and nothing to show.
+test('a real cancel with bytes still to send returns to idle and asks nothing', async () => {
+  const { result } = await started('lunch')
+  act(() => FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 40, total: 100 }))
+  act(() => result.current.cancel())
+  await waitFor(() => expect(result.current.phase.name).toBe('idle'))
+  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).not.toContain('/api/v1/sites/lunch')
+})
+
 test('a 202 whose body is not a deploy is an acceptance, not a type error', async () => {
   const { result } = await started('lunch')
   act(() => {
