@@ -1,21 +1,44 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ApiError, api, upload } from '../api/client'
+import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { keys } from '../api/queries'
 import type { Deploy, Site } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 
 /**
- * Phase is what this flow knows. Its two endings after the server has accepted a deploy are
- * deliberately different things:
+ * SiteLookup is what asking the server about this site answered, and it is the whole of what an
+ * unconfirmed upload can be settled by. Each state is one sentence the card has to be able to say.
+ *
+ * `skipped` is the two uploads a lookup cannot settle. A deploy that asked for no name has none to
+ * look up, because the server generates one, so the sites list is the only place it can be
+ * recognised. A redeploy has a name, and the site of that name is there whether or not the archive
+ * landed, so looking it up would answer a different question from the one being asked; what matters
+ * about a redeploy is that it cannot become a second site, which is the card's business and not the
+ * lookup's.
+ */
+export type SiteLookup =
+  | { state: 'skipped' }
+  | { state: 'looking' }
+  | { state: 'found'; site: Site }
+  | { state: 'absent' }
+  | { state: 'failed'; reason: string }
+
+/**
+ * Phase is what this flow knows. Two of its endings are not the server saying anything, and they are
+ * deliberately separate from the one that is:
  *
  * - `failed` is the server saying so, a terminal status with the reason it recorded. It is also
  *   every refusal before the deploy existed at all, a zip that could not be built and an upload the
- *   server would not take.
- * - `unwatched` is this browser losing sight of a deploy the server owns. Nothing about the deploy
- *   is known, so nothing about it is claimed: the phase carries the id and the site the 202 gave and
- *   the reason the reading stopped, and `resume` watches that same deploy again.
+ *   server answered with a status of its own.
+ * - `unconfirmed` is this browser never reading the answer to the upload. The server can accept an
+ *   archive and begin publishing before the 202 is read, so a lost answer, an unreadable 202 and a
+ *   cancel after the whole archive was sent all leave the same question, and none of them is a
+ *   failure or a cancellation this browser can assert. The phase carries what was asked for and what
+ *   looking the site up answered, and `recheck` asks again.
+ * - `unwatched` is the same thing one step later: a deploy whose 202 was read and whose polling then
+ *   stopped. The id and the site are known there, which is why it is a different phase, and `resume`
+ *   watches that same deploy again.
  */
 export type Phase =
   | { name: 'idle' }
@@ -24,6 +47,7 @@ export type Phase =
   | { name: 'publishing' }
   | { name: 'done'; deploy: Deploy; site: Site; warnings: string[] }
   | { name: 'failed'; message: string; site?: Site }
+  | { name: 'unconfirmed'; reason: string; accepted: boolean; slug: string; redeploy: boolean; lookup: SiteLookup; warnings: string[] }
   | { name: 'unwatched'; deploy: Deploy; site: Site; warnings: string[]; reason: string }
 
 export type StartOptions = { collection: Collection; slug: string; retention: string; redeploySlug?: string }
@@ -109,6 +133,13 @@ function newSitePath(slug: string, retention: string): string {
  * Watching a deploy can also stop without the deploy stopping, and that is the `unwatched` phase and
  * `resume`: publishing is the one part of the flow that carries on at the server whatever this
  * browser manages to read, so the flow keeps what it was given and offers to look again.
+ *
+ * Cancel is honest about how little it can promise once the archive is out. It aborts the request
+ * either way, but the server takes an upload and starts publishing before the browser has read the
+ * 202, so a cancel after the last byte was sent is not a cancellation of anything: it lands in
+ * `unconfirmed` with `recheck`, the same shape as `unwatched` one step earlier. A cancel with bytes
+ * still to send is the ordinary one and still returns to idle, because the server spools the whole
+ * archive before it creates a row.
  */
 export function useDeployFlow() {
   const [phase, setPhase] = useState<Phase>({ name: 'idle' })
@@ -125,10 +156,16 @@ export function useDeployFlow() {
     [],
   )
 
-  // The phases a stray drop must not be allowed to destroy: the three running ones, and `unwatched`,
-  // whose card holds the only copy of a deploy id the server has already accepted and that this
-  // browser can no longer read. Losing the page loses that id.
-  const guarded = phase.name === 'zipping' || phase.name === 'uploading' || phase.name === 'publishing' || phase.name === 'unwatched'
+  // The phases a stray drop must not be allowed to destroy: the three running ones, and the two
+  // whose cards hold the only record this browser has of an archive the server may already own.
+  // `unwatched` holds a deploy id nothing else has a copy of, and `unconfirmed` holds the fact that
+  // an upload went out with no answer, which is what stops the reader sending it a second time.
+  const guarded =
+    phase.name === 'zipping' ||
+    phase.name === 'uploading' ||
+    phase.name === 'publishing' ||
+    phase.name === 'unconfirmed' ||
+    phase.name === 'unwatched'
   useEffect(() => {
     if (!guarded) return
     // In each of those phases, neither page that runs a deploy shows a drop target, and the browser's
@@ -235,6 +272,48 @@ export function useDeployFlow() {
     [qc],
   )
 
+  /**
+   * reconcile settles an upload whose answer was never read, as far as anything in this browser can
+   * settle it, and it does that by asking the server rather than by deciding. The sites list is
+   * refreshed either way, because it is the record a deploy leaves whether or not this page read the
+   * 202, and on the home screen it is on the same page as the card.
+   *
+   * A name asked for by a new deploy can be looked up, and the answer is close to conclusive: a name
+   * the server would not have given this deploy is a name it would have refused with a 409, so a
+   * site of that name that is there now is this upload, and a 404 means the archive never landed.
+   * The two uploads that cannot be settled this way are `skipped`, and SiteLookup says why.
+   */
+  const reconcile = useCallback(
+    async (
+      base: { reason: string; accepted: boolean; slug: string; redeploy: boolean; warnings: string[] },
+      ac: AbortController,
+      set: (p: Phase) => void,
+    ) => {
+      const phase = (lookup: SiteLookup): Phase => ({ name: 'unconfirmed', ...base, lookup })
+      void qc.invalidateQueries({ queryKey: ['sites'] })
+      // The update screen reads the site it is bound to and describes what it is serving, so that
+      // read is stale from here on for a redeploy: the archive may already be a deploy of it.
+      if (base.slug !== '') void qc.invalidateQueries({ queryKey: keys.site(base.slug) })
+      if (base.slug === '' || base.redeploy) {
+        set(phase({ state: 'skipped' }))
+        return
+      }
+      set(phase({ state: 'looking' }))
+      try {
+        const site = await api<Site>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal: ac.signal })
+        set(phase({ state: 'found', site }))
+      } catch (e) {
+        if (isAbort(e)) throw e
+        // A 404 is the server answering, and for a name that was asked for it is the answer: there
+        // is no such site, so nothing was created. Anything else is this browser failing to ask, and
+        // is reported as that rather than folded into either outcome.
+        if (e instanceof ApiError && e.status === 404) set(phase({ state: 'absent' }))
+        else set(phase({ state: 'failed', reason: messageOf(e) }))
+      }
+    },
+    [qc],
+  )
+
   const start = useCallback(
     (o: StartOptions) =>
       run(async (ac, set) => {
@@ -250,11 +329,38 @@ export function useDeployFlow() {
         }
         set({ name: 'uploading', sent: 0, total: body.size })
         const path = o.redeploySlug ? `/api/v1/sites/${encodeURIComponent(o.redeploySlug)}/deploys` : newSitePath(o.slug, o.retention)
-        const accepted = await upload({ path, body, signal: ac.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })
+        let accepted
+        try {
+          accepted = await upload({ path, body, signal: ac.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })
+        } catch (e) {
+          // An upload with no answer is not a failure and not a cancellation, and it is the one exit
+          // from this task that does not go through run's catch: run turns an abort into idle and
+          // everything else into a failure, and both of those are claims this does not get to make.
+          if (e instanceof UploadUnresolved) {
+            await reconcile(
+              { reason: e.message, accepted: e.accepted, slug: o.redeploySlug || o.slug, redeploy: Boolean(o.redeploySlug), warnings },
+              ac,
+              set,
+            )
+            return
+          }
+          throw e
+        }
         await watch(accepted, warnings, ac, set)
       }),
-    [run, watch],
+    [reconcile, run, watch],
   )
+
+  /**
+   * recheck asks about the site again from the card on screen. It is the way out of `unconfirmed`
+   * and, like `resume`, it is not a second upload: the archive was sent, and what is missing is the
+   * answer.
+   */
+  const recheck = useCallback(async () => {
+    if (phase.name !== 'unconfirmed') return
+    const { reason, accepted, slug, redeploy, warnings } = phase
+    await run((ac, set) => reconcile({ reason, accepted, slug, redeploy, warnings }, ac, set))
+  }, [phase, reconcile, run])
 
   /**
    * resume watches the deploy on screen again. It is the way out of `unwatched` and it is not a
@@ -279,5 +385,5 @@ export function useDeployFlow() {
   }, [])
 
   const canCancel = phase.name === 'zipping' || phase.name === 'uploading'
-  return { phase, start, resume, cancel, reset, canCancel }
+  return { phase, start, recheck, resume, cancel, reset, canCancel }
 }

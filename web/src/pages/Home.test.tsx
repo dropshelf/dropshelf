@@ -29,6 +29,7 @@ function flow(phase: Phase, over: Partial<ReturnType<typeof useDeployFlow>> = {}
   vi.mocked(useDeployFlow).mockReturnValue({
     phase,
     start: vi.fn(async () => {}),
+    recheck: vi.fn(async () => {}),
     resume: vi.fn(async () => {}),
     cancel: vi.fn(),
     reset: vi.fn(),

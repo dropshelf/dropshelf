@@ -63,6 +63,29 @@ export async function api<T>(path: string, init: JsonInit = {}): Promise<T> {
 
 export type UploadOptions = { path: string; body: Blob; onProgress?: (sent: number, total: number) => void; signal?: AbortSignal }
 
+/**
+ * UploadUnresolved is an upload this browser cannot report the outcome of. The server can take an
+ * upload and start publishing before the browser has read the 202, so the three ways of losing that
+ * answer are all one thing: nothing here knows whether a deploy exists, and saying either that it
+ * failed or that it was cancelled would be a claim about the server that the client cannot make.
+ *
+ * `accepted` separates the one case that is not in doubt. A 202 whose body could not be parsed is an
+ * explicit acceptance: the deploy exists and is being published, and what was lost is only the id and
+ * the site that came with it. Everything else, a transport failure and a cancel after the body was
+ * fully sent, leaves even that open.
+ *
+ * A refusal is not this. A status the server chose, a 409 for a taken name or a 422 for a zip it
+ * would not have, is an answer, and it stays an ApiError and a failure.
+ */
+export class UploadUnresolved extends Error {
+  readonly accepted: boolean
+  constructor(message: string, accepted: boolean) {
+    super(message)
+    this.name = 'UploadUnresolved'
+    this.accepted = accepted
+  }
+}
+
 /** upload posts a zip with XMLHttpRequest, the one browser API with upload progress. Cancel through signal. */
 export function upload(opts: UploadOptions): Promise<DeployAccepted> {
   return new Promise((resolve, reject) => {
@@ -76,8 +99,21 @@ export function upload(opts: UploadOptions): Promise<DeployAccepted> {
     xhr.open('POST', opts.path)
     xhr.setRequestHeader('Content-Type', 'application/zip')
     xhr.setRequestHeader('Accept', 'application/json')
+    // Whether the whole body reached the network, which is what decides whether a cancel is a
+    // cancel. The server spools the entire archive before it creates a row, so a request cancelled
+    // with bytes still to send cannot have been accepted, and that is the common cancel: a reader
+    // who changed their mind part way through a large upload. Once the body is out, the server may
+    // already own the deploy and the cancel says nothing about it.
+    let bodySent = false
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable) opts.onProgress?.(e.loaded, e.total)
+      if (!e.lengthComputable) return
+      if (e.loaded >= e.total) bodySent = true
+      opts.onProgress?.(e.loaded, e.total)
+    }
+    // The upload object's own load event is the reliable half of the pair: it fires when the request
+    // body has been transmitted in full, whatever progress events the browser chose to emit.
+    xhr.upload.onload = () => {
+      bodySent = true
     }
     xhr.onload = () => {
       if (xhr.status === 202) {
@@ -87,14 +123,20 @@ export function upload(opts: UploadOptions): Promise<DeployAccepted> {
         try {
           resolve(JSON.parse(xhr.responseText) as DeployAccepted)
         } catch {
-          reject(new ApiError({ type: 'about:blank', title: 'Unreadable answer', status: xhr.status, detail: 'The server accepted the upload but its answer could not be read. Reload to see whether the site is live.' }))
+          reject(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
         }
         return
       }
       reject(new ApiError(problemFrom(xhr.responseText, xhr.status, xhr.statusText)))
     }
-    xhr.onerror = () => reject(new ApiError({ type: 'about:blank', title: 'Network error', status: 0, detail: 'The upload did not reach the server.' }))
-    xhr.onabort = () => reject(new DOMException('Upload cancelled', 'AbortError'))
+    xhr.onerror = () =>
+      reject(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+    xhr.onabort = () =>
+      reject(
+        bodySent
+          ? new UploadUnresolved('The upload was cancelled after the whole archive had been sent.', false)
+          : new DOMException('Upload cancelled', 'AbortError'),
+      )
     opts.signal?.addEventListener('abort', () => xhr.abort(), { once: true })
     xhr.send(opts.body)
   })

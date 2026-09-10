@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { ApiError, api, upload } from './client'
+import { ApiError, UploadUnresolved, api, upload } from './client'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -75,7 +75,7 @@ class FakeXHR {
   headers: Record<string, string> = {}
   status = 0
   responseText = ''
-  upload: { onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void } = {}
+  upload: { onprogress?: (e: { lengthComputable: boolean; loaded: number; total: number }) => void; onload?: () => void } = {}
   onload?: () => void
   onerror?: () => void
   onabort?: () => void
@@ -121,36 +121,74 @@ describe('upload', () => {
     expect(err.problem.detail).toBe('The limit is 100 bytes.')
   })
 
-  test('an accepted answer that is not JSON rejects rather than hanging', async () => {
+  // A 202 is an acceptance whatever its body says, so an answer that cannot be parsed is not a
+  // failure: the deploy exists, and only the id and the site that came with it are lost.
+  test('an accepted answer that is not JSON is an acceptance with no detail, not an error', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
     const xhr = FakeXHR.last!
     xhr.status = 202
     xhr.responseText = '<html>accepted</html>'
     xhr.onload!()
-    const err = (await p.catch((e: unknown) => e)) as ApiError
-    expect(err).toBeInstanceOf(ApiError)
-    expect(err.problem.detail).toContain('could not be read')
+    const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
+    expect(err).toBeInstanceOf(UploadUnresolved)
+    expect(err).not.toBeInstanceOf(ApiError)
+    expect(err.accepted).toBe(true)
+    expect(err.message).toContain('could not be read')
   })
 
-  test('a transport failure rejects with ApiError, not with a bare event', async () => {
+  // The server can take an upload and start publishing before the answer reaches the browser, so a
+  // lost connection says nothing about whether a deploy exists. It used to say the upload did not
+  // reach the server, which is a claim about the server this side cannot make.
+  test('a lost connection is unresolved rather than a failure', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
     FakeXHR.last!.onerror!()
-    const err = (await p.catch((e: unknown) => e)) as ApiError
-    expect(err).toBeInstanceOf(ApiError)
-    expect(err.status).toBe(0)
-    expect(err.problem.detail).toBe('The upload did not reach the server.')
+    const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
+    expect(err).toBeInstanceOf(UploadUnresolved)
+    expect(err).not.toBeInstanceOf(ApiError)
+    expect(err.accepted).toBe(false)
+    expect(err.message).toContain('lost before its answer arrived')
   })
 
-  test('abort rejects with AbortError and aborts the request', async () => {
+  test('abort part way through the body is a cancellation and aborts the request', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const ctl = new AbortController()
     const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 40, total: 100 })
     ctl.abort()
     const err = (await p.catch((e: unknown) => e)) as DOMException
     expect(err.name).toBe('AbortError')
+    expect(err).not.toBeInstanceOf(UploadUnresolved)
     expect(FakeXHR.last!.aborted).toBe(true)
+  })
+
+  // Once the archive is out the server may already own the deploy, and Cancel cannot take that back:
+  // there is no call that stops a deploy. So a cancel in that window is unresolved and not a
+  // cancellation, which is the difference between the reader being told nothing happened and being
+  // told to go and look.
+  test('abort after the whole body was sent is unresolved, not a cancellation', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const ctl = new AbortController()
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    FakeXHR.last!.upload.onload!()
+    ctl.abort()
+    const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
+    expect(err).toBeInstanceOf(UploadUnresolved)
+    expect(err.accepted).toBe(false)
+    expect(err.message).toContain('after the whole archive had been sent')
+    expect(FakeXHR.last!.aborted).toBe(true)
+  })
+
+  // The progress events are the other half of the same signal, for a browser that reports the last
+  // chunk without firing load on the upload object.
+  test('a final progress event counts as the body having been sent', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const ctl = new AbortController()
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 100, total: 100 })
+    ctl.abort()
+    expect((await p.catch((e: unknown) => e))).toBeInstanceOf(UploadUnresolved)
   })
 
   test('a signal that is already aborted sends nothing at all', async () => {

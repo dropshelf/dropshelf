@@ -13,7 +13,7 @@ vi.mock('../api/client', async (orig) => {
   return { ...mod, upload: vi.fn() }
 })
 
-import { ApiError, upload } from '../api/client'
+import { ApiError, UploadUnresolved, upload } from '../api/client'
 import type { Deploy, DeployAccepted, Instance, Site } from '../api/types'
 import { zipFiles } from '../lib/zip'
 import Home from './Home'
@@ -28,9 +28,13 @@ const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 4, 
 
 /** poll is what the stubbed fetch answers for the deploy the upload was given. */
 let poll: () => Promise<Response>
+/** lookup is what the stubbed fetch answers for GET /api/v1/sites/lunch, which is how an upload with
+ * no answer is settled. The default is the 404 every other path gets: no such site. */
+let lookup: () => Promise<Response>
 
 beforeEach(() => {
   poll = () => Promise.reject(new TypeError('Failed to fetch'))
+  lookup = () => Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
   vi.mocked(zipFiles).mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }))
   vi.stubGlobal(
     'fetch',
@@ -40,6 +44,7 @@ beforeEach(() => {
       if (path.endsWith('/api/v1/instance')) return Promise.resolve(new Response(JSON.stringify(instance)))
       if (path.includes('/api/v1/slugs/')) return Promise.resolve(new Response(JSON.stringify({ available: true })))
       if (path === `/api/v1/deploys/${pending.id}`) return poll()
+      if (path === `/api/v1/sites/${site.slug}`) return lookup()
       return Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
     }),
   )
@@ -58,6 +63,15 @@ async function collect() {
   expect(await screen.findByText('1 file')).toBeInTheDocument()
 }
 
+/** named fills the site name in, so the upload has something the lookup can ask about. */
+async function named(slug: string) {
+  await userEvent.type(screen.getByRole('textbox', { name: /site name/i }), slug)
+  expect(await screen.findByText('Available')).toBeInTheDocument()
+}
+
+/** lost is the upload whose answer never arrived, which is the commonest of the three cases. */
+const lost = () => new UploadUnresolved('The connection to the server was lost before its answer arrived.', false)
+
 // The likeliest refusals are a name the server took and a limit it enforces, and both are answered
 // by changing something in the same form: Try again must not throw the files away.
 test('a failed deploy keeps the collected files, and Try again comes back to the form with them', async () => {
@@ -75,6 +89,93 @@ test('a failed deploy keeps the collected files, and Try again comes back to the
   expect(screen.getByRole('button', { name: 'Deploy' })).toBeEnabled()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: /site name/i })).toBeInTheDocument()
+})
+
+// The window before the one above: the server can accept an upload and start publishing before the
+// browser has read the 202. A lost answer used to say "The upload did not reach the server" and
+// enter failed, so the reader was invited to retry an archive the server may already have had.
+test('an upload with no answer says what is known and offers to look, not to retry', async () => {
+  vi.mocked(upload).mockRejectedValue(lost())
+  lookup = () => Promise.resolve(new Response(JSON.stringify(site)))
+  await collect()
+  await named('lunch')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('Still publishing')
+  expect(said).not.toHaveTextContent(/the deploy failed/i)
+  expect(said).not.toHaveTextContent(/did not reach the server/i)
+  expect(said).toHaveTextContent('The site lunch is there, so the server has this upload')
+  expect(screen.getByRole('link', { name: site.url })).toBeInTheDocument()
+  // The archive may already be published, so nothing here invites a second one.
+  expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /check again/i })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /start over/i })).toBeInTheDocument()
+  expect(upload).toHaveBeenCalledTimes(1)
+})
+
+// The server answering 404 for the name that was asked for is the one outcome here that settles it
+// the other way: nothing was created, so a retry is safe and is offered with the files still in hand.
+test('an upload with no answer and no such site is the one case that offers a retry', async () => {
+  vi.mocked(upload).mockRejectedValue(lost())
+  await collect()
+  await named('lunch')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('The upload did not arrive')
+  expect(said).toHaveTextContent('There is no site called lunch')
+  await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+  expect(await screen.findByText('1 file')).toBeInTheDocument()
+})
+
+// A deploy that asked for no name is the case the old behaviour did the most damage in: a retry
+// would have asked for another generated name and left two sites. There is nothing to look up, so
+// the card points at the list and offers no retry at all.
+test('an upload with no answer and a generated name points at the sites list', async () => {
+  vi.mocked(upload).mockRejectedValue(lost())
+  await collect()
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('It is not known whether the upload arrived')
+  expect(said).toHaveTextContent('This deploy asked for no name')
+  expect(said).toHaveTextContent('could leave you with two sites')
+  expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /check again/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /start over/i })).toBeInTheDocument()
+  // Nothing was asked about a site, because there is no name to ask about.
+  expect(vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).startsWith('/api/v1/sites/'))).toHaveLength(0)
+})
+
+// A 202 whose body could not be parsed is an explicit acceptance, and the card is allowed to say the
+// server has it rather than reporting a failure the server never declared.
+test('an unreadable acceptance is reported as the acceptance it is', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
+  lookup = () => Promise.resolve(new Response(JSON.stringify(site)))
+  await collect()
+  await named('lunch')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('The server accepted this upload and owns the deploy from here')
+  expect(screen.queryByRole('button', { name: /try again/i })).not.toBeInTheDocument()
+})
+
+// Check again asks the same question again rather than sending the archive a second time, which is
+// what makes the card's first door the safe one.
+test('check again asks about the site again and uploads nothing', async () => {
+  vi.mocked(upload).mockRejectedValue(lost())
+  await collect()
+  await named('lunch')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(await screen.findByText(/There is no site called lunch/)).toBeInTheDocument()
+
+  lookup = () => Promise.resolve(new Response(JSON.stringify(site)))
+  await userEvent.click(screen.getByRole('button', { name: /check again/i }))
+  expect(await screen.findByText(/The site lunch is there/)).toBeInTheDocument()
+  expect(upload).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(fetch).mock.calls.filter((c) => String(c[0]) === '/api/v1/sites/lunch')).toHaveLength(2)
 })
 
 // The recovery the finding asks for, through the page: a poll that cannot be answered leaves the

@@ -9,7 +9,7 @@ vi.mock('../api/client', async (orig) => {
 
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { api, upload, ApiError } from '../api/client'
+import { api, upload, ApiError, UploadUnresolved } from '../api/client'
 import type { Deploy, DeployAccepted, Site } from '../api/types'
 import { zipFiles } from '../lib/zip'
 import { summarize } from '../lib/collect'
@@ -169,13 +169,6 @@ test('a status this dashboard does not know ends the flow rather than polling on
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
 })
 
-test('a rejected upload reports the problem detail', async () => {
-  vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }))
-  const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'x', retention: '7d' }))
-  expect(result.current.phase).toMatchObject({ name: 'failed', message: 'Another live site uses this name.' })
-})
-
 test('a zip that fails reports its own error and never uploads', async () => {
   vi.mocked(zipFiles).mockRejectedValue(new Error('The zip worker failed.'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -206,6 +199,9 @@ test('cancel during zipping returns to idle and stops the worker', async () => {
   expect(upload).not.toHaveBeenCalled()
 })
 
+// The ordinary cancel, with bytes still to send: the server spools the whole archive before it
+// creates a row, so nothing can have been accepted and idle is the truth. The client is what decides
+// which kind of cancel this was, and its own tests hold both.
 test('cancel during upload returns to idle without an error', async () => {
   vi.mocked(upload).mockImplementation((opts) => new Promise((_, reject) => opts.signal?.addEventListener('abort', () => reject(new DOMException('x', 'AbortError')))))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -299,6 +295,152 @@ test('reset stops a running deploy and clears the phase', async () => {
   await p
   expect(signal?.aborted).toBe(true)
   expect(result.current.phase.name).toBe('idle')
+})
+
+// The three ways of never reading the answer to an upload. The server can accept an archive and
+// begin publishing before the 202 arrives, so none of them is a failure and none is a cancellation:
+// each lands in `unconfirmed`, which then asks the server about the site rather than guessing.
+
+// Case one, a lost response. It used to say "The upload did not reach the server" and enter failed,
+// which invited a retry that would have created a second site.
+test('a lost upload answer is unconfirmed and is settled by looking the site up', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockResolvedValue(site)
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  expect(result.current.phase).toMatchObject({
+    accepted: false,
+    slug: 'lunch',
+    redeploy: false,
+    reason: expect.stringContaining('lost before its answer arrived'),
+    lookup: { state: 'found', site: { slug: 'lunch' } },
+  })
+  expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/sites/lunch')
+  // The list is what the deploy left behind whether or not this page read the 202, so it is
+  // refreshed either way: on the home screen it is on the same page as the card.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+})
+
+// A 404 for a name that was asked for is the server answering: nothing was created, so this is the
+// one outcome here where a retry is safe and the card is allowed to say so.
+test('no site of that name means the archive never landed', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Not Found', status: 404 }))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'absent' } }))
+})
+
+// Anything but a 404 is this browser failing to ask, which is not an answer about the deploy and is
+// not folded into either outcome.
+test('a lookup that could not be answered leaves the question open', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockRejectedValue(new TypeError('Failed to fetch'))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
+  expect(result.current.phase).toMatchObject({ lookup: { reason: expect.stringContaining('Failed to fetch') } })
+})
+
+// A deploy that asked for no name has none to look up, so nothing is asked of the server and the
+// list is the only place it can be recognised. This is the case the retry would have doubled.
+test('a deploy with a generated name has nothing to look up and asks nothing', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'skipped' }, slug: '' }))
+  expect(api).not.toHaveBeenCalled()
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+})
+
+// Case two, a malformed response. A 202 is an explicit acceptance whatever its body holds, so the
+// deploy exists: that is the one thing this phase can assert, and it used to enter failed instead.
+test('an unreadable acceptance is an acceptance, and the phase says so', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
+  vi.mocked(api).mockResolvedValue(site)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  expect(result.current.phase).toMatchObject({ accepted: true })
+})
+
+// Case three, an abort inside the window. Cancel still aborts the request, and the client decides
+// what that means from whether the body was fully sent; the flow reports the answer rather than
+// claiming a cancellation. A cancel with bytes still to send is unchanged and is covered above.
+test('a cancel after the archive was sent is unconfirmed rather than idle', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The upload was cancelled after the whole archive had been sent.', false))
+  vi.mocked(api).mockResolvedValue(site)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unconfirmed'))
+  expect(result.current.phase).toMatchObject({ reason: expect.stringContaining('cancelled after the whole archive') })
+})
+
+// A redeploy names a site that is there whether or not the archive landed, so looking it up would
+// answer a different question and is not asked. What the phase carries instead is the redeploy flag,
+// which is what lets the card offer a second attempt: a redeploy cannot become a second site, and
+// the server refuses one outright while a deploy of it is in progress. The site detail is
+// invalidated, because the update screen's own description of what that address serves is now stale.
+test('a redeploy with no answer skips the lookup and refreshes the site it was for', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  const invalidate = vi.spyOn(client, 'invalidateQueries')
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: '', retention: '', redeploySlug: 'lunch' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', redeploy: true, slug: 'lunch', lookup: { state: 'skipped' } }))
+  expect(api).not.toHaveBeenCalled()
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['site', 'lunch'] })
+})
+
+// recheck is the way out of the phase and it is not a second upload: it asks the same question
+// again, which is what the card's Check again offers.
+test('recheck asks about the site again and never uploads twice', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  vi.mocked(api).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+
+  // Nothing to recheck from an idle screen, so nothing is asked of the server.
+  await act(() => result.current.recheck())
+  expect(result.current.phase.name).toBe('idle')
+  expect(api).not.toHaveBeenCalled()
+
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
+
+  vi.mocked(api).mockResolvedValueOnce(site)
+  await act(() => result.current.recheck())
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'found' } }))
+  expect(upload).toHaveBeenCalledTimes(1)
+  expect(vi.mocked(api)).toHaveBeenCalledTimes(2)
+})
+
+// A status the server chose is an answer and stays a failure: it is the deploy not existing, which
+// is the one thing an unresolved upload is not.
+test('a refusal the server wrote is still a failure', async () => {
+  vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'x', retention: '7d' }))
+  expect(result.current.phase).toMatchObject({ name: 'failed', message: 'Another live site uses this name.' })
+  expect(api).not.toHaveBeenCalled()
+})
+
+// The card for an unconfirmed upload is the only record this browser has that an archive went out
+// with no answer, so a mis-aimed drop while it is up must not navigate the page away and take that
+// with it, which is what would send the reader back to a form with no reason not to deploy again.
+test('a stray drop cannot navigate away the card that holds an unconfirmed upload', async () => {
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  const dataTransfer = { types: ['Files'] }
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unconfirmed'))
+  // dispatchEvent answers false for an event whose default was prevented.
+  expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
+  expect(fireEvent.drop(document.body, { dataTransfer })).toBe(false)
+  act(() => result.current.reset())
+  expect(fireEvent.drop(document.body, { dataTransfer })).toBe(true)
 })
 
 // A poll that could not be answered says nothing about the deploy: the server owns it and is most

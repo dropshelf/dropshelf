@@ -7,6 +7,7 @@ import DropZone from '../components/DropZone'
 import FailedCard from '../components/FailedCard'
 import Progress from '../components/Progress'
 import ResultCard from '../components/ResultCard'
+import UnconfirmedCard from '../components/UnconfirmedCard'
 import UnwatchedCard from '../components/UnwatchedCard'
 import Button from '../components/ui/Button'
 import { useDeployFlow } from '../hooks/useDeployFlow'
@@ -15,7 +16,7 @@ import type { Collection } from '../lib/collect'
 /**
  * Update is the drop zone bound to one slug (spec 11): the name is fixed, the retention policy is not
  * asked for again, and the expiry clock restarts from this deploy. It runs the same flow as the home
- * page and renders the same five outcomes, in the words an update rather than a first deploy calls
+ * page and renders the same outcomes, in the words an update rather than a first deploy calls
  * for.
  *
  * The heading is outside everything that can fail, so a reader who followed a link here is told which
@@ -63,6 +64,24 @@ export default function Update() {
       card = <ResultCard site={flow.phase.site} deploy={flow.phase.deploy} warnings={flow.phase.warnings} onAgain={again} />
     } else if (flow.phase.name === 'failed') {
       card = <FailedCard title="The update failed" message={flow.phase.message} site={flow.phase.site} onRetry={flow.reset} />
+    } else if (flow.phase.name === 'unconfirmed') {
+      // recheck reads the phase it was called from, so it is called inline from the render that put
+      // this card up rather than through a handler captured earlier. Try again keeps the files, the
+      // same as a failure's does here: the slug is locked, so it can only mean these same files
+      // again, and a redeploy that the server did take is refused with a conflict rather than
+      // publishing twice.
+      card = (
+        <UnconfirmedCard
+          reason={flow.phase.reason}
+          accepted={flow.phase.accepted}
+          slug={flow.phase.slug}
+          redeploy={flow.phase.redeploy}
+          lookup={flow.phase.lookup}
+          onCheckAgain={() => void flow.recheck()}
+          onRetry={flow.reset}
+          onStartOver={again}
+        />
+      )
     } else if (flow.phase.name === 'unwatched') {
       // resume reads the phase it was called from, so it is called inline from the render that put
       // this card up rather than through a handler captured earlier.

@@ -7,6 +7,7 @@ import FailedCard from '../components/FailedCard'
 import Progress from '../components/Progress'
 import ResultCard from '../components/ResultCard'
 import SitesList from '../components/SitesList'
+import UnconfirmedCard from '../components/UnconfirmedCard'
 import UnwatchedCard from '../components/UnwatchedCard'
 import { useDeployFlow } from '../hooks/useDeployFlow'
 import type { Collection } from '../lib/collect'
@@ -36,7 +37,24 @@ export default function Home() {
   let card
   if (flow.phase.name === 'done') card = <ResultCard site={flow.phase.site} deploy={flow.phase.deploy} warnings={flow.phase.warnings} onAgain={again} />
   else if (flow.phase.name === 'failed') card = <FailedCard title="The deploy failed" message={flow.phase.message} site={flow.phase.site} onRetry={flow.reset} />
-  else if (flow.phase.name === 'unwatched') {
+  else if (flow.phase.name === 'unconfirmed') {
+    // recheck reads the phase it was called from, so it is called inline from the render that put
+    // this card up rather than through a handler captured earlier. Try again is flow.reset, the same
+    // as a failure's: it keeps the files and puts the form back, because the name is the thing the
+    // reader may want to change before sending them a second time.
+    card = (
+      <UnconfirmedCard
+        reason={flow.phase.reason}
+        accepted={flow.phase.accepted}
+        slug={flow.phase.slug}
+        redeploy={flow.phase.redeploy}
+        lookup={flow.phase.lookup}
+        onCheckAgain={() => void flow.recheck()}
+        onRetry={flow.reset}
+        onStartOver={again}
+      />
+    )
+  } else if (flow.phase.name === 'unwatched') {
     // resume reads the phase it was called from, so it is called inline from the render that put this
     // card up rather than through a handler captured earlier.
     card = (

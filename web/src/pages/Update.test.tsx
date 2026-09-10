@@ -13,7 +13,7 @@ vi.mock('../api/client', async (orig) => {
   return { ...mod, upload: vi.fn() }
 })
 
-import { ApiError, upload } from '../api/client'
+import { ApiError, UploadUnresolved, upload } from '../api/client'
 import type { Deploy, DeployAccepted, Instance, Site } from '../api/types'
 import { zipFiles } from '../lib/zip'
 import Update from './Update'
@@ -206,6 +206,35 @@ async function unwatched(taken: DeployAccepted = accepted) {
   await userEvent.click(screen.getByRole('button', { name: 'Update' }))
   return screen.findByRole('alert')
 }
+
+// An update whose answer never arrived is the window before the one below. A redeploy is the one
+// shape where a retry cannot become a second site, because the name is fixed and the server refuses
+// a concurrent deploy of it outright, so this is where Try again is still offered.
+test('an update with no answer names the site it was for and still offers a retry', async () => {
+  stub({ id: 'A', admin: false }, serving)
+  vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
+  page()
+  await collect()
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+
+  const said = await screen.findByRole('alert')
+  expect(said).toHaveTextContent('It is not known whether the upload arrived')
+  expect(said).not.toHaveTextContent(/the update failed/i)
+  expect(said).toHaveTextContent('This was an update of lunch, so nothing new can have been created')
+  expect(said).toHaveTextContent(/refused while a deploy of lunch is still running/i)
+  // Nothing to check: the site of that name is there whether or not the archive landed, so a lookup
+  // would answer a different question from the one being asked.
+  expect(screen.queryByRole('button', { name: /check again/i })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /try again/i })).toBeInTheDocument()
+  // The site detail is read again, because the paragraph above the card describes what that address
+  // is serving and this upload may already have changed it.
+  expect(vi.mocked(fetch).mock.calls.filter((c) => String(c[0]) === '/api/v1/sites/lunch').length).toBeGreaterThan(1)
+  // Try again keeps the files, the same as a failed update's does: the slug is locked and there is
+  // nothing in the form to change.
+  await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+  expect(await screen.findByText('1 file')).toBeInTheDocument()
+  expect(upload).toHaveBeenCalledTimes(1)
+})
 
 // An update the page stopped being able to read is not an update that failed. Resuming is the offer,
 // because a second upload of an update is worse than a second upload of a first deploy: the site is
