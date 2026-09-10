@@ -73,6 +73,20 @@ func Run(t *testing.T, open Opener) {
 		_, err = s.Head(ctx, "missing/key")
 		require.ErrorIs(t, err, blob.ErrNotFound)
 		require.NoError(t, s.Delete(ctx, []string{"missing/key"}), "deleting a missing key is not an error")
+		// A store that is there and holds nothing is a healthy store. The two statements above are
+		// exactly what readiness used to be built on, and neither of them says this.
+		require.NoError(t, s.Health(ctx), "an empty store is still a reachable one")
+	})
+
+	t.Run("Health", func(t *testing.T) {
+		s := open(t)
+		require.NoError(t, s.Health(ctx))
+		put(t, s, "index.html", "<h1>hi</h1>", "text/html")
+		require.NoError(t, s.Health(ctx), "and a store with an object in it")
+		// Cheap enough to run at the kubelet's interval on every replica, which is what it is for.
+		for i := 0; i < 20; i++ {
+			require.NoError(t, s.Health(ctx))
+		}
 	})
 
 	t.Run("Range", func(t *testing.T) {

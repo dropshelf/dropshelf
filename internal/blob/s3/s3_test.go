@@ -3,6 +3,8 @@ package s3
 import (
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -48,6 +50,63 @@ func open(t *testing.T) blob.Store {
 }
 
 func TestConformance(t *testing.T) { blobtest.Run(t, open) }
+
+// endpoint returns the test endpoint, or skips. Split out of open because the two cases below need a
+// store pointed somewhere no bucket is, which open's cleanup could not list or empty.
+func endpoint(t *testing.T) string {
+	t.Helper()
+	e := os.Getenv("DROPSHELF_TEST_S3_ENDPOINT")
+	if e == "" {
+		t.Skip("DROPSHELF_TEST_S3_ENDPOINT is not set")
+	}
+	return e
+}
+
+func region() string {
+	if r := os.Getenv("DROPSHELF_TEST_S3_REGION"); r != "" {
+		return r
+	}
+	return "us-east-1"
+}
+
+// The defect this pins is the one readiness had: a bucket that does not exist answers HeadObject
+// with a bare 404, HEAD carries no body and so no error code, and isNotFound maps every 404 to
+// blob.ErrNotFound. So the probe read "the key is not there", treated that as a reachable store and
+// answered ready, while every upload would have failed.
+//
+// Both halves are asserted together, because the fix is only correct if it is only Health that
+// changed: a missing object still has to be a missing object for ordinary lookups.
+func TestHealthRefusesABucketThatDoesNotExist(t *testing.T) {
+	e := endpoint(t)
+	missing := "dropshelf-no-such-bucket-" + strings.ToLower(ulid.Make().String())
+	s, err := New(context.Background(), Config{Bucket: missing, Region: region(), Endpoint: e, ForcePathStyle: true, Checksums: "auto"})
+	require.NoError(t, err, "the constructor contacts no bucket, so a wrong name is not found here")
+	ctx := context.Background()
+
+	require.Error(t, s.Health(ctx), "no upload could work against this bucket, so it is not ready")
+	require.ErrorContains(t, s.Health(ctx), missing, "and the reason names the bucket")
+
+	// The answer readiness used to be built on, unchanged: this is what a missing bucket looks like
+	// through a key, and it is why the probe had to move off Head.
+	_, headErr := s.Head(ctx, "_dropshelf/readyz")
+	require.ErrorIs(t, headErr, blob.ErrNotFound, "object-level HEAD cannot tell the two apart, which is the point")
+}
+
+// The other half of the same finding: an endpoint that is not an object store's at all. This one
+// answers 404 for everything, which through Head is indistinguishable from a missing key.
+func TestHealthRefusesAnEndpointThatIsNotTheBuckets(t *testing.T) {
+	endpoint(t)
+	// A server of our own, so this case does not depend on what else is listening on the machine.
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	s, err := New(context.Background(), Config{Bucket: "dropshelf-test", Region: region(), Endpoint: srv.URL, ForcePathStyle: true, Checksums: "auto"})
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	require.Error(t, s.Health(ctx), "a 404 to everything is not a bucket")
+	_, headErr := s.Head(ctx, "_dropshelf/readyz")
+	require.ErrorIs(t, headErr, blob.ErrNotFound, "which Head reports as a missing key, as it did before")
+}
 
 // The prefix is invisible to callers: a key goes in and comes out unchanged, and List never returns
 // the prefix as part of a key.

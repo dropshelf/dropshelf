@@ -135,6 +135,23 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64, op
 	return nil
 }
 
+// Health answers only for a bucket that exists and that this client may read. HeadBucket is the one
+// operation that separates the three cases object-level HEAD folds together: it answers 200 for the
+// configured bucket, 404 for a bucket that is not there, 403 when the credentials cannot reach it,
+// and a transport error for an endpoint that is not a bucket's at all. Nothing here is mapped to
+// blob.ErrNotFound, deliberately: an absence is the failure, not the answer.
+//
+// It needs s3:ListBucket, which object-level operations do not. That is the cost of being able to
+// tell "the object is not there" from "the bucket is not there", and a deployment whose credentials
+// are scoped to objects alone will now be told it is not ready rather than told it is ready and
+// then failing every deploy.
+func (s *Store) Health(ctx context.Context) error {
+	if _, err := s.c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(s.bucket)}); err != nil {
+		return fmt.Errorf("s3: head bucket %s: %w", s.bucket, err)
+	}
+	return nil
+}
+
 func (s *Store) Head(ctx context.Context, key string) (*blob.Info, error) {
 	if err := blob.ValidateKey(key); err != nil {
 		return nil, err

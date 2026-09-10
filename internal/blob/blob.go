@@ -46,6 +46,16 @@ type Store interface {
 	Head(ctx context.Context, key string) (*Info, error)
 	Delete(ctx context.Context, keys []string) error
 	List(ctx context.Context, prefix string, fn func(Info) error) error
+	// Health establishes that the container the objects live in is there and answers this client. It
+	// is the readiness probe's, and it exists because no key-level operation can answer the
+	// question: a missing object is the ordinary case for Head, so every driver maps it to
+	// ErrNotFound, and on S3 a missing bucket and an endpoint that is not the bucket's answer a bare
+	// 404 that is indistinguishable from it. Readiness therefore passed for a bucket that did not
+	// exist while no upload could work.
+	//
+	// It must require a positive answer, never treat an absence as one, and it runs at the kubelet's
+	// interval on every replica, so it has to be one cheap call.
+	Health(ctx context.Context) error
 }
 
 // MaxKeyBytes is S3's limit and therefore ours everywhere.

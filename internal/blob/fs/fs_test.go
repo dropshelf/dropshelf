@@ -188,3 +188,33 @@ func requireNoTempFiles(t *testing.T, root string) {
 	require.NoError(t, err)
 	require.Empty(t, entries, "no scratch files left behind")
 }
+
+// Health is the readiness probe's, and what it has to catch is the root going away underneath a
+// running process: a mount that vanished, or a path replaced by a file. Head cannot, because it
+// answers ErrNotFound for both of those and for an ordinary missing object alike, which is the same
+// hole the s3 driver had.
+func TestHealthRequiresTheDirectoriesToBeThere(t *testing.T) {
+	s, root := newStore(t)
+	ctx := context.Background()
+	require.NoError(t, s.Health(ctx), "a store New has just created is healthy")
+
+	// A missing object is still a missing object and says nothing about the store.
+	_, err := s.Head(ctx, "index.html")
+	require.ErrorIs(t, err, blob.ErrNotFound)
+	require.NoError(t, s.Health(ctx))
+
+	require.NoError(t, os.RemoveAll(filepath.Join(root, objectsDir)))
+	require.Error(t, s.Health(ctx), "the objects directory is gone")
+	// And the same absence through Head, which is the answer that cannot be told apart from a
+	// missing key and is why this operation exists.
+	_, err = s.Head(ctx, "index.html")
+	require.ErrorIs(t, err, blob.ErrNotFound)
+}
+
+func TestHealthRefusesAFileWhereADirectoryBelongs(t *testing.T) {
+	s, root := newStore(t)
+	meta := filepath.Join(root, metaDir)
+	require.NoError(t, os.RemoveAll(meta))
+	require.NoError(t, os.WriteFile(meta, []byte("not a directory"), 0o600))
+	require.ErrorContains(t, s.Health(context.Background()), "not a directory")
+}

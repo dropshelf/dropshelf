@@ -156,6 +156,29 @@ func (f *FS) stat(key string) (*blob.Info, string, error) {
 	return &blob.Info{Key: key, Size: st.Size(), ContentType: string(ct), ModTime: st.ModTime()}, obj, nil
 }
 
+// Health establishes that the three directories New created are still there and are still
+// directories. That is this driver's version of "the bucket exists": a root on a mount that went
+// away, or a path replaced by a file, is the shape a missing bucket takes here, and Head would
+// report both as a missing object.
+//
+// It stops at the directory entries and does not attempt a write. The spool probe in
+// internal/server already writes a file per readiness cycle, and it does so because Docker's tmpfs
+// remount trap makes an unwritable spool a real and recurring failure; nothing analogous is known
+// for the blob root, and one stat per directory is what keeps this affordable at the kubelet's
+// interval on every replica.
+func (f *FS) Health(ctx context.Context) error {
+	for _, d := range []string{f.objects, f.meta, f.tmp} {
+		st, err := os.Stat(d)
+		if err != nil {
+			return fmt.Errorf("fs: %w", err)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("fs: %s is not a directory", d)
+		}
+	}
+	return nil
+}
+
 func (f *FS) Head(ctx context.Context, key string) (*blob.Info, error) {
 	info, _, err := f.stat(key)
 	return info, err

@@ -880,6 +880,7 @@ func (f failingBlob) Get(context.Context, string, blob.GetOptions) (*blob.Object
 func (f failingBlob) Head(context.Context, string) (*blob.Info, error)          { return nil, f.err }
 func (f failingBlob) Delete(context.Context, []string) error                    { return f.err }
 func (f failingBlob) List(context.Context, string, func(blob.Info) error) error { return f.err }
+func (f failingBlob) Health(context.Context) error                              { return f.err }
 
 // TestServeBrandedErrorAnswers pins that a visitor never meets a bare browser error string on a site
 // host. Every answer here is a person who followed a link, so every one of them is a page from

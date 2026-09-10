@@ -410,8 +410,12 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		if err := st.Ping(ctx); err != nil {
 			return fmt.Errorf("store: %w", err)
 		}
-		// A missing key is a healthy answer from a reachable store, which is all this probes.
-		if _, err := bl.Head(ctx, "_dropshelf/readyz"); err != nil && !errors.Is(err, blob.ErrNotFound) {
+		// blob.Store.Health and not a Head of a probe key. A key-level Head could not answer this:
+		// a missing object is the ordinary case, so it has to be treated as healthy, and on S3 a
+		// bucket that does not exist and an endpoint that is not the bucket's answer the same bare
+		// 404 as a missing object. So readiness answered 200 for a nonexistent bucket while every
+		// deploy would have failed. Health requires a positive answer about the container itself.
+		if err := bl.Health(ctx); err != nil {
 			return fmt.Errorf("blob: %w", err)
 		}
 		if err := spoolWritable(cfg.Server.SpoolDir); err != nil {

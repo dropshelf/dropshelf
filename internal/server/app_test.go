@@ -187,6 +187,30 @@ func TestReadyzRefusesAMissingSpool(t *testing.T) {
 	require.Contains(t, rr.Body.String(), "spool")
 }
 
+// The blob half of the same probe had the same hole the spool half was extended for. It used to read
+// one key and treat a missing object as healthy, which it has to be, so nothing it could read told
+// it apart from a store that is not there: on S3 a bucket that does not exist answers the same bare
+// 404 as a missing key, and readiness answered 200 while no upload could work. The probe asks the
+// driver about the store itself now, and the fs driver's answer is whether its directories are
+// there, which this poses by removing them.
+func TestReadyzRefusesABlobStoreThatIsGone(t *testing.T) {
+	c := devConfig(t)
+	app := buildApp(t, c)
+	require.NoError(t, os.RemoveAll(c.Storage.FS.Root))
+
+	rr := readyz(app)
+	require.Equal(t, 503, rr.Code, "a store that is not there cannot take an object")
+	require.Contains(t, rr.Body.String(), "blob", "and the body names the dependency that failed")
+}
+
+// The other side of it, so the probe is not simply strict: a store that is there and holds nothing
+// is ready, which is every instance on its first start.
+func TestReadyzAcceptsAnEmptyBlobStore(t *testing.T) {
+	app := buildApp(t, devConfig(t))
+	rr := readyz(app)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+}
+
 // The probe runs at the kubelet's interval on every replica, so what it leaves behind matters as
 // much as what it reports: the spool is a 2Gi emptyDir that a 500MB deploy needs the room in, and a
 // probe file per interval would fill it eventually.

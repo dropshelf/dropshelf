@@ -282,9 +282,19 @@ traffic of its own.
 | --- | --- |
 | `ready` | All three answered. |
 | `not ready: store: ...` | The metadata store did not answer a trivial query. Postgres unreachable, credentials wrong, connection pool exhausted. |
-| `not ready: blob: ...` | The object store did not answer a `Head` on a sentinel key. A NotFound counts as reachable, so this is a real failure: endpoint, credentials, or bucket policy. |
+| `not ready: blob: ...` | The object store did not answer for the container the objects live in: on `s3` a `HeadBucket` of `storage.s3.bucket`, on `fs` the driver's directories. A bucket name that is wrong, an endpoint that is not the bucket's, credentials that cannot reach it, or credentials without `s3:ListBucket`. |
 | `not ready: spool: ...` | `server.spoolDir` could not take a file. The rest of the line is the syscall error, usually `permission denied` or `no such file or directory`. |
 | `not ready: shutting down` | The pod has had SIGTERM and is draining on purpose. |
+
+**The bucket the probe could not see before.** The blob check used to read one key and treat a missing
+object as a reachable store, which it has to be, so nothing it could read told a healthy bucket apart
+from a bucket that is not there: on S3 a missing object, a missing bucket and an endpoint that is not
+the bucket's all answer a bare 404, and HEAD carries no body to say which. A stack with
+`storage.s3.bucket` misspelled therefore reported itself ready and stayed in rotation while every
+upload failed. It answers `not ready: blob: ... HeadBucket ... NotFound` now, and that line names the
+bucket it asked about. One consequence to know before it surprises you: `HeadBucket` needs
+`s3:ListBucket`, which object-level operations do not, so credentials scoped to `GetObject` and
+`PutObject` alone will now report not ready. Widen the policy rather than the probe.
 
 **Store versus bucket.** They fail differently and are worth telling apart before you touch anything.
 A store failure takes the dashboard and the API with it, because every request reads the user row. A
