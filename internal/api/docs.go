@@ -29,8 +29,11 @@ var docsFS embed.FS
 //	  package/dist/browser/standalone.js | cmp - s.js
 //	openssl dgst -sha384 -binary s.js | openssl base64 -A
 //
-// The next plan vendors the bundle into this embed FS, which ends the CDN dependency altogether: /docs
-// does not render on an intranet without egress until then.
+// Vendoring the bundle into this embed FS is what would end the CDN dependency altogether, and until
+// then /docs does not render on an intranet without egress. This comment used to say the next plan
+// does it. That plan has now been written and shipped and did not, which is why the deferral is
+// recorded under "Left for v1" in the Plan 3 record rather than pointed at a plan by name: a
+// deferral addressed to whoever comes next is one nobody is holding.
 const (
 	// scalarOrigin is the only origin the docs page may load a script from, and the only one named in
 	// docsCSP's script-src.
