@@ -36,8 +36,10 @@ jobs:
       # The Dockerfile is the one other place a Go version is spelled, on its build stage, and it is
       # held equal to this one by internal/toolchaincheck rather than derived from it, so raising one
       # without the other fails make test below instead of shipping a binary built on a toolchain
-      # nothing scanned. No workflow may name a Go version of its own or set GOTOOLCHAIN, which is
-      # the one input that would make setup-go fall back to the go directive.
+      # nothing scanned. No workflow may name a Go version of its own or set GOTOOLCHAIN, and the
+      # value to keep out is local: that is the one that makes setup-go read the go directive
+      # instead. Any other value still installs what the toolchain directive names, and no job here
+      # has a reason to set one at all.
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

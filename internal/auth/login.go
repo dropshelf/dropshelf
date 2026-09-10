@@ -40,6 +40,13 @@ type Login struct {
 	SessionTTL           time.Duration
 	Now                  func() time.Time
 	Log                  *slog.Logger
+	// OnUserChange drops this replica's cached copy of a user row: the same call PATCH /admin/users
+	// makes, and nil in none mode, where there is no session cache to invalidate. A login is the only
+	// path that rewrites is_admin, recomputing it from auth.admins on every sign-in, so without this
+	// call a cached row would keep the old flag for the rest of the 30 second window on the very
+	// replica that wrote the change, and a demoted admin would still be an admin for up to half a
+	// minute after their own login (spec 9.3 step 6).
+	OnUserChange func(userID string)
 }
 
 // Routes mounts the handlers. Logout is behind an Origin check because it changes state, and a page
@@ -178,6 +185,15 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 	if err != nil {
 		l.deny(w, err)
 		return
+	}
+	// The row is committed before the cache is told, the order PATCH /admin/users keeps for the same
+	// reason: the session cache's generation guard assumes it, and invalidating first would let a read
+	// already in flight seed the cache with the row this login has just replaced. ResolveUser's
+	// transaction has committed by the time it returns, so this is that point. Every successful login
+	// invalidates and not only one that moved is_admin, because this path cannot see the previous row
+	// and ResolveUser also rewrites the email and the name a principal carries.
+	if l.OnUserChange != nil {
+		l.OnUserChange(user.ID)
 	}
 	if l.Codec != nil {
 		claims := SessionClaims{UserID: user.ID, IssuedAt: now.Unix(), ExpiresAt: now.Add(l.SessionTTL).Unix()}

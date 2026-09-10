@@ -158,9 +158,11 @@ type authWiring struct {
 	// provider needs no round trip and no cookie is issued.
 	login *auth.Login
 	// sessions is nil in none mode. A non-nil one is what mounts cookie renewal over the routes that
-	// use the session, the API subtree and the dashboard, and what an admin change invalidates.
+	// use the session, the API subtree and the dashboard, and what an admin change or a login
+	// invalidates.
 	sessions *auth.SessionAuth
-	// onUserChange is nil in none mode: with no session cache there is nothing to invalidate.
+	// onUserChange is nil in none mode: with no session cache there is nothing to invalidate. Both
+	// paths that write a user row are handed it, the admin endpoint and the login.
 	onUserChange func(userID string)
 }
 
@@ -213,10 +215,13 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base str
 	default:
 		return nil, fmt.Errorf("unknown auth.provider %q", cfg.Auth.Provider)
 	}
+	// The login gets the same invalidation the admin endpoint gets. It is the only path that rewrites
+	// is_admin, so without it a demotion this replica itself wrote at the user's own login would sit
+	// behind a stale cached row for the rest of the 30 second window.
 	w.login = &auth.Login{Provider: provider, Codec: codec, Store: st, Admins: cfg.Auth.Admins,
 		AllowedEmailDomains: cfg.Auth.OIDC.AllowedEmailDomains, RequireVerifiedEmail: cfg.Auth.OIDC.RequireVerifiedEmail,
 		PublicBaseURL: base, BaseDomain: cfg.Server.BaseDomain, SessionTTL: cfg.Auth.Session.TTL.D(),
-		Now: now, Log: authLog}
+		Now: now, Log: authLog, OnUserChange: w.onUserChange}
 	return &w, nil
 }
 

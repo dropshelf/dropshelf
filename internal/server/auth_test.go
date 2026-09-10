@@ -18,6 +18,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth/authtest"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/serve"
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
 const (
@@ -107,12 +108,7 @@ func sessionHeaders(c *http.Cookie, contentType string) map[string]string {
 func TestBuildAuthPopulatesTheLoggers(t *testing.T) {
 	newWiring := func(t *testing.T, ctx context.Context, c *config.Config) *authWiring {
 		t.Helper()
-		st, err := OpenStore(c)
-		require.NoError(t, err)
-		t.Cleanup(func() { require.NoError(t, st.Close()) })
-		require.NoError(t, st.Migrate(context.Background()))
-		w, err := buildAuth(ctx, c, st, publicBaseURL(c), time.Now, quietLogger())
-		require.NoError(t, err)
+		w, _ := wiringWithStore(t, ctx, c)
 		return w
 	}
 
@@ -141,6 +137,71 @@ func TestBuildAuthPopulatesTheLoggers(t *testing.T) {
 		require.NotNil(t, w.login.Log)
 		require.NotNil(t, w.onUserChange)
 	})
+}
+
+// TestBuildAuthGivesTheLoginTheSessionInvalidation pins the wiring the login path depends on: the
+// hook it is handed is this replica's session cache invalidation, the same one PATCH /admin/users
+// gets. A login is the only path that rewrites is_admin, so a hook left nil, or pointing at something
+// that is not this cache, would leave a demoted admin holding the privilege for the rest of the 30
+// second window on the replica that wrote the demotion. internal/auth covers the login calling it;
+// this covers buildAuth handing over the right one.
+func TestBuildAuthGivesTheLoginTheSessionInvalidation(t *testing.T) {
+	t.Run("none", func(t *testing.T) {
+		c := devConfig(t)
+		w, _ := wiringWithStore(t, context.Background(), c)
+		require.Nil(t, w.login.OnUserChange, "no session cache in none mode, so a login has nothing to invalidate")
+	})
+
+	t.Run("oidc", func(t *testing.T) {
+		iss := authtest.New(t)
+		c := devConfig(t)
+		c.Auth.Provider = "oidc"
+		c.Auth.OIDC = iss.Config()
+		c.Auth.Session.Secrets = []string{"0123456789abcdef0123456789abcdef"}
+		require.NoError(t, config.Validate(c))
+		w, st := wiringWithStore(t, oidc.ClientContext(context.Background(), iss.Client()), c)
+		require.NotNil(t, w.login.OnUserChange)
+
+		ctx := context.Background()
+		now := time.Now()
+		u := &store.User{ID: "U", Email: "u@example.com", Name: "U", IsAdmin: true, CreatedAt: now, LastLoginAt: now}
+		require.NoError(t, st.Users().Create(ctx, u))
+		claims := auth.SessionClaims{UserID: u.ID, IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+		sealed, err := w.sessions.Codec.Seal(auth.CookieSession, claims)
+		require.NoError(t, err)
+		request := func() *http.Request {
+			r := httptest.NewRequest("GET", "http://"+controlHost+"/api/v1/me", nil)
+			r.AddCookie(&http.Cookie{Name: w.sessions.Codec.Name(auth.CookieSession), Value: sealed})
+			return r
+		}
+		p, err := w.sessions.Authenticate(request())
+		require.NoError(t, err)
+		require.True(t, p.Admin, "the row says admin, and this read caches it")
+
+		u.IsAdmin = false
+		require.NoError(t, st.Users().UpdateProfile(ctx, u))
+		p, err = w.sessions.Authenticate(request())
+		require.NoError(t, err)
+		require.True(t, p.Admin, "the cache still holds the old row, so the call below is what matters")
+
+		w.login.OnUserChange(u.ID)
+		p, err = w.sessions.Authenticate(request())
+		require.NoError(t, err)
+		require.False(t, p.Admin, "the login's hook is this session cache's own Invalidate")
+	})
+}
+
+// wiringWithStore builds the auth wiring over a store the caller can write to, which is what a test
+// about cache invalidation needs: the same rows the authenticators read.
+func wiringWithStore(t *testing.T, ctx context.Context, c *config.Config) (*authWiring, store.Store) {
+	t.Helper()
+	st, err := OpenStore(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	require.NoError(t, st.Migrate(context.Background()))
+	w, err := buildAuth(ctx, c, st, publicBaseURL(c), time.Now, quietLogger())
+	require.NoError(t, err)
+	return w, st
 }
 
 func TestOIDCLoginSessionAndSites(t *testing.T) {

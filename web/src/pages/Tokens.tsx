@@ -38,8 +38,8 @@ function lifetimes(rules: Instance['tokens']): string[] {
   const offered = under.length > 0 ? under : [rules.maxTTL]
   if (!offered.includes(rules.defaultTTL)) offered.push(rules.defaultTTL)
   // In order of length. A lifetime msOf cannot read makes this comparator answer NaN, which sort
-  // treats as a tie rather than as an ordering, so such a value keeps the position it was appended
-  // at instead of sorting anywhere in particular. That is a statement about what would happen and
+  // treats as a tie rather than as an ordering, so such a value keeps its insertion position
+  // instead of sorting anywhere in particular. That is a statement about what would happen and
   // not about what does: the only two values that reach here are the instance's ceiling and its
   // default, and the parser reads every shape internal/config can emit for either, so a conforming
   // server cannot produce one. If that ever stops being true, the fix is a total ordering here and

@@ -14,7 +14,8 @@ import (
 
 // userCacheTTL is how long a user row is trusted before it is re-read on the control plane (spec 9.3
 // step 6). Disabling a user or changing the admin flag takes effect within this window everywhere, and
-// at once on the replica that made the change, which calls Invalidate.
+// at once on the replica that made the change, which calls Invalidate. Both writers of a user row do:
+// PATCH /admin/users owns disabled_at, and a login is the only path that rewrites is_admin.
 const userCacheTTL = 30 * time.Second
 
 type cachedUser struct {

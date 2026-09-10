@@ -117,13 +117,16 @@ patched copy would silently serve stale values to whoever edited the wrong one. 
 the OIDC issuer and client id, and `auth.admins.emails`.
 
 **Step one and a half, the image.** `deploy/k8s/base/kustomization.yaml` pins the tag in its `images`
-block, and it names a version rather than `:latest` on purpose: with a moving tag Kubernetes defaults
-`imagePullPolicy` to `Always`, so a node reschedule pulls whatever that tag points at now onto a
-replica set still running the old binary, which is the mixed-version rollout the N-1 rule in section 8
-forbids, arrived at without anybody deploying anything. Set `newTag` to the release you intend before
-the first apply. `make k8s-render` refuses a floating tag, `latest` among them, so this cannot drift
-back unnoticed; a digest is accepted, and so is any version scheme of your own. If the image lives
-somewhere other than this repository's registry, set `newName` in the same block.
+block, and it names a version rather than a tag a later release can be republished under on purpose.
+With `:latest`, or with no tag at all, Kubernetes defaults `imagePullPolicy` to `Always`, so a node
+reschedule pulls whatever that tag points at now onto a replica set still running the old binary. A
+moving tag under another name, `:dev` or `:edge`, defaults to `IfNotPresent` instead and arrives at
+the same place by a different route: a node with nothing cached pulls the tag as it is that moment.
+Either way that is the mixed-version rollout the N-1 rule in section 8 forbids, arrived at without
+anybody deploying anything. Set `newTag` to the release you intend before the first apply.
+`make k8s-render` refuses a floating tag, `latest` among them, so this cannot drift back unnoticed; a
+digest is accepted, and so is any version scheme of your own. If the image lives somewhere other than
+this repository's registry, set `newName` in the same block.
 
 **Step two, the namespace.** Nothing has created it yet. The base declares it and the overlay you
 apply in step four brings it with it, but the Secret in step three goes into that namespace and has

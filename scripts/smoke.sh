@@ -9,9 +9,10 @@
 set -euo pipefail
 
 # Overridable, with the two ports this script has always used as the defaults. They are deliberately
-# not 8080 and 9090, so a smoke run does not fight the Compose stack on its defaults; but they are
-# also exactly the pair that stack moves to on a machine where 8080 is taken, so a stack shifted up
-# and a smoke run would collide with no way to separate them. One variable each is the way out.
+# not 8080 and 9090, so a smoke run does not fight the Compose stack on its defaults; but nothing
+# stops an operator whose 8080 is taken from choosing exactly this pair for that stack instead, and
+# then the shifted stack and a smoke run collide with no way to separate them. One variable each is
+# the way out.
 PORT="${PORT:-18080}"
 METRICS_PORT="${METRICS_PORT:-19090}"
 BASE="http://drop.localhost:$PORT"

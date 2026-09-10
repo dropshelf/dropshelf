@@ -499,6 +499,81 @@ func TestLoginCanonicalisesTheAddressBeforeEveryGate(t *testing.T) {
 	require.True(t, u.IsAdmin, "and matched against the admin list in the same form")
 }
 
+// A login is the only path that rewrites is_admin, recomputing it from auth.admins on every sign-in,
+// and the control plane trusts a cached user row for 30 seconds. Spec 9.3 step 6 and the README both
+// say a change to the flag takes effect at once on the replica that made it, so the login has to
+// invalidate the way PATCH /admin/users does. Plan 2 closed this race for the admin endpoint and did
+// not reach here, which left the case that reasoning was about: a demoted admin keeping the privilege
+// for half a minute after their own login. The clock stands still in both halves below, so the cache
+// is the only thing that can answer and the invalidation is the only difference between them.
+func TestLoginInvalidatesTheUserCacheSoADemotionIsImmediate(t *testing.T) {
+	ctx := context.Background()
+	// signIn drives a whole browser login and returns the user id out of the session cookie it issued.
+	signIn := func(t *testing.T, f *loginFixture) string {
+		t.Helper()
+		rr := f.completeBrowserLogin(t, "")
+		require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+		sealed := cookieNames(rr)["__Host-dropshelf_session"]
+		require.NotNil(t, sealed, "the login issued a session")
+		var claims SessionClaims
+		require.NoError(t, f.codec.Open(CookieSession, sealed.Value, &claims))
+		return claims.UserID
+	}
+	// isAdmin asks the control-plane authenticator what this user is now, which is the read the cache
+	// answers and the read every authorization decision is made from.
+	isAdmin := func(t *testing.T, f *loginFixture, s *SessionAuth, id string) bool {
+		t.Helper()
+		claims := SessionClaims{UserID: id, IssuedAt: f.now.Unix(), ExpiresAt: f.now.Add(time.Hour).Unix()}
+		p, err := s.Authenticate(withSession(t, f.codec, claims))
+		require.NoError(t, err)
+		return p.Admin
+	}
+	sessionsFor := func(f *loginFixture) *SessionAuth {
+		return &SessionAuth{Codec: f.codec, Store: f.st, TTL: time.Hour, Now: func() time.Time { return f.now }}
+	}
+
+	t.Run("uninvalidated, the cached row keeps the privilege for the whole window", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{Emails: []string{"arman@example.com"}})
+		s := sessionsFor(f)
+		id := signIn(t, f)
+		require.True(t, isAdmin(t, f, s, id), "the row says admin, and this read caches it")
+
+		// The operator takes the address out of auth.admins, and the user signs in again.
+		f.login.Admins = config.AdminsConfig{}
+		require.Equal(t, id, signIn(t, f), "the same subject, so the same account")
+		u, err := f.st.Users().Get(ctx, id)
+		require.NoError(t, err)
+		require.False(t, u.IsAdmin, "the login wrote the demotion, so the cache is what answers below")
+		require.True(t, isAdmin(t, f, s, id), "and it answers admin: this is the defect")
+
+		f.now = f.now.Add(31 * time.Second)
+		require.False(t, isAdmin(t, f, s, id), "nothing but the 30 second window ended it")
+	})
+
+	t.Run("invalidated, the request after the login is not an admin", func(t *testing.T) {
+		f := newLoginFixture(t, config.AdminsConfig{Emails: []string{"arman@example.com"}})
+		s := sessionsFor(f)
+		// Reading the row from inside the hook is what pins the order: ResolveUser's transaction has
+		// committed before the cache is told, so a read racing the invalidation cannot seed it with the
+		// row this login replaced.
+		var committed []bool
+		f.login.OnUserChange = func(userID string) {
+			u, err := f.st.Users().Get(ctx, userID)
+			require.NoError(t, err)
+			committed = append(committed, u.IsAdmin)
+			s.Invalidate(userID)
+		}
+		id := signIn(t, f)
+		require.True(t, isAdmin(t, f, s, id), "still an admin, and cached as one")
+
+		f.login.Admins = config.AdminsConfig{}
+		require.Equal(t, id, signIn(t, f))
+		require.Equal(t, []bool{true, false}, committed, "each invalidation saw the login's own write")
+		require.False(t, isAdmin(t, f, s, id), "the demotion is immediate")
+		require.Equal(t, T0, f.now, "with the clock where it started, so no window was waited out")
+	})
+}
+
 func TestLoginDropsForeignReturnURL(t *testing.T) {
 	f := newLoginFixture(t, config.AdminsConfig{})
 	rr := f.completeBrowserLogin(t, "https://evil.example.com/steal")
