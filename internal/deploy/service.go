@@ -62,6 +62,13 @@ const defaultLeaseTTL = 2 * time.Minute
 // RunTimeout passed still has to have its row marked and its objects removed, and a cancelled context
 // would skip both. They are separate budgets because the usual reason a deploy fails is the blob
 // store misbehaving, and a List that hangs must not spend the row's time as well as its own.
+//
+// rowTimeout is granted per write and not once for the whole path, which is the same reasoning one
+// step smaller. The deploy row and the site row are written for different reasons, and a store slow
+// enough to time out the first write is precisely the store the second has to survive: on a shared
+// budget the slug write would be handed a context that is already done, so database/sql would return
+// the deadline before the statement was sent and the name would stay taken. That is the one shape
+// nothing else frees the name on, which is what makes a budget each worth its two lines.
 const (
 	rowTimeout     = 5 * time.Second
 	cleanupTimeout = 30 * time.Second
@@ -675,9 +682,10 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 
 // fail is spec section 9.1 step 10. The row goes first, on its own budget: it carries the real cause,
 // it is what the browser is polling, and the failure it records is most often the blob store
-// misbehaving, so a cleanup sharing its deadline is exactly how the cause gets lost. The order
-// orphans nothing: a failed row with purged_at null is what the janitor's purge pass claims, so an
-// interrupted cleanup becomes its work rather than a leak.
+// misbehaving, so a cleanup sharing its deadline is exactly how the cause gets lost. Every write
+// here has a budget of its own for that same reason, the slug write included; rowTimeout says why.
+// The order orphans nothing: a failed row with purged_at null is what the janitor's purge pass
+// claims, so an interrupted cleanup becomes its work rather than a leak.
 func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bool, cause error) {
 	now := s.Now()
 	ctx, cancel := context.WithTimeout(parent, rowTimeout)
@@ -771,9 +779,18 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 			published = s.publishedSince(ctx, deployID, cause)
 		}
 	}
+	cancel()
 	if isNew && !published {
 		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
 		// rather than waiting for its retention window.
+		//
+		// It runs on a budget of its own, and for the same reason the object delete below does rather
+		// than as a formality. The deploy row's context above has just been spent by the transition,
+		// and the case that spends all of it is a store that stopped answering, which is exactly the
+		// lost-response shape the uncertain arm is for. Sharing that context would hand this write a
+		// context that is already done, so it would report the deadline without reaching the database
+		// and free nothing on its most likely trigger, which is how a recovery comes to read as
+		// working forever.
 		//
 		// Whether it published is the statement's own condition and not this handler's to decide,
 		// even with the switch above: the two are separate writes, so a redeploy can publish between
@@ -793,7 +810,9 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// statement waits and then evaluates its condition against the row the flip left; on SQLite a
 		// write transaction is exclusive, so the two never overlap at all. There is no interleaving on
 		// either driver that ends with a soft-deleted site pointing at a live deploy.
-		freed, err := s.Store.Sites().SoftDeleteUnpublished(ctx, siteID, store.ReasonFailedFirstDeploy, now)
+		slugCtx, slugCancel := context.WithTimeout(parent, rowTimeout)
+		freed, err := s.Store.Sites().SoftDeleteUnpublished(slugCtx, siteID, store.ReasonFailedFirstDeploy, now)
+		slugCancel()
 		if err != nil {
 			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
 		} else if !freed {
@@ -801,7 +820,6 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 				"site", siteID, "deploy", deployID)
 		}
 	}
-	cancel()
 	if published || uncertain {
 		return
 	}
@@ -811,8 +829,9 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	// overtaken afterwards either. Failed is terminal, and both writes that can take this row out of
 	// pending are conditional on status = 'pending' in the statement, so at most one of them fires
 	// whatever the order. For this run's own flip the order is fixed as well, and it is the reverse of
-	// what this comment used to claim: run calls fail only once flip has returned, so the flip's
-	// statement executed first and a write that fired here is one that fired after the flip's did not.
+	// what this comment used to claim: run calls fail only once flip has returned, so any statement
+	// the flip made executed first, and on an upload error or a lost lease it made none. Either way a
+	// write that fired here is one that fired after the flip's did not.
 	// A flip that meets failed at its own conditional write and refuses is the janitor-claimed case,
 	// which reaper.failAbandoned documents: the janitor writes failed while another replica is still
 	// uploading, and that run's flip is the one that finds it.

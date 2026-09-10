@@ -110,13 +110,21 @@ func (d *janitorFirstRepo) Update(ctx context.Context, dep *store.Deploy) error 
 // not fire, which is decided by re-reading the row, and blindAfter is what takes that read away.
 // Either way nobody knows what the row says.
 //
-// Only those two calls are affected, so it composes with a posed read, and it counts the writes the
-// failure path attempted afterwards: an unknown outcome is meant to stop the handler, not to be
-// worked around.
+// spendBudget is that first shape arriving the slow way, and it is a third shape rather than a
+// flavour of the first: the write waits out the context it was given and then reports its deadline,
+// which is what a row write does against a store that has stopped answering rather than refused.
+// What the handler is left with afterwards is not just an error but a spent budget, and a write that
+// has to run after it either has one of its own or has nothing.
+//
+// Only the deploy read and the conditional write are posed, so it composes with a posed read, and
+// it counts the writes the failure path attempted afterwards: an unknown outcome is meant to stop
+// the handler, not to be worked around.
 type unknownOutcome struct {
 	store.Store
 	err         error
 	blindAfter  error
+	spendBudget bool
+	deadline    atomic.Bool // set when the write really did end on a deadline rather than some other way
 	transitions atomic.Int32
 	siteWrites  atomic.Int32
 }
@@ -143,6 +151,15 @@ func (d *unknownOutcomeDeploys) Get(ctx context.Context, id string) (*store.Depl
 
 func (d *unknownOutcomeDeploys) Transition(ctx context.Context, dep *store.Deploy, from store.DeployStatus) (bool, error) {
 	d.owner.transitions.Add(1)
+	if d.owner.spendBudget {
+		// Waiting the context out is the point rather than a delay: what the write leaves behind is a
+		// budget with nothing in it, and the deadline it reports is the error database/sql returns
+		// once the deadline has passed. The wait ends because the handler's own timeout fires, so a
+		// handler that opened no timeout would hang here and say so as a test that never finishes.
+		<-ctx.Done()
+		d.owner.deadline.Store(errors.Is(ctx.Err(), context.DeadlineExceeded))
+		return false, ctx.Err()
+	}
 	return false, d.owner.err
 }
 
@@ -746,7 +763,7 @@ func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, s
 //
 // It does not count the slug write, because the two tests do not reach that arm the same way and the
 // counter says which reason stopped them. Each asserts its own count.
-func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result, u *unknownOutcome) {
+func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result) {
 	t.Helper()
 	ctx := context.Background()
 	_, err := e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
@@ -786,7 +803,7 @@ func TestFailureDeletesNothingWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
 		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
 	require.Equal(t, int32(1), unknown.siteWrites.Load(),
 		"an unknown outcome does not gate the slug write, because the two statements cannot both apply: what refuses it here is the condition in the statement, and a first deploy that really did fail gets its slug back")
-	requireNothingWasCleanedUp(t, e, res, unknown)
+	requireNothingWasCleanedUp(t, e, res)
 }
 
 // The other way an outcome is unknown, and the branch the reviewer asked to have checked as well. A
@@ -804,7 +821,106 @@ func TestFailureDeletesNothingWhenAWriteThatDidNotFireCannotBeReRead(t *testing.
 	require.Equal(t, int32(1), unknown.transitions.Load(), "the handler has to have reached the conditional write")
 	require.Equal(t, int32(0), unknown.siteWrites.Load(),
 		"and this one stops an arm earlier than the test above: a re-read that cannot be made answers published, which is the guard on the slug write as much as on the objects")
-	requireNothingWasCleanedUp(t, e, res, unknown)
+	requireNothingWasCleanedUp(t, e, res)
+}
+
+// aPinnedFirstDeployWhoseFailureCannotBeRecorded is the other side of aLiveDeployReadAsPending, and
+// the two together are the whole of the uncertain arm: there the deploy really had published and
+// nothing may be touched, here it really had not and the name is the handler's to free.
+//
+// Everything is real. The site is a first deploy under a pinned policy, which is the case where
+// nothing else would ever free the name: expires_at is null, ClaimExpired selects on it, and the
+// deploy row's own recovery removes objects rather than names. Only the manifest write fails, so the
+// entry is genuinely in the store when the failure path starts and there is something a cleanup
+// could wrongly have removed. The store double sits over the real store from before the run, so the
+// deploy row, the site row and the slug write are all the production statements.
+func aPinnedFirstDeployWhoseFailureCannotBeRecorded(t *testing.T, e *env, unknown *unknownOutcome, slugName string) *Result {
+	t.Helper()
+	e.blob.Fail(errors.New("bucket on fire"), "manifest.json")
+	e.svc.Store = unknown
+
+	res, err := e.create(t, e.user, slugName, "pinned", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	require.Nil(t, res.Site.CurrentDeployID, "nothing has published this name")
+	require.Nil(t, res.Site.ExpiresAt, "and pinned retention is what leaves the failure path as its only recovery")
+	e.svc.Wait()
+
+	require.Equal(t, int32(1), unknown.transitions.Load(),
+		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
+	require.Equal(t, int32(1), unknown.siteWrites.Load(), "and then the slug write, which an unknown outcome does not gate")
+	return res
+}
+
+// requireTheNameWasFreed is the invariant of both tests below: the site is soft-deleted with the
+// first-deploy reason and its slug resolves to nothing, while the deploy row and the objects are
+// left exactly as the janitor expects to find them. Freeing the name and cleaning up are separate
+// decisions made from separate facts, and this asserts both halves so that a change which conflated
+// them again fails here rather than in a support ticket.
+func requireTheNameWasFreed(t *testing.T, e *env, res *Result, slugName string) {
+	t.Helper()
+	ctx := context.Background()
+	_, err := e.st.Sites().GetBySlug(ctx, slugName)
+	require.ErrorIs(t, err, store.ErrNotFound, "the name a first deploy never published is free again")
+	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.NoError(t, err)
+	require.NotNil(t, site.DeletedAt, "and the row says who freed it")
+	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
+	require.Nil(t, site.CurrentDeployID)
+
+	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPending, d.Status, "the deploy row is left exactly as the janitor expects to find it")
+	require.NotNil(t, d.LeaseUntil, "the lease is what the janitor waits out")
+	var n int
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.Equal(t, 1, n, "an unknown outcome removes no objects: the janitor's purge pass does that")
+}
+
+// The recovery itself, driven end to end on a deploy that really did fail. The two tests above prove
+// what the uncertain arm does not touch, and one more proves the write is reached, but the thing the
+// whole finding was about is this: a first deploy on a pinned site whose failure could not be
+// recorded still gives its name back, because the site row's condition is what decides that and not
+// the deploy's status. Nothing else would give it back. The name would sit there until its owner
+// deleted the site by hand, over a deploy that never published a byte.
+func TestFailureFreesThePinnedNameWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
+	e := newEnv(t, 4)
+	unknown := &unknownOutcome{Store: e.st, err: errors.New("store unreachable")}
+	res := aPinnedFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "orphan")
+	requireTheNameWasFreed(t, e, res, "orphan")
+
+	// Free in the sense that matters: somebody can take it. GetBySlug answering ErrNotFound is the
+	// same contract Create's availability check reads, and this is that check making the answer count.
+	e.svc.Store = e.st
+	e.blob.Fail(nil, "")
+	again, err := e.create(t, e.user, "orphan", "pinned", zfile{name: "index.html", body: "v2"})
+	require.NoError(t, err, "the name the failed deploy held is available again")
+	e.svc.Wait()
+	live, err := e.st.Sites().GetBySlug(context.Background(), "orphan")
+	require.NoError(t, err)
+	require.Equal(t, again.Site.ID, live.ID, "and it is the new site that holds it")
+	require.NotNil(t, live.CurrentDeployID, "which published in the ordinary way")
+}
+
+// The same recovery on the shape most likely to have caused it, which is the shape it used to skip.
+// A store that has stopped answering does not fail a write promptly, it fails it by spending the
+// whole budget, and that is the same trouble that makes the outcome uncertain in the first place. The
+// slug write used to run on the deploy row's context, which the transition had just spent, so
+// database/sql returned the deadline before the statement was sent: the name stayed taken on
+// precisely the timeout the recovery exists for, and the log line said the store was unreachable
+// rather than that a recovery had been skipped. The write has a budget of its own now.
+//
+// It costs the real five seconds, because the budget under test is the production one and shrinking
+// it would mean a seam in production that nothing but this test would ever set. The wait is bounded
+// by that budget rather than by a sleep, and a handler that opened no budget for the transition at
+// all would hang here instead of passing.
+func TestFailureFreesThePinnedNameWhenTheTransitionSpendsTheWholeRowBudget(t *testing.T) {
+	e := newEnv(t, 4)
+	unknown := &unknownOutcome{Store: e.st, spendBudget: true}
+	res := aPinnedFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "timedout")
+
+	require.True(t, unknown.deadline.Load(),
+		"the transition ended on its deadline, which is what makes this the timed-out shape rather than a prompt error")
+	requireTheNameWasFreed(t, e, res, "timedout")
 }
 
 // The janitor gets to a deploy whose lease lapsed first, and its row then carries the cause and, once
