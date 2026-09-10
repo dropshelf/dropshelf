@@ -1,3 +1,4 @@
+import { isDeployAccepted } from './types'
 import type { DeployAccepted, Problem } from './types'
 
 /** ApiError carries the RFC 9457 body the server answered with. */
@@ -69,10 +70,11 @@ export type UploadOptions = { path: string; body: Blob; onProgress?: (sent: numb
  * answer are all one thing: nothing here knows whether a deploy exists, and saying either that it
  * failed or that it was cancelled would be a claim about the server that the client cannot make.
  *
- * `accepted` separates the one case that is not in doubt. A 202 whose body could not be parsed is an
- * explicit acceptance: the deploy exists and is being published, and what was lost is only the id and
- * the site that came with it. Everything else, a transport failure and a cancel after the body was
- * fully sent, leaves even that open.
+ * `accepted` separates the one case that is not in doubt. A 202 whose body could not be read is an
+ * explicit acceptance: the server writes that status only after the rows are committed, so the deploy
+ * exists and is being published, and what was lost is only the id and the site that came with it.
+ * Everything else, a transport failure and a cancel after the body was fully sent, leaves even that
+ * open.
  *
  * A refusal is not this. A status the server chose, a 409 for a taken name or a 422 for a zip it
  * would not have, is an answer, and it stays an ApiError and a failure.
@@ -118,13 +120,22 @@ export function upload(opts: UploadOptions): Promise<DeployAccepted> {
     xhr.onload = () => {
       if (xhr.status === 202) {
         // The deploy exists either way once the server has accepted it, so an answer that cannot be
-        // parsed is reported rather than thrown out of the event handler, which would leave this
+        // read is reported rather than thrown out of the event handler, which would leave this
         // promise pending for the life of the page.
+        //
+        // Cannot be read is a question about the shape and not only about the syntax: a body of `{}`
+        // is valid JSON and is not a deploy, and resolving it hands the flow an acceptance with
+        // nothing in it, which the flow then reports as a deploy that failed. Both halves of that
+        // answer, the one that is not JSON and the one that is JSON but not a deploy, are the same
+        // thing: an acceptance whose details are unknown.
+        let body: unknown
         try {
-          resolve(JSON.parse(xhr.responseText) as DeployAccepted)
+          body = JSON.parse(xhr.responseText)
         } catch {
-          reject(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
+          body = null
         }
+        if (isDeployAccepted(body)) resolve(body)
+        else reject(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
         return
       }
       reject(new ApiError(problemFrom(xhr.responseText, xhr.status, xhr.statusText)))

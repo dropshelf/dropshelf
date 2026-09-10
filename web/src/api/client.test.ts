@@ -137,6 +137,42 @@ describe('upload', () => {
     expect(err.message).toContain('could not be read')
   })
 
+  // The other half of the same answer, and the one that used to get through: valid JSON that is not
+  // a deploy. It resolved, and the flow then read a status off nothing and reported the type error
+  // as a deploy that had failed, which put the unsafe retry back in front of the reader. Both halves
+  // are one thing, an acceptance whose details are unknown.
+  test.each([
+    ['an empty object', '{}'],
+    ['a proxy answering for itself', '{"status":"accepted"}'],
+    ['an acceptance with no site', '{"deploy":{"id":"D","status":"pending"}}'],
+    ['a deploy with no id', '{"deploy":{"status":"pending"},"site":{"slug":"x"}}'],
+    ['a deploy with no status', '{"deploy":{"id":"D"},"site":{"slug":"x"}}'],
+  ])('an accepted answer that is JSON but not a deploy is an acceptance with no detail: %s', async (_case, body) => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const xhr = FakeXHR.last!
+    xhr.status = 202
+    xhr.responseText = body
+    xhr.onload!()
+    const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
+    expect(err).toBeInstanceOf(UploadUnresolved)
+    expect(err.accepted).toBe(true)
+    expect(err.message).toContain('could not be read')
+  })
+
+  // The check is what the flow steers by and not every field the server sends, so an acceptance that
+  // carries a deploy to follow is followed even if something the cards only print is missing:
+  // discarding it would leave a live deploy nobody can watch.
+  test('an accepted answer with a deploy to follow resolves even without the site address', async () => {
+    vi.stubGlobal('XMLHttpRequest', FakeXHR)
+    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const xhr = FakeXHR.last!
+    xhr.status = 202
+    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, site: { slug: 'x' } })
+    xhr.onload!()
+    expect((await p).deploy.id).toBe('D')
+  })
+
   // The server can take an upload and start publishing before the answer reaches the browser, so a
   // lost connection says nothing about whether a deploy exists. It used to say the upload did not
   // reach the server, which is a claim about the server this side cannot make.

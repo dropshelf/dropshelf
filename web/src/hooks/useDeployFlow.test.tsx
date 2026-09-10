@@ -169,6 +169,25 @@ test('a status this dashboard does not know ends the flow rather than polling on
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
 })
 
+// A poll answer this flow cannot read is not the server saying the deploy did not go live. Reading a
+// missing status as a failure announces an outcome out of an answer nobody could read, which is the
+// same mistake the acceptance check above removes, one step later: so it is asked again, and then
+// reported as watching stopped, which is the phase that claims nothing.
+test('a poll answer that is not a deploy stops watching rather than claiming a failure', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockResolvedValue({})
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('unwatched'), { timeout: 5000 })
+  expect(result.current.phase).toMatchObject({
+    // The deploy the 202 named, not the answer that could not be read: that id is still how the
+    // reader goes and looks.
+    deploy: { id: 'D', status: 'pending' },
+    reason: expect.stringContaining('could not read as a deploy'),
+  })
+  expect(vi.mocked(api).mock.calls.length).toBeGreaterThan(1)
+})
+
 test('a zip that fails reports its own error and never uploads', async () => {
   vi.mocked(zipFiles).mockRejectedValue(new Error('The zip worker failed.'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })

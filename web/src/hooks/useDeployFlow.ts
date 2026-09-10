@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { keys } from '../api/queries'
+import { isDeploy } from '../api/types'
 import type { Deploy, Site } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
@@ -230,7 +231,13 @@ export function useDeployFlow() {
       let failures = 0
       while (deploy.status === 'pending') {
         try {
-          deploy = await api<Deploy>(`/api/v1/deploys/${encodeURIComponent(deploy.id)}?wait=${POLL_WAIT}`, { signal: ac.signal })
+          const answer = await api<unknown>(`/api/v1/deploys/${encodeURIComponent(deploy.id)}?wait=${POLL_WAIT}`, { signal: ac.signal })
+          // An answer this flow cannot read is not an answer about the deploy, so it is thrown into
+          // the same arm as a request that never arrived: asked again, and then reported as watching
+          // stopped. Reading a missing status as a deploy that did not go live would be the same
+          // mistake in the other direction, announcing a failure the server never declared.
+          if (!isDeploy(answer)) throw new Error('The server answered with something this page could not read as a deploy.')
+          deploy = answer
           failures = 0
         } catch (e) {
           if (isAbort(e)) throw e
