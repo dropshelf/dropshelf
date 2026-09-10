@@ -64,12 +64,19 @@ func NewBarrier() *Barrier {
 // Wait parks until Release, or until ctx is done, which it reports rather than swallows. The
 // production code a barrier is planted in has a context for a reason: a held deploy that a shutdown
 // cancels has to give up here, exactly as it would against a blob store that honours its context.
+//
+// Cancellation wins over an open barrier, and that is not a preference between two ready cases: it
+// is the whole of what Gap.Stop is for. Stop cancels and then releases both barriers, so after it
+// both channels are ready and a select would pick between them at random. A waiter arriving then
+// would succeed half the time, and what it would go on to do is run the second operation against a
+// store whose cleanup is dropping the schema. So the open case reports ctx.Err(), which is nil on
+// every path where nothing was cancelled and is the reason Stop's order means anything.
 func (b *Barrier) Wait(ctx context.Context) error {
 	b.reached.Store(true)
 	b.arrivedOnce.Do(func() { close(b.arrived) })
 	select {
 	case <-b.open:
-		return nil
+		return ctx.Err()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -109,8 +116,9 @@ func (b *Barrier) Reached() bool { return b.reached.Load() }
 // fix serialises the two, which is what it is for, and the test completes and reports on the outcome
 // instead of hanging.
 //
-// The bound is never reached on a head that has the defect, which is what keeps the reproduction
-// deterministic: nothing here is timing until the interleaving has already been made impossible.
+// What the bound is and is not a guarantee of is in NewGap's comment, and it is worth reading before
+// writing a test on this: the ordering here is a rendezvous, and the bound is the one duration the
+// package depends on.
 type Gap struct {
 	open        *Barrier
 	filled      *Barrier
@@ -137,8 +145,15 @@ type Gap struct {
 // repository now do. So it stays generous rather than long, and this comment rather than the number
 // is the correction.
 //
-// It is never reached on a head that has the defect, which is what keeps a reproduction
-// deterministic: nothing here is timing until the interleaving has already been made impossible.
+// What it is not is a guarantee, and this comment has twice said otherwise. On a head that has the
+// defect the other operation only has to commit a handful of indexed row writes, so reaching the
+// bound there takes an unrelated scheduling or backend delay, and that is possible rather than
+// impossible: what it produces is the two operations serialised instead of interleaved, which is a
+// defective head passing its own reproduction. So the ordering here is deterministic and the timing
+// is not. The witness against a pass of that kind is Interleaved, which a test that has to establish
+// the defect is reachable asserts rather than branches on, and Reached, which says the hook fired at
+// all. A test that only branches on Interleaved is choosing to pass either way, and on a defective
+// head that is a residual risk it is accepting.
 func NewGap(bound time.Duration) *Gap {
 	ctx, cancel := context.WithTimeout(context.Background(), bound)
 	return &Gap{open: NewBarrier(), filled: NewBarrier(), ctx: ctx, cancel: cancel}
@@ -178,6 +193,11 @@ func (g *Gap) Interleaved() bool { return g.interleaved.Load() }
 // schema the operations are working against. Cancelling first makes Await report an error, so a
 // second operation that had not started does not start at all. Releasing first would let it run
 // against a store being torn down and report that instead of the failure the test came with.
+//
+// The order alone is not enough, and this is the second attempt at it: both channels are ready once
+// this has returned, so it takes Barrier.Wait preferring cancellation for a late waiter to see the
+// cancellation rather than the release. The two halves are one mechanism, and the test for it is
+// TestALateAwaitAfterStopIsRefused.
 func (g *Gap) Stop() {
 	g.cancel()
 	g.filled.Release()
