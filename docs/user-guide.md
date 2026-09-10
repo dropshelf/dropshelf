@@ -147,11 +147,18 @@ upload arrived"**. The server takes an upload and starts publishing before your 
 answer, so when that answer is lost, to a dropped connection or to Cancel after the last byte has
 gone, nobody on this side can tell you whether a deploy exists. The card says what went out, why the
 answer was lost, and what asking about the name found, and it is careful about that last part: a site
-of that name may have been there before your upload, in which case the server refused yours, and no
-site of that name may only mean the server is still reading your archive, because it records the site
-after it has taken the whole thing. If the server did answer, and only its answer was unreadable, the
-card is headed **"Still publishing"** instead and names the site it created, because a 202 is written
-only once the deploy exists.
+of that name that belongs to somebody else settles that nothing of yours is published under it, and
+nothing more, because a name that was yours and then freed can be taken by anybody; and no site of
+that name may only mean the server is still reading your archive, because it records the site after
+it has taken the whole thing. If the server did answer, and only its answer was unreadable, the card
+is headed **"Still publishing"** instead and names the site it created, because a 202 is written only
+once the deploy exists.
+
+There is one combination where that answer does settle something, and the card says so: an answer
+that was read, and then no site of that name. The site is committed before the answer is written, so
+one of that name existed and has since gone, most likely to a first deploy that failed, which frees
+its name at once. That card is headed **"The site this upload created is gone"** rather than "Still
+publishing", and it does not claim to know which of the two ways it went.
 
 **Check again** asks about the name again and sends nothing. **Try again** is offered wherever the
 name is fixed, which is an update or a deploy that asked for a name, and it puts your files back in

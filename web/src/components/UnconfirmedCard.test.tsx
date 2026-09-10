@@ -61,6 +61,10 @@ test('a site of that name owned by somebody else settles that this upload did no
   const { said } = card({ lookup: { state: 'present', site: { ...site, owner: { id: 'B', email: 'b@example.com', name: 'Bo' } }, whose: 'theirs' } })
   expect(said).toHaveTextContent('The site called lunch belongs to Bo, so this upload did not create it')
   expect(said).toHaveTextContent('Nothing of yours is published under that name')
+  // And it settles nothing about what the server did with the upload. A failed first deploy frees
+  // its slug at once, so a third party can take the name in the interval before the lookup, and the
+  // server accepted this upload rather than refusing it for the name.
+  expect(said).not.toHaveTextContent(/refused it for the name/i)
   // The name is where the retry has to change, so the card says so rather than promising a publish.
   expect(said).toHaveTextContent(/which is where to change it/)
   expect(doors()).toEqual(['Check again', 'Try again', 'Start over'])
@@ -102,6 +106,26 @@ test('an acceptance contradicted by the owner of that name falls back to the ope
   expect(said).not.toHaveTextContent(/belongs to Bo/)
   // Still no second attempt: the acceptance is the half of the contradiction that is about the
   // upload, and nothing is sent again while it stands.
+  expect(doors()).toEqual(['Check again', 'Start over'])
+})
+
+// The one combination where the lookup does settle something, and the third place in this card where
+// the reading was stronger than the answer, in the other direction. A 202 is written after the rows
+// are committed and carries the site, so a site of that name existed; nothing of that name answering
+// now cannot be an upload the server is still reading, because the row it would be reading towards is
+// already there. So neither "Still publishing" nor the sentence about an archive still being read
+// belongs here.
+test('an acceptance followed by no site of that name says the site has gone, not that it is publishing', () => {
+  const { said } = card({ accepted: true, lookup: { state: 'missing' } })
+  expect(said).toHaveTextContent('The site this upload created is gone')
+  expect(said).not.toHaveTextContent('Still publishing')
+  expect(said).toHaveTextContent('a site of that name existed and none of that name answers any more')
+  expect(said).toHaveTextContent('a first deploy that failed, which frees its name at once')
+  expect(said).not.toHaveTextContent(/still reading|takes the whole archive before/i)
+  // Which of the two it was is the server's record and not this page's, and it is not claimed.
+  expect(said).toHaveTextContent('not something this page can tell you')
+  // The doors are unchanged: nothing is sent again while an acceptance stands, and looking again is
+  // safe under every reading of this.
   expect(doors()).toEqual(['Check again', 'Start over'])
 })
 

@@ -119,3 +119,19 @@ test('a 202 whose body is not a deploy is an acceptance, not a type error', asyn
   await waitFor(() => expect(result.current.phase.name).not.toBe('uploading'))
   expect(result.current.phase).toMatchObject({ name: 'unconfirmed', accepted: true })
 })
+
+// The same defect one answer later. The lookup read the owner off whatever came back, so a 200 that
+// is not a site landed in the failed arm with a type error as the reason the reader is shown for a
+// name that could not be checked: an honest state under a sentence about the wrong thing. The state
+// is unchanged and the reason now says what happened.
+test('a 200 that is not a site is a lookup this page could not read, not a type error', async () => {
+  lookup = () => Promise.resolve(new Response(JSON.stringify({ ok: true })))
+  const { result } = await started('lunch')
+  act(() => FakeXHR.last!.upload.onload!())
+  act(() => result.current.cancel())
+  await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
+  const phase = result.current.phase
+  if (phase.name !== 'unconfirmed' || phase.lookup.state !== 'failed') throw new Error('the lookup did not fail')
+  expect(phase.lookup.reason).toBe('The server answered with something this page could not read as a site.')
+  expect(phase.lookup.reason).not.toMatch(/undefined|Cannot read propert/i)
+})

@@ -13,8 +13,11 @@ import Button from './ui/Button'
  *   after the rows are committed, so with one in hand the deploy exists and is being published. It
  *   is the only claim about the server here that is not in doubt, and `accepted` carries it.
  * - What asking about the name answered, as an observation. SiteLookup says why a site of that name
- *   is not proof the upload landed and a 404 is not proof it did not, so the heading follows
- *   `accepted` alone, and the lookup is reported underneath as what was seen.
+ *   is not proof the upload landed and a 404 is not proof it did not, so the lookup is reported
+ *   underneath as what was seen and the heading follows `accepted` alone, with one exception. An
+ *   acceptance that was read and then no site of that name is the combination where the lookup does
+ *   settle something, because the 202 is written after the rows are committed: a site of that name
+ *   existed, and one that no longer answers has gone rather than being on its way.
  * - That nothing of the reader's is published under that name, when the site of that name belongs to
  *   somebody else. That much a lookup does settle, because a site this upload created would be
  *   theirs.
@@ -50,9 +53,22 @@ export default function UnconfirmedCard({
   onRetry: () => void
   onStartOver: () => void
 }) {
-  // Two headings, and the only thing that chooses between them is whether the server said 202. No
-  // lookup answer moves this line, because no lookup answer settles what became of the upload.
-  const heading = accepted ? 'Still publishing' : 'It is not known whether the upload arrived'
+  // Three headings. Two of them follow the acceptance alone, because no lookup answer settles what
+  // became of the upload.
+  //
+  // The third is the one combination where a lookup does settle something, and where saying "Still
+  // publishing" was likelier false than true. A 202 is written only after the rows are committed and
+  // it carries the site, so with one in hand a site of that name existed; a lookup that then finds
+  // none is not an upload the server is still reading, because the row it would be reading towards is
+  // already there. The site has gone. It can only be an acceptance for a name that was asked for,
+  // since a redeploy and a generated name are both skipped, so the site that has gone is this
+  // upload's by the same argument the present branch below uses to name it.
+  const goneAfterAccepted = accepted && lookup.state === 'missing'
+  const heading = goneAfterAccepted
+    ? 'The site this upload created is gone'
+    : accepted
+      ? 'Still publishing'
+      : 'It is not known whether the upload arrived'
 
   // A name the server cannot replace is what makes a second attempt safe: for a new site it
   // publishes one site of that name or answers 409, and for an update it publishes a deploy of that
@@ -87,11 +103,17 @@ export default function UnconfirmedCard({
             one. Those two cannot both be true, and if they ever look it, the third is what is said:
             one of the two answers is then not to be trusted, and the open question is the honest
             reading of a contradiction. */}
+        {/* Why the tail says nothing about what the server did with the upload: it cannot. The
+            refusal it used to name is one possibility and not an entailment, because a reader's own
+            failed first deploy frees its slug at once (internal/deploy/service.go), so a third party
+            can take the name in the interval before this lookup, and in that case the server accepted
+            this upload rather than refusing it. What the answer does settle stands either way, and is
+            all that is said. */}
         {lookup.state === 'present' &&
           (lookup.whose === 'theirs' && !accepted ? (
             <p className="text-sm text-muted">
-              The site called {slug} belongs to {lookup.site.owner.name}, so this upload did not create it: if it did reach the
-              server, the server refused it for the name. Nothing of yours is published under that name.
+              The site called {slug} belongs to {lookup.site.owner.name}, so this upload did not create it. Nothing of yours is
+              published under that name.
             </p>
           ) : accepted && lookup.whose !== 'theirs' ? (
             <p className="text-sm text-muted">
@@ -111,12 +133,25 @@ export default function UnconfirmedCard({
               refuses a new site for. That site's own page says what it is serving.
             </p>
           ))}
-        {lookup.state === 'missing' && (
-          <p className="text-sm text-muted">
-            No site called {slug} answered just now, which does not settle it either: the server takes the whole archive before
-            it records the site, so an upload it is still reading looks exactly like one that never arrived.
-          </p>
-        )}
+        {/* The same answer means two different things depending on whether a 202 was read, which is
+            why it is two sentences and not one with a caveat. Without one, a 404 is genuinely
+            uninformative. With one, the site was committed before the answer was written, so a 404
+            is the site having gone rather than an upload still on its way, and the mechanism is
+            worth naming because it is the reader's own failed deploy and not something they did. */}
+        {lookup.state === 'missing' &&
+          (accepted ? (
+            <p className="text-sm text-muted">
+              No site called {slug} answered just now, and with the acceptance in hand that does settle something: the server
+              commits the site before it answers, so a site of that name existed and none of that name answers any more. The
+              likeliest way a site this new goes is a first deploy that failed, which frees its name at once, and somebody
+              deleting it is the other. Which of the two it was is not something this page can tell you.
+            </p>
+          ) : (
+            <p className="text-sm text-muted">
+              No site called {slug} answered just now, which does not settle it either: the server takes the whole archive before
+              it records the site, so an upload it is still reading looks exactly like one that never arrived.
+            </p>
+          ))}
         {lookup.state === 'failed' && (
           <p className="text-sm text-muted">The site could not be read either, so this is still open: {lookup.reason}</p>
         )}

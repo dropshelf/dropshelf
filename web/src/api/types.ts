@@ -23,12 +23,12 @@ export type Instance = {
 }
 
 /**
- * The two shape checks the deploy flow depends on. They exist because an answer that parses as JSON
+ * The three shape checks the deploy flow depends on. They exist because an answer that parses as JSON
  * is not yet an answer this flow can follow: a body of `{}` from an accepted upload used to resolve,
  * and the flow then read `status` off nothing and reported the type error as a deploy that failed,
  * which is a claim about the server made out of an answer nobody could read. Every other reader of
- * this API is a query whose failure is one message on one screen; these two answers are the ones the
- * flow steers by, so they are the two that are checked.
+ * this API is a query whose failure is one message on one screen; these three answers are the ones
+ * the flow steers by, so they are the three that are checked.
  *
  * Each checks what the flow steers by and nothing else, because a check stricter than the dependency
  * would throw away an acceptance over a field this dashboard only prints. So the deploy's id, which
@@ -41,6 +41,13 @@ export type Instance = {
  * purpose: a status this dashboard has never heard of is still the server saying something about the
  * deploy, and the flow deliberately ends on it rather than polling for a pending it will never see.
  * A missing status is not that.
+ *
+ * `isSite` is the same rule applied to the one site answer a decision is read off, the lookup the
+ * unconfirmed card reports. Its dependency is the owner's id, which is what says whether the site of
+ * that name is the reader's, and it is the one read there that can throw: everything else on a site
+ * is printed. So an owner with an id is required and nothing else is, and a body that has neither
+ * becomes a lookup this browser could not read rather than a type error shown to the reader as the
+ * reason a name could not be checked.
  */
 function present(v: unknown): v is string {
   return typeof v === 'string' && v !== ''
@@ -58,4 +65,11 @@ export function isDeploy(v: unknown): v is Deploy {
 export function isDeployAccepted(v: unknown): v is DeployAccepted {
   const a = fields(v)
   return a !== null && isDeploy(a.deploy) && fields(a.site) !== null
+}
+
+export function isSite(v: unknown): v is Site {
+  const s = fields(v)
+  if (s === null) return false
+  const owner = fields(s.owner)
+  return owner !== null && present(owner.id)
 }

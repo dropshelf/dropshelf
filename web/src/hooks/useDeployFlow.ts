@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { keys } from '../api/queries'
-import { isDeploy } from '../api/types'
+import { isDeploy, isSite } from '../api/types'
 import type { Deploy, Site, User } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
@@ -19,7 +19,10 @@ import { zipFiles } from '../lib/zip'
  * - A 404 is not proof the archive never arrived. internal/deploy prepares the archive before it
  *   records the site, so a lookup can land in the window between the two, and a deploy that is on
  *   its way looks exactly like one that never started. So `missing` says nothing of that name
- *   answered at the moment it was asked, and no more.
+ *   answered at the moment it was asked, and no more. Held beside a 202 that was read it does say
+ *   more, because that status is written after the rows are committed: the site existed, so a 404
+ *   after it is a site that has gone. That inference belongs to the pair and not to this state,
+ *   which is why it is drawn in the card rather than here.
  *
  * `whose` is the one thing a lookup does settle, and only in one direction. A site this upload
  * created is owned by whoever is signed in, so a site owned by somebody else was not created by this
@@ -350,14 +353,19 @@ export function useDeployFlow() {
       }
       set(phase({ state: 'looking' }))
       try {
-        const site = await api<Site>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal })
+        const answer = await api<unknown>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal })
+        // A 200 whose body is not a site is not an answer about the name, so it goes to the failed
+        // arm as itself. Without this the owner is read off it anyway and the reader is given a type
+        // error as the reason the name could not be checked, which is a true state described by a
+        // sentence about the wrong thing.
+        if (!isSite(answer)) throw new Error('The server answered with something this page could not read as a site.')
         const me = qc.getQueryData<User>(keys.me)
-        set(phase({ state: 'present', site, whose: me ? (me.id === site.owner.id ? 'yours' : 'theirs') : 'unknown' }))
+        set(phase({ state: 'present', site: answer, whose: me ? (me.id === answer.owner.id ? 'yours' : 'theirs') : 'unknown' }))
       } catch (e) {
         if (isAbort(e)) throw e
         // A 404 is the server answering the question that was asked, which is what is there now, and
-        // that is all it is recorded as. Anything else is this browser failing to ask at all, and is
-        // reported as that rather than folded into either observation.
+        // that is all it is recorded as. Anything else is this browser failing to ask, or failing to
+        // read what came back, and is reported as that rather than folded into either observation.
         if (e instanceof ApiError && e.status === 404) set(phase({ state: 'missing' }))
         else set(phase({ state: 'failed', reason: messageOf(e) }))
       }
