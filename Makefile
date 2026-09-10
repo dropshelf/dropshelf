@@ -203,8 +203,9 @@ image:
 #
 # IMAGE_EXTRA_TAGS is what the release adds latest with: spec 13.1 has latest track the newest
 # release, and naming both tags on one build is what keeps them the same digest rather than two
-# builds of the same commit. It is empty by default, so a manual push publishes the version tag
-# alone and cannot move latest by accident.
+# builds of the same commit. Whether to name it is the workflow's decision and not this target's,
+# because a pre-release tag must publish its own name alone; release.yml says why. It is empty by
+# default, so a manual push publishes the version tag alone and cannot move latest by accident.
 IMAGE_EXTRA_TAGS ?=
 image-push:
 	docker buildx build --platform linux/amd64,linux/arm64 --push -t $(IMAGE):$(VERSION) \

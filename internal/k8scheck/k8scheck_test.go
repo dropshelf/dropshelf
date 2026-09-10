@@ -13,10 +13,12 @@ import (
 //	kubectl kustomize deploy/k8s/overlays/postgres > internal/k8scheck/testdata/render-postgres.yaml
 //	kubectl kustomize deploy/k8s/overlays/sqlite   > internal/k8scheck/testdata/render-sqlite.yaml
 //
-// TestRenderedOverlaysCarryTheValues requires every assertion to hold on both fixtures, so a stale
-// fixture announces itself here instead of quietly making the negative cases below vacuous, and
-// every mutation asserts that the text it edits is present exactly once, so an edit that no longer
-// applies fails rather than testing nothing.
+// What each half of this file catches when a fixture goes stale, which is not the same thing.
+// TestRenderedOverlaysCarryTheValues requires every assertion to hold on both fixtures, so drift
+// that moves an asserted value announces itself here; drift that moves anything else, a label or a
+// field this package says nothing about, does not, and `make k8s-render` over the live overlays is
+// what covers that. Every mutation below asserts that the text it edits is present exactly once, so
+// drift that moves the text a negative case edits fails rather than quietly testing nothing.
 var fixtures = []string{"render-postgres.yaml", "render-sqlite.yaml"}
 
 func readFixture(t *testing.T, name string) string {
@@ -210,6 +212,27 @@ func TestMutationsAreRejected(t *testing.T) {
 			}},
 		},
 		{
+			// The tag the base carried until finding F3: valid YAML, a real image, and a container
+			// that pulls something different after the next release.
+			name:  "the image tag moved back to latest",
+			edits: []edit{{from: "image: ghcr.io/dropshelf/dropshelf:v0.1.0\n", to: "image: ghcr.io/dropshelf/dropshelf:latest\n"}},
+			want: []expectation{{
+				path:     ctr + ".image",
+				contains: []string{"want a pinned version tag", `got "ghcr.io/dropshelf/dropshelf:latest"`, "N-1 rule"},
+			}},
+		},
+		{
+			// No tag at all, which Kubernetes reads as latest and pulls on every reschedule for the
+			// same reason. The registry's own name carries no colon, so nothing here mistakes a
+			// missing tag for a present one.
+			name:  "the image naming no tag",
+			edits: []edit{{from: "image: ghcr.io/dropshelf/dropshelf:v0.1.0\n", to: "image: ghcr.io/dropshelf/dropshelf\n"}},
+			want: []expectation{{
+				path:     ctr + ".image",
+				contains: []string{"want a pinned version tag", "which names no tag at all"},
+			}},
+		},
+		{
 			// An Ingress route by port number, which can reach 9090 from outside the cluster.
 			name: "the Ingress routing to a numbered port",
 			edits: []edit{{
@@ -274,6 +297,59 @@ func TestMutationsAreRejected(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The two references that are pinned without naming a version tag. Neither is what these overlays
+// carry, and both are what an operator running their own build would put there, so refusing either
+// would push them back to :latest to get the gate green.
+func TestPinnedImagesOtherThanAVersionTagAreAccepted(t *testing.T) {
+	for _, image := range []string{
+		"ghcr.io/dropshelf/dropshelf@sha256:" + strings.Repeat("ab", 32),
+		"registry.internal:5000/dropshelf/dropshelf:2026.09.09",
+	} {
+		t.Run(image, func(t *testing.T) {
+			rendered := strings.Replace(readFixture(t, fixtures[0]),
+				"image: ghcr.io/dropshelf/dropshelf:v0.1.0", "image: "+image, 1)
+			result, err := Check([]byte(rendered))
+			if err != nil {
+				t.Fatalf("Check: %v", err)
+			}
+			for _, f := range result.Failures {
+				t.Errorf("unexpected failure: %s", f)
+			}
+		})
+	}
+}
+
+// Finding 13: the namespace assertion used to run on every document that was not a Namespace, so a
+// cluster-scoped kind failed the gate for a field its kind does not have. The two cases are one
+// test, because what makes the exemption safe is that it did not turn the assertion off.
+func TestTheNamespaceAssertionSkipsClusterScopedKindsOnly(t *testing.T) {
+	base := readFixture(t, fixtures[0])
+
+	clusterIssuer := base + "---\napiVersion: cert-manager.io/v1\nkind: ClusterIssuer\nmetadata:\n  name: letsencrypt\n"
+	result, err := Check([]byte(clusterIssuer))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	for _, f := range result.Failures {
+		t.Errorf("a cluster-scoped kind was failed for having no namespace: %s", f)
+	}
+
+	// A namespaced kind an overlay forgot to place, which is the mistake the assertion exists for
+	// and which the exemption must leave caught.
+	pdb := base + "---\napiVersion: policy/v1\nkind: PodDisruptionBudget\nmetadata:\n  name: dropshelf-extra\n"
+	result, err = Check([]byte(pdb))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if result.OK() {
+		t.Fatal("a namespaced document with no namespace was accepted")
+	}
+	msg := joinFailures(result.Failures)
+	if !strings.Contains(msg, "PodDisruptionBudget/dropshelf-extra") || !strings.Contains(msg, "metadata.namespace") {
+		t.Errorf("the failure does not name the unplaced object and its missing namespace:\n%s", msg)
 	}
 }
 

@@ -161,8 +161,14 @@ func (c *checker) run() {
 	// overlay includes the base's rendered output rather than its resource list, so an overlay that
 	// forgets its own namespace renders a PersistentVolumeClaim or a PodDisruptionBudget with none.
 	// Those land wherever kubectl's current context points, while the Deployment lands in dropshelf.
+	//
+	// A cluster-scoped kind is exempt, because it has no namespace to carry and kustomize writes it
+	// none. Nothing in either overlay is cluster-scoped today, so this exemption changes no verdict
+	// now; it is here so that adding a ClusterIssuer, which is how cert-manager is configured on a
+	// cluster that does not already have one, fails this gate for a real reason or not at all rather
+	// than for a field the kind does not have.
 	for _, d := range c.docs {
-		if d.kind == "Namespace" {
+		if clusterScoped[d.kind] {
 			continue
 		}
 		c.equal(d, "metadata.namespace", "dropshelf",
@@ -170,11 +176,32 @@ func (c *checker) run() {
 	}
 }
 
+// clusterScoped names the kinds that have no namespace: the ones these manifests already carry or
+// could plausibly grow, and not an attempt at every kind a cluster can hold. A namespaced kind
+// missing from this map is asserted as before, which is the safe direction; a cluster-scoped kind
+// missing from it fails the gate for a field it cannot have, which is finding 13's trap and the
+// reason the map exists.
+var clusterScoped = map[string]bool{
+	"Namespace":                      true,
+	"ClusterRole":                    true,
+	"ClusterRoleBinding":             true,
+	"ClusterIssuer":                  true, // cert-manager, the peer of the namespaced Issuer
+	"CustomResourceDefinition":       true,
+	"IngressClass":                   true,
+	"StorageClass":                   true,
+	"PriorityClass":                  true,
+	"PersistentVolume":               true,
+	"ValidatingWebhookConfiguration": true,
+	"MutatingWebhookConfiguration":   true,
+}
+
 func (c *checker) deployment(d document) {
 	const (
 		pod = "spec.template.spec"
 		ctr = pod + `.containers[name=dropshelf]`
 	)
+
+	c.imageIsPinned(d, ctr+".image")
 
 	c.equal(d, pod+".serviceAccountName", "dropshelf", "")
 	c.equal(d, pod+".terminationGracePeriodSeconds", 60,
@@ -225,6 +252,90 @@ func (c *checker) deployment(d document) {
 	c.equal(d, `spec.template.metadata.annotations["prometheus.io/port"]`, "9090",
 		"the metrics listener; 8080 serves the API and no metrics")
 	c.equal(d, `spec.template.metadata.annotations["prometheus.io/path"]`, "/metrics", "")
+}
+
+// floatingTags are the tags a later release can be republished under, so an image naming one is not
+// the same image tomorrow. latest and an absent tag are the two Kubernetes itself treats as moving,
+// by defaulting imagePullPolicy to Always; the rest are conventions that would reintroduce the same
+// rollout without changing that default, which is why they are refused here rather than trusted to
+// the pull policy.
+var floatingTags = map[string]bool{
+	"latest":  true,
+	"dev":     true,
+	"edge":    true,
+	"stable":  true,
+	"main":    true,
+	"master":  true,
+	"nightly": true,
+}
+
+const whyPinned = "a moving tag makes Kubernetes pull on every reschedule, so a node event can put a " +
+	"binary two releases ahead onto a replica set running the old one, which is the rollout the N-1 " +
+	"rule in docs/deployment.md section 8 forbids"
+
+// imageIsPinned asserts that the container runs a named version rather than whatever a moving tag
+// points at now. It is the one assertion in this package that spec 13.2 does not fix a value for,
+// and it is here because nothing else in the repository can catch it: the kustomization's newTag is
+// a line anyone can change, and the consequence is not a wrong value in a manifest but a mixed-version
+// replica set arrived at by a node reschedule. A digest is pinned by definition and passes.
+func (c *checker) imageIsPinned(d document, path string) {
+	got, stoppedAt, found := lookup(d.root, path)
+	image, isString := got.(string)
+	switch {
+	case !found:
+		c.result.Failures = append(c.result.Failures, Failure{
+			Resource: d.resource(),
+			Path:     path,
+			Want:     "an image reference with a pinned tag",
+			Got:      fmt.Sprintf("nothing (the render stops at %s)", stoppedAt),
+			Why:      "a container with no image is not a Deployment this gate can say anything about",
+		})
+	case !isString:
+		c.result.Failures = append(c.result.Failures, Failure{
+			Resource: d.resource(),
+			Path:     path,
+			Want:     "an image reference with a pinned tag",
+			Got:      format(got),
+		})
+	default:
+		tag, digest := imageTag(image)
+		switch {
+		case digest:
+			c.result.Passed++
+		case tag == "":
+			c.result.Failures = append(c.result.Failures, Failure{
+				Resource: d.resource(),
+				Path:     path,
+				Want:     "a pinned version tag",
+				Got:      format(image) + ", which names no tag at all",
+				Why:      whyPinned,
+			})
+		case floatingTags[tag]:
+			c.result.Failures = append(c.result.Failures, Failure{
+				Resource: d.resource(),
+				Path:     path,
+				Want:     "a pinned version tag",
+				Got:      format(image),
+				Why:      whyPinned,
+			})
+		default:
+			c.result.Passed++
+		}
+	}
+}
+
+// imageTag returns the tag an image reference names, and reports separately when it is pinned by
+// digest instead. Only the part after the last slash is examined, so a registry's own port, as in
+// localhost:5000/dropshelf, is not read as a tag.
+func imageTag(image string) (tag string, digest bool) {
+	last := image[strings.LastIndexByte(image, '/')+1:]
+	if strings.ContainsRune(last, '@') {
+		return "", true
+	}
+	if i := strings.IndexByte(last, ':'); i >= 0 {
+		return last[i+1:], false
+	}
+	return "", false
 }
 
 // ingress asserts that every route names the http port. Nothing from outside the cluster may reach

@@ -18,6 +18,15 @@ resources:
   - service.yaml
   - ingress.yaml
   - certificate.yaml
+# The tag is a version and never latest, and the render gate refuses a floating one, because with
+# latest Kubernetes defaults imagePullPolicy to Always: a node reschedule then pulls whatever latest
+# names at that moment onto a replica set still running the old binary. Two releases later that is a
+# pod two minors ahead of its peers, which is exactly the rollout the N-1 rule in docs/deployment.md
+# section 8 forbids, arrived at without anybody deploying anything.
+#
+# So this line is the release being run, and changing it is the upgrade. Set it to the version you
+# intend before the first apply: an unreleased tag is a pod stuck in ImagePullBackOff, which is a
+# better failure than a cluster that silently mixes versions.
 images:
   - name: ghcr.io/dropshelf/dropshelf
-    newTag: latest
+    newTag: v0.1.0

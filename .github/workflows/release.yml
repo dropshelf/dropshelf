@@ -9,9 +9,18 @@ name: release
 #
 # The image tag is the tag name unchanged, so a release built from this workflow and one built by
 # hand on the same tagged checkout produce the same name for the same commit: v0.1.0 stays v0.1.0
-# rather than becoming 0.1.0 in one place and v0.1.0 in the other. IMAGE_EXTRA_TAGS adds latest,
-# which spec 13.1 has track the newest release, on the same build, so the two tags are one digest;
-# the last step reads that back from the registry rather than leaving it as a claim here.
+# rather than becoming 0.1.0 in one place and v0.1.0 in the other.
+#
+# Only a release moves latest. Spec 13.1 has that tag track the newest release, and a pre-release is
+# not one: v0.1.0-rc.1 published as latest offers a candidate to everyone who pulls the default tag,
+# and a candidate tagged after a stable release would replace that stable image. The trigger stays
+# broad, on every v* tag, because a candidate does need building and publishing under its own name;
+# what the step below decides is the extra tag alone. This is load-bearing rather than tidy: the
+# plan's exit criterion 8 exercises this workflow with exactly that tag, so the documented way to
+# test the release path would otherwise be the way to break it.
+#
+# When latest is named it is named on the same build as the version tag, so the two are one digest,
+# and the last step reads that back from the registry rather than leaving it as a claim here.
 
 on:
   push:
@@ -46,12 +55,29 @@ jobs:
       - run: echo "IMAGE=ghcr.io/$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')/dropshelf" >> "$GITHUB_ENV"
         env:
           OWNER: ${{ github.repository_owner }}
+      # Whether this tag names a release, decided once and written down, so the push and the check
+      # below read one value instead of each deciding again. A release is vMAJOR.MINOR.PATCH and
+      # nothing more: anything with a suffix, v0.1.0-rc.1 or v0.1.0+build.3, is a pre-release here
+      # and publishes its own version tag alone. The expression language has no regular expressions
+      # over ref_name, which is why this is a shell step, in the style of the lowercase-owner step
+      # above.
+      - name: only a release moves latest
+        run: |
+          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "IMAGE_EXTRA_TAGS=latest" >> "$GITHUB_ENV"
+            echo "$VERSION is a release, so it publishes :latest as well"
+          else
+            echo "IMAGE_EXTRA_TAGS=" >> "$GITHUB_ENV"
+            echo "$VERSION is a pre-release, so it publishes that tag alone and leaves :latest where it is"
+          fi
+        env:
+          VERSION: ${{ github.ref_name }}
       - run: |
           make image-push \
             IMAGE="$IMAGE" \
             VERSION="$VERSION" \
             COMMIT="$COMMIT" \
-            IMAGE_EXTRA_TAGS=latest
+            IMAGE_EXTRA_TAGS="$IMAGE_EXTRA_TAGS"
         env:
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
@@ -67,6 +93,11 @@ jobs:
       # build is what keeps the two tags one artefact rather than two builds of one commit. Two tags
       # on one index have one manifest, so the raw bytes are identical; a :latest left behind by an
       # earlier release, or republished separately, is not.
+      #
+      # It runs only where the push named that tag. A pre-release does not, so comparing there would
+      # either read some earlier release's index and fail, or, on a repository whose first tag is a
+      # candidate, fail on a tag that does not exist yet. The platform assertion above is
+      # unconditional because it is about the index this tag published, which every tag has.
       - name: the published index carries both platforms, and latest is this release
         run: |
           docker buildx imagetools inspect "$IMAGE:$VERSION" --raw > index.json
@@ -81,6 +112,11 @@ jobs:
                 exit 1
               }
           done
+          if [ -z "$IMAGE_EXTRA_TAGS" ]; then
+            echo "release OK: $IMAGE:$VERSION carries linux/amd64 and linux/arm64. It is a" \
+                 "pre-release, so it published that tag alone and :latest still names whatever it did before"
+            exit 0
+          fi
           docker buildx imagetools inspect "$IMAGE:latest" --raw > index-latest.json
           cmp -s index.json index-latest.json || {
             echo "release FAILED: $IMAGE:latest is not the index this release published" >&2

@@ -85,6 +85,22 @@ unpacked.
   `.git` and the build has no repository to ask. An image built without them reports `dev (none)`
   from `dropshelf version` and in the `dropshelf_build_info` metric.
 
+**Which tags a release publishes.** A `v*` tag on the repository builds and pushes the
+multi-architecture image under that tag name unchanged, so `v0.1.0` is published as `v0.1.0`. Whether
+`:latest` moves depends on the tag:
+
+- **A release,** `vMAJOR.MINOR.PATCH` and nothing more, publishes its own tag and `:latest`, on the
+  same build, so both names are one digest. The release run reads that back from the registry and
+  fails if `:latest` is not the index it just pushed.
+- **A pre-release,** anything with a suffix such as `v0.1.0-rc.1`, publishes its own tag alone.
+  `:latest` is not touched and still names whatever it named before, so a candidate is never served
+  to somebody who pulled the default tag, and a candidate cut after a release cannot replace it.
+  Deploying a candidate means naming its tag; there is no channel to subscribe to.
+
+`:latest` is the only tag a release re-points. A version tag is written by the single run its git tag
+triggers, so pointing one somewhere else means moving the git tag and releasing again, and no
+workflow here deletes a published tag.
+
 ## 3. Kubernetes
 
 `deploy/k8s/` is a Kustomize base with two overlays. The base is not a deployment target on its own:
@@ -99,6 +115,15 @@ merge patch cannot change one block of it without restating the whole string, so
 patched copy would silently serve stale values to whoever edited the wrong one. At minimum set
 `server.baseDomain`, `server.publicBaseURL`, `server.trustedProxies`, the storage bucket and region,
 the OIDC issuer and client id, and `auth.admins.emails`.
+
+**Step one and a half, the image.** `deploy/k8s/base/kustomization.yaml` pins the tag in its `images`
+block, and it names a version rather than `:latest` on purpose: with a moving tag Kubernetes defaults
+`imagePullPolicy` to `Always`, so a node reschedule pulls whatever that tag points at now onto a
+replica set still running the old binary, which is the mixed-version rollout the N-1 rule in section 8
+forbids, arrived at without anybody deploying anything. Set `newTag` to the release you intend before
+the first apply. `make k8s-render` refuses a floating tag, `latest` among them, so this cannot drift
+back unnoticed; a digest is accepted, and so is any version scheme of your own. If the image lives
+somewhere other than this repository's registry, set `newName` in the same block.
 
 **Step two, the namespace.** Nothing has created it yet. The base declares it and the overlay you
 apply in step four brings it with it, but the Secret in step three goes into that namespace and has
@@ -569,9 +594,12 @@ since `Recreate` means the old pod is gone before the new one starts.
 **The upgrade itself** is a change of image tag: edit `newTag` in the base's `images` block, or set it
 on the overlay, and apply. On the `postgres` overlay this is a rolling update with no downtime, since
 sites are immutable and two versions can serve side by side. On the `sqlite` overlay it is a short
-outage.
+outage. The tag has to be a fixed one; `make k8s-render` refuses `:latest` and the other moving names,
+because upgrading by leaving a moving tag in place is how the N-1 rule above gets broken by a node
+event rather than by a decision.
 
-Versioning is semver. The v0 phase ships as `0.x` releases.
+Versioning is semver. The v0 phase ships as `0.x` releases. Pre-release tags such as `v0.1.0-rc.1`
+publish that tag alone and never `:latest`; section 2 has the whole rule.
 
 ## What is not here
 

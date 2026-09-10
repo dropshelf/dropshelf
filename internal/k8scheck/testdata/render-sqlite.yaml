@@ -113,7 +113,7 @@ spec:
         envFrom:
         - secretRef:
             name: dropshelf-secrets
-        image: ghcr.io/dropshelf/dropshelf:latest
+        image: ghcr.io/dropshelf/dropshelf:v0.1.0
         livenessProbe:
           httpGet:
             path: /healthz
