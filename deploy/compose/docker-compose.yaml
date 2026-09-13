@@ -86,6 +86,14 @@ services:
     # the container exits 1; a tmpfs is mode 1777, which is why this is a tmpfs and not a volume.
     tmpfs:
       - /tmp/dropshelf:size=2g
+      # cache.dir. Memory-backed and for a laptop only: a tmpfs is charged to this container, so it
+      # is sized to match the heap the object cache used to hold, which keeps the load gate's
+      # measurement at mem_limit 512m meaning what it did. The Kubernetes manifests are the
+      # production shape, a disk-backed emptyDir. The runbook's restart trap applies here as it does
+      # to the spool: a stopped and started stack can come back with this mount mode 755, in which
+      # case the server fails at startup naming the cache directory, and make compose-recreate is
+      # the fix.
+      - /var/cache/dropshelf:size=128m
     read_only: true
     ports:
       - "${DROPSHELF_HOST_PORT:-8080}:8080"
@@ -153,6 +161,14 @@ services:
       - ./config.dex.yaml:/config/config.yaml:ro
     tmpfs:
       - /tmp/dropshelf:size=2g
+      # cache.dir. Memory-backed and for a laptop only: a tmpfs is charged to this container, so it
+      # is sized to match the heap the object cache used to hold, which keeps the load gate's
+      # measurement at mem_limit 512m meaning what it did. The Kubernetes manifests are the
+      # production shape, a disk-backed emptyDir. The runbook's restart trap applies here as it does
+      # to the spool: a stopped and started stack can come back with this mount mode 755, in which
+      # case the server fails at startup naming the cache directory, and make compose-recreate is
+      # the fix.
+      - /var/cache/dropshelf:size=128m
     read_only: true
     ports:
       - "${DROPSHELF_HOST_PORT:-8080}:8080"

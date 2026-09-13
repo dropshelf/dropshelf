@@ -19,6 +19,10 @@ storage:
     region: us-east-1
     endpoint: http://minio:9000
     forcePathStyle: true
+cache:
+  # 100MB inside the 128m tmpfs the compose file mounts at the default cache.dir. See the tmpfs
+  # comment in docker-compose.yaml for why this stack's cache is memory-backed.
+  maxBytes: 100MB
 auth:
   provider: oidc
   oidc:
