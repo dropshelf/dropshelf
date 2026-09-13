@@ -20,6 +20,7 @@ type Metrics struct {
 	cacheMiss *prometheus.CounterVec
 	cacheBy   *prometheus.GaugeVec
 	cacheObj  *prometheus.GaugeVec
+	cacheErr  *prometheus.CounterVec
 	blobDur   *prometheus.HistogramVec
 	blobErr   *prometheus.CounterVec
 	blobOps   *prometheus.CounterVec
@@ -46,6 +47,7 @@ func NewMetrics(reg *prometheus.Registry) *Metrics {
 		cacheMiss: prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_cache_misses_total"}, []string{"cache"}),
 		cacheBy:   prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "dropshelf_cache_bytes"}, []string{"cache"}),
 		cacheObj:  prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "dropshelf_cache_objects"}, []string{"cache"}),
+		cacheErr:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_cache_errors_total"}, []string{"cache", "op"}),
 		blobDur: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "dropshelf_blob_op_duration_seconds",
 			Buckets: prometheus.DefBuckets}, []string{"op"}),
 		blobErr:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_blob_op_errors_total"}, []string{"op"}),
@@ -60,7 +62,7 @@ func NewMetrics(reg *prometheus.Registry) *Metrics {
 	}
 	build := prometheus.NewGaugeVec(prometheus.GaugeOpts{Name: "dropshelf_build_info"}, []string{"version", "commit"})
 	build.WithLabelValues(version.Version, version.Commit).Set(1)
-	reg.MustRegister(m.requests, m.latency, m.cacheHits, m.cacheMiss, m.cacheBy, m.cacheObj, m.blobDur, m.blobErr, m.blobOps,
+	reg.MustRegister(m.requests, m.latency, m.cacheHits, m.cacheMiss, m.cacheBy, m.cacheObj, m.cacheErr, m.blobDur, m.blobErr, m.blobOps,
 		m.deploys, m.deployDur, m.inFlight, m.sitesLive, m.reaper, m.reaperErr, m.reaperRan, build)
 	return m
 }
@@ -116,6 +118,11 @@ func (m *Metrics) SetCacheSize(cache string, bytes, objects int64) {
 	m.cacheBy.WithLabelValues(cache).Set(float64(bytes))
 	m.cacheObj.WithLabelValues(cache).Set(float64(objects))
 }
+
+// CacheError counts one failure of a cache's own, op being the operation that failed. The object
+// cache fails open, so this is the only signal that a replica is serving every miss from the bucket.
+func (m *Metrics) CacheError(cache, op string) { m.cacheErr.WithLabelValues(cache, op).Inc() }
+
 func (m *Metrics) DeployStarted() { m.inFlight.Inc() }
 func (m *Metrics) DeployFinished(status, source string, d time.Duration) {
 	m.inFlight.Dec()

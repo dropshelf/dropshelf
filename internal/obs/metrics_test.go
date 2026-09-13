@@ -40,6 +40,7 @@ func TestMetricsNamesAndLabels(t *testing.T) {
 	m.ObserveBlob("get", 3*time.Millisecond, errors.New("timeout"))
 	m.CacheHit("object")
 	m.CacheMiss("object")
+	m.CacheError("object", "fill")
 	m.SetCacheSize("manifest", 1024, 7)
 	m.DeployStarted()
 	m.DeployFinished("live", "web", 2*time.Second)
@@ -55,6 +56,7 @@ func TestMetricsNamesAndLabels(t *testing.T) {
 		"dropshelf_blob_ops_total":                {"op"},
 		"dropshelf_build_info":                    {"commit", "version"},
 		"dropshelf_cache_bytes":                   {"cache"},
+		"dropshelf_cache_errors_total":            {"cache", "op"},
 		"dropshelf_cache_hits_total":              {"cache"},
 		"dropshelf_cache_misses_total":            {"cache"},
 		"dropshelf_cache_objects":                 {"cache"},
@@ -69,6 +71,22 @@ func TestMetricsNamesAndLabels(t *testing.T) {
 		"dropshelf_sites_live":                    nil,
 	}
 	require.Equal(t, want, got)
+}
+
+func TestMetricsCacheErrorCountsByCacheAndOperation(t *testing.T) {
+	m := NewMetrics(nil)
+	m.CacheError("object", "fill")
+	m.CacheError("object", "fill")
+	m.CacheError("object", "open")
+	m.CacheError("object", "evict")
+	m.CacheError("manifest", "fill")
+
+	body := scrape(t, m)
+	require.Contains(t, body, "# TYPE dropshelf_cache_errors_total counter\n")
+	require.Contains(t, body, "dropshelf_cache_errors_total{cache=\"object\",op=\"fill\"} 2\n")
+	require.Contains(t, body, "dropshelf_cache_errors_total{cache=\"object\",op=\"open\"} 1\n")
+	require.Contains(t, body, "dropshelf_cache_errors_total{cache=\"object\",op=\"evict\"} 1\n")
+	require.Contains(t, body, "dropshelf_cache_errors_total{cache=\"manifest\",op=\"fill\"} 1\n")
 }
 
 func TestMetricsHTTPRecordsCodeAndRoute(t *testing.T) {
