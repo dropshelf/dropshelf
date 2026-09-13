@@ -22,6 +22,7 @@ import (
 	blobs3 "github.com/dropshelf/dropshelf/internal/blob/s3"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/diskcache"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/reaper"
 	"github.com/dropshelf/dropshelf/internal/retention"
@@ -261,6 +262,22 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 
 	metrics := obs.NewMetrics(nil)
+	// The cache directory is a deployment concern. An unusable directory stops startup; failures
+	// after startup are observed here and fall through to the bucket without affecting readiness.
+	// The hook owns the log and counter even when Open recovers a missing file or an eviction fails.
+	objects, err := diskcache.New(cfg.Cache.Dir, int64(cfg.Cache.MaxBytes),
+		diskcache.OnError(func(op string, err error) {
+			metrics.CacheError("object", op)
+			level := slog.LevelWarn
+			if errors.Is(err, diskcache.ErrMismatch) {
+				level = slog.LevelError
+			}
+			log.Log(context.Background(), level, "object cache failed", "op", op, "error", err)
+		}))
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("cache dir: %w", err)
+	}
 	checker := slug.NewChecker(cfg.Slugs.Reserved)
 	rules := retention.RulesFrom(cfg.Retention)
 	limits := deploy.Limits{
@@ -324,16 +341,15 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 
 	siteHandler := serve.New(
 		serve.Config{
-			DashboardURL:     cfg.Server.PublicOrigin(),
-			MaxObjectBytes:   int64(cfg.Cache.MaxObjectBytes),
-			ObjectCacheBytes: int64(cfg.Cache.MaxBytes),
+			DashboardURL:   cfg.Server.PublicOrigin(),
+			MaxObjectBytes: int64(cfg.Cache.MaxObjectBytes),
 		},
 		// What the site host reads past its slug cache when a slug resolves to a row with no deploy
 		// serving: the row again, by id, and the site's newest deploy, which is what tells a first
 		// deploy that is running from one that failed. The reader is the serve package's own, rather
 		// than a lookup assembled here, so the selection that decides which page a visitor sees has
 		// one implementation and its tests exercise that one.
-		slugCache, manifests, serve.NewStoreSiteReader(st), bl, authn.visitor, now, metrics, log.With("component", "serve"))
+		slugCache, manifests, serve.NewStoreSiteReader(st), objects, bl, authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{

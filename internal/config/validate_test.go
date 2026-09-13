@@ -341,16 +341,16 @@ func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
 	require.NoError(t, Validate(c))
 }
 
-// The shipped dev configuration is what make run and make dev start, and its three paths are the
-// ones a deployment guide will name, so the spool rule has to leave it alone. Its spool directory is
-// a sibling of the database file and the blob root rather than their parent.
+// The shipped dev configuration is what make run and make dev start. Its spool, cache, database
+// directory and blob root are siblings so both destructive scratch directories stay separate.
 func TestValidateAcceptsTheShippedDevConfig(t *testing.T) {
 	text, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "config.yaml"))
 	require.NoError(t, err)
 	c, err := Parse(text, func(string) (string, bool) { return "", false })
 	require.NoError(t, err)
 	require.Equal(t, ".dropshelf-dev/spool", c.Server.SpoolDir)
-	require.Equal(t, "file:.dropshelf-dev/dropshelf.db", c.Database.URL)
+	require.Equal(t, ".dropshelf-dev/cache", c.Cache.Dir)
+	require.Equal(t, "file:.dropshelf-dev/db/dropshelf.db", c.Database.URL)
 	require.Equal(t, ".dropshelf-dev/blobs", c.Storage.FS.Root)
 }
 
@@ -359,4 +359,126 @@ func TestIsDev(t *testing.T) {
 	require.False(t, c.IsDev())
 	c.Server.PublicBaseURL = "http://drop.localhost:8080"
 	require.True(t, c.IsDev())
+}
+
+// TestValidateRequiresACacheDirectoryOfItsOwn pins the rules around cache.dir. The directory is
+// emptied at every startup like the spool, and it is meant to be a volume of its own, so it may not
+// be missing and may not share a directory with the spool, the SQLite file or the fs blob root:
+// upload pressure and cache pressure on one volume is what a dedicated cache volume exists to
+// prevent, and a cache under the blob root would be listed as objects.
+func TestValidateRequiresACacheDirectoryOfItsOwn(t *testing.T) {
+	c := valid()
+	c.Cache.Dir = ""
+	require.ErrorContains(t, Validate(c), "cache.dir is required")
+
+	// The spool, in either direction.
+	c = valid()
+	c.Server.SpoolDir = "/tmp/dropshelf"
+	c.Cache.Dir = "/tmp/dropshelf/cache"
+	err := Validate(c)
+	require.ErrorContains(t, err, "cache.dir /tmp/dropshelf/cache")
+	require.ErrorContains(t, err, "server.spoolDir /tmp/dropshelf")
+	c.Cache.Dir = "/tmp"
+	require.ErrorContains(t, Validate(c), "cache.dir /tmp ")
+
+	// The database file inside the cache directory.
+	c = valid()
+	c.Cache.Dir = "/var/cache/dropshelf"
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:/var/cache/dropshelf/o.db"
+	err = Validate(c)
+	require.ErrorContains(t, err, "database.url")
+	require.ErrorContains(t, err, "cache.dir /var/cache/dropshelf")
+
+	// The blob root, in either direction.
+	c = valid()
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = "/data/blobs"
+	c.Cache.Dir = "/data/blobs/cache"
+	require.ErrorContains(t, Validate(c), "storage.fs.root /data/blobs")
+	c.Cache.Dir = "/data"
+	require.ErrorContains(t, Validate(c), "storage.fs.root")
+
+	// Siblings are fine, and so are the shipped defaults.
+	c = valid()
+	c.Server.SpoolDir = "/tmp/dropshelf"
+	c.Cache.Dir = "/tmp/dropshelf-cache"
+	require.NoError(t, Validate(c))
+	require.NoError(t, Validate(valid()))
+	require.Equal(t, "/var/cache/dropshelf", Default().Cache.Dir)
+	require.Equal(t, Bytes(1<<30), Default().Cache.MaxBytes)
+	require.Equal(t, Bytes(64<<20), Default().Cache.MaxObjectBytes)
+}
+
+// The cache and each active data directory must be disjoint after path cleaning. In particular,
+// the database directory cannot be an ancestor of the cache even when the file itself is outside it.
+func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
+	for _, tc := range []struct {
+		name, cache, spool, database, blobs, want string
+	}{
+		{"spool equal", "/data/spool", "/data/spool", "", "", "server.spoolDir"},
+		{"spool ancestor", "/data", "/data/spool", "", "", "server.spoolDir"},
+		{"spool descendant", "/data/spool/cache", "/data/spool", "", "", "server.spoolDir"},
+		{"database equal", "/data/db", "", "file:/data/db/o.db", "", "database.url"},
+		{"database ancestor", "/data", "", "file:/data/db/o.db", "", "database.url"},
+		{"database descendant", "/data/db/cache", "", "file:/data/db/o.db", "", "database.url"},
+		{"database siblings", "/data/cache", "", "file:/data/db/o.db", "", ""},
+		{"database prefix siblings", "/data/db-cache", "", "file:/data/db/o.db", "", ""},
+		{"blob equal", "/data/blobs", "", "", "/data/blobs", "storage.fs.root"},
+		{"blob ancestor", "/data", "", "", "/data/blobs", "storage.fs.root"},
+		{"blob descendant", "/data/blobs/cache", "", "", "/data/blobs", "storage.fs.root"},
+		{"blob prefix siblings", "/data/blobs-cache", "", "", "/data/blobs", ""},
+		{"cleaned paths", "/data/cache/../db/cache", "", "file:/data/db/o.db", "", "database.url"},
+		{"memory opaque", "/data/cache", "", "file::memory:?cache=shared", "", ""},
+		{"memory query", "/data/cache", "", "file:/data/cache/o.db?mode=memory", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := valid()
+			c.Cache.Dir = tc.cache
+			c.Database.URL = "file:/metadata/db/o.db"
+			if tc.spool != "" {
+				c.Server.SpoolDir = tc.spool
+			}
+			if tc.database != "" {
+				c.Database.URL = tc.database
+			}
+			if tc.blobs != "" {
+				c.Storage.Driver, c.Storage.FS.Root = "fs", tc.blobs
+			}
+			err := Validate(c)
+			if tc.want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.want)
+			}
+		})
+	}
+
+	t.Chdir(t.TempDir())
+	c := valid()
+	c.Cache.Dir = "state/db/cache"
+	c.Database.URL = "file:state/db/o.db"
+	require.ErrorContains(t, Validate(c), "database.url")
+	absoluteDB, err := filepath.Abs("state/db/o.db")
+	require.NoError(t, err)
+	c.Database.URL = "file:" + absoluteDB
+	require.ErrorContains(t, Validate(c), "database.url", "relative cache and absolute database paths compare consistently")
+	c.Cache.Dir = "state/cache"
+	require.NoError(t, Validate(c))
+	c.Storage.Driver = "s3"
+	c.Storage.FS.Root = c.Cache.Dir
+	c.Database.Driver = "postgres"
+	c.Database.URL = "file:state/cache/o.db"
+	require.NoError(t, Validate(c), "inactive filesystem settings do not name active data directories")
+}
+
+func TestCacheDirectoryEnvironmentOverride(t *testing.T) {
+	c, err := Parse([]byte(`
+server: {baseDomain: drop.example.com, publicBaseURL: https://drop.example.com}
+storage: {driver: fs}
+auth: {provider: none}
+cache: {dir: /configured/cache}
+`), envMap(map[string]string{"DROPSHELF_CACHE_DIR": "/overridden/cache"}))
+	require.NoError(t, err)
+	require.Equal(t, "/overridden/cache", c.Cache.Dir)
 }

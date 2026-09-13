@@ -26,8 +26,8 @@ func TestDefaults(t *testing.T) {
 	require.Equal(t, 4, c.Deploy.MaxConcurrentDeploys)
 	require.Equal(t, 2*time.Minute, c.Deploy.LeaseTTL.D())
 	require.Equal(t, "7d", c.Retention.Default.String())
-	require.Equal(t, Bytes(128<<20), c.Cache.MaxBytes)
-	require.Equal(t, Bytes(40<<20), c.Cache.ManifestMaxBytes, "the two caches together stay inside the memory budget")
+	require.Equal(t, Bytes(1<<30), c.Cache.MaxBytes)
+	require.Equal(t, Bytes(40<<20), c.Cache.ManifestMaxBytes, "the manifest cache stays inside the memory budget")
 	require.Contains(t, c.Slugs.Reserved, "login")
 	require.Equal(t, 100, c.Limits.MaxSitesPerUser)
 }

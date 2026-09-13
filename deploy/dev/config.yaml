@@ -9,11 +9,13 @@ server:
   spoolDir: .dropshelf-dev/spool
 database:
   driver: sqlite
-  url: file:.dropshelf-dev/dropshelf.db
+  url: file:.dropshelf-dev/db/dropshelf.db
 storage:
   driver: fs
   fs:
     root: .dropshelf-dev/blobs
+cache:
+  dir: .dropshelf-dev/cache
 auth:
   provider: none
 # For a real identity provider, a local Dex or an Auth0 tenant, replace the auth block with:

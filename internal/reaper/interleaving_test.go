@@ -19,6 +19,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/diskcache"
 	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/serve"
@@ -94,12 +95,12 @@ func newPGEnv(t *testing.T) *pgEnv {
 // second, so a request that finds them cold is what every replica's next request is; building them
 // fresh is what keeps an answer after the purge from being an answer an earlier request warmed into
 // the object cache.
-func (e *pgEnv) request(ctx context.Context, name, path string) (int, string) {
+func (e *pgEnv) request(ctx context.Context, cache *diskcache.Cache, name, path string) (int, string) {
 	sites := serve.NewSlugCache(func(ctx context.Context, s string) (*store.Site, error) {
 		return e.st.Sites().GetBySlugIncludingDeleted(ctx, s)
 	}, time.Second, func() time.Time { return e.now })
-	h := serve.New(serve.Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20},
-		sites, serve.NewManifestCache(e.held, 1<<20, nil), serve.NewStoreSiteReader(e.st), e.held,
+	h := serve.New(serve.Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: 1 << 20},
+		sites, serve.NewManifestCache(e.held, 1<<20, nil), serve.NewStoreSiteReader(e.st), cache, e.held,
 		e.visitor, func() time.Time { return e.now }, nil, e.log)
 	req := httptest.NewRequest(http.MethodGet, "https://"+name+".drop.example.com"+path, nil)
 	rr := httptest.NewRecorder()
@@ -188,6 +189,8 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	var serving *store.Site
 	var duringStatus int
 	var duringBody string
+	duringCache, err := diskcache.New(t.TempDir(), 1<<20)
+	require.NoError(t, err)
 	flipDone := make(chan struct{})
 	go func() {
 		defer close(flipDone)
@@ -199,7 +202,7 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 		e.svc.Wait()
 		flipped, flipErr = e.st.Deploys().Get(ctx, res.Deploy.ID)
 		serving, servingErr = e.st.Sites().Get(ctx, res.Site.ID)
-		duringStatus, duringBody = e.request(ctx, "served", "/")
+		duringStatus, duringBody = e.request(ctx, duringCache, "served", "/")
 	}()
 
 	// One hook at both ends of the gap: after the janitor's re-read, and before the write it makes
@@ -263,7 +266,9 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 	}
 	// Both rows were readable a line above, on assertions that would have failed loudly, so a 503
 	// below is the site host unable to read the objects and never this test unable to reach its store.
-	status, page := e.request(ctx, "served", "/")
+	cache, err := diskcache.New(t.TempDir(), 1<<20)
+	require.NoError(t, err)
+	status, page := e.request(ctx, cache, "served", "/")
 
 	if after.CurrentDeployID != nil && *after.CurrentDeployID == res.Deploy.ID {
 		// The site is still serving this deploy, so everything the site promises about it has to

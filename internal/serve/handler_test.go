@@ -9,8 +9,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,6 +23,8 @@ import (
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/diskcache"
+	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
@@ -35,11 +37,13 @@ func (denyVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.Princ
 func (denyVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
 
 type fixture struct {
-	h    *Handler
-	st   store.Store
-	blob *countingBlob
-	now  time.Time
-	site *store.Site
+	t        *testing.T
+	cacheDir string
+	h        *Handler
+	st       store.Store
+	blob     *countingBlob
+	now      time.Time
+	site     *store.Site
 
 	// The pieces New was given, so a test can rebuild the handler over a different blob store.
 	sites   *SlugCache
@@ -47,6 +51,21 @@ type fixture struct {
 	visitor VisitorAuth
 	nowFn   func() time.Time
 	log     *slog.Logger
+}
+
+// newCache gives each handler an isolated disk cache with the production error logging policy.
+func newCache(t *testing.T, log *slog.Logger) (*diskcache.Cache, string) {
+	t.Helper()
+	dir := t.TempDir()
+	c, err := diskcache.New(dir, 1<<20, diskcache.OnError(func(op string, err error) {
+		level := slog.LevelWarn
+		if errors.Is(err, diskcache.ErrMismatch) {
+			level = slog.LevelError
+		}
+		log.Log(context.Background(), level, "object cache failed", "op", op, "error", err)
+	}))
+	require.NoError(t, err)
+	return c, dir
 }
 
 func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
@@ -81,8 +100,9 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// The outage test drives the handler's error logging on purpose, so the logger is discarded to
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20}, sites, manifests, rows, b, visitor, nowFn, nil, log)
-	return &fixture{h: h, st: db, blob: b, now: now, sites: sites, rows: rows, visitor: visitor, nowFn: nowFn, log: log}
+	cache, cacheDir := newCache(t, log)
+	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject}, sites, manifests, rows, cache, b, visitor, nowFn, nil, log)
+	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, visitor: visitor, nowFn: nowFn, log: log}
 }
 
 // captureLog rebuilds the fixture's handler over a logger the test can read, at the given level so a
@@ -97,8 +117,10 @@ func (f *fixture) captureLog(level slog.Level) *strings.Builder {
 // rebind points the fixture's handler at another blob store, with caches of its own. Publishing
 // writes through the real store first, so a test can swap in one that behaves differently on reads.
 func (f *fixture) rebind(b blob.Store, maxObject int64) {
-	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, ObjectCacheBytes: 1 << 20},
-		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, b, f.visitor, f.nowFn, nil, f.log)
+	cache, cacheDir := newCache(f.t, f.log)
+	f.cacheDir = cacheDir
+	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject},
+		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, cache, b, f.visitor, f.nowFn, nil, f.log)
 }
 
 // publish creates a live site with the given files through the real uploader.
@@ -308,10 +330,9 @@ func TestServeStreamedAndCachedHeadersAgree(t *testing.T) {
 }
 
 // TestServeCustom404CrossesTheCacheThreshold pins that a deploy's own 404.html obeys the object cache
-// threshold like every other file. Buffering a page above MaxObjectBytes would read the whole thing
-// into the LRU on each cold miss and evict the hot objects it lands among, and a page above the whole
-// cache bound would be dropped by Add and re-read on every 404 that site serves. The visitor must not
-// be able to tell which branch answered, so the two are compared header for header.
+// threshold like every other file. Caching a page above MaxObjectBytes would evict the hot objects
+// it lands among. The visitor must not be able to tell which branch answered, so the two are
+// compared header for header.
 func TestServeCustom404CrossesTheCacheThreshold(t *testing.T) {
 	body := "a custom 404 page"
 	answer := func(maxObject int64, method string) *httptest.ResponseRecorder {
@@ -342,8 +363,8 @@ func TestServeCustom404CrossesTheCacheThreshold(t *testing.T) {
 	require.Equal(t, int32(2), f.blob.gets.Load(), "the manifest plus one Get for the page")
 	require.Equal(t, body, f.get("GET", "big404", "/other", nil).Body.String())
 	require.Equal(t, int32(3), f.blob.gets.Load(), "a large 404 page is not cached")
-	size, objects := f.h.objects.Stats()
-	require.Zero(t, objects, "nothing was buffered into the object cache")
+	size, objects := f.h.cache.Stats()
+	require.Zero(t, objects, "nothing entered the object cache")
 	require.Zero(t, size)
 }
 
@@ -361,52 +382,6 @@ func TestServeSingleflight(t *testing.T) {
 	}
 	wg.Wait()
 	require.Equal(t, int32(2), f.blob.gets.Load(), "manifest and object each fetched exactly once for 25 concurrent misses")
-}
-
-// memBlob answers every Get from memory and counts them. A flight over the fs driver spends
-// microseconds opening and reading a file, which is long enough to hide the interleaving the test
-// below is hunting: a caller that has already read the cache and misses, and reaches the flight only
-// after an earlier flight has finished and cached the key. Answering from memory makes a flight about
-// as short as the step between that read and the flight, which is what makes the second fetch likely
-// enough to catch.
-type memBlob struct {
-	blob.Store
-	data []byte
-	gets atomic.Int32
-}
-
-func (m *memBlob) Get(_ context.Context, key string, _ blob.GetOptions) (*blob.Object, error) {
-	m.gets.Add(1)
-	return &blob.Object{Info: blob.Info{Key: key, Size: int64(len(m.data)), ContentType: "text/plain"},
-		Body: io.NopCloser(bytes.NewReader(m.data))}, nil
-}
-
-// TestObjectCacheFetchesOnceUnderConcurrency is the object cache's half of the invariant the design
-// rests on: one key costs one bucket Get, however the callers interleave. TestServeSingleflight above
-// covers the callers that overlap one flight, which singleflight collapses on its own. The case here
-// is the other one, a caller that misses the cache and reaches its flight late, and only many rounds
-// of many callers make it likely. runFetchesOnceUnderConcurrency (concurrency_test.go) runs the shared
-// rounds-of-callers exercise; see its comment for why removing the cache read inside cachedBytes's
-// flight makes this a probabilistic detector, not a certain one.
-func TestObjectCacheFetchesOnceUnderConcurrency(t *testing.T) {
-	const body = "the object's bytes"
-	b := &memBlob{data: []byte(body)}
-	h := New(Config{MaxObjectBytes: 1 << 20, ObjectCacheBytes: 1 << 20}, nil, nil, nil, b, nil, nil, nil,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
-	e := deploy.FileEntry{Size: int64(len(body)), SHA256: "x", ContentType: "text/plain"}
-	ctx := context.Background()
-
-	runFetchesOnceUnderConcurrency(t, func() int32 { return b.gets.Load() }, func(round int) error {
-		key := "objects/round-" + strconv.Itoa(round)
-		data, err := h.cachedBytes(ctx, key, e)
-		if err != nil {
-			return err
-		}
-		if string(data) != body {
-			return fmt.Errorf("got %q", data)
-		}
-		return nil
-	})
 }
 
 // The object cache's flight answers to the same rule as the manifest cache's: the visitor who
@@ -449,6 +424,147 @@ func TestServeSingleflightSurvivesALeaderThatHangsUp(t *testing.T) {
 		require.Equal(t, "x", rr.Body.String())
 	}
 	require.Equal(t, int32(2), b.gets.Load(), "one manifest fetch, and one object fetch shared by every waiter")
+}
+
+// TestServeFallsBackToTheBucketWhenTheCacheFails is the fail-open rule: a cache that cannot be written
+// makes a replica slower, never wrong. Every miss becomes one bucket read through the streaming
+// branch, and the visitor sees the same 200 with the same headers.
+func TestServeFallsBackToTheBucketWhenTheCacheFails(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores directory modes")
+	}
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "fo", map[string]string{"index.html": "<h1>hi</h1>", "404.html": "custom 404"})
+	for _, sub := range []string{"objects", "tmp"} {
+		p := filepath.Join(f.cacheDir, sub)
+		require.NoError(t, os.Chmod(p, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(p, 0o755) })
+	}
+	rr := f.get("GET", "fo", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "<h1>hi</h1>", rr.Body.String())
+	require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
+	require.Equal(t, int32(2), f.blob.gets.Load(), "the manifest, then one streaming Get; the failed fill asked the bucket for nothing")
+	rr = f.get("GET", "fo", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, int32(3), f.blob.gets.Load(), "nothing was cached, so the next request streams again")
+	rr = f.get("GET", "fo", "/", map[string]string{"Range": "bytes=4-5"})
+	require.Equal(t, 206, rr.Code)
+	require.Equal(t, "hi", rr.Body.String())
+	require.Equal(t, "bytes 4-5/11", rr.Header().Get("Content-Range"))
+	require.Equal(t, int32(4), f.blob.gets.Load())
+	rr = f.get("HEAD", "fo", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Empty(t, rr.Body.String())
+	require.Equal(t, "11", rr.Header().Get("Content-Length"))
+	require.Equal(t, int32(4), f.blob.gets.Load(), "fallback HEAD needs no body fetch")
+	rr = f.get("GET", "fo", "/missing", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Equal(t, "custom 404", rr.Body.String())
+	require.Equal(t, "10", rr.Header().Get("Content-Length"))
+	require.Equal(t, int32(5), f.blob.gets.Load())
+	rr = f.get("HEAD", "fo", "/missing", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Empty(t, rr.Body.String())
+	require.Equal(t, "10", rr.Header().Get("Content-Length"))
+	require.Equal(t, int32(5), f.blob.gets.Load(), "fallback custom 404 HEAD needs no body fetch")
+	_, objects := f.h.cache.Stats()
+	require.Zero(t, objects)
+}
+
+// A vanished cached file leaves the index before a refill runs. If that refill fails too, the
+// gauges must shrink with the index while the visitor still receives the bytes from the bucket.
+func TestServeRefreshesCacheGaugesAfterFailedRefill(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.h.metrics = obs.NewMetrics(nil)
+	f.publish(t, "gauges", map[string]string{"index.html": "hello"})
+	require.Equal(t, 200, f.get("GET", "gauges", "/", nil).Code)
+	mrr := httptest.NewRecorder()
+	f.h.metrics.Handler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_bytes{cache="object"} 5`)
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_objects{cache="object"} 1`)
+
+	files, err := filepath.Glob(filepath.Join(f.cacheDir, "objects", "*", "*"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.NoError(t, os.Remove(files[0]))
+	tmp := filepath.Join(f.cacheDir, "tmp")
+	require.NoError(t, os.RemoveAll(tmp))
+	require.NoError(t, os.WriteFile(tmp, []byte("refills cannot create a scratch file"), 0o600))
+	rr := f.get("GET", "gauges", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "hello", rr.Body.String())
+	bytes, objects := f.h.cache.Stats()
+	require.Zero(t, bytes)
+	require.Zero(t, objects)
+	mrr = httptest.NewRecorder()
+	f.h.metrics.Handler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_bytes{cache="object"} 0`)
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_objects{cache="object"} 0`)
+}
+
+// TestServeCachedObjectHonoursRange pins that the cached branch answers Range requests the way the
+// streaming branch always has, now as a seek on the local file rather than a ranged bucket read.
+func TestServeCachedObjectHonoursRange(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "rng", map[string]string{"index.html": "0123456789"})
+	rr := f.get("GET", "rng", "/", map[string]string{"Range": "bytes=2-4"})
+	require.Equal(t, 206, rr.Code)
+	require.Equal(t, "234", rr.Body.String())
+	require.Equal(t, "bytes 2-4/10", rr.Header().Get("Content-Range"))
+	require.Equal(t, int32(2), f.blob.gets.Load(), "the manifest and one fill; the range is a seek on the cached file")
+	rr = f.get("GET", "rng", "/", map[string]string{"Range": "bytes=20-30"})
+	require.Equal(t, 416, rr.Code)
+	require.Equal(t, "bytes */10", rr.Header().Get("Content-Range"))
+	require.Equal(t, int32(2), f.blob.gets.Load(), "answered from the cache")
+	rr = f.get("GET", "rng", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "0123456789", rr.Body.String())
+	require.Equal(t, int32(2), f.blob.gets.Load())
+}
+
+// corruptingBlob answers a Get for a key ending in suffix with different bytes than the bucket holds,
+// which is what a fill's digest check exists to catch.
+type corruptingBlob struct {
+	blob.Store
+	suffix string
+}
+
+func (c corruptingBlob) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.Object, error) {
+	obj, err := c.Store.Get(ctx, key, opts)
+	if err != nil || !strings.HasSuffix(key, c.suffix) {
+		return obj, err
+	}
+	data, err := io.ReadAll(obj.Body)
+	_ = obj.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	for i := range data {
+		data[i] = 'x'
+	}
+	obj.Body = io.NopCloser(bytes.NewReader(data))
+	return obj, nil
+}
+
+// TestServeDigestMismatchIsAnErrorLineAndABucketRead: bytes that do not match what the deploy
+// recorded are a fault upstream of the cache. The cache refuses them, its hook logs that at error
+// level, and the visitor is served from the bucket as after any other cache failure. The cache is
+// not a verifier of the bucket, so the corrupt bytes still go out.
+func TestServeDigestMismatchIsAnErrorLineAndABucketRead(t *testing.T) {
+	f := newFixture(t, nil, 5<<20)
+	f.publish(t, "dg", map[string]string{"index.html": "genuine"})
+	buf := f.captureLog(slog.LevelError)
+	f.rebind(corruptingBlob{Store: f.blob.Store, suffix: "index.html"}, 5<<20)
+	rr := f.get("GET", "dg", "/", nil)
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "xxxxxxx", rr.Body.String())
+	require.Contains(t, buf.String(), "level=ERROR")
+	require.Contains(t, buf.String(), "digest")
+	require.Contains(t, buf.String(), "op=fill")
+	require.Equal(t, 1, strings.Count(buf.String(), "object cache failed"), "the hook owns the one error line")
+	_, objects := f.h.cache.Stats()
+	require.Zero(t, objects, "nothing was cached")
 }
 
 // requirePageHeaders pins the headers the branded pages share with every other site-host response.

@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,12 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/sync/singleflight"
-
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/deploy"
-	"github.com/dropshelf/dropshelf/internal/lru"
+	"github.com/dropshelf/dropshelf/internal/diskcache"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -54,14 +51,12 @@ func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
 		Detail: "This site is private, and this server has no sign-in page to send you to."})
 }
 
+// Config is what the site host is told about itself. MaxObjectBytes is the threshold above which an
+// object streams from the bucket on every request rather than being cached; the cache's own bound is
+// the cache's, set where it is built.
 type Config struct {
-	DashboardURL     string
-	MaxObjectBytes   int64
-	ObjectCacheBytes int64
-}
-
-type cachedObject struct {
-	data []byte
+	DashboardURL   string
+	MaxObjectBytes int64
 }
 
 // SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
@@ -119,22 +114,20 @@ type Handler struct {
 	sites     *SlugCache
 	manifests *ManifestCache
 	rows      SiteReader
-	objects   *lru.LRU[*cachedObject]
+	cache     *diskcache.Cache
 	blob      blob.Store
 	visitor   VisitorAuth
 	now       func() time.Time
 	metrics   *obs.Metrics
 	log       *slog.Logger
-	sf        singleflight.Group
 }
 
 // New builds the site host. Every argument is required, rows included: without it the holding page
-// would be back to guessing which state a site with nothing serving is in.
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
-	return &Handler{
-		cfg: cfg, sites: sites, manifests: manifests, rows: rows, blob: b, visitor: visitor, now: now, metrics: m, log: log,
-		objects: lru.New(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
-	}
+// would be back to guessing which state a site with nothing serving is in. The cache is built by the
+// caller because its directory is a deployment concern, and because a cache that cannot be created is
+// a startup failure the caller has to report.
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -252,13 +245,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	modTime := site.UpdatedAt
 	if res.Entry.Size <= h.cfg.MaxObjectBytes {
-		data, err := h.cachedBytes(r.Context(), key, res.Entry)
-		if err != nil {
+		f, err := h.cachedFile(r.Context(), key, res.Entry)
+		if err == nil {
+			// A read-only file out of the cache; its close reports nothing about the bytes sent.
+			defer func() { _ = f.Close() }()
+			http.ServeContent(w, r, "", modTime, f)
+			return
+		}
+		if !errors.Is(err, diskcache.ErrCache) {
 			h.objectError(w, key, err)
 			return
 		}
-		http.ServeContent(w, r, "", modTime, bytes.NewReader(data))
-		return
+		// The cache failed and said so. The bytes are still in the bucket, and the streaming branch
+		// below reads them from there: a broken cache volume makes this replica slower, not wrong.
 	}
 	// The manifest is the authority for size, so the reader never needs a Head to learn it.
 	rd := blob.NewRangeReader(r.Context(), h.blob, key, res.Entry.Size)
@@ -507,79 +506,73 @@ func etagMatches(header, etag string) bool {
 	return false
 }
 
-// cachedBytes returns the object bytes from the LRU or fetches once for all concurrent callers.
-func (h *Handler) cachedBytes(ctx context.Context, key string, e deploy.FileEntry) ([]byte, error) {
-	if o, ok := h.objects.Get(key); ok {
-		h.cacheHit()
-		return o.data, nil
-	}
-	h.cacheMiss()
-	v, err, _ := h.sf.Do(key, func() (any, error) {
-		// The cache is read a second time here, inside the flight, and the read above is not enough on
-		// its own. A caller that misses above can be descheduled before it reaches Do; by the time it
-		// arrives an earlier flight may have finished and cached the object, and singleflight collapses
-		// only the callers that overlap one flight, so this one would start a fresh flight and refetch a
-		// value the earlier flight already retained. Reading here avoids that: it is not a promise of at
-		// most one fetch per key overall, since eviction or a value the byte budget declines to keep
-		// still sends a later caller back to the store. The miss counted above stands, since the caller
-		// did miss the cache when it looked.
-		if o, ok := h.objects.Get(key); ok {
-			return o.data, nil
-		}
-		fctx, cancel := flightContext(ctx)
-		defer cancel()
+// cachedFile opens the object from the disk cache, filling it from the bucket once for every
+// concurrent caller on a miss. The fill runs on the flight context, detached from the visitor who
+// happened to arrive first and bounded by fetchTimeout, for the reason flightContext gives; that
+// context is released only after Open returns, because the fill reads the body inside it.
+//
+// The cache's OnError hook owns cache error logs and counters, including failures Open recovers
+// from before returning. ErrCache tells the caller to fall through to the bucket; source errors
+// retain their identity and follow the handler's existing unavailable response path.
+func (h *Handler) cachedFile(ctx context.Context, key string, e deploy.FileEntry) (io.ReadSeekCloser, error) {
+	fctx, cancel := flightContext(ctx)
+	defer cancel()
+	f, hit, err := h.cache.Open(fctx, key, e.Size, e.SHA256, func(ctx context.Context) (io.ReadCloser, error) {
 		start := time.Now()
-		obj, err := h.blob.Get(fctx, key, blob.GetOptions{})
+		obj, err := h.blob.Get(ctx, key, blob.GetOptions{})
 		if h.metrics != nil {
 			h.metrics.ObserveBlob("get", time.Since(start), err)
 		}
 		if err != nil {
 			return nil, err
 		}
-		// A read-only body, closed once its bytes are in hand; its close says nothing about them.
-		defer func() { _ = obj.Body.Close() }()
-		data, err := io.ReadAll(io.LimitReader(obj.Body, e.Size+1))
-		if err != nil {
-			return nil, err
-		}
-		if int64(len(data)) != e.Size {
-			return nil, fmt.Errorf("object %s is %d bytes, manifest says %d", key, len(data), e.Size)
-		}
-		h.objects.Add(key, &cachedObject{data: data})
-		if h.metrics != nil {
-			b, n := h.objects.Stats()
-			h.metrics.SetCacheSize("object", b, n)
-		}
-		return data, nil
+		return obj.Body, nil
 	})
+	if hit {
+		h.cacheHit()
+		return f, nil
+	}
+	h.cacheMiss()
+	// Failed opens can remove stale entries or roll back an eviction, so their new index size
+	// matters even when this request falls through to the bucket.
+	if h.metrics != nil {
+		b, n := h.cache.Stats()
+		h.metrics.SetCacheSize("object", b, n)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return v.([]byte), nil
+	return f, nil
 }
 
 // serveCustom404 sends the deploy's own 404.html. The page is an object like any other, so it obeys
-// the same cache threshold: a page over MaxObjectBytes is read whole into the LRU on every cold miss
-// otherwise, evicting the hot objects it lands among, and one larger than the cache bound is dropped
-// by Add and re-read on every 404 that site serves. Only the route the body takes differs between the
-// two branches; the status and the headers are the same either way.
+// the same threshold: under it the page comes from the cache, over it or after a cache failure it
+// streams. Only the route the body takes differs between the two branches; the status and the headers
+// are the same either way, and the tests compare them header for header.
 func (h *Handler) serveCustom404(w http.ResponseWriter, r *http.Request, key string, e deploy.FileEntry) {
-	if e.Size > h.cfg.MaxObjectBytes {
-		h.streamCustom404(w, r, key, e)
-		return
+	if e.Size <= h.cfg.MaxObjectBytes {
+		f, err := h.cachedFile(r.Context(), key, e)
+		if err == nil {
+			defer func() { _ = f.Close() }()
+			// Content-Length is set after the open, because a failure above answers 503 with a body of
+			// its own length.
+			w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
+			w.WriteHeader(http.StatusNotFound)
+			if r.Method != http.MethodHead {
+				// The status is already out, so a copy that fails here can only be logged. The response
+				// is short of its Content-Length, which is what tells the client it was truncated.
+				if _, err := io.Copy(w, f); err != nil {
+					h.log.Error("custom 404 copy failed", "key", key, "error", err)
+				}
+			}
+			return
+		}
+		if !errors.Is(err, diskcache.ErrCache) {
+			h.objectError(w, key, err)
+			return
+		}
 	}
-	data, err := h.cachedBytes(r.Context(), key, e)
-	if err != nil {
-		h.objectError(w, key, err)
-		return
-	}
-	// Content-Length is set after the fetch, because a failure above answers 503 with a body of its
-	// own length.
-	w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
-	w.WriteHeader(http.StatusNotFound)
-	if r.Method != http.MethodHead {
-		_, _ = w.Write(data)
-	}
+	h.streamCustom404(w, r, key, e)
 }
 
 // streamCustom404 copies a large 404 page straight through. Unlike the served-object path there is no

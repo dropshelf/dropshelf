@@ -136,9 +136,10 @@ type SlugsConfig struct {
 }
 
 type CacheConfig struct {
-	MaxBytes         Bytes `yaml:"maxBytes"`
-	MaxObjectBytes   Bytes `yaml:"maxObjectBytes"`
-	ManifestMaxBytes Bytes `yaml:"manifestMaxBytes"`
+	Dir              string `yaml:"dir"`
+	MaxBytes         Bytes  `yaml:"maxBytes"`
+	MaxObjectBytes   Bytes  `yaml:"maxObjectBytes"`
+	ManifestMaxBytes Bytes  `yaml:"manifestMaxBytes"`
 }
 
 type ReaperConfig struct {
@@ -202,11 +203,15 @@ func Default() *Config {
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",
 			"dropshelf", "help", "support", "it", "hr",
 		}},
-		// ManifestMaxBytes bounds the JSON as fetched, but what the cache retains is the parsed
-		// manifest, which measures 1.3 to 1.6 times its own encoding. At 64MB a full manifest cache
-		// was 84 to 100 MiB of heap, which put the two caches together past the 40 percent of a
-		// 512 MiB container the design allows them. 40MB is the largest round number that fits.
-		Cache:  CacheConfig{MaxBytes: Bytes(128 << 20), MaxObjectBytes: Bytes(5 << 20), ManifestMaxBytes: Bytes(40 << 20)},
+		// The object cache lives on disk under Dir, so MaxBytes is disk and 1GB is what is safe on any
+		// machine the binary runs on; the Kubernetes overlays set the production value against their
+		// volume. MaxObjectBytes is the threshold above which an object streams from the bucket
+		// uncached, and with a local file behind the cache it can sit far above the 5MB the heap cache
+		// allowed. The manifest cache stays in memory: ManifestMaxBytes bounds the JSON as fetched,
+		// but what the cache retains is the parsed manifest, which measures 1.3 to 1.6 times its own
+		// encoding; at 64MB a full manifest cache was 84 to 100 MiB of heap, and 40MB is the largest
+		// round number that fits a 512 MiB container beside everything else.
+		Cache:  CacheConfig{Dir: "/var/cache/dropshelf", MaxBytes: Bytes(1 << 30), MaxObjectBytes: Bytes(64 << 20), ManifestMaxBytes: Bytes(40 << 20)},
 		Reaper: ReaperConfig{Interval: Duration(60 * time.Second)},
 		Log:    LogConfig{Level: "info", Format: "json"},
 	}

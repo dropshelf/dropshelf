@@ -42,10 +42,12 @@ server:
   spoolDir: `+filepath.Join(dir, "spool")+`
 database:
   driver: sqlite
-  url: file:`+filepath.Join(dir, "o.db")+`
+  url: file:`+filepath.Join(dir, "db", "o.db")+`
 storage:
   driver: fs
   fs: { root: `+filepath.Join(dir, "blobs")+` }
+cache:
+  dir: `+filepath.Join(dir, "cache")+`
 auth:
   provider: none
 log: { level: warn, format: text }
@@ -403,7 +405,12 @@ func TestHostTreeCountsPanics(t *testing.T) {
 // published file from the site host. It is the one test that proves the deploy service, the uploader,
 // the blob store and the serving path were handed the same components.
 func TestDeployAndServeEndToEnd(t *testing.T) {
-	h := buildApp(t, devConfig(t)).Handler()
+	c := devConfig(t)
+	var logs strings.Builder
+	app, err := Build(context.Background(), c, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, app.Close()) })
+	h := app.Handler()
 
 	body := zipOf(t, map[string]string{"index.html": "<h1>hello from dropshelf</h1>"})
 	rr := do(h, "POST", "drop.localhost:8080", "/api/v1/sites?slug=demo", bytes.NewReader(body), map[string]string{
@@ -446,6 +453,46 @@ func TestDeployAndServeEndToEnd(t *testing.T) {
 	require.Equal(t, 200, sr.Code)
 	require.Contains(t, sr.Body.String(), "hello from dropshelf")
 	require.True(t, strings.HasPrefix(sr.Header().Get("Content-Type"), "text/html"))
+
+	// An indexed file disappearing is repaired from the bucket, but it must still be observable.
+	files, err := filepath.Glob(filepath.Join(c.Cache.Dir, "objects", "*", "*"))
+	require.NoError(t, err)
+	require.Len(t, files, 1)
+	require.NoError(t, os.Remove(files[0]))
+	sr = do(h, "GET", "demo.drop.localhost:8080", "/", nil, nil)
+	require.Equal(t, 200, sr.Code)
+	require.Equal(t, "<h1>hello from dropshelf</h1>", sr.Body.String())
+	require.FileExists(t, files[0])
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), "op=open")
+	require.Equal(t, 1, strings.Count(logs.String(), "object cache failed"))
+	mrr := httptest.NewRecorder()
+	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_errors_total{cache="object",op="open"} 1`)
+
+	// Corruption is logged by the same hook at error level. The uncached bucket read still wins.
+	require.NoError(t, filepath.Walk(c.Storage.FS.Root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if !info.IsDir() && info.Name() == "index.html" {
+			return os.WriteFile(path, bytes.Repeat([]byte("x"), int(info.Size())), 0o600)
+		}
+		return nil
+	}))
+	require.NoError(t, os.Remove(files[0]))
+	sr = do(h, "GET", "demo.drop.localhost:8080", "/", nil, nil)
+	require.Equal(t, 200, sr.Code)
+	require.Equal(t, strings.Repeat("x", len("<h1>hello from dropshelf</h1>")), sr.Body.String())
+	require.NoFileExists(t, files[0])
+	require.Contains(t, logs.String(), "level=ERROR")
+	require.Contains(t, logs.String(), "op=fill")
+	require.Equal(t, 3, strings.Count(logs.String(), "object cache failed"), "two missing opens and one mismatch, each reported once")
+	mrr = httptest.NewRecorder()
+	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_errors_total{cache="object",op="open"} 2`)
+	require.Contains(t, mrr.Body.String(), `dropshelf_cache_errors_total{cache="object",op="fill"} 1`)
+	require.Equal(t, 200, readyz(app).Code)
 }
 
 func TestRunDrainsAndFlipsReadiness(t *testing.T) {
@@ -588,4 +635,28 @@ func zipOf(t *testing.T, files map[string]string) []byte {
 	}
 	require.NoError(t, zw.Close())
 	return buf.Bytes()
+}
+
+func TestBuildRequiresAWritableCacheDirectory(t *testing.T) {
+	c := devConfig(t)
+	require.NoError(t, os.WriteFile(c.Cache.Dir, []byte("not a directory"), 0o600))
+	var logs strings.Builder
+	log := slog.New(slog.NewTextHandler(&logs, nil))
+	app, err := Build(context.Background(), c, log)
+	if app != nil {
+		require.NoError(t, app.Close())
+	}
+	require.Nil(t, app)
+	require.ErrorContains(t, err, "cache dir:")
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), "op=fill")
+	require.Equal(t, 1, strings.Count(logs.String(), "object cache failed"))
+}
+
+func TestReadyzAcceptsAMissingCacheDirectory(t *testing.T) {
+	c := devConfig(t)
+	app := buildApp(t, c)
+	require.DirExists(t, filepath.Join(c.Cache.Dir, "objects"))
+	require.NoError(t, os.RemoveAll(c.Cache.Dir))
+	require.Equal(t, 200, readyz(app).Code, "cache failure never enters readiness")
 }

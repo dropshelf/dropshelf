@@ -10,9 +10,10 @@ import (
 // runFetchesOnceUnderConcurrency is the concurrency exercise both serving caches need to prove the
 // same claim: many rounds of many callers released together on one cold key per round, each round
 // checking that the key was fetched from the backing store exactly once however the callers
-// interleaved. The manifest cache and the object cache are separate types with separate LRUs and no
-// shared production code to test through, so this runner is what the two tests share; get performs
-// one round's fetch against the cache under test and reports whether the result was the one expected,
+// interleaved. The object cache's half of this claim moved to internal/diskcache with the cache
+// itself; the manifest cache is the one caller left here, and the runner stays because the exercise
+// is the same. get performs one round's fetch against the cache under test and reports whether the
+// result was the one expected,
 // and gets reports how many times the backing store's Get has been called so far. Everything the two
 // callers need to differ on, the cache under test, how a fetch is counted, and what a correct result
 // looks like, lives in those two callbacks; the rounds, the caller count, the release synchronisation
