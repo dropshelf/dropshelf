@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -521,6 +523,78 @@ func TestServeCachedObjectHonoursRange(t *testing.T) {
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "0123456789", rr.Body.String())
 	require.Equal(t, int32(2), f.blob.gets.Load())
+}
+
+func TestServeRecoversAfterCacheOpen(t *testing.T) {
+	for _, fault := range []string{"directory", "truncated"} {
+		for _, response := range []string{"full", "range", "multipart", "custom404"} {
+			t.Run(fault+"/"+response, func(t *testing.T) {
+				f := newFixture(t, nil, 5<<20)
+				var reported []error
+				var err error
+				f.h.cache, err = diskcache.New(f.cacheDir, 1<<20, diskcache.OnError(func(op string, err error) {
+					require.Equal(t, "open", op)
+					reported = append(reported, err)
+				}))
+				require.NoError(t, err)
+				path, file := "/", "index.html"
+				status := http.StatusOK
+				if response == "custom404" {
+					path, file, status = "/missing", "404.html", http.StatusNotFound
+				}
+				f.publish(t, "fault", map[string]string{file: "0123456789"})
+				require.Equal(t, "0123456789", f.get("GET", "fault", path, nil).Body.String())
+				files, err := filepath.Glob(filepath.Join(f.cacheDir, "objects", "*", "*"))
+				require.NoError(t, err)
+				require.Len(t, files, 1)
+				if fault == "directory" {
+					require.NoError(t, os.Remove(files[0]))
+					require.NoError(t, os.Mkdir(files[0], 0o755))
+				} else {
+					require.NoError(t, os.Truncate(files[0], 4))
+				}
+				headers := map[string]string{}
+				switch response {
+				case "range":
+					headers["Range"] = "bytes=2-8"
+					status = http.StatusPartialContent
+				case "multipart":
+					headers["Range"] = "bytes=2-5,8-9"
+					status = http.StatusPartialContent
+				}
+				rr := f.get("GET", "fault", path, headers)
+				require.Equal(t, status, rr.Code)
+				switch response {
+				case "range":
+					require.Equal(t, "2345678", rr.Body.String())
+					require.Equal(t, "bytes 2-8/10", rr.Header().Get("Content-Range"))
+				case "multipart":
+					media, params, err := mime.ParseMediaType(rr.Header().Get("Content-Type"))
+					require.NoError(t, err)
+					require.Equal(t, "multipart/byteranges", media)
+					parts := multipart.NewReader(rr.Body, params["boundary"])
+					for _, want := range []struct{ body, contentRange string }{{"2345", "bytes 2-5/10"}, {"89", "bytes 8-9/10"}} {
+						part, err := parts.NextPart()
+						require.NoError(t, err)
+						body, err := io.ReadAll(part)
+						require.NoError(t, err)
+						require.Equal(t, want.body, string(body))
+						require.Equal(t, want.contentRange, part.Header.Get("Content-Range"))
+					}
+					_, err = parts.NextPart()
+					require.ErrorIs(t, err, io.EOF)
+				default:
+					require.Equal(t, "0123456789", rr.Body.String())
+					require.Equal(t, "10", rr.Header().Get("Content-Length"))
+				}
+				require.Len(t, reported, 1)
+				require.ErrorIs(t, reported[0], diskcache.ErrCache)
+				bytes, objects := f.h.cache.Stats()
+				require.Equal(t, int64(10), bytes, "a reader fault does not release accounted storage")
+				require.Equal(t, int64(1), objects)
+			})
+		}
+	}
 }
 
 // corruptingBlob answers a Get for a key ending in suffix with different bytes than the bucket holds,

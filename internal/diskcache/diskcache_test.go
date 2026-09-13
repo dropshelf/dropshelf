@@ -330,6 +330,107 @@ func TestFileRemovedBehindTheIndexIsRefilled(t *testing.T) {
 	require.Equal(t, int64(1), objects)
 }
 
+func TestNonMissingOpenFailureRetainsAccountingWithoutRefill(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores file modes")
+	}
+	var reported []error
+	c, err := New(t.TempDir(), 5, OnError(func(op string, err error) {
+		require.Equal(t, "open", op)
+		reported = append(reported, err)
+	}))
+	require.NoError(t, err)
+	src := &source{body: "bytes"}
+	r, _, err := c.Open(context.Background(), "k", 5, "", src.fetch)
+	require.NoError(t, err)
+	require.NoError(t, r.Close())
+	require.NoError(t, os.Chmod(c.path("k"), 0))
+	t.Cleanup(func() { _ = os.Chmod(c.path("k"), 0o644) })
+	src.err = errors.New("source unavailable too")
+	r, hit, err := c.Open(context.Background(), "k", 5, "", src.fetch)
+	if r != nil {
+		_ = r.Close()
+	}
+	require.ErrorIs(t, err, ErrCache)
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.False(t, hit)
+	require.Equal(t, int32(1), src.calls.Load(), "a non-missing open failure must not try another fill")
+	require.Equal(t, []error{err}, reported)
+	bytes, objects := c.Stats()
+	require.Equal(t, int64(5), bytes, "the inaccessible file still occupies disk")
+	require.Equal(t, int64(1), objects)
+	require.FileExists(t, c.path("k"))
+	// Once access recovers the same file is a hit, and normal eviction can reclaim it.
+	require.NoError(t, os.Chmod(c.path("k"), 0o644))
+	r, hit, err = c.Open(context.Background(), "k", 5, "", src.fetch)
+	require.NoError(t, err)
+	require.True(t, hit)
+	require.Equal(t, "bytes", readAll(t, r))
+	r, _, err = c.Open(context.Background(), "other", 5, "", (&source{body: "other"}).fetch)
+	require.NoError(t, err)
+	require.Equal(t, "other", readAll(t, r))
+	require.NoFileExists(t, c.path("k"))
+}
+
+func TestReaderFaultsAreReportedOnceWithoutRemovingAReplacement(t *testing.T) {
+	for _, action := range []string{"read", "seek"} {
+		t.Run(action, func(t *testing.T) {
+			var reported []error
+			c, err := New(t.TempDir(), 3, OnError(func(op string, err error) {
+				require.Equal(t, "open", op)
+				reported = append(reported, err)
+			}))
+			require.NoError(t, err)
+			src := &source{body: "abc"}
+			old, _, err := c.Open(context.Background(), "a", 3, "", src.fetch)
+			require.NoError(t, err)
+			require.NoError(t, old.Close()) // A closed descriptor deterministically fails both operations.
+			for _, key := range []string{"b", "a"} {
+				r, _, err := c.Open(context.Background(), key, 3, "", src.fetch)
+				require.NoError(t, err)
+				require.NoError(t, r.Close())
+			}
+			if action == "seek" {
+				_, err = old.Seek(0, io.SeekStart)
+			} else {
+				_, err = old.Read(make([]byte, 3))
+			}
+			require.ErrorIs(t, err, ErrCache)
+			require.ErrorIs(t, err, os.ErrClosed)
+			require.Contains(t, err.Error(), action)
+			require.Equal(t, []error{err}, reported)
+			_, again := old.Read(make([]byte, 3))
+			require.Same(t, err, again, "the failed reader is terminal and reports its fault once")
+			r, hit, err := c.Open(context.Background(), "a", 3, "", src.fetch)
+			require.NoError(t, err)
+			require.True(t, hit, "an older reader cannot invalidate a replacement")
+			require.Equal(t, "abc", readAll(t, r))
+			bytes, objects := c.Stats()
+			require.Equal(t, int64(3), bytes)
+			require.Equal(t, int64(1), objects)
+			require.Len(t, reported, 1)
+		})
+	}
+}
+
+func TestReaderEarlyEOFIsACacheFault(t *testing.T) {
+	var reported []error
+	c, err := New(t.TempDir(), 10, OnError(func(op string, err error) {
+		require.Equal(t, "open", op)
+		reported = append(reported, err)
+	}))
+	require.NoError(t, err)
+	r, _, err := c.Open(context.Background(), "a", 10, "", (&source{body: "0123456789"}).fetch)
+	require.NoError(t, err)
+	defer r.Close()
+	require.NoError(t, os.Truncate(c.path("a"), 4))
+	b, err := io.ReadAll(r)
+	require.Equal(t, "0123", string(b))
+	require.ErrorIs(t, err, ErrCache)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Equal(t, []error{err}, reported)
+}
+
 func TestNewFailuresWrapAndReportCacheErrors(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))

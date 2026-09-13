@@ -118,18 +118,21 @@ func (c *Cache) Stats() (bytes, objects int64) {
 	return c.index.Stats()
 }
 
-// Open returns a file positioned at the start and reports whether it was already cached. The caller
+// Open returns a reader positioned at the start and reports whether it was already cached. The caller
 // must close it. Concurrent misses for a key share one fetch, but each caller opens its own reader.
 // Keys must identify immutable content. Size must be nonnegative, fit the cache and allow size+1
 // without overflow. A fill checks the exact size and, if nonempty, sha256hex before publication.
-// Fetch and body read errors are returned unchanged; cache failures wrap ErrCache.
+// Fetch and source body errors are returned unchanged. Cache failures, including later reader faults,
+// wrap ErrCache and are reported through OnError. A reader fault leaves its entry accounted.
 func (c *Cache) Open(ctx context.Context, key string, size int64, sha256hex string,
 	fetch func(ctx context.Context) (io.ReadCloser, error)) (io.ReadSeekCloser, bool, error) {
 	if size < 0 || size == math.MaxInt64 || size > c.maxBytes {
 		return nil, false, c.failed("fill", fmt.Errorf("%w: %s has invalid size %d for cache bound %d", ErrCache, key, size, c.maxBytes))
 	}
-	if f, _ := c.open(key); f != nil {
+	if f, err := c.open(key); f != nil {
 		return f, true, nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, false, err // The file still occupies its budget; this request must bypass it.
 	}
 	_, err, _ := c.sf.Do(key, func() (any, error) {
 		// A caller can miss the index, then arrive here after an earlier flight has finished.
@@ -156,23 +159,24 @@ func (c *Cache) Open(ctx context.Context, key string, size int64, sha256hex stri
 	return f, false, nil
 }
 
-// open removes a failed index entry before unlocking, so it cannot drop a concurrent replacement.
-// Reporting happens after unlock, and only the caller that removes the stale entry reports it.
-func (c *Cache) open(key string) (*os.File, error) {
+// open removes only missing entries under the namespace lock. Other errors leave the file's bytes
+// accounted until access recovers or eviction unlinks it. Reporting happens after unlock.
+func (c *Cache) open(key string) (io.ReadSeekCloser, error) {
 	c.mu.Lock()
-	if _, ok := c.index.Get(key); !ok {
+	size, ok := c.index.Get(key)
+	if !ok {
 		c.mu.Unlock()
 		return nil, nil
 	}
 	f, err := os.Open(c.path(key))
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		c.index.Remove(key)
 	}
 	c.mu.Unlock()
 	if err != nil {
 		return nil, c.failed("open", fmt.Errorf("%w: open %s: %w", ErrCache, key, err))
 	}
-	return f, nil
+	return &reader{file: f, cache: c, key: key, size: size}, nil
 }
 
 // fill prepares the destination and scratch file before asking the source for bytes. An unwritable

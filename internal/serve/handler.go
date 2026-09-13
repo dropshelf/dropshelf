@@ -530,19 +530,19 @@ func (h *Handler) cachedFile(ctx context.Context, key string, e deploy.FileEntry
 	})
 	if hit {
 		h.cacheHit()
-		return f, nil
-	}
-	h.cacheMiss()
-	// Failed opens can remove stale entries or roll back an eviction, so their new index size
-	// matters even when this request falls through to the bucket.
-	if h.metrics != nil {
-		b, n := h.cache.Stats()
-		h.metrics.SetCacheSize("object", b, n)
+	} else {
+		h.cacheMiss()
+		// Failed opens can remove stale entries or roll back an eviction, so their new index size
+		// matters even when this request falls through to the bucket.
+		if h.metrics != nil {
+			b, n := h.cache.Stats()
+			h.metrics.SetCacheSize("object", b, n)
+		}
 	}
 	if err != nil {
 		return nil, err
 	}
-	return f, nil
+	return &cachedReader{local: f, source: blob.NewRangeReader(ctx, h.blob, key, e.Size), size: e.Size}, nil
 }
 
 // serveCustom404 sends the deploy's own 404.html. The page is an object like any other, so it obeys
@@ -559,8 +559,8 @@ func (h *Handler) serveCustom404(w http.ResponseWriter, r *http.Request, key str
 			w.Header().Set("Content-Length", strconv.FormatInt(e.Size, 10))
 			w.WriteHeader(http.StatusNotFound)
 			if r.Method != http.MethodHead {
-				// The status is already out, so a copy that fails here can only be logged. The response
-				// is short of its Content-Length, which is what tells the client it was truncated.
+				// The reader recovers local faults. A source failure after the status is sent can only
+				// be logged, as on the streaming branch.
 				if _, err := io.Copy(w, f); err != nil {
 					h.log.Error("custom 404 copy failed", "key", key, "error", err)
 				}
