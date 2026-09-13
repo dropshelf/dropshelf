@@ -87,9 +87,10 @@ provider, every configuration key, the single-host shape and upgrades.
 
 The short version. One image, `ghcr.io/<owner>/dropshelf:<version>`, built from
 `gcr.io/distroless/static:nonroot` for `linux/amd64` and `linux/arm64`. It carries no shell, runs as
-UID 65532 and expects a read-only root filesystem with one writable mount at `server.spoolDir`. The
-`deploy/k8s` Kustomize base has two overlays: `postgres`, which is two replicas behind a
-RollingUpdate, and `sqlite`, which is one replica with a PersistentVolumeClaim and a Recreate
+UID 65532 and expects a read-only root filesystem with two writable mounts, `server.spoolDir` for
+uploads and `cache.dir` for the object cache. The `deploy/k8s` Kustomize base has two overlays:
+`postgres`, which is two replicas behind a RollingUpdate, and `sqlite`, which is one replica with a
+PersistentVolumeClaim and a Recreate
 strategy. Configuration is one YAML file whose every key also has a derived environment variable
 (`server.baseDomain` becomes `DROPSHELF_SERVER_BASE_DOMAIN`), so a container can be configured
 entirely from the environment with no file at all, and secrets never go in the file.
@@ -102,6 +103,14 @@ entirely from the environment with no file at all, and secrets never go in the f
 the manifest cache need no invalidation, a 304 is answered from the manifest without touching the
 bucket, and the previous version keeps serving until the new one is live. The old deploy's objects
 are deleted by the reaper a grace period later.
+
+**Two caches per replica.** Parsed manifests stay in memory, because the handler consults one on
+every request to resolve the path and answer a 304 or a 404 without touching the bucket. Object
+bytes are cached on a local disk volume, `cache.dir`, as files named by the hash of their object
+key: a byte-bounded LRU with an in-memory index, filled once per key however many visitors miss it
+at the same moment, and never able to fail a request, since a cache error falls through to the
+bucket. Both caches are per replica and disposable. The design is
+`docs/design/2026-09-13-disk-object-cache.md`.
 
 **Two host classes.** `drop.example.com` is the control plane: the dashboard, the API, the login
 routes and the discovery routes. `*.drop.example.com` is a site host, and the router classifies a
@@ -206,6 +215,19 @@ has ever run Node still builds, tests and lints.
 | `make image` | The distroless image for the local platform. |
 | `make k8s-render` | Renders both Kustomize overlays and asserts the deployment values in what came out. |
 | `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. |
+
+**Existing local data after the disk-cache upgrade.** `deploy/dev/config.yaml` now uses
+`.dropshelf-dev/db/dropshelf.db` for SQLite and `.dropshelf-dev/cache` for the cache. Validation requires
+the cache and the SQLite file's directory to be separate trees, so the old
+`.dropshelf-dev/dropshelf.db` location cannot be combined with the new cache default. No data is moved
+automatically: starting with the new config creates a fresh database at the new path and leaves the
+old one untouched. To keep the existing sites, stop the local server, back up the old database, create
+`.dropshelf-dev/db`, then move the database to `.dropshelf-dev/db/dropshelf.db`, including any
+`dropshelf.db-wal` and `dropshelf.db-shm` files alongside it. Keep `.dropshelf-dev/blobs` in place.
+Alternatively, keep the old database with
+`DROPSHELF_DATABASE_URL=file:.dropshelf-dev/dropshelf.db` and set `DROPSHELF_CACHE_DIR` to a dedicated
+directory outside `.dropshelf-dev`, such as a sibling `../dropshelf-dev-cache`. Do this before the
+first start with the upgraded config; never overwrite a database that already contains work.
 
 Two toolchains are pinned, and the pin is the point in both cases.
 

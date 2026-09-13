@@ -17,6 +17,11 @@ preference.
 > file had already been unlinked underneath the running process. Postgres and S3 keep nothing on this
 > filesystem, so a deployment on those two is not exposed at all.
 
+> **`cache.dir` is also disposable and required.** Its object and temporary files are cleared at
+> startup. It may not equal, contain, or be contained by `server.spoolDir`, `storage.fs.root`, or the
+> directory containing the SQLite file named by `database.url`. Validation names both settings when
+> they overlap. Give the cache its own writable volume and never put durable data there.
+
 ## 1. Prerequisites
 
 **DNS.** Two records to whatever fronts the service, usually your Ingress controller's load balancer:
@@ -74,8 +79,10 @@ unpacked.
   which is what lets a container be configured entirely from its environment.
 - **UID 65532**, group 65532, and the image sets `USER 65532:65532` itself. Run it with
   `runAsNonRoot`.
-- **A read-only root filesystem** is what every deployment here uses. One writable mount is required,
-  at `server.spoolDir`, because deploys spool their uploads there. Nothing else is written.
+- **A read-only root filesystem** is what every deployment here uses. Two writable mounts are
+  required: `server.spoolDir`, where deploys spool their uploads, and `cache.dir`, where the object
+  cache keeps the files it serves. Both are emptied at startup. SQLite and the `fs` storage driver
+  also need writable storage for their durable data when enabled.
 - **Ports** 8080 for the application and 9090 for `/metrics`. The metrics listener is separate by
   design and `/metrics` is never routed on 8080, so an Ingress cannot expose it.
 - **No healthcheck** is defined, and one cannot be: an exec probe has nothing to run in a distroless
@@ -200,13 +207,23 @@ deploys on the second, and with the deploy budget the shorter of the two a reque
 the drain would be launched and cancelled at once.
 
 **Resources** are 250m CPU and 256Mi memory requested, with a 512Mi memory limit and no CPU limit.
-The memory limit is what the cache sizes are chosen against: the process reads its cgroup memory limit
-at startup and sets Go's soft memory limit to 80 percent of it, leaving the rest to the page cache,
-goroutine stacks and the runtime's own overhead. Setting `GOMEMLIMIT` yourself overrides that, because
+The memory limit is what the manifest cache size is chosen against: the process reads its cgroup
+memory limit at startup and sets Go's soft memory limit to 80 percent of it, leaving the rest to the
+page cache, goroutine stacks and the runtime's own overhead. Setting `GOMEMLIMIT` yourself overrides that, because
 the runtime honours it before this code runs; either way the startup log carries a `memory limit` line
 naming the value and where it came from. There is no CPU limit on purpose: a limit throttles the deploy
 worker pool and the zip inflation for no benefit, since the request already reserves the share, and
 the performance targets in the design document are stated for one full vCPU.
+
+**The cache volume** is a second `emptyDir`, named `cache`, mounted at `/var/cache/dropshelf` with
+`sizeLimit: 10Gi`, and the container requests `10Gi` of `ephemeral-storage` so the scheduler places
+the pod on a node with the room. The overlays set `cache.maxBytes: 8GB`, below the volume on purpose:
+a file a request still holds open after eviction keeps its blocks until that handle closes, and a
+fill in progress takes space before it is counted, so the index under-reports the volume for moments
+at a time, and a pod whose `emptyDir` exceeds its `sizeLimit` is evicted by the kubelet. Raise the two
+together. Never give this volume `medium: Memory`: that is a tmpfs, and it puts the cache back in
+RAM. The cache is disposable and is emptied at every startup, so a pod restart starts cold; that is
+by design, and `make k8s-render` refuses a persistent volume in its place.
 
 **Metrics** are annotated on the pod template for a Prometheus that discovers pods itself
 (`prometheus.io/scrape`, `port`, `path`). Under prometheus-operator, add a ServiceMonitor and a metrics
@@ -492,18 +509,26 @@ support, it, hr`. Setting the key replaces the list rather than adding to it.
 
 | Key | Default | Environment variable |
 | --- | --- | --- |
-| `cache.maxBytes` | `128MB` | `DROPSHELF_CACHE_MAX_BYTES` |
-| `cache.maxObjectBytes` | `5MB` | `DROPSHELF_CACHE_MAX_OBJECT_BYTES` |
+| `cache.dir` | `/var/cache/dropshelf`, **required** | `DROPSHELF_CACHE_DIR` |
+| `cache.maxBytes` | `1GB` | `DROPSHELF_CACHE_MAX_BYTES` |
+| `cache.maxObjectBytes` | `64MB` | `DROPSHELF_CACHE_MAX_OBJECT_BYTES` |
 | `cache.manifestMaxBytes` | `40MB` | `DROPSHELF_CACHE_MANIFEST_MAX_BYTES` |
 | `reaper.interval` | `1m` | `DROPSHELF_REAPER_INTERVAL` |
 | `log.level` | `info` | `DROPSHELF_LOG_LEVEL` |
 | `log.format` | `json` | `DROPSHELF_LOG_FORMAT` |
 
-`maxObjectBytes` is the cut-off above which an object streams through uncached; it may not exceed
-`maxBytes`. `manifestMaxBytes` bounds the manifest JSON as fetched, while what the cache retains is the
-parsed manifest, which measures 1.3 to 1.6 times its own encoding: that is why the default is 40MB
-rather than something larger against a 512Mi container. `log.level` is `debug`, `info`, `warn` or
-`error`; `log.format` is `json` or `text`.
+`cache.dir` is where the object cache keeps its files, on a writable volume of its own. It is created
+and emptied at startup, and the server refuses to start if it cannot write there. It may not equal,
+contain, or be contained by `server.spoolDir`, `storage.fs.root`, or the directory containing the
+SQLite file named by `database.url`; validation names both settings when they overlap. `maxBytes`
+bounds the indexed files in that directory and is disk, not memory: size it below the volume behind
+it, 80 percent is the shipped ratio, for the reasons the Kubernetes section gives. `maxObjectBytes`
+is the cut-off above which an object streams from the bucket uncached on every request; it may not
+exceed `maxBytes`. `manifestMaxBytes` is the one cache that stays in memory, because a parsed
+manifest is consulted on every request: it bounds the JSON as fetched, while what the cache retains
+is the parsed manifest, which measures 1.3 to 1.6 times its own encoding, which is why the default
+is 40MB against a 512Mi container. `log.level` is `debug`, `info`, `warn` or `error`; `log.format` is
+`json` or `text`.
 
 ### Secrets
 
@@ -526,8 +551,10 @@ passes through the YAML parser.
 
 `deploy/compose/docker-compose.yaml` is a development stack, and it is also the shortest path to a
 working single host. It runs MinIO with a bucket bootstrap, Postgres, and one dropshelf container with
-a read-only root filesystem, a `tmpfs` spool and the spec's resource ceiling. What to change before it
-is anything but a laptop:
+a read-only root filesystem, a `tmpfs` spool, a separate 128 MB `tmpfs` at `/var/cache/dropshelf`, and
+the spec's resource ceiling. Both profiles set `cache.maxBytes: 100MB` below that cache mount's
+capacity. This tmpfs deliberately keeps the development load gate's cache budget in RAM; Kubernetes
+uses disk. What to change before it is anything but a laptop:
 
 - **`server.publicBaseURL` and `server.baseDomain`** in `deploy/compose/config.yaml`, to the real
   names. Then the DNS records from section 1, pointing at this host.
@@ -549,32 +576,49 @@ is anything but a laptop:
 The smallest deployment is one container, one SQLite file and a directory of blobs. It is a single
 replica by definition: SQLite has one writer, and the object cache and manifest cache are per process.
 
+Prepare a dedicated host cache directory with capacity above the default `cache.maxBytes: 1GB`,
+leaving at least 20 percent headroom. The directory must be writable by the container's UID 65532;
+on a Linux Docker host, create it and set its owner before running the container:
+
 ```bash
-docker run --rm --read-only --tmpfs /tmp/dropshelf \
+mkdir -p ./dropshelf-cache
+sudo chown 65532:65532 ./dropshelf-cache
+docker run --rm --read-only --tmpfs /tmp/dropshelf:mode=1777 \
+  -v "$PWD/dropshelf-cache:/var/cache/dropshelf" \
+  -e DROPSHELF_CACHE_DIR=/var/cache/dropshelf \
   -e DROPSHELF_SERVER_SPOOL_DIR=/tmp/dropshelf/spool \
   -e DROPSHELF_SERVER_BASE_DOMAIN=drop.localhost \
   -e DROPSHELF_SERVER_PUBLIC_BASE_URL=http://drop.localhost:8080 \
-  -e DROPSHELF_DATABASE_URL=file:/tmp/dropshelf/o.db \
+  -e DROPSHELF_DATABASE_URL=file:/tmp/dropshelf/db/o.db \
   -e DROPSHELF_STORAGE_DRIVER=fs \
   -e DROPSHELF_STORAGE_FS_ROOT=/tmp/dropshelf/blobs \
   -e DROPSHELF_AUTH_PROVIDER=none \
   -p 8080:8080 ghcr.io/dropshelf/dropshelf:dev serve
 ```
 
-That is a throwaway: everything is on a `tmpfs` and goes with the container. Note the shape of it,
-because it is the shape a real single-host deployment needs too. **Three sibling directories.** The
-spool is `/tmp/dropshelf/spool`, the database is `/tmp/dropshelf/o.db` and the blob root is
+That is a throwaway for site data: the database and blobs are on a `tmpfs` and go with the container.
+Note the shape of it, because it is the shape a real single-host deployment needs too.
+**Three sibling directories.** The spool is `/tmp/dropshelf/spool`, the database is
+`/tmp/dropshelf/db/o.db` in `/tmp/dropshelf/db`, and the blob root is
 `/tmp/dropshelf/blobs`, and none of the three is inside another. Leaving `server.spoolDir` at its
-default of `/tmp/dropshelf` with a database at `file:/tmp/dropshelf/o.db` is the natural mistake, and
+default of `/tmp/dropshelf` with a database at `file:/tmp/dropshelf/db/o.db` is the natural mistake, and
 validation refuses it by name: the spool directory is emptied at every startup, so both would be
 deleted before the first request.
 
-For something durable, mount two volumes and keep them apart from the spool:
+The fourth directory, the object cache at `/var/cache/dropshelf`, is the dedicated host bind mount
+in the command above. It must be writable and is cleared at startup even though its host directory
+survives the container. Validation refuses overlap in either direction with the spool, the blob root,
+or the SQLite file's directory, so the cache is outside all three. A bind mount has no automatic size
+limit: provision its filesystem above `cache.maxBytes` and monitor its free space.
+
+For something durable, provide three mounts:
 
 - a volume at `/data` with `DROPSHELF_DATABASE_URL=file:/data/dropshelf.db` and
   `DROPSHELF_STORAGE_FS_ROOT=/data/blobs`, which are the defaults,
-- and a writable mount at `/tmp/dropshelf` for the spool, which may be a `tmpfs` and holds nothing that
-  has to survive.
+- a writable mount at `/tmp/dropshelf` for the spool, which may be a `tmpfs` and holds nothing that
+  has to survive,
+- and a writable mount at `/var/cache/dropshelf` for the object cache, sized above `cache.maxBytes`,
+  which may also be a `tmpfs` if the host has the memory and holds nothing that has to survive.
 
 The container writes as UID 65532, so a mounted host directory has to be writable by that uid.
 
@@ -582,6 +626,19 @@ The container writes as UID 65532, so a mounted host directory has to be writabl
 
 **Back up first.** `docs/runbook.md` has the procedure for both drivers. This is not a formality: there
 are no down migrations.
+
+**The cache volume, from the release that moves the object cache to disk.** That release adds a
+required directory, `cache.dir`, and a deployment that upgrades without providing it fails at startup
+with the directory named in the error, because the root filesystem is read-only. Before applying it,
+add the `cache` volume and mount from `deploy/k8s/base/deployment.yaml`, its `10Gi` ephemeral-storage
+request, and `cache.maxBytes` from the overlay ConfigMaps to your own manifests. Keep `cache.dir`
+at the mounted default `/var/cache/dropshelf`, or set `DROPSHELF_CACHE_DIR` to a writable path and
+size `DROPSHELF_CACHE_MAX_BYTES` below its capacity. Compose needs the second tmpfs and
+`cache.maxBytes: 100MB` from the shipped configs.
+There is no fallback to the old in-memory cache, by decision;
+`docs/design/2026-09-13-disk-object-cache.md` has the reasoning. Local developers with an existing
+`.dropshelf-dev/dropshelf.db` must also follow the database-path migration in the README's Development
+section before starting with the new dev config; the server never moves that data automatically.
 
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once

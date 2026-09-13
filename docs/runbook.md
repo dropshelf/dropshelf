@@ -327,6 +327,14 @@ make compose-recreate
 COMPOSE_PROFILES=dex COMPOSE_APP_SERVICE=dropshelf-dex make compose-recreate
 ```
 
+The same trap catches the cache tmpfs at `/var/cache/dropshelf`, with one difference in how it shows:
+the cache directory is required at startup, so a stack that comes back with that mount mode 755 has
+the app container exiting instead of answering `/readyz` with a 503. The error starts with
+`cache dir: diskcache: cache failure:` and names the cache path and the failed operation, for example
+`create /var/cache/dropshelf/objects: mkdir /var/cache/dropshelf/objects: permission denied`. If old
+cache contents remain, the failure can instead name `clear`; a failed scratch-file probe says the
+directory `is not writable`. The remedy is the same recreate.
+
 That target is `docker compose up -d --force-recreate --no-deps <the app service>` and then a wait on
 `/readyz`. It names no volume and removes none, so Postgres, MinIO, Dex and every deployed site are
 untouched: only the container with the broken mount is replaced. A stack brought up on shifted ports
@@ -338,7 +346,8 @@ deletes the stack's Postgres and MinIO volumes, so it would answer a mount permi
 destroying the database and every stored object. It is the target for starting over from nothing, not
 the one for this.
 
-What each step was measured to do, on the Compose stack:
+What each step was measured to do on the Compose stack before the disk-cache release, with the
+spool as the failing mount. A cache mount that is also unwritable now stops startup earlier:
 
 - `docker compose stop` followed by `start` reproduces the fault. `/healthz` answers 200, sites that
   are already live go on serving, a deploy answers 500, and `/readyz` says
@@ -351,8 +360,8 @@ What each step was measured to do, on the Compose stack:
   two volumes' creation timestamps are unchanged, which is what says they were never replaced.
 
 On Kubernetes the equivalent is deleting the pod, so the `emptyDir` is made afresh. Note the shape of
-it: a daemon restart or a host reboot *starts* containers, so a reboot can leave a stack that answers
-`/healthz` and refuses every deploy.
+it: a daemon restart or a host reboot *starts* containers, so a reboot can leave a spool-only fault
+that answers `/healthz` and refuses every deploy, or an unwritable cache that stops startup.
 
 **The one failure mode that is not covered.** A filesystem wedged for longer than a second is reported
 as a probe timeout by the kubelet, whose `timeoutSeconds` is unset and so 1: with `failureThreshold: 2`
@@ -372,8 +381,9 @@ server is running:
 kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf backup /data/backup-$(date +%F).db
 ```
 
-`/data` is the persistent volume, which is the only writable place besides the spool, and the spool is
-emptied at every startup so it is not the place for this. It prints `backup written to <path>`.
+`/data` is the persistent volume, which is the only writable place besides the spool and the cache
+directory, both of which are emptied at every startup so neither is the place for this. It prints
+`backup written to <path>`.
 
 **Getting the file off the cluster needs a second pod, not `kubectl cp`.** That command runs `tar`
 inside the container and this image has none, so it fails. Attach the same claim to a throwaway pod
@@ -466,7 +476,8 @@ reachable through the Ingress. Everything is prefixed `dropshelf_`.
 | --- | --- | --- |
 | `http_requests_total` | `host_class`, `method`, `code` | `host_class` is `control` or `site`. The first split to make on any incident. |
 | `http_request_duration_seconds` | `host_class`, `route` | `route` is the route pattern on the control plane and the constant `site` for every site host, so a slug never becomes a label. |
-| `cache_hits_total`, `cache_misses_total`, `cache_bytes`, `cache_objects` | `cache` = `object` or `manifest` | A hit ratio that collapses after a deploy is normal: deploys are immutable, so a new deploy is a new set of keys. |
+| `cache_hits_total`, `cache_misses_total`, `cache_bytes`, `cache_objects` | `cache` = `object` or `manifest` | A hit ratio that collapses after a deploy is normal: deploys are immutable, so a new deploy is a new set of keys. `cache_bytes{cache="object"}` is indexed disk bytes under `cache.dir`; the manifest cache is memory. |
+| `cache_errors_total` | `cache`, `op` = `fill`, `open` or `evict` | Each cache-owned failure reported by the hook, including failures recovered within a request. A rising rate can mean more bucket traffic: see section 9. |
 | `blob_ops_total`, `blob_op_errors_total`, `blob_op_duration_seconds` | `op` | Bucket traffic and bucket failures. Errors here with readiness still green means intermittent. |
 | `deploys_total` | `status`, `source` | `source` is `web` for a session and `api` for a bearer token. |
 | `deploy_duration_seconds`, `deploys_in_flight` | | `deploys_in_flight` sitting at `deploy.maxConcurrentDeploys` is why clients are getting 503s. |
@@ -499,6 +510,56 @@ Requests are not logged, and a deploy failure that is not one of the mapped cond
 without a log line, so `/readyz` is where the cause is, not the log.
 
 **Alerts worth having.** `reaper_last_run_timestamp` older than a few multiples of `reaper.interval`;
-`reaper_errors_total` increasing over a window; `deploys_in_flight` at the configured maximum for
-longer than a deploy takes; the 5xx rate on `host_class="control"`; and readiness itself, which
-Kubernetes is already watching.
+`reaper_errors_total` increasing over a window; `cache_errors_total` increasing over a window,
+which can mean a replica serving misses from the bucket repeatedly; `deploys_in_flight` at the
+configured maximum for longer than a deploy takes; the 5xx rate on `host_class="control"`; and
+readiness itself, which Kubernetes is already watching.
+
+## 9. The object cache volume
+
+**Symptoms.** `dropshelf_cache_errors_total{cache="object"}` is rising on a replica. Repeated fill
+failures send misses through the bucket, so bucket gets (`dropshelf_blob_ops_total{op="get"}`) can
+rise while cache hits stay flat and latency rises. The cache itself cannot fail a site request:
+when it cannot supply a file, the handler streams from the bucket, whose own failures can still
+make a request fail. Readiness stays green on purpose when only the cache fails at runtime; removing
+a replica that can still serve from the bucket would reduce capacity. An unusable directory at
+startup instead prevents the server from starting, as section 6 describes.
+
+**What `op` tells you.** `fill` covers the cache's own write, publication and cleanup failures:
+disk full, permissions, or bytes not matching the manifest. Size and digest mismatches are logged
+at error level because they point to the bucket or transfer. `open` means an indexed file could not
+be opened, or a newly filled file was evicted before its caller opened it. A missing indexed file is
+dropped and refilled on the same request; if that succeeds, the request uses the new cached file.
+`evict` is an unlink that failed, leaving bytes on the volume that the index no longer counts.
+The fill that triggered a failed eviction falls back to the bucket. A hook event counts a reported
+failure, not necessarily a request that streamed: one request can recover an open failure, and one
+failed operation can also report a separate cleanup failure.
+
+**Do this.**
+
+- **Read the log line.** The central cache error hook logs every reported `fill`, `open` and `evict`
+  failure once as `object cache failed`, with `op` and `error`, and increments the matching counter.
+  The level is warn, except size or digest mismatches at error. A shared fill failure is not logged
+  again for every waiter. `no space left on device` and `permission denied` point at the volume;
+  a digest mismatch names the key and the actual and expected digest in the error.
+- **A full volume.** `cache.maxBytes` is meant to sit at about 80 percent of the volume's
+  `sizeLimit`, because files a request still holds open after eviction keep their blocks and fills
+  in flight take space before they are counted. Failed unlinks also leave unindexed files. Check
+  the volume and node's actual free space, since `dropshelf_cache_bytes{cache="object"}` reports the
+  index rather than total filesystem usage. Raise the `emptyDir` and `cache.maxBytes` together, or
+  lower `cache.maxBytes`. Deleting the pod empties the volume; the cache is disposable, so it needs
+  no backup, and replacement starts cold.
+- **An unwritable directory.** On the Compose stack this is the tmpfs restart trap of section 6,
+  and the fix is `make compose-recreate`. On Kubernetes, check that the `cache` volume is mounted
+  at `cache.dir` and that the pod's `fsGroup` is honoured by the volume's driver. The directory must
+  be separate from the spool, the blob root and the SQLite file's directory, with no overlap in
+  either direction.
+- **A digest mismatch.** The cache refused bytes the bucket returned because they do not match the
+  SHA-256 the deploy recorded. The handler then attempts to serve from the bucket anyway. Check the
+  object in the bucket against its manifest entry; if the bucket's copy is wrong, redeploy the site.
+
+**Confirm.** `dropshelf_cache_errors_total{cache="object"}` stops rising, indexed bytes grow again
+as new objects are cached, and `dropshelf_cache_hits_total{cache="object"}` moves with repeat traffic.
+The byte and object gauges refresh after a miss even when `Cache.Open` fails, so removals of stale
+entries and failed-publication cleanup are reflected; they still exclude in-flight and unindexed
+files and blocks held by open readers after eviction.

@@ -6,7 +6,7 @@
 // scenario reads the counter again when the 404s are over: the difference is what the 404s cost the
 // bucket, and spec 15 says it must be zero. The cold-miss window is bracketed the same way, by one
 // iteration that reads the object cache's counters on either side of it, because a percentile over
-// requests the server answered from memory would not be a cold-miss number at all.
+// requests the server answered from the disk object cache would not be a cold-miss number at all.
 //
 // Run it through make load, which needs the dex stack up (make compose-dex): the gate measures the
 // auth branch, so every site request carries a visitor cookie obtained once at the start of the run.
@@ -112,9 +112,9 @@ const coldMissMs = new Trend('cold_miss_ms', true)
 
 /**
  * objectCache reads the server's object cache counters, and the bucket gets alongside them, from
- * one exposition body. A hit is a request the in-process LRU answered (internal/serve.Handler
- * cachedBytes), a miss is a first touch, and a first touch is what spec 15 means by a cold miss:
- * the bucket get that follows it is the latency being measured.
+ * one exposition body. A hit is a request the disk object cache answered (internal/diskcache,
+ * through internal/serve.Handler's cachedFile), a miss is a first touch, and a first touch is what
+ * spec 15 means by a cold miss: the bucket get that follows it is the latency being measured.
  */
 function objectCache() {
   const body = metricsSnapshot()
@@ -197,7 +197,7 @@ export function coldMiss(data) {
 /**
  * coldMissCache is one iteration that reads the object cache counters on either side of the
  * cold-miss window and records what the window cost, so the percentile above is falsifiable: a hit
- * inside that window means the request was answered from memory and never went to the bucket.
+ * inside that window means the disk object cache answered the request without going to the bucket.
  */
 export function coldMissCache() {
   const before = objectCache()
