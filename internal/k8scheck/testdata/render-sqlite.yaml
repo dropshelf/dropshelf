@@ -34,6 +34,10 @@ data:
       s3:
         bucket: dropshelf-sites
         region: eu-north-1
+    cache:
+      # 8GB against the base's 10Gi cache emptyDir: the margin covers files a request still holds
+      # open after eviction and fills in flight. Raise the two together.
+      maxBytes: 8GB
     auth:
       provider: oidc
       oidc:
@@ -136,6 +140,7 @@ spec:
             memory: 512Mi
           requests:
             cpu: 250m
+            ephemeral-storage: 10Gi
             memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false
@@ -151,6 +156,8 @@ spec:
           readOnly: true
         - mountPath: /tmp/dropshelf
           name: spool
+        - mountPath: /var/cache/dropshelf
+          name: cache
       securityContext:
         fsGroup: 65532
         runAsGroup: 65532
@@ -170,6 +177,9 @@ spec:
       - emptyDir:
           sizeLimit: 2Gi
         name: spool
+      - emptyDir:
+          sizeLimit: 10Gi
+        name: cache
 ---
 apiVersion: cert-manager.io/v1
 kind: Certificate

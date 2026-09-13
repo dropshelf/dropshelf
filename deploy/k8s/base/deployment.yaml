@@ -73,6 +73,7 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
+              ephemeral-storage: 10Gi
             limits:
               # Memory only, deliberately. A CPU limit throttles the deploy worker pool and the zip
               # inflation for no benefit here, where the request already reserves the share.
@@ -88,14 +89,24 @@ spec:
               readOnly: true
             - name: spool
               mountPath: /tmp/dropshelf
+            - name: cache
+              mountPath: /var/cache/dropshelf
       volumes:
         - name: config
           configMap:
             # Supplied by the overlay, not by the base. See overlays/*/configmap.yaml.
             name: dropshelf-config
         - name: spool
-          # server.spoolDir. The root filesystem is read-only, so this mount is the only writable
-          # path in the postgres overlay, and it is emptied at every startup by design. 2Gi covers
-          # four concurrent 100MB uploads plus the files they inflate to.
+          # server.spoolDir. The root filesystem is read-only, so this and the cache volume below
+          # are the only writable paths in the postgres overlay, and both are emptied at every
+          # startup by design. 2Gi covers four concurrent 100MB uploads plus the files they inflate to.
           emptyDir:
             sizeLimit: 2Gi
+        - name: cache
+          # cache.dir. The object cache, disposable: emptied at every startup and refilled from the
+          # bucket by use. 10Gi is the volume; cache.maxBytes in the overlay configmaps is 8GB, which
+          # is the margin for files a request still holds open after eviction and for fills in
+          # flight. If the directory ever exceeds sizeLimit the kubelet evicts the pod, so the two
+          # numbers move together. Never medium: Memory, which is a tmpfs and puts the cache in RAM.
+          emptyDir:
+            sizeLimit: 10Gi

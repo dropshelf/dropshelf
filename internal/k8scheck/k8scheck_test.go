@@ -124,8 +124,8 @@ func TestMutationsAreRejected(t *testing.T) {
 			// The reviewer's fourth case: one cpu: line still, on the wrong side of resources.
 			name: "a CPU limit with no CPU request",
 			edits: []edit{{
-				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            memory: 256Mi\n",
-				to:   "          limits:\n            cpu: 250m\n            memory: 512Mi\n          requests:\n            memory: 256Mi\n",
+				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
+				to:   "          limits:\n            cpu: 250m\n            memory: 512Mi\n          requests:\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
 			}},
 			want: []expectation{
 				{
@@ -141,8 +141,8 @@ func TestMutationsAreRejected(t *testing.T) {
 		{
 			name: "the memory request and limit exchanged",
 			edits: []edit{{
-				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            memory: 256Mi\n",
-				to:   "          limits:\n            memory: 256Mi\n          requests:\n            cpu: 250m\n            memory: 512Mi\n",
+				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
+				to:   "          limits:\n            memory: 256Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 512Mi\n",
 			}},
 			want: []expectation{
 				{
@@ -189,6 +189,18 @@ func TestMutationsAreRejected(t *testing.T) {
 					contains: []string{"must be absent", "claimName"},
 				},
 			},
+		},
+		{
+			// The cache volume given a memory medium: valid YAML, and the object cache is in RAM again.
+			name: "the cache emptyDir made a tmpfs",
+			edits: []edit{{
+				from: "      - emptyDir:\n          sizeLimit: 10Gi\n        name: cache\n",
+				to:   "      - emptyDir:\n          medium: Memory\n          sizeLimit: 10Gi\n        name: cache\n",
+			}},
+			want: []expectation{{
+				path:     pod + ".volumes[name=cache].emptyDir.medium",
+				contains: []string{"must be absent", `"Memory"`},
+			}},
 		},
 		{
 			// A correct path aimed at the wrong listener: /healthz is not served on 9090.

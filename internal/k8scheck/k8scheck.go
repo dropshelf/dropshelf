@@ -115,8 +115,12 @@ type checker struct {
 }
 
 // The spool is a scratch directory the server empties at every startup, and the read-only root
-// filesystem makes it the only writable path in the postgres overlay.
+// filesystem makes it and the object cache the only writable paths in the postgres overlay.
 const spoolDir = "/tmp/dropshelf"
+
+// The object cache's directory, a disposable emptyDir of its own: emptied at every startup, and
+// sized against cache.maxBytes in the overlays.
+const cacheDir = "/var/cache/dropshelf"
 
 func (c *checker) run() {
 	dep, ok := c.doc("Deployment", "dropshelf")
@@ -245,6 +249,15 @@ func (c *checker) deployment(d document) {
 		"2Gi covers four concurrent 100MB uploads plus the files they inflate to")
 	c.absent(d, pod+`.volumes[name=spool].persistentVolumeClaim`,
 		"the server empties the spool at every startup, so it must not be a volume that survives a restart")
+	c.equal(d, ctr+`.volumeMounts[name=cache].mountPath`, cacheDir, "cache.dir, the object cache's directory")
+	c.equal(d, pod+`.volumes[name=cache].emptyDir.sizeLimit`, "10Gi",
+		"cache.maxBytes in the overlays is 8GB, the margin for files a request still holds open after eviction and for fills in flight; the kubelet evicts a pod whose emptyDir exceeds this, so the two move together")
+	c.absent(d, pod+`.volumes[name=cache].emptyDir.medium`,
+		"medium: Memory is a tmpfs, which puts the object cache back in RAM")
+	c.absent(d, pod+`.volumes[name=cache].persistentVolumeClaim`,
+		"the cache is emptied at every startup and must not be a volume that survives a restart")
+	c.equal(d, ctr+".resources.requests.ephemeral-storage", "10Gi",
+		"so the scheduler places the pod on a node with room for the cache volume")
 
 	// Metrics discovery. /metrics is served on its own listener, so the port here is the metrics one
 	// and never the API listener on 8080.

@@ -51,7 +51,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # which OIDC discovery and S3 over HTTPS both need.
 #
 # The root filesystem is read-only in every deployment this plan ships, so server.spoolDir
-# (/tmp/dropshelf by default) has to be a writable mount.
+# (/tmp/dropshelf by default) and cache.dir (/var/cache/dropshelf by default) have to be writable mounts.
 FROM gcr.io/distroless/static:nonroot
 COPY --from=build /out/dropshelf /dropshelf
 USER 65532:65532

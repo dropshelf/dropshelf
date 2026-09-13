@@ -38,6 +38,10 @@ data:
       s3:
         bucket: dropshelf-sites
         region: eu-north-1
+    cache:
+      # 8GB against the base's 10Gi cache emptyDir: the margin covers files a request still holds
+      # open after eviction and fills in flight. Raise the two together.
+      maxBytes: 8GB
     auth:
       provider: oidc
       oidc:
