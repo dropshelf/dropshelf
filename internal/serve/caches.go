@@ -11,6 +11,7 @@ import (
 
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/lru"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -31,10 +32,10 @@ func flightContext(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // ManifestCache keeps parsed manifests keyed by deploy id. Deploys are immutable, so entries never expire.
 type ManifestCache struct {
-	blob    blob.Store
-	lru     *LRU[*sizedManifest]
-	sf      singleflight.Group
-	metrics *obs.Metrics
+	blob      blob.Store
+	manifests *lru.LRU[*sizedManifest]
+	sf        singleflight.Group
+	metrics   *obs.Metrics
 }
 
 type sizedManifest struct {
@@ -43,13 +44,13 @@ type sizedManifest struct {
 }
 
 func NewManifestCache(b blob.Store, maxBytes int64, m *obs.Metrics) *ManifestCache {
-	return &ManifestCache{blob: b, lru: NewLRU(maxBytes, func(s *sizedManifest) int64 { return s.size }), metrics: m}
+	return &ManifestCache{blob: b, manifests: lru.New(maxBytes, func(s *sizedManifest) int64 { return s.size }), metrics: m}
 }
 
 // Get returns the deploy's manifest, loading it from the object store once for all concurrent
 // callers. The returned manifest is shared by every caller and must be treated as read only.
 func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*deploy.Manifest, error) {
-	if v, ok := c.lru.Get(deployID); ok {
+	if v, ok := c.manifests.Get(deployID); ok {
 		c.hit("manifest")
 		return v.m, nil
 	}
@@ -63,7 +64,7 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 		// a promise of at most one fetch per key overall, since eviction or a value the byte budget
 		// declines to keep still sends a later caller back to the store. The miss counted above
 		// stands, since the caller did miss the cache when it looked.
-		if v, ok := c.lru.Get(deployID); ok {
+		if v, ok := c.manifests.Get(deployID); ok {
 			return v, nil
 		}
 		fctx, cancel := flightContext(ctx)
@@ -88,8 +89,8 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 			return nil, err
 		}
 		sm := &sizedManifest{m: &m, size: int64(len(body))}
-		c.lru.Add(deployID, sm)
-		c.report("manifest", c.lru)
+		c.manifests.Add(deployID, sm)
+		c.report("manifest", c.manifests)
 		return sm, nil
 	})
 	if err != nil {
@@ -108,7 +109,7 @@ func (c *ManifestCache) miss(name string) {
 		c.metrics.CacheMiss(name)
 	}
 }
-func (c *ManifestCache) report(name string, l *LRU[*sizedManifest]) {
+func (c *ManifestCache) report(name string, l *lru.LRU[*sizedManifest]) {
 	if c.metrics != nil {
 		b, n := l.Stats()
 		c.metrics.SetCacheSize(name, b, n)
@@ -129,7 +130,7 @@ type SlugCache struct {
 	ttl     time.Duration
 	now     func() time.Time
 	lookup  func(ctx context.Context, slug string) (*store.Site, error)
-	entries *LRU[slugEntry]
+	entries *lru.LRU[slugEntry]
 }
 
 type slugEntry struct {
@@ -140,7 +141,7 @@ type slugEntry struct {
 
 func NewSlugCache(lookup func(ctx context.Context, slug string) (*store.Site, error), ttl time.Duration, now func() time.Time) *SlugCache {
 	return &SlugCache{ttl: ttl, now: now, lookup: lookup,
-		entries: NewLRU(slugCacheMax, func(slugEntry) int64 { return 1 })}
+		entries: lru.New(slugCacheMax, func(slugEntry) int64 { return 1 })}
 }
 
 func (c *SlugCache) Get(ctx context.Context, slug string) (*store.Site, error) {

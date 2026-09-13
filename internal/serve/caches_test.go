@@ -243,7 +243,7 @@ func TestManifestCacheStaysWithinItsByteBound(t *testing.T) {
 	got, err := c.Get(context.Background(), "S", "D")
 	require.NoError(t, err)
 	require.Equal(t, "D", got.DeployID)
-	bytes, objects := c.lru.Stats()
+	bytes, objects := c.manifests.Stats()
 	require.Equal(t, int64(0), bytes)
 	require.Equal(t, int64(0), objects)
 

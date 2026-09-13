@@ -1,4 +1,4 @@
-package serve
+package lru
 
 import (
 	"strconv"
@@ -6,12 +6,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
 func TestLRUEvictsOldestByBytes(t *testing.T) {
-	c := NewLRU[string](10, func(s string) int64 { return int64(len(s)) })
+	c := New[string](10, func(s string) int64 { return int64(len(s)) })
 	c.Add("a", "1234")
 	c.Add("b", "5678")
 	_, ok := c.Get("a") // touch a, so b is now the oldest
@@ -27,7 +28,7 @@ func TestLRUEvictsOldestByBytes(t *testing.T) {
 }
 
 func TestLRUSkipsOversizeAndReplaces(t *testing.T) {
-	c := NewLRU[string](5, func(s string) int64 { return int64(len(s)) })
+	c := New[string](5, func(s string) int64 { return int64(len(s)) })
 	c.Add("big", "123456")
 	_, ok := c.Get("big")
 	require.False(t, ok, "objects larger than the cache are not stored")
@@ -50,7 +51,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	sizeOf := func(s string) int64 { return int64(len(s)) }
 
 	t.Run("insert past the bound", func(t *testing.T) {
-		c := NewLRU[string](10, sizeOf)
+		c := New[string](10, sizeOf)
 		for _, k := range []string{"a", "b", "c", "d", "e"} {
 			c.Add(k, strings.Repeat(k, 3)) // 3 bytes each, so the 4th insert evicts
 		}
@@ -68,7 +69,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 
 	t.Run("overwrite with a larger value", func(t *testing.T) {
-		c := NewLRU[string](10, sizeOf)
+		c := New[string](10, sizeOf)
 		c.Add("a", "12")
 		c.Add("b", "34")
 		c.Add("a", "123456")
@@ -80,7 +81,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 
 	t.Run("overwrite with a smaller value", func(t *testing.T) {
-		c := NewLRU[string](10, sizeOf)
+		c := New[string](10, sizeOf)
 		c.Add("a", "12345678")
 		c.Add("a", "1")
 		bytes, objects := c.Stats()
@@ -97,7 +98,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 
 	t.Run("overwrite that no longer fits evicts others", func(t *testing.T) {
-		c := NewLRU[string](10, sizeOf)
+		c := New[string](10, sizeOf)
 		c.Add("a", "1234")
 		c.Add("b", "5678")
 		c.Add("b", "567890123") // 9 bytes, only b fits
@@ -109,7 +110,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 
 	t.Run("an oversize overwrite leaves the entry alone", func(t *testing.T) {
-		c := NewLRU[string](5, sizeOf)
+		c := New[string](5, sizeOf)
 		c.Add("a", "ab")
 		c.Add("a", "123456")
 		v, ok := c.Get("a")
@@ -121,7 +122,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 
 	t.Run("removing an absent key changes nothing", func(t *testing.T) {
-		c := NewLRU[string](10, sizeOf)
+		c := New[string](10, sizeOf)
 		c.Add("a", "1234")
 		c.Remove("gone")
 		bytes, objects := c.Stats()
@@ -134,7 +135,7 @@ func TestLRUByteAccounting(t *testing.T) {
 // goroutines at once, and checks the bound and the accounting afterwards. Run under -race.
 func TestLRUConcurrentAccessStaysBounded(t *testing.T) {
 	const maxBytes = 1024
-	c := NewLRU[string](maxBytes, func(s string) int64 { return int64(len(s)) })
+	c := New[string](maxBytes, func(s string) int64 { return int64(len(s)) })
 	var overBound atomic.Int64
 	var wg sync.WaitGroup
 	for g := 0; g < 16; g++ {
@@ -173,4 +174,62 @@ func TestLRUConcurrentAccessStaysBounded(t *testing.T) {
 	}
 	require.Equal(t, sum, bytes, "tracked bytes must equal the sum of the stored values")
 	require.Equal(t, n, objects)
+}
+
+// TestOnEvictFiresForBoundEvictionsOnly pins the contract the disk cache builds on: the callback is
+// the cache saying "I dropped this to stay inside my bound", so it must fire for exactly those
+// entries, in least-recently-used order, and never for a Remove or an overwrite the caller made
+// itself. An overwrite that fired it would have the disk cache unlink the file it had just renamed
+// into place.
+func TestOnEvictFiresForBoundEvictionsOnly(t *testing.T) {
+	var evicted []string
+	c := New[string](10, func(s string) int64 { return int64(len(s)) },
+		WithOnEvict(func(k string, _ string) { evicted = append(evicted, k) }))
+	c.Add("a", "1234")
+	c.Add("b", "5678")
+	c.Add("a", "12") // an overwrite is not an eviction
+	c.Remove("b")    // nor is a Remove
+	require.Empty(t, evicted)
+
+	c.Add("c", "123456") // 2+6 = 8
+	c.Add("d", "1234")   // 12 > 10: a, the oldest, goes
+	require.Equal(t, []string{"a"}, evicted)
+
+	c.Add("e", "12345678") // 6+4+8 = 18: c goes, then d
+	require.Equal(t, []string{"a", "c", "d"}, evicted, "in least-recently-used order")
+	bytes, objects := c.Stats()
+	require.Equal(t, int64(8), bytes)
+	require.Equal(t, int64(1), objects)
+}
+
+// An eviction callback may inspect or modify the cache, which requires Add to release its lock
+// before invoking the callback. The callback must also receive the value that was evicted.
+func TestOnEvictCanReenterCache(t *testing.T) {
+	var c *LRU[string]
+	var evictedKey, evictedValue string
+	var bytes, objects int64
+	c = New[string](4, func(s string) int64 { return int64(len(s)) },
+		WithOnEvict(func(k string, v string) {
+			evictedKey, evictedValue = k, v
+			bytes, objects = c.Stats()
+			c.Remove("b")
+		}))
+	c.Add("a", "1234")
+	done := make(chan struct{})
+	go func() {
+		c.Add("b", "5678")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("eviction callback could not reenter the cache")
+	}
+	require.Equal(t, "a", evictedKey)
+	require.Equal(t, "1234", evictedValue)
+	require.Equal(t, int64(4), bytes)
+	require.Equal(t, int64(1), objects)
+	bytes, objects = c.Stats()
+	require.Zero(t, bytes)
+	require.Zero(t, objects)
 }

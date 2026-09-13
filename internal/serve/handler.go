@@ -18,6 +18,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/lru"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -118,7 +119,7 @@ type Handler struct {
 	sites     *SlugCache
 	manifests *ManifestCache
 	rows      SiteReader
-	objects   *LRU[*cachedObject]
+	objects   *lru.LRU[*cachedObject]
 	blob      blob.Store
 	visitor   VisitorAuth
 	now       func() time.Time
@@ -132,7 +133,7 @@ type Handler struct {
 func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
 	return &Handler{
 		cfg: cfg, sites: sites, manifests: manifests, rows: rows, blob: b, visitor: visitor, now: now, metrics: m, log: log,
-		objects: NewLRU(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
+		objects: lru.New(cfg.ObjectCacheBytes, func(o *cachedObject) int64 { return int64(len(o.data)) }),
 	}
 }
 
