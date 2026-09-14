@@ -552,8 +552,8 @@ failed operation can also report a separate cleanup failure.
 - **An unwritable directory.** On the Compose stack this is the tmpfs restart trap of section 6,
   and the fix is `make compose-recreate`. On Kubernetes, check that the `cache` volume is mounted
   at `cache.dir` and that the pod's `fsGroup` is honoured by the volume's driver. The directory must
-  be separate from the spool, the blob root and the SQLite file's directory, with no overlap in
-  either direction.
+  be separate from the spool and the blob root, with no overlap in either direction, and the SQLite
+  file may not sit inside it.
 - **A digest mismatch.** The cache refused bytes the bucket returned because they do not match the
   SHA-256 the deploy recorded. The handler then attempts to serve from the bucket anyway. Check the
   object in the bucket against its manifest entry; if the bucket's copy is wrong, redeploy the site.

@@ -18,8 +18,8 @@ preference.
 > filesystem, so a deployment on those two is not exposed at all.
 
 > **`cache.dir` is also disposable and required.** Its object and temporary files are cleared at
-> startup. It may not equal, contain, or be contained by `server.spoolDir`, `storage.fs.root`, or the
-> directory containing the SQLite file named by `database.url`. Validation names both settings when
+> startup. It may not equal, contain, or be contained by `server.spoolDir` or `storage.fs.root`, and
+> the SQLite file named by `database.url` may not sit inside it. Validation names both settings when
 > they overlap. Give the cache its own writable volume and never put durable data there.
 
 ## 1. Prerequisites
@@ -216,8 +216,9 @@ worker pool and the zip inflation for no benefit, since the request already rese
 the performance targets in the design document are stated for one full vCPU.
 
 **The cache volume** is a second `emptyDir`, named `cache`, mounted at `/var/cache/dropshelf` with
-`sizeLimit: 10Gi`, and the container requests `10Gi` of `ephemeral-storage` so the scheduler places
-the pod on a node with the room. The overlays set `cache.maxBytes: 8GB`, below the volume on purpose:
+`sizeLimit: 10Gi`, and the container requests `12Gi` of `ephemeral-storage`: the cache volume plus the
+spool's 2Gi, since both `emptyDir`s count against the pod's ephemeral storage, so the scheduler places
+the pod on a node with room for both. The overlays set `cache.maxBytes: 8GB`, below the volume on purpose:
 a file a request still holds open after eviction keeps its blocks until that handle closes, and a
 fill in progress takes space before it is counted, so the index under-reports the volume for moments
 at a time, and a pod whose `emptyDir` exceeds its `sizeLimit` is evicted by the kubelet. Raise the two
@@ -589,7 +590,7 @@ docker run --rm --read-only --tmpfs /tmp/dropshelf:mode=1777 \
   -e DROPSHELF_SERVER_SPOOL_DIR=/tmp/dropshelf/spool \
   -e DROPSHELF_SERVER_BASE_DOMAIN=drop.localhost \
   -e DROPSHELF_SERVER_PUBLIC_BASE_URL=http://drop.localhost:8080 \
-  -e DROPSHELF_DATABASE_URL=file:/tmp/dropshelf/db/o.db \
+  -e DROPSHELF_DATABASE_URL=file:/tmp/dropshelf/o.db \
   -e DROPSHELF_STORAGE_DRIVER=fs \
   -e DROPSHELF_STORAGE_FS_ROOT=/tmp/dropshelf/blobs \
   -e DROPSHELF_AUTH_PROVIDER=none \
@@ -599,16 +600,16 @@ docker run --rm --read-only --tmpfs /tmp/dropshelf:mode=1777 \
 That is a throwaway for site data: the database and blobs are on a `tmpfs` and go with the container.
 Note the shape of it, because it is the shape a real single-host deployment needs too.
 **Three sibling directories.** The spool is `/tmp/dropshelf/spool`, the database is
-`/tmp/dropshelf/db/o.db` in `/tmp/dropshelf/db`, and the blob root is
-`/tmp/dropshelf/blobs`, and none of the three is inside another. Leaving `server.spoolDir` at its
-default of `/tmp/dropshelf` with a database at `file:/tmp/dropshelf/db/o.db` is the natural mistake, and
+`/tmp/dropshelf/o.db` and the blob root is `/tmp/dropshelf/blobs`, and none of the three is inside
+another. Leaving `server.spoolDir` at its default of `/tmp/dropshelf` with a database at
+`file:/tmp/dropshelf/o.db` is the natural mistake, and
 validation refuses it by name: the spool directory is emptied at every startup, so both would be
 deleted before the first request.
 
 The fourth directory, the object cache at `/var/cache/dropshelf`, is the dedicated host bind mount
 in the command above. It must be writable and is cleared at startup even though its host directory
-survives the container. Validation refuses overlap in either direction with the spool, the blob root,
-or the SQLite file's directory, so the cache is outside all three. A bind mount has no automatic size
+survives the container. Validation refuses overlap in either direction with the spool and the blob
+root, and a SQLite file inside the cache, so the cache is outside all three. A bind mount has no automatic size
 limit: provision its filesystem above `cache.maxBytes` and monitor its free space.
 
 For something durable, provide three mounts:
@@ -630,15 +631,15 @@ are no down migrations.
 **The cache volume, from the release that moves the object cache to disk.** That release adds a
 required directory, `cache.dir`, and a deployment that upgrades without providing it fails at startup
 with the directory named in the error, because the root filesystem is read-only. Before applying it,
-add the `cache` volume and mount from `deploy/k8s/base/deployment.yaml`, its `10Gi` ephemeral-storage
+add the `cache` volume and mount from `deploy/k8s/base/deployment.yaml`, its `12Gi` ephemeral-storage
 request, and `cache.maxBytes` from the overlay ConfigMaps to your own manifests. Keep `cache.dir`
 at the mounted default `/var/cache/dropshelf`, or set `DROPSHELF_CACHE_DIR` to a writable path and
 size `DROPSHELF_CACHE_MAX_BYTES` below its capacity. Compose needs the second tmpfs and
 `cache.maxBytes: 100MB` from the shipped configs.
 There is no fallback to the old in-memory cache, by decision;
-`docs/design/2026-09-13-disk-object-cache.md` has the reasoning. Local developers with an existing
-`.dropshelf-dev/dropshelf.db` must also follow the database-path migration in the README's Development
-section before starting with the new dev config; the server never moves that data automatically.
+`docs/design/2026-09-13-disk-object-cache.md` has the reasoning. Local development needs nothing
+moved: `deploy/dev/config.yaml` adds `cache.dir: .dropshelf-dev/cache` beside the spool, the blob root
+and the database file, which stay where they were.
 
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once

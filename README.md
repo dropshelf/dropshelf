@@ -216,19 +216,6 @@ has ever run Node still builds, tests and lints.
 | `make k8s-render` | Renders both Kustomize overlays and asserts the deployment values in what came out. |
 | `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. |
 
-**Existing local data after the disk-cache upgrade.** `deploy/dev/config.yaml` now uses
-`.dropshelf-dev/db/dropshelf.db` for SQLite and `.dropshelf-dev/cache` for the cache. Validation requires
-the cache and the SQLite file's directory to be separate trees, so the old
-`.dropshelf-dev/dropshelf.db` location cannot be combined with the new cache default. No data is moved
-automatically: starting with the new config creates a fresh database at the new path and leaves the
-old one untouched. To keep the existing sites, stop the local server, back up the old database, create
-`.dropshelf-dev/db`, then move the database to `.dropshelf-dev/db/dropshelf.db`, including any
-`dropshelf.db-wal` and `dropshelf.db-shm` files alongside it. Keep `.dropshelf-dev/blobs` in place.
-Alternatively, keep the old database with
-`DROPSHELF_DATABASE_URL=file:.dropshelf-dev/dropshelf.db` and set `DROPSHELF_CACHE_DIR` to a dedicated
-directory outside `.dropshelf-dev`, such as a sibling `../dropshelf-dev-cache`. Do this before the
-first start with the upgraded config; never overwrite a database that already contains work.
-
 Two toolchains are pinned, and the pin is the point in both cases.
 
 **Go.** `go.mod` carries a `toolchain` directive naming a full patch version, the Dockerfile's build
