@@ -140,7 +140,7 @@ spec:
             memory: 512Mi
           requests:
             cpu: 250m
-            ephemeral-storage: 10Gi
+            ephemeral-storage: 12Gi
             memory: 256Mi
         securityContext:
           allowPrivilegeEscalation: false

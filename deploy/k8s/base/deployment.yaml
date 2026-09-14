@@ -73,7 +73,10 @@ spec:
             requests:
               cpu: 250m
               memory: 256Mi
-              ephemeral-storage: 10Gi
+              # The two emptyDirs together: 10Gi for the cache volume and 2Gi for the spool. Both
+              # count against the pod's ephemeral storage, so a request naming only the cache would
+              # let the scheduler place the pod on a node the spool then pushes into disk pressure.
+              ephemeral-storage: 12Gi
             limits:
               # Memory only, deliberately. A CPU limit throttles the deploy worker pool and the zip
               # inflation for no benefit here, where the request already reserves the share.

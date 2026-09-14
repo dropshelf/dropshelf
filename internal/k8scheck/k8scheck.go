@@ -256,8 +256,8 @@ func (c *checker) deployment(d document) {
 		"medium: Memory is a tmpfs, which puts the object cache back in RAM")
 	c.absent(d, pod+`.volumes[name=cache].persistentVolumeClaim`,
 		"the cache is emptied at every startup and must not be a volume that survives a restart")
-	c.equal(d, ctr+".resources.requests.ephemeral-storage", "10Gi",
-		"so the scheduler places the pod on a node with room for the cache volume")
+	c.equal(d, ctr+".resources.requests.ephemeral-storage", "12Gi",
+		"the cache emptyDir's 10Gi plus the spool's 2Gi, both of which count against the pod's ephemeral storage, so the scheduler places the pod on a node with room for both")
 
 	// Metrics discovery. /metrics is served on its own listener, so the port here is the metrics one
 	// and never the API listener on 8080.

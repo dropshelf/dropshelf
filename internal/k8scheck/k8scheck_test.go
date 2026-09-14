@@ -124,8 +124,8 @@ func TestMutationsAreRejected(t *testing.T) {
 			// The reviewer's fourth case: one cpu: line still, on the wrong side of resources.
 			name: "a CPU limit with no CPU request",
 			edits: []edit{{
-				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
-				to:   "          limits:\n            cpu: 250m\n            memory: 512Mi\n          requests:\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
+				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 12Gi\n            memory: 256Mi\n",
+				to:   "          limits:\n            cpu: 250m\n            memory: 512Mi\n          requests:\n            ephemeral-storage: 12Gi\n            memory: 256Mi\n",
 			}},
 			want: []expectation{
 				{
@@ -141,8 +141,8 @@ func TestMutationsAreRejected(t *testing.T) {
 		{
 			name: "the memory request and limit exchanged",
 			edits: []edit{{
-				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 256Mi\n",
-				to:   "          limits:\n            memory: 256Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 10Gi\n            memory: 512Mi\n",
+				from: "          limits:\n            memory: 512Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 12Gi\n            memory: 256Mi\n",
+				to:   "          limits:\n            memory: 256Mi\n          requests:\n            cpu: 250m\n            ephemeral-storage: 12Gi\n            memory: 512Mi\n",
 			}},
 			want: []expectation{
 				{
