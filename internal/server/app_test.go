@@ -42,7 +42,7 @@ server:
   spoolDir: `+filepath.Join(dir, "spool")+`
 database:
   driver: sqlite
-  url: file:`+filepath.Join(dir, "db", "o.db")+`
+  url: file:`+filepath.Join(dir, "o.db")+`
 storage:
   driver: fs
   fs: { root: `+filepath.Join(dir, "blobs")+` }
@@ -487,7 +487,9 @@ func TestDeployAndServeEndToEnd(t *testing.T) {
 	require.NoFileExists(t, files[0])
 	require.Contains(t, logs.String(), "level=ERROR")
 	require.Contains(t, logs.String(), "op=fill")
-	require.Equal(t, 3, strings.Count(logs.String(), "object cache failed"), "two missing opens and one mismatch, each reported once")
+	require.Equal(t, 2, strings.Count(logs.String(), "object cache failed"),
+		"the second missing open falls inside the first one's log window and is only counted; the mismatch is its own key and is logged")
+	require.Contains(t, logs.String(), "suppressed=0")
 	mrr = httptest.NewRecorder()
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	require.Contains(t, mrr.Body.String(), `dropshelf_cache_errors_total{cache="object",op="open"} 2`)

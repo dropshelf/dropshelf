@@ -272,18 +272,18 @@ func Validate(c *Config) error {
 	// cache.dir is emptied at every startup like the spool, and it is meant to be a volume of its own:
 	// a cache sharing the spool's volume competes with uploads for the spool's size limit, which a
 	// dedicated volume exists to prevent, and a cache under the fs blob root would be walked and
-	// listed as objects. So it may not overlap the spool or the blob root in either direction, and
-	// the SQLite database directory must also be separate in both directions.
+	// listed as objects. So it may not overlap the spool or the blob root in either direction. The
+	// SQLite rule is one-directional on purpose: the cache clears only its own objects/ and tmp/
+	// subdirectories, so a database file beside them, or one whose directory is an ancestor of the
+	// cache, is never touched, and /data/dropshelf.db next to /data/cache is the natural single-host
+	// layout. Only a file inside cache.dir is refused.
 	if cache, ok := absPath(c.Cache.Dir); ok {
 		if spool, ok := absPath(c.Server.SpoolDir); ok && (withinDir(spool, cache) || withinDir(cache, spool)) {
 			ve.add("cache.dir %s and server.spoolDir %s overlap: both directories are emptied at every startup and each needs a volume of its own, so that an upload can never fill the cache's disk or the reverse. Give cache.dir a directory outside the spool directory", cache, spool)
 		}
 		if c.Database.Driver == "sqlite" {
-			if db, ok := absPath(sqliteFilePath(c.Database.URL)); ok {
-				dir := filepath.Dir(db)
-				if withinDir(cache, dir) || withinDir(dir, cache) {
-					ve.add("database.url names the directory %s, which overlaps cache.dir %s: the database and cache each need a directory of their own. Put cache.dir outside the database directory and the database directory outside cache.dir", dir, cache)
-				}
+			if db, ok := absPath(sqliteFilePath(c.Database.URL)); ok && withinDir(cache, db) {
+				ve.add("database.url names the file %s, which is inside cache.dir %s: the cache directory is emptied at every startup, so the database would be deleted before the first request. Put the database file outside the cache directory", db, cache)
 			}
 		}
 		if c.Storage.Driver == "fs" {

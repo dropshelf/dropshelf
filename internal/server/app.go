@@ -45,6 +45,10 @@ const (
 	// reaperLeaseTTL is the 5 minutes of spec section 9.4: how long a failed reaper step waits
 	// before another replica retries it.
 	reaperLeaseTTL = 5 * time.Minute
+	// cacheLogInterval is how often one operation of the object cache may write a log line about
+	// failing. The counter behind it sees every failure; the log sees one line per window with the
+	// count of what it dropped, so a broken volume is visible at once and readable afterwards.
+	cacheLogInterval = 5 * time.Second
 	// metricsReadHeaderTimeout and metricsIdleTimeout apply to the metrics listener only. It never
 	// carries an upload or a long poll, so it does not share the main listener's configured values.
 	metricsReadHeaderTimeout = 10 * time.Second
@@ -265,14 +269,25 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// The cache directory is a deployment concern. An unusable directory stops startup; failures
 	// after startup are observed here and fall through to the bucket without affecting readiness.
 	// The hook owns the log and counter even when Open recovers a missing file or an eviction fails.
+	//
+	// The counter sees every failure. The log sees one line per operation per five seconds, carrying
+	// the count of what was dropped in between: a volume that fails on every request must not turn
+	// the load gate's 5,000 requests per second into 5,000 warn lines per second. A digest mismatch
+	// is keyed by its own message, which names the object and both digests, so distinct corrupt
+	// objects are each reported and repeats of one are not.
+	cacheLogs := obs.NewLogLimiter(cacheLogInterval)
 	objects, err := diskcache.New(cfg.Cache.Dir, int64(cfg.Cache.MaxBytes),
 		diskcache.OnError(func(op string, err error) {
 			metrics.CacheError("object", op)
-			level := slog.LevelWarn
+			level, key := slog.LevelWarn, op
 			if errors.Is(err, diskcache.ErrMismatch) {
-				level = slog.LevelError
+				level, key = slog.LevelError, err.Error()
 			}
-			log.Log(context.Background(), level, "object cache failed", "op", op, "error", err)
+			ok, suppressed := cacheLogs.Allow(key)
+			if !ok {
+				return
+			}
+			log.Log(context.Background(), level, "object cache failed", "op", op, "error", err, "suppressed", suppressed)
 		}))
 	if err != nil {
 		_ = st.Close()

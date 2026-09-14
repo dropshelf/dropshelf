@@ -9,7 +9,7 @@ server:
   spoolDir: .dropshelf-dev/spool
 database:
   driver: sqlite
-  url: file:.dropshelf-dev/db/dropshelf.db
+  url: file:.dropshelf-dev/dropshelf.db
 storage:
   driver: fs
   fs:

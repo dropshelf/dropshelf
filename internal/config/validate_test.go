@@ -341,16 +341,18 @@ func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
 	require.NoError(t, Validate(c))
 }
 
-// The shipped dev configuration is what make run and make dev start. Its spool, cache, database
-// directory and blob root are siblings so both destructive scratch directories stay separate.
+// The shipped dev configuration is what make run and make dev start. Its spool, cache and blob root
+// are siblings under .dropshelf-dev, and the database file sits beside them at the top of that
+// directory, where it has always been: neither scratch directory ever clears anything outside itself.
 func TestValidateAcceptsTheShippedDevConfig(t *testing.T) {
 	text, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "config.yaml"))
 	require.NoError(t, err)
 	c, err := Parse(text, func(string) (string, bool) { return "", false })
 	require.NoError(t, err)
+	require.NoError(t, Validate(c))
 	require.Equal(t, ".dropshelf-dev/spool", c.Server.SpoolDir)
 	require.Equal(t, ".dropshelf-dev/cache", c.Cache.Dir)
-	require.Equal(t, "file:.dropshelf-dev/db/dropshelf.db", c.Database.URL)
+	require.Equal(t, "file:.dropshelf-dev/dropshelf.db", c.Database.URL)
 	require.Equal(t, ".dropshelf-dev/blobs", c.Storage.FS.Root)
 }
 
@@ -410,8 +412,11 @@ func TestValidateRequiresACacheDirectoryOfItsOwn(t *testing.T) {
 	require.Equal(t, Bytes(64<<20), Default().Cache.MaxObjectBytes)
 }
 
-// The cache and each active data directory must be disjoint after path cleaning. In particular,
-// the database directory cannot be an ancestor of the cache even when the file itself is outside it.
+// The cache may not overlap the spool or the blob root in either direction, and the SQLite file may
+// not sit inside it. The database rule is one-directional on purpose: the cache clears only its own
+// objects/ and tmp/ subdirectories at startup, so a database beside them, or one whose directory is
+// an ancestor of the cache, is never at risk, and /data/dropshelf.db next to /data/cache is the
+// natural single-host layout. Paths are compared after cleaning.
 func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
 	for _, tc := range []struct {
 		name, cache, spool, database, blobs, want string
@@ -419,16 +424,17 @@ func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
 		{"spool equal", "/data/spool", "/data/spool", "", "", "server.spoolDir"},
 		{"spool ancestor", "/data", "/data/spool", "", "", "server.spoolDir"},
 		{"spool descendant", "/data/spool/cache", "/data/spool", "", "", "server.spoolDir"},
-		{"database equal", "/data/db", "", "file:/data/db/o.db", "", "database.url"},
-		{"database ancestor", "/data", "", "file:/data/db/o.db", "", "database.url"},
-		{"database descendant", "/data/db/cache", "", "file:/data/db/o.db", "", "database.url"},
+		{"database inside the cache", "/data/db", "", "file:/data/db/o.db", "", "database.url"},
+		{"database under a cache ancestor", "/data", "", "file:/data/db/o.db", "", "database.url"},
+		{"cache under the database directory", "/data/db/cache", "", "file:/data/db/o.db", "", ""},
+		{"database beside the cache", "/data/cache", "", "file:/data/dropshelf.db", "", ""},
 		{"database siblings", "/data/cache", "", "file:/data/db/o.db", "", ""},
 		{"database prefix siblings", "/data/db-cache", "", "file:/data/db/o.db", "", ""},
 		{"blob equal", "/data/blobs", "", "", "/data/blobs", "storage.fs.root"},
 		{"blob ancestor", "/data", "", "", "/data/blobs", "storage.fs.root"},
 		{"blob descendant", "/data/blobs/cache", "", "", "/data/blobs", "storage.fs.root"},
 		{"blob prefix siblings", "/data/blobs-cache", "", "", "/data/blobs", ""},
-		{"cleaned paths", "/data/cache/../db/cache", "", "file:/data/db/o.db", "", "database.url"},
+		{"cleaned paths", "/data/cache/../db", "", "file:/data/db/o.db", "", "database.url"},
 		{"memory opaque", "/data/cache", "", "file::memory:?cache=shared", "", ""},
 		{"memory query", "/data/cache", "", "file:/data/cache/o.db?mode=memory", "", ""},
 	} {
@@ -456,13 +462,15 @@ func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 	c := valid()
-	c.Cache.Dir = "state/db/cache"
+	c.Cache.Dir = "state/db"
 	c.Database.URL = "file:state/db/o.db"
 	require.ErrorContains(t, Validate(c), "database.url")
 	absoluteDB, err := filepath.Abs("state/db/o.db")
 	require.NoError(t, err)
 	c.Database.URL = "file:" + absoluteDB
 	require.ErrorContains(t, Validate(c), "database.url", "relative cache and absolute database paths compare consistently")
+	c.Cache.Dir = "state/db/cache"
+	require.NoError(t, Validate(c), "a cache under the database's directory is a sibling of the file, not a threat to it")
 	c.Cache.Dir = "state/cache"
 	require.NoError(t, Validate(c))
 	c.Storage.Driver = "s3"
