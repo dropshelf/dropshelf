@@ -209,7 +209,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// observations of its own and answers, or hands back the row it read when that row is further
 		// along than the cached one. What comes back has a deploy serving and is neither deleted nor
 		// expired, which is why the steps below can read it the way they read any other live row.
-		site = h.nothingServing(w, r, slug, site.ID, now)
+		site = h.nothingServing(w, r, slug, site.ID, p.UserID, now)
 		if site == nil {
 			return
 		}
@@ -425,7 +425,15 @@ func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMomen
 // It returns nil when it has written the answer, and a row when that row still has to be served: the
 // re-read found a deploy serving, so the cached row was simply behind. Whatever it returns, no answer
 // it gives is drawn from the cached row.
-func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID string, now time.Time) *store.Site {
+//
+// Which is exactly why the visitor is judged again here, against the row this function read. The
+// check in ServeHTTP ran on the cached row, and a cached row is only invalidated on the replica that
+// handled the write: another replica can hold a row that says public with nothing serving while the
+// store holds the same site made private with a deploy live. Serving what comes back from here on the
+// strength of the cached row's visibility would hand a stranger the content, and the answers written
+// below would tell them the name is taken. So the re-read row is asked about before anything is drawn
+// from it, and a denial is the same unknown-site page the first check gives.
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID, userID string, now time.Time) *store.Site {
 	m, err := h.siteAtOneMoment(r.Context(), siteID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -441,6 +449,23 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// the same 503 rather than a page that guesses at the site's state.
 		h.log.Error("site state could not be established", "slug", slug, "site", siteID, "error", err)
 		h.unavailable(w)
+		return nil
+	}
+	// The row this function read is the one every answer below is about, so it is the one the visitor
+	// is judged against. It runs before rowSettles, so the deletion and expiry pages are covered too,
+	// and before the deploy is read for the holding pages: each of those says the name is taken.
+	visible, err := h.access.CanView(r.Context(), userID, m.row)
+	if err != nil {
+		h.log.Error("site access could not be decided", "slug", slug, "user", userID, "error", err)
+		h.unavailable(w)
+		return nil
+	}
+	if !visible {
+		// The cached row is behind the store on the one field this turned on, so it is dropped: the
+		// next request for this name is decided by the row that is current, in ServeHTTP's own check,
+		// rather than repeating this pair of reads until the entry lapses.
+		h.sites.Invalidate(slug)
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return nil
 	}
 	if rowSettles(m.row, now) {

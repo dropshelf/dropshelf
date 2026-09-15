@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -256,6 +257,133 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 	})
 }
 
+// TestVisibilityIsRecheckedOnTheReReadRow is the window between the two rows a request can be
+// decided by. The check in ServeHTTP runs on the slug cache's row, and that cache is invalidated only
+// on the replica that handled the write: every other replica goes on holding the old row until its
+// TTL lapses. So a site made private on replica A, whose first deploy goes live behind the change, is
+// still cached as public with nothing serving on replica B, and the row B re-reads to decide what a
+// site with nothing serving is owed is the private one with a deploy live.
+//
+// Serving that row on the strength of the cached row's visibility hands a stranger the content. The
+// softer versions of the same window hand them the fact that the name is taken, through the holding
+// page, the failed-deploy page and the deletion page, each of which is written from the re-read row.
+func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
+	ctx := context.Background()
+
+	// stale builds a replica whose slug cache holds a public row with nothing serving, warmed by one
+	// request, and then applies to the store what another replica did. The invalidation hook is
+	// deliberately never fired: that is the whole point of the window.
+	stale := func(t *testing.T, visitor string, elsewhere func(f *fixture, site *store.Site, dep *store.Deploy)) *fixture {
+		t.Helper()
+		f := newFixture(t, asUser{visitor}, 5<<20)
+		dep := f.pendingDeploy("D-flip")
+		site := f.newSite(t, "flip", dep)
+		require.Equal(t, 503, f.get("GET", "flip", "/", nil).Code, "the cached row is public with nothing serving")
+		require.NoError(t, f.st.Sites().SetVisibility(ctx, site.ID, store.VisibilityPrivate, f.now))
+		if elsewhere != nil {
+			elsewhere(f, site, dep)
+		}
+		return f
+	}
+
+	t.Run("a deploy that went live behind the change", func(t *testing.T) {
+		f := stale(t, "V", func(f *fixture, site *store.Site, dep *store.Deploy) {
+			f.goLive(t, site, dep, map[string]string{"index.html": "shh"})
+		})
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 404, rr.Code)
+		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.NotContains(t, rr.Body.String(), "shh", "the content of a site this visitor may not see")
+		require.Empty(t, rr.Header().Get("ETag"))
+
+		// And the answer is the one a name nobody has taken gets, down to the byte.
+		absent := newFixture(t, asUser{"V"}, 5<<20)
+		a := absent.get("GET", "flip", "/", nil)
+		require.Equal(t, a.Code, rr.Code)
+		require.Equal(t, a.Header(), rr.Header())
+		require.Equal(t, a.Body.String(), rr.Body.String())
+
+		// The stale entry is dropped with the denial, so the next request is decided by the row that
+		// is current, in the first check, and gives the same page.
+		again := f.get("GET", "flip", "/", nil)
+		require.Equal(t, a.Code, again.Code)
+		require.Equal(t, a.Header(), again.Header())
+		require.Equal(t, a.Body.String(), again.Body.String())
+	})
+
+	t.Run("the owner still gets what the re-read row says", func(t *testing.T) {
+		f := stale(t, "U", func(f *fixture, site *store.Site, dep *store.Deploy) {
+			f.goLive(t, site, dep, map[string]string{"index.html": "shh"})
+		})
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 200, rr.Code, "the re-read row is served to whoever may see it")
+		require.Equal(t, "shh", rr.Body.String())
+	})
+
+	t.Run("a deploy still running", func(t *testing.T) {
+		f := stale(t, "V", nil)
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 404, rr.Code)
+		require.NotContains(t, rr.Body.String(), "Publishing", "the holding page says the name is taken")
+		require.Contains(t, rr.Body.String(), "No site at this address")
+	})
+
+	t.Run("a first deploy that failed", func(t *testing.T) {
+		f := stale(t, "V", func(f *fixture, site *store.Site, dep *store.Deploy) {
+			finished := f.now
+			dep.Status, dep.Error, dep.FinishedAt, dep.LeaseUntil = store.DeployFailed, "zip: not a valid archive", &finished, nil
+			require.NoError(t, f.st.Deploys().Update(ctx, dep))
+		})
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 404, rr.Code)
+		require.NotContains(t, rr.Body.String(), "Nothing was published here", "which would say something was tried here")
+		require.Contains(t, rr.Body.String(), "No site at this address")
+	})
+
+	t.Run("a site deleted behind the change", func(t *testing.T) {
+		f := stale(t, "V", func(f *fixture, site *store.Site, _ *store.Deploy) {
+			require.NoError(t, f.st.Sites().SoftDelete(ctx, site.ID, store.ReasonDeleted, f.now))
+		})
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 404, rr.Code)
+		require.NotContains(t, rr.Body.String(), "This site was deleted")
+		require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "nor when")
+		require.Contains(t, rr.Body.String(), "No site at this address")
+	})
+
+	t.Run("a decision that could not be made", func(t *testing.T) {
+		f := stale(t, "V", func(f *fixture, site *store.Site, dep *store.Deploy) {
+			f.goLive(t, site, dep, map[string]string{"index.html": "shh"})
+		})
+		logged := f.captureLog(slog.LevelError)
+		// The cached row has nothing serving and the re-read one has a deploy live, so this fails the
+		// second decision and nothing else: the first still answers over the store.
+		f.h.access = failOnServingRow{inner: f.access, err: errors.New("sqlite: database is locked")}
+		rr := f.get("GET", "flip", "/", nil)
+		require.Equal(t, 503, rr.Code)
+		require.NotContains(t, rr.Body.String(), "shh")
+		require.Contains(t, logged.String(), "site access could not be decided")
+	})
+}
+
+// failOnServingRow answers as the real reader does for a row with nothing serving, and fails for the
+// row the re-read produces, so a test can break the second decision without touching the first.
+type failOnServingRow struct {
+	inner Access
+	err   error
+}
+
+func (f failOnServingRow) CanView(ctx context.Context, userID string, site *store.Site) (bool, error) {
+	if site.CurrentDeployID != nil {
+		return true, f.err
+	}
+	return f.inner.CanView(ctx, userID, site)
+}
+
+func (f failOnServingRow) CanManage(ctx context.Context, userID string, site *store.Site) (bool, error) {
+	return f.inner.CanManage(ctx, userID, site)
+}
+
 // erroringAccess is an access reader whose store did not answer. It is the one failure the decision
 // has, and it must not become a decision.
 type erroringAccess struct{ err error }
@@ -313,7 +441,7 @@ func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
 
 	now := f.now
 	users := &countingUsers{UserRepo: f.st.Users()}
-	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: func() time.Time { return now }, admins: map[string]adminEntry{}}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: func() time.Time { return now }, admins: newAdminCache()}
 
 	ok, err := acc.CanView(ctx, "A", site)
 	require.NoError(t, err)
@@ -366,7 +494,7 @@ func TestStoreAccessReportsAFailedRowRead(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	site := &store.Site{ID: "S", Slug: "s", OwnerID: "U", Visibility: store.VisibilityPrivate}
 	users := &countingUsers{UserRepo: f.st.Users(), err: errors.New("sqlite: database is locked")}
-	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: map[string]adminEntry{}}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
 
 	ok, err := acc.CanView(ctx, "V", site)
 	require.Error(t, err)
@@ -418,7 +546,7 @@ func TestStoreAccessRefusesTheEmptyVisitor(t *testing.T) {
 func TestStoreAccessRefusesAUserRepoThatAnswersNothing(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil, 5<<20)
-	acc := &StoreAccess{users: nilUsers{}, grants: f.st.Grants(), now: f.nowFn, admins: map[string]adminEntry{}}
+	acc := &StoreAccess{users: nilUsers{}, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
 	site := &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate}
 
 	ok, err := acc.CanView(ctx, "V", site)
@@ -427,6 +555,31 @@ func TestStoreAccessRefusesAUserRepoThatAnswersNothing(t *testing.T) {
 	ok, err = acc.CanManage(ctx, "V", site)
 	require.Error(t, err)
 	require.False(t, ok)
+}
+
+// missingUsers is a user repository where nobody exists, which is what a flood of ids a site host has
+// never seen looks like from here.
+type missingUsers struct{ store.UserRepo }
+
+func (missingUsers) Get(context.Context, string) (*store.User, error) { return nil, store.ErrNotFound }
+
+// TestStoreAccessAdminCacheIsBounded: the admin flag is remembered per user id, and a site host is
+// handed whatever id a cookie or a bearer carries. Without a cap a long-lived process accumulates one
+// entry per id it has ever been shown, ghosts and the empty id included, and nothing ever removes
+// them: the TTL decides when an entry is re-read, not when it is dropped.
+func TestStoreAccessAdminCacheIsBounded(t *testing.T) {
+	ctx := context.Background()
+	acc := &StoreAccess{users: missingUsers{}, grants: nil, now: func() time.Time { return time.Unix(0, 0) },
+		admins: newAdminCache()}
+	site := &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate}
+
+	for i := 0; i < adminCacheMax+500; i++ {
+		ok, err := acc.CanView(ctx, "ghost-"+strconv.Itoa(i), site)
+		require.NoError(t, err)
+		require.False(t, ok)
+	}
+	_, objects := acc.admins.Stats()
+	require.Equal(t, int64(adminCacheMax), objects, "the coldest ids are evicted rather than kept forever")
 }
 
 type nilUsers struct{ store.UserRepo }

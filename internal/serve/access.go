@@ -3,11 +3,11 @@ package serve
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/lru"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -24,6 +24,13 @@ type Access interface {
 // within the same window they lose the dashboard's admin view.
 const adminTTL = 30 * time.Second
 
+// adminCacheMax is how many visitors the admin flag is remembered for, in the style of slugCacheMax
+// next door and for the same reason: the TTL bounds how stale an entry may be, and nothing bounds how
+// many entries a long-lived process accumulates. Every user id a site host has ever been shown is one
+// of them, ghosts and the empty id included, and none of them expire out of a plain map. The entries
+// are two words each, so the cap is about the map not growing without end rather than about memory.
+const adminCacheMax = 10000
+
 type adminEntry struct {
 	admin bool
 	at    time.Time
@@ -31,26 +38,31 @@ type adminEntry struct {
 
 // StoreAccess answers over the store. Grants are read fresh on every call, which is what makes a
 // removal immediate; only the admin flag is cached, and only for adminTTL.
+//
+// The cache is the same LRU the slug cache uses, with every entry counting as one, so it needs no
+// lock of its own and a flood of unknown ids evicts the coldest entries rather than growing.
 type StoreAccess struct {
 	users  store.UserRepo
 	grants store.GrantRepo
 	now    func() time.Time
-
-	mu     sync.Mutex
-	admins map[string]adminEntry
+	admins *lru.LRU[adminEntry]
 }
 
 func NewStoreAccess(st store.Store, now func() time.Time) *StoreAccess {
-	return &StoreAccess{users: st.Users(), grants: st.Grants(), now: now, admins: map[string]adminEntry{}}
+	return &StoreAccess{users: st.Users(), grants: st.Grants(), now: now, admins: newAdminCache()}
+}
+
+// newAdminCache is the one place the bound is applied, so every StoreAccess is bounded and the test
+// that proves it is looking at the cache production builds rather than a copy of it.
+func newAdminCache() *lru.LRU[adminEntry] {
+	return lru.New(adminCacheMax, func(adminEntry) int64 { return 1 })
 }
 
 // principal is the visitor as internal/access wants it: the id and the admin flag. A user row that
 // is gone is not an admin; a store that does not answer is an error the caller turns into a 503.
 func (a *StoreAccess) principal(ctx context.Context, userID string) (auth.Principal, error) {
 	now := a.now()
-	a.mu.Lock()
-	e, ok := a.admins[userID]
-	a.mu.Unlock()
+	e, ok := a.admins.Get(userID)
 	if !ok || now.Sub(e.at) >= adminTTL {
 		u, err := a.users.Get(ctx, userID)
 		switch {
@@ -66,9 +78,7 @@ func (a *StoreAccess) principal(ctx context.Context, userID string) (auth.Princi
 		default:
 			e = adminEntry{admin: u.IsAdmin, at: now}
 		}
-		a.mu.Lock()
-		a.admins[userID] = e
-		a.mu.Unlock()
+		a.admins.Add(userID, e)
 	}
 	return auth.Principal{UserID: userID, Admin: e.admin, Kind: auth.KindSession}, nil
 }
