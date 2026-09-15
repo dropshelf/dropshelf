@@ -501,6 +501,7 @@ func testSiteVisibilityAndRename(t *testing.T, open Opener) {
 	got, err = s.Sites().Get(ctx, a.ID)
 	require.NoError(t, err)
 	require.Equal(t, "vis-renamed", got.Slug)
+	require.True(t, got.UpdatedAt.Equal(at.Add(time.Minute)), "and updated_at moved with the name")
 	require.Equal(t, store.VisibilityRestricted, got.Visibility, "a rename carries no other column")
 	_, err = s.Sites().GetBySlug(ctx, "vis-a")
 	require.ErrorIs(t, err, store.ErrNotFound, "the old name is free")
@@ -515,11 +516,21 @@ func testSiteVisibilityAndRename(t *testing.T, open Opener) {
 	require.NoError(t, s.Sites().SoftDelete(ctx, gone.ID, store.ReasonDeleted, at))
 	require.NoError(t, s.Sites().SetSlug(ctx, a.ID, "vis-gone", at))
 	require.ErrorIs(t, s.Sites().SetSlug(ctx, gone.ID, "whatever", at), store.ErrNotFound, "a deleted row cannot be renamed")
+	require.ErrorIs(t, s.Sites().SetVisibility(ctx, gone.ID, store.VisibilityPrivate, at), store.ErrNotFound,
+		"nor can a deleted row's visibility be changed")
+
+	// vis-buried is held by a soft-deleted row and by nothing else, which is what makes the call
+	// below a test of the live-rows-only half of the contract: vis-gone cannot be, because the rename
+	// above gave that name to a live row as well, so it would answer true either way.
+	buried := site(u.ID, "vis-buried")
+	require.NoError(t, s.Sites().Create(ctx, buried))
+	require.NoError(t, s.Sites().SoftDelete(ctx, buried.ID, store.ReasonDeleted, at))
 
 	// ExistingSlugs answers for live rows only, in one call.
-	taken, err := s.Sites().ExistingSlugs(ctx, []string{"vis-gone", "vis-b", "vis-a", "never"})
+	taken, err := s.Sites().ExistingSlugs(ctx, []string{"vis-gone", "vis-b", "vis-a", "vis-buried", "never"})
 	require.NoError(t, err)
-	require.Equal(t, map[string]bool{"vis-gone": true, "vis-b": true}, taken)
+	require.Equal(t, map[string]bool{"vis-gone": true, "vis-b": true}, taken,
+		"vis-buried is absent: a name only a deleted row holds is free")
 	empty, err := s.Sites().ExistingSlugs(ctx, nil)
 	require.NoError(t, err)
 	require.Empty(t, empty)
