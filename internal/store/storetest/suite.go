@@ -1218,16 +1218,22 @@ func testGrants(t *testing.T, open Opener) {
 	other.Visibility = store.VisibilityRestricted
 	require.NoError(t, s.Sites().Create(ctx, other))
 
+	// The fixture is arranged so that no natural order of the rows is the order ListBySite has to
+	// return, which is what makes the ordering assertions rest on the ORDER BY. Each Add is made in
+	// the reverse of that order, so insertion order disagrees; and absent@example.com, the newer of
+	// this site's two grants, sorts before known@example.com, so an index walk of the primary key
+	// disagrees too.
+	//
+	// An unknown address is stored unresolved.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "absent@example.com", AddedBy: owner.ID, AddedAt: T.Add(time.Minute)}))
 	// A known address resolves at once, whatever case it arrives in.
 	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "Known@Example.com", AddedBy: owner.ID, AddedAt: T}))
-	// An unknown address is stored unresolved.
-	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "later@example.com", AddedBy: owner.ID, AddedAt: T.Add(time.Minute)}))
 	require.ErrorIs(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "KNOWN@example.com", AddedBy: owner.ID, AddedAt: T}), store.ErrConflict,
 		"the same address twice is one grant")
 	// The same addresses on another site are other grants: a grant is per site, so the conflict above
 	// is too. stranger is never invited anywhere else, which is what the resolve assertion needs.
-	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "known@example.com", AddedBy: owner.ID, AddedAt: T}))
 	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "stranger@example.com", AddedBy: owner.ID, AddedAt: T}))
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "known@example.com", AddedBy: owner.ID, AddedAt: T}))
 
 	list, err := s.Grants().ListBySite(ctx, st.ID)
 	require.NoError(t, err)
@@ -1248,19 +1254,24 @@ func testGrants(t *testing.T, open Opener) {
 	require.False(t, has, "the owner has no grant row; the owner's access is not a grant")
 
 	// The invitee logs in: the row resolves and the grant opens.
-	later := user("later@example.com")
-	require.NoError(t, s.Users().Create(ctx, later))
-	require.NoError(t, s.Grants().ResolveForUser(ctx, later.ID, "Later@Example.com"))
-	has, err = s.Grants().Has(ctx, st.ID, later.ID)
+	absent := user("absent@example.com")
+	require.NoError(t, s.Users().Create(ctx, absent))
+	require.NoError(t, s.Grants().ResolveForUser(ctx, absent.ID, "Absent@Example.com"))
+	has, err = s.Grants().Has(ctx, st.ID, absent.ID)
 	require.NoError(t, err)
 	require.True(t, has)
 	otherList, err := s.Grants().ListBySite(ctx, other.ID)
 	require.NoError(t, err)
 	require.Len(t, otherList, 2)
+	require.Equal(t, "known@example.com", otherList[0].Email, "same instant, so the address breaks the tie")
 	require.Equal(t, "stranger@example.com", otherList[1].Email)
 	require.Nil(t, otherList[1].UserID, "one login resolves that person's address and no one else's")
 
 	require.NoError(t, s.Grants().Remove(ctx, st.ID, "KNOWN@example.com"))
+	left, err := s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, left, 1, "removing one address is not removing the site's list")
+	require.Equal(t, "absent@example.com", left[0].Email)
 	require.ErrorIs(t, s.Grants().Remove(ctx, st.ID, "known@example.com"), store.ErrNotFound)
 	has, err = s.Grants().Has(ctx, st.ID, known.ID)
 	require.NoError(t, err)

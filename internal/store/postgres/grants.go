@@ -88,6 +88,11 @@ func (r *grants) Has(ctx context.Context, siteID, userID string) (bool, error) {
 	return err == nil, err
 }
 
+// ResolveForUser fills in the unresolved grants for this address and leaves the resolved ones alone.
+// The user_id IS NULL clause is what makes that second half true, and it is not decoration: a user
+// may change the address on their row, and a different person may later sign in with the address
+// they left. Without the clause that person's login would re-point the first user's already resolved
+// grants at themselves, which hands them access somebody else was given.
 func (r *grants) ResolveForUser(ctx context.Context, userID, email string) error {
 	_, err := r.q.ExecContext(ctx, `UPDATE site_grants SET user_id = $1 WHERE email = $2 AND user_id IS NULL`, userID, store.CanonicalEmail(email))
 	return err
