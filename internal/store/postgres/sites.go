@@ -235,9 +235,12 @@ func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time)
 
 // SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
 // a flip that commits while a failure path is deciding cannot have its site deleted underneath it.
+// A draft counts as something to lose as much as a live deploy does, so a site holding a ready
+// deploy is refused here too, and by the same statement for the same reason.
 func (r *sites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = $1, deleted_reason = $2, updated_at = $1
-		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL`, ms(at), reason, id)
+		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.site_id = sites.id AND d.status = 'ready')`, ms(at), reason, id)
 	if err != nil {
 		return false, err
 	}

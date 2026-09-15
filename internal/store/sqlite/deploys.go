@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -135,12 +136,29 @@ func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.T
 	return scanDeploys(rows)
 }
 
-func (r *deploys) ClaimUnpurged(ctx context.Context, status store.DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+// ClaimUnpurged ranks each site's candidates by creation, newest first, and claims only those beyond
+// keep, past the cutoff and unleased. The lease condition is in the outer UPDATE as well as the
+// subquery, so two replicas selecting the same row cannot both lease it.
+func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]store.Deploy, error) {
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(statuses)), ", ")
+	args := []any{enc(leaseUntil)}
+	for _, s := range statuses {
+		args = append(args, string(s))
+	}
+	args = append(args, keep, enc(cutoff), enc(now), limit, enc(now))
 	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = ?
-		WHERE id IN (SELECT id FROM deploys WHERE status = ? AND purged_at IS NULL
-			AND COALESCE(superseded_at, finished_at, created_at) <= ?
-			AND (lease_until IS NULL OR lease_until < ?) ORDER BY created_at LIMIT ?)
-		RETURNING `+deployCols, enc(leaseUntil), string(status), enc(cutoff), enc(now), limit)
+		WHERE id IN (
+			SELECT id FROM (
+				SELECT id, lease_until, COALESCE(superseded_at, finished_at, created_at) AS ended,
+					ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
+				FROM deploys WHERE status IN (`+in+`) AND purged_at IS NULL
+			) WHERE rank > ? AND ended <= ? AND (lease_until IS NULL OR lease_until < ?)
+			ORDER BY ended LIMIT ?
+		) AND (lease_until IS NULL OR lease_until < ?)
+		RETURNING `+deployCols, args...)
 	if err != nil {
 		return nil, err
 	}

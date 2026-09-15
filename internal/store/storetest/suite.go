@@ -65,6 +65,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
+	t.Run("KeptVersions", func(t *testing.T) { testKeptVersions(t, open) })
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
 	t.Run("Savepoint", func(t *testing.T) { testSavepoint(t, open) })
 	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
@@ -567,6 +568,28 @@ func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	again, err := s.Sites().SoftDeleteUnpublished(ctx, unpublished.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
 	require.NoError(t, err)
 	require.False(t, again, "a row that is already deleted has nothing left to free")
+
+	// A site with a draft is not one a failure path may free: the draft is somebody's work.
+	drafted := site(u.ID, "drafted")
+	require.NoError(t, s.Sites().Create(ctx, drafted))
+	draft := deploy(drafted.ID, u.ID)
+	draft.Status, draft.LeaseUntil = store.DeployReady, nil
+	fin := T.Add(time.Minute)
+	draft.FinishedAt = &fin
+	require.NoError(t, s.Deploys().Create(ctx, draft))
+	freed, err = s.Sites().SoftDeleteUnpublished(ctx, drafted.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.False(t, freed, "a site holding a ready deploy is not freed")
+	kept, err := s.Sites().Get(ctx, drafted.ID)
+	require.NoError(t, err)
+	require.Nil(t, kept.DeletedAt)
+	// The draft that protects a site is that site's own: another site with nothing of its own is
+	// still freed while this one stands, which is what the correlation in the condition buys.
+	bare := site(u.ID, "bare")
+	require.NoError(t, s.Sites().Create(ctx, bare))
+	freed, err = s.Sites().SoftDeleteUnpublished(ctx, bare.ID, store.ReasonFailedFirstDeploy, T.Add(3*time.Minute))
+	require.NoError(t, err)
+	require.True(t, freed, "another site's draft does not hold this one open")
 
 	// Publication moves the pointer and updated_at, and carries no other column: the retention this
 	// row holds was written after the copy above was read, and it survives.
@@ -1098,7 +1121,7 @@ func testDeployClaims(t *testing.T, open Opener) {
 
 	cutoff := now.Add(-time.Minute)
 	supLease := now.Add(5 * time.Minute)
-	sup, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, supLease, 10)
+	sup, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, cutoff, now, supLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, sup, 1, "only the one older than the grace period")
 	require.Equal(t, old.ID, sup[0].ID)
@@ -1115,7 +1138,7 @@ func testDeployClaims(t *testing.T, open Opener) {
 	sup[0].LeaseUntil = nil
 	require.NoError(t, s.Deploys().Update(ctx, &sup[0]))
 	noneLease := now.Add(2 * time.Hour)
-	none, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), noneLease, 10)
+	none, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, now.Add(time.Hour), now.Add(time.Hour), noneLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, none, 1, "recent one is claimable once past the cutoff; purged one never again")
 	require.Equal(t, recent.ID, none[0].ID)
@@ -1129,12 +1152,142 @@ func testDeployClaims(t *testing.T, open Opener) {
 	failed.LeaseUntil = nil
 	require.NoError(t, s.Deploys().Create(ctx, failed))
 	failedLease := now.Add(7 * time.Minute)
-	f, err := s.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, failedLease, 10)
+	f, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, failedLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, f, 1)
 	require.Equal(t, failed.ID, f[0].ID)
 	require.NotNil(t, f[0].LeaseUntil)
 	require.True(t, f[0].LeaseUntil.Equal(failedLease), "returned lease is leaseUntil, got %s", f[0].LeaseUntil)
+}
+
+// testKeptVersions pins the ranking rule of design 2026-09-14 section 6.5: per site, the newest keep
+// candidates by created_at are never claimable, whatever their status among ready and superseded,
+// and a draft newer than the live deploy is therefore safe.
+//
+// Every clause of the statement is held up by a row only that clause excludes: the live deploy and
+// the failed one for the status filter, a purged row for purged_at, one site beside another for the
+// partition, and a superseded deploy inside the grace period for the cutoff. A tie in created_at is
+// broken by id descending, so the newer-looking id is the one kept, and that is asserted too because
+// the kept count depends on the order the tie is resolved in.
+func testKeptVersions(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("kv@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "kv")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	other := site(u.ID, "kv-other")
+	require.NoError(t, s.Sites().Create(ctx, other))
+	now := T.Add(24 * time.Hour)
+	ended := now.Add(-time.Hour) // every candidate is past any cutoff used below
+
+	// mk creates a deploy that ended an hour ago, holds no lease, and was created when it says.
+	mk := func(siteID string, status store.DeployStatus, createdAt time.Time) *store.Deploy {
+		d := deploy(siteID, u.ID)
+		d.Status, d.LeaseUntil, d.CreatedAt = status, nil, createdAt
+		d.FinishedAt = &ended
+		if status == store.DeploySuperseded {
+			d.SupersededAt = &ended
+		}
+		require.NoError(t, s.Deploys().Create(ctx, d))
+		return d
+	}
+	v1 := mk(st.ID, store.DeploySuperseded, T)
+	v2 := mk(st.ID, store.DeploySuperseded, T.Add(time.Minute))
+	live := mk(st.ID, store.DeployLive, T.Add(2*time.Minute))
+	draft := mk(st.ID, store.DeployReady, T.Add(3*time.Minute)) // newer than the live one
+	require.NoError(t, s.Sites().SetCurrentDeploy(ctx, st.ID, live.ID, now))
+	o1 := mk(other.ID, store.DeploySuperseded, T)
+	failed := mk(st.ID, store.DeployFailed, T.Add(4*time.Minute))
+	// The oldest candidate of all, and the one the purged_at filter alone keeps out: it is past every
+	// cutoff, beyond every kept count used here, and unleased.
+	gone := mk(st.ID, store.DeploySuperseded, T.Add(-time.Minute))
+	gone.PurgedAt = &ended
+	require.NoError(t, s.Deploys().Update(ctx, gone))
+
+	versions := []store.DeployStatus{store.DeployReady, store.DeploySuperseded}
+	lease := now.Add(5 * time.Minute)
+	// keep 2: of kv's three candidates (draft, v2, v1 by creation, newest first) only v1 is beyond
+	// the kept two. kv-other has one candidate and keeps it.
+	got, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease, 2, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, v1.ID, got[0].ID)
+	require.True(t, got[0].LeaseUntil.Equal(lease))
+	// The boundary named by identity rather than by a count: the second newest is the last one kept,
+	// so it was not touched, and the site next door did not spend kv's budget.
+	secondNewest, err := s.Deploys().Get(ctx, v2.ID)
+	require.NoError(t, err)
+	require.Nil(t, secondNewest.LeaseUntil, "the keep-th newest is never claimable")
+	untouched, err := s.Deploys().Get(ctx, o1.ID)
+	require.NoError(t, err)
+	require.Nil(t, untouched.LeaseUntil, "another site's versions do not consume this site's kept count")
+
+	// The lease holds: the same call at the same instant finds nothing, because the row it would
+	// claim is already claimed.
+	held, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(time.Hour), 2, 10)
+	require.NoError(t, err)
+	require.Empty(t, held, "a leased row is not claimable again while the lease stands")
+	// And it lapses: past the lease the same row is claimable, with the new lease written.
+	after := lease.Add(time.Second)
+	relet := after.Add(10 * time.Minute)
+	again, err := s.Deploys().ClaimUnpurged(ctx, versions, after, after, relet, 2, 10)
+	require.NoError(t, err)
+	require.Len(t, again, 1)
+	require.Equal(t, v1.ID, again[0].ID)
+	require.True(t, again[0].LeaseUntil.Equal(relet))
+
+	// keep 0 is v0's behaviour: every candidate past the cutoff, the draft included, minus the one
+	// whose lease still stands. The live deploy is never a candidate, nor is the failed one under
+	// these statuses, nor the purged one under any.
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(time.Minute), 0, 10)
+	require.NoError(t, err)
+	ids := []string{}
+	for _, d := range got {
+		ids = append(ids, d.ID)
+	}
+	require.ElementsMatch(t, []string{v2.ID, draft.ID, o1.ID}, ids)
+
+	// The failed step is unchanged in meaning: its own status, keep zero.
+	f, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, lease, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, f, 1)
+	require.Equal(t, failed.ID, f[0].ID)
+
+	// The cutoff still applies to what rank lets through, and it is the cutoff doing the work: both
+	// of this site's candidates are beyond a kept count of zero and neither is leased, so the only
+	// thing separating them is where their end falls.
+	cut := site(u.ID, "kv-cut")
+	require.NoError(t, s.Sites().Create(ctx, cut))
+	cutOld := mk(cut.ID, store.DeploySuperseded, T.Add(10*time.Minute))
+	cutFresh := mk(cut.ID, store.DeploySuperseded, T.Add(11*time.Minute))
+	recent := now.Add(-time.Second)
+	cutFresh.SupersededAt = &recent
+	require.NoError(t, s.Deploys().Update(ctx, cutFresh))
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now.Add(-time.Minute), now, lease.Add(2*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "the one past the grace period, and only it")
+	require.Equal(t, cutOld.ID, got[0].ID, "inside the grace period, not claimable")
+
+	// A tie in created_at is resolved by id descending, so of two deploys made in the same instant
+	// the larger id ranks first and a kept count of one keeps it. Nothing else in this suite can tell
+	// the two apart, and a rank that fell back on the storage order would differ between the drivers.
+	tie := site(u.ID, "kv-tie")
+	require.NoError(t, s.Sites().Create(ctx, tie))
+	tieAt := T.Add(20 * time.Minute)
+	a := mk(tie.ID, store.DeploySuperseded, tieAt)
+	b := mk(tie.ID, store.DeploySuperseded, tieAt)
+	older, newer := a, b
+	if a.ID > b.ID {
+		older, newer = b, a
+	}
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(3*time.Minute), 1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "every other candidate is leased, purged, kept or inside its grace")
+	require.Equal(t, older.ID, got[0].ID, "of two deploys created in the same instant the larger id is kept")
+	stillThere, err := s.Deploys().Get(ctx, newer.ID)
+	require.NoError(t, err)
+	require.Nil(t, stillThere.LeaseUntil)
 }
 
 func testTx(t *testing.T, open Opener) {

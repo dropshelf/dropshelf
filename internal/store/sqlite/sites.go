@@ -239,9 +239,12 @@ func (r *sites) ExistingSlugs(ctx context.Context, slugs []string) (map[string]b
 
 // SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
 // a flip that commits while a failure path is deciding cannot have its site deleted underneath it.
+// A draft counts as something to lose as much as a live deploy does, so a site holding a ready
+// deploy is refused here too, and by the same statement for the same reason.
 func (r *sites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = ?, deleted_reason = ?, updated_at = ?
-		WHERE id = ? AND deleted_at IS NULL AND current_deploy_id IS NULL`, enc(at), reason, enc(at), id)
+		WHERE id = ? AND deleted_at IS NULL AND current_deploy_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.site_id = sites.id AND d.status = 'ready')`, enc(at), reason, enc(at), id)
 	if err != nil {
 		return false, err
 	}

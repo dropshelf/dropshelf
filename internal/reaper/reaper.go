@@ -268,7 +268,7 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 	}
 	r.processed("janitor_failed", done)
 
-	failed, err := r.Store.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, now.Add(r.leaseTTL()), r.batch())
+	failed, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, now.Add(r.leaseTTL()), 0, r.batch())
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -354,7 +354,7 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 // a request that started against the old deploy has time to finish. The row stays as history.
 func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	cutoff := now.Add(-r.GracePeriod)
-	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, now.Add(r.leaseTTL()), r.batch())
+	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, cutoff, now, now.Add(r.leaseTTL()), 0, r.batch())
 	if err != nil {
 		return err
 	}

@@ -181,3 +181,81 @@ func TestBackupPointsAtPgDump(t *testing.T) {
 	err := s.(*DB).Backup(context.Background(), t.TempDir()+"/x")
 	require.ErrorContains(t, err, "pg_dump")
 }
+
+// TestTwoReapersCannotBothClaimOneVersion is the argument ClaimUnpurged's comment makes, run rather
+// than asserted. The statement ranks with a window function, and Postgres refuses FOR UPDATE over
+// one, so the exclusion every other claim here gets from SKIP LOCKED has to come from somewhere
+// else: the lease condition repeated in the outer UPDATE.
+//
+// The interleaving is the one that matters. The first transaction claims the row and stays open, so
+// the second meets a row whose write lock is held and waits on it. When the first commits, READ
+// COMMITTED has the second re-evaluate its own WHERE clause against the committed version, whose
+// lease_until is now the first caller's lease and is in the future, so the row falls out and the
+// second returns without it. Removing the outer condition, leaving the lease test only in the
+// subquery, where it was read from the second transaction's own snapshot and passed, makes this test
+// hand the same deploy to both callers.
+func TestTwoReapersCannotBothClaimOneVersion(t *testing.T) {
+	s := open(t)
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	now := storetest.T.Add(time.Hour)
+	u := &store.User{ID: ulid.Make().String(), Email: "race@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	require.NoError(t, s.Users().Create(ctx, u))
+	site := &store.Site{ID: ulid.Make().String(), Slug: "race", OwnerID: u.ID, CreatedAt: storetest.T, UpdatedAt: storetest.T}
+	require.NoError(t, s.Sites().Create(ctx, site))
+	ended := now.Add(-time.Hour)
+	d := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeploySuperseded, Source: "api",
+		CreatedBy: u.ID, CreatedAt: storetest.T, FinishedAt: &ended, SupersededAt: &ended}
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	versions := []store.DeployStatus{store.DeployReady, store.DeploySuperseded}
+	claim := func(tx store.Store, lease time.Time) ([]store.Deploy, error) {
+		return tx.Deploys().ClaimUnpurged(ctx, versions, now, now, lease, 0, 10)
+	}
+
+	firstGot := make(chan []store.Deploy, 1)
+	firstErr := make(chan error, 1)
+	release := make(chan struct{})
+	go func() {
+		firstErr <- s.Tx(ctx, func(tx store.Store) error {
+			got, err := claim(tx, now.Add(10*time.Minute))
+			if err != nil {
+				return err
+			}
+			firstGot <- got
+			<-release // the second transaction meets this one still open
+			return nil
+		})
+	}()
+	first := <-firstGot
+	require.Len(t, first, 1, "the first caller leases the only candidate")
+	require.Equal(t, d.ID, first[0].ID)
+
+	secondGot := make(chan []store.Deploy, 1)
+	secondErr := make(chan error, 1)
+	go func() {
+		secondErr <- s.Tx(ctx, func(tx store.Store) error {
+			got, err := claim(tx, now.Add(20*time.Minute))
+			if err != nil {
+				return err
+			}
+			secondGot <- got
+			return nil
+		})
+	}()
+	// Long enough for the second transaction to reach the row and block on it. Arriving late instead
+	// only makes it read an already committed lease, which is the same answer by an easier route, so
+	// this sleep can cost the test its sharpest interleaving but never its verdict.
+	time.Sleep(300 * time.Millisecond)
+	close(release)
+
+	require.NoError(t, <-firstErr)
+	require.NoError(t, <-secondErr)
+	require.Empty(t, <-secondGot, "a row one caller has leased is not leased to a second")
+
+	held, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.True(t, held.LeaseUntil.Equal(now.Add(10*time.Minute)), "and the lease stored is the winner's")
+}

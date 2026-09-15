@@ -89,6 +89,7 @@ type DeployStatus string
 const (
 	DeployPending    DeployStatus = "pending"
 	DeployLive       DeployStatus = "live"
+	DeployReady      DeployStatus = "ready" // finished and never live: a draft, publishable like a superseded one
 	DeploySuperseded DeployStatus = "superseded"
 	DeployFailed     DeployStatus = "failed"
 )
@@ -297,6 +298,10 @@ type SiteRepo interface {
 	// published, and the reaper's whole-site purge then empties it, which is a lost site rather than
 	// a lost field.
 	//
+	// A site holding a ready deploy is not unpublished in the sense this frees: the condition also
+	// requires that no deploy of the site is ready, evaluated in the same statement, so a later
+	// upload that lapses cannot take a draft with it (design 6.2).
+	//
 	// False means there was nothing for a failure path to free: the site had published, or it was
 	// already deleted, or the row is gone. Both callers pass ReasonFailedFirstDeploy.
 	SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error)
@@ -348,9 +353,14 @@ type DeployRepo interface {
 	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
 	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
-	// ClaimUnpurged leases deploys of the given status with purged_at null whose superseded_at (or finished_at
-	// for failed deploys) is at or before the cutoff, and whose lease is absent or lapsed.
-	ClaimUnpurged(ctx context.Context, status DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]Deploy, error)
+	// ClaimUnpurged leases deploys whose status is one of statuses, whose purged_at is null, whose
+	// end (superseded_at, else finished_at, else created_at) is at or before cutoff, and whose lease
+	// is absent or lapsed. keep is how many of each site's candidates, ranked by created_at
+	// descending across all of statuses, are never claimable: the reaper passes the kept-versions
+	// count for ready and superseded deploys, and zero for failed ones (design 2026-09-14 section
+	// 6.5). Ranking by creation keeps a draft newer than the live deploy safe until keep newer
+	// versions exist.
+	ClaimUnpurged(ctx context.Context, statuses []DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]Deploy, error)
 	DeleteBySite(ctx context.Context, siteID string) error
 }
 
