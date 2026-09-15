@@ -55,6 +55,14 @@ type PageRepr[T any] struct {
 	NextCursor string `json:"nextCursor,omitempty"`
 }
 
+// SlugAvailabilityRepr is the answer to the name check. Suggestions is present only when the reason
+// is taken, and it may be empty when nothing free was found.
+type SlugAvailabilityRepr struct {
+	Available   bool     `json:"available"`
+	Reason      string   `json:"reason,omitempty"`
+	Suggestions []string `json:"suggestions,omitempty"`
+}
+
 func deployRepr(d *store.Deploy) *DeployRepr {
 	if d == nil {
 		return nil

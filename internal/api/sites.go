@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -20,19 +22,28 @@ import (
 const maxLimit = 200
 
 // slugAvailability answers the dashboard's name check. It is a 200 either way: an unavailable name
-// is an answer, not an error.
+// is an answer, not an error. A taken name carries suggestions when the store could produce them;
+// a failure there is logged and the answer goes out without, because the availability is the point
+// of the route and the suggestions are a courtesy.
 func (h *handlers) slugAvailability(w http.ResponseWriter, r *http.Request) {
 	s := r.PathValue("slug")
 	if reason := h.Slugs.Reason(s); reason != "" {
-		writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": reason})
+		writeJSON(w, http.StatusOK, SlugAvailabilityRepr{Available: false, Reason: reason})
 		return
 	}
 	_, err := h.Store.Sites().GetBySlug(r.Context(), s)
 	switch {
 	case err == nil:
-		writeJSON(w, http.StatusOK, map[string]any{"available": false, "reason": "taken"})
+		repr := SlugAvailabilityRepr{Available: false, Reason: "taken"}
+		sugg, err := slug.Suggest(r.Context(), s, h.Slugs, h.Store.Sites().ExistingSlugs, rand.Reader)
+		if err != nil {
+			h.logger().Warn("slug suggestions failed", "slug", s, "error", err)
+		} else {
+			repr.Suggestions = sugg
+		}
+		writeJSON(w, http.StatusOK, repr)
 	case errors.Is(err, store.ErrNotFound):
-		writeJSON(w, http.StatusOK, map[string]any{"available": true})
+		writeJSON(w, http.StatusOK, SlugAvailabilityRepr{Available: true})
 	default:
 		writeErr(w, r, err)
 	}

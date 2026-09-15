@@ -247,6 +247,19 @@ func TestSlugAvailability(t *testing.T) {
 		require.Equal(t, want[0], out["available"], path)
 		require.Equal(t, want[1], out["reason"], path)
 	}
+
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/slugs/taken", user: "bob"})
+	require.Equal(t, 200, rr.Code)
+	sugg, ok := out["suggestions"].([]any)
+	require.True(t, ok, "a taken name carries suggestions: %v", out)
+	require.NotEmpty(t, sugg)
+	require.LessOrEqual(t, len(sugg), 3)
+	for _, s := range sugg {
+		require.Regexp(t, `^taken-[0-9]{1,3}$`, s)
+	}
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/slugs/free", user: "bob"})
+	require.Equal(t, 200, rr.Code)
+	require.Nil(t, out["suggestions"], "a free name needs none")
 }
 
 func TestListAndGetSites(t *testing.T) {

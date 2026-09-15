@@ -282,6 +282,11 @@ components:
                         - reserved
                         - invalid
                     type: string
+                suggestions:
+                    items:
+                        description: Free alternatives, the name with a number on the end. Present when reason is taken; may be empty.
+                        type: string
+                    type: array
             required:
                 - available
             type: object
@@ -890,7 +895,7 @@ paths:
             summary: Redeploy a site from a zip
     /api/v1/slugs/{slug}:
         get:
-            description: '200 either way: an unavailable name is an answer, not an error.'
+            description: '200 either way: an unavailable name is an answer, not an error. A taken name comes back with up to three free alternatives in suggestions.'
             operationId: checkSlug
             parameters:
                 - description: The name to check.
