@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -164,7 +165,7 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	if !deploy.CanManage(principal(r), site) {
+	if !access.CanManage(principal(r), site) {
 		writeErr(w, r, deploy.ErrForbidden)
 		return
 	}
@@ -202,7 +203,7 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	if !deploy.CanManage(principal(r), site) {
+	if !access.CanManage(principal(r), site) {
 		writeErr(w, r, deploy.ErrForbidden)
 		return
 	}
@@ -246,7 +247,7 @@ func (h *handlers) deleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	if !deploy.CanManage(principal(r), site) {
+	if !access.CanManage(principal(r), site) {
 		writeErr(w, r, deploy.ErrForbidden)
 		return
 	}

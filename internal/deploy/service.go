@@ -14,6 +14,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/obs"
@@ -144,11 +145,6 @@ type Request struct {
 type Result struct {
 	Site   *store.Site
 	Deploy *store.Deploy
-}
-
-// CanManage reports whether p may redeploy, change or delete the site.
-func CanManage(p auth.Principal, site *store.Site) bool {
-	return p.Admin || p.UserID == site.OwnerID
 }
 
 // Wait blocks until every admitted deploy is over: the background runs, and any request that has
@@ -399,7 +395,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 
 // Redeploy records a pending deploy for an existing site and runs it in the background.
 func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (*Result, error) {
-	if !CanManage(req.Principal, site) {
+	if !access.CanManage(req.Principal, site) {
 		return nil, ErrForbidden
 	}
 	if err := s.admit(); err != nil {
