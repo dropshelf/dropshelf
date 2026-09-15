@@ -183,17 +183,25 @@ func TestBackupPointsAtPgDump(t *testing.T) {
 }
 
 // TestTwoReapersCannotBothClaimOneVersion is the argument ClaimUnpurged's comment makes, run rather
-// than asserted. The statement ranks with a window function, and Postgres refuses FOR UPDATE over
-// one, so the exclusion every other claim here gets from SKIP LOCKED has to come from somewhere
-// else: the lease condition repeated in the outer UPDATE.
+// than asserted, and it pins both halves of that argument.
 //
-// The interleaving is the one that matters. The first transaction claims the row and stays open, so
-// the second meets a row whose write lock is held and waits on it. When the first commits, READ
-// COMMITTED has the second re-evaluate its own WHERE clause against the committed version, whose
-// lease_until is now the first caller's lease and is in the future, so the row falls out and the
-// second returns without it. Removing the outer condition, leaving the lease test only in the
-// subquery, where it was read from the second transaction's own snapshot and passed, makes this test
-// hand the same deploy to both callers.
+// The first half is that a contending replica skips rather than queues. The first transaction claims
+// the only candidate and stays open, holding its row lock; the second runs the same claim while that
+// lock is held and has to come back, empty, before the first is released. That is what FOR UPDATE
+// SKIP LOCKED buys, and it is what the wrapped locking layer exists for: the direct lock over the
+// window subquery is refused by Postgres, and without any lock at all the second caller would wait
+// on the row instead, and two multi-row claims taking their rows in different orders could deadlock.
+//
+// The second half is that the row is never handed out twice. The second caller returns without it
+// here because the lock is held; a caller arriving after the first commits is stopped instead by the
+// lease it can now see, which is what the lease condition in the outer UPDATE and in the locking
+// layer is for. Both routes end the same way and the assertions below cover both: nothing for the
+// second caller, and the winner's lease in the row afterwards.
+//
+// The deadline on the second caller is the one timing assertion here, and it only ever fails a
+// statement that queues: a skip returns in microseconds, while a claim that blocks cannot return at
+// all until the release below, which is seconds later. There is no interleaving in which a correct
+// implementation misses it.
 func TestTwoReapersCannotBothClaimOneVersion(t *testing.T) {
 	s := open(t)
 	defer s.Close()
@@ -214,48 +222,62 @@ func TestTwoReapersCannotBothClaimOneVersion(t *testing.T) {
 	claim := func(tx store.Store, lease time.Time) ([]store.Deploy, error) {
 		return tx.Deploys().ClaimUnpurged(ctx, versions, now, now, lease, 0, 10)
 	}
+	// claimer runs one claim in a transaction of its own and reports the rows and the transaction's
+	// outcome on one channel, so a claim that fails is a failing test rather than a receive that
+	// never completes. hold, when it is not nil, keeps the transaction open until it is closed.
+	type result struct {
+		got []store.Deploy
+		err error
+	}
+	claimer := func(lease time.Time, hold <-chan struct{}) (<-chan result, <-chan error) {
+		claimed, done := make(chan result, 1), make(chan error, 1)
+		go func() {
+			done <- s.Tx(ctx, func(tx store.Store) error {
+				got, err := claim(tx, lease)
+				claimed <- result{got, err}
+				if err != nil {
+					return err
+				}
+				if hold != nil {
+					<-hold
+				}
+				return nil
+			})
+		}()
+		return claimed, done
+	}
 
-	firstGot := make(chan []store.Deploy, 1)
-	firstErr := make(chan error, 1)
 	release := make(chan struct{})
-	go func() {
-		firstErr <- s.Tx(ctx, func(tx store.Store) error {
-			got, err := claim(tx, now.Add(10*time.Minute))
-			if err != nil {
-				return err
-			}
-			firstGot <- got
-			<-release // the second transaction meets this one still open
-			return nil
-		})
-	}()
-	first := <-firstGot
-	require.Len(t, first, 1, "the first caller leases the only candidate")
-	require.Equal(t, d.ID, first[0].ID)
+	firstClaimed, firstDone := claimer(now.Add(10*time.Minute), release)
+	first := <-firstClaimed
+	require.NoError(t, first.err)
+	require.Len(t, first.got, 1, "the first caller leases the only candidate")
+	require.Equal(t, d.ID, first.got[0].ID)
 
-	secondGot := make(chan []store.Deploy, 1)
-	secondErr := make(chan error, 1)
-	go func() {
-		secondErr <- s.Tx(ctx, func(tx store.Store) error {
-			got, err := claim(tx, now.Add(20*time.Minute))
-			if err != nil {
-				return err
-			}
-			secondGot <- got
-			return nil
-		})
-	}()
-	// Long enough for the second transaction to reach the row and block on it. Arriving late instead
-	// only makes it read an already committed lease, which is the same answer by an easier route, so
-	// this sleep can cost the test its sharpest interleaving but never its verdict.
-	time.Sleep(300 * time.Millisecond)
+	// The second caller runs while the first still holds the row, and has to finish anyway.
+	secondClaimed, secondDone := claimer(now.Add(20*time.Minute), nil)
+	var second result
+	select {
+	case second = <-secondClaimed:
+	case <-time.After(20 * time.Second):
+		close(release)
+		<-firstDone
+		t.Fatal("the second claim queued behind the first caller's row lock instead of skipping it")
+	}
+	require.NoError(t, second.err)
+	require.Empty(t, second.got, "a row one caller has leased is not leased to a second")
+
 	close(release)
-
-	require.NoError(t, <-firstErr)
-	require.NoError(t, <-secondErr)
-	require.Empty(t, <-secondGot, "a row one caller has leased is not leased to a second")
+	require.NoError(t, <-firstDone)
+	require.NoError(t, <-secondDone)
 
 	held, err := s.Deploys().Get(ctx, d.ID)
 	require.NoError(t, err)
 	require.True(t, held.LeaseUntil.Equal(now.Add(10*time.Minute)), "and the lease stored is the winner's")
+
+	// And a caller arriving after the winner committed, which meets no lock at all, is stopped by the
+	// lease it can now see rather than by the lock it cannot.
+	late, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, now.Add(30*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, late, "a committed lease is as good as a held lock")
 }

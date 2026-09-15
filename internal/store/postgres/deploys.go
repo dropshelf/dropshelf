@@ -126,16 +126,28 @@ func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.T
 // ClaimUnpurged ranks each site's candidates by creation, newest first, and claims only those beyond
 // keep, past the cutoff and unleased.
 //
-// It is the one claim here without FOR UPDATE SKIP LOCKED, because Postgres refuses a row lock over
-// a subquery carrying a window function and the rank is what the whole statement is for. The lease
-// condition stands in the outer UPDATE instead of only in the subquery, and that is what makes two
-// replicas safe: under READ COMMITTED an UPDATE that meets a row another transaction has just
-// written waits for it, then re-evaluates its own WHERE clause against the committed version. The
-// winner's lease is in that version and is in the future, so the loser's condition fails and it
-// skips the row rather than leasing it a second time. The candidate set itself cannot have moved
-// underneath the loser either: nothing but lease_until is written here, and lease_until is in no
-// part of the ranking. The cost is that a loser can come back with fewer rows than limit, which is
-// work deferred to the next pass and not work lost.
+// The rank cannot be locked where it is computed: FOR UPDATE over a query carrying a window function
+// is refused outright, with "FOR UPDATE is not allowed with window functions". What is refused is
+// that direct form, and only it. Selecting the ranked ids and then locking the rows they name, which
+// is the layer between the ranked subquery and the outer UPDATE below, is an ordinary locked scan of
+// deploys and is accepted: the plan puts LockRows under the Limit, so the limit counts rows actually
+// locked, and SKIP LOCKED passes over a row another replica holds instead of queueing behind it.
+//
+// Two things follow, and both of them are why the lock is here rather than left out. A contending
+// replica skips rather than blocks, so a pass does not spend its tick waiting on rows somebody else
+// is already purging. And two multi-row claims cannot deadlock against each other: without the lock
+// each UPDATE takes its target rows in whatever order its own HashAggregate yields them, two
+// snapshots can yield different orders, and Postgres breaks that cycle with a 40P01 after
+// deadlock_timeout. The versions pass runs this claim outside a transaction, so a 40P01 would fail
+// the whole pass and leave the work until the next tick.
+//
+// The lease condition is repeated in the outer UPDATE all the same. SKIP LOCKED only passes over
+// locks a transaction still holds; a replica that committed a moment ago holds nothing, and its
+// lease is visible only in the committed row. Under READ COMMITTED an UPDATE that meets a row
+// another transaction has just written re-evaluates its own WHERE clause against that committed
+// version, and the outer condition is what sees the winner's lease there and drops the row. Nothing
+// but lease_until is ever written here, and lease_until is in no part of the ranking, so the
+// candidate set cannot shift underneath a caller either.
 func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]store.Deploy, error) {
 	if len(statuses) == 0 {
 		return nil, nil
@@ -150,12 +162,15 @@ func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStat
 	args = append(args, keep, ms(cutoff), ms(now), limit, ms(now))
 	rows, err := r.q.QueryContext(ctx, fmt.Sprintf(`UPDATE deploys SET lease_until = $1
 		WHERE id IN (
-			SELECT id FROM (
-				SELECT id, lease_until, COALESCE(superseded_at, finished_at, created_at) AS ended,
-					ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
-				FROM deploys WHERE status IN (%s) AND purged_at IS NULL
-			) c WHERE rank > $%d AND ended <= $%d AND (lease_until IS NULL OR lease_until < $%d)
-			ORDER BY ended LIMIT $%d
+			SELECT id FROM deploys WHERE id IN (
+				SELECT id FROM (
+					SELECT id, COALESCE(superseded_at, finished_at, created_at) AS ended,
+						ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
+					FROM deploys WHERE status IN (%s) AND purged_at IS NULL
+				) c WHERE rank > $%d AND ended <= $%d
+			) AND (lease_until IS NULL OR lease_until < $%d)
+			ORDER BY COALESCE(superseded_at, finished_at, created_at) LIMIT $%d
+			FOR UPDATE SKIP LOCKED
 		) AND (lease_until IS NULL OR lease_until < $%d)
 		RETURNING `+deployCols, strings.Join(in, ", "), n+2, n+3, n+4, n+5, n+6), args...)
 	if err != nil {
