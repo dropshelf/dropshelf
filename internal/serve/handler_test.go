@@ -50,6 +50,7 @@ type fixture struct {
 	// The pieces New was given, so a test can rebuild the handler over a different blob store.
 	sites   *SlugCache
 	rows    SiteReader
+	access  Access
 	visitor VisitorAuth
 	nowFn   func() time.Time
 	log     *slog.Logger
@@ -98,13 +99,17 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// has one implementation, and this is the one that runs in production, over the real queries and
 	// the ordering they promise.
 	rows := NewStoreSiteReader(db)
+	// The access reader the server wires, for the same reason: the admin flag a site host judges a
+	// visitor by is read from the user row here, not taken from the cookie, and a fixture that posed
+	// it any other way would be a claim about something production does not do.
+	acc := NewStoreAccess(db, nowFn)
 	manifests := NewManifestCache(b, 1<<20, nil)
 	// The outage test drives the handler's error logging on purpose, so the logger is discarded to
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache, cacheDir := newCache(t, log)
-	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject}, sites, manifests, rows, cache, b, visitor, nowFn, nil, log)
-	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, visitor: visitor, nowFn: nowFn, log: log}
+	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject}, sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
+	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
 }
 
 // captureLog rebuilds the fixture's handler over a logger the test can read, at the given level so a
@@ -122,7 +127,7 @@ func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	cache, cacheDir := newCache(f.t, f.log)
 	f.cacheDir = cacheDir
 	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject},
-		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, cache, b, f.visitor, f.nowFn, nil, f.log)
+		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log)
 }
 
 // publish creates a live site with the given files through the real uploader.

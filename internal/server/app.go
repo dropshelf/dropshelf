@@ -364,7 +364,11 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		// deploy that is running from one that failed. The reader is the serve package's own, rather
 		// than a lookup assembled here, so the selection that decides which page a visitor sees has
 		// one implementation and its tests exercise that one.
-		slugCache, manifests, serve.NewStoreSiteReader(st), objects, bl, authn.visitor, now, metrics, log.With("component", "serve"))
+		// And who a site may be shown to. The visitor principal on a site host carries a user id and
+		// nothing else, so the admin flag is the store's to say rather than the cookie's, which is
+		// what this reader is for.
+		slugCache, manifests, serve.NewStoreSiteReader(st), serve.NewStoreAccess(st, now), objects, bl,
+		authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{

@@ -114,6 +114,7 @@ type Handler struct {
 	sites     *SlugCache
 	manifests *ManifestCache
 	rows      SiteReader
+	access    Access
 	cache     *diskcache.Cache
 	blob      blob.Store
 	visitor   VisitorAuth
@@ -126,8 +127,8 @@ type Handler struct {
 // would be back to guessing which state a site with nothing serving is in. The cache is built by the
 // caller because its directory is a deployment concern, and because a cache that cannot be created is
 // a startup failure the caller has to report.
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
-	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +179,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w)
 		return
 	}
+
+	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is told what an
+	// unknown name is told, so nothing about which names exist leaks (D22). This runs on the cached
+	// row, which a visibility change invalidates through OnChange; grants are never cached.
+	//
+	// It sits ahead of answerFromRow rather than behind it, which is where the brief put it: the
+	// pages that branch writes are about a site that exists, they name a deletion and the day it
+	// happened, and giving one of them to a stranger would say a private name is taken. Everything
+	// below it, the holding page, the manifest, the object cache and every header drawn from the
+	// deploy, is out of reach for the same reason. Nothing above it reads the site: the authenticator
+	// runs on the request alone and the slug lookup answers the same 404 for an unknown name.
+	visible, err := h.access.CanView(r.Context(), p.UserID, site)
+	if err != nil {
+		h.log.Error("site access could not be decided", "slug", slug, "user", p.UserID, "error", err)
+		h.unavailable(w)
+		return
+	}
+	if !visible {
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+
 	if h.answerFromRow(w, slug, site, now) {
 		return
 	}

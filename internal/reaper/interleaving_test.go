@@ -100,7 +100,8 @@ func (e *pgEnv) request(ctx context.Context, cache *diskcache.Cache, name, path 
 		return e.st.Sites().GetBySlugIncludingDeleted(ctx, s)
 	}, time.Second, func() time.Time { return e.now })
 	h := serve.New(serve.Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: 1 << 20},
-		sites, serve.NewManifestCache(e.held, 1<<20, nil), serve.NewStoreSiteReader(e.st), cache, e.held,
+		sites, serve.NewManifestCache(e.held, 1<<20, nil), serve.NewStoreSiteReader(e.st),
+		serve.NewStoreAccess(e.st, func() time.Time { return e.now }), cache, e.held,
 		e.visitor, func() time.Time { return e.now }, nil, e.log)
 	req := httptest.NewRequest(http.MethodGet, "https://"+name+".drop.example.com"+path, nil)
 	rr := httptest.NewRecorder()

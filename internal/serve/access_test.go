@@ -1,0 +1,434 @@
+package serve
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+// asUser is a visitor authenticator that says every request is one member, the way the visitor
+// cookie does: a user id and nothing else. The admin flag is the store's to say.
+type asUser struct{ id string }
+
+func (a asUser) Authenticate(http.ResponseWriter, *http.Request) (*auth.Principal, error) {
+	return &auth.Principal{UserID: a.id, Kind: auth.KindSession}, nil
+}
+func (asUser) Challenge(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }
+
+func TestVisibilityOnTheSiteHost(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	f.publish(t, "secret", map[string]string{"index.html": "shh"})
+
+	rr := f.get("GET", "secret", "/", nil)
+	require.Equal(t, 200, rr.Code, "public by default")
+
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
+	f.sites.Invalidate("secret")
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 404, rr.Code, "a private site is an unknown address to a stranger")
+	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.NotContains(t, rr.Body.String(), "shh")
+
+	f.visitor = asUser{"U"}
+	f.rebind(f.blob, 5<<20)
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 200, rr.Code, "the owner sees it")
+
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityRestricted, f.now))
+	f.sites.Invalidate("secret")
+	f.visitor = asUser{"V"}
+	f.rebind(f.blob, 5<<20)
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 404, rr.Code, "restricted without a grant")
+	require.NoError(t, f.st.Grants().Add(ctx, &store.Grant{SiteID: f.site.ID, Email: "v@example.com", AddedBy: "U", AddedAt: f.now}))
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 200, rr.Code, "a grant opens it on the next request, no cache in the way")
+	require.NoError(t, f.st.Grants().Remove(ctx, f.site.ID, "v@example.com"))
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 404, rr.Code, "and a removal closes it on the next request")
+
+	// An admin sees everything, and the flag comes from the row, not from the cookie.
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "A", Email: "a@example.com", IsAdmin: true, CreatedAt: f.now, LastLoginAt: f.now}))
+	f.visitor = asUser{"A"}
+	f.rebind(f.blob, 5<<20)
+	rr = f.get("GET", "secret", "/", nil)
+	require.Equal(t, 200, rr.Code)
+}
+
+// TestVisibilityRefusesAnAnonymousVisitor covers the visitor the table's empty id is written for. The
+// cookie path challenges before the handler gets this far, but auth.provider none hands the site host
+// a principal for whoever asked, and a bearer or a future VisitorAuth may carry no id at all.
+func TestVisibilityRefusesAnAnonymousVisitor(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{""}, 5<<20)
+	f.publish(t, "anon", map[string]string{"index.html": "shh"})
+
+	rr := f.get("GET", "anon", "/", nil)
+	require.Equal(t, 200, rr.Code, "a public site is served to anyone who asks")
+	require.Equal(t, "shh", rr.Body.String())
+
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
+	f.sites.Invalidate("anon")
+	rr = f.get("GET", "anon", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.NotContains(t, rr.Body.String(), "shh")
+
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityRestricted, f.now))
+	f.sites.Invalidate("anon")
+	require.Equal(t, 404, f.get("GET", "anon", "/", nil).Code, "nobody holds a grant")
+}
+
+// TestVisibilityOpensOnlyWhenAGrantIsResolved is the other half of a share: a grant made for an
+// address nobody has signed in with yet holds no user id, and it opens the site at that person's
+// first login rather than before it. The row alone is what decides, so a grant that names the right
+// address and resolves to nobody must not be mistaken for one that names this visitor.
+func TestVisibilityOpensOnlyWhenAGrantIsResolved(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"L"}, 5<<20)
+	f.publish(t, "shared", map[string]string{"index.html": "members only"})
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityRestricted, f.now))
+	f.sites.Invalidate("shared")
+
+	// The share is made before the invitee has ever signed in, so the grant carries no user id.
+	require.NoError(t, f.st.Grants().Add(ctx, &store.Grant{SiteID: f.site.ID, Email: "later@example.com", AddedBy: "U", AddedAt: f.now}))
+	grants, err := f.st.Grants().ListBySite(ctx, f.site.ID)
+	require.NoError(t, err)
+	require.Len(t, grants, 1)
+	require.Nil(t, grants[0].UserID, "nothing to resolve it to yet")
+
+	// The invitee's first login: the user row appears, and until the login path resolves the grant
+	// the site is still an unknown address to them.
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "L", Email: "later@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	rr := f.get("GET", "shared", "/", nil)
+	require.Equal(t, 404, rr.Code, "an unresolved grant is not a grant this visitor holds")
+	require.NotContains(t, rr.Body.String(), "members only")
+
+	require.NoError(t, f.st.Grants().ResolveForUser(ctx, "L", "later@example.com"))
+	rr = f.get("GET", "shared", "/", nil)
+	require.Equal(t, 200, rr.Code, "and it opens on the login that resolved it")
+	require.Equal(t, "members only", rr.Body.String())
+}
+
+// TestVisibilityHiddenIsTheSameAnswerAsAbsent is the claim the whole branch exists to make (D22).
+// A caller who may not see a site must not be able to tell it from a name nobody has taken, so the
+// two answers are compared status, header and byte, rather than both being called "a 404".
+func TestVisibilityHiddenIsTheSameAnswerAsAbsent(t *testing.T) {
+	ctx := context.Background()
+
+	hidden := newFixture(t, asUser{"V"}, 5<<20)
+	hidden.publish(t, "taken", map[string]string{"index.html": "shh"})
+	require.NoError(t, hidden.st.Sites().SetVisibility(ctx, hidden.site.ID, store.VisibilityPrivate, hidden.now))
+	hidden.sites.Invalidate("taken")
+
+	// A second server where the name was never taken, asked for the same name by the same visitor.
+	absent := newFixture(t, asUser{"V"}, 5<<20)
+
+	for _, path := range []string{"/", "/index.html", "/deep/enough/to/miss"} {
+		h := hidden.get("GET", "taken", path, nil)
+		a := absent.get("GET", "taken", path, nil)
+		require.Equal(t, a.Code, h.Code, "the same status")
+		require.Equal(t, a.Header(), h.Header(), "the same headers, and no header that only a real site could carry")
+		require.Equal(t, a.Body.String(), h.Body.String(), "the same page, down to the byte")
+		require.NotContains(t, h.Body.String(), "shh")
+		require.Empty(t, h.Header().Get("ETag"), "no header drawn from the deploy")
+	}
+
+	// A HEAD tells no more than a GET does, and neither answers with a length the site would have had.
+	h := hidden.get("HEAD", "taken", "/", nil)
+	a := absent.get("HEAD", "taken", "/", nil)
+	require.Equal(t, a.Code, h.Code)
+	require.Equal(t, a.Header(), h.Header())
+	require.Equal(t, a.Body.String(), h.Body.String())
+}
+
+// TestVisibilityIsDecidedBeforeAnythingIsRead pins where the check sits. Everything past it can leak:
+// the object cache holds the bytes of a site this replica served while it was public, the manifest
+// names every file in the deploy, and the headers are drawn from both. So a warm replica must refuse
+// the same way a cold one does, and a handler whose bucket is gone must still answer 404 rather than
+// the 503 a manifest read would produce.
+func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	f.publish(t, "warm", map[string]string{"index.html": "shh", "404.html": "custom 404"})
+
+	// Warm both caches while the site is public: the manifest is in memory and the object is on disk.
+	require.Equal(t, "shh", f.get("GET", "warm", "/", nil).Body.String())
+	_, objects := f.h.cache.Stats()
+	require.Equal(t, int64(1), objects, "the object cache holds the file")
+	gets := f.blob.gets.Load()
+
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
+	f.sites.Invalidate("warm")
+
+	rr := f.get("GET", "warm", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.NotContains(t, rr.Body.String(), "shh", "the cached bytes are out of reach")
+	require.Empty(t, rr.Header().Get("ETag"))
+	require.Equal(t, gets, f.blob.gets.Load(), "and nothing was fetched")
+
+	// The deploy's own 404 page is a file like any other, so a missing path must not reach it either.
+	rr = f.get("GET", "warm", "/missing", nil)
+	require.Equal(t, 404, rr.Code)
+	require.NotContains(t, rr.Body.String(), "custom 404", "the deploy's page would say the site is real")
+	require.Contains(t, rr.Body.String(), "No site at this address")
+
+	// A handler whose bucket answers nothing. A manifest read would be a 503, so the 404 is proof the
+	// check ran before it, and the owner's 503 on the same handler is what makes that a real ordering
+	// rather than a server that refuses everything.
+	f.rebind(failingBlob{err: errors.New("s3 down")}, 5<<20)
+	require.Equal(t, 404, f.get("GET", "warm", "/", nil).Code)
+	f.visitor = asUser{"U"}
+	f.rebind(failingBlob{err: errors.New("s3 down")}, 5<<20)
+	require.Equal(t, 503, f.get("GET", "warm", "/", nil).Code, "the owner gets as far as the manifest")
+}
+
+// TestVisibilityIsDecidedBeforeTheLifecyclePages is the same rule for the pages a row writes on its
+// own. Each of them says a name is taken, names when it was deleted or when it expired, or promises a
+// deploy is on its way, and every one of those told to a stranger is the leak this task closes. The
+// owner still gets them, which is what says the pages were not simply removed.
+func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
+	ctx := context.Background()
+
+	private := func(t *testing.T, visitor string) *fixture {
+		t.Helper()
+		f := newFixture(t, asUser{visitor}, 5<<20)
+		f.publish(t, "hush", map[string]string{"index.html": "shh"})
+		require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
+		f.sites.Invalidate("hush")
+		return f
+	}
+
+	t.Run("expired", func(t *testing.T) {
+		for _, c := range []struct{ visitor, want string }{{"V", "No site at this address"}, {"U", "This site expired"}} {
+			f := private(t, c.visitor)
+			past := f.now.Add(-time.Minute)
+			require.NoError(t, f.st.Sites().SetRetention(ctx, f.site.ID, f.site.RetentionDays, &past, f.now))
+			f.sites.Invalidate("hush")
+			rr := f.get("GET", "hush", "/", nil)
+			require.Equal(t, 404, rr.Code)
+			require.Contains(t, rr.Body.String(), c.want)
+			if c.visitor == "V" {
+				require.NotContains(t, rr.Body.String(), "expired", "a stranger is not told the name was ever taken")
+			}
+		}
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		for _, c := range []struct{ visitor, want string }{{"V", "No site at this address"}, {"U", "This site was deleted"}} {
+			f := private(t, c.visitor)
+			require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, store.ReasonDeleted, f.now))
+			f.sites.Invalidate("hush")
+			rr := f.get("GET", "hush", "/", nil)
+			require.Equal(t, 404, rr.Code)
+			require.Contains(t, rr.Body.String(), c.want)
+			if c.visitor == "V" {
+				require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "nor when it happened")
+			}
+		}
+	})
+
+	t.Run("nothing serving", func(t *testing.T) {
+		for _, c := range []struct {
+			visitor string
+			status  int
+			want    string
+		}{{"V", 404, "No site at this address"}, {"U", 503, "Publishing"}} {
+			f := newFixture(t, asUser{c.visitor}, 5<<20)
+			site := f.newSite(t, "quiet", f.pendingDeploy("D-quiet"))
+			require.NoError(t, f.st.Sites().SetVisibility(ctx, site.ID, store.VisibilityPrivate, f.now))
+			f.sites.Invalidate("quiet")
+			rr := f.get("GET", "quiet", "/", nil)
+			require.Equal(t, c.status, rr.Code)
+			require.Contains(t, rr.Body.String(), c.want)
+		}
+	})
+}
+
+// erroringAccess is an access reader whose store did not answer. It is the one failure the decision
+// has, and it must not become a decision.
+type erroringAccess struct{ err error }
+
+func (e erroringAccess) CanView(context.Context, string, *store.Site) (bool, error) {
+	// true with the error, which is what a caller that reads the boolean first would be served on.
+	return true, e.err
+}
+func (e erroringAccess) CanManage(context.Context, string, *store.Site) (bool, error) {
+	return true, e.err
+}
+
+// TestVisibilityErrorNeverServesTheSite: a decision that could not be made is a 503, like every other
+// dependency failure a site host has. It is deliberately not a 404 either, because the visitor may
+// well be the owner and a page that says nothing is here would be a lie about their own site.
+func TestVisibilityErrorNeverServesTheSite(t *testing.T) {
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	f.publish(t, "blip", map[string]string{"index.html": "shh"})
+	logged := f.captureLog(slog.LevelError)
+	f.h.access = erroringAccess{err: errors.New("sqlite: database is locked")}
+
+	rr := f.get("GET", "blip", "/", nil)
+	require.Equal(t, 503, rr.Code)
+	require.NotContains(t, rr.Body.String(), "shh", "the boolean beside the error decides nothing")
+	require.Equal(t, "5", rr.Header().Get("Retry-After"))
+	require.Contains(t, logged.String(), "site access could not be decided")
+	require.Contains(t, logged.String(), "database is locked")
+}
+
+// countingUsers counts the row reads the admin cache is there to save.
+type countingUsers struct {
+	store.UserRepo
+	reads atomic.Int32
+	err   error
+}
+
+func (c *countingUsers) Get(ctx context.Context, id string) (*store.User, error) {
+	c.reads.Add(1)
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.UserRepo.Get(ctx, id)
+}
+
+// TestStoreAccessReadsTheAdminFlagFromTheRow is the carried-over defect from task 4 in one test. The
+// visitor principal a site host builds has no admin flag, so a decision that trusted it would refuse
+// an admin every private site. The flag is read from the user row here, cached for adminTTL and no
+// longer, so a demotion takes effect within the same window it does on the dashboard.
+func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "A", Email: "a@example.com", IsAdmin: true, CreatedAt: f.now, LastLoginAt: f.now}))
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	site := &store.Site{ID: "S", Slug: "s", OwnerID: "U", Visibility: store.VisibilityPrivate}
+
+	now := f.now
+	users := &countingUsers{UserRepo: f.st.Users()}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: func() time.Time { return now }, admins: map[string]adminEntry{}}
+
+	ok, err := acc.CanView(ctx, "A", site)
+	require.NoError(t, err)
+	require.True(t, ok, "an admin sees a private site they do not own")
+	ok, err = acc.CanManage(ctx, "A", site)
+	require.NoError(t, err)
+	require.True(t, ok, "and may manage it, which is what the preview cookie turns on")
+
+	ok, err = acc.CanView(ctx, "V", site)
+	require.NoError(t, err)
+	require.False(t, ok, "an ordinary member does not")
+	ok, err = acc.CanManage(ctx, "V", site)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// A visitor whose user row is gone is not an admin, and it is not an error either: the row can be
+	// deleted between the cookie being issued and this read.
+	ok, err = acc.CanView(ctx, "ghost", site)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	reads := users.reads.Load()
+	require.Equal(t, int32(3), reads, "one row read per distinct visitor, and the second answer about each reused it")
+	for i := 0; i < 5; i++ {
+		ok, err = acc.CanView(ctx, "A", site)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	require.Equal(t, reads, users.reads.Load(), "the flag is cached for adminTTL")
+
+	// Demoted. Within the window the cached flag still stands, and past it the row decides again.
+	require.NoError(t, f.st.Users().UpdateProfile(ctx, &store.User{ID: "A", Email: "a@example.com", IsAdmin: false, LastLoginAt: f.now}))
+	now = f.now.Add(adminTTL - time.Nanosecond)
+	ok, err = acc.CanView(ctx, "A", site)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, reads, users.reads.Load())
+
+	now = f.now.Add(adminTTL)
+	ok, err = acc.CanView(ctx, "A", site)
+	require.NoError(t, err)
+	require.False(t, ok, "a demoted admin loses sight of the site within adminTTL")
+	require.Equal(t, reads+1, users.reads.Load())
+}
+
+// TestStoreAccessReportsAFailedRowRead: a store that did not answer is an error rather than a
+// visitor who is not an admin, or an outage would quietly hand every private site its 404.
+func TestStoreAccessReportsAFailedRowRead(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20)
+	site := &store.Site{ID: "S", Slug: "s", OwnerID: "U", Visibility: store.VisibilityPrivate}
+	users := &countingUsers{UserRepo: f.st.Users(), err: errors.New("sqlite: database is locked")}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: map[string]adminEntry{}}
+
+	ok, err := acc.CanView(ctx, "V", site)
+	require.Error(t, err)
+	require.False(t, ok)
+	ok, err = acc.CanManage(ctx, "V", site)
+	require.Error(t, err)
+	require.False(t, ok)
+
+	// And the failure is not cached as "not an admin": the next read asks again.
+	require.Equal(t, int32(2), users.reads.Load())
+	_, _ = acc.CanView(ctx, "V", site)
+	require.Equal(t, int32(3), users.reads.Load())
+}
+
+// TestStoreAccessRefusesTheEmptyVisitor pins the guard the owner fast path carries. A Site literal or
+// a row written before the column existed can hold no owner, and an anonymous visitor arrives with no
+// id, so a bare equality would make those two empties an owner and open the site to everyone. It is
+// the same guard internal/access.CanManage documents.
+func TestStoreAccessRefusesTheEmptyVisitor(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20)
+	acc := NewStoreAccess(f.st, f.nowFn)
+
+	ownerless := &store.Site{ID: "S", Slug: "s", Visibility: store.VisibilityPrivate}
+	ok, err := acc.CanView(ctx, "", ownerless)
+	require.NoError(t, err)
+	require.False(t, ok, "nobody owns a site")
+	ok, err = acc.CanManage(ctx, "", ownerless)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	owned := &store.Site{ID: "S", Slug: "s", OwnerID: "U", Visibility: store.VisibilityPrivate}
+	ok, err = acc.CanView(ctx, "", owned)
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// A public site is still public to a visitor with no id: the guard shuts one door and no others.
+	ok, err = acc.CanView(ctx, "", &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPublic})
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = acc.CanView(ctx, "", &store.Site{ID: "S", OwnerID: "U"})
+	require.NoError(t, err)
+	require.True(t, ok, "an empty visibility is a row from before the column")
+}
+
+// TestStoreAccessRefusesAUserRepoThatAnswersNothing: a nil user with a nil error breaks UserRepo's
+// contract. Assuming a flag off it would hand a stranger an admin's sight of every private site, so
+// it is a fault the handler answers 503 to.
+func TestStoreAccessRefusesAUserRepoThatAnswersNothing(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20)
+	acc := &StoreAccess{users: nilUsers{}, grants: f.st.Grants(), now: f.nowFn, admins: map[string]adminEntry{}}
+	site := &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate}
+
+	ok, err := acc.CanView(ctx, "V", site)
+	require.Error(t, err)
+	require.False(t, ok)
+	ok, err = acc.CanManage(ctx, "V", site)
+	require.Error(t, err)
+	require.False(t, ok)
+}
+
+type nilUsers struct{ store.UserRepo }
+
+func (nilUsers) Get(context.Context, string) (*store.User, error) { return nil, nil }
