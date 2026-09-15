@@ -11,8 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// rnd is a deterministic randomness source: the byte pattern is arbitrary and the assertions below
-// hold for any bytes, so no test here depends on which numbers come out.
+// rnd is the randomness every case here draws from. The byte pattern itself is arbitrary, but it is
+// fixed, and that is the point: a suggester fed the same bytes produces the same names every run, so
+// the cases further down can name the exact strings they expect instead of describing their shape.
+// Change these bytes and those expected slices have to be recomputed, which is the trade made
+// deliberately: numbers that could not drift are worth more here than a pattern nobody has to touch.
 var rnd = bytes.Repeat([]byte{0x3a, 0x91, 0xc4, 0x07, 0x5e, 0xb2}, 32)
 
 func free(context.Context, []string) (map[string]bool, error) { return map[string]bool{}, nil }

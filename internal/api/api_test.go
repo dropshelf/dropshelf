@@ -262,6 +262,70 @@ func TestSlugAvailability(t *testing.T) {
 	require.Nil(t, out["suggestions"], "a free name needs none")
 }
 
+// slowSites is a site repository whose ExistingSlugs answers nothing until its context is done, or
+// until block elapses if nothing ever cancels it. Every other call passes through.
+type slowSites struct {
+	store.SiteRepo
+	block time.Duration
+}
+
+func (r slowSites) ExistingSlugs(ctx context.Context, _ []string) (map[string]bool, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(r.block):
+		return map[string]bool{}, nil
+	}
+}
+
+// slowSuggestStore is a store that hands out slowSites in place of its own site repository.
+type slowSuggestStore struct {
+	store.Store
+	block time.Duration
+}
+
+func (s slowSuggestStore) Sites() store.SiteRepo {
+	return slowSites{SiteRepo: s.Store.Sites(), block: s.block}
+}
+
+// TestSlugAvailabilityAnswersWhenSuggestionsTimeOut pins the budget the suggestion lookup runs
+// under. The availability answer is one cheap indexed read and the dashboard asks for it while a
+// person types; the suggestions are a second query on top, so a store that has gone slow must cost
+// that keystroke a fraction of a second and then be dropped, not hold the answer for the lifetime of
+// the request. The request here carries no deadline of its own, exactly as a real one may not, so
+// the only thing that can end the wait is the handler's own timeout: without it this test would sit
+// for the whole of block and fail on the elapsed bound below.
+func TestSlugAvailabilityAnswersWhenSuggestionsTimeOut(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "taken")
+	var logged bytes.Buffer
+	deps := f.deps
+	// Far longer than the handler's budget, so a handler that waited on the store rather than on its
+	// own deadline is unmistakable in the elapsed time.
+	deps.Store = slowSuggestStore{Store: f.st, block: 10 * time.Second}
+	deps.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	h := New(deps)
+
+	req := httptest.NewRequest("GET", origin+"/api/v1/slugs/taken", nil)
+	req.Header.Set("X-Test-User", "bob")
+	req.Header.Set("Origin", origin)
+	rr := httptest.NewRecorder()
+	start := time.Now()
+	h.ServeHTTP(rr, req)
+	elapsed := time.Since(start)
+
+	require.Equal(t, 200, rr.Code, "the availability answer still goes out")
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &out))
+	require.Equal(t, false, out["available"])
+	require.Equal(t, "taken", out["reason"])
+	require.Nil(t, out["suggestions"], "a lookup that ran out of time contributes none")
+	require.GreaterOrEqual(t, elapsed, suggestionTimeout, "the budget is actually waited out")
+	require.Less(t, elapsed, 5*time.Second, "and it is the handler's budget, not the store's own pace")
+	require.Contains(t, logged.String(), "slug suggestions failed", "the dropped lookup is logged")
+	require.Contains(t, logged.String(), context.DeadlineExceeded.Error())
+}
+
 func TestListAndGetSites(t *testing.T) {
 	f := newFixture(t)
 	for _, s := range []string{"a1", "a2", "a3"} {

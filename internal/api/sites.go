@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
@@ -21,10 +22,24 @@ import (
 // maxLimit is the largest page a client may ask for, matching the store's own clamp.
 const maxLimit = 200
 
+// suggestionTimeout is the budget the suggestion lookup gets, and it is deliberately its own rather
+// than the request's. The dashboard calls the availability route while a person types a name, so
+// this is the one place in the API where latency is watched directly, and by the time the suggester
+// runs the answer the caller came for is already known. Without a deadline of its own a slow
+// ExistingSlugs would hold that answer back for as long as the request context allows, which is the
+// whole upload timeout.
+//
+// 250 ms is the value because it sits between the two numbers that matter. ExistingSlugs is one
+// indexed lookup over a dozen names, so a healthy store answers it in single-digit milliseconds and
+// never comes near the budget; a person typing notices a quarter of a second barely, and a whole
+// second plainly. So a store answering normally always produces suggestions, and a store in trouble
+// costs a keystroke a quarter of a second and then degrades to an answer without them.
+const suggestionTimeout = 250 * time.Millisecond
+
 // slugAvailability answers the dashboard's name check. It is a 200 either way: an unavailable name
-// is an answer, not an error. A taken name carries suggestions when the store could produce them;
-// a failure there is logged and the answer goes out without, because the availability is the point
-// of the route and the suggestions are a courtesy.
+// is an answer, not an error. A taken name carries suggestions when the store could produce them in
+// time; a failure or a timeout there is logged and the answer goes out without, because the
+// availability is the point of the route and the suggestions are a courtesy.
 func (h *handlers) slugAvailability(w http.ResponseWriter, r *http.Request) {
 	s := r.PathValue("slug")
 	if reason := h.Slugs.Reason(s); reason != "" {
@@ -35,9 +50,13 @@ func (h *handlers) slugAvailability(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		repr := SlugAvailabilityRepr{Available: false, Reason: "taken"}
-		sugg, err := slug.Suggest(r.Context(), s, h.Slugs, h.Store.Sites().ExistingSlugs, rand.Reader)
-		if err != nil {
-			h.logger().Warn("slug suggestions failed", "slug", s, "error", err)
+		// A timeout arrives as an error from Suggest, so it degrades down the same branch a store
+		// failure already does and needs no case of its own.
+		suggCtx, cancel := context.WithTimeout(r.Context(), suggestionTimeout)
+		defer cancel()
+		sugg, suggErr := slug.Suggest(suggCtx, s, h.Slugs, h.Store.Sites().ExistingSlugs, rand.Reader)
+		if suggErr != nil {
+			h.logger().Warn("slug suggestions failed", "slug", s, "error", suggErr)
 		} else {
 			repr.Suggestions = sugg
 		}
