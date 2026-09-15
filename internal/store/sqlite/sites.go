@@ -18,7 +18,7 @@ type sites struct {
 	inTx bool
 }
 
-const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
+const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until, visibility"
 
 func scanSite(r scanner) (*store.Site, error) {
 	var s store.Site
@@ -26,7 +26,7 @@ func scanSite(r scanner) (*store.Site, error) {
 	var days sql.NullInt64
 	var expires, deleted, lease sql.NullString
 	var created, updated string
-	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &created, &updated, &deleted, &deletedReason, &lease); err != nil {
+	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &created, &updated, &deleted, &deletedReason, &lease, &s.Visibility); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	if cur.Valid {
@@ -73,9 +73,9 @@ func scanSites(rows *sql.Rows) ([]store.Site, error) {
 }
 
 func (r *sites) Create(ctx context.Context, s *store.Site) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		s.ID, s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
-		enc(s.CreatedAt), enc(s.UpdatedAt), encPtr(s.DeletedAt), nullStr(s.DeletedReason), encPtr(s.LeaseUntil))
+		enc(s.CreatedAt), enc(s.UpdatedAt), encPtr(s.DeletedAt), nullStr(s.DeletedReason), encPtr(s.LeaseUntil), visibilityOrPublic(s.Visibility))
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -141,9 +141,9 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 		return store.ErrWholeRowOutsideTx
 	}
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = ?, owner_id = ?, current_deploy_id = ?, retention_days = ?, expires_at = ?,
-		updated_at = ? WHERE id = ? AND deleted_at IS NULL`,
+		updated_at = ?, visibility = ? WHERE id = ? AND deleted_at IS NULL`,
 		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), encPtr(s.ExpiresAt),
-		enc(s.UpdatedAt), s.ID)
+		enc(s.UpdatedAt), visibilityOrPublic(s.Visibility), s.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -176,6 +176,65 @@ func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresA
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// visibilityOrPublic is the column default applied in Go too, so a Site built without the field,
+// which every caller from before the column is, stores what the migration gave existing rows.
+func visibilityOrPublic(v string) string {
+	if v == "" {
+		return store.VisibilityPublic
+	}
+	return v
+}
+
+// SetSlug writes the rename's own column and updated_at, by id, on a live row. The partial unique
+// index on live slugs is what decides a conflict, so a deleted row's name is free here as it is for
+// Create.
+func (r *sites) SetSlug(ctx context.Context, id, slug string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`, slug, enc(at), id)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetVisibility writes visibility and updated_at, by id, on a live row, and nothing else.
+func (r *sites) SetVisibility(ctx context.Context, id, visibility string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET visibility = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL`, visibility, enc(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// ExistingSlugs answers for the live rows among the given names in one query, so the suggester makes
+// one round trip for a dozen candidates rather than a dozen.
+func (r *sites) ExistingSlugs(ctx context.Context, slugs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(slugs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(slugs))
+	for i, s := range slugs {
+		args[i] = s
+	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(slugs)), ", ")
+	rows, err := r.q.QueryContext(ctx, `SELECT slug FROM sites WHERE deleted_at IS NULL AND slug IN (`+in+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out[s] = true
+	}
+	return out, rows.Err()
 }
 
 // SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so

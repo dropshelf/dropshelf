@@ -56,10 +56,24 @@ const (
 	ReasonFailedFirstDeploy = "failed_first_deploy"
 )
 
+// Visibility values (design 2026-09-14 section 5.1). Public is readable by every member, restricted
+// by the owner, admins and the grantees in site_grants, private by the owner and admins alone.
+const (
+	VisibilityPublic     = "public"
+	VisibilityPrivate    = "private"
+	VisibilityRestricted = "restricted"
+)
+
+// ValidVisibility reports whether v is one of the three values a site row may hold.
+func ValidVisibility(v string) bool {
+	return v == VisibilityPublic || v == VisibilityPrivate || v == VisibilityRestricted
+}
+
 type Site struct {
 	ID              string
 	Slug            string
 	OwnerID         string
+	Visibility      string
 	CurrentDeployID *string
 	RetentionDays   *int // nil means pinned
 	ExpiresAt       *time.Time
@@ -211,7 +225,7 @@ type SiteRepo interface {
 	// talking to.
 	LockOwner(ctx context.Context, ownerID string) error
 	// Update writes the mutable columns of a live row by id, all of them from s: slug, owner_id,
-	// current_deploy_id, retention_days, expires_at and updated_at. It leaves the lifecycle columns
+	// current_deploy_id, retention_days, expires_at, visibility and updated_at. It leaves the lifecycle columns
 	// (deleted_at, deleted_reason, lease_until) to the methods below and returns ErrNotFound when the
 	// row is missing or already soft-deleted, so a stale Site cannot resurrect it or clear its lease.
 	//
@@ -254,6 +268,19 @@ type SiteRepo interface {
 	// the lifecycle columns, because none of them is on this path. It needs no transaction for the
 	// same reason, which is what lets the retention change read, decide and write without holding one.
 	SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error
+	// SetSlug writes slug and updated_at of a live row by id, and nothing else. ErrConflict when
+	// another live row holds the name, which the partial unique index decides; ErrNotFound when the
+	// row is missing or already soft-deleted. Objects are keyed by site id, so a rename touches
+	// nothing in the bucket, and a pending deploy's flip writes the pointer by id, so it is not
+	// refused during one.
+	SetSlug(ctx context.Context, id, slug string, at time.Time) error
+	// SetVisibility writes visibility and updated_at of a live row by id, and nothing else. The
+	// caller validates the value with ValidVisibility. ErrNotFound when the row is missing or
+	// already soft-deleted.
+	SetVisibility(ctx context.Context, id, visibility string, at time.Time) error
+	// ExistingSlugs reports which of the given names have a live row, in one query. A name absent
+	// from the map is free. It exists for the suggester, which checks a dozen candidates at once.
+	ExistingSlugs(ctx context.Context, slugs []string) (map[string]bool, error)
 	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
 	// SoftDeleteUnpublished sets deleted_at and the reason on a live row that has never published,

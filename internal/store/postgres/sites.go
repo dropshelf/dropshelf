@@ -18,14 +18,14 @@ type sites struct {
 	inTx bool
 }
 
-const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
+const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until, visibility"
 
 func scanSite(r scanner) (*store.Site, error) {
 	var s store.Site
 	var cur, reason sql.NullString
 	var days sql.NullInt64
 	var expires, deleted, lease sql.NullTime
-	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &s.CreatedAt, &s.UpdatedAt, &deleted, &reason, &lease); err != nil {
+	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &s.CreatedAt, &s.UpdatedAt, &deleted, &reason, &lease, &s.Visibility); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	if cur.Valid {
@@ -58,9 +58,9 @@ func scanSites(rows *sql.Rows) ([]store.Site, error) {
 }
 
 func (r *sites) Create(ctx context.Context, s *store.Site) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		s.ID, s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt),
-		ms(s.CreatedAt), ms(s.UpdatedAt), msPtr(s.DeletedAt), nullStr(s.DeletedReason), msPtr(s.LeaseUntil))
+		ms(s.CreatedAt), ms(s.UpdatedAt), msPtr(s.DeletedAt), nullStr(s.DeletedReason), msPtr(s.LeaseUntil), visibilityOrPublic(s.Visibility))
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -124,8 +124,9 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 		return store.ErrWholeRowOutsideTx
 	}
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = $1, owner_id = $2, current_deploy_id = $3, retention_days = $4, expires_at = $5,
-		updated_at = $6 WHERE id = $7 AND deleted_at IS NULL`,
-		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt), ms(s.UpdatedAt), s.ID)
+		updated_at = $6, visibility = $7 WHERE id = $8 AND deleted_at IS NULL`,
+		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt), ms(s.UpdatedAt),
+		visibilityOrPublic(s.Visibility), s.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -161,6 +162,66 @@ func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresA
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// visibilityOrPublic is the column default applied in Go too, so a Site built without the field,
+// which every caller from before the column is, stores what the migration gave existing rows.
+func visibilityOrPublic(v string) string {
+	if v == "" {
+		return store.VisibilityPublic
+	}
+	return v
+}
+
+// SetSlug writes the rename's own column and updated_at, by id, on a live row. The partial unique
+// index on live slugs is what decides a conflict, so a deleted row's name is free here as it is for
+// Create.
+func (r *sites) SetSlug(ctx context.Context, id, slug string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL`, slug, ms(at), id)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetVisibility writes visibility and updated_at, by id, on a live row, and nothing else.
+func (r *sites) SetVisibility(ctx context.Context, id, visibility string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET visibility = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL`, visibility, ms(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// ExistingSlugs answers for the live rows among the given names in one query, so the suggester makes
+// one round trip for a dozen candidates rather than a dozen.
+func (r *sites) ExistingSlugs(ctx context.Context, slugs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(slugs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(slugs))
+	ph := make([]string, len(slugs))
+	for i, s := range slugs {
+		args[i] = s
+		ph[i] = fmt.Sprintf("$%d", i+1)
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT slug FROM sites WHERE deleted_at IS NULL AND slug IN (`+strings.Join(ph, ", ")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out[s] = true
+	}
+	return out, rows.Err()
 }
 
 func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time) error {

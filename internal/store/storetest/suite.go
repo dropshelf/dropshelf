@@ -55,6 +55,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
 	t.Run("SiteFieldWrites", func(t *testing.T) { testSiteFieldWrites(t, open) })
+	t.Run("SiteVisibilityAndRename", func(t *testing.T) { testSiteVisibilityAndRename(t, open) })
 	t.Run("SitePublishAndUnpublishedDelete", func(t *testing.T) { testSitePublishAndUnpublishedDelete(t, open) })
 	t.Run("SiteOwnerLock", func(t *testing.T) { testSiteOwnerLock(t, open) })
 	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
@@ -463,6 +464,65 @@ func testSiteFieldWrites(t *testing.T, open Opener) {
 	require.True(t, deleted.UpdatedAt.Equal(T.Add(5*time.Hour)), "and did not touch updated_at either")
 
 	require.ErrorIs(t, s.Sites().SetRetention(ctx, newID(), &days, &exp, T), store.ErrNotFound, "nor a row that never existed")
+}
+
+func testSiteVisibilityAndRename(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("vis@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	a := site(u.ID, "vis-a")
+	require.NoError(t, s.Sites().Create(ctx, a))
+
+	// A row created without a visibility is public: that is the column default and what every v0
+	// site was.
+	got, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityPublic, got.Visibility)
+
+	b := site(u.ID, "vis-b")
+	b.Visibility = store.VisibilityPrivate
+	require.NoError(t, s.Sites().Create(ctx, b))
+	got, err = s.Sites().Get(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityPrivate, got.Visibility, "a visibility given at creation is stored")
+
+	at := T.Add(time.Hour)
+	require.NoError(t, s.Sites().SetVisibility(ctx, a.ID, store.VisibilityRestricted, at))
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityRestricted, got.Visibility)
+	require.True(t, got.UpdatedAt.Equal(at))
+	require.Equal(t, "vis-a", got.Slug, "and nothing else moved")
+	require.ErrorIs(t, s.Sites().SetVisibility(ctx, newID(), store.VisibilityPublic, at), store.ErrNotFound)
+
+	// Rename: the new name is free, so it lands; the old name is free at once.
+	require.NoError(t, s.Sites().SetSlug(ctx, a.ID, "vis-renamed", at.Add(time.Minute)))
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "vis-renamed", got.Slug)
+	require.Equal(t, store.VisibilityRestricted, got.Visibility, "a rename carries no other column")
+	_, err = s.Sites().GetBySlug(ctx, "vis-a")
+	require.ErrorIs(t, err, store.ErrNotFound, "the old name is free")
+	// Taken by a live row: refused, and the row is unchanged.
+	require.ErrorIs(t, s.Sites().SetSlug(ctx, a.ID, "vis-b", at), store.ErrConflict)
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "vis-renamed", got.Slug)
+	// A deleted row's name is free for a rename, as it is for a create.
+	gone := site(u.ID, "vis-gone")
+	require.NoError(t, s.Sites().Create(ctx, gone))
+	require.NoError(t, s.Sites().SoftDelete(ctx, gone.ID, store.ReasonDeleted, at))
+	require.NoError(t, s.Sites().SetSlug(ctx, a.ID, "vis-gone", at))
+	require.ErrorIs(t, s.Sites().SetSlug(ctx, gone.ID, "whatever", at), store.ErrNotFound, "a deleted row cannot be renamed")
+
+	// ExistingSlugs answers for live rows only, in one call.
+	taken, err := s.Sites().ExistingSlugs(ctx, []string{"vis-gone", "vis-b", "vis-a", "never"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"vis-gone": true, "vis-b": true}, taken)
+	empty, err := s.Sites().ExistingSlugs(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
 }
 
 // testSitePublishAndUnpublishedDelete pins the two field-scoped writes the lifecycle publishes and
