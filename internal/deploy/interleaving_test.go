@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -438,4 +439,306 @@ func TestAGeneratedSlugCollisionRetryFindsAFreeName(t *testing.T) {
 	live, gerr := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, gerr, "the deploy the retry created has to be readable")
 	assert.Equal(t, store.DeployLive, live.Status)
+}
+
+// TestConcurrentPublishesOnPostgresLeaveOneLiveVersion is the SQLite race test's twin on the driver
+// where the race is real. It is a separate test rather than a parameter of that one because the two
+// establish different things, and only this one establishes the claim that matters.
+//
+// SQLite opens every transaction BEGIN IMMEDIATE, so two publishes there cannot overlap at all and
+// the invariants hold whatever the code does inside them. Postgres is READ COMMITTED: each publish
+// reads the site row and the version list without taking a row lock, so two of them really are
+// inside each other's window and what separates them is the conditional write swap makes and the
+// row lock the pointer write takes. Two replicas, because one service's own transactions would still
+// be two connections but the arrangement would say less about what a deployment looks like.
+//
+// It asserts the outcome and not the winner: either publish winning is correct, and the failures
+// this is for are two live deploys, a pointer at a version that is not live, and a pointer back to
+// null, none of which any interleaving may produce.
+func TestConcurrentPublishesOnPostgresLeaveOneLiveVersion(t *testing.T) {
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
+	ctx := context.Background()
+
+	first, err := e.create(t, e.user, "pgracy", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "pgracy")
+	require.NoError(t, err)
+	for _, v := range []string{"v2", "v3"} {
+		body, n := zipBody(t, zfile{name: "index.html", body: v})
+		_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+		require.NoError(t, err)
+		e.svc.Wait()
+	}
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "three versions, so both publishes have a kept target of their own")
+
+	// The two both read the site as it is now, before either has written, which is what puts each
+	// inside the other's window rather than after it.
+	svcs := []*Service{e.svc, other}
+	targets := []string{first.Deploy.ID, rows[1].ID}
+	errs := make([]error, len(targets))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range targets {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			<-start
+			errs[i] = svcs[i].Publish(ctx, site, targets[i])
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err == nil {
+			continue
+		}
+		require.True(t, errors.Is(err, ErrMoved) || errors.Is(err, ErrAlreadyLive),
+			"publish %d failed for a reason this arrangement did not arrange: %v", i, err)
+	}
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.CurrentDeployID, "the pointer never goes back to null")
+	rows, err = e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	var liveIDs []string
+	for _, d := range rows {
+		if d.Status == store.DeployLive {
+			liveIDs = append(liveIDs, d.ID)
+		}
+	}
+	require.Len(t, liveIDs, 1, "exactly one deploy per site may be live")
+	assert.Equal(t, liveIDs[0], *after.CurrentDeployID, "the pointer names the live one")
+}
+
+// TestTwoPublishesInEachOthersWindow drives the race the test above only hopes to hit, in a
+// deterministic order: one publish is stopped inside its transaction right after it has read the
+// site row, the other publish runs to completion from another replica, and then the first one goes
+// on and writes from the pointer it read before any of that.
+func TestTwoPublishesInEachOthersWindow(t *testing.T) {
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
+	ctx := context.Background()
+
+	first, err := e.create(t, e.user, "window", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "window")
+	require.NoError(t, err)
+	for _, v := range []string{"v2", "v3"} {
+		body, n := zipBody(t, zfile{name: "index.html", body: v})
+		_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+		require.NoError(t, err)
+		e.svc.Wait()
+	}
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	v3, v2, v1 := rows[0].ID, rows[1].ID, rows[2].ID
+	require.Equal(t, first.Deploy.ID, v1)
+
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var once sync.Once
+	var otherErr, orderErr error
+	otherDone := make(chan struct{})
+	go func() {
+		defer close(otherDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
+		otherErr = other.Publish(ctx, site, v1)
+	}()
+	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx:         true,
+		AfterSiteGet: func(*store.Site) { once.Do(func() { gap.Reach() }) },
+	})
+	heldErr := e.svc.Publish(ctx, site, v2)
+	<-otherDone
+
+	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
+	require.True(t, gap.Reached(), "the hook has to have fired: move it if the read it hangs off has gone")
+	require.True(t, gap.Interleaved(), "the two publishes have to have overlapped for this to establish anything")
+	require.NoError(t, otherErr, "the publish that ran inside the window is an ordinary one and has to succeed")
+
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	rows, err = e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	var live []string
+	for _, d := range rows {
+		if d.Status == store.DeployLive {
+			live = append(live, d.ID)
+		}
+	}
+	t.Logf("held publish returned %v; live=%v pointer=%v (v1=%s v2=%s v3=%s)", heldErr, live, after.CurrentDeployID, v1, v2, v3)
+	require.NotNil(t, after.CurrentDeployID)
+	require.Len(t, live, 1, "exactly one deploy per site may be live")
+	require.Equal(t, live[0], *after.CurrentDeployID)
+}
+
+// TestAPublishWhoseLiveVersionMovedUnderItIsRefused is the other half of the window, and the half
+// that exercises the refusal rather than the recovery. Above, the held publish is stopped before it
+// reads the deploy rows, so when it goes on it reads the live row the other publish left and
+// supersedes that. Here it is stopped after that read, so the row it holds says live and the stored
+// row does not by the time it writes. The conditional write is then the only thing between this and
+// two live deploys, and what it produces is ErrMoved and a transaction that wrote nothing.
+func TestAPublishWhoseLiveVersionMovedUnderItIsRefused(t *testing.T) {
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
+	ctx := context.Background()
+
+	_, err := e.create(t, e.user, "moved", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "moved")
+	require.NoError(t, err)
+	for _, v := range []string{"v2", "v3"} {
+		body, n := zipBody(t, zfile{name: "index.html", body: v})
+		_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+		require.NoError(t, err)
+		e.svc.Wait()
+	}
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+	v3, v2, v1 := rows[0].ID, rows[1].ID, rows[2].ID
+	require.Equal(t, store.DeployLive, rows[0].Status, "the newest is the live one this both publishes aim past")
+
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var otherErr, orderErr error
+	otherDone := make(chan struct{})
+	go func() {
+		defer close(otherDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
+		otherErr = other.Publish(ctx, site, v1)
+	}()
+	// The second deploy list, which is swap's own: the first is Publish's, which finds the target and
+	// checks for a deploy in flight, and parking at that one would only reproduce the test above. The
+	// other publish commits in the gap between swap's read and the write it feeds.
+	var lists atomic.Int32
+	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx: true,
+		AfterDeployListBySite: func() {
+			if lists.Add(1) == 2 {
+				gap.Reach()
+			}
+		},
+	})
+	heldErr := e.svc.Publish(ctx, site, v2)
+	<-otherDone
+
+	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
+	require.True(t, gap.Reached(), "the hook has to have fired: move it if the read it hangs off has gone")
+	require.True(t, gap.Interleaved(), "the two publishes have to have overlapped for this to establish anything")
+	require.NoError(t, otherErr, "the publish that ran inside the window is an ordinary one and has to succeed")
+
+	require.ErrorIs(t, heldErr, ErrMoved, "a publish whose live version moved under it is refused, not applied on top")
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, v1, *after.CurrentDeployID, "the publish that won is the one the site points at")
+	rows, err = e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	byID := map[string]store.Deploy{}
+	for _, d := range rows {
+		byID[d.ID] = d
+	}
+	assert.Equal(t, store.DeployLive, byID[v1].Status)
+	assert.Equal(t, store.DeploySuperseded, byID[v2].Status, "the refused publish rolled back and left its target where it was")
+	assert.Equal(t, store.DeploySuperseded, byID[v3].Status)
+}
+
+// TestTwoDraftsPublishedAtOnceOnANeverPublishedSite is the window swap's exclusion does not close,
+// on the record rather than in a comment. swap supersedes the live deploy conditionally, and two
+// publishes inside each other's window are separated by that write because both aim at the same row.
+// A site that has never published has no live row: two drafts, two publishes, two different targets,
+// and nothing either of them writes is a row the other one also writes. Both go live.
+//
+// It is narrow and it closes for good: from a site's first publication onwards there is always a
+// live row, because the pointer never goes back to null. Closing it as well wants a pointer write
+// conditional on the pointer's previous value, which store.SiteRepo does not have; adding one is a
+// store change and not this package's to make. Reported through KnownFailing so the reproduction
+// lives in the suite until then, per that function's contract.
+func TestTwoDraftsPublishedAtOnceOnANeverPublishedSite(t *testing.T) {
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
+	ctx := context.Background()
+
+	body, n := zipBody(t, zfile{name: "index.html", body: "d1"})
+	first, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "twodrafts", Retention: "30d",
+		Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "twodrafts")
+	require.NoError(t, err)
+	body, n = zipBody(t, zfile{name: "index.html", body: "d2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err = e.st.Sites().GetBySlug(ctx, "twodrafts")
+	require.NoError(t, err)
+	require.Nil(t, site.CurrentDeployID, "the site has to be one that has never published")
+
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var otherErr, orderErr error
+	otherDone := make(chan struct{})
+	go func() {
+		defer close(otherDone)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
+		}
+		otherErr = other.Publish(ctx, site, first.Deploy.ID)
+	}()
+	// Swap's own deploy list, the second of the two: that is the read whose answer, on a site with no
+	// live deploy, is the empty set both publishes act on. Parking any earlier lets the held publish
+	// re-read after the other one has committed, find its live row and supersede it, which is the
+	// exclusion working and a different test.
+	var lists atomic.Int32
+	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx: true,
+		AfterDeployListBySite: func() {
+			if lists.Add(1) == 2 {
+				gap.Reach()
+			}
+		},
+	})
+	heldErr := e.svc.Publish(ctx, site, second.Deploy.ID)
+	<-otherDone
+
+	// The arrangement, on *testing.T: a body that never interleaved establishes nothing, and a
+	// reproduction that stopped reproducing because its hook stopped firing has to be red rather
+	// than announce a fix.
+	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
+	require.True(t, gap.Reached(), "the hook has to have fired: move it if the read it hangs off has gone")
+	require.True(t, gap.Interleaved(), "the two publishes have to have overlapped for this to establish anything")
+	require.NoError(t, otherErr, "the publish that ran inside the window is an ordinary one and has to succeed")
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	var live []string
+	for _, d := range rows {
+		if d.Status == store.DeployLive {
+			live = append(live, d.ID)
+		}
+	}
+
+	lifecycletest.KnownFailing(t, "two publishes on a site that has never published",
+		"a site with no live deploy has no row the two writers share, so both targets go live",
+		func(k *lifecycletest.Known) {
+			assert.Len(k, live, 1, "exactly one deploy per site may be live (held publish returned %v)", heldErr)
+			require.NotNil(k, after.CurrentDeployID)
+			assert.Contains(k, live, *after.CurrentDeployID, "the pointer names the live one")
+		})
 }
