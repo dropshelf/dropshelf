@@ -60,6 +60,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("SiteOwnerLock", func(t *testing.T) { testSiteOwnerLock(t, open) })
 	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
+	t.Run("SiteVisibleTo", func(t *testing.T) { testSiteVisibleTo(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
@@ -767,6 +768,81 @@ func testSiteListing(t *testing.T, open Opener) {
 		_, err = s.Sites().ListAll(ctx, store.ListOptions{Cursor: bad})
 		require.ErrorIs(t, err, store.ErrInvalidCursor, bad)
 	}
+}
+
+// testSiteVisibleTo holds the visibility filter to the three things it admits and to nothing else.
+// The fixture is built so that every assertion rests on one branch of the clause: priv and restr are
+// rows that only the filter excludes, so a dropped clause cannot be masked by the owner condition;
+// priv is private and owned, so the owned branch is the only thing that can return it; unlinked is
+// restricted and carries a grant that no login has resolved, so it is what a query matching any
+// grant row, rather than one resolved to this user, would wrongly return.
+func testSiteVisibleTo(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, viewer, stranger := user("vo@example.com"), user("vv@example.com"), user("vs@example.com")
+	for _, u := range []*store.User{owner, viewer, stranger} {
+		require.NoError(t, s.Users().Create(ctx, u))
+	}
+	// Each row gets its own updated_at, so the list order is fixed and the keyset cursor below walks
+	// a known sequence rather than whatever order the ids happened to fall in.
+	mk := func(slug, vis string, minute int) *store.Site {
+		st := site(owner.ID, slug)
+		st.Visibility = vis
+		st.UpdatedAt = T.Add(time.Duration(minute) * time.Minute)
+		require.NoError(t, s.Sites().Create(ctx, st))
+		return st
+	}
+	mk("pub", store.VisibilityPublic, 0)
+	priv := mk("priv", store.VisibilityPrivate, 1)
+	restr := mk("restr", store.VisibilityRestricted, 2)
+	unlinked := mk("unlinked", store.VisibilityRestricted, 3)
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: restr.ID, Email: viewer.Email, AddedBy: owner.ID, AddedAt: T}))
+	// A grant on a private site grants nothing: private is the owner and admins alone.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: priv.ID, Email: viewer.Email, AddedBy: owner.ID, AddedAt: T}))
+	// A grant for an address no one has logged in with is unresolved, and an unresolved grant opens
+	// nothing for anybody.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: unlinked.ID, Email: "nobody@example.com", AddedBy: owner.ID, AddedAt: T}))
+
+	slugs := func(p store.Page[store.Site]) []string {
+		out := []string{}
+		for _, it := range p.Items {
+			out = append(out, it.Slug)
+		}
+		return out
+	}
+	all, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "priv", "restr", "unlinked"}, slugs(all), "no filter, every row")
+
+	own, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: owner.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "priv", "restr", "unlinked"}, slugs(own), "the owner sees everything")
+
+	granted, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: viewer.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "restr"}, slugs(granted), "a grantee sees public and the restricted site shared with them")
+
+	other, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: stranger.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub"}, slugs(other), "a stranger sees public alone")
+
+	// The filter belongs to the query, not to the page: a page is a page of visible rows, and the
+	// cursor walks the visible ones alone.
+	first, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"restr"}, slugs(first), "newest visible first, the invisible newer rows skipped")
+	require.NotEmpty(t, first.NextCursor)
+	second, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID, Cursor: first.NextCursor})
+	require.NoError(t, err)
+	require.Equal(t, []string{"pub"}, slugs(second), "the next page is the next visible row")
+	require.Empty(t, second.NextCursor, "last page")
+
+	// The filter composes with the query and the cursor like any other condition.
+	q, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID, Query: "r"})
+	require.NoError(t, err)
+	require.Len(t, q.Items, 1)
+	require.Equal(t, "restr", q.Items[0].Slug)
+	require.Empty(t, q.NextCursor)
 }
 
 func testSiteClaims(t *testing.T, open Opener) {

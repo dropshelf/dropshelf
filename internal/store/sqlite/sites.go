@@ -350,6 +350,11 @@ func (r *sites) list(ctx context.Context, where string, args []any, opts store.L
 		conds = append(conds, `slug LIKE ? ESCAPE '\'`)
 		args = append(args, "%"+likeEscaper.Replace(strings.ToLower(opts.Query))+"%")
 	}
+	if opts.VisibleTo != "" {
+		conds = append(conds, `(visibility = 'public' OR owner_id = ? OR (visibility = 'restricted'
+			AND EXISTS (SELECT 1 FROM site_grants g WHERE g.site_id = sites.id AND g.user_id = ?)))`)
+		args = append(args, opts.VisibleTo, opts.VisibleTo)
+	}
 	if cu != "" {
 		conds = append(conds, "(updated_at < ? OR (updated_at = ? AND id < ?))")
 		args = append(args, cu, cu, cid)

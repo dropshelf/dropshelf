@@ -114,6 +114,10 @@ type ListOptions struct {
 	Limit  int
 	Cursor string
 	Query  string // case-insensitive substring match on slug
+	// VisibleTo, when set, restricts the rows to those that user may see: public, their own, or
+	// restricted with a resolved grant for them (design 2026-09-14 section 5.1). Admin callers leave
+	// it empty. It is applied in SQL so a page is a page of visible rows and not a page with holes.
+	VisibleTo string
 }
 
 // Page is one page of results. NextCursor is empty on the last page.
