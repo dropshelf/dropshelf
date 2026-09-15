@@ -49,6 +49,8 @@ var (
 	// Retry-After, because in both cases retrying is the right move and behind more than one replica
 	// the retry lands somewhere that can serve it.
 	ErrDraining = errors.New("deploy: this replica is shutting down")
+	// ErrInvalidVisibility refuses a visibility that is not one of the three values.
+	ErrInvalidVisibility = errors.New("deploy: visibility must be public, private or restricted")
 )
 
 // defaultRunTimeout bounds one background deploy.
@@ -137,6 +139,7 @@ type Request struct {
 	Principal     auth.Principal
 	Slug          string
 	Retention     string
+	Visibility    string // empty means public
 	Body          io.Reader
 	ContentLength int64
 	Source        string
@@ -314,6 +317,13 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	visibility := req.Visibility
+	if visibility == "" {
+		visibility = store.VisibilityPublic
+	}
+	if !store.ValidVisibility(visibility) {
+		return nil, ErrInvalidVisibility
+	}
 	name := req.Slug
 	if name != "" {
 		if err := s.Slugs.Check(name); err != nil {
@@ -334,7 +344,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	now := s.Now()
-	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, RetentionDays: policy.Days,
+	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, Visibility: visibility, RetentionDays: policy.Days,
 		ExpiresAt: policy.ExpiresAt(now), CreatedAt: now, UpdatedAt: now}
 	lease := now.Add(s.LeaseTTL)
 	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,

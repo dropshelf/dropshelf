@@ -75,6 +75,8 @@ func MapError(err error) (int, string, string) {
 	// cursor= would fall through to the 500 below.
 	case errors.Is(err, store.ErrInvalidCursor):
 		return http.StatusBadRequest, "Invalid cursor", "The cursor is not one this API issued."
+	case errors.Is(err, deploy.ErrInvalidVisibility):
+		return http.StatusBadRequest, "Invalid visibility", err.Error()
 	// deploy.ErrSiteDeleted wraps store.ErrNotFound and lands here, which is the right answer: the
 	// slug no longer names a site.
 	case errors.Is(err, store.ErrNotFound):

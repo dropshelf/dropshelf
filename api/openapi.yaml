@@ -89,6 +89,41 @@ components:
                 - deploy
                 - site
             type: object
+        Grant:
+            properties:
+                addedAt:
+                    format: date-time
+                    type: string
+                email:
+                    description: The canonical address the invitation was stored under.
+                    type: string
+                user:
+                    description: null until that address has logged in.
+                    oneOf:
+                        - $ref: '#/components/schemas/Owner'
+                        - type: "null"
+            required:
+                - email
+                - user
+                - addedAt
+            type: object
+        GrantCreate:
+            properties:
+                email:
+                    description: A bare address such as colleague@example.com.
+                    type: string
+            required:
+                - email
+            type: object
+        GrantPage:
+            properties:
+                items:
+                    items:
+                        $ref: '#/components/schemas/Grant'
+                    type: array
+            required:
+                - items
+            type: object
         Instance:
             properties:
                 authProvider:
@@ -211,14 +246,6 @@ components:
                 - title
                 - status
             type: object
-        RetentionPatch:
-            properties:
-                retention:
-                    description: Whole days as Nd, from 1d to the instance maximum, or pinned. This changes retention and nothing else, so it is safe to send while a deploy of the same site is running.
-                    type: string
-            required:
-                - retention
-            type: object
         Site:
             properties:
                 createdAt:
@@ -249,10 +276,17 @@ components:
                 url:
                     description: Where the site is served.
                     type: string
+                visibility:
+                    enum:
+                        - public
+                        - private
+                        - restricted
+                    type: string
             required:
                 - slug
                 - url
                 - owner
+                - visibility
                 - retention
                 - expiresAt
                 - currentDeploy
@@ -270,6 +304,18 @@ components:
                     type: string
             required:
                 - items
+            type: object
+        SitePatch:
+            properties:
+                retention:
+                    description: Whole days as Nd, from 1d to the instance maximum, or pinned.
+                    type: string
+                slug:
+                    description: A new name, under the same rules as the slug query parameter of createSite. The old name is free as soon as the answer comes back.
+                    type: string
+                visibility:
+                    description: public, private or restricted.
+                    type: string
             type: object
         SlugAvailability:
             properties:
@@ -445,7 +491,7 @@ paths:
             summary: Disable or re-enable a user
     /api/v1/deploys/{id}:
         get:
-            description: With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live.
+            description: With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live. A deploy of a site the caller may not see is a 404, the same as an unknown id.
             operationId: getDeploy
             parameters:
                 - description: The deploy id from createSite or redeploySite.
@@ -618,6 +664,12 @@ paths:
                   required: false
                   schema:
                     type: string
+                - description: Optional. public (default), private or restricted.
+                  in: query
+                  name: visibility
+                  required: false
+                  schema:
+                    type: string
             requestBody:
                 content:
                     application/zip:
@@ -638,7 +690,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Invalid slug or retention.
+                    description: Invalid slug, retention or visibility.
                 "401":
                     content:
                         application/problem+json:
@@ -728,7 +780,7 @@ paths:
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Delete a site
         get:
-            description: 'Any authenticated user may read any site: the instance serves one organisation.'
+            description: Any member may read a public site. A private or restricted site the caller may not see is a 404, the same as an unknown name.
             operationId: getSite
             parameters:
                 - description: The site.
@@ -764,7 +816,7 @@ paths:
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Site metadata
         patch:
-            description: Writes retention and nothing else, so it is safe to send while a deploy of the same site is running. The answer describes the site after the change, so a currentDeploy appearing in the answer to a request sent during a first deploy is that deploy having gone live.
+            description: Any subset of the three. Each is written by its own field-scoped statement, so the request is safe to send while a deploy of the same site is running. A rename frees the old name at once and both names appear in the answer's url. 404 is also the answer for a site the caller may not see.
             operationId: updateSite
             parameters:
                 - description: The site.
@@ -777,8 +829,8 @@ paths:
                 content:
                     application/json:
                         schema:
-                            $ref: '#/components/schemas/RetentionPatch'
-                description: The new retention.
+                            $ref: '#/components/schemas/SitePatch'
+                description: The fields to change.
                 required: true
             responses:
                 "200":
@@ -792,7 +844,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Invalid retention.
+                    description: Invalid retention, slug or visibility.
                 "401":
                     content:
                         application/problem+json:
@@ -811,13 +863,19 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The new slug is taken or reserved.
                 "503":
                     content:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
-            summary: Change retention
+            summary: Change retention, name or visibility
     /api/v1/sites/{slug}/deploys:
         post:
             description: Same contract as createSite. The current version keeps serving until the new one is live.
@@ -893,6 +951,155 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment.
             summary: Redeploy a site from a zip
+    /api/v1/sites/{slug}/viewers:
+        get:
+            description: Owner or admin. Each entry names the address invited and, once that person has logged in, their account.
+            operationId: listViewers
+            parameters:
+                - description: The site.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/GrantPage'
+                    description: Every viewer, oldest first. Complete, not a page.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is neither the site's owner nor an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Who may see a restricted site
+        post:
+            description: Owner or admin. The address need not have an account yet; the grant opens at that person's first login. Grants only matter while visibility is restricted.
+            operationId: addViewer
+            parameters:
+                - description: The site.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/GrantCreate'
+                description: The address.
+                required: true
+            responses:
+                "201":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Grant'
+                    description: The grant.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an email address.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is neither the site's owner nor an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Already invited.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Invite an address to see a restricted site
+    /api/v1/sites/{slug}/viewers/{email}:
+        delete:
+            description: Owner or admin. Takes effect on the next request everywhere.
+            operationId: removeViewer
+            parameters:
+                - description: The site.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The address, URL-encoded.
+                  in: path
+                  name: email
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: Removed.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is neither the site's owner nor an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Withdraw an invitation
     /api/v1/slugs/{slug}:
         get:
             description: '200 either way: an unavailable name is an answer, not an error. A taken name comes back with up to three free alternatives in suggestions.'

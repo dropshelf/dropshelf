@@ -2,7 +2,6 @@
 name: dropshelf
 description: Deploy a static site or a build output folder to the organisation's dropshelf instance with one HTTP call, then poll, redeploy, change retention or delete it. Use when asked to publish, share or host a static site, a report, a prototype or a build output internally.
 ---
-
 # Deploying to dropshelf
 
 dropshelf hosts static sites for one organisation. You upload a zip, it answers with a URL under the instance's domain, and the site expires after its retention period unless it is pinned. Only signed-in members of the organisation can open the sites.
@@ -61,12 +60,22 @@ curl -sS -X PATCH "$DROPSHELF_URL/api/v1/sites/lunch-votes" \
   -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
   -d '{"retention":"pinned"}'
 
+curl -sS -X PATCH "$DROPSHELF_URL/api/v1/sites/lunch-votes" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
+  -d '{"slug":"lunch-votes-2026","visibility":"restricted"}'
+
+curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes-2026/viewers" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
+  -d '{"email":"colleague@example.com"}'
+
 curl -sS -X DELETE "$DROPSHELF_URL/api/v1/sites/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 
 curl -sS "$DROPSHELF_URL/api/v1/sites?q=lunch" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 
 curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
+
+A site is `public` unless you say otherwise: pass `visibility=private` or `visibility=restricted` on the upload, or PATCH it later. A restricted site is visible to its owner, admins and the addresses you add under `viewers`. A private or restricted site you may not see answers 404, the same as an unknown name.
 
 ## Rules the server enforces
 
@@ -75,7 +84,7 @@ curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DR
 - `409` means the slug is taken or a deploy for that site is already running. Wait for it, then retry.
 - `503` means this replica has too many deploys in flight, or is shutting down. Wait the `Retry-After` seconds and retry; a draining replica will not free the slot, so another one may answer sooner.
 - A `503` on any route can also mean the server could not check your credential. The token is fine: retry in a moment rather than replacing it.
-- Only the owner or an admin may redeploy, change or delete a site. Any member may read any site's metadata.
+- Only the owner or an admin may redeploy, publish, rename, change or delete a site. Any member may read a public site's metadata; a private or restricted one is a 404 unless you may see it.
 - Opening a site needs the visitor to be signed in. A token works there too: `curl -H "Authorization: Bearer $DROPSHELF_TOKEN" "$SITE_URL/"`.
 
 The full API is at `$DROPSHELF_URL/openapi.json` and rendered at `$DROPSHELF_URL/docs`.

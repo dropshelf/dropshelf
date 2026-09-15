@@ -15,6 +15,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -105,12 +106,60 @@ func (h *handlers) listSites(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// getSite reads one site's metadata. Any authenticated user may, which is the organisation trust
-// model of spec section 10.
-func (h *handlers) getSite(w http.ResponseWriter, r *http.Request) {
+// siteFor resolves the request's slug and applies the visibility rule (design 2026-09-14 section
+// 5.4). A site the caller may not see is answered as an unknown name, so an unauthorised member
+// learns nothing about which names exist (D22). It writes the answer when it returns false.
+//
+// A CanView that returns an error is a server failure, not a denial. access.CanView already answers
+// (false, nil) for every case it can decide, so an error means the grants table could not be read at
+// all and the decision was never made. Turning that into the 404 a denial gets would tell a grantee
+// their site had been deleted every time the store hiccupped, and would hide the outage from
+// whoever has to fix it; 500 is the honest answer and the one that shows up in the logs.
+func (h *handlers) siteFor(w http.ResponseWriter, r *http.Request) (*store.Site, bool) {
 	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
 	if err != nil {
 		writeErr(w, r, err)
+		return nil, false
+	}
+	return site, h.viewable(w, r, site)
+}
+
+// viewable applies the visibility rule to a site that has already been read, and writes the answer
+// when it returns false. siteFor is the slug half of it; getDeploy resolves its site by id and comes
+// here directly.
+func (h *handlers) viewable(w http.ResponseWriter, r *http.Request, site *store.Site) bool {
+	ok, err := access.CanView(r.Context(), h.Store.Grants(), principal(r), site)
+	if err != nil {
+		h.logger().Error("visibility could not be decided", "slug", site.Slug, "error", err)
+		writeErr(w, r, err)
+		return false
+	}
+	if !ok {
+		writeErr(w, r, store.ErrNotFound)
+		return false
+	}
+	return true
+}
+
+// managedSite is siteFor followed by the management rule: a site the caller can see but not manage
+// is a 403, which is what the routes here have always answered a non-owner.
+func (h *handlers) managedSite(w http.ResponseWriter, r *http.Request) (*store.Site, bool) {
+	site, ok := h.siteFor(w, r)
+	if !ok {
+		return nil, false
+	}
+	if !access.CanManage(principal(r), site) {
+		writeErr(w, r, deploy.ErrForbidden)
+		return nil, false
+	}
+	return site, true
+}
+
+// getSite reads one site's metadata. Any member may read a public site, which is the organisation
+// trust model of spec section 10; a private or restricted one is siteFor's to decide.
+func (h *handlers) getSite(w http.ResponseWriter, r *http.Request) {
+	site, ok := h.siteFor(w, r)
+	if !ok {
 		return
 	}
 	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site))
@@ -177,6 +226,7 @@ func (h *handlers) createSite(w http.ResponseWriter, r *http.Request) {
 	req := h.uploadRequest(w, r)
 	req.Slug = r.URL.Query().Get("slug")
 	req.Retention = r.URL.Query().Get("retention")
+	req.Visibility = r.URL.Query().Get("visibility")
 	res, err := h.Deploys.Create(r.Context(), req)
 	if err != nil {
 		h.writeDeployError(w, r, err)
@@ -190,13 +240,8 @@ func (h *handlers) createSite(w http.ResponseWriter, r *http.Request) {
 // redeploy replaces the contents of an existing site. Ownership is checked before the media type so a
 // stranger learns nothing about the site from the shape of the rejection.
 func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
-	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
-	if err != nil {
-		writeErr(w, r, err)
-		return
-	}
-	if !access.CanManage(principal(r), site) {
-		writeErr(w, r, deploy.ErrForbidden)
+	site, ok := h.managedSite(w, r)
+	if !ok {
 		return
 	}
 	if !h.requireZip(w, r) {
@@ -211,12 +256,14 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), site)})
 }
 
-// patchSite changes retention. The value goes through the instance rules, so a client cannot pin a
-// site on an instance that forbids pinning or ask for more days than maxCustom allows.
+// patchSite changes retention, name and visibility, in any combination. A retention value goes
+// through the instance rules, so a client cannot pin a site on an instance that forbids pinning or
+// ask for more days than maxCustom allows.
 //
-// It writes retention and nothing else, which is a guarantee and not an implementation note: the
-// write is SetRetention, which names retention_days, expires_at and updated_at by site id, so no
-// other column of the row it read above can be carried into it. That matters because the row is read
+// Each field is written by its own field-scoped statement, which is a guarantee and not an
+// implementation note: SetRetention names retention_days, expires_at and updated_at by site id,
+// SetSlug names slug and SetVisibility names visibility, so no other column of the row it read above
+// can be carried into any of them. That matters because the row is read
 // before a request body arrives off the network and written after, and a deploy of the same site can
 // flip inside that window. This handler used to write the row back whole, which reverted the flip's
 // deploy pointer: a first deploy going live had its pointer written back to null, leaving a published
@@ -228,31 +275,66 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 // The row is re-read for the answer, so the client is told the site as it now stands, deploy pointer
 // included, rather than the copy this request read before the flip.
 func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
-	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
-	if err != nil {
-		writeErr(w, r, err)
-		return
-	}
-	if !access.CanManage(principal(r), site) {
-		writeErr(w, r, deploy.ErrForbidden)
+	site, ok := h.managedSite(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
-		Retention *string `json:"retention"`
+		Retention  *string `json:"retention"`
+		Slug       *string `json:"slug"`
+		Visibility *string `json:"visibility"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.Retention == nil {
-		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"retention": "30d" | "pinned"}.`)
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || (body.Retention == nil && body.Slug == nil && body.Visibility == nil) {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected one or more of {"retention": "30d" | "pinned", "slug": "new-name", "visibility": "public" | "private" | "restricted"}.`)
 		return
 	}
-	policy, err := h.Retention.Parse(*body.Retention)
-	if err != nil {
-		writeErr(w, r, err)
+	// Every field is validated before anything is written, so a request that is half right changes
+	// nothing.
+	var policy *retention.Policy
+	if body.Retention != nil {
+		p, err := h.Retention.Parse(*body.Retention)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		policy = &p
+	}
+	if body.Slug != nil {
+		if err := h.Slugs.Check(*body.Slug); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+	}
+	if body.Visibility != nil && !store.ValidVisibility(*body.Visibility) {
+		writeErr(w, r, deploy.ErrInvalidVisibility)
 		return
 	}
 	now := h.Now()
-	if err := h.Store.Sites().SetRetention(r.Context(), site.ID, policy.Days, policy.ExpiresAt(now), now); err != nil {
-		writeErr(w, r, err)
-		return
+	// Each field goes through its own field-scoped write, so none of them can carry a stale copy
+	// of another column, the deploy pointer above all (store.SiteRepo says why).
+	if body.Slug != nil && *body.Slug != site.Slug {
+		if err := h.Store.Sites().SetSlug(r.Context(), site.ID, *body.Slug, now); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				err = deploy.ErrSlugTaken
+			}
+			writeErr(w, r, err)
+			return
+		}
+		// Both names leave the slug cache: the old one so it stops resolving, the new one in case a
+		// deleted row's entry for it is still cached.
+		h.changed(*body.Slug)
+	}
+	if body.Visibility != nil {
+		if err := h.Store.Sites().SetVisibility(r.Context(), site.ID, *body.Visibility, now); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+	}
+	if policy != nil {
+		if err := h.Store.Sites().SetRetention(r.Context(), site.ID, policy.Days, policy.ExpiresAt(now), now); err != nil {
+			writeErr(w, r, err)
+			return
+		}
 	}
 	h.changed(site.Slug)
 	// By id, not by slug: the answer has to describe the site this request changed, and a slug is
@@ -272,13 +354,8 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 // objects under a site the caller has been told is gone, and the reaper would have to defer the purge
 // until it finished, so the honest answer is that the site is busy.
 func (h *handlers) deleteSite(w http.ResponseWriter, r *http.Request) {
-	site, err := h.Store.Sites().GetBySlug(r.Context(), r.PathValue("slug"))
-	if err != nil {
-		writeErr(w, r, err)
-		return
-	}
-	if !access.CanManage(principal(r), site) {
-		writeErr(w, r, deploy.ErrForbidden)
+	site, ok := h.managedSite(w, r)
+	if !ok {
 		return
 	}
 	deps, err := h.Store.Deploys().ListBySite(r.Context(), site.ID)

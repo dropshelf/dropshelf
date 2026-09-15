@@ -43,6 +43,7 @@ type SiteRepr struct {
 	Slug          string      `json:"slug"`
 	URL           string      `json:"url"`
 	Owner         OwnerRepr   `json:"owner"`
+	Visibility    string      `json:"visibility"`
 	Retention     string      `json:"retention"`
 	ExpiresAt     *time.Time  `json:"expiresAt"`
 	CurrentDeploy *DeployRepr `json:"currentDeploy"`
@@ -99,7 +100,14 @@ func (b *reprBuilder) owner(ctx context.Context, id string) OwnerRepr {
 }
 
 func (b *reprBuilder) site(ctx context.Context, s *store.Site) SiteRepr {
-	r := SiteRepr{Slug: s.Slug, URL: b.siteURL(s.Slug), Owner: b.owner(ctx, s.OwnerID),
+	// A stored empty visibility cannot occur once the column has a default, but a Site literal built
+	// in a test or restored from an older row can carry one, and access.CanView reads that empty as
+	// public. Rendering it as public keeps the two readings of the same row in agreement.
+	visibility := s.Visibility
+	if visibility == "" {
+		visibility = store.VisibilityPublic
+	}
+	r := SiteRepr{Slug: s.Slug, URL: b.siteURL(s.Slug), Owner: b.owner(ctx, s.OwnerID), Visibility: visibility,
 		Retention: retention.FromDays(s.RetentionDays).String(), ExpiresAt: s.ExpiresAt, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 	if s.CurrentDeployID != nil {
 		if d, err := b.st.Deploys().Get(ctx, *s.CurrentDeployID); err == nil {

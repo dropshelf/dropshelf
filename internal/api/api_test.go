@@ -379,7 +379,8 @@ func TestSiteReprShape(t *testing.T) {
 	for k := range out {
 		keys = append(keys, k)
 	}
-	require.ElementsMatch(t, []string{"slug", "url", "owner", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.Equal(t, "public", out["visibility"], "a site created without a visibility is public")
 	require.Equal(t, "2026-10-05T10:00:00Z", out["expiresAt"], "30 days after the fixed clock")
 	require.Equal(t, "2026-09-05T10:00:00Z", out["createdAt"])
 
