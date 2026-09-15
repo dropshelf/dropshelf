@@ -97,6 +97,7 @@ func TestExpireThenPurge(t *testing.T) {
 	ctx := context.Background()
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "old", &past)
+	require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{SiteID: s.ID, Email: "v@example.com", AddedBy: "U", AddedAt: e.now}))
 	d := e.deployWithObjects(t, s, "D1", store.DeployLive, nil)
 	e.serving(t, s, d)
 	future := e.now.Add(time.Hour)
@@ -124,6 +125,9 @@ func TestExpireThenPurge(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound, "rows are gone")
 	list, _ := e.st.Deploys().ListBySite(ctx, s.ID)
 	require.Empty(t, list)
+	grants, err := e.st.Grants().ListBySite(ctx, s.ID)
+	require.NoError(t, err)
+	require.Empty(t, grants, "the purge takes the grants with the site")
 }
 
 // A site that expired this tick is a 404 on this replica at once, but the other replicas still hold

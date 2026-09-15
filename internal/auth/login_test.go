@@ -53,9 +53,21 @@ func TestResolveUserCreatesLinksAndRefuses(t *testing.T) {
 	ctx := context.Background()
 	admins := config.AdminsConfig{Emails: []string{"boss@example.com"}}
 
+	// Somebody shares a restricted site with an address that has no account yet, which is the case
+	// the login path has to close: the grant is stored unresolved and only a login can fill in the
+	// user id. The store is empty at this point, so the sharer is created here to own the site.
+	sharer := &store.User{ID: "SHARER", Email: "sharer@example.com", CreatedAt: T0, LastLoginAt: T0}
+	require.NoError(t, st.Users().Create(ctx, sharer))
+	granted := &store.Site{ID: "S-granted", Slug: "granted", OwnerID: sharer.ID, Visibility: store.VisibilityRestricted, CreatedAt: T0, UpdatedAt: T0}
+	require.NoError(t, st.Sites().Create(ctx, granted))
+	require.NoError(t, st.Grants().Add(ctx, &store.Grant{SiteID: granted.ID, Email: "A@Example.com", AddedBy: sharer.ID, AddedAt: T0}))
+
 	// First login creates the user and the identity.
 	u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0)
 	require.NoError(t, err)
+	has, err := st.Grants().Has(ctx, granted.ID, u.ID)
+	require.NoError(t, err)
+	require.True(t, has, "a grant made before the first login resolves on it")
 	require.Equal(t, "a@example.com", u.Email)
 	require.False(t, u.IsAdmin)
 	ident, err := st.Identities().Get(ctx, "https://iss|a")

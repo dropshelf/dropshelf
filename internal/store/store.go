@@ -372,6 +372,38 @@ type TokenRepo interface {
 	TouchUsed(ctx context.Context, id string, at time.Time) error
 }
 
+// RoleViewer is the one grant role this release knows. v1's editors add a value here.
+const RoleViewer = "viewer"
+
+// Grant is one person's access to a restricted site. Email is canonical and is the invitation key;
+// UserID is nil until the address has a user row, and access is decided by UserID alone.
+type Grant struct {
+	SiteID  string
+	Email   string
+	UserID  *string
+	Role    string
+	AddedBy string
+	AddedAt time.Time
+}
+
+// GrantRepo stores who may see a restricted site. Grants are never cached anywhere, so a removal
+// takes effect on the next request on every replica.
+type GrantRepo interface {
+	// Add stores CanonicalEmail(g.Email) and, when a user row holds that address, fills user_id at
+	// once; g is left alone. An empty Role stores RoleViewer. ErrConflict when the site already has
+	// a grant for the address.
+	Add(ctx context.Context, g *Grant) error
+	// Remove deletes the grant for the canonical form of email. ErrNotFound when there is none.
+	Remove(ctx context.Context, siteID, email string) error
+	ListBySite(ctx context.Context, siteID string) ([]Grant, error) // oldest first
+	// Has reports whether userID holds a resolved grant on the site.
+	Has(ctx context.Context, siteID, userID string) (bool, error)
+	// ResolveForUser fills user_id on every unresolved grant for the canonical form of email. The
+	// login path calls it, so a share made before the invitee's first login opens on that login.
+	ResolveForUser(ctx context.Context, userID, email string) error
+	DeleteBySite(ctx context.Context, siteID string) error
+}
+
 // Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.
 type Store interface {
 	Users() UserRepo
@@ -379,6 +411,7 @@ type Store interface {
 	Sites() SiteRepo
 	Deploys() DeployRepo
 	Tokens() TokenRepo
+	Grants() GrantRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error
 	// Savepoint runs fn against a nested scope of the transaction it is called in, so that a
 	// statement fn makes which fails does not take the transaction around it with it. Returning an

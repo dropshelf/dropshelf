@@ -67,6 +67,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
 	t.Run("Savepoint", func(t *testing.T) { testSavepoint(t, open) })
 	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
+	t.Run("Grants", func(t *testing.T) { testGrants(t, open) })
 }
 
 func testUsers(t *testing.T, open Opener) {
@@ -1199,4 +1200,80 @@ func testTokens(t *testing.T, open Opener) {
 	require.ErrorIs(t, s.Tokens().Delete(ctx, first.ID, u.ID), store.ErrNotFound, "second delete")
 	_, err = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func testGrants(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, known := user("gowner@example.com"), user("known@example.com")
+	require.NoError(t, s.Users().Create(ctx, owner))
+	require.NoError(t, s.Users().Create(ctx, known))
+	st := site(owner.ID, "granted")
+	st.Visibility = store.VisibilityRestricted
+	require.NoError(t, s.Sites().Create(ctx, st))
+	// A second restricted site, holding grants for the same addresses. Every assertion below that
+	// names one site has these rows as the thing only its site_id clause excludes, so a query that
+	// lost that clause fails here rather than passing against a store holding a single site.
+	other := site(owner.ID, "granted-too")
+	other.Visibility = store.VisibilityRestricted
+	require.NoError(t, s.Sites().Create(ctx, other))
+
+	// A known address resolves at once, whatever case it arrives in.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "Known@Example.com", AddedBy: owner.ID, AddedAt: T}))
+	// An unknown address is stored unresolved.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "later@example.com", AddedBy: owner.ID, AddedAt: T.Add(time.Minute)}))
+	require.ErrorIs(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "KNOWN@example.com", AddedBy: owner.ID, AddedAt: T}), store.ErrConflict,
+		"the same address twice is one grant")
+	// The same addresses on another site are other grants: a grant is per site, so the conflict above
+	// is too. stranger is never invited anywhere else, which is what the resolve assertion needs.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "known@example.com", AddedBy: owner.ID, AddedAt: T}))
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "stranger@example.com", AddedBy: owner.ID, AddedAt: T}))
+
+	list, err := s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2, "this site's grants, not the other site's")
+	require.Equal(t, "known@example.com", list[0].Email, "stored canonical, oldest first")
+	require.NotNil(t, list[0].UserID)
+	require.Equal(t, known.ID, *list[0].UserID)
+	require.Equal(t, store.RoleViewer, list[0].Role)
+	require.Equal(t, owner.ID, list[0].AddedBy)
+	require.True(t, list[0].AddedAt.Equal(T), "added_at round-trips, milliseconds included")
+	require.Nil(t, list[1].UserID, "no user yet")
+
+	has, err := s.Grants().Has(ctx, st.ID, known.ID)
+	require.NoError(t, err)
+	require.True(t, has)
+	has, err = s.Grants().Has(ctx, st.ID, owner.ID)
+	require.NoError(t, err)
+	require.False(t, has, "the owner has no grant row; the owner's access is not a grant")
+
+	// The invitee logs in: the row resolves and the grant opens.
+	later := user("later@example.com")
+	require.NoError(t, s.Users().Create(ctx, later))
+	require.NoError(t, s.Grants().ResolveForUser(ctx, later.ID, "Later@Example.com"))
+	has, err = s.Grants().Has(ctx, st.ID, later.ID)
+	require.NoError(t, err)
+	require.True(t, has)
+	otherList, err := s.Grants().ListBySite(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, otherList, 2)
+	require.Equal(t, "stranger@example.com", otherList[1].Email)
+	require.Nil(t, otherList[1].UserID, "one login resolves that person's address and no one else's")
+
+	require.NoError(t, s.Grants().Remove(ctx, st.ID, "KNOWN@example.com"))
+	require.ErrorIs(t, s.Grants().Remove(ctx, st.ID, "known@example.com"), store.ErrNotFound)
+	has, err = s.Grants().Has(ctx, st.ID, known.ID)
+	require.NoError(t, err)
+	require.False(t, has, "removal is immediate")
+	has, err = s.Grants().Has(ctx, other.ID, known.ID)
+	require.NoError(t, err)
+	require.True(t, has, "and it took this site's grant alone")
+
+	require.NoError(t, s.Grants().DeleteBySite(ctx, st.ID))
+	list, err = s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Empty(t, list)
+	otherList, err = s.Grants().ListBySite(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, otherList, 2, "and the other site keeps its own")
 }
