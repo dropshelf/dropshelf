@@ -55,7 +55,10 @@ var (
 	ErrVersionGone = errors.New("deploy: that version's files have been purged and it cannot be published")
 	// ErrAlreadyLive refuses publishing the version that is already live.
 	ErrAlreadyLive = errors.New("deploy: that version is already live")
-	// ErrNotAVersion refuses publishing a deploy that is pending or failed.
+	// ErrNotAVersion refuses publishing a deploy that is neither ready nor superseded. In practice
+	// that is a failed one: a pending deploy answers ErrPending first, whatever it was asked for, and
+	// a live one answers ErrAlreadyLive unless the site points somewhere else, which is a row nothing
+	// is meant to leave behind.
 	ErrNotAVersion = errors.New("deploy: only a ready or superseded version can be published")
 	// ErrMoved is a publish whose conditional write did not fire: another writer moved the site or
 	// the version between the read and the write. The client's move is to look again and retry.
@@ -656,7 +659,7 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 			}
 			return nil
 		}
-		err = s.swap(ctx, tx, cur, dep, store.DeployPending, now)
+		err = s.swap(ctx, tx, cur, dep, store.DeployPending, false, now)
 		if errors.Is(err, ErrMoved) {
 			// Either this deploy is no longer pending, its lease having lapsed and the janitor having
 			// failed it while this flip was committing, or the deploy this was superseding stopped
@@ -689,7 +692,11 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 // The pointer write also requires a live row, so a delete landing between the caller's check and
 // this fails with store.ErrNotFound instead of resurrecting the site. It never writes null: the site
 // goes from no pointer to a pointer once, and from then on only ever to another version's id.
-func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, target *store.Deploy, from store.DeployStatus, now time.Time) error {
+//
+// unleased says the target must carry no lease that is still live, which a publish of a kept version
+// requires and a flip must not: a pending deploy holds the lease that says its upload is still its
+// replica's, and its own flip writes through it. store.DeployRepo.TransitionUnleased says the rest.
+func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, target *store.Deploy, from store.DeployStatus, unleased bool, now time.Time) error {
 	// Which deploy has to be superseded is read from the deploy rows rather than taken from the site
 	// row the caller read, and that is the difference between one live deploy per site and two. The
 	// caller's pointer is a copy: on Postgres the read that produced it took no row lock, so another
@@ -704,11 +711,11 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	// caller looks again. It keeps the lock order every writer of both rows keeps, deploy row before
 	// site row, which a locked re-read of the site here would have reversed.
 	//
-	// It closes while a site has a live deploy, which is from its first publication onwards and for
-	// good, since the pointer never goes back to null. A site that has never published has no live
-	// row to exclude on, so two publishes of two different drafts can still both go live; there is no
-	// row they share to serialise on and closing it wants a conditional pointer write the store does
-	// not have. TestTwoDraftsPublishedAtOnceOnANeverPublishedSite holds that case on the record.
+	// It excludes while a site has a live deploy, which is from its first publication onwards and for
+	// good, since the pointer never goes back to null. Before that there is no live row to exclude
+	// on, and the pointer write below is what excludes there instead: it is conditional on the
+	// pointer the caller read, so of two swaps racing on a site that has never published, whether
+	// two publishes or a publish and the site's own first flip, exactly one write fires.
 	deps, err := tx.Deploys().ListBySite(ctx, site.ID)
 	if err != nil {
 		return err
@@ -732,15 +739,34 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	// A version that is live again is not dated as superseded: a later supersession dates from
 	// that event, which is what the reaper's cutoff reads.
 	target.SupersededAt = nil
-	fired, err := tx.Deploys().Transition(ctx, target, from)
+	// The lease condition is the reaper's claim excluded by the statement rather than by the read
+	// Publish made before it: the claim leases a row and leaves its status alone, so the status
+	// condition cannot see it and a claim committing after that read would otherwise take this write
+	// with it and point a site at a prefix already being emptied.
+	target.LeaseUntil = nil
+	var fired bool
+	if unleased {
+		fired, err = tx.Deploys().TransitionUnleased(ctx, target, from, now)
+	} else {
+		fired, err = tx.Deploys().Transition(ctx, target, from)
+	}
 	if err != nil {
 		return err
 	}
 	if !fired {
 		return ErrMoved
 	}
-	if err := tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, now); err != nil {
+	// The pointer the caller read is the condition on the write, which is the site's half of the one
+	// live deploy rule and the half the deploy rows cannot supply: a site that has never published
+	// has no live row for the loop above to exclude on, so two publications racing there meet
+	// nothing until this statement. store.SiteRepo.SetCurrentDeploy says how it is compared and why
+	// the loser's write matches nothing.
+	fired, err = tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, site.CurrentDeployID, now)
+	if err != nil {
 		return err
+	}
+	if !fired {
+		return ErrMoved
 	}
 	published, err := tx.Sites().Get(ctx, site.ID)
 	if err != nil {
@@ -782,12 +808,19 @@ func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string
 			return store.ErrNotFound
 		case target.PurgedAt != nil:
 			return ErrVersionGone
+		// A lease on a version that is not pending is the reaper holding it for purging, and by the
+		// time purged_at is written its objects are already gone. So the claim is what this refuses
+		// on rather than the stamp that follows it, and the answer is the same one a purged version
+		// gets: the files are going or gone, and nothing can publish them. The statement in swap
+		// carries the same condition, because a claim can commit after this read.
+		case target.LeaseUntil != nil && target.LeaseUntil.After(now):
+			return ErrVersionGone
 		case cur.CurrentDeployID != nil && *cur.CurrentDeployID == target.ID:
 			return ErrAlreadyLive
 		case target.Status != store.DeployReady && target.Status != store.DeploySuperseded:
 			return ErrNotAVersion
 		}
-		return s.swap(ctx, tx, cur, target, target.Status, now)
+		return s.swap(ctx, tx, cur, target, target.Status, true, now)
 	})
 	if err != nil {
 		return err

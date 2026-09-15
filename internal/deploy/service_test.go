@@ -1566,3 +1566,141 @@ func TestDraftAndPublishingDeploysAreCountedApart(t *testing.T) {
 	}
 	require.Equal(t, map[string]float64{string(store.DeployLive): 1, string(store.DeployReady): 1}, counts)
 }
+
+// TestPublishRefusesAVersionTheReaperHasClaimed is the window between the reaper's claim and the
+// purge stamp it writes at the end. ClaimUnpurged leases the row and leaves its status alone, so a
+// version claimed for purging still reads as superseded or ready, and purged_at, which is the only
+// thing ErrVersionGone had to go on, is written after the objects are already deleted. Publishing in
+// that window pointed a site at an empty prefix and reported success.
+//
+// The lease is claimed here the way the reaper claims it, through the store, because internal/reaper
+// imports this package and cannot be imported back.
+func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "claimed", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "claimed")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	claimed, err := e.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		later, later, later.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "the reaper has to have claimed v1 for this to be about anything")
+	require.Equal(t, first.Deploy.ID, claimed[0].ID)
+	// And the pass gets as far as emptying the prefix before it stamps the row.
+	require.NoError(t, DeleteDeployObjects(ctx, e.blob, site.ID, first.Deploy.ID))
+	held, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, held.Status, "the claim moves the lease and not the status")
+	require.Nil(t, held.PurgedAt, "and the stamp comes after the objects, which is the whole window")
+
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrVersionGone)
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
+	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeploySuperseded, v1.Status, "and the claimed row was not written at all")
+	require.NotNil(t, v1.LeaseUntil, "the reaper's lease included")
+
+	// A lease that has lapsed is a claim nobody finished, and the version is publishable again.
+	lapsed := later.Add(10 * time.Minute)
+	e.svc.Now = func() time.Time { return lapsed }
+	require.NoError(t, e.svc.Publish(ctx, site, first.Deploy.ID))
+	after, _ = e.st.Sites().Get(ctx, site.ID)
+	require.Equal(t, first.Deploy.ID, *after.CurrentDeployID)
+}
+
+// TestPublishRefusalOfAClaimedVersionCannotBeRaced is the same refusal at the other end. The read
+// above cannot see a claim that commits after it, so the statement that writes carries the condition
+// too. The claim is posed rather than committed mid-transaction, because SQLite will not let
+// anything commit inside another transaction's; the Postgres half, where the claim really does land
+// in the gap, is TestAPublishRacingTheReapersClaim in interleaving_test.go.
+func TestPublishRefusalOfAClaimedVersionCannotBeRaced(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "raceclaim", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "raceclaim")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	claimed, err := e.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		later, later, later.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+
+	// The list Publish decides from, posed to answer as it did before the claim: unleased, and the
+	// status the row still holds. Only the statement can refuse this one.
+	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrMoved)
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	for _, d := range rows {
+		if d.ID == first.Deploy.ID {
+			require.Equal(t, store.DeploySuperseded, d.Status)
+			require.NotNil(t, d.LeaseUntil, "the reaper's claim survived the refused publish")
+		}
+		if d.ID == second.Deploy.ID {
+			require.Equal(t, store.DeployLive, d.Status, "and the transaction rolled back whole")
+			require.Nil(t, d.SupersededAt)
+		}
+	}
+}
+
+// staleLease wraps a store whose deploy list answers with one row's lease cleared, which is what the
+// list returned before the reaper's claim committed. It is the posed half of the same gap
+// stalePublishList poses for a status, and lifecycletest.StaleDeploy says what posing a read does
+// and does not establish.
+type staleLease struct {
+	store.Store
+	id string
+}
+
+func (s *staleLease) Deploys() store.DeployRepo {
+	return &staleLeaseDeploys{DeployRepo: s.Store.Deploys(), owner: s}
+}
+
+func (s *staleLease) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&staleLease{Store: tx, id: s.id})
+	})
+}
+
+func (s *staleLease) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&staleLease{Store: tx, id: s.id})
+	})
+}
+
+type staleLeaseDeploys struct {
+	store.DeployRepo
+	owner *staleLease
+}
+
+func (d *staleLeaseDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
+	rows, err := d.DeployRepo.ListBySite(ctx, siteID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].ID == d.owner.id {
+			rows[i].LeaseUntil = nil
+		}
+	}
+	return rows, nil
+}

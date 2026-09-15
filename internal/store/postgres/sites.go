@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -136,20 +137,43 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	return affectedOrNotFound(res)
 }
 
-// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row. It names them
-// in the statement rather than taking a Site, so no column a caller read earlier can ride along:
-// the retention columns are not in this UPDATE at all.
+// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row whose pointer
+// is still expectPrev. It names them in the statement rather than taking a Site, so no column a
+// caller read earlier can ride along: the retention columns are not in this UPDATE at all.
 //
-// The statement also takes the row's write lock for the rest of the transaction it runs in, which
-// is what lets the flip read the retention the row actually holds afterwards. store.SiteRepo says
-// why a publication needs that.
-func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+// IS NOT DISTINCT FROM is the null-safe comparison, so a nil expectPrev matches a row that points
+// nowhere yet and nothing else; a plain = would evaluate to null there and match no row at all.
+// Under READ COMMITTED an UPDATE that has to wait for another transaction's lock re-evaluates its
+// condition against the row that transaction committed, which is what makes this the exclusion two
+// publications on a site with no live deploy meet.
+//
+// A statement that fires also takes the row's write lock for the rest of the transaction it runs
+// in, which is what lets the flip read the retention the row actually holds afterwards.
+// store.SiteRepo says why a publication needs that.
+//
+// A write that does not fire is two different facts, and the read below tells them apart: a row
+// that is gone or soft-deleted is ErrNotFound, and a row that is there with a different pointer is
+// false. It is only made on that path, so the firing path is one statement as before.
+func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET current_deploy_id = $1, updated_at = $2
-		WHERE id = $3 AND deleted_at IS NULL`, deployID, ms(at), id)
+		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NOT DISTINCT FROM $4`,
+		deployID, ms(at), id, nullStrPtr(expectPrev))
 	if err != nil {
-		return err
+		return false, err
 	}
-	return affectedOrNotFound(res)
+	fired, err := affected(res)
+	if err != nil || fired {
+		return fired, err
+	}
+	var found string
+	err = r.q.QueryRowContext(ctx, `SELECT id FROM sites WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, store.ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.

@@ -64,6 +64,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
+	t.Run("DeployTransitionUnleased", func(t *testing.T) { testDeployTransitionUnleased(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
 	t.Run("KeptVersions", func(t *testing.T) { testKeptVersions(t, open) })
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
@@ -596,7 +597,9 @@ func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	pinnedAt := T.Add(30 * time.Minute)
 	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, nil, nil, pinnedAt))
 	publishedAt := T.Add(time.Hour)
-	require.NoError(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, publishedAt))
+	fired, err := s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, nil, publishedAt)
+	require.NoError(t, err)
+	require.True(t, fired, "a site that points nowhere yet is published by expecting no previous pointer")
 	got, err := s.Sites().Get(ctx, a.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.CurrentDeployID)
@@ -620,10 +623,40 @@ func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
 
 	// An outright delete still goes through SoftDelete, which is the user's own act and does not ask
 	// whether anything is serving. From then on publication cannot resurrect the row.
+	// The pointer condition, which is what makes two publications on one site exclusive. It is
+	// null-safe in both directions: a nil expects a row that points nowhere and matches nothing once
+	// the row points somewhere, and an expectation of the wrong id matches nothing either. Neither is
+	// an error, because a pointer that moved is a fact the caller answers rather than a fault.
+	second := &store.Deploy{ID: newID(), SiteID: a.ID, Status: store.DeployReady, Source: "api", CreatedBy: u.ID, CreatedAt: T}
+	require.NoError(t, s.Deploys().Create(ctx, second))
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, nil, T.Add(90*time.Minute))
+	require.NoError(t, err)
+	require.False(t, fired, "a row that already points somewhere is not one a first publication may take")
+	wrong := newID()
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, &wrong, T.Add(91*time.Minute))
+	require.NoError(t, err)
+	require.False(t, fired, "nor one whose pointer is not what the caller read")
+	still, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, d.ID, *still.CurrentDeployID, "and a write that did not fire wrote nothing")
+	require.True(t, still.UpdatedAt.Equal(publishedAt))
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, &d.ID, T.Add(92*time.Minute))
+	require.NoError(t, err)
+	require.True(t, fired, "and the pointer the row actually holds moves it")
+	moved, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, *moved.CurrentDeployID)
+	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, nil, nil, pinnedAt), "and carried no retention with it")
+
+	// An outright delete still goes through SoftDelete, which is the user's own act and does not ask
+	// whether anything is serving. From then on publication cannot resurrect the row, and a row that
+	// is gone is told apart from a pointer that moved: ErrNotFound rather than false.
 	require.NoError(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(3*time.Hour)))
-	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, T.Add(4*time.Hour)), store.ErrNotFound,
+	_, err = s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, &second.ID, T.Add(4*time.Hour))
+	require.ErrorIs(t, err, store.ErrNotFound,
 		"a flip whose site was deleted while its deploy ran fails rather than bringing the site back")
-	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, newID(), d.ID, T), store.ErrNotFound, "nor a row that never existed")
+	_, err = s.Sites().SetCurrentDeploy(ctx, newID(), d.ID, nil, T)
+	require.ErrorIs(t, err, store.ErrNotFound, "nor a row that never existed")
 }
 
 // testSiteOwnerLock pins LockOwner's contract, which is the half a single-process test can pin: it
@@ -1072,6 +1105,79 @@ func testDeployTransition(t *testing.T, open Opener) {
 	require.False(t, fired, "a deploy nobody can find is not one this caller may act on either")
 }
 
+// testDeployTransitionUnleased pins the lease half of the same contract, which publishing a kept
+// version needs and a flip must not have. The reaper's claim leases a finished row and leaves its
+// status alone, so the status condition alone would let a publish write live over a version whose
+// objects that pass is already deleting; store.DeployRepo says the rest.
+func testDeployTransitionUnleased(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("unleased@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "unleased")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	d := deploy(st.ID, u.ID)
+	fin := T.Add(time.Minute)
+	d.Status, d.FinishedAt, d.LeaseUntil = store.DeploySuperseded, &fin, nil
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	// Unleased, so it behaves exactly as Transition does.
+	now := T.Add(time.Hour)
+	back := *d
+	back.Status, back.SupersededAt = store.DeployLive, nil
+	fired, err := s.Deploys().TransitionUnleased(ctx, &back, store.DeploySuperseded, now)
+	require.NoError(t, err)
+	require.True(t, fired, "a version nothing holds is one a publish may take")
+	got, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, got.Status)
+
+	// Put it back and let the reaper claim it: a lease that has not lapsed refuses the write, and
+	// the refusal is a fact rather than an error, like every other condition here.
+	superseded := *got
+	superseded.Status, superseded.SupersededAt = store.DeploySuperseded, &fin
+	fired, err = s.Deploys().Transition(ctx, &superseded, store.DeployLive)
+	require.NoError(t, err)
+	require.True(t, fired)
+	claimed, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		now, now, now.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "the reaper has to have claimed it for this to be about anything")
+
+	again := *d
+	again.Status, again.SupersededAt, again.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &again, store.DeploySuperseded, now)
+	require.NoError(t, err)
+	require.False(t, fired, "a version the reaper holds is not one a publish may take")
+	held, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, held.Status, "and the write left the row alone")
+	require.NotNil(t, held.LeaseUntil, "the claim's lease included")
+
+	// The plain Transition has no such condition, which is what a flip depends on: a pending deploy
+	// holds the lease that says its upload is still its replica's.
+	fired, err = s.Deploys().Transition(ctx, &again, store.DeploySuperseded)
+	require.NoError(t, err)
+	require.True(t, fired, "the unconditional-on-lease write is still there for the flip")
+
+	// And a lease that has lapsed is no lease: the claim it came from is one nobody renewed.
+	lapsed := *held
+	lapsed.Status, lapsed.LeaseUntil = store.DeploySuperseded, nil
+	fired, err = s.Deploys().Transition(ctx, &lapsed, store.DeployLive)
+	require.NoError(t, err)
+	require.True(t, fired)
+	stillLeased := *held
+	stillLeased.Status = store.DeploySuperseded
+	fired, err = s.Deploys().Transition(ctx, &stillLeased, store.DeploySuperseded)
+	require.NoError(t, err)
+	require.True(t, fired, "the lease is put back so that only time is what differs")
+	after := *d
+	after.Status, after.SupersededAt, after.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &after, store.DeploySuperseded, now.Add(10*time.Minute))
+	require.NoError(t, err)
+	require.True(t, fired, "a lease that lapsed holds nothing")
+}
+
 func testDeployClaims(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
@@ -1196,7 +1302,9 @@ func testKeptVersions(t *testing.T, open Opener) {
 	v2 := mk(st.ID, store.DeploySuperseded, T.Add(time.Minute))
 	live := mk(st.ID, store.DeployLive, T.Add(2*time.Minute))
 	draft := mk(st.ID, store.DeployReady, T.Add(3*time.Minute)) // newer than the live one
-	require.NoError(t, s.Sites().SetCurrentDeploy(ctx, st.ID, live.ID, now))
+	pointed, err := s.Sites().SetCurrentDeploy(ctx, st.ID, live.ID, nil, now)
+	require.NoError(t, err)
+	require.True(t, pointed)
 	o1 := mk(other.ID, store.DeploySuperseded, T)
 	failed := mk(st.ID, store.DeployFailed, T.Add(4*time.Minute))
 	// The oldest candidate of all, and the one the purged_at filter alone keeps out: it is past every

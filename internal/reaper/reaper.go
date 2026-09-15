@@ -361,10 +361,15 @@ func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	return errors.Join(r.purgeDeploys(ctx, now, deps, "superseded")...)
 }
 
-// purgeDeploys deletes the objects of claimed deploys and records purged_at. Both statuses it is
-// ever called with, failed and superseded, are terminal: nothing turns either back into the deploy a
-// site serves, so the one prefix each owns is safe to empty. The row write follows the objects, so
-// an interrupted pass leaves purged_at null and the next sweep repeats a delete that is safe twice.
+// purgeDeploys deletes the objects of claimed deploys and records purged_at. The row write follows
+// the objects, so an interrupted pass leaves purged_at null and the next sweep repeats a delete that
+// is safe twice.
+//
+// What makes the prefix safe to empty is the claim and not the status. Failed is terminal and
+// nothing turns it back, but superseded is not any more: a superseded version is a kept one, and
+// internal/deploy's Publish makes any kept version live again. So the claim's lease is what says a
+// version is this pass's, and Publish refuses a target that carries one, in its own read and in the
+// statement that writes. markPurged's own refusal of a live row is the backstop behind that.
 func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.Deploy, step string) []error {
 	var errs []error
 	done := 0
@@ -392,10 +397,15 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 //
 // The write carries no status change, so the status it is conditional on is the one that read
 // returned. What the condition buys is the same thing it buys the two transitions: a row something
-// else has moved between the read and the write is not written back from this copy. It is the
-// weakest of the three cases, because both statuses this is ever called with are terminal and
-// nothing turns either back, and it is written this way because the store has no unconditional
-// status write left to reach for.
+// else has moved between the read and the write is not written back from this copy.
+//
+// A row that is live is refused outright rather than stamped, and it is refused before the write
+// rather than left to the condition, because the condition would happily fire: the status this read
+// returned is the status it would write from. purged_at on a live deploy is the one state nothing
+// downstream has an answer for, since it says the objects behind the prefix a site is serving are
+// gone. It should be unreachable now that Publish refuses a leased target in the statement that
+// writes, which is what makes this a backstop worth its four lines rather than a path anything is
+// expected to take, and it says so in the log if it is ever reached.
 func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool, error) {
 	marked := false
 	err := r.Store.Tx(ctx, func(tx store.Store) error {
@@ -407,6 +417,11 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 			return err
 		}
 		if d.PurgedAt != nil {
+			return nil
+		}
+		if d.Status == store.DeployLive {
+			r.log().Error("a deploy claimed for purging is live, leaving its row alone",
+				"deploy", id, "site", d.SiteID)
 			return nil
 		}
 		was := d.Status

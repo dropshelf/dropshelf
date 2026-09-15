@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -153,17 +154,39 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	return affectedOrNotFound(res)
 }
 
-// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row. It names them
-// in the statement rather than taking a Site, so no column a caller read earlier can ride along:
-// the retention columns are not in this UPDATE at all. store.SiteRepo says what a publication reads
-// afterwards and why.
-func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row whose pointer
+// is still expectPrev. It names them in the statement rather than taking a Site, so no column a
+// caller read earlier can ride along: the retention columns are not in this UPDATE at all.
+// store.SiteRepo says what a publication reads afterwards, and what the pointer condition is for.
+//
+// IS is SQLite's null-safe comparison, so a nil expectPrev matches a row that points nowhere yet
+// and nothing else. It is the same test Postgres spells IS NOT DISTINCT FROM.
+//
+// A write that does not fire is two different facts, and telling them apart is what the read below
+// is for: a row that is gone or soft-deleted is ErrNotFound, which is what fails a flip whose site
+// was deleted while its deploy was running, and a row that is there with a different pointer is
+// false, which is the caller's race to answer. The read is only made on that path, so the firing
+// path is one statement as before.
+func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET current_deploy_id = ?, updated_at = ?
-		WHERE id = ? AND deleted_at IS NULL`, deployID, enc(at), id)
+		WHERE id = ? AND deleted_at IS NULL AND current_deploy_id IS ?`,
+		deployID, enc(at), id, nullStrPtr(expectPrev))
 	if err != nil {
-		return err
+		return false, err
 	}
-	return affectedOrNotFound(res)
+	fired, err := affected(res)
+	if err != nil || fired {
+		return fired, err
+	}
+	var found string
+	err = r.q.QueryRowContext(ctx, `SELECT id FROM sites WHERE id = ? AND deleted_at IS NULL`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, store.ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.

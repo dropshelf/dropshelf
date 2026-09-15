@@ -71,7 +71,9 @@ func (e *env) site(t *testing.T, slug string, expires *time.Time) *store.Site {
 // pointer once and a pin the next time, which is why there is a statement for this column alone.
 func (e *env) serving(t *testing.T, s *store.Site, d *store.Deploy) {
 	t.Helper()
-	require.NoError(t, e.st.Sites().SetCurrentDeploy(context.Background(), s.ID, d.ID, e.now))
+	fired, err := e.st.Sites().SetCurrentDeploy(context.Background(), s.ID, d.ID, s.CurrentDeployID, e.now)
+	require.NoError(t, err)
+	require.True(t, fired, "the fixture's pointer has to be the one the row holds")
 	s.CurrentDeployID = &d.ID
 	s.UpdatedAt = e.now
 }
@@ -560,4 +562,32 @@ func TestRunStopsOnContext(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Run did not stop")
 	}
+}
+
+// TestMarkPurgedRefusesALiveDeploy pins the backstop behind internal/deploy's own refusal. purged_at
+// on a live deploy says the objects behind the prefix a site is serving are gone, which is the one
+// state nothing downstream has an answer for, and the conditional write alone would not stop it: the
+// status this pass read is the status it would write from, so the condition fires happily.
+//
+// Reaching it takes a deploy that went live after the claim, which is the interleaving Publish now
+// refuses in the statement that writes. That is what makes this a backstop rather than a path, and
+// it is asserted here so a later change to either side cannot quietly remove it.
+func TestMarkPurgedRefusesALiveDeploy(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := e.site(t, "backstop", nil)
+	lease := e.now.Add(5 * time.Minute)
+	d := e.deployWithObjects(t, s, "01LIVEAGAIN", store.DeploySuperseded, &lease)
+	e.serving(t, s, d)
+	d.Status = store.DeployLive
+	require.NoError(t, e.st.Deploys().Update(ctx, d))
+
+	marked, err := e.r.markPurged(ctx, e.now, d.ID)
+	require.NoError(t, err, "a refusal is not an error: the pass goes on to the rest of its batch")
+	require.False(t, marked)
+	got, err := e.st.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.PurgedAt, "a live deploy is never stamped as purged")
+	require.Equal(t, store.DeployLive, got.Status)
+	require.NotNil(t, got.LeaseUntil, "and the row is left exactly as it was found")
 }

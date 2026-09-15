@@ -153,7 +153,9 @@ func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
 // cannot.
 func (f *fixture) pointAt(t *testing.T, site *store.Site, depID string) {
 	t.Helper()
-	require.NoError(t, f.st.Sites().SetCurrentDeploy(context.Background(), site.ID, depID, f.now))
+	fired, err := f.st.Sites().SetCurrentDeploy(context.Background(), site.ID, depID, site.CurrentDeployID, f.now)
+	require.NoError(t, err)
+	require.True(t, fired, "the fixture's pointer has to be the one the row holds")
 	site.CurrentDeployID = &depID
 }
 

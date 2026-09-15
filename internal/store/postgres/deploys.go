@@ -96,6 +96,23 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 	return affected(res)
 }
 
+// TransitionUnleased is Transition with the reaper's claim excluded in the same statement: the
+// stored row must hold no lease that is still live at now. store.DeployRepo says why the lease is
+// the only thing that says a finished version is being purged, and why this is a method of its own
+// rather than a condition on Transition.
+func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
+		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until <= $12)`,
+		append(deployArgs(d), string(from), ms(now))...)
+	if isUnique(err) {
+		return false, store.ErrConflict
+	}
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
 func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = $1 WHERE id = $2`, ms(until), id)
 	if err != nil {

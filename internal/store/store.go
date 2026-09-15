@@ -258,12 +258,25 @@ type SiteRepo interface {
 	// It is the only method that writes current_deploy_id, which is what lets internal/serve pair a
 	// deploy read with a row read and treat the two as one moment.
 	//
-	// Inside a transaction it does one more thing, and the flip depends on it: the statement takes
-	// the row's write lock, so a SetRetention that has not committed yet waits for that transaction
-	// and one that has is visible to a read made after this call. That is what lets a publication
-	// recompute the expiry window from the retention the row actually holds rather than from a copy
-	// read before the change.
-	SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error
+	// expectPrev is the pointer the caller read, and the statement compares the stored column against
+	// it null-safely, IS NOT DISTINCT FROM on Postgres and IS on SQLite, so a nil expects a row that
+	// points nowhere yet. The write fires only while the stored pointer is still that, and false is
+	// not an error: it is the fact that another writer moved the site between the caller's read and
+	// this, which every caller has an answer for.
+	//
+	// That condition is the site's half of "exactly one deploy per site may be live", and it is the
+	// half nothing else can supply. The deploy rows carry the other half, because live is a status at
+	// most one of them holds and every write of it is conditional; a site that has never published
+	// has no live row to exclude on, so two publications racing there meet nothing until this
+	// statement. Under READ COMMITTED the loser's UPDATE re-evaluates its condition against the
+	// winner's committed row and matches nothing.
+	//
+	// Inside a transaction it does one more thing, and the flip depends on it: a statement that fires
+	// takes the row's write lock, so a SetRetention that has not committed yet waits for that
+	// transaction and one that has is visible to a read made after this call. That is what lets a
+	// publication recompute the expiry window from the retention the row actually holds rather than
+	// from a copy read before the change.
+	SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error)
 	// SetRetention writes retention_days, expires_at and updated_at of a live row by id, and nothing
 	// else. A nil days is pinned retention, and a nil expiresAt goes with it. ErrNotFound when the row
 	// is missing or already soft-deleted.
@@ -349,6 +362,21 @@ type DeployRepo interface {
 	// returned, and what the condition buys there is the same thing: a row something else has moved
 	// is not written back from this copy.
 	Transition(ctx context.Context, d *Deploy, from DeployStatus) (bool, error)
+	// TransitionUnleased is Transition with one more condition in the same statement: the stored row
+	// must hold no lease that is still live at now. It reports false when it does, exactly as
+	// Transition reports false for a row whose status moved.
+	//
+	// A lease on a finished row is the reaper holding it for purging, and it is the only thing that
+	// says so: ClaimUnpurged leases the rows it claims and leaves their status alone, so a publish
+	// that read a version as ready or superseded a moment earlier would find that status unchanged
+	// and write live over a deploy whose objects are already being deleted. The status condition
+	// cannot see that and the caller's own read cannot either, because the claim can commit after it.
+	//
+	// It is a method of its own rather than a condition on Transition because a pending deploy holds
+	// a lease of its own, the one that says the upload is still its replica's, and its flip has to be
+	// able to write through it. So the two conditions belong to different callers: pending goes
+	// through Transition, and a publish of a kept version goes through this.
+	TransitionUnleased(ctx context.Context, d *Deploy, from DeployStatus, now time.Time) (bool, error)
 	RenewLease(ctx context.Context, id string, until time.Time) error
 	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
