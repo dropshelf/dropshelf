@@ -14,6 +14,19 @@ export function formatBytes(n: number): string {
   return `${v.toFixed(1)} ${units[i]}`
 }
 
+const utf8 = new TextEncoder()
+
+/**
+ * byteLength counts a string the way the server counts it. Every text cap in this API is a storage
+ * bound in bytes and not a typography rule, and Go's len() over a string is its UTF-8 bytes, so a
+ * check written against JavaScript's own string length would count a Norwegian or a CJK comment short
+ * and let a form say a body was fine that the server then refuses. One character is one to three
+ * bytes here, and this is the only place that difference is resolved.
+ */
+export function byteLength(s: string): number {
+  return utf8.encode(s).length
+}
+
 const grouped = new Intl.NumberFormat('en-US')
 
 /** formatCount groups thousands and adds a plural s to anything that is not exactly one. */

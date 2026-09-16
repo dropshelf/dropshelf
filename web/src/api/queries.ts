@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
+import type { Comment, Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -11,6 +11,10 @@ export const keys = {
   slug: (slug: string) => ['slug', slug] as const,
   versions: (slug: string) => ['versions', slug] as const,
   viewers: (slug: string) => ['viewers', slug] as const,
+  comments: (slug: string) => ['comments', slug] as const,
+  bookmarks: ['bookmarks'] as const,
+  user: (id: string) => ['user', id] as const,
+  userSites: (id: string, q: string) => ['userSites', id, q] as const,
 }
 
 const enc = encodeURIComponent
@@ -226,6 +230,86 @@ export function useDeleteSite(slug: string) {
       qc.removeQueries({ queryKey: keys.site(slug) })
       await qc.invalidateQueries({ queryKey: ['sites'] })
     },
+  })
+}
+
+/**
+ * A reaction is one PUT or DELETE answered with a 204 and nothing else, so every cache that shows the
+ * site is invalidated rather than patched: the count is the server's to say, since two people can
+ * like at once and an optimistic guess would show a number nobody else's screen agrees with.
+ *
+ * Neither request carries a body, and neither needs one: the routes take no body, and the CSRF rule
+ * the session is checked by is about the media type rather than about content, which api() declares
+ * for a PUT whether or not there is anything to send. Sending {} instead would satisfy that rule and
+ * misdescribe the request.
+ *
+ * The keys are deliberately three: a site is on the home list, on its own page, and on a member's
+ * profile listing, and a like made on any one of those has to move the count on the other two.
+ */
+export function useSetLike(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/like`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['sites'] }),
+        qc.invalidateQueries({ queryKey: keys.site(slug) }),
+        qc.invalidateQueries({ queryKey: ['userSites'] }),
+      ]),
+  })
+}
+
+/**
+ * useSetBookmark is useSetLike with one more key. A bookmark is private to the member who made it and
+ * appears in nobody else's answer, so nothing shared moves here; what does move is the caller's own
+ * bookmarks listing, which is why keys.bookmarks is invalidated too.
+ */
+export function useSetBookmark(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/bookmark`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['sites'] }),
+        qc.invalidateQueries({ queryKey: keys.site(slug) }),
+        qc.invalidateQueries({ queryKey: keys.bookmarks }),
+        qc.invalidateQueries({ queryKey: ['userSites'] }),
+      ]),
+  })
+}
+
+/**
+ * useComments pages one site's thread, oldest first. retry is off for the reason its neighbours have
+ * one: the likeliest failure is a 404 for a site that has gone or was never visible, and repeating it
+ * three times behind a growing delay only postpones the sentence that says so.
+ */
+export function useComments(slug: string) {
+  return useInfiniteQuery({
+    queryKey: keys.comments(slug),
+    retry: false,
+    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/sites/${enc(slug)}/comments` + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useAddComment posts one comment. The site is invalidated as well as the thread, because the comment
+ * count lives on the site and is what the row and the page show.
+ */
+export function useAddComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: string) => api<Comment>(`/api/v1/sites/${enc(slug)}/comments`, { method: 'POST', body: { body } }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), qc.invalidateQueries({ queryKey: keys.site(slug) })]),
+  })
+}
+
+export function useDeleteComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/v1/sites/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), qc.invalidateQueries({ queryKey: keys.site(slug) })]),
   })
 }
 

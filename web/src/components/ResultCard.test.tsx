@@ -5,7 +5,7 @@ import type { Deploy, Site } from '../api/types'
 import ResultCard from './ResultCard'
 import { renderApp } from '../test/render'
 
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: '2026-09-14T12:00:00Z', currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: '2026-09-14T12:00:00Z', currentDeploy: null, createdAt: '', updatedAt: '' }
 const deploy: Deploy = { id: 'D', status: 'live', fileCount: 12, totalBytes: 183422, source: 'web', createdAt: '' }
 
 afterEach(() => vi.unstubAllGlobals())
@@ -92,7 +92,7 @@ test('a deploy with one file and no warnings still reads correctly', () => {
 // Publish now asks for. Nothing about the address changed, so offering Open and Copy would send the
 // reader to the version that was already there and tell them nothing about the one they just made.
 test('a draft says it is not live and points at the site page', () => {
-  const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+  const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
   const deploy = { id: 'D', status: 'ready' as const, fileCount: 2, totalBytes: 10, source: 'web' as const, createdAt: '' }
   renderApp(<ResultCard site={site} deploy={deploy} warnings={[]} onAgain={() => {}} />)
   expect(screen.getByText(/uploaded as a draft/i)).toBeInTheDocument()
@@ -103,7 +103,7 @@ test('a draft says it is not live and points at the site page', () => {
 // The name goes into a path, and a slug is a subdomain label rather than a path segment, so the one
 // thing that could ever need escaping is escaped rather than trusted to be absent.
 test('a draft of a site whose name would need escaping still links to it', () => {
-  const site = { slug: 'a b', url: 'https://x.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+  const site = { slug: 'a b', url: 'https://x.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
   const deploy = { id: 'D', status: 'ready' as const, fileCount: 2, totalBytes: 10, source: 'web' as const, createdAt: '' }
   renderApp(<ResultCard site={site} deploy={deploy} warnings={[]} onAgain={() => {}} />)
   expect(screen.getByRole('link', { name: /publish it from the site page/i })).toHaveAttribute('href', '/sites/a%20b')
@@ -111,7 +111,7 @@ test('a draft of a site whose name would need escaping still links to it', () =>
 
 // A draft collects the same warnings a published deploy does, and Deploy another is the same way on.
 test('a draft still shows its warnings and offers Deploy another', async () => {
-  const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+  const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
   const deploy = { id: 'D', status: 'ready' as const, fileCount: 2, totalBytes: 10, source: 'web' as const, createdAt: '' }
   const onAgain = vi.fn()
   renderApp(<ResultCard site={site} deploy={deploy} warnings={['No index.html at the top level.']} onAgain={onAgain} />)

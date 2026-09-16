@@ -5,7 +5,7 @@ import DeleteDialog from './DeleteDialog'
 import { renderApp } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
-const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 
 test('names the site, warns, deletes on confirm and shows a 409 inline', async () => {
   let status = 204

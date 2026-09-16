@@ -4,7 +4,7 @@ import { expect, test } from 'vitest'
 import Header from './Header'
 import { renderApp } from '../test/render'
 
-const alice = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
+const alice = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: '', avatarUrl: null }
 
 test('shows the user and the account menu with tokens, docs and a sign-out form', async () => {
   renderApp(<Header user={alice} authProvider="oidc" />)

@@ -40,7 +40,7 @@ function problemFrom(text: string, status: number, statusText: string): Problem 
   return { type: 'about:blank', title: statusText || `HTTP ${status}`, status }
 }
 
-export type JsonInit = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal }
+export type JsonInit = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal }
 
 /**
  * api sends one JSON request with the session cookie and turns every non-2xx answer into ApiError.

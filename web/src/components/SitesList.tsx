@@ -98,6 +98,7 @@ export default function SitesList({ all, me }: { all: boolean; me: User }) {
                 <th scope="col" className={th}>Files</th>
                 <th scope="col" className={th}>Expiry</th>
                 <th scope="col" className={th}>Last deploy</th>
+                <th scope="col" className={th}>Reactions</th>
                 <th scope="col" className={th}>
                   <span className="sr-only">Actions</span>
                 </th>

@@ -48,8 +48,8 @@ function held(v: unknown): [Route, () => void] {
 }
 /** settle lets every answer already delivered finish being processed and rendered. */
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
-const arman = { id: 'A', email: 'a@example.com', name: 'Arman', admin: false }
-const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 } }
+const arman = { id: 'A', email: 'a@example.com', name: 'Arman', admin: false, bio: '', avatarUrl: null }
+const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 }, social: { maxCommentBytes: 4096 }, profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 } }
 
 test('a 401 shows the signed-out screen with a login link back to here', async () => {
   vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': problem(401, 'Unauthorized') }))
@@ -88,7 +88,7 @@ test('a signed-in user sees the header, and the open-access banner in none mode'
 })
 
 test('the shell routes to each page, and an unknown path offers the way back', async () => {
-  const lunch = { slug: 'lunch', url: 'https://lunch.drop.localhost', owner: arman, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+  const lunch = { slug: 'lunch', url: 'https://lunch.drop.localhost', owner: arman, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
   vi.stubGlobal('fetch', fakeFetch({
     '/api/v1/me': json(arman),
     '/api/v1/instance': json(instance),

@@ -22,13 +22,13 @@ let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
 const files = summarize([{ path: 'index.html', file: new File(['x'], 'index.html') }])
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 const pending: Deploy = { id: 'D', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 1, site }
 const accepted: DeployAccepted = { deploy: pending, site }
 // The signed-in reader, whom the shell has always loaded by the time a deploy runs. The site above
 // is owned by A, so this is its owner.
-const me: User = { id: 'A', email: 'a', name: 'A', admin: false }
+const me: User = { id: 'A', email: 'a', name: 'A', admin: false, bio: '', avatarUrl: null }
 
 /** deferred is a promise the test settles by hand, so each phase can be observed while it is on. */
 function deferred<T>() {

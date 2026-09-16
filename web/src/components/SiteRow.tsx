@@ -3,6 +3,7 @@ import type { Owner, Site, User } from '../api/types'
 import { expiryOf, relative } from '../lib/expiry'
 import { formatBytes, formatCount } from '../lib/format'
 import ExpiryMark from './ExpiryMark'
+import ReactionButtons from './site/ReactionButtons'
 import Button from './ui/Button'
 
 // The columns that are a measurement rather than a sentence never wrap: "Expires in 7 days" broken
@@ -68,6 +69,11 @@ export default function SiteRow({ site, me, showOwner, onRetention, onDelete, on
         <ExpiryMark expiry={expiryOf(site)} />
       </td>
       <td className={`${cell} text-muted`}>{dep ? relative(new Date(), new Date(dep.createdAt)) : ''}</td>
+      {/* Every reader who can see the row can react to it, manager or not, which is why this cell is
+          outside the canManage branch below. */}
+      <td className={cell}>
+        <ReactionButtons site={site} />
+      </td>
       <td className="whitespace-nowrap py-2 pr-3 text-right">
         {canManage && (
           <div className="flex justify-end gap-1">

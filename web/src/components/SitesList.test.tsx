@@ -6,13 +6,14 @@ import { renderApp } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
-const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
+const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: '', avatarUrl: null }
 const admin = { ...me, id: 'ADMIN', admin: true }
 const soon = new Date(Date.now() + 3 * 3600_000).toISOString()
 const site = (slug: string, ownerId = 'A') => ({
   slug,
   url: `https://${slug}.drop.example.com`,
   owner: { id: ownerId, email: `${ownerId.toLowerCase()}@example.com`, name: ownerId },
+  social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false },
   retention: '7d',
   expiresAt: soon,
   currentDeploy: { id: 'D', status: 'live', fileCount: 3, totalBytes: 2048, source: 'web', createdAt: new Date().toISOString() },
@@ -30,6 +31,8 @@ const instance = {
   limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
   deploy: { keepHistory: 5 },
+  social: { maxCommentBytes: 4096 },
+  profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
 }
 
 function stubSites(pages: Record<string, unknown>) {

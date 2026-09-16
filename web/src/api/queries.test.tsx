@@ -26,6 +26,7 @@ const site = (retention: string) => ({
   url: 'http://lunch-votes.drop.localhost',
   owner: { id: 'A', email: 'a@example.com', name: 'Arman' },
   visibility: 'public',
+  social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false },
   retention,
   // The expiry the server derived from the policy travels with the retention, and it is the other
   // half of what a detail screen with a stale cache goes on showing.
