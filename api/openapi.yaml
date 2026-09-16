@@ -458,7 +458,7 @@ components:
             scheme: bearer
             type: http
         session:
-            description: 'The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the control plane''s origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin.'
+            description: 'The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the control plane''s origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. POST, PUT and PATCH must declare Content-Type: application/json or application/zip on top of that, whether or not they carry a body; DELETE is held to the Origin rule alone.'
             in: cookie
             name: __Host-dropshelf_session
             type: apiKey
@@ -1039,7 +1039,7 @@ paths:
             summary: Redeploy a site from a zip
     /api/v1/sites/{slug}/deploys/{id}/publish:
         post:
-            description: 'Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. There is no body; a caller using the session cookie must still send Content-Type: application/json, which is the CSRF rule for every unsafe method.'
+            description: 'Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. There is no body; a caller using the session cookie must still send Content-Type: application/json, because the CSRF check requires a declared media type on POST, PUT and PATCH.'
             operationId: publishVersion
             parameters:
                 - description: The site.

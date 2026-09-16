@@ -45,8 +45,8 @@ type Reaper struct {
 	// no grace, and like GracePeriod it is the wiring's job to set it.
 	PurgeGrace time.Duration
 	// KeepHistory is how many finished, non-live versions each site keeps besides the live one
-	// (design 2026-09-14 section 6.5). Zero is v0: every superseded or ready deploy goes once the
-	// grace period has passed.
+	// (design 2026-09-14 section 6.5). Zero keeps none: every superseded or ready deploy goes once
+	// the grace period has passed, a draft the author has not published included.
 	KeepHistory int
 	LeaseTTL    time.Duration
 	Batch       int

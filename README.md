@@ -67,7 +67,8 @@ in this repository.
 - `GET /openapi.json` is the OpenAPI 3.1 document generated from the route table, and `GET /docs`
   renders it. `GET /llms.txt` points at the other two.
 
-The whole lifecycle is three calls with a personal access token:
+The whole lifecycle is three calls with a personal access token, and drafts, versions, rename and
+visibility have their own sections further down the guide:
 
 ```bash
 curl -sS -X POST "$DROPSHELF_URL/api/v1/sites?slug=lunch-votes&retention=30d" \
@@ -101,8 +102,10 @@ entirely from the environment with no file at all, and secrets never go in the f
 `sites/<siteId>/<deployId>/` in the bucket, writes a manifest beside them, and then flips the site's
 `current_deploy_id` in one transaction. Nothing is ever overwritten in place, so the object cache and
 the manifest cache need no invalidation, a 304 is answered from the manifest without touching the
-bucket, and the previous version keeps serving until the new one is live. The old deploy's objects
-are deleted by the reaper a grace period later.
+bucket, and the previous version keeps serving until the new one is live. An upload sent with
+`publish=false` finishes as a draft instead, and any kept version can be made live again, so the
+pointer may move backwards as well as forwards. The old deploy's objects are deleted by the reaper
+once the site holds more than `deploy.keepHistory` finished versions and a grace period has passed.
 
 **Two caches per replica.** Parsed manifests stay in memory, because the handler consults one on
 every request to resolve the path and answer a 304 or a 404 without touching the bucket. Object
@@ -132,7 +135,8 @@ flag are dropped.
 `expires_at` that every redeploy recomputes from the deploy time. A background reaper runs every
 `reaper.interval` and does four things: expires sites whose window has closed, purges the objects and
 rows of sites that are soft-deleted, fails pending deploys whose lease has lapsed because the replica
-holding them died, and deletes the objects of superseded deploys once the grace period has passed.
+holding them died, and deletes the objects of finished versions beyond the newest
+`deploy.keepHistory` per site once the grace period has passed.
 Every step claims its rows with a leased `UPDATE ... RETURNING`, so several replicas can run the
 reaper without doing each other's work twice.
 
@@ -161,7 +165,11 @@ The defences that carry the most weight, in order:
   (spec 9.3). So disabling a user, or changing their admin flag, takes effect at once on the replica
   that made the change and within 30 seconds on every other one.
 - **Slug lookup happens after authentication,** so an unauthenticated client learns nothing about
-  which names exist.
+  which names exist. A signed-in one is still told that a name is taken, whoever holds it and
+  whatever its visibility, because the name is taken.
+- **Preview cookies are host-only and manager-only.** The site host honours
+  `__Host-dropshelf_preview` only for the site's owner or an admin and only for that site's own
+  deploys, so a sibling site can neither plant one nor benefit from one.
 - **Tokens** are shown once, stored as a SHA-256 hash, always expire, are prefixed `odp_` so secret
   scanners recognise them, and are revocable.
 - **Zip handling** caps the compressed size, the per-file and total uncompressed size and the entry
@@ -184,8 +192,9 @@ for word, cross references included, because a shortened accepted risk is a diff
   prerequisite.
 - **SVG files can contain scripts.** They execute in the site's own origin, the same as any HTML the
   same author could upload.
-- **Any authenticated user can read any site's metadata and content.** That is the organisation trust
-  model by design.
+- **Any authenticated user can read any public site's metadata and content.** A site's owner can make
+  it private, or restricted to named addresses, and the site host and the API then answer such a site
+  as an unknown name to anyone else. That, and the trust model for public sites, is by design.
 - **Slug takeover.** A freed slug can be re-registered by anyone immediately (D19), so a circulated
   link may start pointing at someone else's content. The trust model accepts this.
 - **Cross-domain embeds** cannot log in inside the frame (section 9.2).

@@ -179,7 +179,7 @@ func operations() map[string]operation {
 			responses:   object{"200": response("Every deploy, newest first. Complete, not a page.", ref("VersionPage")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
 		"publishVersion": {summary: "Make a version the live one",
 			description: "Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. " +
-				"There is no body; a caller using the session cookie must still send Content-Type: application/json, which is the CSRF rule for every unsafe method.",
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json, because the CSRF check requires a declared media type on POST, PUT and PATCH.",
 			params: []object{pathParam("slug", "The site."), pathParam("id", "The deploy id from listVersions.")},
 			responses: object{"200": response("The site, now serving that version.", ref("Site")), "401": unauthorized, "403": forbiddenOwner,
 				"404": problem("Unknown slug, or a deploy that is not this site's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, or the site changed while publishing."),
@@ -258,7 +258,9 @@ func components(sessionCookie string) object {
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookie,
 				"description": "The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, " +
 					"because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the " +
-					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin."},
+					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. " +
+					"POST, PUT and PATCH must declare Content-Type: application/json or application/zip on top of that, whether or not " +
+					"they carry a body; DELETE is held to the Origin rule alone."},
 		},
 		"schemas": object{
 			"Problem": schema([]string{"type", "title", "status"}, object{

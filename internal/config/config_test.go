@@ -58,7 +58,7 @@ func TestParseKeepHistory(t *testing.T) {
 
 	c, err = Parse([]byte(head+"deploy: { keepHistory: 0 }\n"), noEnv)
 	require.NoError(t, err)
-	require.Equal(t, 0, c.Deploy.KeepHistory, "zero is the v0 behaviour, not an absent value")
+	require.Equal(t, 0, c.Deploy.KeepHistory, "zero is a count the file named, not an absent value")
 
 	_, err = Parse([]byte(head+"deploy: { keepHistory: -1 }\n"), noEnv)
 	require.ErrorContains(t, err, "deploy.keepHistory must be 0 or more")

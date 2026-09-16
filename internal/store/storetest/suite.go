@@ -1360,7 +1360,7 @@ func testKeptVersions(t *testing.T, open Opener) {
 	require.Equal(t, v1.ID, again[0].ID)
 	require.True(t, again[0].LeaseUntil.Equal(relet))
 
-	// keep 0 is v0's behaviour: every candidate past the cutoff, the draft included, minus the one
+	// keep 0 keeps nothing: every candidate past the cutoff, the draft included, minus the one
 	// whose lease still stands. The live deploy is never a candidate, nor is the failed one under
 	// these statuses, nor the purged one under any.
 	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(time.Minute), 0, 10)

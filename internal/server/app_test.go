@@ -265,7 +265,7 @@ func TestBuildWiresTheInstanceDocumentFromTheConfig(t *testing.T) {
 }
 
 // A reaper whose KeepHistory is left at its zero value purges every superseded and ready version
-// past the grace period, which is the v0 behaviour and not what an unconfigured instance promises.
+// past the grace period, drafts included, which is not what an unconfigured instance promises.
 // devConfig names no keepHistory, so this is what a plain configuration file actually runs with, and
 // the instance answer has to report the same number the reaper enforces.
 func TestBuildWiresKeepHistoryFromTheConfig(t *testing.T) {

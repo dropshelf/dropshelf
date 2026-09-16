@@ -633,7 +633,8 @@ func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
 	got, _ = e.st.Deploys().Get(ctx, v2.ID)
 	require.Equal(t, store.DeploySuperseded, got.Status, "the row stays as history")
 
-	// keepHistory 0 is v0: every superseded or ready version past the grace goes.
+	// keepHistory 0 keeps none: every superseded or ready version past the grace goes, the draft
+	// with them, which is the cost of that setting.
 	e.r.KeepHistory = 0
 	require.NoError(t, e.r.RunOnce(ctx))
 	for _, gone := range []*store.Deploy{v2, draft} {

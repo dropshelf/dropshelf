@@ -93,9 +93,13 @@ the answer is about the name you have finished typing. Under the field you will 
 | Use 1 to 63 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen. | The field itself can see the name breaks the rule, so it says the rule. |
 | That name could not be checked, so the server may still refuse it. | The availability request failed. Deploy is not blocked: the server decides in the end. |
 
+If the name is taken, the form offers up to three free ones under it, each your name with a number on
+the end. Click one to take it. A reserved or invalid name gets none, because a number on the end does
+not make a reserved word free.
+
 The name becomes the whole hostname, `<name>.drop.example.com`, which the field shows the domain part
-of beside it. Names cannot be changed later. A name freed by a delete or an expiry is immediately
-available to anyone.
+of beside it. It can be changed later, from the site's own page. A name freed by a delete, a rename or
+an expiry is immediately available to anyone.
 
 ### Choosing how long it lives
 
@@ -111,6 +115,29 @@ it, **Pinned**. Each chip is a real radio button, so arrow keys move between the
 
 Below the chips a line previews the outcome: "Expires 15 Sep 2026, 10:04" for a dated policy, or
 "Never expires while pinned".
+
+### Who can see it, and publishing later
+
+Below the retention chips is a **Visibility** selector with three values:
+
+| What it says | Who can open the site |
+| --- | --- |
+| Public: every member can open it | Anyone signed in to this instance. This is the default, and what a new site gets if you do not touch the selector. |
+| Restricted: only people you add | You, admins, and the addresses you invite from the site's own page after it is published. |
+| Private: only you and admins | You and admins, nobody else. |
+
+To anyone else, a restricted or private site is not refused, it is unknown: the address answers the
+same "No site at this address" page an unused name gets, and the site is absent from their list. The
+name is still taken, so the availability check tells them so if they type it.
+
+Under that is a checkbox, ticked by default: **"Publish now. Unticked, this upload is kept as a draft
+you can preview and publish from the site page."** Unticked, the upload runs to the end and then
+stops short of going live, so visitors keep seeing whatever was serving before, and a site whose
+first upload was a draft shows its holding page. You publish the draft yourself, from the site page
+described below.
+
+The update page does not ask about visibility, because visibility belongs to the site rather than to
+one upload, and its page is where you change it. The publish checkbox is offered there as well.
 
 Then press **Deploy**. **Cancel**, or the **Choose something else** link beside the file summary,
 puts you back at the drop zone.
@@ -132,6 +159,12 @@ size, any warnings, and three controls: **Open in a new tab**, **Copy URL**, and
 The address is on screen as selectable text as well as inside the link, so a browser that refuses
 clipboard access still leaves you something to copy by hand. **Copy URL** briefly becomes "Copied",
 or "Copy did not work" if the browser refused.
+
+An upload with **Publish now** unticked gets an amber card headed **"Uploaded as a draft"** instead,
+with the same address, file count and size, and "Nothing changed for visitors. Preview it and make it
+live when you are ready." Open and Copy are not offered on it, because the address is still serving
+the old version and they would tell you nothing about the one you just made. In their place is
+**Publish it from the site page**, next to **Deploy another**.
 
 ### When it does not go to plan
 
@@ -247,6 +280,55 @@ What a visitor sees after a delete: for a short window the address answers a pag
 was deleted"** naming the date, and once the server has purged the row, which is a few seconds later
 plus however long until the next reaper pass, the generic **"No site at this address"** page. Both
 are 404s, and neither reloads itself.
+
+### The site page
+
+Every row carries a **Details** link beside the address, and it opens that site's own page: the
+address, who owns it, the expiry and when it last published, and below that the versions. Anyone who
+can see the site can open the page. Rename, visibility and the version actions appear only if the
+site is yours or you are an admin, which is the same split the server makes: it refuses those actions
+to everyone else, so offering them would be offering something that cannot work. **Rename** and
+**Upload a new version** sit under the heading, the second going to the same update page the list's
+**Update** button opens. **Back to your sites** returns you to the list.
+
+A site you may not see reads the same as one that is not there: "There is no site called `<name>`
+that you can see. It may have been deleted, expired, renamed or made private." The page names all
+four, because the server does not tell it which of them happened.
+
+**Rename** opens a dialog headed "Rename `<name>`", with "The old address stops working at once;
+anyone can take the old name." under it. The **New name** field checks as you type exactly as the
+deploy form's does, with the same sentences and the same numbered suggestions under a taken name.
+**Save** is only available once a name that is not the current one has come back available, or once
+the check has failed outright, in which case the server has the last word. After a save the page
+moves to the new name's address, because the old one no longer names a site.
+
+**Who can see it** is the same three choices the deploy form offers, worded for a site that already
+exists, and changing the selector saves at once. Choose **Restricted** and an **Invite by email**
+field appears with **Add viewer**, and under it the addresses already invited. With nobody invited
+the list reads "Nobody has been invited yet, so only you and admins can open it." An invitee who has
+never signed in to this instance is listed with "(has not signed in yet)": the invitation is by
+address, and it takes effect at that person's first sign-in, not before. **Remove** beside an address
+withdraws it.
+
+**Versions** is a table of every deploy of the site, newest first, with the columns **Uploaded**,
+**By**, **Source**, **Size** and **State**. Uploaded is relative ("4 hours ago"), By is the address
+that sent it, Source is **Dashboard** or **API**, Size is the file count and the total bytes, and
+State is one of Live, Draft, Previous, Uploading, Failed, or **No longer available** for a version
+whose files the instance has since deleted. A failed version says why after the word.
+
+Two actions sit on the rows. **Preview** opens the site's own address in a new tab showing that
+version to you and nobody else; visitors go on seeing the live one. A preview lasts an hour, or until
+you use the **stop previewing** link under the table, which is the only way back, because the preview
+is a cookie the site host owns and this page cannot clear. **Make live** publishes that version: it
+becomes what the address serves, the version it replaced becomes Previous, and the expiry clock
+restarts as it does for any deploy. It is offered on a draft and on a previous version, not on the
+live one and not on one that is no longer available.
+
+Above the table a line says how many versions are kept: "Besides the live one, the newest 5 versions
+are kept." on a default instance, or "Only the live version is kept on this instance, so there is no
+older one to go back to." where the operator keeps none. Beyond that count the files of the oldest go
+a grace period later, and the row stays behind saying **No longer available**, which is history
+rather than an error. Such a version can be neither previewed nor made live.
 
 ### Tokens
 
