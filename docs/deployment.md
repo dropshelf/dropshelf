@@ -684,6 +684,17 @@ There is no fallback to the old in-memory cache, by decision;
 moved: `deploy/dev/config.yaml` adds `cache.dir: .dropshelf-dev/cache` beside the spool, the blob root
 and the database file, which stay where they were.
 
+**Version history is on by default, from the release that adds it.** An instance that upgrades with no
+`deploy.keepHistory` key in its configuration starts keeping up to five finished versions per site
+besides the live one, drafts included, where it used to keep the live one alone. Nothing fails and
+nothing has to be added, but storage grows with it: a site whose author uploads often costs up to six
+times what it did, bounded by how many versions that author uploads and by
+`deploy.supersededGracePeriod`, after which everything beyond the kept count is purged. To keep the
+old storage profile, set `deploy.keepHistory: 0` (`DROPSHELF_DEPLOY_KEEP_HISTORY=0`) with the upgrade.
+Read what that costs in section 6 first, because the same ranking covers drafts: with `0` an
+unpublished draft is purged once `deploy.supersededGracePeriod` has passed since it finished
+uploading, which in practice turns drafts off.
+
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once
 serialise and the second finds nothing to do. To keep schema changes out of the serving path instead,

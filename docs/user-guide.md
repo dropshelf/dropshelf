@@ -312,7 +312,8 @@ field appears with **Add viewer**, and under it the addresses already invited. W
 the list reads "Nobody has been invited yet, so only you and admins can open it." An invitee who has
 never signed in to this instance is listed with "(has not signed in yet)": the invitation is by
 address, and it takes effect at that person's first sign-in, not before. **Remove** beside an address
-withdraws it.
+withdraws it. A site shared this way does not appear in an invitee's own list of sites yet, so send
+them its address, which is how they open it.
 
 **Versions** is a table of every deploy of the site, newest first, with the columns **Uploaded**,
 **By**, **Source**, **Size** and **State**. Uploaded is relative ("4 hours ago"), By is the address
