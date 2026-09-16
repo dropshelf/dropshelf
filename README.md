@@ -272,8 +272,9 @@ warning to an `npm ci` failure by `web/.npmrc`'s `engine-strict=true`, and the D
 and CI's web job use the same major. `engines` on its own is only a warning, which is exactly the
 quiet drift the pin exists to prevent.
 
-The implementation plans that built v0 are under `docs/plans/`, and each ends with a record of what
-was decided during execution and what was left for v1.
+The implementation plans that built v0 and everything after it are written and executed locally, at
+`docs/plans/`, and are not carried in the history. What they decided lives in the design documents
+under `docs/design/`, which the code cites by section, and in the commits themselves.
 
 ## License
 
