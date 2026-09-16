@@ -15,7 +15,7 @@ var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 // NotFoundData feeds the branded 404 page. Every field is HTML-escaped by html/template.
 type NotFoundData struct {
 	Slug         string
-	Reason       string // unknown, expired, deleted, failed, path
+	Reason       string // unknown, expired, deleted, failed, unpublished, path
 	When         string
 	DashboardURL string
 }

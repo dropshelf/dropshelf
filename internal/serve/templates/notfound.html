@@ -31,6 +31,9 @@
        and not when anything was published, and no talk of a deletion, because nobody performed one. */}}
   <h1>Nothing was published here</h1>
   <p>The deploy that would have published <code>{{.Slug}}</code> failed, so there is nothing to serve.</p>
+{{else if eq .Reason "unpublished"}}
+  <h1>This site is not published yet</h1>
+  <p><code>{{.Slug}}</code> has a version uploaded as a draft and nothing published. Its owner chooses which version is live from the dashboard.</p>
 {{else}}
   <h1>No site at this address</h1>
   <p>Nothing has been deployed as <code>{{.Slug}}</code>.</p>

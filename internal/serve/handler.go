@@ -57,6 +57,9 @@ func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
 type Config struct {
 	DashboardURL   string
 	MaxObjectBytes int64
+	// Secure is whether the instance is served over https, which decides the preview cookie's prefix
+	// and Secure flag, the same rule auth.CookieName applies.
+	Secure bool
 }
 
 // SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
@@ -71,6 +74,8 @@ type Config struct {
 type SiteReader interface {
 	Site(ctx context.Context, siteID string) (*store.Site, error)
 	NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error)
+	// Deploy reads one deploy by id, for the preview cookie's check. store.ErrNotFound when missing.
+	Deploy(ctx context.Context, id string) (*store.Deploy, error)
 }
 
 // StoreSiteReader is the one implementation of SiteReader, over the metadata store. internal/server
@@ -106,6 +111,13 @@ func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*stor
 		return nil, store.ErrNotFound
 	}
 	return &deps[0], nil
+}
+
+// Deploy reads one deploy row by primary key, which is what the preview cookie is checked against.
+// It is never cached: the check has to see a purge or a status change the moment it lands, and it
+// runs only on requests that carry the cookie, which is owner traffic.
+func (s StoreSiteReader) Deploy(ctx context.Context, id string) (*store.Deploy, error) {
+	return s.deploys.Get(ctx, id)
 }
 
 // Handler serves site hosts.
@@ -204,21 +216,52 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if h.answerFromRow(w, slug, site, now) {
 		return
 	}
-	if site.CurrentDeployID == nil {
-		// The one state a row does not settle on its own. nothingServing establishes it from two
-		// observations of its own and answers, or hands back the row it read when that row is further
-		// along than the cached one. What comes back has a deploy serving and is neither deleted nor
-		// expired, which is why the steps below can read it the way they read any other live row.
-		site = h.nothingServing(w, r, slug, site.ID, p.UserID, now)
-		if site == nil {
-			return
+
+	// The two reserved preview paths, handled before anything static (design 2026-09-14 section 6.4).
+	// They sit behind the visibility check above so that a stranger learns nothing from them, and
+	// ahead of everything else because no upload may hold a path under _dropshelf/, so nothing a site
+	// serves can be shadowed by putting them here.
+	if isPreviewPath(r.URL.Path) {
+		h.preview(w, r, p.UserID, slug, site)
+		return
+	}
+	// The deploy this request serves is the live one unless a manager's preview cookie names another
+	// (design 2026-09-14 section 6.4). The preview is decided before the nothing-serving branch so
+	// that a draft on a site that has never published can be looked at.
+	//
+	// It does not weaken either visibility check. Only a manager previews, and CanManage is a subset
+	// of CanView: internal/access.CanView answers yes to a manager before it looks at anything else,
+	// so nobody sees through this cookie what they would be refused without it. The row the manager
+	// is judged on is the cached one, which is the row ServeHTTP's own check used; the deploy it
+	// names is re-read from the store on every request, so a purge or a foreign deploy is caught at
+	// once. When a preview is running the nothing-serving branch is skipped and with it the re-read
+	// row's own check, which is sound for the same reason: managing a site does not depend on the
+	// fields that branch re-reads, and nothing but a manager gets past previewedDeploy.
+	deployID, err := h.previewedDeploy(w, r, p.UserID, site)
+	if err != nil {
+		h.log.Error("preview cookie could not be checked", "slug", slug, "error", err)
+		h.unavailable(w)
+		return
+	}
+	previewing := deployID != ""
+	if !previewing {
+		if site.CurrentDeployID == nil {
+			// The one state a row does not settle on its own. nothingServing establishes it from two
+			// observations of its own and answers, or hands back the row it read when that row is further
+			// along than the cached one. What comes back has a deploy serving and is neither deleted nor
+			// expired, which is why the steps below can read it the way they read any other live row.
+			site = h.nothingServing(w, r, slug, site.ID, p.UserID, now)
+			if site == nil {
+				return
+			}
 		}
+		deployID = *site.CurrentDeployID
 	}
 
 	// Step 3: manifest.
-	m, err := h.manifests.Get(r.Context(), site.ID, *site.CurrentDeployID)
+	m, err := h.manifests.Get(r.Context(), site.ID, deployID)
 	if err != nil {
-		h.log.Error("manifest fetch failed", "slug", slug, "deploy", *site.CurrentDeployID, "error", err)
+		h.log.Error("manifest fetch failed", "slug", slug, "deploy", deployID, "error", err)
 		h.unavailable(w)
 		return
 	}
@@ -238,16 +281,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// http.Redirect writes a short HTML body of its own, so the redirect is a site-host response
 		// like any other and carries the same ban on sniffing.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// A redirect is drawn from the previewed manifest like any other answer, so it carries the
+		// preview's headers too: another version may not redirect this path at all.
+		if previewing {
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Dropshelf-Preview", deployID)
+		}
 		http.Redirect(w, r, loc, http.StatusFound)
 		return
 	}
 	if res.Path == "" {
+		// The page says only that this site has no such path, so there is no version-specific content
+		// on it and RenderNotFound's private, no-cache is what it keeps. The preview header is still
+		// set, because which paths exist is the previewed version's answer and not the live one's.
+		if previewing {
+			w.Header().Set("X-Dropshelf-Preview", deployID)
+		}
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "path", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 
 	// Steps 5 and 6: headers, preconditions, body.
-	key := deploy.ObjectKey(site.ID, *site.CurrentDeployID, res.Path)
+	key := deploy.ObjectKey(site.ID, deployID, res.Path)
 	etag := `"` + res.Entry.SHA256 + `"`
 	hdr := w.Header()
 	// Setting the type from the manifest is what keeps ServeContent from sniffing, and a sniff would
@@ -257,6 +312,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Cache-Control", "private, no-cache")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", referrerPolicy)
+	// A previewed body is one person's view of a version nobody else is being shown, so it is never
+	// stored, not even by that person's own browser, and it names the version it came from. These
+	// lines are here rather than in each branch below because every answer that follows, the 304, the
+	// custom 404 and the object itself, is drawn from the previewed manifest and needs both.
+	if previewing {
+		hdr.Set("Cache-Control", "private, no-store")
+		hdr.Set("X-Dropshelf-Preview", deployID)
+	}
 
 	if res.Custom404 {
 		h.serveCustom404(w, r, key, res.Entry)
@@ -500,6 +563,11 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// on its way. It is a 404 with the reason on it rather than a 503 that invites a retry no
 		// deploy will answer.
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "failed", DashboardURL: h.cfg.DashboardURL})
+	case m.newest.Status == store.DeployReady:
+		// A draft and nothing published: the author uploaded with publish=false and has not chosen a
+		// version yet. It is a 404 with the reason on it, because there is nothing to wait for, and
+		// the author previews it through the reserved path rather than through this page.
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unpublished", DashboardURL: h.cfg.DashboardURL})
 	default:
 		// Superseded is the only status left, and nothing this server knows explains it: a deploy is
 		// superseded by a newer one, so a superseded deploy being the newest is a contradiction. The

@@ -108,7 +108,7 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache, cacheDir := newCache(t, log)
-	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject}, sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
+	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, Secure: true}, sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
 	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
 }
 
@@ -126,7 +126,7 @@ func (f *fixture) captureLog(level slog.Level) *strings.Builder {
 func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	cache, cacheDir := newCache(f.t, f.log)
 	f.cacheDir = cacheDir
-	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject},
+	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, Secure: true},
 		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log)
 }
 

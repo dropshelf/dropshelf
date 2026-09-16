@@ -359,6 +359,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		serve.Config{
 			DashboardURL:   cfg.Server.PublicOrigin(),
 			MaxObjectBytes: int64(cfg.Cache.MaxObjectBytes),
+			Secure:         !cfg.IsDev(),
 		},
 		// What the site host reads past its slug cache when a slug resolves to a row with no deploy
 		// serving: the row again, by id, and the site's newest deploy, which is what tells a first
