@@ -90,13 +90,14 @@ func newFixture(t *testing.T) *fixture {
 	}
 	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Slugs: checker, Retention: rules,
 		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
-		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute,
+		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute, MaxCommentBytes: 4096,
 		TokenDefaultTTL: 90 * 24 * time.Hour, TokenMaxTTL: 365 * 24 * time.Hour,
 		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",
 			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowPinned: true},
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
 			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"},
-			Deploy:    DeployRulesRepr{KeepHistory: 5}},
+			Deploy:    DeployRulesRepr{KeepHistory: 5},
+			Social:    SocialRulesRepr{MaxCommentBytes: 4096}},
 		Now: func() time.Time { return f.now }, Log: log}
 	f.h, f.deps, f.st, f.bl, f.svc, f.now, f.users = New(deps), deps, db, bl, svc, now, users
 	return f
@@ -115,6 +116,17 @@ func (f *fixture) pendingDeploy(t *testing.T, slugName string) string {
 		Source: "api", CreatedBy: site.OwnerID, CreatedAt: f.now, LeaseUntil: &lease}
 	require.NoError(t, f.st.Deploys().Create(ctx, d))
 	return d.ID
+}
+
+// principalLike clones one fixture principal under a new id and address and puts the user row in
+// the store, for a test that needs a member the fixture does not already have.
+func (f *fixture) principalLike(t *testing.T, from, id, email string) *auth.Principal {
+	t.Helper()
+	p := *f.users[from]
+	p.UserID, p.Email = id, email
+	require.NoError(t, f.st.Users().Create(context.Background(), &store.User{ID: id, Email: email, Name: id,
+		CreatedAt: f.now, LastLoginAt: f.now}))
+	return &p
 }
 
 type call struct {
@@ -380,7 +392,13 @@ func TestSiteReprShape(t *testing.T) {
 	for k := range out {
 		keys = append(keys, k)
 	}
-	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "social", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	social := out["social"].(map[string]any)
+	socialKeys := make([]string, 0, len(social))
+	for k := range social {
+		socialKeys = append(socialKeys, k)
+	}
+	require.ElementsMatch(t, []string{"likes", "comments", "likedByMe", "bookmarkedByMe"}, socialKeys)
 	require.Equal(t, "public", out["visibility"], "a site created without a visibility is public")
 	require.Equal(t, "2026-10-05T10:00:00Z", out["expiresAt"], "30 days after the fixed clock")
 	require.Equal(t, "2026-09-05T10:00:00Z", out["createdAt"])

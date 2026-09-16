@@ -29,6 +29,8 @@ type Deps struct {
 	Log           *slog.Logger
 	OnChange      func(slug string) // slug cache invalidation, may be nil
 
+	MaxCommentBytes int // social.maxCommentBytes
+
 	TokenDefaultTTL time.Duration       // tokens.defaultTTL
 	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
 	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
@@ -75,6 +77,14 @@ func (h *handlers) routes() []route {
 		{"POST", "/api/v1/sites/{slug}/deploys", "redeploySite", h.redeploy},
 		{"GET", "/api/v1/sites/{slug}/deploys", "listVersions", h.listVersions},
 		{"POST", "/api/v1/sites/{slug}/deploys/{id}/publish", "publishVersion", h.publishVersion},
+		{"PUT", "/api/v1/sites/{slug}/like", "likeSite", h.like},
+		{"DELETE", "/api/v1/sites/{slug}/like", "unlikeSite", h.unlike},
+		{"PUT", "/api/v1/sites/{slug}/bookmark", "bookmarkSite", h.bookmark},
+		{"DELETE", "/api/v1/sites/{slug}/bookmark", "unbookmarkSite", h.unbookmark},
+		{"GET", "/api/v1/sites/{slug}/comments", "listComments", h.listComments},
+		{"POST", "/api/v1/sites/{slug}/comments", "addComment", h.addComment},
+		{"DELETE", "/api/v1/sites/{slug}/comments/{id}", "deleteComment", h.deleteComment},
+		{"GET", "/api/v1/me/bookmarks", "myBookmarks", h.myBookmarks},
 		{"GET", "/api/v1/sites/{slug}/viewers", "listViewers", h.listViewers},
 		{"POST", "/api/v1/sites/{slug}/viewers", "addViewer", h.addViewer},
 		{"DELETE", "/api/v1/sites/{slug}/viewers/{email}", "removeViewer", h.removeViewer},

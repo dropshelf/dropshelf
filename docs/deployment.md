@@ -549,6 +549,17 @@ The default reserved list is `www, api, admin, mail, static, assets, docs, statu
 logout, signin, sso, oauth, account, accounts, secure, security, password, mcp, cli, dropshelf, help,
 support, it, hr`. Setting the key replaces the list rather than adding to it.
 
+### social and profiles
+
+| Key | Default | Environment variable |
+| --- | --- | --- |
+| `social.maxCommentBytes` | `4096` | `DROPSHELF_SOCIAL_MAX_COMMENT_BYTES` |
+
+The cap is in bytes and not in characters, because it bounds what is stored: a comment of accented or
+non-Latin text reaches it sooner than one of the same number of ASCII characters. It is applied after
+the body is trimmed of surrounding space, and `GET /api/v1/instance` reports it under `social`, so the
+dashboard's own counter is this value rather than a second copy of it. It must be positive.
+
 ### cache, reaper and log
 
 | Key | Default | Environment variable |

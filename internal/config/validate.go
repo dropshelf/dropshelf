@@ -242,6 +242,12 @@ func Validate(c *Config) error {
 		ve.add("deploy.keepHistory must be 0 or more")
 	}
 
+	// A cap of zero or less would refuse every comment, since the API admits a body of one byte to
+	// the cap and nothing outside it.
+	if c.Social.MaxCommentBytes <= 0 {
+		ve.add("social.maxCommentBytes must be positive")
+	}
+
 	if !wholeDays(c.Retention.MaxCustom.D()) {
 		ve.add("retention.maxCustom must be a whole number of days of at least 1d, got %s", c.Retention.MaxCustom)
 	}

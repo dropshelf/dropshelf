@@ -185,6 +185,56 @@ func operations() map[string]operation {
 				"404": problem("Unknown slug, or a deploy that is not this site's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, or the site changed while publishing."),
 				"410": problem("The version's objects have been purged."), "415": problem("Sent from a session without Content-Type: application/json."),
 				"503": authUnavailable}},
+		// The four reaction routes carry no body. A caller on the session cookie still declares
+		// Content-Type: application/json on the two PUTs, for the reason publishVersion does: the CSRF
+		// check requires a declared media type on POST, PUT and PATCH whether or not anything is sent.
+		// A client that does send {} is accepted too; the body is not read either way.
+		"likeSite": {summary: "Like a site",
+			description: "Idempotent: liking twice leaves one like. Visible to everyone who can see the site. 404 for a site the caller may not see, the same as an unknown name. " +
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json.",
+			params: []object{pathParam("slug", "The site.")},
+			responses: object{"204": response("Liked.", nil), "401": unauthorized, "404": notFound,
+				"415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
+		"unlikeSite": {summary: "Remove a like",
+			description: "Idempotent: removing a like that is not there is still a 204.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"204": response("Not liked.", nil), "401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"bookmarkSite": {summary: "Bookmark a site",
+			description: "Idempotent, and private to the caller: nobody else's answer mentions it, not the site's owner's and not an admin's. " +
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json.",
+			params: []object{pathParam("slug", "The site.")},
+			responses: object{"204": response("Bookmarked.", nil), "401": unauthorized, "404": notFound,
+				"415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
+		"unbookmarkSite": {summary: "Remove a bookmark",
+			description: "Idempotent: removing a bookmark that is not there is still a 204.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"204": response("Not bookmarked.", nil), "401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"listComments": {summary: "Comments on a site",
+			description: "Oldest first, paged. Anyone who may see the site may read them.",
+			params: []object{pathParam("slug", "The site."), queryParam("limit", "Page size, 1 to 200. Default 50.", object{"type": "integer", "minimum": 1, "maximum": 200}),
+				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"})},
+			responses: object{"200": response("One page.", ref("CommentPage")), "400": problem("Bad limit, or a cursor this API did not issue."),
+				"401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"addComment": {summary: "Comment on a site",
+			description:
+			// The cap is in bytes because it is a storage bound: a comment of multi-byte characters
+			// reaches it sooner than one of the same number of ASCII characters.
+			"Text only; nothing interprets it. Visible to everyone who can see the site. The body is trimmed of surrounding space and is at most social.maxCommentBytes bytes, which GET /api/v1/instance reports.",
+			params:      []object{pathParam("slug", "The site.")},
+			requestBody: jsonBody("The text.", ref("CommentCreate")),
+			responses: object{"201": response("The comment.", ref("Comment")), "400": problem("Empty after trimming, or over the byte cap."),
+				"401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"deleteComment": {summary: "Delete a comment",
+			description: "The comment's author, the site's owner or an admin. The row is removed. A comment that is not this site's is a 404.",
+			params:      []object{pathParam("slug", "The site."), pathParam("id", "The comment id.")},
+			responses: object{"204": response("Deleted.", nil), "401": unauthorized, "403": problem("Not the author, the site's owner or an admin."),
+				"404": problem("Unknown slug, or a comment that is not this site's."), "503": authUnavailable}},
+		"myBookmarks": {summary: "My bookmarked sites",
+			description: "The caller's own bookmarks, newest first, and only sites the caller may still see: a bookmark on a site since made private drops out rather than naming it.",
+			params: []object{queryParam("limit", "Page size, 1 to 200. Default 50.", object{"type": "integer", "minimum": 1, "maximum": 200}),
+				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"})},
+			responses: object{"200": response("One page.", ref("SitePage")), "400": problem("Bad limit, or a cursor this API did not issue."),
+				"401": unauthorized, "503": authUnavailable}},
 		"listViewers": {summary: "Who may see a restricted site",
 			description: "Owner or admin. Each entry names the address invited and, once that person has logged in, their account.",
 			params:      []object{pathParam("slug", "The site.")},
@@ -279,11 +329,24 @@ func components(sessionCookie string) object {
 				"previewUrl": str("Where a manager previews this version on the site host. Absent when purged, pending or failed."),
 			})}},
 			"VersionPage": schema([]string{"items"}, object{"items": arrayOf(ref("Version"))}),
-			"Site": schema([]string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
+			"Social": schema([]string{"likes", "comments", "likedByMe", "bookmarkedByMe"}, object{
+				"likes":          object{"type": "integer", "description": "Everyone's likes on this site."},
+				"comments":       object{"type": "integer", "description": "Everyone's comments on this site."},
+				"likedByMe":      object{"type": "boolean"},
+				"bookmarkedByMe": object{"type": "boolean", "description": "The caller's own bookmark. Nobody else's answer reports it."},
+			}),
+			"Comment": schema([]string{"id", "author", "body", "createdAt"}, object{
+				"id": str("ULID."), "author": ref("Owner"), "body": str("Plain text."), "createdAt": timestamp(""),
+			}),
+			"CommentPage": schema([]string{"items"}, object{"items": arrayOf(ref("Comment")),
+				"nextCursor": str("Pass as cursor= for the next page. Absent on the last page.")}),
+			"CommentCreate": schema([]string{"body"}, object{"body": str("Text, trimmed, at most social.maxCommentBytes bytes.")}),
+			"Site": schema([]string{"slug", "url", "owner", "visibility", "social", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
 				"slug":          str("The subdomain label."),
 				"url":           str("Where the site is served."),
 				"owner":         ref("Owner"),
 				"visibility":    object{"type": "string", "enum": []string{"public", "private", "restricted"}},
+				"social":        ref("Social"),
 				"retention":     str("Always whole days as Nd, or pinned. Retention is stored and computed in whole days, so no finer value can appear here."),
 				"expiresAt":     nullable(timestamp("null when pinned.")),
 				"currentDeploy": object{"oneOf": []object{ref("Deploy"), {"type": "null"}}, "description": "null until the first deploy is live."},
@@ -324,7 +387,7 @@ func components(sessionCookie string) object {
 				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
 				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
 			}),
-			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy"}, object{
+			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy", "social"}, object{
 				"version":      str("The server build."),
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
@@ -348,6 +411,9 @@ func components(sessionCookie string) object {
 				}),
 				"deploy": schema([]string{"keepHistory"}, object{
 					"keepHistory": object{"type": "integer", "description": "How many finished, non-live versions each site keeps besides the live one. 0 keeps none."},
+				}),
+				"social": schema([]string{"maxCommentBytes"}, object{
+					"maxCommentBytes": object{"type": "integer", "description": "The longest comment addComment accepts, in bytes after trimming."},
 				}),
 			}),
 		},

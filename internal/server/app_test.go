@@ -285,6 +285,49 @@ func TestBuildWiresKeepHistoryFromTheConfig(t *testing.T) {
 	require.Equal(t, 2, got.Deploy.KeepHistory, "and the same count is what the dashboard is told")
 }
 
+// TestBuildWiresTheCommentCapFromTheConfig pins both ends of social.maxCommentBytes: the number the
+// instance endpoint reports and the number addComment enforces are the configured one, from one
+// Config. A Deps left unwired would carry zero here, which refuses every comment ever written while
+// the endpoint went on reporting 4096, so the enforcing half is driven through the real route rather
+// than read off the document.
+func TestBuildWiresTheCommentCapFromTheConfig(t *testing.T) {
+	c := devConfig(t)
+	require.Equal(t, 4096, c.Social.MaxCommentBytes, "the default an unconfigured file parses to")
+	c.Social.MaxCommentBytes = 12
+	app := buildApp(t, c)
+	h := app.Handler()
+
+	rr := do(h, "GET", "drop.localhost:8080", "/api/v1/instance", nil, nil)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	var inst api.InstanceRepr
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &inst))
+	require.Equal(t, 12, inst.Social.MaxCommentBytes, "the cap the dashboard renders its counter from")
+
+	json200 := map[string]string{"Content-Type": "application/json", "Origin": "http://drop.localhost:8080"}
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites?slug=capped",
+		bytes.NewReader(zipOf(t, map[string]string{"index.html": "x"})), map[string]string{
+			"Content-Type": "application/zip", "Origin": "http://drop.localhost:8080",
+		})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	var created struct {
+		Deploy struct {
+			ID string `json:"id"`
+		} `json:"deploy"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &created))
+
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites/capped/comments",
+		bytes.NewReader([]byte(`{"body":"`+strings.Repeat("x", 12)+`"}`)), json200)
+	require.Equal(t, 201, rr.Code, "exactly the configured cap is accepted: %s", rr.Body.String())
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites/capped/comments",
+		bytes.NewReader([]byte(`{"body":"`+strings.Repeat("x", 13)+`"}`)), json200)
+	require.Equal(t, 400, rr.Code, "one byte over the configured cap is not")
+
+	// Let the background deploy finish before the cleanup closes the application under it.
+	rr = do(h, "GET", "drop.localhost:8080", "/api/v1/deploys/"+created.Deploy.ID+"?wait=10s", nil, nil)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+}
+
 // The reaper must wait twice the slug cache TTL before purging a soft-deleted site: every replica's
 // slug cache has lapsed and is already answering 404 for the site before its objects go, rather than
 // a 503 from whichever replica still has the old entry cached. This is what section 9.4 of the spec

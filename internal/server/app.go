@@ -387,6 +387,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Now:             now,
 		Log:             log.With("component", "api"),
 		OnChange:        slugCache.Invalidate,
+		MaxCommentBytes: cfg.Social.MaxCommentBytes,
 		TokenDefaultTTL: cfg.Tokens.DefaultTTL.D(),
 		TokenMaxTTL:     cfg.Tokens.MaxTTL.D(),
 		OnUserChange:    authn.onUserChange,

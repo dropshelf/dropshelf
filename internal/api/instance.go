@@ -16,6 +16,13 @@ type InstanceRepr struct {
 	Limits       LimitsRepr         `json:"limits"`
 	Tokens       TokenRulesRepr     `json:"tokens"`
 	Deploy       DeployRulesRepr    `json:"deploy"`
+	Social       SocialRulesRepr    `json:"social"`
+}
+
+// SocialRulesRepr is what the dashboard needs before it renders a comment box: the same byte cap
+// addComment enforces, read from the same configuration.
+type SocialRulesRepr struct {
+	MaxCommentBytes int `json:"maxCommentBytes"`
 }
 
 type DeployRulesRepr struct {
@@ -62,6 +69,7 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 			MaxSitesPerUser: cfg.Limits.MaxSitesPerUser},
 		Tokens: TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
 		Deploy: DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
+		Social: SocialRulesRepr{MaxCommentBytes: cfg.Social.MaxCommentBytes},
 	}
 }
 

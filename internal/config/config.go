@@ -24,6 +24,7 @@ type Config struct {
 	Tokens    TokensConfig    `yaml:"tokens"`
 	Retention RetentionConfig `yaml:"retention"`
 	Slugs     SlugsConfig     `yaml:"slugs"`
+	Social    SocialConfig    `yaml:"social"`
 	Cache     CacheConfig     `yaml:"cache"`
 	Reaper    ReaperConfig    `yaml:"reaper"`
 	Log       LogConfig       `yaml:"log"`
@@ -136,6 +137,13 @@ type SlugsConfig struct {
 	Reserved []string `yaml:"reserved"`
 }
 
+// SocialConfig bounds what members may write on each other's sites. MaxCommentBytes is a storage
+// bound and so counts bytes rather than characters, which is what the API enforces and what
+// GET /api/v1/instance reports.
+type SocialConfig struct {
+	MaxCommentBytes int `yaml:"maxCommentBytes"`
+}
+
 type CacheConfig struct {
 	Dir              string `yaml:"dir"`
 	MaxBytes         Bytes  `yaml:"maxBytes"`
@@ -200,6 +208,7 @@ func Default() *Config {
 			MaxCustom:   days(365),
 			AllowPinned: true,
 		},
+		Social: SocialConfig{MaxCommentBytes: 4096},
 		Slugs: SlugsConfig{Reserved: []string{
 			"www", "api", "admin", "mail", "static", "assets", "docs", "status", "auth", "login", "logout",
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",

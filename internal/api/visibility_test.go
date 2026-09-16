@@ -82,6 +82,11 @@ func TestVisibilityGatesEveryRead(t *testing.T) {
 // what an unknown slug answers rather than "unknown deploy".
 const gatedDeployID = "01J000000000000000000000ZZ"
 
+// gatedCommentID is the {id} of the comment route below, and names no comment for the same reason:
+// the site has to be refused before the comment is looked up, so a caller who may not see the site
+// cannot learn whether an id is a comment of it.
+const gatedCommentID = "01J000000000000000000000YY"
+
 // sitePathRoutes is every route whose slug names a site: the set an unauthorised caller must be
 // unable to tell apart from an unknown name. It is checked against the route table below, so a route
 // added later without a line here fails rather than going untested.
@@ -95,6 +100,13 @@ var sitePathRoutes = []call{
 	{method: "GET", path: "/api/v1/sites/%s/viewers"},
 	{method: "POST", path: "/api/v1/sites/%s/viewers", body: `{"email":"x@example.com"}`},
 	{method: "DELETE", path: "/api/v1/sites/%s/viewers/x%%40example.com"},
+	{method: "PUT", path: "/api/v1/sites/%s/like", contentType: "application/json"},
+	{method: "DELETE", path: "/api/v1/sites/%s/like"},
+	{method: "PUT", path: "/api/v1/sites/%s/bookmark", contentType: "application/json"},
+	{method: "DELETE", path: "/api/v1/sites/%s/bookmark"},
+	{method: "GET", path: "/api/v1/sites/%s/comments"},
+	{method: "POST", path: "/api/v1/sites/%s/comments", body: `{"body":"hello"}`},
+	{method: "DELETE", path: "/api/v1/sites/%s/comments/" + gatedCommentID},
 }
 
 // TestEveryStopRouteIsGated is the enumeration the rule needs: every route that takes a site's slug
@@ -116,7 +128,7 @@ func TestEveryStopRouteIsGated(t *testing.T) {
 		}
 	}
 	var covered []string
-	replace := strings.NewReplacer("%s", "{slug}", "x%%40example.com", "{email}", gatedDeployID, "{id}")
+	replace := strings.NewReplacer("%s", "{slug}", "x%%40example.com", "{email}", gatedDeployID, "{id}", gatedCommentID, "{id}")
 	for _, c := range sitePathRoutes {
 		covered = append(covered, c.method+" "+replace.Replace(c.path))
 	}

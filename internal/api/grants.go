@@ -38,7 +38,7 @@ func (h *handlers) listViewers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	b := newReprBuilder(h.Store, h.SiteURL)
+	b := h.repr(r)
 	out := PageRepr[GrantRepr]{Items: make([]GrantRepr, 0, len(grants))}
 	for i := range grants {
 		out.Items = append(out.Items, b.grant(r.Context(), &grants[i]))
@@ -78,7 +78,7 @@ func (h *handlers) addViewer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	canonical := store.CanonicalEmail(addr.Address)
-	b := newReprBuilder(h.Store, h.SiteURL)
+	b := h.repr(r)
 	for i := range grants {
 		if grants[i].Email == canonical {
 			writeJSON(w, http.StatusCreated, b.grant(r.Context(), &grants[i]))
