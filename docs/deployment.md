@@ -487,7 +487,11 @@ is the authority.
 `keepHistory` is how many finished versions each site keeps besides the live one, drafts included,
 ranked by upload time. Beyond that count a version's objects are purged once `supersededGracePeriod`
 has passed and it can no longer be previewed or published; its row stays so the dashboard can say so.
-`0` keeps nothing, which is the v0 behaviour.
+`0` keeps no version history at all, which is the way to get the old storage profile back if that is
+what you want. Be aware of what it costs: the ranking covers drafts and superseded versions together,
+so with `0` a draft is purged as soon as `supersededGracePeriod` has passed since it finished
+uploading. A draft not published inside that window is gone, which in practice turns drafts off. It
+is not the pre-versions behaviour, which never touched a draft, because drafts did not exist then.
 
 Unlike retention, a token lifetime is not held to whole days. `12h` is a legitimate value, and the
 server then renders it in Go's own duration format, `12h0m0s`, wherever it reports it.
