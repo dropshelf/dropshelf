@@ -7,6 +7,11 @@ import Button from '../ui/Button'
 
 const cell = 'whitespace-nowrap py-2 pr-3 text-sm'
 
+// Where the upload came from, in the words the reader knows the two doors by: a browser session is
+// the dashboard, and a token is the API, which is what the CLI uses. internal/api/sites.go picks
+// between them on the principal's kind and nothing else.
+const sourceWord: Record<Version['source'], string> = { web: 'Dashboard', api: 'API' }
+
 function statusWord(v: Version): string {
   if (v.live) return 'Live'
   if (v.purged) return 'No longer available'
@@ -56,6 +61,7 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
               <tr>
                 <th scope="col" className={cell}>Uploaded</th>
                 <th scope="col" className={cell}>By</th>
+                <th scope="col" className={cell}>Source</th>
                 <th scope="col" className={cell}>Size</th>
                 <th scope="col" className={cell}>State</th>
                 <th scope="col" className={cell}><span className="sr-only">Actions</span></th>
@@ -66,6 +72,7 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
                 <tr key={v.id} className="border-t border-gray-100">
                   <td className={cell}>{relative(new Date(), new Date(v.createdAt))}</td>
                   <td className={cell}>{v.createdBy.email}</td>
+                  <td className={`${cell} text-muted`}>{sourceWord[v.source]}</td>
                   <td className={`${cell} text-muted`}>{formatCount(v.fileCount, 'file')}, {formatBytes(v.totalBytes)}</td>
                   <td className={cell}>{statusWord(v)}{v.status === 'failed' && v.error ? `: ${v.error}` : ''}</td>
                   <td className={`${cell} text-right`}>

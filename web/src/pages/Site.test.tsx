@@ -17,11 +17,12 @@ const instance: Instance = {
 const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
 const alice = { id: 'A', email: 'alice@example.com', name: 'Alice' }
 
-// The preview addresses carry a token the site address and the deploy id cannot be assembled into,
-// so a page that built the link itself could not produce these. They are the server's strings and
-// the table is asserted to print them whole.
-const newest: Version = { id: 'D2', status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D2-server-token' }
-const draft: Version = { ...newest, id: 'D1', status: 'ready', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D1-server-token' }
+// The preview addresses are the server's, and these fixtures deliberately spell them differently
+// from the site address plus the deploy id, which is how the server does build them. The difference
+// is the test's own device: a table that assembled the link itself could not produce these, so the
+// assertions below prove the value is printed as it arrived rather than rebuilt.
+const newest: Version = { id: 'D2', status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D2-verbatim' }
+const draft: Version = { ...newest, id: 'D1', status: 'ready', source: 'api', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D1-verbatim' }
 const gone: Version = { ...newest, id: 'D0', status: 'superseded', live: false, purged: true, createdAt: '2026-09-12T10:00:00Z', previewUrl: undefined }
 const site: SiteT = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: alice, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: newest, createdAt: '', updatedAt: '' }
 
@@ -48,6 +49,7 @@ function server(opts: { site?: SiteT; me?: typeof me; viewers?: Viewer[] } = {})
     if (url === '/api/v1/instance') return new Response(JSON.stringify(instance))
     if (url === '/api/v1/me') return new Response(JSON.stringify(opts.me ?? me))
     if (url === '/api/v1/slugs/dinner') return new Response(JSON.stringify({ available: true }))
+    if (url === '/api/v1/slugs/taken') return new Response(JSON.stringify({ available: false, reason: 'taken', suggestions: ['lunch-2', 'lunch-7'] }))
     if (url === `/api/v1/sites/${current.slug}/deploys`) return new Response(JSON.stringify({ items: history(liveId) }))
     if (url === `/api/v1/sites/${current.slug}/viewers` && method === 'POST') {
       const v: Viewer = { email: (JSON.parse(init?.body as string) as { email: string }).email.toLowerCase(), user: null, addedAt: '' }
@@ -95,6 +97,12 @@ test('shows the versions with the server preview addresses and makes an older on
   expect(within(rows[0]).getByText('Live')).toBeInTheDocument()
   expect(within(rows[0]).getByRole('link', { name: /preview/i })).toHaveAttribute('href', newest.previewUrl)
   expect(within(rows[1]).getByRole('link', { name: /preview/i })).toHaveAttribute('href', draft.previewUrl)
+  // Where each upload came from, which is a column of its own: the live one was dropped on the
+  // dashboard and the draft was sent with a token.
+  expect(within(rows[0]).getByText('Dashboard')).toBeInTheDocument()
+  expect(within(rows[1]).getByText('API')).toBeInTheDocument()
+  // The cookie is the site host's and lasts an hour, so the way back is on the page for a manager.
+  expect(screen.getByRole('link', { name: /stop previewing/i })).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/preview/off')
   // A version whose objects are gone has no previewUrl from the server, so it is offered neither
   // preview nor publish: both would be a 404 at the site host.
   expect(within(rows[2]).getByText(/no longer available/i)).toBeInTheDocument()
@@ -130,6 +138,22 @@ test('renames the site and follows the new name', async () => {
   // The reader is looking at the renamed site, not at a page still reading the old name.
   expect(screen.getByRole('link', { name: 'dinner.drop.example.com' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'lunch' })).not.toBeInTheDocument()
+})
+
+test('a taken name cannot be saved and the server\'s free names are offered instead', async () => {
+  const calls = server()
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: /rename/i }))
+  const field = await screen.findByRole('textbox', { name: /new name/i })
+  await userEvent.clear(field)
+  await userEvent.type(field, 'taken')
+  expect(await screen.findByText(/already in use/i)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
+  expect(calls.filter((c) => c.method === 'PATCH')).toEqual([])
+  // The alternatives are the server's, and picking one fills the field so the check runs again.
+  expect(screen.getByRole('button', { name: 'Use lunch-7' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Use lunch-2' }))
+  expect(field).toHaveValue('lunch-2')
 })
 
 test('the visibility choice is sent and only a restricted site asks for viewers', async () => {
