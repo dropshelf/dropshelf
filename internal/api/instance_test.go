@@ -22,6 +22,19 @@ func TestInstanceFromConfig(t *testing.T) {
 	require.Equal(t, RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "30d"}, MaxCustom: "365d", AllowPinned: true}, got.Retention)
 	require.Equal(t, LimitsRepr{MaxZipBytes: 100 << 20, MaxFiles: 5000, MaxFileBytes: 25 << 20, MaxTotalBytes: 500 << 20, MaxSitesPerUser: 100}, got.Limits)
 	require.Equal(t, TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}, got.Tokens)
+	require.Equal(t, DeployRulesRepr{KeepHistory: 5}, got.Deploy)
+}
+
+// The dashboard says how many versions a site keeps, and the reaper reads the same field off the
+// same Config. So the answer has to be this instance's configured count rather than the default,
+// including the 0 that means no history at all.
+func TestInstanceReportsTheConfiguredKeepHistory(t *testing.T) {
+	c := config.Default()
+	c.Deploy.KeepHistory = 3
+	require.Equal(t, 3, InstanceFromConfig(c, "1.2.3").Deploy.KeepHistory)
+	c.Deploy.KeepHistory = 0
+	require.Equal(t, 0, InstanceFromConfig(c, "1.2.3").Deploy.KeepHistory,
+		"an instance that keeps nothing says so rather than falling back to the default")
 }
 
 // The endpoint is worth having only if what it reports is what the server enforces, rather than a

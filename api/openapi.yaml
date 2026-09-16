@@ -134,6 +134,14 @@ components:
                 baseDomain:
                     description: Sites are served at <slug>.<baseDomain>.
                     type: string
+                deploy:
+                    properties:
+                        keepHistory:
+                            description: How many finished, non-live versions each site keeps besides the live one. 0 keeps none.
+                            type: integer
+                    required:
+                        - keepHistory
+                    type: object
                 limits:
                     properties:
                         maxFileBytes:
@@ -200,6 +208,7 @@ components:
                 - retention
                 - limits
                 - tokens
+                - deploy
             type: object
         NewToken:
             allOf:

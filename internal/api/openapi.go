@@ -298,7 +298,7 @@ func components(sessionCookie string) object {
 				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
 				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
 			}),
-			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens"}, object{
+			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy"}, object{
 				"version":      str("The server build."),
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
@@ -319,6 +319,9 @@ func components(sessionCookie string) object {
 				"tokens": schema([]string{"defaultTTL", "maxTTL"}, object{
 					"defaultTTL": str("A token lifetime: whole days as Nd (e.g. 90d), or a Go duration when it is not a whole number of days (e.g. 12h0m0s)."),
 					"maxTTL":     str("A token lifetime: whole days as Nd (e.g. 365d), or a Go duration when it is not a whole number of days (e.g. 732h0m0s). A longer expiresIn is capped to this, not refused."),
+				}),
+				"deploy": schema([]string{"keepHistory"}, object{
+					"keepHistory": object{"type": "integer", "description": "How many finished, non-live versions each site keeps besides the live one. 0 keeps none."},
 				}),
 			}),
 		},

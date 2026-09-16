@@ -44,12 +44,16 @@ type Reaper struct {
 	// before its objects are gone, rather than a 503 on the replicas still holding its row. Zero means
 	// no grace, and like GracePeriod it is the wiring's job to set it.
 	PurgeGrace time.Duration
-	LeaseTTL   time.Duration
-	Batch      int
-	Now        func() time.Time
-	Log        *slog.Logger
-	Metrics    *obs.Metrics
-	OnChange   func(slug string)
+	// KeepHistory is how many finished, non-live versions each site keeps besides the live one
+	// (design 2026-09-14 section 6.5). Zero is v0: every superseded or ready deploy goes once the
+	// grace period has passed.
+	KeepHistory int
+	LeaseTTL    time.Duration
+	Batch       int
+	Now         func() time.Time
+	Log         *slog.Logger
+	Metrics     *obs.Metrics
+	OnChange    func(slug string)
 }
 
 func (r *Reaper) batch() int {
@@ -350,11 +354,13 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 	return slug, failed, nil
 }
 
-// superseded is step 4. The objects of a superseded deploy go once the grace period has passed, so
-// a request that started against the old deploy has time to finish. The row stays as history.
+// superseded is step 4, and since versions exist it is the versions step: the objects of superseded
+// and ready deploys go once the grace period has passed and only beyond the newest KeepHistory of
+// them per site, ranked by creation. The step keeps its name so the metric label stays stable.
 func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	cutoff := now.Add(-r.GracePeriod)
-	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, cutoff, now, now.Add(r.leaseTTL()), 0, r.batch())
+	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded, store.DeployReady},
+		cutoff, now, now.Add(r.leaseTTL()), r.KeepHistory, r.batch())
 	if err != nil {
 		return err
 	}
@@ -364,6 +370,11 @@ func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 // purgeDeploys deletes the objects of claimed deploys and records purged_at. The row write follows
 // the objects, so an interrupted pass leaves purged_at null and the next sweep repeats a delete that
 // is safe twice.
+//
+// The statuses it is called with are failed, superseded and ready, and none of the three is what a
+// site serves at the moment of the claim, which the live status guards. A ready or superseded deploy
+// beyond keepHistory is one the author has moved past: the newest KeepHistory versions per site are
+// never claimed, so what reaches here is history nobody kept.
 //
 // What makes the prefix safe to empty is the claim and not the status. Failed is terminal and
 // nothing turns it back, but superseded is not any more: a superseded version is a kept one, and

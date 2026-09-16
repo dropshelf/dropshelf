@@ -591,3 +591,57 @@ func TestMarkPurgedRefusesALiveDeploy(t *testing.T) {
 	require.Equal(t, store.DeployLive, got.Status)
 	require.NotNil(t, got.LeaseUntil, "and the row is left exactly as it was found")
 }
+
+// TestKeepHistoryKeepsTheNewestVersions pins design 2026-09-14 section 6.5 end to end: with
+// KeepHistory 2 a site with three old versions loses the oldest and keeps the two newest, whatever
+// their status, the live one is never a candidate, and a draft newer than the live one is kept.
+func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
+	e := newEnv(t)
+	e.r.KeepHistory = 2
+	ctx := context.Background()
+	future := e.now.Add(time.Hour)
+	s := e.site(t, "kh", &future)
+	old := e.now.Add(-2 * time.Minute)
+	// The row is written here rather than through deployWithObjects because created_at is what the
+	// ranking reads and the store's Update deliberately never rewrites it.
+	mk := func(id string, status store.DeployStatus, createdAt time.Time) *store.Deploy {
+		for _, p := range []string{"index.html", "a.txt"} {
+			require.NoError(t, e.bl.Put(ctx, deploy.ObjectKey(s.ID, id, p), strings.NewReader("x"), 1, blob.PutOptions{}))
+		}
+		d := &store.Deploy{ID: id, SiteID: s.ID, Status: status, Source: "api", CreatedBy: "U", CreatedAt: createdAt, FinishedAt: &old}
+		if status == store.DeploySuperseded {
+			d.SupersededAt = &old
+		}
+		require.NoError(t, e.st.Deploys().Create(ctx, d))
+		return d
+	}
+	v1 := mk("V1", store.DeploySuperseded, e.now.Add(-50*time.Minute))
+	v2 := mk("V2", store.DeploySuperseded, e.now.Add(-40*time.Minute))
+	live := mk("LIVE", store.DeployLive, e.now.Add(-30*time.Minute))
+	e.serving(t, s, live)
+	draft := mk("DRAFT", store.DeployReady, e.now.Add(-20*time.Minute))
+
+	require.NoError(t, e.r.RunOnce(ctx))
+	got, _ := e.st.Deploys().Get(ctx, v1.ID)
+	require.NotNil(t, got.PurgedAt, "the third-newest version is beyond keepHistory 2")
+	require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, v1.ID)))
+	for _, kept := range []*store.Deploy{v2, draft, live} {
+		got, _ = e.st.Deploys().Get(ctx, kept.ID)
+		require.Nil(t, got.PurgedAt, "%s is kept", kept.ID)
+		require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, kept.ID)))
+	}
+	got, _ = e.st.Deploys().Get(ctx, v2.ID)
+	require.Equal(t, store.DeploySuperseded, got.Status, "the row stays as history")
+
+	// keepHistory 0 is v0: every superseded or ready version past the grace goes.
+	e.r.KeepHistory = 0
+	require.NoError(t, e.r.RunOnce(ctx))
+	for _, gone := range []*store.Deploy{v2, draft} {
+		got, _ = e.st.Deploys().Get(ctx, gone.ID)
+		require.NotNil(t, got.PurgedAt, "%s is purged under keepHistory 0", gone.ID)
+		require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, gone.ID)))
+	}
+	got, _ = e.st.Deploys().Get(ctx, live.ID)
+	require.Nil(t, got.PurgedAt, "the live deploy is never a candidate")
+	require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, live.ID)))
+}

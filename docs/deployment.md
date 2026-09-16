@@ -471,6 +471,7 @@ past half of it.
 | `deploy.maxConcurrentDeploys` | `4` | `DROPSHELF_DEPLOY_MAX_CONCURRENT_DEPLOYS` |
 | `deploy.leaseTTL` | `2m` | `DROPSHELF_DEPLOY_LEASE_TTL` |
 | `deploy.supersededGracePeriod` | `1m` | `DROPSHELF_DEPLOY_SUPERSEDED_GRACE_PERIOD` |
+| `deploy.keepHistory` | `5` | `DROPSHELF_DEPLOY_KEEP_HISTORY` |
 | `limits.maxSitesPerUser` | `100` | `DROPSHELF_LIMITS_MAX_SITES_PER_USER` |
 | `tokens.defaultTTL` | `90d` | `DROPSHELF_TOKENS_DEFAULT_TTL` |
 | `tokens.maxTTL` | `365d` | `DROPSHELF_TOKENS_MAX_TTL` |
@@ -482,6 +483,11 @@ rather than forever. `limits.maxSitesPerUser` counts live sites owned, `0` disab
 admins are exempt. Both token lifetimes must be positive and `defaultTTL` may not exceed `maxTTL`; a
 request asking for longer than `maxTTL` is capped silently, not refused, so the response's `expiresAt`
 is the authority.
+
+`keepHistory` is how many finished versions each site keeps besides the live one, drafts included,
+ranked by upload time. Beyond that count a version's objects are purged once `supersededGracePeriod`
+has passed and it can no longer be previewed or published; its row stays so the dashboard can say so.
+`0` keeps nothing, which is the v0 behaviour.
 
 Unlike retention, a token lifetime is not held to whole days. `12h` is a legitimate value, and the
 server then renders it in Go's own duration format, `12h0m0s`, wherever it reports it.

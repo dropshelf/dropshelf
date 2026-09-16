@@ -95,7 +95,8 @@ func newFixture(t *testing.T) *fixture {
 		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",
 			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowPinned: true},
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
-			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}},
+			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"},
+			Deploy:    DeployRulesRepr{KeepHistory: 5}},
 		Now: func() time.Time { return f.now }, Log: log}
 	f.h, f.deps, f.st, f.bl, f.svc, f.now, f.users = New(deps), deps, db, bl, svc, now, users
 	return f
