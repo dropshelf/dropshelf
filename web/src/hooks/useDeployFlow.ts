@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { keys } from '../api/queries'
 import { isDeploy, isSite } from '../api/types'
-import type { Deploy, Site, User } from '../api/types'
+import type { Deploy, Site, User, Visibility } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 
@@ -70,7 +70,7 @@ export type Phase =
   | { name: 'unconfirmed'; reason: string; accepted: boolean; slug: string; redeploy: boolean; lookup: SiteLookup; warnings: string[] }
   | { name: 'unwatched'; deploy: Deploy; site: Site; warnings: string[]; reason: string }
 
-export type StartOptions = { collection: Collection; slug: string; retention: string; redeploySlug?: string }
+export type StartOptions = { collection: Collection; slug: string; retention: string; visibility?: Visibility; publish: boolean; redeploySlug?: string }
 
 // One poll's own budget. The server bounds it by server.timeouts.longPollMax, 60s by default, and
 // answers with whatever state the deploy is in when the wait is over, so this is the length of a
@@ -152,12 +152,16 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-function newSitePath(slug: string, retention: string): string {
+function newSitePath(slug: string, retention: string, visibility: Visibility | undefined, publish: boolean): string {
   const params = new URLSearchParams()
-  // Both are left out when they are empty: the server generates a name and applies the instance's
-  // default retention, and sending an empty value is not the same request.
+  // Each is left out when it is the server's own default: the server generates a name, applies the
+  // instance's default retention, makes a site public and publishes the deploy, and sending a value
+  // that says the same thing is not the same request. publish is the one parameter that is only ever
+  // sent to say no, because there is nothing to ask for when the answer is yes.
   if (slug) params.set('slug', slug)
   if (retention) params.set('retention', retention)
+  if (visibility && visibility !== 'public') params.set('visibility', visibility)
+  if (!publish) params.set('publish', 'false')
   const qs = params.toString()
   return '/api/v1/sites' + (qs ? `?${qs}` : '')
 }
@@ -309,7 +313,10 @@ export function useDeployFlow() {
       // being wrong the other way is a page describing a deploy that is gone.
       void qc.invalidateQueries({ queryKey: ['sites'] })
       void qc.invalidateQueries({ queryKey: keys.site(accepted.site.slug) })
-      if (deploy.status === 'live' || deploy.status === 'superseded') {
+      if (deploy.status === 'live' || deploy.status === 'ready' || deploy.status === 'superseded') {
+        // ready is a deploy that finished and was not published, which is the draft the form's
+        // unticked Publish now asks for. It is an outcome and not a failure, so it ends the same way
+        // live does; the card is what tells the two apart, because only it knows what to offer next.
         if (deploy.status === 'superseded') warnings.push('Another deploy of this site has already replaced this one, so the site serves the newer version.')
         // The site on the poll's answer is the one the server built from the flip; the 202's own copy
         // is the fallback for a status that carries none.
@@ -387,7 +394,9 @@ export function useDeployFlow() {
           body = await zipFiles(o.collection.files, { signal: work.signal, onProgress: (p) => set({ name: 'zipping', done: p.done, total: p.total }) })
         }
         set({ name: 'uploading', sent: 0, total: body.size })
-        const path = o.redeploySlug ? `/api/v1/sites/${encodeURIComponent(o.redeploySlug)}/deploys` : newSitePath(o.slug, o.retention)
+        const path = o.redeploySlug
+          ? `/api/v1/sites/${encodeURIComponent(o.redeploySlug)}/deploys${o.publish ? '' : '?publish=false'}`
+          : newSitePath(o.slug, o.retention, o.visibility, o.publish)
         let accepted
         try {
           accepted = await upload({ path, body, signal: work.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })

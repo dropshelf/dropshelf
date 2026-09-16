@@ -44,12 +44,16 @@ type Reaper struct {
 	// before its objects are gone, rather than a 503 on the replicas still holding its row. Zero means
 	// no grace, and like GracePeriod it is the wiring's job to set it.
 	PurgeGrace time.Duration
-	LeaseTTL   time.Duration
-	Batch      int
-	Now        func() time.Time
-	Log        *slog.Logger
-	Metrics    *obs.Metrics
-	OnChange   func(slug string)
+	// KeepHistory is how many finished, non-live versions each site keeps besides the live one
+	// (design 2026-09-14 section 6.5). Zero keeps none: every superseded or ready deploy goes once
+	// the grace period has passed, a draft the author has not published included.
+	KeepHistory int
+	LeaseTTL    time.Duration
+	Batch       int
+	Now         func() time.Time
+	Log         *slog.Logger
+	Metrics     *obs.Metrics
+	OnChange    func(slug string)
 }
 
 func (r *Reaper) batch() int {
@@ -228,6 +232,9 @@ func (r *Reaper) deleteRows(ctx context.Context, siteID string) (bool, error) {
 		if err != nil || inFlight {
 			return err
 		}
+		if err := tx.Grants().DeleteBySite(ctx, siteID); err != nil {
+			return err
+		}
 		if err := tx.Deploys().DeleteBySite(ctx, siteID); err != nil {
 			return err
 		}
@@ -265,7 +272,7 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 	}
 	r.processed("janitor_failed", done)
 
-	failed, err := r.Store.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, now.Add(r.leaseTTL()), r.batch())
+	failed, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, now.Add(r.leaseTTL()), 0, r.batch())
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -347,25 +354,64 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 	return slug, failed, nil
 }
 
-// superseded is step 4. The objects of a superseded deploy go once the grace period has passed, so
-// a request that started against the old deploy has time to finish. The row stays as history.
+// superseded is step 4, and since versions exist it is the versions step: the objects of superseded
+// and ready deploys go once the grace period has passed and only beyond the newest KeepHistory of
+// them per site, ranked by creation. The step keeps its name so the metric label stays stable.
 func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	cutoff := now.Add(-r.GracePeriod)
-	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, now.Add(r.leaseTTL()), r.batch())
+	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded, store.DeployReady},
+		cutoff, now, now.Add(r.leaseTTL()), r.KeepHistory, r.batch())
 	if err != nil {
 		return err
 	}
 	return errors.Join(r.purgeDeploys(ctx, now, deps, "superseded")...)
 }
 
-// purgeDeploys deletes the objects of claimed deploys and records purged_at. Both statuses it is
-// ever called with, failed and superseded, are terminal: nothing turns either back into the deploy a
-// site serves, so the one prefix each owns is safe to empty. The row write follows the objects, so
-// an interrupted pass leaves purged_at null and the next sweep repeats a delete that is safe twice.
+// purgeDeploys deletes the objects of claimed deploys and records purged_at. The row write follows
+// the objects, so an interrupted pass leaves purged_at null and the next sweep repeats a delete that
+// is safe twice.
+//
+// The statuses it is called with are failed, superseded and ready, and none of the three is what a
+// site serves at the moment of the claim, which the live status guards. A ready or superseded deploy
+// beyond keepHistory is one the author has moved past: the newest KeepHistory versions per site are
+// never claimed, so what reaches here is history nobody kept.
+//
+// What makes the prefix safe to empty is the claim and not the status. Failed is terminal and
+// nothing turns it back, but superseded is not any more: a superseded version is a kept one, and
+// internal/deploy's Publish makes any kept version live again. So the claim's lease is what says a
+// version is this pass's, and Publish refuses a target that carries one, in its own read and in the
+// statement that writes. markPurged's own refusal of a live row is the backstop behind that.
+//
+// Which is why the lease is renewed per deploy here rather than taken once for the batch. The claim
+// leases up to a batch of rows for one TTL, and the pass then works through them against a blob
+// store that may be slow: a batch whose deletes outrun the TTL leaves the rows at the end of it
+// carrying a lease that has lapsed, and a lapsed lease is exactly what Publish is allowed to write
+// live through. A manager publishing such a version then gets a 200 while this pass empties its
+// prefix, markPurged refuses the row for being live, and the site answers 503 on every path with a
+// row that still says live and is not marked purged. The renewal is what closes that: it is
+// conditional on the lease still being live, so a pass that has outrun it is told so and leaves the
+// deploy for the next tick instead of deleting objects it no longer holds the claim to. The window
+// that remains is a single deploy's own purge outrunning a whole TTL, which is one prefix listing
+// and its deletes rather than a batch of them.
 func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.Deploy, step string) []error {
 	var errs []error
 	done := 0
 	for _, d := range deps {
+		// The clock is read here rather than taken from the tick, because the whole point is that
+		// this pass may have been running for longer than its lease.
+		at := r.now()
+		held, err := r.Store.Deploys().RenewLeaseHeld(ctx, d.ID, at, at.Add(r.leaseTTL()))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("deploy %s lease: %w", d.ID, err))
+			continue
+		}
+		if !held {
+			// Nothing is lost: the row keeps purged_at null, so the next tick claims it again. A row
+			// another replica took after the lapse is being purged by that replica instead.
+			r.log().Warn("the purge pass outran its lease on this deploy, leaving it for the next tick",
+				"deploy", d.ID, "site", d.SiteID, "step", step)
+			continue
+		}
 		if err := deploy.DeleteDeployObjects(ctx, r.Blob, d.SiteID, d.ID); err != nil {
 			errs = append(errs, fmt.Errorf("deploy %s objects: %w", d.ID, err))
 			continue
@@ -389,10 +435,15 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 //
 // The write carries no status change, so the status it is conditional on is the one that read
 // returned. What the condition buys is the same thing it buys the two transitions: a row something
-// else has moved between the read and the write is not written back from this copy. It is the
-// weakest of the three cases, because both statuses this is ever called with are terminal and
-// nothing turns either back, and it is written this way because the store has no unconditional
-// status write left to reach for.
+// else has moved between the read and the write is not written back from this copy.
+//
+// A row that is live is refused outright rather than stamped, and it is refused before the write
+// rather than left to the condition, because the condition would happily fire: the status this read
+// returned is the status it would write from. purged_at on a live deploy is the one state nothing
+// downstream has an answer for, since it says the objects behind the prefix a site is serving are
+// gone. It should be unreachable now that Publish refuses a leased target in the statement that
+// writes, which is what makes this a backstop worth its four lines rather than a path anything is
+// expected to take, and it says so in the log if it is ever reached.
 func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool, error) {
 	marked := false
 	err := r.Store.Tx(ctx, func(tx store.Store) error {
@@ -404,6 +455,11 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 			return err
 		}
 		if d.PurgedAt != nil {
+			return nil
+		}
+		if d.Status == store.DeployLive {
+			r.log().Error("a deploy claimed for purging is live, leaving its row alone",
+				"deploy", id, "site", d.SiteID)
 			return nil
 		}
 		was := d.Status

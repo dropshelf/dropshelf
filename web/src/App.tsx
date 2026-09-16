@@ -6,6 +6,7 @@ import Banner from './components/Banner'
 import Header from './components/Header'
 import Home from './pages/Home'
 import SignedOut from './pages/SignedOut'
+import Site from './pages/Site'
 import Tokens from './pages/Tokens'
 import Update from './pages/Update'
 
@@ -80,6 +81,7 @@ export default function App() {
       <Route element={<Shell />}>
         <Route index element={<Home />} />
         <Route path="tokens" element={<Tokens />} />
+        <Route path="sites/:slug" element={<Site />} />
         <Route path="sites/:slug/update" element={<Update />} />
         <Route
           path="*"

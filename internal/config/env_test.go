@@ -14,6 +14,7 @@ func TestEnvName(t *testing.T) {
 	require.Equal(t, "DROPSHELF_SERVER_PUBLIC_BASE_URL", EnvName("server", "publicBaseURL"))
 	require.Equal(t, "DROPSHELF_DEPLOY_LEASE_TTL", EnvName("deploy", "leaseTTL"), "runs of capitals stay one word")
 	require.Equal(t, "DROPSHELF_AUTH_OIDC_CLIENT_ID", EnvName("auth", "oidc", "clientId"))
+	require.Equal(t, "DROPSHELF_DEPLOY_KEEP_HISTORY", EnvName("deploy", "keepHistory"))
 }
 
 func TestApplyEnvOverridesEveryKind(t *testing.T) {
@@ -29,8 +30,10 @@ func TestApplyEnvOverridesEveryKind(t *testing.T) {
 		"DROPSHELF_AUTH_SESSION_SECRETS":        "s1,s2",
 		"DROPSHELF_RETENTION_PRESETS":           "1d,3d",
 		"DROPSHELF_STORAGE_S3_FORCE_PATH_STYLE": "true",
+		"DROPSHELF_DEPLOY_KEEP_HISTORY":         "3",
 	}))
 	require.NoError(t, err)
+	require.Equal(t, 3, c.Deploy.KeepHistory, "the variable is derived from the key, not hand-written")
 	require.Equal(t, "drop.example.com", c.Server.BaseDomain)
 	require.Equal(t, ":9999", c.Server.Listen)
 	require.False(t, c.Database.AutoMigrate)

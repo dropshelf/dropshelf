@@ -46,17 +46,28 @@ export type JsonInit = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: un
  * api sends one JSON request with the session cookie and turns every non-2xx answer into ApiError.
  * The browser adds Origin on its own, which is what the server's CSRF rule checks.
  *
+ * The other half of that rule is the media type, and it belongs to the method rather than to the
+ * body. internal/auth/middleware.go refuses a POST, PUT or PATCH from a session whose Content-Type is
+ * not application/json or application/zip, and it does so whether or not there is anything to send,
+ * so declaring it only when there is a body answers a bodyless POST with a 415. Publishing a version
+ * is exactly such a request: the deploy is named in the path and there is nothing to put in a body.
+ * Sending an empty JSON object instead would satisfy the rule and misdescribe the request, so the
+ * header is set here, once, for the methods the middleware checks.
+ *
+ * DELETE is deliberately not one of them. RFC 9110 ties Content-Type to content, the middleware does
+ * not check a DELETE, and this API has no route that reads a body off one, so declaring a type there
+ * would describe something that is not being sent for no gain.
+ *
  * A transport failure and a cancellation are left as they are: fetch rejects with a TypeError or an
  * AbortError DOMException, and both callers and TanStack Query recognise the latter by name.
  */
 export async function api<T>(path: string, init: JsonInit = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
+  const method = init.method ?? 'GET'
   let body: string | undefined
-  if (init.body !== undefined) {
-    headers['Content-Type'] = 'application/json'
-    body = JSON.stringify(init.body)
-  }
-  const res = await fetch(path, { method: init.method ?? 'GET', headers, body, credentials: 'same-origin', signal: init.signal })
+  if (init.body !== undefined) body = JSON.stringify(init.body)
+  if (method !== 'GET' && method !== 'DELETE') headers['Content-Type'] = 'application/json'
+  const res = await fetch(path, { method, headers, body, credentials: 'same-origin', signal: init.signal })
   if (!res.ok) throw new ApiError(problemFrom(await res.text(), res.status, res.statusText))
   if (res.status === 204) return undefined as T
   return (await res.json()) as T

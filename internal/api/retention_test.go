@@ -112,7 +112,7 @@ func TestARetentionChangeNeverWritesTheDeployPointer(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, store.DeploySuperseded, old.Status)
 		graced := f.now.Add(time.Hour)
-		claimed, err := f.st.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, graced, graced, graced.Add(time.Minute), 10)
+		claimed, err := f.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, graced, graced, graced.Add(time.Minute), 0, 10)
 		require.NoError(t, err)
 		require.Len(t, claimed, 1)
 		require.Equal(t, first, claimed[0].ID, "the reaper purges the objects of the superseded deploy")

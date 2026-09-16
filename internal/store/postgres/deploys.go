@@ -3,6 +3,8 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -94,12 +96,41 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 	return affected(res)
 }
 
+// TransitionUnleased is Transition with the reaper's claim excluded in the same statement: the
+// stored row must hold no lease that is still live at now. store.DeployRepo says why the lease is
+// the only thing that says a finished version is being purged, and why this is a method of its own
+// rather than a condition on Transition.
+func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
+		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until < $12)`,
+		append(deployArgs(d), string(from), ms(now))...)
+	if isUnique(err) {
+		return false, store.ErrConflict
+	}
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
 func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = $1 WHERE id = $2`, ms(until), id)
 	if err != nil {
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// RenewLeaseHeld is RenewLease with the caller's claim in the WHERE clause: the stored lease has to
+// be one that is still live at now. store.DeployRepo says why a pass that has outrun its lease must
+// not be able to extend it.
+func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = $1
+		WHERE id = $2 AND lease_until IS NOT NULL AND lease_until >= $3`, ms(until), id, ms(now))
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
 }
 
 func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
@@ -121,12 +152,56 @@ func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.T
 	return scanDeploys(rows)
 }
 
-func (r *deploys) ClaimUnpurged(ctx context.Context, status store.DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
-	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
-		WHERE id IN (SELECT id FROM deploys WHERE status = $2 AND purged_at IS NULL
-			AND COALESCE(superseded_at, finished_at, created_at) <= $3
-			AND (lease_until IS NULL OR lease_until < $4) ORDER BY created_at LIMIT $5 FOR UPDATE SKIP LOCKED)
-		RETURNING `+deployCols, ms(leaseUntil), string(status), ms(cutoff), ms(now), limit)
+// ClaimUnpurged ranks each site's candidates by creation, newest first, and claims only those beyond
+// keep, past the cutoff and unleased.
+//
+// The rank cannot be locked where it is computed: FOR UPDATE over a query carrying a window function
+// is refused outright, with "FOR UPDATE is not allowed with window functions". What is refused is
+// that direct form, and only it. Selecting the ranked ids and then locking the rows they name, which
+// is the layer between the ranked subquery and the outer UPDATE below, is an ordinary locked scan of
+// deploys and is accepted: the plan puts LockRows under the Limit, so the limit counts rows actually
+// locked, and SKIP LOCKED passes over a row another replica holds instead of queueing behind it.
+//
+// Two things follow, and both of them are why the lock is here rather than left out. A contending
+// replica skips rather than blocks, so a pass does not spend its tick waiting on rows somebody else
+// is already purging. And two multi-row claims cannot deadlock against each other: without the lock
+// each UPDATE takes its target rows in whatever order its own HashAggregate yields them, two
+// snapshots can yield different orders, and Postgres breaks that cycle with a 40P01 after
+// deadlock_timeout. The versions pass runs this claim outside a transaction, so a 40P01 would fail
+// the whole pass and leave the work until the next tick.
+//
+// The lease condition is repeated in the outer UPDATE all the same. SKIP LOCKED only passes over
+// locks a transaction still holds; a replica that committed a moment ago holds nothing, and its
+// lease is visible only in the committed row. Under READ COMMITTED an UPDATE that meets a row
+// another transaction has just written re-evaluates its own WHERE clause against that committed
+// version, and the outer condition is what sees the winner's lease there and drops the row. Nothing
+// but lease_until is ever written here, and lease_until is in no part of the ranking, so the
+// candidate set cannot shift underneath a caller either.
+func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]store.Deploy, error) {
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	in := make([]string, len(statuses))
+	args := []any{ms(leaseUntil)}
+	for i, s := range statuses {
+		in[i] = fmt.Sprintf("$%d", i+2)
+		args = append(args, string(s))
+	}
+	n := len(statuses)
+	args = append(args, keep, ms(cutoff), ms(now), limit, ms(now))
+	rows, err := r.q.QueryContext(ctx, fmt.Sprintf(`UPDATE deploys SET lease_until = $1
+		WHERE id IN (
+			SELECT id FROM deploys WHERE id IN (
+				SELECT id FROM (
+					SELECT id, COALESCE(superseded_at, finished_at, created_at) AS ended,
+						ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
+					FROM deploys WHERE status IN (%s) AND purged_at IS NULL
+				) c WHERE rank > $%d AND ended <= $%d
+			) AND (lease_until IS NULL OR lease_until < $%d)
+			ORDER BY COALESCE(superseded_at, finished_at, created_at) LIMIT $%d
+			FOR UPDATE SKIP LOCKED
+		) AND (lease_until IS NULL OR lease_until < $%d)
+		RETURNING `+deployCols, strings.Join(in, ", "), n+2, n+3, n+4, n+5, n+6), args...)
 	if err != nil {
 		return nil, err
 	}

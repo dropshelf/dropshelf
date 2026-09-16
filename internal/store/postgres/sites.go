@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,14 +19,14 @@ type sites struct {
 	inTx bool
 }
 
-const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until"
+const siteCols = "id, slug, owner_id, current_deploy_id, retention_days, expires_at, created_at, updated_at, deleted_at, deleted_reason, lease_until, visibility"
 
 func scanSite(r scanner) (*store.Site, error) {
 	var s store.Site
 	var cur, reason sql.NullString
 	var days sql.NullInt64
 	var expires, deleted, lease sql.NullTime
-	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &s.CreatedAt, &s.UpdatedAt, &deleted, &reason, &lease); err != nil {
+	if err := r.Scan(&s.ID, &s.Slug, &s.OwnerID, &cur, &days, &expires, &s.CreatedAt, &s.UpdatedAt, &deleted, &reason, &lease, &s.Visibility); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	if cur.Valid {
@@ -58,9 +59,9 @@ func scanSites(rows *sql.Rows) ([]store.Site, error) {
 }
 
 func (r *sites) Create(ctx context.Context, s *store.Site) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+	_, err := r.q.ExecContext(ctx, `INSERT INTO sites (`+siteCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 		s.ID, s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt),
-		ms(s.CreatedAt), ms(s.UpdatedAt), msPtr(s.DeletedAt), nullStr(s.DeletedReason), msPtr(s.LeaseUntil))
+		ms(s.CreatedAt), ms(s.UpdatedAt), msPtr(s.DeletedAt), nullStr(s.DeletedReason), msPtr(s.LeaseUntil), visibilityOrPublic(s.Visibility))
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -124,8 +125,9 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 		return store.ErrWholeRowOutsideTx
 	}
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = $1, owner_id = $2, current_deploy_id = $3, retention_days = $4, expires_at = $5,
-		updated_at = $6 WHERE id = $7 AND deleted_at IS NULL`,
-		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt), ms(s.UpdatedAt), s.ID)
+		updated_at = $6, visibility = $7 WHERE id = $8 AND deleted_at IS NULL`,
+		s.Slug, s.OwnerID, nullStrPtr(s.CurrentDeployID), nullInt(s.RetentionDays), msPtr(s.ExpiresAt), ms(s.UpdatedAt),
+		visibilityOrPublic(s.Visibility), s.ID)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -135,20 +137,43 @@ func (r *sites) Update(ctx context.Context, s *store.Site) error {
 	return affectedOrNotFound(res)
 }
 
-// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row. It names them
-// in the statement rather than taking a Site, so no column a caller read earlier can ride along:
-// the retention columns are not in this UPDATE at all.
+// SetCurrentDeploy writes the flip's own column and updated_at, by id, on a live row whose pointer
+// is still expectPrev. It names them in the statement rather than taking a Site, so no column a
+// caller read earlier can ride along: the retention columns are not in this UPDATE at all.
 //
-// The statement also takes the row's write lock for the rest of the transaction it runs in, which
-// is what lets the flip read the retention the row actually holds afterwards. store.SiteRepo says
-// why a publication needs that.
-func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+// IS NOT DISTINCT FROM is the null-safe comparison, so a nil expectPrev matches a row that points
+// nowhere yet and nothing else; a plain = would evaluate to null there and match no row at all.
+// Under READ COMMITTED an UPDATE that has to wait for another transaction's lock re-evaluates its
+// condition against the row that transaction committed, which is what makes this the exclusion two
+// publications on a site with no live deploy meet.
+//
+// A statement that fires also takes the row's write lock for the rest of the transaction it runs
+// in, which is what lets the flip read the retention the row actually holds afterwards.
+// store.SiteRepo says why a publication needs that.
+//
+// A write that does not fire is two different facts, and the read below tells them apart: a row
+// that is gone or soft-deleted is ErrNotFound, and a row that is there with a different pointer is
+// false. It is only made on that path, so the firing path is one statement as before.
+func (r *sites) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET current_deploy_id = $1, updated_at = $2
-		WHERE id = $3 AND deleted_at IS NULL`, deployID, ms(at), id)
+		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NOT DISTINCT FROM $4`,
+		deployID, ms(at), id, nullStrPtr(expectPrev))
 	if err != nil {
-		return err
+		return false, err
 	}
-	return affectedOrNotFound(res)
+	fired, err := affected(res)
+	if err != nil || fired {
+		return fired, err
+	}
+	var found string
+	err = r.q.QueryRowContext(ctx, `SELECT id FROM sites WHERE id = $1 AND deleted_at IS NULL`, id).Scan(&found)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, store.ErrNotFound
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
 }
 
 // SetRetention writes the retention change's own two columns and updated_at, by id, on a live row.
@@ -163,6 +188,66 @@ func (r *sites) SetRetention(ctx context.Context, id string, days *int, expiresA
 	return affectedOrNotFound(res)
 }
 
+// visibilityOrPublic is the column default applied in Go too, so a Site built without the field,
+// which every caller from before the column is, stores what the migration gave existing rows.
+func visibilityOrPublic(v string) string {
+	if v == "" {
+		return store.VisibilityPublic
+	}
+	return v
+}
+
+// SetSlug writes the rename's own column and updated_at, by id, on a live row. The partial unique
+// index on live slugs is what decides a conflict, so a deleted row's name is free here as it is for
+// Create.
+func (r *sites) SetSlug(ctx context.Context, id, slug string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET slug = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL`, slug, ms(at), id)
+	if isUnique(err) {
+		return store.ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetVisibility writes visibility and updated_at, by id, on a live row, and nothing else.
+func (r *sites) SetVisibility(ctx context.Context, id, visibility string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE sites SET visibility = $1, updated_at = $2 WHERE id = $3 AND deleted_at IS NULL`, visibility, ms(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// ExistingSlugs answers for the live rows among the given names in one query, so the suggester makes
+// one round trip for a dozen candidates rather than a dozen.
+func (r *sites) ExistingSlugs(ctx context.Context, slugs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(slugs) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(slugs))
+	ph := make([]string, len(slugs))
+	for i, s := range slugs {
+		args[i] = s
+		ph[i] = fmt.Sprintf("$%d", i+1)
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT slug FROM sites WHERE deleted_at IS NULL AND slug IN (`+strings.Join(ph, ", ")+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out[s] = true
+	}
+	return out, rows.Err()
+}
+
 func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = $1, deleted_reason = $2, updated_at = $1 WHERE id = $3 AND deleted_at IS NULL`,
 		ms(at), reason, id)
@@ -174,9 +259,12 @@ func (r *sites) SoftDelete(ctx context.Context, id, reason string, at time.Time)
 
 // SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
 // a flip that commits while a failure path is deciding cannot have its site deleted underneath it.
+// A draft counts as something to lose as much as a live deploy does, so a site holding a ready
+// deploy is refused here too, and by the same statement for the same reason.
 func (r *sites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE sites SET deleted_at = $1, deleted_reason = $2, updated_at = $1
-		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL`, ms(at), reason, id)
+		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.site_id = sites.id AND d.status = 'ready')`, ms(at), reason, id)
 	if err != nil {
 		return false, err
 	}
@@ -278,6 +366,11 @@ func (r *sites) list(ctx context.Context, where string, args []any, opts store.L
 	if opts.Query != "" {
 		args = append(args, "%"+likeEscaper.Replace(strings.ToLower(opts.Query))+"%")
 		conds = append(conds, fmt.Sprintf(`slug LIKE $%d ESCAPE '\'`, len(args)))
+	}
+	if opts.VisibleTo != "" {
+		args = append(args, opts.VisibleTo)
+		conds = append(conds, fmt.Sprintf(`(visibility = 'public' OR owner_id = $%d OR (visibility = 'restricted'
+			AND EXISTS (SELECT 1 FROM site_grants g WHERE g.site_id = sites.id AND g.user_id = $%d)))`, len(args), len(args)))
 	}
 	if hasCursor {
 		args = append(args, cu, cid)

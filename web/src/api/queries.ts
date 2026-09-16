@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
-import type { Instance, NewToken, Page, Site, SlugAvailability, Token, User } from './types'
+import type { Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -9,6 +9,8 @@ export const keys = {
   site: (slug: string) => ['site', slug] as const,
   tokens: ['tokens'] as const,
   slug: (slug: string) => ['slug', slug] as const,
+  versions: (slug: string) => ['versions', slug] as const,
+  viewers: (slug: string) => ['viewers', slug] as const,
 }
 
 const enc = encodeURIComponent
@@ -122,6 +124,91 @@ export function useUpdateRetention(slug: string) {
     onSuccess: async () => {
       await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(slug) })])
     },
+  })
+}
+
+/**
+ * useUpdateSite changes any subset of a site's retention, name and visibility with one PATCH. On a
+ * rename every entry keyed by the old name is removed rather than invalidated, because a refetch of
+ * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
+ * for the reasons useUpdateRetention gives.
+ *
+ * The detail is not the only one of those entries, which is what makes this a removal of four keys
+ * and not one: the versions and the viewers are keyed by name too, so a cache that kept them would
+ * hand the old name's history and invitations to whoever opened /sites/<old name> next, and after a
+ * rename that address is free for a different site entirely. The two availability answers go for the
+ * matching reason: the old name has just become free and the new one has just been taken, so both
+ * cached answers now say the opposite of the truth to the next name field that asks.
+ */
+export function useUpdateSite(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (patch: SitePatch) => api<Site>(`/api/v1/sites/${enc(slug)}`, { method: 'PATCH', body: patch }),
+    onSuccess: async (site) => {
+      if (site.slug !== slug) {
+        qc.removeQueries({ queryKey: keys.site(slug) })
+        qc.removeQueries({ queryKey: keys.versions(slug) })
+        qc.removeQueries({ queryKey: keys.viewers(slug) })
+        qc.removeQueries({ queryKey: keys.slug(slug) })
+        qc.removeQueries({ queryKey: keys.slug(site.slug) })
+      }
+      await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(site.slug) })])
+    },
+  })
+}
+
+/**
+ * useSiteVersions reads every deploy of one site, newest first. retry is off for the reason its
+ * neighbours have one: the likeliest failure is a 404 for a site that has gone, and repeating it
+ * only delays the sentence that says so.
+ */
+export function useSiteVersions(slug: string) {
+  return useQuery({ queryKey: keys.versions(slug), queryFn: () => api<Page<Version>>(`/api/v1/sites/${enc(slug)}/deploys`), retry: false })
+}
+
+/**
+ * usePublishVersion makes one version live. The site detail and the versions list both change: the
+ * site now serves a different deploy, and in the history the live mark has moved and the version it
+ * moved from is superseded. There is no body, and the request still declares application/json,
+ * which api does for every method that is not a read; see the note on it in client.ts.
+ */
+export function usePublishVersion(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (deployId: string) => api<Site>(`/api/v1/sites/${enc(slug)}/deploys/${enc(deployId)}/publish`, { method: 'POST' }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.site(slug) }),
+        qc.invalidateQueries({ queryKey: keys.versions(slug) }),
+        qc.invalidateQueries({ queryKey: ['sites'] }),
+      ])
+    },
+  })
+}
+
+/**
+ * useViewers reads who may see a restricted site. enabled is the caller's, because the list is only
+ * asked for when the site is restricted and the reader manages it: the route answers 403 to anyone
+ * else, and asking anyway would put a refusal on screen under a site the reader can read perfectly
+ * well.
+ */
+export function useViewers(slug: string, enabled: boolean) {
+  return useQuery({ queryKey: keys.viewers(slug), queryFn: () => api<Page<Viewer>>(`/api/v1/sites/${enc(slug)}/viewers`), retry: false, enabled })
+}
+
+export function useAddViewer(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (email: string) => api<Viewer>(`/api/v1/sites/${enc(slug)}/viewers`, { method: 'POST', body: { email } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.viewers(slug) }),
+  })
+}
+
+export function useRemoveViewer(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (email: string) => api<void>(`/api/v1/sites/${enc(slug)}/viewers/${enc(email)}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.viewers(slug) }),
   })
 }
 

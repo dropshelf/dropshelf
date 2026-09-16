@@ -7,17 +7,20 @@ import (
 	"io"
 	"log/slog"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/oklog/ulid/v2"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
 	"github.com/dropshelf/dropshelf/internal/lifecycletest"
+	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -1099,4 +1102,715 @@ func TestTrackCancelsARunThatRegistersAfterTheSweep(t *testing.T) {
 	e.svc.track("01LATE", runCancel)
 	require.ErrorIs(t, runCtx.Err(), context.Canceled, "a run registering after the sweep must be cancelled as it registers")
 	e.svc.untrack("01LATE")
+}
+
+// --- Task 9: drafts and Publish ---------------------------------------------------------------
+
+// stalePublishList wraps a store whose ListBySite answers with one deploy's status set to something
+// the stored row no longer holds. That is the row another writer moved between Publish's read of the
+// version list and the conditional write swap makes from it, and SQLite will not produce it on its
+// own: its transactions are BEGIN IMMEDIATE, so nothing commits inside another transaction's. Posing
+// the read is what lets the hermetic suite hold that write to its condition, which matters because
+// the statement is the same on both drivers. lifecycletest.StaleDeploy poses a Get for the same
+// reason and says the rest; Publish reads its candidates through ListBySite, which is why this is
+// here rather than there.
+//
+// The pose reaches inside transactions, because that is where Publish reads.
+type stalePublishList struct {
+	store.Store
+	id     string
+	status store.DeployStatus
+}
+
+func (s *stalePublishList) Deploys() store.DeployRepo {
+	return &stalePublishDeploys{DeployRepo: s.Store.Deploys(), owner: s}
+}
+
+func (s *stalePublishList) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&stalePublishList{Store: tx, id: s.id, status: s.status})
+	})
+}
+
+func (s *stalePublishList) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&stalePublishList{Store: tx, id: s.id, status: s.status})
+	})
+}
+
+type stalePublishDeploys struct {
+	store.DeployRepo
+	owner *stalePublishList
+}
+
+func (d *stalePublishDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
+	rows, err := d.DeployRepo.ListBySite(ctx, siteID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].ID == d.owner.id {
+			rows[i].Status = d.owner.status
+		}
+	}
+	return rows, nil
+}
+
+// siteState is the whole of what a publish may move: the pointer and the expiry window. A refusal
+// has to leave both exactly as it found them, and comparing the pair is how each refusal below says
+// so rather than each one spelling out two assertions of its own.
+type siteState struct {
+	current   string
+	expiresAt *time.Time
+	deleted   bool
+}
+
+func snapshotSite(t *testing.T, e *env, id string) siteState {
+	t.Helper()
+	s, err := e.st.Sites().Get(context.Background(), id)
+	require.NoError(t, err)
+	st := siteState{expiresAt: s.ExpiresAt, deleted: s.DeletedAt != nil}
+	if s.CurrentDeployID != nil {
+		st.current = *s.CurrentDeployID
+	}
+	return st
+}
+
+// deployStates is every deploy of a site by id, so a refusal can be shown to have written no status
+// and no superseded_at either, not merely to have left the pointer alone.
+func deployStates(t *testing.T, e *env, siteID string) map[string]store.Deploy {
+	t.Helper()
+	rows, err := e.st.Deploys().ListBySite(context.Background(), siteID)
+	require.NoError(t, err)
+	out := map[string]store.Deploy{}
+	for _, d := range rows {
+		out[d.ID] = d
+	}
+	return out
+}
+
+func TestDraftUploadLeavesTheSiteUnpublished(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
+	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "drafty", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	dep, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployReady, dep.Status)
+	require.NotNil(t, dep.FinishedAt)
+	require.Equal(t, 1, dep.FileCount, "the row carries what was uploaded")
+	require.Nil(t, dep.LeaseUntil)
+	site, err := e.st.Sites().GetBySlug(ctx, "drafty")
+	require.NoError(t, err)
+	require.Nil(t, site.CurrentDeployID, "nothing is live")
+	require.True(t, site.ExpiresAt.Equal(e.now.Add(30*24*time.Hour)), "the expiry set at creation stands; a draft does not reset it")
+	require.Nil(t, site.DeletedAt, "a draft is a success, not a failed first deploy")
+
+	// The objects are there to be published later, which is what makes the row's file count mean
+	// something: a draft uploads exactly as a publishing deploy does and only the flip differs.
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, dep.ID))
+	require.NoError(t, err)
+}
+
+// TestDraftRedeployLeavesTheLiveVersionAlone is the other half of the first deploy case: here the
+// pointer is not null, so a draft that touched the site row would be visible as a moved pointer, a
+// superseded live version or a reset clock rather than as a pointer that went from null to null.
+func TestDraftRedeployLeavesTheLiveVersionAlone(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "sideline", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "sideline")
+	before := snapshotSite(t, e, site.ID)
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	draft, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	require.Equal(t, before, snapshotSite(t, e, site.ID), "a draft touches no column of the site row")
+	live, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeployLive, live.Status, "the live version stays live")
+	require.Nil(t, live.SupersededAt)
+	kept, _ := e.st.Deploys().Get(ctx, draft.Deploy.ID)
+	require.Equal(t, store.DeployReady, kept.Status)
+	require.Nil(t, kept.LeaseUntil)
+}
+
+func TestPublishSwapsToAKeptVersion(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "swap", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "swap")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	var changed []string
+	e.svc.OnChange = func(s string) { changed = append(changed, s) }
+	require.NoError(t, e.svc.Publish(ctx, site, first.Deploy.ID))
+
+	site, _ = e.st.Sites().GetBySlug(ctx, "swap")
+	require.Equal(t, first.Deploy.ID, *site.CurrentDeployID, "the pointer moved back to v1")
+	require.True(t, site.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "publishing resets the clock like any deploy")
+	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeployLive, v1.Status)
+	require.Nil(t, v1.SupersededAt, "a version that is live again is not dated as superseded")
+	v2, _ := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.Equal(t, store.DeploySuperseded, v2.Status)
+	require.NotNil(t, v2.SupersededAt)
+	require.True(t, v2.SupersededAt.Equal(later))
+	require.Equal(t, []string{"swap"}, changed, "the slug cache is told")
+
+	// And forward again: a superseded version newer than the live one publishes the same way.
+	require.NoError(t, e.svc.Publish(ctx, site, second.Deploy.ID))
+	site, _ = e.st.Sites().GetBySlug(ctx, "swap")
+	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
+	v1, _ = e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeploySuperseded, v1.Status, "the version it moved off is superseded in turn")
+	v2, _ = e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.Equal(t, store.DeployLive, v2.Status)
+	require.Nil(t, v2.SupersededAt, "the date came off with the status")
+}
+
+func TestPublishADraftOnANeverPublishedSite(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
+	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "first-draft", Retention: "7d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "first-draft")
+	require.NoError(t, e.svc.Publish(ctx, site, res.Deploy.ID))
+	site, _ = e.st.Sites().GetBySlug(ctx, "first-draft")
+	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID, "the pointer goes from null to an id, once")
+	dep, _ := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.Equal(t, store.DeployLive, dep.Status)
+}
+
+func TestPublishRefusals(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "refuse", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "refuse")
+
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrAlreadyLive)
+	require.ErrorIs(t, e.svc.Publish(ctx, site, "01J000000000000000000000NO"), store.ErrNotFound)
+
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	// A purged version cannot come back.
+	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	purged := e.now
+	v1.PurgedAt = &purged
+	require.NoError(t, e.st.Deploys().Update(ctx, v1))
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrVersionGone)
+
+	// A failed deploy is not a version.
+	failed := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployFailed, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now}
+	require.NoError(t, e.st.Deploys().Create(ctx, failed))
+	require.ErrorIs(t, e.svc.Publish(ctx, site, failed.ID), ErrNotAVersion)
+
+	// Another site's deploy is not this site's.
+	_, err = e.create(t, e.user, "elsewhere", "30d", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	other, _ := e.st.Sites().GetBySlug(ctx, "elsewhere")
+	require.ErrorIs(t, e.svc.Publish(ctx, other, second.Deploy.ID), store.ErrNotFound)
+
+	// A pending deploy blocks publishing, as it blocks delete.
+	lease := e.now.Add(time.Minute)
+	pending := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now, LeaseUntil: &lease}
+	require.NoError(t, e.st.Deploys().Create(ctx, pending))
+	require.ErrorIs(t, e.svc.Publish(ctx, site, second.Deploy.ID), ErrPending)
+}
+
+// TestEachPublishRefusalIsItsOwnErrorAndWritesNothing is the assertion TestPublishRefusals does not
+// make. That test proves each refusal is reachable and names the sentinel; this one proves the
+// sentinels are five different facts rather than one error five names point at, and that a refusal
+// leaves the site row and every deploy row exactly as it found them. A refusal that swapped first
+// and then reported would pass the test above and fail this one.
+func TestEachPublishRefusalIsItsOwnErrorAndWritesNothing(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	live, err := e.create(t, e.user, "nowrite", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "nowrite")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	draft, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	// A purged draft, which is a different history from a version that was live and then superseded
+	// and then purged: this one was never live, so nothing but the purge stands between it and a
+	// publish. Both have to be refused.
+	purgedDraft := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployReady, Source: "api",
+		CreatedBy: e.user.UserID, CreatedAt: e.now}
+	require.NoError(t, e.st.Deploys().Create(ctx, purgedDraft))
+	purgedDraft.PurgedAt = &e.now
+	require.NoError(t, e.st.Deploys().Update(ctx, purgedDraft))
+	failed := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployFailed, Source: "api",
+		CreatedBy: e.user.UserID, CreatedAt: e.now}
+	require.NoError(t, e.st.Deploys().Create(ctx, failed))
+
+	// The moved case has to be posed: see stalePublishList. The draft is listed as superseded, which
+	// the stored row is not, so swap's conditional write on the target cannot fire.
+	moved := e.svc.Store
+	e.svc.Store = &stalePublishList{Store: e.st, id: draft.Deploy.ID, status: store.DeploySuperseded}
+
+	cases := []struct {
+		name   string
+		target string
+		want   error
+		others []error
+	}{
+		{"already live", live.Deploy.ID, ErrAlreadyLive, []error{ErrVersionGone, ErrNotAVersion, ErrMoved, store.ErrNotFound}},
+		{"purged draft", purgedDraft.ID, ErrVersionGone, []error{ErrAlreadyLive, ErrNotAVersion, ErrMoved, store.ErrNotFound}},
+		{"failed is not a version", failed.ID, ErrNotAVersion, []error{ErrAlreadyLive, ErrVersionGone, ErrMoved, store.ErrNotFound}},
+		{"unknown id", "01J000000000000000000000NO", store.ErrNotFound, []error{ErrAlreadyLive, ErrVersionGone, ErrNotAVersion, ErrMoved}},
+		{"moved under the read", draft.Deploy.ID, ErrMoved, []error{ErrAlreadyLive, ErrVersionGone, ErrNotAVersion, store.ErrNotFound}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			beforeSite := snapshotSite(t, e, site.ID)
+			beforeDeploys := deployStates(t, e, site.ID)
+			err := e.svc.Publish(ctx, site, tc.target)
+			require.ErrorIs(t, err, tc.want)
+			for _, other := range tc.others {
+				require.NotErrorIs(t, err, other, "the refusals are separate facts, not one error under five names")
+			}
+			require.Equal(t, beforeSite, snapshotSite(t, e, site.ID), "a refused publish moves no pointer and resets no clock")
+			require.Equal(t, beforeDeploys, deployStates(t, e, site.ID), "a refused publish writes no deploy row")
+		})
+	}
+	e.svc.Store = moved
+}
+
+// TestConcurrentPublishesLeaveExactlyOneLiveVersion is the race the transaction has to make
+// harmless. Two publishes go at one site at the same moment, each naming a different kept version,
+// and whatever order they land in the site must end on exactly one live deploy with the pointer on
+// it. Two live rows, or a pointer back to null, is the failure this is here for.
+//
+// It asserts the outcome rather than the winner, because either one winning is correct and which one
+// does is the scheduler's business. The errors are checked too: a loser may report ErrMoved or
+// ErrAlreadyLive, and anything else means a publish failed for a reason this arrangement did not
+// arrange.
+func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "racy", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "racy")
+	for _, v := range []string{"v2", "v3"} {
+		body, n := zipBody(t, zfile{name: "index.html", body: v})
+		_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+		require.NoError(t, err)
+		e.svc.Wait()
+	}
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+
+	// Two targets that are both publishable right now: the oldest, and the middle one.
+	targets := []string{first.Deploy.ID, rows[1].ID}
+	errs := make([]error, len(targets))
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i, id := range targets {
+		wg.Add(1)
+		go func(i int, id string) {
+			defer wg.Done()
+			<-start
+			errs[i] = e.svc.Publish(ctx, site, id)
+		}(i, id)
+	}
+	close(start)
+	wg.Wait()
+
+	for i, err := range errs {
+		if err == nil {
+			continue
+		}
+		require.True(t, errors.Is(err, ErrMoved) || errors.Is(err, ErrAlreadyLive),
+			"publish %d failed for an unarranged reason: %v", i, err)
+	}
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.NotNil(t, after.CurrentDeployID, "the pointer never goes back to null")
+	rows, err = e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	var liveIDs []string
+	for _, d := range rows {
+		if d.Status == store.DeployLive {
+			liveIDs = append(liveIDs, d.ID)
+		}
+	}
+	require.Len(t, liveIDs, 1, "exactly one deploy per site may be live")
+	require.Equal(t, liveIDs[0], *after.CurrentDeployID, "the pointer names the live one")
+}
+
+// TestPublishRefusesADeletedSite pins the re-read inside the transaction. The caller's copy of the
+// row says nothing about a delete that landed after it read one, exactly as Redeploy's does.
+func TestPublishRefusesADeletedSite(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	res, err := e.create(t, e.user, "gone", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "gone")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.NoError(t, e.st.Sites().SoftDelete(ctx, site.ID, "user", e.now))
+
+	err = e.svc.Publish(ctx, site, res.Deploy.ID)
+	require.ErrorIs(t, err, ErrSiteDeleted)
+	require.ErrorIs(t, err, store.ErrNotFound, "a deleted site answers as an unknown one")
+}
+
+// TestADraftThatFinishedIsNotCleanedUpAsAFailure is the ready status arriving on the failure path.
+// The one shape that puts a finished deploy there is a flip that committed and then lost its
+// acknowledgement, which the run cannot tell from a flip that never happened; flipAck is that store.
+//
+// Before ready existed, every status the failure handler could meet was either a publication it had
+// to leave alone or a pending row it owned. A draft adds a third: a row that is finished, never
+// live, and whose objects are the whole point of keeping it. Treating it as a failure would delete
+// them and leave a ready row promising a version that no longer has any files, which is exactly the
+// state Publish's ErrVersionGone exists to keep off the wire, arrived at silently.
+func TestADraftThatFinishedIsNotCleanedUpAsAFailure(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	ack := &flipAck{Store: e.st, err: errors.New("commit ack lost")}
+	e.svc.Store = ack
+
+	release := e.blob.Hold("")
+	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
+	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "lostack", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	// Armed once the pending row is written, so the flip's commit is the one whose acknowledgement
+	// is lost rather than Create's own insert.
+	ack.armed.Store(true)
+	release()
+	e.svc.Wait()
+
+	dep, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployReady, dep.Status, "the flip committed; the row is not written back to failed")
+	require.Empty(t, dep.Error)
+	site, err := e.st.Sites().GetBySlug(ctx, "lostack")
+	require.NoError(t, err)
+	require.Nil(t, site.DeletedAt, "a site holding a draft is not an unpublished one to free")
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, res.Deploy.ID))
+	require.NoError(t, err, "the draft's objects are what a later Publish serves; nothing here may remove them")
+
+	// And the version really is publishable afterwards, which is the whole of what was at risk. The
+	// posed store goes first: every transaction on it reports an error whatever it committed, which
+	// would say nothing about this publish.
+	e.svc.Store = e.st
+	require.NoError(t, e.svc.Publish(ctx, site, res.Deploy.ID))
+	site, _ = e.st.Sites().GetBySlug(ctx, "lostack")
+	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID)
+}
+
+// TestDraftAndPublishingDeploysAreCountedApart pins the outcome the run reports to metrics. A draft
+// that finished is not a deploy that went live, and an operator reading one counter for both would
+// have no way to see how much of the traffic never reached a visitor.
+func TestDraftAndPublishingDeploysAreCountedApart(t *testing.T) {
+	e := newEnv(t, 4)
+	reg := prometheus.NewRegistry()
+	e.svc.Metrics = obs.NewMetrics(reg)
+	ctx := context.Background()
+
+	_, err := e.create(t, e.user, "counted", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "counted")
+	require.NoError(t, err)
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	families, err := reg.Gather()
+	require.NoError(t, err)
+	counts := map[string]float64{}
+	for _, f := range families {
+		if f.GetName() != "dropshelf_deploys_total" {
+			continue
+		}
+		for _, m := range f.GetMetric() {
+			for _, l := range m.GetLabel() {
+				if l.GetName() == "status" {
+					counts[l.GetValue()] += m.GetCounter().GetValue()
+				}
+			}
+		}
+	}
+	require.Equal(t, map[string]float64{string(store.DeployLive): 1, string(store.DeployReady): 1}, counts)
+}
+
+// TestPublishRefusesAVersionTheReaperHasClaimed is the window between the reaper's claim and the
+// purge stamp it writes at the end. ClaimUnpurged leases the row and leaves its status alone, so a
+// version claimed for purging still reads as superseded or ready, and purged_at, which is the only
+// thing ErrVersionGone had to go on, is written after the objects are already deleted. Publishing in
+// that window pointed a site at an empty prefix and reported success.
+//
+// The lease is claimed here the way the reaper claims it, through the store, because internal/reaper
+// imports this package and cannot be imported back.
+func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "claimed", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "claimed")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	claimed, err := e.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		later, later, later.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "the reaper has to have claimed v1 for this to be about anything")
+	require.Equal(t, first.Deploy.ID, claimed[0].ID)
+	// And the pass gets as far as emptying the prefix before it stamps the row.
+	require.NoError(t, DeleteDeployObjects(ctx, e.blob, site.ID, first.Deploy.ID))
+	held, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, held.Status, "the claim moves the lease and not the status")
+	require.Nil(t, held.PurgedAt, "and the stamp comes after the objects, which is the whole window")
+
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrVersionGone)
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
+	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.Equal(t, store.DeploySuperseded, v1.Status, "and the claimed row was not written at all")
+	require.NotNil(t, v1.LeaseUntil, "the reaper's lease included")
+
+	// A lease that has lapsed is a claim nobody finished, and the version is publishable again.
+	lapsed := later.Add(10 * time.Minute)
+	e.svc.Now = func() time.Time { return lapsed }
+	require.NoError(t, e.svc.Publish(ctx, site, first.Deploy.ID))
+	after, _ = e.st.Sites().Get(ctx, site.ID)
+	require.Equal(t, first.Deploy.ID, *after.CurrentDeployID)
+}
+
+// TestPublishRefusalOfAClaimedVersionCannotBeRaced is the same refusal at the other end. The read
+// above cannot see a claim that commits after it, so the statement that writes carries the condition
+// too. The claim is posed rather than committed mid-transaction, because SQLite will not let
+// anything commit inside another transaction's; the Postgres half, where the claim really does land
+// in the gap, is TestAPublishRacingTheReapersClaim in interleaving_test.go.
+func TestPublishRefusalOfAClaimedVersionCannotBeRaced(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "raceclaim", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "raceclaim")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	e.svc.Now = func() time.Time { return later }
+	claimed, err := e.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		later, later, later.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+
+	// The list Publish decides from, posed to answer as it did before the claim: unleased, and the
+	// status the row still holds. Only the statement can refuse this one.
+	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
+	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrMoved)
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
+	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	require.NoError(t, err)
+	for _, d := range rows {
+		if d.ID == first.Deploy.ID {
+			require.Equal(t, store.DeploySuperseded, d.Status)
+			require.NotNil(t, d.LeaseUntil, "the reaper's claim survived the refused publish")
+		}
+		if d.ID == second.Deploy.ID {
+			require.Equal(t, store.DeployLive, d.Status, "and the transaction rolled back whole")
+			require.Nil(t, d.SupersededAt)
+		}
+	}
+}
+
+// staleLease wraps a store whose deploy list answers with one row's lease cleared, which is what the
+// list returned before the reaper's claim committed. It is the posed half of the same gap
+// stalePublishList poses for a status, and lifecycletest.StaleDeploy says what posing a read does
+// and does not establish.
+type staleLease struct {
+	store.Store
+	id string
+}
+
+func (s *staleLease) Deploys() store.DeployRepo {
+	return &staleLeaseDeploys{DeployRepo: s.Store.Deploys(), owner: s}
+}
+
+func (s *staleLease) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&staleLease{Store: tx, id: s.id})
+	})
+}
+
+func (s *staleLease) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&staleLease{Store: tx, id: s.id})
+	})
+}
+
+type staleLeaseDeploys struct {
+	store.DeployRepo
+	owner *staleLease
+}
+
+func (d *staleLeaseDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
+	rows, err := d.DeployRepo.ListBySite(ctx, siteID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		if rows[i].ID == d.owner.id {
+			rows[i].LeaseUntil = nil
+		}
+	}
+	return rows, nil
+}
+
+// staleSitePointer wraps a store whose first site read inside a transaction answers with a pointer
+// the row no longer holds. That is a flip's own site read once a publish has committed between it
+// and the deploy list that follows, and only the first read is posed, so the one swap makes after
+// its pointer write still reads the real row.
+//
+// Posing it is what makes the case hermetic, and the interleaving it stands in for is driven for
+// real in TestAFlipRecoversFromAPublishThatCommittedInsideIt, against the driver where a read takes
+// no row lock. So this test states the expectation and that one establishes it is reachable, which
+// is the division lifecycletest.StaleDeploy describes for a posed deploy read. Keeping both is
+// worth it here because the driven one needs a backend and this one does not, and the rule they
+// share is the one that decides whether a user's upload survives somebody else publishing first.
+type staleSitePointer struct {
+	store.Store
+	pointer *string
+	posed   *atomic.Int32
+	inTx    bool
+}
+
+// Sites poses only inside a transaction, because that is where the flip's read is. Redeploy's
+// pre-flight reads the row outside one, and posing that would refuse the deploy for a different
+// reason and prove nothing.
+func (s *staleSitePointer) Sites() store.SiteRepo {
+	if !s.inTx {
+		return s.Store.Sites()
+	}
+	return &staleSitePointerSites{SiteRepo: s.Store.Sites(), owner: s}
+}
+
+func (s *staleSitePointer) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+	})
+}
+
+func (s *staleSitePointer) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+	})
+}
+
+type staleSitePointerSites struct {
+	store.SiteRepo
+	owner *staleSitePointer
+}
+
+func (r *staleSitePointerSites) Get(ctx context.Context, id string) (*store.Site, error) {
+	got, err := r.SiteRepo.Get(ctx, id)
+	// Only the first in-transaction read is posed: swap makes another after its pointer write, to
+	// recompute the retention window, and that one has to see the real row.
+	if err != nil || r.owner.posed.Add(1) != 1 {
+		return got, err
+	}
+	out := *got
+	out.CurrentDeployID = r.owner.pointer
+	return &out, nil
+}
+
+// TestAFlipWithAStalePointerStillPublishes is the regression the pointer condition must not cause,
+// stated hermetically. swap takes what it expects the pointer to be from its own deploy list and not
+// from the site row its caller read, because those two reads are not the same moment: a flip reads
+// the site row, then the deploy rows, and a publish committing in between leaves it holding a
+// pointer that names a deploy which is superseded now. That publish is driven for real in
+// TestAFlipRecoversFromAPublishThatCommittedInsideIt.
+//
+// For a publish, being refused there is a retry. For a flip it is a failed upload, because run
+// treats any error from flip as the deploy failing: the row is marked failed and DeleteDeployObjects
+// empties the prefix the upload has just written. Somebody else publishing a moment earlier must not
+// destroy a user's upload, so the flip recovers instead, superseding whatever its fresh list says is
+// live and expecting that.
+func TestAFlipWithAStalePointerStillPublishes(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "stalepointer", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "stalepointer")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	// The flip's site read says the site still points at v1, which is what it would have said had it
+	// been made before the publication that moved the pointer to v2.
+	var posed atomic.Int32
+	e.svc.Store = &staleSitePointer{Store: e.st, pointer: &first.Deploy.ID, posed: &posed}
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	third, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.GreaterOrEqual(t, posed.Load(), int32(1), "the flip's site read has to have been posed for this to be about anything")
+
+	done, err := e.st.Deploys().Get(ctx, third.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, done.Status, "an upload does not fail because somebody else published first")
+	require.Empty(t, done.Error)
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, third.Deploy.ID))
+	require.NoError(t, err, "and nothing deleted the objects it had just written")
+
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, third.Deploy.ID, *after.CurrentDeployID)
+	v2, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, v2.Status, "the deploy that was really live is the one it superseded")
+	require.NotNil(t, v2.SupersededAt)
+	v1, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, v1.Status)
 }

@@ -95,7 +95,8 @@ func newFixture(t *testing.T) *fixture {
 		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",
 			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowPinned: true},
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
-			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}},
+			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"},
+			Deploy:    DeployRulesRepr{KeepHistory: 5}},
 		Now: func() time.Time { return f.now }, Log: log}
 	f.h, f.deps, f.st, f.bl, f.svc, f.now, f.users = New(deps), deps, db, bl, svc, now, users
 	return f
@@ -247,6 +248,83 @@ func TestSlugAvailability(t *testing.T) {
 		require.Equal(t, want[0], out["available"], path)
 		require.Equal(t, want[1], out["reason"], path)
 	}
+
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/slugs/taken", user: "bob"})
+	require.Equal(t, 200, rr.Code)
+	sugg, ok := out["suggestions"].([]any)
+	require.True(t, ok, "a taken name carries suggestions: %v", out)
+	require.NotEmpty(t, sugg)
+	require.LessOrEqual(t, len(sugg), 3)
+	for _, s := range sugg {
+		require.Regexp(t, `^taken-[0-9]{1,3}$`, s)
+	}
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/slugs/free", user: "bob"})
+	require.Equal(t, 200, rr.Code)
+	require.Nil(t, out["suggestions"], "a free name needs none")
+}
+
+// slowSites is a site repository whose ExistingSlugs answers nothing until its context is done, or
+// until block elapses if nothing ever cancels it. Every other call passes through.
+type slowSites struct {
+	store.SiteRepo
+	block time.Duration
+}
+
+func (r slowSites) ExistingSlugs(ctx context.Context, _ []string) (map[string]bool, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(r.block):
+		return map[string]bool{}, nil
+	}
+}
+
+// slowSuggestStore is a store that hands out slowSites in place of its own site repository.
+type slowSuggestStore struct {
+	store.Store
+	block time.Duration
+}
+
+func (s slowSuggestStore) Sites() store.SiteRepo {
+	return slowSites{SiteRepo: s.Store.Sites(), block: s.block}
+}
+
+// TestSlugAvailabilityAnswersWhenSuggestionsTimeOut pins the budget the suggestion lookup runs
+// under. The availability answer is one cheap indexed read and the dashboard asks for it while a
+// person types; the suggestions are a second query on top, so a store that has gone slow must cost
+// that keystroke a fraction of a second and then be dropped, not hold the answer for the lifetime of
+// the request. The request here carries no deadline of its own, exactly as a real one may not, so
+// the only thing that can end the wait is the handler's own timeout: without it this test would sit
+// for the whole of block and fail on the elapsed bound below.
+func TestSlugAvailabilityAnswersWhenSuggestionsTimeOut(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "taken")
+	var logged bytes.Buffer
+	deps := f.deps
+	// Far longer than the handler's budget, so a handler that waited on the store rather than on its
+	// own deadline is unmistakable in the elapsed time.
+	deps.Store = slowSuggestStore{Store: f.st, block: 10 * time.Second}
+	deps.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	h := New(deps)
+
+	req := httptest.NewRequest("GET", origin+"/api/v1/slugs/taken", nil)
+	req.Header.Set("X-Test-User", "bob")
+	req.Header.Set("Origin", origin)
+	rr := httptest.NewRecorder()
+	start := time.Now()
+	h.ServeHTTP(rr, req)
+	elapsed := time.Since(start)
+
+	require.Equal(t, 200, rr.Code, "the availability answer still goes out")
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &out))
+	require.Equal(t, false, out["available"])
+	require.Equal(t, "taken", out["reason"])
+	require.Nil(t, out["suggestions"], "a lookup that ran out of time contributes none")
+	require.GreaterOrEqual(t, elapsed, suggestionTimeout, "the budget is actually waited out")
+	require.Less(t, elapsed, 5*time.Second, "and it is the handler's budget, not the store's own pace")
+	require.Contains(t, logged.String(), "slug suggestions failed", "the dropped lookup is logged")
+	require.Contains(t, logged.String(), context.DeadlineExceeded.Error())
 }
 
 func TestListAndGetSites(t *testing.T) {
@@ -302,7 +380,8 @@ func TestSiteReprShape(t *testing.T) {
 	for k := range out {
 		keys = append(keys, k)
 	}
-	require.ElementsMatch(t, []string{"slug", "url", "owner", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.Equal(t, "public", out["visibility"], "a site created without a visibility is public")
 	require.Equal(t, "2026-10-05T10:00:00Z", out["expiresAt"], "30 days after the fixed clock")
 	require.Equal(t, "2026-09-05T10:00:00Z", out["createdAt"])
 

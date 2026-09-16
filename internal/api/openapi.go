@@ -114,6 +114,10 @@ func operations() map[string]operation {
 		"Retry after Retry-After seconds when the response carries one, otherwise in a moment.")
 	forbiddenOwner := problem("The caller is neither the site's owner nor an admin, or the request failed the CSRF check.")
 	notFound := problem("Unknown slug or id.")
+	// The one query parameter both uploads take beyond their own, described once so the two cannot
+	// drift apart.
+	draftParam := queryParam("publish", "Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published.",
+		object{"type": "boolean"})
 	return map[string]operation{
 		"getMe": {summary: "Current user",
 			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized, "503": authUnavailable}},
@@ -121,7 +125,7 @@ func operations() map[string]operation {
 			description: "Auth mode, retention rules, upload limits and token lifetimes. Public consequences of the configuration, no secrets.",
 			responses:   object{"200": response("The instance.", ref("Instance")), "401": unauthorized, "503": authUnavailable}},
 		"checkSlug": {summary: "Is this slug available?",
-			description: "200 either way: an unavailable name is an answer, not an error.",
+			description: "200 either way: an unavailable name is an answer, not an error. A taken name comes back with up to three free alternatives in suggestions.",
 			params:      []object{pathParam("slug", "The name to check.")},
 			responses:   object{"200": response("Availability.", ref("SlugAvailability")), "401": unauthorized, "503": authUnavailable}},
 		"listSites": {summary: "List sites",
@@ -139,22 +143,24 @@ func operations() map[string]operation {
 			params: []object{
 				queryParam("slug", "Optional. 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.", object{"type": "string"}),
 				queryParam("retention", "Optional. 1d to the instance maximum (365d by default), or pinned when the instance allows it. Defaults to the instance default.", object{"type": "string"}),
+				queryParam("visibility", "Optional. public (default), private or restricted.", object{"type": "string"}),
+				draftParam,
 			},
 			requestBody: zipBody(),
-			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Invalid slug or retention."), "401": unauthorized,
+			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Invalid slug, retention or visibility."), "401": unauthorized,
 				"403": problem("Per-user site limit reached, or CSRF."), "409": problem("Slug taken or reserved."), "413": problem("Zip larger than deploy.maxZipBytes."),
 				"415": problem("Content-Type is not application/zip."), "422": problem("The zip was rejected by the structural checks; detail names the entry."),
 				"503": deployUnavailable}},
 		"getSite": {summary: "Site metadata",
-			description: "Any authenticated user may read any site: the instance serves one organisation.",
+			description: "Any member may read a public site. A private or restricted site the caller may not see is a 404, the same as an unknown name.",
 			params:      []object{pathParam("slug", "The site.")},
 			responses:   object{"200": response("The site.", ref("Site")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
-		"updateSite": {summary: "Change retention",
-			description: "Writes retention and nothing else, so it is safe to send while a deploy of the same site is running. The answer describes the site after the change, so a currentDeploy appearing in the answer to a request sent during a first deploy is that deploy having gone live.",
+		"updateSite": {summary: "Change retention, name or visibility",
+			description: "Any subset of the three. Each is written by its own field-scoped statement, so the request is safe to send while a deploy of the same site is running. A rename frees the old name at once and both names appear in the answer's url. 404 is also the answer for a site the caller may not see.",
 			params:      []object{pathParam("slug", "The site.")},
-			requestBody: jsonBody("The new retention.", ref("RetentionPatch")),
-			responses: object{"200": response("The updated site.", ref("Site")), "400": problem("Invalid retention."), "401": unauthorized,
-				"403": forbiddenOwner, "404": notFound, "503": authUnavailable}},
+			requestBody: jsonBody("The fields to change.", ref("SitePatch")),
+			responses: object{"200": response("The updated site.", ref("Site")), "400": problem("Invalid retention, slug or visibility."), "401": unauthorized,
+				"403": forbiddenOwner, "404": notFound, "409": problem("The new slug is taken or reserved."), "503": authUnavailable}},
 		"deleteSite": {summary: "Delete a site",
 			description: "Soft delete: the site stops serving at once and its objects are purged later. Refused while a deploy is pending.",
 			params:      []object{pathParam("slug", "The site.")},
@@ -162,13 +168,40 @@ func operations() map[string]operation {
 				"409": problem("A deploy is in progress."), "503": authUnavailable}},
 		"redeploySite": {summary: "Redeploy a site from a zip",
 			description: "Same contract as createSite. The current version keeps serving until the new one is live.",
-			params:      []object{pathParam("slug", "The site.")},
+			params:      []object{pathParam("slug", "The site."), draftParam},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "401": unauthorized, "403": forbiddenOwner, "404": notFound,
 				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
 				"422": problem("Zip rejected."), "503": deployUnavailable}},
+		"listVersions": {summary: "Every version of a site",
+			description: "Newest first, every status. Anyone who may see the site may list them. live marks the one serving; ready is a draft; superseded was live once; a purged version is history only.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"200": response("Every deploy, newest first. Complete, not a page.", ref("VersionPage")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"publishVersion": {summary: "Make a version the live one",
+			description: "Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. " +
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json, because the CSRF check requires a declared media type on POST, PUT and PATCH.",
+			params: []object{pathParam("slug", "The site."), pathParam("id", "The deploy id from listVersions.")},
+			responses: object{"200": response("The site, now serving that version.", ref("Site")), "401": unauthorized, "403": forbiddenOwner,
+				"404": problem("Unknown slug, or a deploy that is not this site's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, or the site changed while publishing."),
+				"410": problem("The version's objects have been purged."), "415": problem("Sent from a session without Content-Type: application/json."),
+				"503": authUnavailable}},
+		"listViewers": {summary: "Who may see a restricted site",
+			description: "Owner or admin. Each entry names the address invited and, once that person has logged in, their account.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses: object{"200": response("Every viewer, oldest first. Complete, not a page.", ref("GrantPage")), "401": unauthorized,
+				"403": forbiddenOwner, "404": notFound, "503": authUnavailable}},
+		"addViewer": {summary: "Invite an address to see a restricted site",
+			description: "Owner or admin. The address need not have an account yet; the grant opens at that person's first login. Grants only matter while visibility is restricted.",
+			params:      []object{pathParam("slug", "The site.")},
+			requestBody: jsonBody("The address.", ref("GrantCreate")),
+			responses: object{"201": response("The grant.", ref("Grant")), "400": problem("Not an email address."), "401": unauthorized,
+				"403": forbiddenOwner, "404": notFound, "409": problem("Already invited."), "503": authUnavailable}},
+		"removeViewer": {summary: "Withdraw an invitation",
+			description: "Owner or admin. Takes effect on the next request everywhere.",
+			params:      []object{pathParam("slug", "The site."), pathParam("email", "The address, URL-encoded.")},
+			responses:   object{"204": response("Removed.", nil), "401": unauthorized, "403": forbiddenOwner, "404": notFound, "503": authUnavailable}},
 		"getDeploy": {summary: "Deploy status",
-			description: "With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live.",
+			description: "With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes site when the deploy is live. A deploy of a site the caller may not see is a 404, the same as an unknown id.",
 			params: []object{pathParam("id", "The deploy id from createSite or redeploySite."),
 				queryParam("wait", "How long to wait for a terminal status, e.g. 30s.", object{"type": "string"})},
 			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized,
@@ -210,14 +243,14 @@ func sessionCookieName(serverURL string) string {
 func components(sessionCookie string) object {
 	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "createdAt"}, object{
 		"id":         str("ULID."),
-		"status":     object{"type": "string", "enum": []string{"pending", "live", "superseded", "failed"}},
+		"status":     object{"type": "string", "enum": []string{"pending", "live", "ready", "superseded", "failed"}},
 		"fileCount":  object{"type": "integer"},
 		"totalBytes": object{"type": "integer", "format": "int64"},
 		"source":     object{"type": "string", "enum": []string{"web", "api"}, "description": "web for a session, api for a bearer token."},
 		"error":      str("Why the deploy failed. Present only when status is failed."),
 		"createdAt":  timestamp("When the deploy was accepted."),
 		"finishedAt": nullable(timestamp("When it became live or failed.")),
-		"site":       object{"$ref": "#/components/schemas/Site", "description": "Present when the deploy is live or superseded."},
+		"site":       object{"$ref": "#/components/schemas/Site", "description": "Present when the deploy is live, ready or superseded."},
 	})
 	return object{
 		"securitySchemes": object{
@@ -225,7 +258,9 @@ func components(sessionCookie string) object {
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookie,
 				"description": "The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, " +
 					"because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the " +
-					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin."},
+					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. " +
+					"POST, PUT and PATCH must declare Content-Type: application/json or application/zip on top of that, whether or not " +
+					"they carry a body; DELETE is held to the Origin rule alone."},
 		},
 		"schemas": object{
 			"Problem": schema([]string{"type", "title", "status"}, object{
@@ -237,10 +272,18 @@ func components(sessionCookie string) object {
 			}),
 			"Owner":  schema([]string{"id", "email", "name"}, object{"id": str("ULID."), "email": str(""), "name": str("")}),
 			"Deploy": deploy,
-			"Site": schema([]string{"slug", "url", "owner", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
+			"Version": object{"allOf": []object{ref("Deploy"), schema([]string{"createdBy", "purged", "live"}, object{
+				"createdBy":  ref("Owner"),
+				"purged":     object{"type": "boolean", "description": "The objects are gone; the row stays as history and the version cannot be previewed or published."},
+				"live":       object{"type": "boolean"},
+				"previewUrl": str("Where a manager previews this version on the site host. Absent when purged, pending or failed."),
+			})}},
+			"VersionPage": schema([]string{"items"}, object{"items": arrayOf(ref("Version"))}),
+			"Site": schema([]string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
 				"slug":          str("The subdomain label."),
 				"url":           str("Where the site is served."),
 				"owner":         ref("Owner"),
+				"visibility":    object{"type": "string", "enum": []string{"public", "private", "restricted"}},
 				"retention":     str("Always whole days as Nd, or pinned. Retention is stored and computed in whole days, so no finer value can appear here."),
 				"expiresAt":     nullable(timestamp("null when pinned.")),
 				"currentDeploy": object{"oneOf": []object{ref("Deploy"), {"type": "null"}}, "description": "null until the first deploy is live."},
@@ -249,11 +292,23 @@ func components(sessionCookie string) object {
 			}),
 			"SitePage": schema([]string{"items"}, object{"items": arrayOf(ref("Site")), "nextCursor": str("Pass as cursor= for the next page. Absent on the last page.")}),
 			"SlugAvailability": schema([]string{"available"}, object{
-				"available": object{"type": "boolean"},
-				"reason":    object{"type": "string", "enum": []string{"taken", "reserved", "invalid"}, "description": "Present when available is false."},
+				"available":   object{"type": "boolean"},
+				"reason":      object{"type": "string", "enum": []string{"taken", "reserved", "invalid"}, "description": "Present when available is false."},
+				"suggestions": arrayOf(str("Free alternatives, the name with a number on the end. Present when reason is taken; may be empty.")),
 			}),
 			"DeployAccepted": schema([]string{"deploy", "site"}, object{"deploy": ref("Deploy"), "site": ref("Site")}),
-			"RetentionPatch": schema([]string{"retention"}, object{"retention": str("Whole days as Nd, from 1d to the instance maximum, or pinned. This changes retention and nothing else, so it is safe to send while a deploy of the same site is running.")}),
+			"SitePatch": schema(nil, object{
+				"retention":  str("Whole days as Nd, from 1d to the instance maximum, or pinned."),
+				"slug":       str("A new name, under the same rules as the slug query parameter of createSite. The old name is free as soon as the answer comes back."),
+				"visibility": str("public, private or restricted."),
+			}),
+			"Grant": schema([]string{"email", "user", "addedAt"}, object{
+				"email":   str("The canonical address the invitation was stored under."),
+				"user":    object{"oneOf": []object{ref("Owner"), {"type": "null"}}, "description": "null until that address has logged in."},
+				"addedAt": timestamp(""),
+			}),
+			"GrantPage":   schema([]string{"items"}, object{"items": arrayOf(ref("Grant"))}),
+			"GrantCreate": schema([]string{"email"}, object{"email": str("A bare address such as colleague@example.com.")}),
 			"Token": schema([]string{"id", "name", "prefix", "createdAt", "lastUsedAt", "expiresAt"}, object{
 				"id": str("ULID."), "name": str("The label given at creation."), "prefix": str("The first 8 characters after odp_, for recognising the token."),
 				"createdAt": timestamp(""), "lastUsedAt": nullable(timestamp("Updated at most once a minute.")), "expiresAt": timestamp(""),
@@ -269,7 +324,7 @@ func components(sessionCookie string) object {
 				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
 				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
 			}),
-			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens"}, object{
+			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy"}, object{
 				"version":      str("The server build."),
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
@@ -290,6 +345,9 @@ func components(sessionCookie string) object {
 				"tokens": schema([]string{"defaultTTL", "maxTTL"}, object{
 					"defaultTTL": str("A token lifetime: whole days as Nd (e.g. 90d), or a Go duration when it is not a whole number of days (e.g. 12h0m0s)."),
 					"maxTTL":     str("A token lifetime: whole days as Nd (e.g. 365d), or a Go duration when it is not a whole number of days (e.g. 732h0m0s). A longer expiresIn is capped to this, not refused."),
+				}),
+				"deploy": schema([]string{"keepHistory"}, object{
+					"keepHistory": object{"type": "integer", "description": "How many finished, non-live versions each site keeps besides the live one. 0 keeps none."},
 				}),
 			}),
 		},

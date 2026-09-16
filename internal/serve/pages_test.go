@@ -21,16 +21,34 @@ func TestNotFoundEscapes(t *testing.T) {
 
 func TestNotFoundReasons(t *testing.T) {
 	for reason, want := range map[string]string{
-		"unknown": "No site at this address",
-		"expired": "expired",
-		"deleted": "deleted",
-		"failed":  "failed",
-		"path":    "not found on this site",
+		"unknown":    "No site at this address",
+		"restricted": "This site is not shared with you",
+		"expired":    "expired",
+		"deleted":    "deleted",
+		"failed":     "failed",
+		"path":       "not found on this site",
 	} {
 		rr := httptest.NewRecorder()
 		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "2026-09-05"})
 		require.Contains(t, rr.Body.String(), want, reason)
 	}
+}
+
+// TestRestrictedPageEscapesTheOwnerAndNamesNoOne pins the two things the restricted page owes: an
+// owner's name goes through the template's escaping like every other field, and a page with no name
+// to show still tells the visitor what to do rather than trailing off.
+func TestRestrictedPageEscapesTheOwnerAndNamesNoOne(t *testing.T) {
+	rr := httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted", Owner: "<script>alert(1)</script>"})
+	require.NotContains(t, rr.Body.String(), "<script>alert(1)</script>")
+	require.Contains(t, rr.Body.String(), "&lt;script&gt;")
+
+	rr = httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted"})
+	body := rr.Body.String()
+	require.Contains(t, body, "This site is not shared with you")
+	require.Contains(t, body, "Ask its owner for access.")
+	require.NotContains(t, body, "Ask , ", "no gap where a name would have been")
 }
 
 // The expired page told the visitor the site "has been removed", which the server has not
@@ -108,6 +126,40 @@ func TestNotFoundOmitsTheDashboardLink(t *testing.T) {
 	rr := httptest.NewRecorder()
 	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "unknown"})
 	require.NotContains(t, rr.Body.String(), "<a href")
+}
+
+// TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree walks every reason the page can carry, with a
+// dashboard URL configured throughout, so the only thing deciding the link is the reason. The three
+// reasons that describe a site which exists must not invite a deploy on a name that is taken: the
+// create behind that link could only answer that it is in use, and on the restricted page it would
+// be offered to the one visitor who has just been told the site is not theirs. The assertions name
+// the link text rather than the anchor, because the restricted page may grow a link of its own.
+func TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree(t *testing.T) {
+	free := []string{"unknown", "expired", "deleted", "failed", "", "weird"}
+	taken := []string{"path", "unpublished", "restricted"}
+	for _, reason := range free {
+		rr := httptest.NewRecorder()
+		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", DashboardURL: "https://drop.example.com"})
+		require.Contains(t, rr.Body.String(), "Deploy something here", reason)
+	}
+	for _, reason := range taken {
+		rr := httptest.NewRecorder()
+		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", Owner: "Ada", DashboardURL: "https://drop.example.com"})
+		body := rr.Body.String()
+		require.NotContains(t, body, "Deploy something here", reason)
+		require.NotContains(t, body, "https://drop.example.com", reason)
+	}
+}
+
+// TestNameIsFreeMatchesThePagesThatDescribeAnExistingSite pins the rule itself, so a reason added
+// later has to decide which half it belongs to rather than falling silently into the free one.
+func TestNameIsFreeMatchesThePagesThatDescribeAnExistingSite(t *testing.T) {
+	for _, reason := range []string{"unknown", "expired", "deleted", "failed", ""} {
+		require.True(t, NotFoundData{Reason: reason}.NameIsFree(), reason)
+	}
+	for _, reason := range []string{"path", "unpublished", "restricted"} {
+		require.False(t, NotFoundData{Reason: reason}.NameIsFree(), reason)
+	}
 }
 
 func TestNotFoundHeadersAndStatus(t *testing.T) {

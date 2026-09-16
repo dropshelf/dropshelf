@@ -49,6 +49,18 @@ func TestValidateCollectsEveryProblem(t *testing.T) {
 	}
 }
 
+// Zero keeps no version besides the live one, which is a legitimate setting whatever it costs in
+// drafts. A negative count is not, and the claim query would read it as a rank floor nobody meant.
+func TestValidateKeepHistory(t *testing.T) {
+	c := valid()
+	c.Deploy.KeepHistory = 0
+	require.NoError(t, Validate(c), "zero is a setting an operator may mean, not a mistake")
+	c.Deploy.KeepHistory = 1
+	require.NoError(t, Validate(c))
+	c.Deploy.KeepHistory = -1
+	require.ErrorContains(t, Validate(c), "deploy.keepHistory must be 0 or more")
+}
+
 func TestValidateSessionSecretLength(t *testing.T) {
 	c := valid()
 	c.Auth.Provider = "oidc"

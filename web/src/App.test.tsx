@@ -49,7 +49,7 @@ function held(v: unknown): [Route, () => void] {
 /** settle lets every answer already delivered finish being processed and rendered. */
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)))
 const arman = { id: 'A', email: 'a@example.com', name: 'Arman', admin: false }
-const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' } }
+const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 } }
 
 test('a 401 shows the signed-out screen with a login link back to here', async () => {
   vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': problem(401, 'Unauthorized') }))
@@ -88,10 +88,21 @@ test('a signed-in user sees the header, and the open-access banner in none mode'
 })
 
 test('the shell routes to each page, and an unknown path offers the way back', async () => {
-  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
+  const lunch = { slug: 'lunch', url: 'https://lunch.drop.localhost', owner: arman, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+  vi.stubGlobal('fetch', fakeFetch({
+    '/api/v1/me': json(arman),
+    '/api/v1/instance': json(instance),
+    '/api/v1/sites/lunch': json(lunch),
+    '/api/v1/sites/lunch/deploys': json({ items: [] }),
+  }))
   const tokens = renderApp(<App />, { route: '/tokens' })
   expect(await screen.findByRole('heading', { name: 'Personal access tokens' })).toBeInTheDocument()
   tokens.unmount()
+  // The draft result card links here, so this route existing is what keeps that link off the
+  // unknown-path page.
+  const detail = renderApp(<App />, { route: '/sites/lunch' })
+  expect(await screen.findByRole('heading', { name: 'lunch' })).toBeInTheDocument()
+  detail.unmount()
   const update = renderApp(<App />, { route: '/sites/lunch/update' })
   expect(await screen.findByRole('heading', { name: 'Update lunch' })).toBeInTheDocument()
   update.unmount()

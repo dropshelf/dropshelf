@@ -3,7 +3,21 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { renderApp } from '../test/render'
-import { keys, useDeleteSite, useInstance, useSite, useSites, useSlugAvailability, useUpdateRetention } from './queries'
+import {
+  keys,
+  useAddViewer,
+  useDeleteSite,
+  useInstance,
+  usePublishVersion,
+  useRemoveViewer,
+  useSite,
+  useSiteVersions,
+  useSites,
+  useSlugAvailability,
+  useUpdateRetention,
+  useUpdateSite,
+  useViewers,
+} from './queries'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -11,6 +25,7 @@ const site = (retention: string) => ({
   slug: 'lunch-votes',
   url: 'http://lunch-votes.drop.localhost',
   owner: { id: 'A', email: 'a@example.com', name: 'Arman' },
+  visibility: 'public',
   retention,
   // The expiry the server derived from the policy travels with the retention, and it is the other
   // half of what a detail screen with a stale cache goes on showing.
@@ -180,4 +195,201 @@ test('deleting a site drops the detail cache a page like Update reads', async ()
   await userEvent.click(screen.getByRole('button', { name: 'delete' }))
   expect(await screen.findByRole('button', { name: 'deleted' })).toBeInTheDocument()
   expect(client.getQueryData(keys.site('lunch-votes'))).toBeUndefined()
+})
+
+/**
+ * calls records every request a test made, as the three things a hook is responsible for: the
+ * method, the path with whatever it encoded into it, and the body it chose to send. Asserting that
+ * a mock was called says nothing about any of them, and these six hooks are almost entirely those
+ * three decisions.
+ */
+type Call = { method: string; path: string; body: string | undefined; contentType: string | undefined }
+
+function record(answer: (path: string, init?: RequestInit) => Response): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input)
+      calls.push({
+        method: init?.method ?? 'GET',
+        path,
+        body: init?.body === undefined || init?.body === null ? undefined : String(init.body),
+        contentType: (init?.headers as Record<string, string> | undefined)?.['Content-Type'],
+      })
+      return answer(path, init)
+    }),
+  )
+  return calls
+}
+
+/**
+ * quiet is renderApp's client without its gcTime of 0. The two cache assertions below are about
+ * entries nothing is rendering, and a gcTime of 0 collects those the moment their last observer
+ * goes, which would make "the old name was removed" true whatever the hook did.
+ */
+function quiet() {
+  return new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+}
+
+function mount(client: QueryClient, ui: React.ReactNode) {
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+}
+
+function PatchProbe({ patch }: { patch: Parameters<ReturnType<typeof useUpdateSite>['mutate']>[0] }) {
+  const update = useUpdateSite('lunch votes')
+  return (
+    <button type="button" onClick={() => update.mutate(patch)}>
+      {update.isSuccess ? 'patched' : 'patch'}
+    </button>
+  )
+}
+
+test('useUpdateSite sends one PATCH carrying exactly the subset it was given', async () => {
+  const calls = record(() => new Response(JSON.stringify(site('7d')), { status: 200 }))
+  mount(quiet(), <PatchProbe patch={{ visibility: 'restricted' }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'patch' }))
+  expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
+  expect(calls[0]).toMatchObject({ method: 'PATCH', path: '/api/v1/sites/lunch%20votes', body: '{"visibility":"restricted"}' })
+})
+
+// A rename leaves the old name unreadable, so its detail entry is dropped rather than refetched: a
+// refetch of it answers 404, and the page the caller navigates to is keyed by the new name.
+//
+// The history and the invitations are dropped with it, because the old address is free the moment
+// the server answers: another site may take that name, and its page would otherwise open on this
+// site's versions and invited addresses. The two availability answers go the same way, one for a
+// name that has just become free and one for a name that has just been taken.
+test('useUpdateSite on a rename drops everything keyed by the old name and keeps the new one fresh', async () => {
+  record(() => new Response(JSON.stringify({ ...site('7d'), slug: 'dinner' }), { status: 200 }))
+  const client = quiet()
+  client.setQueryData(keys.site('lunch votes'), site('7d'))
+  client.setQueryData(keys.versions('lunch votes'), { items: [version] })
+  client.setQueryData(keys.viewers('lunch votes'), { items: [{ email: 'b@example.com', user: null, addedAt: '' }] })
+  client.setQueryData(keys.slug('lunch votes'), { available: false, reason: 'taken' })
+  client.setQueryData(keys.slug('dinner'), { available: true })
+  client.setQueryData(keys.site('dinner'), site('7d'))
+  mount(client, <PatchProbe patch={{ slug: 'dinner' }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'patch' }))
+  expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
+  expect(client.getQueryData(keys.site('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.versions('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.viewers('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.slug('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.slug('dinner'))).toBeUndefined()
+  expect(client.getQueryState(keys.site('dinner'))?.isInvalidated).toBe(true)
+})
+
+// A change that is not a rename keeps the name's own entries: the history and the invitations are
+// still this site's, and dropping them would make every visibility change a refetch of both.
+test('useUpdateSite on a change of visibility leaves the name\'s other entries alone', async () => {
+  record(() => new Response(JSON.stringify({ ...site('7d'), slug: 'lunch votes' }), { status: 200 }))
+  const client = quiet()
+  client.setQueryData(keys.versions('lunch votes'), { items: [version] })
+  client.setQueryData(keys.viewers('lunch votes'), { items: [] })
+  mount(client, <PatchProbe patch={{ visibility: 'restricted' }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'patch' }))
+  expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
+  expect(client.getQueryData(keys.versions('lunch votes'))).toBeDefined()
+  expect(client.getQueryData(keys.viewers('lunch votes'))).toBeDefined()
+})
+
+function VersionsProbe() {
+  const versions = useSiteVersions('lunch votes')
+  const publish = usePublishVersion('lunch votes')
+  return (
+    <div>
+      <p>{versions.data ? `preview ${versions.data.items[0]?.previewUrl ?? 'none'} ${versions.data.items[0]?.live ? 'live' : 'draft'}` : 'waiting'}</p>
+      <button type="button" onClick={() => publish.mutate('D 1')}>
+        {publish.isSuccess ? 'published' : 'publish'}
+      </button>
+    </div>
+  )
+}
+
+const version = { id: 'D 1', status: 'ready', fileCount: 1, totalBytes: 1, source: 'web', createdAt: '', createdBy: { id: 'A', email: 'a@example.com', name: 'Arman' }, purged: false, live: false, previewUrl: 'https://lunch-votes.drop.example.com/_dropshelf/preview/D%201' }
+
+// The preview address is the server's: the site's own host plus the preview path, which is where the
+// site host reads the cookie. Nothing here builds it, so the test asserts it arrives whole.
+test('useSiteVersions reads the history and hands the server preview address through unchanged', async () => {
+  const calls = record(() => new Response(JSON.stringify({ items: [version] }), { status: 200 }))
+  mount(quiet(), <VersionsProbe />)
+  expect(await screen.findByText(`preview ${version.previewUrl} draft`)).toBeInTheDocument()
+  expect(calls[0]).toMatchObject({ method: 'GET', path: '/api/v1/sites/lunch%20votes/deploys' })
+})
+
+// The 415 this guards against: internal/auth/middleware.go refuses a POST from a session that
+// declares no media type, and this POST has no body to carry one.
+test('usePublishVersion posts to the version with a media type and no body, and refreshes both reads', async () => {
+  // The stub holds what the server would now say, so the history on screen after the publish can
+  // only have come from a second read: a list the mutation never refreshed still says draft.
+  let live = false
+  const calls = record((path) => {
+    if (path.endsWith('/publish')) {
+      live = true
+      return new Response(JSON.stringify(site('7d')), { status: 200 })
+    }
+    return new Response(JSON.stringify({ items: [{ ...version, live }] }), { status: 200 })
+  })
+  const client = quiet()
+  client.setQueryData(keys.site('lunch votes'), site('7d'))
+  mount(client, <VersionsProbe />)
+  expect(await screen.findByText(/draft$/)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'publish' }))
+  expect(await screen.findByRole('button', { name: 'published' })).toBeInTheDocument()
+  const post = calls.find((c) => c.method === 'POST')
+  expect(post).toMatchObject({ path: '/api/v1/sites/lunch%20votes/deploys/D%201/publish', body: undefined, contentType: 'application/json' })
+  expect(await screen.findByText(/live$/)).toBeInTheDocument()
+  // The site detail has no observer here, so an invalidation it never gets a refetch for is still
+  // recorded against it, which is what the page in task 14 reads it back through.
+  expect(client.getQueryState(keys.site('lunch votes'))?.isInvalidated).toBe(true)
+})
+
+function ViewersProbe({ enabled }: { enabled: boolean }) {
+  const viewers = useViewers('lunch votes', enabled)
+  const add = useAddViewer('lunch votes')
+  const remove = useRemoveViewer('lunch votes')
+  return (
+    <div>
+      <p>{`viewers ${viewers.data ? viewers.data.items.map((v) => v.email).join(',') : viewers.fetchStatus}`}</p>
+      <button type="button" onClick={() => add.mutate('New@Example.com')}>add</button>
+      <button type="button" onClick={() => remove.mutate('a b@example.com')}>remove</button>
+    </div>
+  )
+}
+
+// The route answers 403 to anyone but the owner or an admin, and it is only asked about a restricted
+// site, so the caller's flag has to stop the request being made rather than hide its answer.
+test('useViewers asks for nothing while it is disabled', async () => {
+  const calls = record(() => new Response(JSON.stringify({ items: [] }), { status: 200 }))
+  mount(quiet(), <ViewersProbe enabled={false} />)
+  expect(await screen.findByText('viewers idle')).toBeInTheDocument()
+  expect(calls).toHaveLength(0)
+})
+
+test('useAddViewer posts the address and useRemoveViewer puts it in the path, both refreshing the list', async () => {
+  let held = ['old@example.com']
+  const calls = record((path, init) => {
+    if (init?.method === 'POST') {
+      held = [...held, (JSON.parse(String(init.body)) as { email: string }).email]
+      return new Response(JSON.stringify({ email: held[held.length - 1], user: null, addedAt: '' }), { status: 201 })
+    }
+    if (init?.method === 'DELETE') {
+      held = held.filter((e) => e !== decodeURIComponent(path.split('/viewers/')[1] ?? ''))
+      return new Response(null, { status: 204 })
+    }
+    return new Response(JSON.stringify({ items: held.map((email) => ({ email, user: null, addedAt: '' })) }), { status: 200 })
+  })
+  mount(quiet(), <ViewersProbe enabled />)
+  expect(await screen.findByText('viewers old@example.com')).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('button', { name: 'add' }))
+  // The list on screen can only say this after a refetch: the mutation never writes the cache.
+  expect(await screen.findByText('viewers old@example.com,New@Example.com')).toBeInTheDocument()
+  expect(calls.find((c) => c.method === 'POST')).toMatchObject({ path: '/api/v1/sites/lunch%20votes/viewers', body: '{"email":"New@Example.com"}' })
+
+  held = ['old@example.com', 'a b@example.com']
+  await userEvent.click(screen.getByRole('button', { name: 'remove' }))
+  expect(await screen.findByText('viewers old@example.com')).toBeInTheDocument()
+  expect(calls.find((c) => c.method === 'DELETE')).toMatchObject({ path: '/api/v1/sites/lunch%20votes/viewers/a%20b%40example.com' })
 })

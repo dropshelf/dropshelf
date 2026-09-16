@@ -15,6 +15,11 @@ type InstanceRepr struct {
 	Retention    RetentionRulesRepr `json:"retention"`
 	Limits       LimitsRepr         `json:"limits"`
 	Tokens       TokenRulesRepr     `json:"tokens"`
+	Deploy       DeployRulesRepr    `json:"deploy"`
+}
+
+type DeployRulesRepr struct {
+	KeepHistory int `json:"keepHistory"` // versions kept per site besides the live one
 }
 
 type RetentionRulesRepr struct {
@@ -56,6 +61,7 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 			MaxFileBytes: int64(cfg.Deploy.MaxFileBytes), MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
 			MaxSitesPerUser: cfg.Limits.MaxSitesPerUser},
 		Tokens: TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
+		Deploy: DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
 	}
 }
 

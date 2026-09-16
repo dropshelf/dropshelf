@@ -56,10 +56,24 @@ const (
 	ReasonFailedFirstDeploy = "failed_first_deploy"
 )
 
+// Visibility values (design 2026-09-14 section 5.1). Public is readable by every member, restricted
+// by the owner, admins and the grantees in site_grants, private by the owner and admins alone.
+const (
+	VisibilityPublic     = "public"
+	VisibilityPrivate    = "private"
+	VisibilityRestricted = "restricted"
+)
+
+// ValidVisibility reports whether v is one of the three values a site row may hold.
+func ValidVisibility(v string) bool {
+	return v == VisibilityPublic || v == VisibilityPrivate || v == VisibilityRestricted
+}
+
 type Site struct {
 	ID              string
 	Slug            string
 	OwnerID         string
+	Visibility      string
 	CurrentDeployID *string
 	RetentionDays   *int // nil means pinned
 	ExpiresAt       *time.Time
@@ -75,6 +89,7 @@ type DeployStatus string
 const (
 	DeployPending    DeployStatus = "pending"
 	DeployLive       DeployStatus = "live"
+	DeployReady      DeployStatus = "ready" // finished and never live: a draft, publishable like a superseded one
 	DeploySuperseded DeployStatus = "superseded"
 	DeployFailed     DeployStatus = "failed"
 )
@@ -100,6 +115,10 @@ type ListOptions struct {
 	Limit  int
 	Cursor string
 	Query  string // case-insensitive substring match on slug
+	// VisibleTo, when set, restricts the rows to those that user may see: public, their own, or
+	// restricted with a resolved grant for them (design 2026-09-14 section 5.1). Admin callers leave
+	// it empty. It is applied in SQL so a page is a page of visible rows and not a page with holes.
+	VisibleTo string
 }
 
 // Page is one page of results. NextCursor is empty on the last page.
@@ -155,10 +174,13 @@ type IdentityRepo interface {
 // SiteRepo stores one row per site. Two writers touch a live row concurrently, and what keeps their
 // interleaving harmless is that they hold disjoint columns:
 //
-//   - The flip in internal/deploy owns current_deploy_id, and writes it through SetCurrentDeploy.
-//     The id it writes is the deploy it has just made live, so the column goes from null to a
-//     deploy id once and then only forward. It is never written back to null, and a site has at most
-//     one pending deploy at a time, which is what serialises one flip against the next.
+//   - The swap in internal/deploy owns current_deploy_id, and writes it through SetCurrentDeploy.
+//     Two paths reach that swap, the flip at the end of an upload and the publish of a kept version,
+//     and the id each writes is the version it has just made live. So the column goes from null to a
+//     deploy id once and from then on to another version's id, an older one included: publishing a
+//     kept version points the site back at a version that was live before. What it never does is go
+//     back to null, and a site has at most one pending deploy at a time, which is what serialises
+//     one flip against the next.
 //   - The retention change in internal/api owns retention_days and expires_at, and writes them
 //     through SetRetention. The deploy pointer is not on that path at all.
 //
@@ -211,7 +233,7 @@ type SiteRepo interface {
 	// talking to.
 	LockOwner(ctx context.Context, ownerID string) error
 	// Update writes the mutable columns of a live row by id, all of them from s: slug, owner_id,
-	// current_deploy_id, retention_days, expires_at and updated_at. It leaves the lifecycle columns
+	// current_deploy_id, retention_days, expires_at, visibility and updated_at. It leaves the lifecycle columns
 	// (deleted_at, deleted_reason, lease_until) to the methods below and returns ErrNotFound when the
 	// row is missing or already soft-deleted, so a stale Site cannot resurrect it or clear its lease.
 	//
@@ -239,12 +261,25 @@ type SiteRepo interface {
 	// It is the only method that writes current_deploy_id, which is what lets internal/serve pair a
 	// deploy read with a row read and treat the two as one moment.
 	//
-	// Inside a transaction it does one more thing, and the flip depends on it: the statement takes
-	// the row's write lock, so a SetRetention that has not committed yet waits for that transaction
-	// and one that has is visible to a read made after this call. That is what lets a publication
-	// recompute the expiry window from the retention the row actually holds rather than from a copy
-	// read before the change.
-	SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error
+	// expectPrev is the pointer the caller read, and the statement compares the stored column against
+	// it null-safely, IS NOT DISTINCT FROM on Postgres and IS on SQLite, so a nil expects a row that
+	// points nowhere yet. The write fires only while the stored pointer is still that, and false is
+	// not an error: it is the fact that another writer moved the site between the caller's read and
+	// this, which every caller has an answer for.
+	//
+	// That condition is the site's half of "exactly one deploy per site may be live", and it is the
+	// half nothing else can supply. The deploy rows carry the other half, because live is a status at
+	// most one of them holds and every write of it is conditional; a site that has never published
+	// has no live row to exclude on, so two publications racing there meet nothing until this
+	// statement. Under READ COMMITTED the loser's UPDATE re-evaluates its condition against the
+	// winner's committed row and matches nothing.
+	//
+	// Inside a transaction it does one more thing, and the flip depends on it: a statement that fires
+	// takes the row's write lock, so a SetRetention that has not committed yet waits for that
+	// transaction and one that has is visible to a read made after this call. That is what lets a
+	// publication recompute the expiry window from the retention the row actually holds rather than
+	// from a copy read before the change.
+	SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error)
 	// SetRetention writes retention_days, expires_at and updated_at of a live row by id, and nothing
 	// else. A nil days is pinned retention, and a nil expiresAt goes with it. ErrNotFound when the row
 	// is missing or already soft-deleted.
@@ -254,6 +289,19 @@ type SiteRepo interface {
 	// the lifecycle columns, because none of them is on this path. It needs no transaction for the
 	// same reason, which is what lets the retention change read, decide and write without holding one.
 	SetRetention(ctx context.Context, id string, days *int, expiresAt *time.Time, at time.Time) error
+	// SetSlug writes slug and updated_at of a live row by id, and nothing else. ErrConflict when
+	// another live row holds the name, which the partial unique index decides; ErrNotFound when the
+	// row is missing or already soft-deleted. Objects are keyed by site id, so a rename touches
+	// nothing in the bucket, and a pending deploy's flip writes the pointer by id, so it is not
+	// refused during one.
+	SetSlug(ctx context.Context, id, slug string, at time.Time) error
+	// SetVisibility writes visibility and updated_at of a live row by id, and nothing else. The
+	// caller validates the value with ValidVisibility. ErrNotFound when the row is missing or
+	// already soft-deleted.
+	SetVisibility(ctx context.Context, id, visibility string, at time.Time) error
+	// ExistingSlugs reports which of the given names have a live row, in one query. A name absent
+	// from the map is free. It exists for the suggester, which checks a dozen candidates at once.
+	ExistingSlugs(ctx context.Context, slugs []string) (map[string]bool, error)
 	// SoftDelete sets deleted_at and the reason. ErrNotFound when the row is missing or already deleted.
 	SoftDelete(ctx context.Context, id, reason string, at time.Time) error
 	// SoftDeleteUnpublished sets deleted_at and the reason on a live row that has never published,
@@ -265,6 +313,10 @@ type SiteRepo interface {
 	// the gap would otherwise have a first deploy's cleanup soft-delete a site somebody has just
 	// published, and the reaper's whole-site purge then empties it, which is a lost site rather than
 	// a lost field.
+	//
+	// A site holding a ready deploy is not unpublished in the sense this frees: the condition also
+	// requires that no deploy of the site is ready, evaluated in the same statement, so a later
+	// upload that lapses cannot take a draft with it (design 6.2).
 	//
 	// False means there was nothing for a failure path to free: the site had published, or it was
 	// already deleted, or the row is gone. Both callers pass ReasonFailedFirstDeploy.
@@ -313,13 +365,53 @@ type DeployRepo interface {
 	// returned, and what the condition buys there is the same thing: a row something else has moved
 	// is not written back from this copy.
 	Transition(ctx context.Context, d *Deploy, from DeployStatus) (bool, error)
+	// TransitionUnleased is Transition with one more condition in the same statement: the stored row
+	// must hold no lease that is still live at now. It reports false when it does, exactly as
+	// Transition reports false for a row whose status moved.
+	//
+	// A lease is held through its own instant and lapses strictly after it, which is the comparison
+	// ClaimUnpurged and ClaimLapsedPending make when they decide a lease is free to take. The two
+	// predicates are the same fact read from opposite sides, so they agree to the millisecond: at
+	// exactly lease_until nothing may claim the row and nothing may write through it either.
+	//
+	// A lease on a finished row is the reaper holding it for purging, and it is the only thing that
+	// says so: ClaimUnpurged leases the rows it claims and leaves their status alone, so a publish
+	// that read a version as ready or superseded a moment earlier would find that status unchanged
+	// and write live over a deploy whose objects are already being deleted. The status condition
+	// cannot see that and the caller's own read cannot either, because the claim can commit after it.
+	//
+	// It is a method of its own rather than a condition on Transition because a pending deploy holds
+	// a lease of its own, the one that says the upload is still its replica's, and its flip has to be
+	// able to write through it. So the two conditions belong to different callers: pending goes
+	// through Transition, and a publish of a kept version goes through this.
+	TransitionUnleased(ctx context.Context, d *Deploy, from DeployStatus, now time.Time) (bool, error)
 	RenewLease(ctx context.Context, id string, until time.Time) error
+	// RenewLeaseHeld extends a lease the caller still holds and reports whether it fired. The
+	// condition is in the statement: the stored row must carry a lease that is live at now, which is
+	// the exact complement of what the two claims below take. A row they could claim is a row this
+	// refuses, to the millisecond.
+	//
+	// That condition is the whole difference from RenewLease, and it is what a pass working through
+	// a batch of claimed rows has to renew with. A lease that has lapsed is a row anything may take:
+	// a publish of a kept version writes live through it, and another replica's claim takes it. So
+	// extending it unconditionally would hand the row back to a pass that no longer owns it, and
+	// that pass goes on to empty the version's object prefix. A false here says the row is not this
+	// caller's any more, and the answer is to leave it where it is.
+	//
+	// RenewLease stays unconditional, for the deploy path's heartbeat: a pending deploy's lease is
+	// renewed by the run that owns the row rather than by a pass that claimed it.
+	RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error)
 	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
 	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
-	// ClaimUnpurged leases deploys of the given status with purged_at null whose superseded_at (or finished_at
-	// for failed deploys) is at or before the cutoff, and whose lease is absent or lapsed.
-	ClaimUnpurged(ctx context.Context, status DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]Deploy, error)
+	// ClaimUnpurged leases deploys whose status is one of statuses, whose purged_at is null, whose
+	// end (superseded_at, else finished_at, else created_at) is at or before cutoff, and whose lease
+	// is absent or lapsed. keep is how many of each site's candidates, ranked by created_at
+	// descending across all of statuses, are never claimable: the reaper passes the kept-versions
+	// count for ready and superseded deploys, and zero for failed ones (design 2026-09-14 section
+	// 6.5). Ranking by creation keeps a draft newer than the live deploy safe until keep newer
+	// versions exist.
+	ClaimUnpurged(ctx context.Context, statuses []DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]Deploy, error)
 	DeleteBySite(ctx context.Context, siteID string) error
 }
 
@@ -345,6 +437,38 @@ type TokenRepo interface {
 	TouchUsed(ctx context.Context, id string, at time.Time) error
 }
 
+// RoleViewer is the one grant role this release knows. v1's editors add a value here.
+const RoleViewer = "viewer"
+
+// Grant is one person's access to a restricted site. Email is canonical and is the invitation key;
+// UserID is nil until the address has a user row, and access is decided by UserID alone.
+type Grant struct {
+	SiteID  string
+	Email   string
+	UserID  *string
+	Role    string
+	AddedBy string
+	AddedAt time.Time
+}
+
+// GrantRepo stores who may see a restricted site. Grants are never cached anywhere, so a removal
+// takes effect on the next request on every replica.
+type GrantRepo interface {
+	// Add stores CanonicalEmail(g.Email) and, when a user row holds that address, fills user_id at
+	// once; g is left alone. An empty Role stores RoleViewer. ErrConflict when the site already has
+	// a grant for the address.
+	Add(ctx context.Context, g *Grant) error
+	// Remove deletes the grant for the canonical form of email. ErrNotFound when there is none.
+	Remove(ctx context.Context, siteID, email string) error
+	ListBySite(ctx context.Context, siteID string) ([]Grant, error) // oldest first
+	// Has reports whether userID holds a resolved grant on the site.
+	Has(ctx context.Context, siteID, userID string) (bool, error)
+	// ResolveForUser fills user_id on every unresolved grant for the canonical form of email. The
+	// login path calls it, so a share made before the invitee's first login opens on that login.
+	ResolveForUser(ctx context.Context, userID, email string) error
+	DeleteBySite(ctx context.Context, siteID string) error
+}
+
 // Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.
 type Store interface {
 	Users() UserRepo
@@ -352,6 +476,7 @@ type Store interface {
 	Sites() SiteRepo
 	Deploys() DeployRepo
 	Tokens() TokenRepo
+	Grants() GrantRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error
 	// Savepoint runs fn against a nested scope of the transaction it is called in, so that a
 	// statement fn makes which fails does not take the transaction around it with it. Returning an

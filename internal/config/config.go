@@ -113,6 +113,7 @@ type DeployConfig struct {
 	MaxConcurrentDeploys  int      `yaml:"maxConcurrentDeploys"`
 	LeaseTTL              Duration `yaml:"leaseTTL"`
 	SupersededGracePeriod Duration `yaml:"supersededGracePeriod"`
+	KeepHistory           int      `yaml:"keepHistory"`
 }
 
 type LimitsConfig struct {
@@ -189,6 +190,7 @@ func Default() *Config {
 			MaxConcurrentDeploys:  4,
 			LeaseTTL:              Duration(2 * time.Minute),
 			SupersededGracePeriod: Duration(60 * time.Second),
+			KeepHistory:           5,
 		},
 		Limits: LimitsConfig{MaxSitesPerUser: 100},
 		Tokens: TokensConfig{DefaultTTL: days(90), MaxTTL: days(365)},

@@ -233,6 +233,14 @@ func Validate(c *Config) error {
 	if c.Deploy.LeaseTTL.D() <= 0 {
 		ve.add("deploy.leaseTTL must be positive")
 	}
+	// Zero is legitimate: it keeps no version besides the live one, and because the reaper's ranking
+	// covers drafts too, it purges a draft a grace period after it finishes. Deliberate, and
+	// docs/deployment.md says so to the operator who sets it. A
+	// negative count is not: the claim query reads it as "rank > -1", which keeps nothing either but
+	// says something the operator did not mean.
+	if c.Deploy.KeepHistory < 0 {
+		ve.add("deploy.keepHistory must be 0 or more")
+	}
 
 	if !wholeDays(c.Retention.MaxCustom.D()) {
 		ve.add("retention.maxCustom must be a whole number of days of at least 1d, got %s", c.Retention.MaxCustom)

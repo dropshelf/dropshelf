@@ -57,6 +57,9 @@ func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
 type Config struct {
 	DashboardURL   string
 	MaxObjectBytes int64
+	// Secure is whether the instance is served over https, which decides the preview cookie's prefix
+	// and Secure flag, the same rule auth.CookieName applies.
+	Secure bool
 }
 
 // SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
@@ -71,6 +74,8 @@ type Config struct {
 type SiteReader interface {
 	Site(ctx context.Context, siteID string) (*store.Site, error)
 	NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error)
+	// Deploy reads one deploy by id, for the preview cookie's check. store.ErrNotFound when missing.
+	Deploy(ctx context.Context, id string) (*store.Deploy, error)
 }
 
 // StoreSiteReader is the one implementation of SiteReader, over the metadata store. internal/server
@@ -108,12 +113,20 @@ func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*stor
 	return &deps[0], nil
 }
 
+// Deploy reads one deploy row by primary key, which is what the preview cookie is checked against.
+// It is never cached: the check has to see a purge or a status change the moment it lands, and it
+// runs only on requests that carry the cookie, which is owner traffic.
+func (s StoreSiteReader) Deploy(ctx context.Context, id string) (*store.Deploy, error) {
+	return s.deploys.Get(ctx, id)
+}
+
 // Handler serves site hosts.
 type Handler struct {
 	cfg       Config
 	sites     *SlugCache
 	manifests *ManifestCache
 	rows      SiteReader
+	access    Access
 	cache     *diskcache.Cache
 	blob      blob.Store
 	visitor   VisitorAuth
@@ -126,8 +139,8 @@ type Handler struct {
 // would be back to guessing which state a site with nothing serving is in. The cache is built by the
 // caller because its directory is a deployment concern, and because a cache that cannot be created is
 // a startup failure the caller has to report.
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
-	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
+func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
+	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -178,24 +191,78 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w)
 		return
 	}
+
+	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is refused by
+	// refuseView, which names the owner to a member and tells a principal with no user id what an
+	// unknown name is told, so nothing about which names exist can leak that way (D22). This runs on
+	// the cached row, which a visibility change invalidates through OnChange; grants are never cached.
+	//
+	// It sits ahead of answerFromRow rather than behind it, which is where the brief put it: the
+	// pages that branch writes are about a site that exists, they name a deletion and the day it
+	// happened, and giving one of them to a stranger would say a private name is taken. Everything
+	// below it, the holding page, the manifest, the object cache and every header drawn from the
+	// deploy, is out of reach for the same reason. Nothing above it reads the site: the authenticator
+	// runs on the request alone and the slug lookup answers the same 404 for an unknown name.
+	visible, err := h.access.CanView(r.Context(), p.UserID, site)
+	if err != nil {
+		h.log.Error("site access could not be decided", "slug", slug, "user", p.UserID, "error", err)
+		h.unavailable(w)
+		return
+	}
+	if !visible {
+		h.refuseView(r.Context(), w, slug, p.UserID, site)
+		return
+	}
+
 	if h.answerFromRow(w, slug, site, now) {
 		return
 	}
-	if site.CurrentDeployID == nil {
-		// The one state a row does not settle on its own. nothingServing establishes it from two
-		// observations of its own and answers, or hands back the row it read when that row is further
-		// along than the cached one. What comes back has a deploy serving and is neither deleted nor
-		// expired, which is why the steps below can read it the way they read any other live row.
-		site = h.nothingServing(w, r, slug, site.ID, now)
-		if site == nil {
-			return
+
+	// The two reserved preview paths, handled before anything static (design 2026-09-14 section 6.4).
+	// They sit behind the visibility check above so that a stranger learns nothing from them, and
+	// ahead of everything else because no upload may hold a path under _dropshelf/, so nothing a site
+	// serves can be shadowed by putting them here.
+	if isPreviewPath(r.URL.Path) {
+		h.preview(w, r, p.UserID, slug, site)
+		return
+	}
+	// The deploy this request serves is the live one unless a manager's preview cookie names another
+	// (design 2026-09-14 section 6.4). The preview is decided before the nothing-serving branch so
+	// that a draft on a site that has never published can be looked at.
+	//
+	// It does not weaken either visibility check. Only a manager previews, and CanManage is a subset
+	// of CanView: internal/access.CanView answers yes to a manager before it looks at anything else,
+	// so nobody sees through this cookie what they would be refused without it. The row the manager
+	// is judged on is the cached one, which is the row ServeHTTP's own check used; the deploy it
+	// names is re-read from the store on every request, so a purge or a foreign deploy is caught at
+	// once. When a preview is running the nothing-serving branch is skipped and with it the re-read
+	// row's own check, which is sound for the same reason: managing a site does not depend on the
+	// fields that branch re-reads, and nothing but a manager gets past previewedDeploy.
+	deployID, err := h.previewedDeploy(w, r, p.UserID, site)
+	if err != nil {
+		h.log.Error("preview cookie could not be checked", "slug", slug, "error", err)
+		h.unavailable(w)
+		return
+	}
+	previewing := deployID != ""
+	if !previewing {
+		if site.CurrentDeployID == nil {
+			// The one state a row does not settle on its own. nothingServing establishes it from two
+			// observations of its own and answers, or hands back the row it read when that row is further
+			// along than the cached one. What comes back has a deploy serving and is neither deleted nor
+			// expired, which is why the steps below can read it the way they read any other live row.
+			site = h.nothingServing(w, r, slug, site.ID, p.UserID, now)
+			if site == nil {
+				return
+			}
 		}
+		deployID = *site.CurrentDeployID
 	}
 
 	// Step 3: manifest.
-	m, err := h.manifests.Get(r.Context(), site.ID, *site.CurrentDeployID)
+	m, err := h.manifests.Get(r.Context(), site.ID, deployID)
 	if err != nil {
-		h.log.Error("manifest fetch failed", "slug", slug, "deploy", *site.CurrentDeployID, "error", err)
+		h.log.Error("manifest fetch failed", "slug", slug, "deploy", deployID, "error", err)
 		h.unavailable(w)
 		return
 	}
@@ -215,16 +282,28 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// http.Redirect writes a short HTML body of its own, so the redirect is a site-host response
 		// like any other and carries the same ban on sniffing.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		// A redirect is drawn from the previewed manifest like any other answer, so it carries the
+		// preview's headers too: another version may not redirect this path at all.
+		if previewing {
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("X-Dropshelf-Preview", deployID)
+		}
 		http.Redirect(w, r, loc, http.StatusFound)
 		return
 	}
 	if res.Path == "" {
+		// The page says only that this site has no such path, so there is no version-specific content
+		// on it and RenderNotFound's private, no-cache is what it keeps. The preview header is still
+		// set, because which paths exist is the previewed version's answer and not the live one's.
+		if previewing {
+			w.Header().Set("X-Dropshelf-Preview", deployID)
+		}
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "path", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 
 	// Steps 5 and 6: headers, preconditions, body.
-	key := deploy.ObjectKey(site.ID, *site.CurrentDeployID, res.Path)
+	key := deploy.ObjectKey(site.ID, deployID, res.Path)
 	etag := `"` + res.Entry.SHA256 + `"`
 	hdr := w.Header()
 	// Setting the type from the manifest is what keeps ServeContent from sniffing, and a sniff would
@@ -234,6 +313,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	hdr.Set("Cache-Control", "private, no-cache")
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Referrer-Policy", referrerPolicy)
+	// A previewed body is one person's view of a version nobody else is being shown, so it is never
+	// stored, not even by that person's own browser, and it names the version it came from. These
+	// lines are here rather than in each branch below because every answer that follows, the 304, the
+	// custom 404 and the object itself, is drawn from the previewed manifest and needs both.
+	if previewing {
+		hdr.Set("Cache-Control", "private, no-store")
+		hdr.Set("X-Dropshelf-Preview", deployID)
+	}
 
 	if res.Custom404 {
 		h.serveCustom404(w, r, key, res.Entry)
@@ -275,6 +362,39 @@ const referrerPolicy = "strict-origin-when-cross-origin"
 func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	RenderNotFound(w, http.StatusNotFound, d)
+}
+
+// refuseView writes the page a visitor who may not view the site is owed, and it is the only place
+// that decides which one, so the two checks that call it cannot drift apart.
+//
+// A principal carrying no user id is told exactly what an unknown name is told, byte for byte, which
+// is D22 as it was written. That branch is defence in depth rather than the visitor a person meets:
+// ServeHTTP authenticates before the slug is resolved, so CookieVisitor challenges a visitor with no
+// credential long before this, and the none provider authenticates everyone as the local admin. What
+// can still arrive here is an authenticator that admits a principal with no id, which internal/access
+// calls nobody, and nobody must not be able to learn from this page that a name is taken.
+//
+// A signed-in visitor is told that the site exists, that they may not open it, and who owns it. That
+// is not a leak of anything they could not already establish: every API route sits behind
+// auth.Require, the availability check included, so a member can already learn from the dashboard
+// that a private site's name is taken (design 2026-09-14, 5.1 and D22). What it buys is the way out
+// of the dead end, a name to ask. The owner's name alone goes on the page: an address is a fact
+// about a person rather than about the site, and an id is of no use to a reader.
+//
+// A store that cannot answer for the owner is not allowed to cost the visitor their answer. The page
+// is rendered without a name, which still says the site exists and is restricted, and the failure is
+// logged where an operator will see it.
+func (h *Handler) refuseView(ctx context.Context, w http.ResponseWriter, slug, userID string, site *store.Site) {
+	if userID == "" {
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+	owner, err := h.access.OwnerName(ctx, site)
+	if err != nil {
+		h.log.Error("site owner could not be read", "slug", slug, "site", site.ID, "error", err)
+		owner = ""
+	}
+	h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "restricted", Owner: owner, DashboardURL: h.cfg.DashboardURL})
 }
 
 func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
@@ -343,9 +463,11 @@ type siteMoment struct {
 //     sites.current_deploy_id goes from null to a deploy id once and is never written back to null
 //     while the row lives. What holds that up is the store's API rather than the deploy path's own
 //     care: store.SiteRepo.SetCurrentDeploy is the only method that writes the column, it names that
-//     column and updated_at and carries nothing else, and its one caller is the flip in
-//     internal/deploy, which passes the id of a deploy it has just made live. A site has at most one
-//     pending deploy at a time, so one flip is serialised against the next. Every other write to a
+//     column and updated_at and carries nothing else, and its one caller is the swap in
+//     internal/deploy, which two paths reach: the flip at the end of an upload, and the publish of a
+//     kept version. Both pass the id of a deploy they have just made live, so the column moves from
+//     one version's id to another's, an older version's included, and never back to null. A site has
+//     at most one pending deploy at a time, so one flip is serialised against the next. Every other write to a
 //     site row is field-scoped too and does not carry the column: retention goes through
 //     SetRetention, and the lifecycle columns belong to SoftDelete, SoftDeleteUnpublished,
 //     ClaimExpired and ClaimForPurge. So a row that says nothing is serving when it is read said the
@@ -402,7 +524,16 @@ func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMomen
 // It returns nil when it has written the answer, and a row when that row still has to be served: the
 // re-read found a deploy serving, so the cached row was simply behind. Whatever it returns, no answer
 // it gives is drawn from the cached row.
-func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID string, now time.Time) *store.Site {
+//
+// Which is exactly why the visitor is judged again here, against the row this function read. The
+// check in ServeHTTP ran on the cached row, and a cached row is only invalidated on the replica that
+// handled the write: another replica can hold a row that says public with nothing serving while the
+// store holds the same site made private with a deploy live. Serving what comes back from here on the
+// strength of the cached row's visibility would hand someone with no access the content, and the
+// answers written below would tell them when it was deleted or that a deploy is coming. So the
+// re-read row is asked about before anything is drawn from it, and a denial goes through refuseView,
+// the one helper the first check uses too, so the two write the same page for the same visitor.
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID, userID string, now time.Time) *store.Site {
 	m, err := h.siteAtOneMoment(r.Context(), siteID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -418,6 +549,26 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// the same 503 rather than a page that guesses at the site's state.
 		h.log.Error("site state could not be established", "slug", slug, "site", siteID, "error", err)
 		h.unavailable(w)
+		return nil
+	}
+	// The row this function read is the one every answer below is about, so it is the one the visitor
+	// is judged against. It runs before rowSettles, so the deletion and expiry pages are covered too,
+	// and before the deploy is read for the holding pages: each of those says the name is taken.
+	visible, err := h.access.CanView(r.Context(), userID, m.row)
+	if err != nil {
+		h.log.Error("site access could not be decided", "slug", slug, "user", userID, "error", err)
+		h.unavailable(w)
+		return nil
+	}
+	if !visible {
+		// The cached row is behind the store on the one field this turned on, so it is dropped: the
+		// next request for this name is decided by the row that is current, in ServeHTTP's own check,
+		// rather than repeating this pair of reads until the entry lapses.
+		h.sites.Invalidate(slug)
+		// The refusal is written by the same helper the first check uses, on the row this function
+		// read. Two refusals of one visitor for one site must read the same, or which row a request
+		// happened to be decided by would show through as a different page.
+		h.refuseView(r.Context(), w, slug, userID, m.row)
 		return nil
 	}
 	if rowSettles(m.row, now) {
@@ -452,6 +603,11 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// on its way. It is a 404 with the reason on it rather than a 503 that invites a retry no
 		// deploy will answer.
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "failed", DashboardURL: h.cfg.DashboardURL})
+	case m.newest.Status == store.DeployReady:
+		// A draft and nothing published: the author uploaded with publish=false and has not chosen a
+		// version yet. It is a 404 with the reason on it, because there is nothing to wait for, and
+		// the author previews it through the reserved path rather than through this page.
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unpublished", DashboardURL: h.cfg.DashboardURL})
 	default:
 		// Superseded is the only status left, and nothing this server knows explains it: a deploy is
 		// superseded by a newer one, so a superseded deploy being the newest is a contradiction. The

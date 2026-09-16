@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -109,12 +110,41 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 	return affected(res)
 }
 
+// TransitionUnleased is Transition with the reaper's claim excluded in the same statement: the
+// stored row must hold no lease that is still live at now. store.DeployRepo says why the lease is
+// the only thing that says a finished version is being purged, and why this is a method of its own
+// rather than a condition on Transition.
+func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
+		WHERE id = ? AND status = ? AND (lease_until IS NULL OR lease_until < ?)`,
+		append(deployArgs(d), string(from), enc(now))...)
+	if isUnique(err) {
+		return false, store.ErrConflict
+	}
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
 func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = ? WHERE id = ?`, enc(until), id)
 	if err != nil {
 		return err
 	}
 	return affectedOrNotFound(res)
+}
+
+// RenewLeaseHeld is RenewLease with the caller's claim in the WHERE clause: the stored lease has to
+// be one that is still live at now. store.DeployRepo says why a pass that has outrun its lease must
+// not be able to extend it.
+func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = ?
+		WHERE id = ? AND lease_until IS NOT NULL AND lease_until >= ?`, enc(until), id, enc(now))
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
 }
 
 func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
@@ -135,12 +165,29 @@ func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.T
 	return scanDeploys(rows)
 }
 
-func (r *deploys) ClaimUnpurged(ctx context.Context, status store.DeployStatus, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+// ClaimUnpurged ranks each site's candidates by creation, newest first, and claims only those beyond
+// keep, past the cutoff and unleased. The lease condition is in the outer UPDATE as well as the
+// subquery, so two replicas selecting the same row cannot both lease it.
+func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]store.Deploy, error) {
+	if len(statuses) == 0 {
+		return nil, nil
+	}
+	in := strings.TrimSuffix(strings.Repeat("?, ", len(statuses)), ", ")
+	args := []any{enc(leaseUntil)}
+	for _, s := range statuses {
+		args = append(args, string(s))
+	}
+	args = append(args, keep, enc(cutoff), enc(now), limit, enc(now))
 	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = ?
-		WHERE id IN (SELECT id FROM deploys WHERE status = ? AND purged_at IS NULL
-			AND COALESCE(superseded_at, finished_at, created_at) <= ?
-			AND (lease_until IS NULL OR lease_until < ?) ORDER BY created_at LIMIT ?)
-		RETURNING `+deployCols, enc(leaseUntil), string(status), enc(cutoff), enc(now), limit)
+		WHERE id IN (
+			SELECT id FROM (
+				SELECT id, lease_until, COALESCE(superseded_at, finished_at, created_at) AS ended,
+					ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
+				FROM deploys WHERE status IN (`+in+`) AND purged_at IS NULL
+			) WHERE rank > ? AND ended <= ? AND (lease_until IS NULL OR lease_until < ?)
+			ORDER BY ended LIMIT ?
+		) AND (lease_until IS NULL OR lease_until < ?)
+		RETURNING `+deployCols, args...)
 	if err != nil {
 		return nil, err
 	}

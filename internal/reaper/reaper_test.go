@@ -26,9 +26,18 @@ import (
 type flaky struct {
 	blob.Store
 	fail bool
+	// onDelete fires before each delete, carrying the keys about to go. It is the hook half of the
+	// interleaving TestAPurgePassThatOutrunsItsLeaseLeavesTheRestOfItsBatch drives: the finding there
+	// is about a blob store slow enough for the pass's lease to lapse while the batch runs, and a
+	// callback here is where that test puts the publish which races it. It fires on the pass's own
+	// goroutine, so the ordering is a rendezvous rather than a duration.
+	onDelete func(keys []string)
 }
 
 func (f *flaky) Delete(ctx context.Context, keys []string) error {
+	if f.onDelete != nil {
+		f.onDelete(keys)
+	}
 	if f.fail {
 		return errors.New("bucket unavailable")
 	}
@@ -71,7 +80,9 @@ func (e *env) site(t *testing.T, slug string, expires *time.Time) *store.Site {
 // pointer once and a pin the next time, which is why there is a statement for this column alone.
 func (e *env) serving(t *testing.T, s *store.Site, d *store.Deploy) {
 	t.Helper()
-	require.NoError(t, e.st.Sites().SetCurrentDeploy(context.Background(), s.ID, d.ID, e.now))
+	fired, err := e.st.Sites().SetCurrentDeploy(context.Background(), s.ID, d.ID, s.CurrentDeployID, e.now)
+	require.NoError(t, err)
+	require.True(t, fired, "the fixture's pointer has to be the one the row holds")
 	s.CurrentDeployID = &d.ID
 	s.UpdatedAt = e.now
 }
@@ -97,6 +108,7 @@ func TestExpireThenPurge(t *testing.T) {
 	ctx := context.Background()
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "old", &past)
+	require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{SiteID: s.ID, Email: "v@example.com", AddedBy: "U", AddedAt: e.now}))
 	d := e.deployWithObjects(t, s, "D1", store.DeployLive, nil)
 	e.serving(t, s, d)
 	future := e.now.Add(time.Hour)
@@ -124,6 +136,9 @@ func TestExpireThenPurge(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound, "rows are gone")
 	list, _ := e.st.Deploys().ListBySite(ctx, s.ID)
 	require.Empty(t, list)
+	grants, err := e.st.Grants().ListBySite(ctx, s.ID)
+	require.NoError(t, err)
+	require.Empty(t, grants, "the purge takes the grants with the site")
 }
 
 // A site that expired this tick is a 404 on this replica at once, but the other replicas still hold
@@ -556,4 +571,87 @@ func TestRunStopsOnContext(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("Run did not stop")
 	}
+}
+
+// TestMarkPurgedRefusesALiveDeploy pins the backstop behind internal/deploy's own refusal. purged_at
+// on a live deploy says the objects behind the prefix a site is serving are gone, which is the one
+// state nothing downstream has an answer for, and the conditional write alone would not stop it: the
+// status this pass read is the status it would write from, so the condition fires happily.
+//
+// Reaching it takes a deploy that went live after the claim, which is the interleaving Publish now
+// refuses in the statement that writes. That is what makes this a backstop rather than a path, and
+// it is asserted here so a later change to either side cannot quietly remove it.
+func TestMarkPurgedRefusesALiveDeploy(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	s := e.site(t, "backstop", nil)
+	lease := e.now.Add(5 * time.Minute)
+	d := e.deployWithObjects(t, s, "01LIVEAGAIN", store.DeploySuperseded, &lease)
+	e.serving(t, s, d)
+	d.Status = store.DeployLive
+	require.NoError(t, e.st.Deploys().Update(ctx, d))
+
+	marked, err := e.r.markPurged(ctx, e.now, d.ID)
+	require.NoError(t, err, "a refusal is not an error: the pass goes on to the rest of its batch")
+	require.False(t, marked)
+	got, err := e.st.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.PurgedAt, "a live deploy is never stamped as purged")
+	require.Equal(t, store.DeployLive, got.Status)
+	require.NotNil(t, got.LeaseUntil, "and the row is left exactly as it was found")
+}
+
+// TestKeepHistoryKeepsTheNewestVersions pins design 2026-09-14 section 6.5 end to end: with
+// KeepHistory 2 a site with three old versions loses the oldest and keeps the two newest, whatever
+// their status, the live one is never a candidate, and a draft newer than the live one is kept.
+func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
+	e := newEnv(t)
+	e.r.KeepHistory = 2
+	ctx := context.Background()
+	future := e.now.Add(time.Hour)
+	s := e.site(t, "kh", &future)
+	old := e.now.Add(-2 * time.Minute)
+	// The row is written here rather than through deployWithObjects because created_at is what the
+	// ranking reads and the store's Update deliberately never rewrites it.
+	mk := func(id string, status store.DeployStatus, createdAt time.Time) *store.Deploy {
+		for _, p := range []string{"index.html", "a.txt"} {
+			require.NoError(t, e.bl.Put(ctx, deploy.ObjectKey(s.ID, id, p), strings.NewReader("x"), 1, blob.PutOptions{}))
+		}
+		d := &store.Deploy{ID: id, SiteID: s.ID, Status: status, Source: "api", CreatedBy: "U", CreatedAt: createdAt, FinishedAt: &old}
+		if status == store.DeploySuperseded {
+			d.SupersededAt = &old
+		}
+		require.NoError(t, e.st.Deploys().Create(ctx, d))
+		return d
+	}
+	v1 := mk("V1", store.DeploySuperseded, e.now.Add(-50*time.Minute))
+	v2 := mk("V2", store.DeploySuperseded, e.now.Add(-40*time.Minute))
+	live := mk("LIVE", store.DeployLive, e.now.Add(-30*time.Minute))
+	e.serving(t, s, live)
+	draft := mk("DRAFT", store.DeployReady, e.now.Add(-20*time.Minute))
+
+	require.NoError(t, e.r.RunOnce(ctx))
+	got, _ := e.st.Deploys().Get(ctx, v1.ID)
+	require.NotNil(t, got.PurgedAt, "the third-newest version is beyond keepHistory 2")
+	require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, v1.ID)))
+	for _, kept := range []*store.Deploy{v2, draft, live} {
+		got, _ = e.st.Deploys().Get(ctx, kept.ID)
+		require.Nil(t, got.PurgedAt, "%s is kept", kept.ID)
+		require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, kept.ID)))
+	}
+	got, _ = e.st.Deploys().Get(ctx, v2.ID)
+	require.Equal(t, store.DeploySuperseded, got.Status, "the row stays as history")
+
+	// keepHistory 0 keeps none: every superseded or ready version past the grace goes, the draft
+	// with them, which is the cost of that setting.
+	e.r.KeepHistory = 0
+	require.NoError(t, e.r.RunOnce(ctx))
+	for _, gone := range []*store.Deploy{v2, draft} {
+		got, _ = e.st.Deploys().Get(ctx, gone.ID)
+		require.NotNil(t, got.PurgedAt, "%s is purged under keepHistory 0", gone.ID)
+		require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, gone.ID)))
+	}
+	got, _ = e.st.Deploys().Get(ctx, live.ID)
+	require.Nil(t, got.PurgedAt, "the live deploy is never a candidate")
+	require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, live.ID)))
 }

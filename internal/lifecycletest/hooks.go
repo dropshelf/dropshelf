@@ -235,11 +235,11 @@ func (r *hookSites) Update(ctx context.Context, s *store.Site) error {
 	return r.SiteRepo.Update(ctx, s)
 }
 
-func (r *hookSites) SetCurrentDeploy(ctx context.Context, id, deployID string, at time.Time) error {
+func (r *hookSites) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
 	if r.h.BeforeSiteSetCurrentDeploy != nil {
 		r.h.BeforeSiteSetCurrentDeploy(id, deployID)
 	}
-	return r.SiteRepo.SetCurrentDeploy(ctx, id, deployID, at)
+	return r.SiteRepo.SetCurrentDeploy(ctx, id, deployID, expectPrev, at)
 }
 
 func (r *hookSites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
@@ -286,6 +286,13 @@ func (r *hookDeploys) Transition(ctx context.Context, d *store.Deploy, from stor
 		r.h.BeforeDeployUpdate(d)
 	}
 	return r.DeployRepo.Transition(ctx, d, from)
+}
+
+func (r *hookDeploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
+	if r.h.BeforeDeployUpdate != nil {
+		r.h.BeforeDeployUpdate(d)
+	}
+	return r.DeployRepo.TransitionUnleased(ctx, d, from, now)
 }
 
 func (r *hookDeploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {

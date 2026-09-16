@@ -55,17 +55,22 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Identities", func(t *testing.T) { testIdentities(t, open) })
 	t.Run("Sites", func(t *testing.T) { testSites(t, open) })
 	t.Run("SiteFieldWrites", func(t *testing.T) { testSiteFieldWrites(t, open) })
+	t.Run("SiteVisibilityAndRename", func(t *testing.T) { testSiteVisibilityAndRename(t, open) })
 	t.Run("SitePublishAndUnpublishedDelete", func(t *testing.T) { testSitePublishAndUnpublishedDelete(t, open) })
 	t.Run("SiteOwnerLock", func(t *testing.T) { testSiteOwnerLock(t, open) })
 	t.Run("SiteSlugIncludingDeleted", func(t *testing.T) { testSiteSlugIncludingDeleted(t, open) })
 	t.Run("SiteListing", func(t *testing.T) { testSiteListing(t, open) })
+	t.Run("SiteVisibleTo", func(t *testing.T) { testSiteVisibleTo(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
+	t.Run("DeployTransitionUnleased", func(t *testing.T) { testDeployTransitionUnleased(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
+	t.Run("KeptVersions", func(t *testing.T) { testKeptVersions(t, open) })
 	t.Run("Tx", func(t *testing.T) { testTx(t, open) })
 	t.Run("Savepoint", func(t *testing.T) { testSavepoint(t, open) })
 	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
+	t.Run("Grants", func(t *testing.T) { testGrants(t, open) })
 }
 
 func testUsers(t *testing.T, open Opener) {
@@ -465,6 +470,76 @@ func testSiteFieldWrites(t *testing.T, open Opener) {
 	require.ErrorIs(t, s.Sites().SetRetention(ctx, newID(), &days, &exp, T), store.ErrNotFound, "nor a row that never existed")
 }
 
+func testSiteVisibilityAndRename(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("vis@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	a := site(u.ID, "vis-a")
+	require.NoError(t, s.Sites().Create(ctx, a))
+
+	// A row created without a visibility is public: that is the column default and what every v0
+	// site was.
+	got, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityPublic, got.Visibility)
+
+	b := site(u.ID, "vis-b")
+	b.Visibility = store.VisibilityPrivate
+	require.NoError(t, s.Sites().Create(ctx, b))
+	got, err = s.Sites().Get(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityPrivate, got.Visibility, "a visibility given at creation is stored")
+
+	at := T.Add(time.Hour)
+	require.NoError(t, s.Sites().SetVisibility(ctx, a.ID, store.VisibilityRestricted, at))
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityRestricted, got.Visibility)
+	require.True(t, got.UpdatedAt.Equal(at))
+	require.Equal(t, "vis-a", got.Slug, "and nothing else moved")
+	require.ErrorIs(t, s.Sites().SetVisibility(ctx, newID(), store.VisibilityPublic, at), store.ErrNotFound)
+
+	// Rename: the new name is free, so it lands; the old name is free at once.
+	require.NoError(t, s.Sites().SetSlug(ctx, a.ID, "vis-renamed", at.Add(time.Minute)))
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "vis-renamed", got.Slug)
+	require.True(t, got.UpdatedAt.Equal(at.Add(time.Minute)), "and updated_at moved with the name")
+	require.Equal(t, store.VisibilityRestricted, got.Visibility, "a rename carries no other column")
+	_, err = s.Sites().GetBySlug(ctx, "vis-a")
+	require.ErrorIs(t, err, store.ErrNotFound, "the old name is free")
+	// Taken by a live row: refused, and the row is unchanged.
+	require.ErrorIs(t, s.Sites().SetSlug(ctx, a.ID, "vis-b", at), store.ErrConflict)
+	got, err = s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, "vis-renamed", got.Slug)
+	// A deleted row's name is free for a rename, as it is for a create.
+	gone := site(u.ID, "vis-gone")
+	require.NoError(t, s.Sites().Create(ctx, gone))
+	require.NoError(t, s.Sites().SoftDelete(ctx, gone.ID, store.ReasonDeleted, at))
+	require.NoError(t, s.Sites().SetSlug(ctx, a.ID, "vis-gone", at))
+	require.ErrorIs(t, s.Sites().SetSlug(ctx, gone.ID, "whatever", at), store.ErrNotFound, "a deleted row cannot be renamed")
+	require.ErrorIs(t, s.Sites().SetVisibility(ctx, gone.ID, store.VisibilityPrivate, at), store.ErrNotFound,
+		"nor can a deleted row's visibility be changed")
+
+	// vis-buried is held by a soft-deleted row and by nothing else, which is what makes the call
+	// below a test of the live-rows-only half of the contract: vis-gone cannot be, because the rename
+	// above gave that name to a live row as well, so it would answer true either way.
+	buried := site(u.ID, "vis-buried")
+	require.NoError(t, s.Sites().Create(ctx, buried))
+	require.NoError(t, s.Sites().SoftDelete(ctx, buried.ID, store.ReasonDeleted, at))
+
+	// ExistingSlugs answers for live rows only, in one call.
+	taken, err := s.Sites().ExistingSlugs(ctx, []string{"vis-gone", "vis-b", "vis-a", "vis-buried", "never"})
+	require.NoError(t, err)
+	require.Equal(t, map[string]bool{"vis-gone": true, "vis-b": true}, taken,
+		"vis-buried is absent: a name only a deleted row holds is free")
+	empty, err := s.Sites().ExistingSlugs(ctx, nil)
+	require.NoError(t, err)
+	require.Empty(t, empty)
+}
+
 // testSitePublishAndUnpublishedDelete pins the two field-scoped writes the lifecycle publishes and
 // gives up with, and the reason both exist rather than being decisions a caller makes from a row it
 // read. On Postgres a re-read inside a transaction takes no row lock and the failure path's read is
@@ -495,12 +570,36 @@ func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.False(t, again, "a row that is already deleted has nothing left to free")
 
+	// A site with a draft is not one a failure path may free: the draft is somebody's work.
+	drafted := site(u.ID, "drafted")
+	require.NoError(t, s.Sites().Create(ctx, drafted))
+	draft := deploy(drafted.ID, u.ID)
+	draft.Status, draft.LeaseUntil = store.DeployReady, nil
+	fin := T.Add(time.Minute)
+	draft.FinishedAt = &fin
+	require.NoError(t, s.Deploys().Create(ctx, draft))
+	freed, err = s.Sites().SoftDeleteUnpublished(ctx, drafted.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.False(t, freed, "a site holding a ready deploy is not freed")
+	kept, err := s.Sites().Get(ctx, drafted.ID)
+	require.NoError(t, err)
+	require.Nil(t, kept.DeletedAt)
+	// The draft that protects a site is that site's own: another site with nothing of its own is
+	// still freed while this one stands, which is what the correlation in the condition buys.
+	bare := site(u.ID, "bare")
+	require.NoError(t, s.Sites().Create(ctx, bare))
+	freed, err = s.Sites().SoftDeleteUnpublished(ctx, bare.ID, store.ReasonFailedFirstDeploy, T.Add(3*time.Minute))
+	require.NoError(t, err)
+	require.True(t, freed, "another site's draft does not hold this one open")
+
 	// Publication moves the pointer and updated_at, and carries no other column: the retention this
 	// row holds was written after the copy above was read, and it survives.
 	pinnedAt := T.Add(30 * time.Minute)
 	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, nil, nil, pinnedAt))
 	publishedAt := T.Add(time.Hour)
-	require.NoError(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, publishedAt))
+	fired, err := s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, nil, publishedAt)
+	require.NoError(t, err)
+	require.True(t, fired, "a site that points nowhere yet is published by expecting no previous pointer")
 	got, err := s.Sites().Get(ctx, a.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.CurrentDeployID)
@@ -524,10 +623,40 @@ func testSitePublishAndUnpublishedDelete(t *testing.T, open Opener) {
 
 	// An outright delete still goes through SoftDelete, which is the user's own act and does not ask
 	// whether anything is serving. From then on publication cannot resurrect the row.
+	// The pointer condition, which is what makes two publications on one site exclusive. It is
+	// null-safe in both directions: a nil expects a row that points nowhere and matches nothing once
+	// the row points somewhere, and an expectation of the wrong id matches nothing either. Neither is
+	// an error, because a pointer that moved is a fact the caller answers rather than a fault.
+	second := &store.Deploy{ID: newID(), SiteID: a.ID, Status: store.DeployReady, Source: "api", CreatedBy: u.ID, CreatedAt: T}
+	require.NoError(t, s.Deploys().Create(ctx, second))
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, nil, T.Add(90*time.Minute))
+	require.NoError(t, err)
+	require.False(t, fired, "a row that already points somewhere is not one a first publication may take")
+	wrong := newID()
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, &wrong, T.Add(91*time.Minute))
+	require.NoError(t, err)
+	require.False(t, fired, "nor one whose pointer is not what the caller read")
+	still, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, d.ID, *still.CurrentDeployID, "and a write that did not fire wrote nothing")
+	require.True(t, still.UpdatedAt.Equal(publishedAt))
+	fired, err = s.Sites().SetCurrentDeploy(ctx, a.ID, second.ID, &d.ID, T.Add(92*time.Minute))
+	require.NoError(t, err)
+	require.True(t, fired, "and the pointer the row actually holds moves it")
+	moved, err := s.Sites().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, *moved.CurrentDeployID)
+	require.NoError(t, s.Sites().SetRetention(ctx, a.ID, nil, nil, pinnedAt), "and carried no retention with it")
+
+	// An outright delete still goes through SoftDelete, which is the user's own act and does not ask
+	// whether anything is serving. From then on publication cannot resurrect the row, and a row that
+	// is gone is told apart from a pointer that moved: ErrNotFound rather than false.
 	require.NoError(t, s.Sites().SoftDelete(ctx, a.ID, store.ReasonDeleted, T.Add(3*time.Hour)))
-	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, T.Add(4*time.Hour)), store.ErrNotFound,
+	_, err = s.Sites().SetCurrentDeploy(ctx, a.ID, d.ID, &second.ID, T.Add(4*time.Hour))
+	require.ErrorIs(t, err, store.ErrNotFound,
 		"a flip whose site was deleted while its deploy ran fails rather than bringing the site back")
-	require.ErrorIs(t, s.Sites().SetCurrentDeploy(ctx, newID(), d.ID, T), store.ErrNotFound, "nor a row that never existed")
+	_, err = s.Sites().SetCurrentDeploy(ctx, newID(), d.ID, nil, T)
+	require.ErrorIs(t, err, store.ErrNotFound, "nor a row that never existed")
 }
 
 // testSiteOwnerLock pins LockOwner's contract, which is the half a single-process test can pin: it
@@ -697,6 +826,81 @@ func testSiteListing(t *testing.T, open Opener) {
 	}
 }
 
+// testSiteVisibleTo holds the visibility filter to the three things it admits and to nothing else.
+// The fixture is built so that every assertion rests on one branch of the clause: priv and restr are
+// rows that only the filter excludes, so a dropped clause cannot be masked by the owner condition;
+// priv is private and owned, so the owned branch is the only thing that can return it; unlinked is
+// restricted and carries a grant that no login has resolved, so it is what a query matching any
+// grant row, rather than one resolved to this user, would wrongly return.
+func testSiteVisibleTo(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, viewer, stranger := user("vo@example.com"), user("vv@example.com"), user("vs@example.com")
+	for _, u := range []*store.User{owner, viewer, stranger} {
+		require.NoError(t, s.Users().Create(ctx, u))
+	}
+	// Each row gets its own updated_at, so the list order is fixed and the keyset cursor below walks
+	// a known sequence rather than whatever order the ids happened to fall in.
+	mk := func(slug, vis string, minute int) *store.Site {
+		st := site(owner.ID, slug)
+		st.Visibility = vis
+		st.UpdatedAt = T.Add(time.Duration(minute) * time.Minute)
+		require.NoError(t, s.Sites().Create(ctx, st))
+		return st
+	}
+	mk("pub", store.VisibilityPublic, 0)
+	priv := mk("priv", store.VisibilityPrivate, 1)
+	restr := mk("restr", store.VisibilityRestricted, 2)
+	unlinked := mk("unlinked", store.VisibilityRestricted, 3)
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: restr.ID, Email: viewer.Email, AddedBy: owner.ID, AddedAt: T}))
+	// A grant on a private site grants nothing: private is the owner and admins alone.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: priv.ID, Email: viewer.Email, AddedBy: owner.ID, AddedAt: T}))
+	// A grant for an address no one has logged in with is unresolved, and an unresolved grant opens
+	// nothing for anybody.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: unlinked.ID, Email: "nobody@example.com", AddedBy: owner.ID, AddedAt: T}))
+
+	slugs := func(p store.Page[store.Site]) []string {
+		out := []string{}
+		for _, it := range p.Items {
+			out = append(out, it.Slug)
+		}
+		return out
+	}
+	all, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "priv", "restr", "unlinked"}, slugs(all), "no filter, every row")
+
+	own, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: owner.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "priv", "restr", "unlinked"}, slugs(own), "the owner sees everything")
+
+	granted, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: viewer.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub", "restr"}, slugs(granted), "a grantee sees public and the restricted site shared with them")
+
+	other, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 10, VisibleTo: stranger.ID})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"pub"}, slugs(other), "a stranger sees public alone")
+
+	// The filter belongs to the query, not to the page: a page is a page of visible rows, and the
+	// cursor walks the visible ones alone.
+	first, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"restr"}, slugs(first), "newest visible first, the invisible newer rows skipped")
+	require.NotEmpty(t, first.NextCursor)
+	second, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID, Cursor: first.NextCursor})
+	require.NoError(t, err)
+	require.Equal(t, []string{"pub"}, slugs(second), "the next page is the next visible row")
+	require.Empty(t, second.NextCursor, "last page")
+
+	// The filter composes with the query and the cursor like any other condition.
+	q, err := s.Sites().ListByOwner(ctx, owner.ID, store.ListOptions{Limit: 1, VisibleTo: viewer.ID, Query: "r"})
+	require.NoError(t, err)
+	require.Len(t, q.Items, 1)
+	require.Equal(t, "restr", q.Items[0].Slug)
+	require.Empty(t, q.NextCursor)
+}
+
 func testSiteClaims(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
@@ -793,6 +997,28 @@ func testDeploys(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.True(t, got.LeaseUntil.Equal(newLease))
 	require.ErrorIs(t, s.Deploys().RenewLease(ctx, "missing", newLease), store.ErrNotFound)
+
+	// RenewLeaseHeld is the conditional half, and it is what a pass working through a batch of
+	// claimed rows renews with: a pass that has outrun its own claim must not be able to take the
+	// row back. The comparison is the exact complement of the claims', so a lease is held through its
+	// own instant and lapsed strictly after it.
+	longer := newLease.Add(time.Minute)
+	held, err := s.Deploys().RenewLeaseHeld(ctx, d1.ID, newLease, longer)
+	require.NoError(t, err)
+	require.True(t, held, "a lease is still held at exactly lease_until")
+	got, err = s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.True(t, got.LeaseUntil.Equal(longer), "and the renewal moved it")
+
+	held, err = s.Deploys().RenewLeaseHeld(ctx, d1.ID, longer.Add(time.Millisecond), T.Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, held, "a lapsed lease is not one this caller may extend")
+	held, err = s.Deploys().RenewLeaseHeld(ctx, "missing", newLease, longer)
+	require.NoError(t, err)
+	require.False(t, held, "and a row nobody can find is a refusal rather than an error, as every condition here is")
+	got, err = s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.True(t, got.LeaseUntil.Equal(longer), "a refused renewal writes nothing")
 
 	fin := T.Add(time.Minute)
 	got.Status = store.DeployLive
@@ -901,6 +1127,94 @@ func testDeployTransition(t *testing.T, open Opener) {
 	require.False(t, fired, "a deploy nobody can find is not one this caller may act on either")
 }
 
+// testDeployTransitionUnleased pins the lease half of the same contract, which publishing a kept
+// version needs and a flip must not have. The reaper's claim leases a finished row and leaves its
+// status alone, so the status condition alone would let a publish write live over a version whose
+// objects that pass is already deleting; store.DeployRepo says the rest.
+func testDeployTransitionUnleased(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("unleased@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "unleased")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	d := deploy(st.ID, u.ID)
+	fin := T.Add(time.Minute)
+	d.Status, d.FinishedAt, d.LeaseUntil = store.DeploySuperseded, &fin, nil
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	// Unleased, so it behaves exactly as Transition does.
+	now := T.Add(time.Hour)
+	back := *d
+	back.Status, back.SupersededAt = store.DeployLive, nil
+	fired, err := s.Deploys().TransitionUnleased(ctx, &back, store.DeploySuperseded, now)
+	require.NoError(t, err)
+	require.True(t, fired, "a version nothing holds is one a publish may take")
+	got, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, got.Status)
+
+	// Put it back and let the reaper claim it: a lease that has not lapsed refuses the write, and
+	// the refusal is a fact rather than an error, like every other condition here.
+	superseded := *got
+	superseded.Status, superseded.SupersededAt = store.DeploySuperseded, &fin
+	fired, err = s.Deploys().Transition(ctx, &superseded, store.DeployLive)
+	require.NoError(t, err)
+	require.True(t, fired)
+	claimed, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		now, now, now.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1, "the reaper has to have claimed it for this to be about anything")
+
+	again := *d
+	again.Status, again.SupersededAt, again.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &again, store.DeploySuperseded, now)
+	require.NoError(t, err)
+	require.False(t, fired, "a version the reaper holds is not one a publish may take")
+	held, err := s.Deploys().Get(ctx, d.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, held.Status, "and the write left the row alone")
+	require.NotNil(t, held.LeaseUntil, "the claim's lease included")
+
+	// The plain Transition has no such condition, which is what a flip depends on: a pending deploy
+	// holds the lease that says its upload is still its replica's.
+	fired, err = s.Deploys().Transition(ctx, &again, store.DeploySuperseded)
+	require.NoError(t, err)
+	require.True(t, fired, "the unconditional-on-lease write is still there for the flip")
+
+	// And a lease that has lapsed is no lease: the claim it came from is one nobody renewed.
+	lapsed := *held
+	lapsed.Status, lapsed.LeaseUntil = store.DeploySuperseded, nil
+	fired, err = s.Deploys().Transition(ctx, &lapsed, store.DeployLive)
+	require.NoError(t, err)
+	require.True(t, fired)
+	stillLeased := *held
+	stillLeased.Status = store.DeploySuperseded
+	fired, err = s.Deploys().Transition(ctx, &stillLeased, store.DeploySuperseded)
+	require.NoError(t, err)
+	require.True(t, fired, "the lease is put back so that only time is what differs")
+	// The boundary, which is where the two lease predicates in this package have to agree: a lease is
+	// held through its own instant and lapses strictly after it, which is the comparison both claims
+	// make when they decide a lease is free to take. At exactly lease_until nothing may claim the row
+	// and nothing may write through it either.
+	at := *held.LeaseUntil
+	boundary := *d
+	boundary.Status, boundary.SupersededAt, boundary.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &boundary, store.DeploySuperseded, at)
+	require.NoError(t, err)
+	require.False(t, fired, "at exactly lease_until the lease is still held")
+	stillClaimable, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		at, at, at.Add(time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, stillClaimable, "and the claim reads the same instant the same way")
+
+	after := *d
+	after.Status, after.SupersededAt, after.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &after, store.DeploySuperseded, at.Add(time.Millisecond))
+	require.NoError(t, err)
+	require.True(t, fired, "and one millisecond later it holds nothing")
+}
+
 func testDeployClaims(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
@@ -950,7 +1264,7 @@ func testDeployClaims(t *testing.T, open Opener) {
 
 	cutoff := now.Add(-time.Minute)
 	supLease := now.Add(5 * time.Minute)
-	sup, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, cutoff, now, supLease, 10)
+	sup, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, cutoff, now, supLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, sup, 1, "only the one older than the grace period")
 	require.Equal(t, old.ID, sup[0].ID)
@@ -967,7 +1281,7 @@ func testDeployClaims(t *testing.T, open Opener) {
 	sup[0].LeaseUntil = nil
 	require.NoError(t, s.Deploys().Update(ctx, &sup[0]))
 	noneLease := now.Add(2 * time.Hour)
-	none, err := s.Deploys().ClaimUnpurged(ctx, store.DeploySuperseded, now.Add(time.Hour), now.Add(time.Hour), noneLease, 10)
+	none, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded}, now.Add(time.Hour), now.Add(time.Hour), noneLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, none, 1, "recent one is claimable once past the cutoff; purged one never again")
 	require.Equal(t, recent.ID, none[0].ID)
@@ -981,12 +1295,144 @@ func testDeployClaims(t *testing.T, open Opener) {
 	failed.LeaseUntil = nil
 	require.NoError(t, s.Deploys().Create(ctx, failed))
 	failedLease := now.Add(7 * time.Minute)
-	f, err := s.Deploys().ClaimUnpurged(ctx, store.DeployFailed, now, now, failedLease, 10)
+	f, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, failedLease, 0, 10)
 	require.NoError(t, err)
 	require.Len(t, f, 1)
 	require.Equal(t, failed.ID, f[0].ID)
 	require.NotNil(t, f[0].LeaseUntil)
 	require.True(t, f[0].LeaseUntil.Equal(failedLease), "returned lease is leaseUntil, got %s", f[0].LeaseUntil)
+}
+
+// testKeptVersions pins the ranking rule of design 2026-09-14 section 6.5: per site, the newest keep
+// candidates by created_at are never claimable, whatever their status among ready and superseded,
+// and a draft newer than the live deploy is therefore safe.
+//
+// Every clause of the statement is held up by a row only that clause excludes: the live deploy and
+// the failed one for the status filter, a purged row for purged_at, one site beside another for the
+// partition, and a superseded deploy inside the grace period for the cutoff. A tie in created_at is
+// broken by id descending, so the newer-looking id is the one kept, and that is asserted too because
+// the kept count depends on the order the tie is resolved in.
+func testKeptVersions(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("kv@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "kv")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	other := site(u.ID, "kv-other")
+	require.NoError(t, s.Sites().Create(ctx, other))
+	now := T.Add(24 * time.Hour)
+	ended := now.Add(-time.Hour) // every candidate is past any cutoff used below
+
+	// mk creates a deploy that ended an hour ago, holds no lease, and was created when it says.
+	mk := func(siteID string, status store.DeployStatus, createdAt time.Time) *store.Deploy {
+		d := deploy(siteID, u.ID)
+		d.Status, d.LeaseUntil, d.CreatedAt = status, nil, createdAt
+		d.FinishedAt = &ended
+		if status == store.DeploySuperseded {
+			d.SupersededAt = &ended
+		}
+		require.NoError(t, s.Deploys().Create(ctx, d))
+		return d
+	}
+	v1 := mk(st.ID, store.DeploySuperseded, T)
+	v2 := mk(st.ID, store.DeploySuperseded, T.Add(time.Minute))
+	live := mk(st.ID, store.DeployLive, T.Add(2*time.Minute))
+	draft := mk(st.ID, store.DeployReady, T.Add(3*time.Minute)) // newer than the live one
+	pointed, err := s.Sites().SetCurrentDeploy(ctx, st.ID, live.ID, nil, now)
+	require.NoError(t, err)
+	require.True(t, pointed)
+	o1 := mk(other.ID, store.DeploySuperseded, T)
+	failed := mk(st.ID, store.DeployFailed, T.Add(4*time.Minute))
+	// The oldest candidate of all, and the one the purged_at filter alone keeps out: it is past every
+	// cutoff, beyond every kept count used here, and unleased.
+	gone := mk(st.ID, store.DeploySuperseded, T.Add(-time.Minute))
+	gone.PurgedAt = &ended
+	require.NoError(t, s.Deploys().Update(ctx, gone))
+
+	versions := []store.DeployStatus{store.DeployReady, store.DeploySuperseded}
+	lease := now.Add(5 * time.Minute)
+	// keep 2: of kv's three candidates (draft, v2, v1 by creation, newest first) only v1 is beyond
+	// the kept two. kv-other has one candidate and keeps it.
+	got, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease, 2, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, v1.ID, got[0].ID)
+	require.True(t, got[0].LeaseUntil.Equal(lease))
+	// The boundary named by identity rather than by a count: the second newest is the last one kept,
+	// so it was not touched, and the site next door did not spend kv's budget.
+	secondNewest, err := s.Deploys().Get(ctx, v2.ID)
+	require.NoError(t, err)
+	require.Nil(t, secondNewest.LeaseUntil, "the keep-th newest is never claimable")
+	untouched, err := s.Deploys().Get(ctx, o1.ID)
+	require.NoError(t, err)
+	require.Nil(t, untouched.LeaseUntil, "another site's versions do not consume this site's kept count")
+
+	// The lease holds: the same call at the same instant finds nothing, because the row it would
+	// claim is already claimed.
+	held, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(time.Hour), 2, 10)
+	require.NoError(t, err)
+	require.Empty(t, held, "a leased row is not claimable again while the lease stands")
+	// And it lapses: past the lease the same row is claimable, with the new lease written.
+	after := lease.Add(time.Second)
+	relet := after.Add(10 * time.Minute)
+	again, err := s.Deploys().ClaimUnpurged(ctx, versions, after, after, relet, 2, 10)
+	require.NoError(t, err)
+	require.Len(t, again, 1)
+	require.Equal(t, v1.ID, again[0].ID)
+	require.True(t, again[0].LeaseUntil.Equal(relet))
+
+	// keep 0 keeps nothing: every candidate past the cutoff, the draft included, minus the one
+	// whose lease still stands. The live deploy is never a candidate, nor is the failed one under
+	// these statuses, nor the purged one under any.
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(time.Minute), 0, 10)
+	require.NoError(t, err)
+	ids := []string{}
+	for _, d := range got {
+		ids = append(ids, d.ID)
+	}
+	require.ElementsMatch(t, []string{v2.ID, draft.ID, o1.ID}, ids)
+
+	// The failed step is unchanged in meaning: its own status, keep zero.
+	f, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeployFailed}, now, now, lease, 0, 10)
+	require.NoError(t, err)
+	require.Len(t, f, 1)
+	require.Equal(t, failed.ID, f[0].ID)
+
+	// The cutoff still applies to what rank lets through, and it is the cutoff doing the work: both
+	// of this site's candidates are beyond a kept count of zero and neither is leased, so the only
+	// thing separating them is where their end falls.
+	cut := site(u.ID, "kv-cut")
+	require.NoError(t, s.Sites().Create(ctx, cut))
+	cutOld := mk(cut.ID, store.DeploySuperseded, T.Add(10*time.Minute))
+	cutFresh := mk(cut.ID, store.DeploySuperseded, T.Add(11*time.Minute))
+	recent := now.Add(-time.Second)
+	cutFresh.SupersededAt = &recent
+	require.NoError(t, s.Deploys().Update(ctx, cutFresh))
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now.Add(-time.Minute), now, lease.Add(2*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "the one past the grace period, and only it")
+	require.Equal(t, cutOld.ID, got[0].ID, "inside the grace period, not claimable")
+
+	// A tie in created_at is resolved by id descending, so of two deploys made in the same instant
+	// the larger id ranks first and a kept count of one keeps it. Nothing else in this suite can tell
+	// the two apart, and a rank that fell back on the storage order would differ between the drivers.
+	tie := site(u.ID, "kv-tie")
+	require.NoError(t, s.Sites().Create(ctx, tie))
+	tieAt := T.Add(20 * time.Minute)
+	a := mk(tie.ID, store.DeploySuperseded, tieAt)
+	b := mk(tie.ID, store.DeploySuperseded, tieAt)
+	older, newer := a, b
+	if a.ID > b.ID {
+		older, newer = b, a
+	}
+	got, err = s.Deploys().ClaimUnpurged(ctx, versions, now, now, lease.Add(3*time.Minute), 1, 10)
+	require.NoError(t, err)
+	require.Len(t, got, 1, "every other candidate is leased, purged, kept or inside its grace")
+	require.Equal(t, older.ID, got[0].ID, "of two deploys created in the same instant the larger id is kept")
+	stillThere, err := s.Deploys().Get(ctx, newer.ID)
+	require.NoError(t, err)
+	require.Nil(t, stillThere.LeaseUntil)
 }
 
 func testTx(t *testing.T, open Opener) {
@@ -1128,4 +1574,91 @@ func testTokens(t *testing.T, open Opener) {
 	require.ErrorIs(t, s.Tokens().Delete(ctx, first.ID, u.ID), store.ErrNotFound, "second delete")
 	_, err = s.Tokens().GetByHash(ctx, "aaaaaaaa1111")
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+func testGrants(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, known := user("gowner@example.com"), user("known@example.com")
+	require.NoError(t, s.Users().Create(ctx, owner))
+	require.NoError(t, s.Users().Create(ctx, known))
+	st := site(owner.ID, "granted")
+	st.Visibility = store.VisibilityRestricted
+	require.NoError(t, s.Sites().Create(ctx, st))
+	// A second restricted site, holding grants for the same addresses. Every assertion below that
+	// names one site has these rows as the thing only its site_id clause excludes, so a query that
+	// lost that clause fails here rather than passing against a store holding a single site.
+	other := site(owner.ID, "granted-too")
+	other.Visibility = store.VisibilityRestricted
+	require.NoError(t, s.Sites().Create(ctx, other))
+
+	// The fixture is arranged so that no natural order of the rows is the order ListBySite has to
+	// return, which is what makes the ordering assertions rest on the ORDER BY. Each Add is made in
+	// the reverse of that order, so insertion order disagrees; and absent@example.com, the newer of
+	// this site's two grants, sorts before known@example.com, so an index walk of the primary key
+	// disagrees too.
+	//
+	// An unknown address is stored unresolved.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "absent@example.com", AddedBy: owner.ID, AddedAt: T.Add(time.Minute)}))
+	// A known address resolves at once, whatever case it arrives in.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "Known@Example.com", AddedBy: owner.ID, AddedAt: T}))
+	require.ErrorIs(t, s.Grants().Add(ctx, &store.Grant{SiteID: st.ID, Email: "KNOWN@example.com", AddedBy: owner.ID, AddedAt: T}), store.ErrConflict,
+		"the same address twice is one grant")
+	// The same addresses on another site are other grants: a grant is per site, so the conflict above
+	// is too. stranger is never invited anywhere else, which is what the resolve assertion needs.
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "stranger@example.com", AddedBy: owner.ID, AddedAt: T}))
+	require.NoError(t, s.Grants().Add(ctx, &store.Grant{SiteID: other.ID, Email: "known@example.com", AddedBy: owner.ID, AddedAt: T}))
+
+	list, err := s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2, "this site's grants, not the other site's")
+	require.Equal(t, "known@example.com", list[0].Email, "stored canonical, oldest first")
+	require.NotNil(t, list[0].UserID)
+	require.Equal(t, known.ID, *list[0].UserID)
+	require.Equal(t, store.RoleViewer, list[0].Role)
+	require.Equal(t, owner.ID, list[0].AddedBy)
+	require.True(t, list[0].AddedAt.Equal(T), "added_at round-trips, milliseconds included")
+	require.Nil(t, list[1].UserID, "no user yet")
+
+	has, err := s.Grants().Has(ctx, st.ID, known.ID)
+	require.NoError(t, err)
+	require.True(t, has)
+	has, err = s.Grants().Has(ctx, st.ID, owner.ID)
+	require.NoError(t, err)
+	require.False(t, has, "the owner has no grant row; the owner's access is not a grant")
+
+	// The invitee logs in: the row resolves and the grant opens.
+	absent := user("absent@example.com")
+	require.NoError(t, s.Users().Create(ctx, absent))
+	require.NoError(t, s.Grants().ResolveForUser(ctx, absent.ID, "Absent@Example.com"))
+	has, err = s.Grants().Has(ctx, st.ID, absent.ID)
+	require.NoError(t, err)
+	require.True(t, has)
+	otherList, err := s.Grants().ListBySite(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, otherList, 2)
+	require.Equal(t, "known@example.com", otherList[0].Email, "same instant, so the address breaks the tie")
+	require.Equal(t, "stranger@example.com", otherList[1].Email)
+	require.Nil(t, otherList[1].UserID, "one login resolves that person's address and no one else's")
+
+	require.NoError(t, s.Grants().Remove(ctx, st.ID, "KNOWN@example.com"))
+	left, err := s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, left, 1, "removing one address is not removing the site's list")
+	require.Equal(t, "absent@example.com", left[0].Email)
+	require.ErrorIs(t, s.Grants().Remove(ctx, st.ID, "known@example.com"), store.ErrNotFound)
+	has, err = s.Grants().Has(ctx, st.ID, known.ID)
+	require.NoError(t, err)
+	require.False(t, has, "removal is immediate")
+	has, err = s.Grants().Has(ctx, other.ID, known.ID)
+	require.NoError(t, err)
+	require.True(t, has, "and it took this site's grant alone")
+
+	require.NoError(t, s.Grants().DeleteBySite(ctx, st.ID))
+	list, err = s.Grants().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Empty(t, list)
+	otherList, err = s.Grants().ListBySite(ctx, other.ID)
+	require.NoError(t, err)
+	require.Len(t, otherList, 2, "and the other site keeps its own")
 }

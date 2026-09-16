@@ -264,6 +264,27 @@ func TestBuildWiresTheInstanceDocumentFromTheConfig(t *testing.T) {
 	require.Equal(t, api.InstanceFromConfig(c, version.Version), got, "and every other field of the same configuration")
 }
 
+// A reaper whose KeepHistory is left at its zero value purges every superseded and ready version
+// past the grace period, drafts included, which is not what an unconfigured instance promises.
+// devConfig names no keepHistory, so this is what a plain configuration file actually runs with, and
+// the instance answer has to report the same number the reaper enforces.
+func TestBuildWiresKeepHistoryFromTheConfig(t *testing.T) {
+	c := devConfig(t)
+	require.Equal(t, 5, c.Deploy.KeepHistory, "the default an unconfigured file parses to")
+	app := buildApp(t, c)
+	require.Equal(t, 5, app.reaper.KeepHistory)
+
+	c = devConfig(t)
+	c.Deploy.KeepHistory = 2
+	app = buildApp(t, c)
+	require.Equal(t, 2, app.reaper.KeepHistory, "the configured count reaches the reaper")
+	rr := do(app.Handler(), "GET", "drop.localhost:8080", "/api/v1/instance", nil, nil)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	var got api.InstanceRepr
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &got))
+	require.Equal(t, 2, got.Deploy.KeepHistory, "and the same count is what the dashboard is told")
+}
+
 // The reaper must wait twice the slug cache TTL before purging a soft-deleted site: every replica's
 // slug cache has lapsed and is already answering 404 for the site before its objects go, rather than
 // a 503 from whichever replica still has the old entry cached. This is what section 9.4 of the spec

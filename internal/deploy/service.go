@@ -14,6 +14,7 @@ import (
 
 	"github.com/oklog/ulid/v2"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/obs"
@@ -48,6 +49,20 @@ var (
 	// Retry-After, because in both cases retrying is the right move and behind more than one replica
 	// the retry lands somewhere that can serve it.
 	ErrDraining = errors.New("deploy: this replica is shutting down")
+	// ErrInvalidVisibility refuses a visibility that is not one of the three values.
+	ErrInvalidVisibility = errors.New("deploy: visibility must be public, private or restricted")
+	// ErrVersionGone refuses publishing a version whose objects the reaper has purged.
+	ErrVersionGone = errors.New("deploy: that version's files have been purged and it cannot be published")
+	// ErrAlreadyLive refuses publishing the version that is already live.
+	ErrAlreadyLive = errors.New("deploy: that version is already live")
+	// ErrNotAVersion refuses publishing a deploy that is neither ready nor superseded. In practice
+	// that is a failed one: a pending deploy answers ErrPending first, whatever it was asked for, and
+	// a live one answers ErrAlreadyLive unless the site points somewhere else, which is a row nothing
+	// is meant to leave behind.
+	ErrNotAVersion = errors.New("deploy: only a ready or superseded version can be published")
+	// ErrMoved is a publish whose conditional write did not fire: another writer moved the site or
+	// the version between the read and the write. The client's move is to look again and retry.
+	ErrMoved = errors.New("deploy: the site changed while publishing, look again and retry")
 )
 
 // defaultRunTimeout bounds one background deploy.
@@ -136,6 +151,8 @@ type Request struct {
 	Principal     auth.Principal
 	Slug          string
 	Retention     string
+	Visibility    string // empty means public
+	Draft         bool   // publish=false on the wire: finish as ready, do not go live
 	Body          io.Reader
 	ContentLength int64
 	Source        string
@@ -144,11 +161,6 @@ type Request struct {
 type Result struct {
 	Site   *store.Site
 	Deploy *store.Deploy
-}
-
-// CanManage reports whether p may redeploy, change or delete the site.
-func CanManage(p auth.Principal, site *store.Site) bool {
-	return p.Admin || p.UserID == site.OwnerID
 }
 
 // Wait blocks until every admitted deploy is over: the background runs, and any request that has
@@ -318,6 +330,13 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	visibility := req.Visibility
+	if visibility == "" {
+		visibility = store.VisibilityPublic
+	}
+	if !store.ValidVisibility(visibility) {
+		return nil, ErrInvalidVisibility
+	}
 	name := req.Slug
 	if name != "" {
 		if err := s.Slugs.Check(name); err != nil {
@@ -338,7 +357,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	}
 
 	now := s.Now()
-	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, RetentionDays: policy.Days,
+	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, Visibility: visibility, RetentionDays: policy.Days,
 		ExpiresAt: policy.ExpiresAt(now), CreatedAt: now, UpdatedAt: now}
 	lease := now.Add(s.LeaseTTL)
 	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,
@@ -393,13 +412,13 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	ok = true
-	s.launch(*site, *dep, f, zr, insp, true)
+	s.launch(*site, *dep, f, zr, insp, true, req.Draft)
 	return &Result{Site: site, Deploy: dep}, nil
 }
 
 // Redeploy records a pending deploy for an existing site and runs it in the background.
 func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (*Result, error) {
-	if !CanManage(req.Principal, site) {
+	if !access.CanManage(req.Principal, site) {
 		return nil, ErrForbidden
 	}
 	if err := s.admit(); err != nil {
@@ -433,7 +452,7 @@ func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (
 		return nil, err
 	}
 	ok = true
-	s.launch(*site, *dep, f, zr, insp, false)
+	s.launch(*site, *dep, f, zr, insp, false, req.Draft)
 	return &Result{Site: site, Deploy: dep}, nil
 }
 
@@ -486,7 +505,7 @@ func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Pri
 // caller gets back in the Result, so nothing the run writes can race a handler still rendering them.
 // The run is already registered with the WaitGroup, by admit; there is no Add here, because an Add
 // this late could not be told apart from one racing Shutdown's Wait.
-func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew bool) {
+func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew, draft bool) {
 	if s.Metrics != nil {
 		s.Metrics.DeployStarted()
 	}
@@ -497,11 +516,11 @@ func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.
 		// reported. The spool directory is emptied at startup, which bounds the leak.
 		defer func() { _ = os.Remove(f.Name()) }()
 		defer func() { _ = f.Close() }()
-		s.run(site, dep, zr, insp, isNew)
+		s.run(site, dep, zr, insp, isNew, draft)
 	}()
 }
 
-func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew bool) {
+func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew, draft bool) {
 	start := s.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
 	defer cancel()
@@ -519,7 +538,7 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 		// one, so the outcome is decided here instead.
 		err = ErrLeaseLost
 	} else if err == nil {
-		err = s.flip(ctx, site.ID, dep.ID, m)
+		err = s.flip(ctx, site.ID, dep.ID, m, draft)
 	}
 	if err != nil && errors.Is(err, context.Canceled) {
 		// Only Shutdown cancels a run's context, so a bare "context canceled" in the row would name
@@ -528,12 +547,15 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 		err = ErrShuttingDown
 	}
 	status := store.DeployLive
+	if draft {
+		status = store.DeployReady
+	}
 	if err != nil {
 		status = store.DeployFailed
 		s.fail(context.WithoutCancel(ctx), site.ID, dep.ID, isNew, err)
 		log.Warn("deploy failed", "error", err)
 	} else {
-		log.Info("deploy live", "files", m.FileCount, "bytes", m.TotalBytes)
+		log.Info("deploy finished", "files", m.FileCount, "bytes", m.TotalBytes, "draft", draft)
 	}
 	if s.OnChange != nil {
 		s.OnChange(site.Slug)
@@ -590,26 +612,15 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 	return func() bool { cancel(); <-done; return lost }
 }
 
-// flip is spec section 9.1 step 8: one transaction makes the deploy live and repoints the site.
+// flip is spec 9.1 step 9, with one branch for a draft (design 2026-09-14 section 6.2): the deploy
+// row is finished as ready and the site row is not touched at all, no pointer, no retention reset.
+// The publishing branch is swap, which Publish shares.
 //
-// Every write it makes names its own columns, and none of them carries a value this function read
-// earlier. That is the rule, and it is what internal/serve's pairing of a deploy read with a row
-// read rests on. It used to be a whole-row write from a copy re-read inside this transaction, on the
-// reasoning that the re-read was enough; it was not, because a re-read under Postgres READ COMMITTED
-// takes no row lock, and a retention change committing in the gap was written back over. A user was
-// told a pin had succeeded and the site expired on the schedule they had removed.
-//
-// So the pointer goes through SiteRepo.SetCurrentDeploy, and the expiry window is recomputed from a
-// read made after that write rather than before it. The order is the whole of it: that statement
-// takes the row's write lock, so a retention change either committed before it and is what the read
-// below returns, or waits for this transaction and applies on top of it. Either way the last word is
-// the user's.
-//
-// One order to keep, and it is why this locks the site row through its own write rather than through
-// a locked re-read at the top: every writer that touches both rows takes the deploy row before the
-// site row. This does, the janitor's failAbandoned does, and the reaper's whole-site purge does.
-// Reversing it here would put a flip and a janitor pass in a deadlock Postgres would have to break.
-func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest) error {
+// The order every writer that touches both rows keeps is set here and it is why this takes no locked
+// re-read of the site at the top: the deploy row comes before the site row. This does, the janitor's
+// failAbandoned does, and the reaper's whole-site purge does. Reversing it would put a flip and a
+// janitor pass in a deadlock Postgres would have to break.
+func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest, draft bool) error {
 	now := s.Now()
 	return s.Store.Tx(ctx, func(tx store.Store) error {
 		cur, err := tx.Sites().Get(ctx, siteID)
@@ -629,55 +640,211 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 		if dep.Status != store.DeployPending {
 			return fmt.Errorf("deploy is no longer pending, its lease lapsed and it was marked %s", dep.Status)
 		}
-		if cur.CurrentDeployID != nil {
-			prev, err := tx.Deploys().Get(ctx, *cur.CurrentDeployID)
-			if err == nil && prev.Status == store.DeployLive {
-				prev.Status = store.DeploySuperseded
-				prev.SupersededAt = &now
-				// A write that does not fire means the deploy this is superseding is no longer live,
-				// so the branch's own precondition has stopped holding and there is nothing left to
-				// supersede. The site is about to point somewhere else either way.
-				if _, err := tx.Deploys().Transition(ctx, prev, store.DeployLive); err != nil {
-					return err
-				}
-			}
-		}
-		dep.Status = store.DeployLive
 		dep.FileCount = m.FileCount
 		dep.TotalBytes = m.TotalBytes
 		dep.FinishedAt = &now
 		dep.LeaseUntil = nil
-		// The status the re-read above returned is checked by the statement that writes, and that is
-		// the other half of the janitor's fix rather than a courtesy. This read takes no row lock, so
-		// the janitor can fail and purge this deploy after it: an unconditional write would then put
-		// a site on a prefix that is being emptied, which is the same loss from the other side.
-		fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
+		if draft {
+			dep.Status = store.DeployReady
+			// The status the re-read above returned is checked by the statement that writes, for the
+			// reason the publishing branch checks it: this read takes no row lock on Postgres, so the
+			// janitor can fail and purge this deploy after it, and an unconditional write would hand a
+			// ready version back to a site whose objects are being emptied.
+			fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
+			if err != nil {
+				return err
+			}
+			if !fired {
+				return errors.New("deploy is no longer pending, its lease lapsed and the janitor failed it while this upload was finishing")
+			}
+			return nil
+		}
+		err = s.swap(ctx, tx, cur, dep, store.DeployPending, false, now)
+		if errors.Is(err, ErrMoved) {
+			// Either this deploy is no longer pending, its lease having lapsed and the janitor having
+			// failed it while this flip was committing, or the deploy this was superseding stopped
+			// being live under it, which is a publish that got in first. Both end the flip the same
+			// way, and both are a failure this run records rather than a second live deploy.
+			return errors.New("the site moved while this flip was committing: this deploy is no longer pending, or another writer published first")
+		}
+		return err
+	})
+}
+
+// swap is the pointer swap a publishing flip and Publish share: the live deploy becomes superseded,
+// target becomes live, the site points at target, and the retention window is recomputed from a
+// read made after the pointer write. Every status write is conditional, from being the status the
+// caller read; a write that does not fire is ErrMoved. store.SiteRepo.SetCurrentDeploy says why the
+// retention read has to follow the pointer write.
+//
+// The long version of that last sentence, because it is the finding this shape came from. Every
+// write here names its own columns, and none of them carries a value a caller read earlier. That is
+// what internal/serve's pairing of a deploy read with a row read rests on. It used to be a whole-row
+// write from a copy re-read inside this transaction, on the reasoning that the re-read was enough;
+// it was not, because a re-read under Postgres READ COMMITTED takes no row lock, and a retention
+// change committing in the gap was written back over. A user was told a pin had succeeded and the
+// site expired on the schedule they had removed. So the pointer goes through SetCurrentDeploy, and
+// the expiry window is recomputed from a read made after that write rather than before it: that
+// statement takes the row's write lock, so a retention change either committed before it and is what
+// the read below returns, or waits for this transaction and applies on top of it. Either way the
+// last word is the user's.
+//
+// The pointer write also requires a live row, so a delete landing between the caller's check and
+// this fails with store.ErrNotFound instead of resurrecting the site. It never writes null: the site
+// goes from no pointer to a pointer once, and from then on only ever to another version's id.
+//
+// unleased says the target must carry no lease that is still live, which a publish of a kept version
+// requires and a flip must not: a pending deploy holds the lease that says its upload is still its
+// replica's, and its own flip writes through it. store.DeployRepo.TransitionUnleased says the rest.
+func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, target *store.Deploy, from store.DeployStatus, unleased bool, now time.Time) error {
+	// Which deploy has to be superseded is read from the deploy rows rather than taken from the site
+	// row the caller read, and that is the difference between one live deploy per site and two. The
+	// caller's pointer is a copy: on Postgres the read that produced it took no row lock, so another
+	// publish can move the site between that read and this, and superseding what the copy names would
+	// leave the other publish's deploy live beside this one. Both publishes then report success and
+	// the site has two live deploys, which internal/serve's pairing of a deploy read with a row read
+	// has no answer for.
+	//
+	// The deploy rows are where that exclusion can be enforced, because live is a status at most one
+	// of them holds and the write below is conditional on it. Two publishes inside each other's
+	// window aim at the same live row: one write fires, the other does not and is ErrMoved, and the
+	// caller looks again. It keeps the lock order every writer of both rows keeps, deploy row before
+	// site row, which a locked re-read of the site here would have reversed.
+	//
+	// It excludes while a site has a live deploy, which is from its first publication onwards and for
+	// good, since the pointer never goes back to null. Before that there is no live row to exclude
+	// on, and the pointer write below is what excludes there instead.
+	deps, err := tx.Deploys().ListBySite(ctx, site.ID)
+	if err != nil {
+		return err
+	}
+	// expectPrev is what the pointer write below is conditional on, and it comes from this list
+	// rather than from the site row the caller read. The two can disagree, because the site read is
+	// the older of the two and took no row lock: a publish committing between them leaves the
+	// caller's copy naming a deploy that is superseded now, while this list names the one that is
+	// live. Expecting the copy would refuse the write on exactly the interleaving the loop below has
+	// just recovered from, and for a flip that is not a retry but a failed upload, because a flip
+	// that returns an error has its deploy marked failed and its objects deleted. Somebody else
+	// publishing a moment earlier must not fail a user's upload. So the expectation is the live row
+	// this list found, which is the row the pointer names, and nil when it found none.
+	var expectPrev *string
+	for i := range deps {
+		prev := &deps[i]
+		if prev.Status != store.DeployLive || prev.ID == target.ID {
+			continue
+		}
+		if expectPrev == nil {
+			// One live row is the invariant, so the first is the only one. A second would mean the
+			// invariant had already been broken, and superseding it is still the right move.
+			expectPrev = &prev.ID
+		}
+		prev.Status = store.DeploySuperseded
+		prev.SupersededAt = &now
+		fired, err := tx.Deploys().Transition(ctx, prev, store.DeployLive)
 		if err != nil {
 			return err
 		}
 		if !fired {
-			return errors.New("deploy is no longer pending, its lease lapsed and the janitor failed it while this flip was committing")
+			return ErrMoved
 		}
-		// The pointer write requires a live row, so a delete that lands between the check above and
-		// here fails the deploy with store.ErrNotFound instead of resurrecting the site. It also
-		// takes the row's write lock for the rest of this transaction, which is what the read below
-		// depends on.
-		if err := tx.Sites().SetCurrentDeploy(ctx, siteID, deployID, now); err != nil {
-			return err
-		}
-		// Retention counts from the newest deploy, so the window is recomputed here. It is computed
-		// from a read made after the write above rather than from the copy read at the top of this
-		// function: this transaction now holds the row, so the retention this returns is the current
-		// one and cannot move again before the commit. A pin that landed while the upload was running
-		// is therefore recomputed as pinned, which is a nil window, instead of being replaced by the
-		// days a copy from before it carried.
-		published, err := tx.Sites().Get(ctx, siteID)
+	}
+	target.Status = store.DeployLive
+	// A version that is live again is not dated as superseded: a later supersession dates from
+	// that event, which is what the reaper's cutoff reads.
+	target.SupersededAt = nil
+	// The lease condition is the reaper's claim excluded by the statement rather than by the read
+	// Publish made before it: the claim leases a row and leaves its status alone, so the status
+	// condition cannot see it and a claim committing after that read would otherwise take this write
+	// with it and point a site at a prefix already being emptied.
+	target.LeaseUntil = nil
+	var fired bool
+	if unleased {
+		fired, err = tx.Deploys().TransitionUnleased(ctx, target, from, now)
+	} else {
+		fired, err = tx.Deploys().Transition(ctx, target, from)
+	}
+	if err != nil {
+		return err
+	}
+	if !fired {
+		return ErrMoved
+	}
+	// The pointer is the site's half of the one live deploy rule, and the half the deploy rows cannot
+	// supply: a site that has never published has no live row for the loop above to exclude on, so
+	// two swaps racing there, two publishes or a publish and the site's own first flip, meet nothing
+	// until this statement. The expectation is nil for both of them, and a nil matches only a row
+	// that still points nowhere, so exactly one fires. store.SiteRepo.SetCurrentDeploy says how it
+	// is compared.
+	fired, err = tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, expectPrev, now)
+	if err != nil {
+		return err
+	}
+	if !fired {
+		return ErrMoved
+	}
+	published, err := tx.Sites().Get(ctx, site.ID)
+	if err != nil {
+		return err
+	}
+	return tx.Sites().SetRetention(ctx, site.ID, published.RetentionDays,
+		retention.FromDays(published.RetentionDays).ExpiresAt(now), now)
+}
+
+// Publish makes a kept version the live one (design 2026-09-14 section 6.3). A pending deploy
+// refuses it, as it refuses a delete: the flip that is coming would supersede whatever this made
+// live a moment later, and the conditional writes in swap are the backstop for the race this check
+// cannot see. The site row is re-read inside the transaction rather than trusted from the caller.
+func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string) error {
+	now := s.Now()
+	err := s.Store.Tx(ctx, func(tx store.Store) error {
+		cur, err := tx.Sites().Get(ctx, site.ID)
 		if err != nil {
 			return err
 		}
-		return tx.Sites().SetRetention(ctx, siteID, published.RetentionDays,
-			retention.FromDays(published.RetentionDays).ExpiresAt(now), now)
+		if cur.DeletedAt != nil {
+			return ErrSiteDeleted
+		}
+		deps, err := tx.Deploys().ListBySite(ctx, site.ID)
+		if err != nil {
+			return err
+		}
+		var target *store.Deploy
+		for i := range deps {
+			if deps[i].Status == store.DeployPending {
+				return ErrPending
+			}
+			if deps[i].ID == deployID {
+				target = &deps[i]
+			}
+		}
+		switch {
+		case target == nil:
+			return store.ErrNotFound
+		case target.PurgedAt != nil:
+			return ErrVersionGone
+		// A lease on a version that is not pending is the reaper holding it for purging, and by the
+		// time purged_at is written its objects are already gone. So the claim is what this refuses
+		// on rather than the stamp that follows it, and the answer is the same one a purged version
+		// gets: the files are going or gone, and nothing can publish them. The statement in swap
+		// carries the same condition, because a claim can commit after this read. A lease is held
+		// through its own instant and lapses strictly after it, which is the comparison both of the
+		// store's claims make.
+		case target.LeaseUntil != nil && !target.LeaseUntil.Before(now):
+			return ErrVersionGone
+		case cur.CurrentDeployID != nil && *cur.CurrentDeployID == target.ID:
+			return ErrAlreadyLive
+		case target.Status != store.DeployReady && target.Status != store.DeploySuperseded:
+			return ErrNotAVersion
+		}
+		return s.swap(ctx, tx, cur, target, target.Status, true, now)
 	})
+	if err != nil {
+		return err
+	}
+	if s.OnChange != nil {
+		s.OnChange(site.Slug)
+	}
+	return nil
 }
 
 // fail is spec section 9.1 step 10. The row goes first, on its own budget: it carries the real cause,
@@ -724,6 +891,19 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// somebody's later deploy is what the site serves, and the cleanup below would delete it.
 		published = true
 		s.Log.Warn("deploy reported a failure after it had been superseded by a later one, leaving it alone",
+			"deploy", deployID, "error", cause)
+	case store.DeployReady:
+		// The same lost acknowledgement on a draft: the flip committed, finished the row as ready and
+		// then reported an error. Ready is a success and not a failure, so the row is left alone for
+		// the reason live is, and the objects for a stronger one: they are the whole of what a kept
+		// version is, and a Publish of this id later is what serves them. Deleting them would leave a
+		// ready row promising a version with no files behind it.
+		//
+		// published is set for the site as well, and that is deliberate rather than an accident of
+		// sharing a flag: a site holding a draft is not one this run may free, which is the same rule
+		// store.SiteRepo.SoftDeleteUnpublished states in its own condition.
+		published = true
+		s.Log.Warn("deploy reported a failure after it had finished as a draft, leaving it alone",
 			"deploy", deployID, "error", cause)
 	case store.DeployFailed:
 		// The janitor claimed the lapsed lease and failed the deploy first. Its row already carries a
@@ -843,8 +1023,9 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 }
 
 // publishedSince reads a deploy row whose status moved while its failure was being recorded, and
-// reports whether what it moved to is a publication rather than a failure this run may clean up
-// after.
+// reports whether what it moved to is a finished deploy rather than a failure this run may clean up
+// after. Ready counts with live and superseded: a draft's objects are the whole of what a kept
+// version is, and a Publish of it later is what serves them.
 //
 // A read that cannot be made answers yes, which is the same rule the caller's uncertain arm follows
 // and the conservative direction for the same reason: the row is the only thing that says whose the
@@ -858,8 +1039,8 @@ func (s *Service) publishedSince(ctx context.Context, deployID string, cause err
 			"deploy", deployID, "error", err)
 		return true
 	}
-	if again.Status == store.DeployLive || again.Status == store.DeploySuperseded {
-		s.Log.Warn("deploy was published while its failure was being recorded, leaving it alone",
+	if again.Status == store.DeployLive || again.Status == store.DeploySuperseded || again.Status == store.DeployReady {
+		s.Log.Warn("deploy finished while its failure was being recorded, leaving it alone",
 			"deploy", deployID, "status", again.Status, "error", cause)
 		return true
 	}

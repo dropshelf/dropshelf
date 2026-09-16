@@ -45,6 +45,23 @@ auth: { provider: none }
 	require.Equal(t, "drop.example.com", c.Server.BaseDomain)
 	require.Equal(t, "https://drop.example.com", c.Server.PublicOrigin())
 	require.Equal(t, ":8080", c.Server.Listen, "defaults survive partial files")
+	require.Equal(t, 5, c.Deploy.KeepHistory, "an instance that never names keepHistory keeps five versions per site")
+}
+
+// keepHistory is read straight by the reaper's claim, so the value a file names has to be the value
+// an instance runs with, and 0 has to survive the parse rather than be read as "unset, use 5".
+func TestParseKeepHistory(t *testing.T) {
+	head := "server:\n  baseDomain: drop.example.com\n  publicBaseURL: https://drop.example.com\nstorage: { driver: fs }\nauth: { provider: none }\n"
+	c, err := Parse([]byte(head+"deploy: { keepHistory: 12 }\n"), noEnv)
+	require.NoError(t, err)
+	require.Equal(t, 12, c.Deploy.KeepHistory)
+
+	c, err = Parse([]byte(head+"deploy: { keepHistory: 0 }\n"), noEnv)
+	require.NoError(t, err)
+	require.Equal(t, 0, c.Deploy.KeepHistory, "zero is a count the file named, not an absent value")
+
+	_, err = Parse([]byte(head+"deploy: { keepHistory: -1 }\n"), noEnv)
+	require.ErrorContains(t, err, "deploy.keepHistory must be 0 or more")
 }
 
 func TestSiteURL(t *testing.T) {

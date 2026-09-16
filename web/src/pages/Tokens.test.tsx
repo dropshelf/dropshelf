@@ -20,6 +20,7 @@ const instance: Instance = {
   retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowPinned: true },
   limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '180d' },
+  deploy: { keepHistory: 5 },
 }
 const existing: Token = { id: 'T1', name: 'ci', prefix: 'abcdefgh', createdAt: inDays(-7), lastUsedAt: null, expiresAt: inDays(60) }
 const created = { id: 'T2', name: 'laptop', prefix: 'zzzzzzzz', createdAt: inDays(0), lastUsedAt: null, expiresAt: inDays(30), token: 'odp_zzzzzzzzSECRET' }

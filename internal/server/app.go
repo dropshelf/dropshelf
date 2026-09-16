@@ -343,6 +343,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Blob:        bl,
 		Interval:    cfg.Reaper.Interval.D(),
 		GracePeriod: cfg.Deploy.SupersededGracePeriod.D(),
+		KeepHistory: cfg.Deploy.KeepHistory,
 		// PurgeGrace is twice the slug cache TTL: every replica's cache entry has lapsed and is
 		// answering 404 for the site before its objects are purged, rather than 503 from whichever
 		// replica still has the old entry cached.
@@ -358,13 +359,18 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		serve.Config{
 			DashboardURL:   cfg.Server.PublicOrigin(),
 			MaxObjectBytes: int64(cfg.Cache.MaxObjectBytes),
+			Secure:         !cfg.IsDev(),
 		},
 		// What the site host reads past its slug cache when a slug resolves to a row with no deploy
 		// serving: the row again, by id, and the site's newest deploy, which is what tells a first
 		// deploy that is running from one that failed. The reader is the serve package's own, rather
 		// than a lookup assembled here, so the selection that decides which page a visitor sees has
 		// one implementation and its tests exercise that one.
-		slugCache, manifests, serve.NewStoreSiteReader(st), objects, bl, authn.visitor, now, metrics, log.With("component", "serve"))
+		// And who a site may be shown to. The visitor principal on a site host carries a user id and
+		// nothing else, so the admin flag is the store's to say rather than the cookie's, which is
+		// what this reader is for.
+		slugCache, manifests, serve.NewStoreSiteReader(st), serve.NewStoreAccess(st, now), objects, bl,
+		authn.visitor, now, metrics, log.With("component", "serve"))
 
 	draining := make(chan struct{})
 	apiHandler := api.New(api.Deps{

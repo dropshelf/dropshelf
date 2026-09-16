@@ -397,6 +397,12 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 		// last_login_at, and user.DisabledAt is only as fresh as the read above. An admin disable
 		// that commits between that read and this write must stand, and a whole-row write would
 		// carry the stale NULL back and re-enable the account.
+		// A share made by email before this person ever logged in resolves now, so it opens on this
+		// login rather than the next (design 2026-09-14 section 5.2). Every login runs it, because an
+		// Add that raced this user's creation may have stored the address unresolved.
+		if err := tx.Grants().ResolveForUser(ctx, user.ID, user.Email); err != nil {
+			return err
+		}
 		return tx.Users().UpdateProfile(ctx, user)
 	})
 	if err != nil {
