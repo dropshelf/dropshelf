@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
@@ -18,6 +19,7 @@ type Deps struct {
 	Store         store.Store
 	Deploys       *deploy.Service
 	Auth          auth.Authenticator
+	Blob          blob.Store
 	Slugs         *slug.Checker
 	Retention     retention.Rules
 	SiteURL       func(slug string) string
@@ -30,6 +32,9 @@ type Deps struct {
 	OnChange      func(slug string) // slug cache invalidation, may be nil
 
 	MaxCommentBytes int // social.maxCommentBytes
+
+	MaxAvatarBytes int64 // profiles.maxAvatarBytes
+	MaxBioBytes    int   // profiles.maxBioBytes
 
 	TokenDefaultTTL time.Duration       // tokens.defaultTTL
 	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
@@ -85,6 +90,12 @@ func (h *handlers) routes() []route {
 		{"POST", "/api/v1/sites/{slug}/comments", "addComment", h.addComment},
 		{"DELETE", "/api/v1/sites/{slug}/comments/{id}", "deleteComment", h.deleteComment},
 		{"GET", "/api/v1/me/bookmarks", "myBookmarks", h.myBookmarks},
+		{"PATCH", "/api/v1/me", "updateMe", h.patchMe},
+		{"PUT", "/api/v1/me/avatar", "putAvatar", h.putAvatar},
+		{"DELETE", "/api/v1/me/avatar", "deleteAvatar", h.deleteAvatar},
+		{"GET", "/api/v1/users/{id}", "getUser", h.getUser},
+		{"GET", "/api/v1/users/{id}/sites", "listUserSites", h.listUserSites},
+		{"GET", "/api/v1/users/{id}/avatar", "getAvatar", h.getAvatar},
 		{"GET", "/api/v1/sites/{slug}/viewers", "listViewers", h.listViewers},
 		{"POST", "/api/v1/sites/{slug}/viewers", "addViewer", h.addViewer},
 		{"DELETE", "/api/v1/sites/{slug}/viewers/{email}", "removeViewer", h.removeViewer},
@@ -129,7 +140,7 @@ func New(d Deps) http.Handler {
 	}
 	csrfFail := func(w http.ResponseWriter, r *http.Request, reason string) {
 		if reason == "content-type" {
-			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json or application/zip.")
+			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json, application/zip or a PNG, JPEG or WebP image.")
 			return
 		}
 		WriteProblem(w, r, http.StatusForbidden, "Cross-origin request rejected", "Origin must match the control plane.")

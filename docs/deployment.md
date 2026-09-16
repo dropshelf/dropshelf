@@ -554,11 +554,22 @@ support, it, hr`. Setting the key replaces the list rather than adding to it.
 | Key | Default | Environment variable |
 | --- | --- | --- |
 | `social.maxCommentBytes` | `4096` | `DROPSHELF_SOCIAL_MAX_COMMENT_BYTES` |
+| `profiles.maxAvatarBytes` | `2MB` | `DROPSHELF_PROFILES_MAX_AVATAR_BYTES` |
+| `profiles.maxBioBytes` | `1024` | `DROPSHELF_PROFILES_MAX_BIO_BYTES` |
 
 The cap is in bytes and not in characters, because it bounds what is stored: a comment of accented or
 non-Latin text reaches it sooner than one of the same number of ASCII characters. It is applied after
 the body is trimmed of surrounding space, and `GET /api/v1/instance` reports it under `social`, so the
 dashboard's own counter is this value rather than a second copy of it. It must be positive.
+
+The bio is held to `profiles.maxBioBytes` by the same rule, trimmed first and counted in bytes. The
+avatar is one object per member in the bucket, under `users/<user id>/avatar`: PNG, JPEG or WebP,
+never SVG, and the type is decided by the bytes rather than by what the upload declared. A new
+picture replaces that object in place, so the bucket holds at most one per member and needs no
+cleanup pass; the address it is served at carries the picture's hash, so a replacement is a new
+address and the year-long private cache in front of it never has to be invalidated. Removing a
+picture clears the row and deletes the object. Both values are reported by `GET /api/v1/instance`
+under `profiles`, and both must be positive.
 
 ### cache, reaper and log
 

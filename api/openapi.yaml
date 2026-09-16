@@ -205,6 +205,19 @@ components:
                         - maxTotalBytes
                         - maxSitesPerUser
                     type: object
+                profiles:
+                    properties:
+                        maxAvatarBytes:
+                            description: The largest avatar putAvatar accepts, in bytes.
+                            format: int64
+                            type: integer
+                        maxBioBytes:
+                            description: The longest bio updateMe accepts, in bytes after trimming.
+                            type: integer
+                    required:
+                        - maxAvatarBytes
+                        - maxBioBytes
+                    type: object
                 retention:
                     properties:
                         allowPinned:
@@ -258,6 +271,15 @@ components:
                 - tokens
                 - deploy
                 - social
+                - profiles
+            type: object
+        MePatch:
+            properties:
+                bio:
+                    description: Text, trimmed, at most profiles.maxBioBytes bytes. The cap counts the bytes of the text itself, not of the JSON that carries it, so escaping non-ASCII does not bring a body closer to it.
+                    type: string
+            required:
+                - bio
             type: object
         NewToken:
             allOf:
@@ -303,6 +325,42 @@ components:
                 - type
                 - title
                 - status
+            type: object
+        Profile:
+            properties:
+                avatarUrl:
+                    description: Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.
+                    type:
+                        - string
+                        - "null"
+                bio:
+                    description: The member's own text. Empty when they have not written one.
+                    type: string
+                createdAt:
+                    description: When the member first logged in.
+                    format: date-time
+                    type: string
+                email:
+                    type: string
+                id:
+                    description: ULID.
+                    type: string
+                name:
+                    type: string
+                picture:
+                    description: URL from the identity provider, when it sent one.
+                    type: string
+                siteCount:
+                    description: How many of that member's sites the caller may see, which is what listUserSites returns.
+                    type: integer
+            required:
+                - id
+                - email
+                - name
+                - avatarUrl
+                - bio
+                - siteCount
+                - createdAt
             type: object
         Site:
             properties:
@@ -471,6 +529,14 @@ components:
             properties:
                 admin:
                     type: boolean
+                avatarUrl:
+                    description: Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.
+                    type:
+                        - string
+                        - "null"
+                bio:
+                    description: The member's own text. Empty when they have not written one.
+                    type: string
                 email:
                     type: string
                 id:
@@ -486,6 +552,8 @@ components:
                 - email
                 - name
                 - admin
+                - bio
+                - avatarUrl
             type: object
         UserPatch:
             properties:
@@ -693,6 +761,125 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Current user
+        patch:
+            description: Text, trimmed, at most profiles.maxBioBytes bytes, which GET /api/v1/instance reports. The cap counts the bytes of the text itself, not of the JSON that carries it. Control characters are refused, a newline, a carriage return and a tab excepted.
+            operationId: updateMe
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/MePatch'
+                description: The bio.
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/User'
+                    description: The caller.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Missing bio, over the byte cap, or carrying a control character.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Sent from a session without Content-Type: application/json.'
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Change my bio
+    /api/v1/me/avatar:
+        delete:
+            description: 'Idempotent: removing a picture that is not there is still a 204. avatarUrl becomes null and picture, when the identity provider sent one, stands in again.'
+            operationId: deleteAvatar
+            responses:
+                "204":
+                    description: Removed.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Remove my picture
+        put:
+            description: 'The body is the image: PNG, JPEG or WebP, declared in Content-Type and checked against the bytes, at most profiles.maxAvatarBytes. The bytes decide: an image whose content does not match its declared type is refused rather than stored under either name. Replaces the previous one.'
+            operationId: putAvatar
+            requestBody:
+                content:
+                    image/jpeg:
+                        schema:
+                            format: binary
+                            type: string
+                    image/png:
+                        schema:
+                            format: binary
+                            type: string
+                    image/webp:
+                        schema:
+                            format: binary
+                            type: string
+                description: The image bytes. The declared type must match what the bytes actually are.
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/User'
+                    description: The caller, avatarUrl set.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The bytes are not the declared type.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "413":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Larger than profiles.maxAvatarBytes.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Not PNG, JPEG or WebP. SVG is refused: it is a script container.'
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Upload my picture
     /api/v1/me/bookmarks:
         get:
             description: 'The caller''s own bookmarks, newest first, and only sites the caller may still see: a bookmark on a site since made private drops out rather than naming it.'
@@ -1807,6 +1994,154 @@ paths:
             security:
                 - session: []
             summary: Revoke a token
+    /api/v1/users/{id}:
+        get:
+            description: Any member. siteCount counts the sites the caller may see, so it agrees with the list at /sites under it.
+            operationId: getUser
+            parameters:
+                - description: The user id, as it appears in a site's owner.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Profile'
+                    description: The profile.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: A member's profile
+    /api/v1/users/{id}/avatar:
+        get:
+            description: 'Served with the stored type, nosniff, Content-Disposition: inline and a year-long private cache; the URL''s v= is the hash, so a new picture is a new URL and nothing has to expire. Authenticated like every other route here.'
+            operationId: getAvatar
+            parameters:
+                - description: The user id.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        image/jpeg:
+                            schema:
+                                format: binary
+                                type: string
+                        image/png:
+                            schema:
+                                format: binary
+                                type: string
+                        image/webp:
+                            schema:
+                                format: binary
+                                type: string
+                    description: The image.
+                "304":
+                    description: Not modified; the ETag matched.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown user, or no picture uploaded.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: A member's uploaded picture
+    /api/v1/users/{id}/sites:
+        get:
+            description: 'Newest update first, filtered to what the caller may see: public sites, the caller''s own, and restricted sites shared with them.'
+            operationId: listUserSites
+            parameters:
+                - description: The user id.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+                - description: Case-insensitive substring of the slug.
+                  in: query
+                  name: q
+                  required: false
+                  schema:
+                    type: string
+                - description: Page size, 1 to 200. Default 50.
+                  in: query
+                  name: limit
+                  required: false
+                  schema:
+                    maximum: 200
+                    minimum: 1
+                    type: integer
+                - description: The nextCursor of the previous page.
+                  in: query
+                  name: cursor
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SitePage'
+                    description: One page.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Bad limit, or a cursor this API did not issue.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: A member's sites
 security:
     - bearer: []
     - session: []

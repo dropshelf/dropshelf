@@ -108,6 +108,8 @@ curl -sS "$DROPSHELF_URL/api/v1/sites?q=lunch" -H "Authorization: Bearer $DROPSH
 curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
 
+A member's profile and sites are at `GET /api/v1/users/{id}` and `GET /api/v1/users/{id}/sites`; the id is the one in a site's `owner`. Your own bio is `PATCH /api/v1/me` with `{"bio":"..."}`.
+
 A site is `public` unless you say otherwise: pass `visibility=private` or `visibility=restricted` on the upload, or PATCH it later. A restricted site is visible to its owner, admins and the addresses you add under `viewers`. A private or restricted site you may not see answers 404, the same as an unknown name.
 
 ## Rules the server enforces

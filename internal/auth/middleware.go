@@ -39,10 +39,20 @@ func Require(a Authenticator, onFail func(w http.ResponseWriter, r *http.Request
 	}
 }
 
+// unsafeBodyTypes are the media types an unsafe request may carry. The rule exists to refuse what an
+// HTML form can send without a preflight (urlencoded, multipart, text/plain), so anything else a
+// form cannot produce is admissible: JSON and zip for the API, and the three raster image types the
+// avatar upload takes (design 2026-09-14 section 9). SVG is not here because it is a script
+// container, and a form could not send it anyway.
+var unsafeBodyTypes = map[string]bool{
+	"application/json": true, "application/zip": true,
+	"image/png": true, "image/jpeg": true, "image/webp": true,
+}
+
 // SameOrigin is the CSRF defence, a deliberate refinement of spec section 10. It applies to unsafe methods
 // on requests without a bearer token: a present Origin must equal publicOrigin, and only when Origin is
-// absent does Sec-Fetch-Site: same-origin stand in for it. Bodied methods must declare application/json or
-// application/zip. onFail receives "origin" or "content-type".
+// absent does Sec-Fetch-Site: same-origin stand in for it. Bodied methods must declare one of
+// unsafeBodyTypes. onFail receives "origin" or "content-type".
 func SameOrigin(publicOrigin string, onFail func(w http.ResponseWriter, r *http.Request, reason string)) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +84,7 @@ func SameOrigin(publicOrigin string, onFail func(w http.ResponseWriter, r *http.
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch:
 				mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-				if err != nil || (mt != "application/json" && mt != "application/zip") {
+				if err != nil || !unsafeBodyTypes[mt] {
 					onFail(w, r, "content-type")
 					return
 				}

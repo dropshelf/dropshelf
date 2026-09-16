@@ -19,6 +19,43 @@ type UserRepr struct {
 	Name    string `json:"name"`
 	Picture string `json:"picture,omitempty"`
 	Admin   bool   `json:"admin"`
+	Bio     string `json:"bio"`
+	// AvatarURL is where the uploaded picture is served, or null when there is none. It is a pointer
+	// rather than an omitted empty string because the dashboard chooses between it and Picture, and
+	// "absent" and "none uploaded" have to be the same answer for that choice to be made once.
+	AvatarURL *string `json:"avatarUrl"`
+}
+
+// ProfileRepr is a member as anyone may see them. Picture is the identity provider's URL and
+// AvatarURL the uploaded one; the dashboard prefers the second. SiteCount counts what the caller may
+// see, so it agrees with the list under it.
+type ProfileRepr struct {
+	ID        string    `json:"id"`
+	Email     string    `json:"email"`
+	Name      string    `json:"name"`
+	Picture   string    `json:"picture,omitempty"`
+	AvatarURL *string   `json:"avatarUrl"`
+	Bio       string    `json:"bio"`
+	SiteCount int       `json:"siteCount"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// avatarURL is where a member's uploaded picture is served, with the hash as the cache key, or nil.
+// The hash in the query is what makes the year-long private cache safe: a replaced picture is a new
+// address, so nothing has to expire for the new one to be seen.
+func avatarURL(u *store.User) *string {
+	if u.AvatarHash == nil {
+		return nil
+	}
+	s := "/api/v1/users/" + u.ID + "/avatar?v=" + *u.AvatarHash
+	return &s
+}
+
+// userRepr renders the caller. admin comes from the principal rather than the row, because that is
+// what every authorisation decision this request could still make is based on.
+func userRepr(u *store.User, admin bool) UserRepr {
+	return UserRepr{ID: u.ID, Email: u.Email, Name: u.Name, Picture: u.Picture, Admin: admin,
+		Bio: u.Bio, AvatarURL: avatarURL(u)}
 }
 
 // OwnerRepr is the owner as it appears on a site. It is deliberately narrower than UserRepr: any

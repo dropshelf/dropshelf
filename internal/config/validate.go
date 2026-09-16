@@ -248,6 +248,16 @@ func Validate(c *Config) error {
 		ve.add("social.maxCommentBytes must be positive")
 	}
 
+	// Both profile caps are refusals at zero rather than "no limit": the avatar handler admits a body
+	// up to the cap and nothing above it, and the bio handler the same, so a zero would make the
+	// upload route and the bio route impossible to use rather than unbounded.
+	if c.Profiles.MaxAvatarBytes <= 0 {
+		ve.add("profiles.maxAvatarBytes must be positive")
+	}
+	if c.Profiles.MaxBioBytes <= 0 {
+		ve.add("profiles.maxBioBytes must be positive")
+	}
+
 	if !wholeDays(c.Retention.MaxCustom.D()) {
 		ve.add("retention.maxCustom must be a whole number of days of at least 1d, got %s", c.Retention.MaxCustom)
 	}

@@ -72,6 +72,29 @@ func zipBody() object {
 		"content": object{"application/zip": object{"schema": object{"type": "string", "format": "binary"}}}}
 }
 
+// avatarImageTypes is the media types the avatar upload takes, in the document and in the same order
+// the handler's own map is written in. Raster only: SVG is a script container.
+var avatarImageTypes = []string{"image/png", "image/jpeg", "image/webp"}
+
+// imageBody is the avatar upload body: the image itself, under one of the three media types.
+func imageBody() object {
+	content := object{}
+	for _, ct := range avatarImageTypes {
+		content[ct] = object{"schema": object{"type": "string", "format": "binary"}}
+	}
+	return object{"required": true, "description": "The image bytes. The declared type must match what the bytes actually are.", "content": content}
+}
+
+// imageResponse is an image answer. response() emits JSON or nothing, and neither describes a route
+// that hands back the bytes of a picture.
+func imageResponse(desc string) object {
+	content := object{}
+	for _, ct := range avatarImageTypes {
+		content[ct] = object{"schema": object{"type": "string", "format": "binary"}}
+	}
+	return object{"description": desc, "content": content}
+}
+
 func response(desc string, s object) object {
 	r := object{"description": desc}
 	if s != nil {
@@ -238,6 +261,35 @@ func operations() map[string]operation {
 				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"})},
 			responses: object{"200": response("One page.", ref("SitePage")), "400": problem("Bad limit, or a cursor this API did not issue."),
 				"401": unauthorized, "503": authUnavailable}},
+		"getUser": {summary: "A member's profile", description: "Any member. siteCount counts the sites the caller may see, so it agrees with the list at /sites under it.",
+			params:    []object{pathParam("id", "The user id, as it appears in a site's owner.")},
+			responses: object{"200": response("The profile.", ref("Profile")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"listUserSites": {summary: "A member's sites",
+			description: "Newest update first, filtered to what the caller may see: public sites, the caller's own, and restricted sites shared with them.",
+			params: []object{pathParam("id", "The user id."), queryParam("q", "Case-insensitive substring of the slug.", object{"type": "string"}),
+				queryParam("limit", "Page size, 1 to 200. Default 50.", object{"type": "integer", "minimum": 1, "maximum": 200}),
+				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"})},
+			responses: object{"200": response("One page.", ref("SitePage")), "400": problem("Bad limit, or a cursor this API did not issue."),
+				"401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"updateMe": {summary: "Change my bio",
+			description: "Text, trimmed, at most profiles.maxBioBytes bytes, which GET /api/v1/instance reports. The cap counts the bytes of the text itself, not of the JSON that carries it. Control characters are refused, a newline, a carriage return and a tab excepted.",
+			requestBody: jsonBody("The bio.", ref("MePatch")),
+			responses: object{"200": response("The caller.", ref("User")), "400": problem("Missing bio, over the byte cap, or carrying a control character."),
+				"401": unauthorized, "415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
+		"putAvatar": {summary: "Upload my picture",
+			description: "The body is the image: PNG, JPEG or WebP, declared in Content-Type and checked against the bytes, at most profiles.maxAvatarBytes. The bytes decide: an image whose content does not match its declared type is refused rather than stored under either name. Replaces the previous one.",
+			requestBody: imageBody(),
+			responses: object{"200": response("The caller, avatarUrl set.", ref("User")), "400": problem("The bytes are not the declared type."),
+				"401": unauthorized, "413": problem("Larger than profiles.maxAvatarBytes."),
+				"415": problem("Not PNG, JPEG or WebP. SVG is refused: it is a script container."), "503": authUnavailable}},
+		"deleteAvatar": {summary: "Remove my picture",
+			description: "Idempotent: removing a picture that is not there is still a 204. avatarUrl becomes null and picture, when the identity provider sent one, stands in again.",
+			responses:   object{"204": response("Removed.", nil), "401": unauthorized, "503": authUnavailable}},
+		"getAvatar": {summary: "A member's uploaded picture",
+			description: "Served with the stored type, nosniff, Content-Disposition: inline and a year-long private cache; the URL's v= is the hash, so a new picture is a new URL and nothing has to expire. Authenticated like every other route here.",
+			params:      []object{pathParam("id", "The user id.")},
+			responses: object{"200": imageResponse("The image."), "304": response("Not modified; the ETag matched.", nil), "401": unauthorized,
+				"404": problem("Unknown user, or no picture uploaded."), "503": authUnavailable}},
 		"listViewers": {summary: "Who may see a restricted site",
 			description: "Owner or admin. Each entry names the address invited and, once that person has logged in, their account.",
 			params:      []object{pathParam("slug", "The site.")},
@@ -320,8 +372,20 @@ func components(sessionCookie string) object {
 				"type": str("Always about:blank in v0."), "title": str("Short human summary."), "status": object{"type": "integer"},
 				"detail": str("What to change. Safe to show a user."), "instance": str("The request path."),
 			}),
-			"User": schema([]string{"id", "email", "name", "admin"}, object{
+			"User": schema([]string{"id", "email", "name", "admin", "bio", "avatarUrl"}, object{
 				"id": str("ULID."), "email": str(""), "name": str(""), "picture": str("URL from the identity provider, when it sent one."), "admin": object{"type": "boolean"},
+				"bio":       str("The member's own text. Empty when they have not written one."),
+				"avatarUrl": nullable(str("Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.")),
+			}),
+			"Profile": schema([]string{"id", "email", "name", "avatarUrl", "bio", "siteCount", "createdAt"}, object{
+				"id": str("ULID."), "email": str(""), "name": str(""), "picture": str("URL from the identity provider, when it sent one."),
+				"avatarUrl": nullable(str("Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.")),
+				"bio":       str("The member's own text. Empty when they have not written one."),
+				"siteCount": object{"type": "integer", "description": "How many of that member's sites the caller may see, which is what listUserSites returns."},
+				"createdAt": timestamp("When the member first logged in."),
+			}),
+			"MePatch": schema([]string{"bio"}, object{
+				"bio": str("Text, trimmed, at most profiles.maxBioBytes bytes. The cap counts the bytes of the text itself, not of the JSON that carries it, so escaping non-ASCII does not bring a body closer to it."),
 			}),
 			"Owner":  schema([]string{"id", "email", "name"}, object{"id": str("ULID."), "email": str(""), "name": str("")}),
 			"Deploy": deploy,
@@ -392,7 +456,7 @@ func components(sessionCookie string) object {
 				"id": str("ULID."), "email": str(""), "name": str(""), "admin": object{"type": "boolean"},
 				"disabledAt": nullable(timestamp("null when the user is active.")), "createdAt": timestamp(""), "lastLoginAt": timestamp(""),
 			}),
-			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy", "social"}, object{
+			"Instance": schema([]string{"version", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy", "social", "profiles"}, object{
 				"version":      str("The server build."),
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Sites are served at <slug>.<baseDomain>."),
@@ -419,6 +483,10 @@ func components(sessionCookie string) object {
 				}),
 				"social": schema([]string{"maxCommentBytes"}, object{
 					"maxCommentBytes": object{"type": "integer", "description": "The longest comment addComment accepts, in bytes after trimming."},
+				}),
+				"profiles": schema([]string{"maxAvatarBytes", "maxBioBytes"}, object{
+					"maxAvatarBytes": object{"type": "integer", "format": "int64", "description": "The largest avatar putAvatar accepts, in bytes."},
+					"maxBioBytes":    object{"type": "integer", "description": "The longest bio updateMe accepts, in bytes after trimming."},
 				}),
 			}),
 		},

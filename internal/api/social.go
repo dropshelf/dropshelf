@@ -93,19 +93,28 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// wireBytesPerCommentByte bounds how much longer the JSON form of a comment can be than the text it
-// carries, and it is what the request reader is sized by. The cap counts decoded bytes, so the reader
-// has to admit the longest encoding of a body that is exactly at the cap, and the longest is a
-// six-character \uXXXX escape standing for a single decoded byte. That is not a contrived shape: a
-// client that escapes everything outside ASCII, which Python's json.dumps does by default, sends six
-// wire bytes for each of the two bytes a Norwegian character decodes to and for each of the three a
-// CJK character does. A reader bounded by the cap itself would cut such a body off mid-string, and
-// the client would be told its JSON was malformed when the only thing wrong was the reader.
-const wireBytesPerCommentByte = 6
+// wireBytesPerTextByte bounds how much longer the JSON form of a piece of text can be than the text
+// itself, and it is what a request reader carrying one is sized by. Every such cap counts decoded
+// bytes, so the reader has to admit the longest encoding of a body that is exactly at the cap, and
+// the longest is a six-character \uXXXX escape standing for a single decoded byte. That is not a
+// contrived shape: a client that escapes everything outside ASCII, which Python's json.dumps does by
+// default, sends six wire bytes for each of the two bytes a Norwegian character decodes to and for
+// each of the three a CJK character does. A reader bounded by the cap itself would cut such a body
+// off mid-string, and the client would be told its JSON was malformed when the only thing wrong was
+// the reader.
+const wireBytesPerTextByte = 6
 
-// commentEnvelopeBytes is the slack above the body itself: the object around it, the field name and
+// textEnvelopeBytes is the slack above the text itself: the object around it, the field name and
 // whatever whitespace a client pretty-prints with.
-const commentEnvelopeBytes = 1024
+const textEnvelopeBytes = 1024
+
+// jsonTextLimit is how many wire bytes a reader may take for a body whose one text field is capped at
+// maxBytes decoded bytes. It exists so that the length check inside the handler is the only thing
+// enforcing the cap: a reader sized at the cap itself would truncate a body the cap would have
+// accepted, and the request would be refused for the wrong reason.
+func jsonTextLimit(maxBytes int) int64 {
+	return int64(maxBytes)*wireBytesPerTextByte + textEnvelopeBytes
+}
 
 // allowedControl reports whether r is one of the control characters a comment may carry. A comment is
 // multi-line text, so a newline and a tab belong in it, and a carriage return does too rather than
@@ -140,8 +149,7 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Body string `json:"body"`
 	}
-	limit := int64(h.MaxCommentBytes)*wireBytesPerCommentByte + commentEnvelopeBytes
-	if err := json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(r.Body, jsonTextLimit(h.MaxCommentBytes))).Decode(&body); err != nil {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"body": "text"}.`)
 		return
 	}

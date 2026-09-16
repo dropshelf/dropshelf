@@ -106,6 +106,22 @@ func TestSameOrigin(t *testing.T) {
 	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "multipart/form-data; boundary=x"}), "multipart uploads are rejected")
 	require.Equal(t, "content-type", reason)
 
+	// The avatar upload sends the image as the body, so the three raster types pass. SVG does not,
+	// and the reason it does not is that it is a script container: a member who could store one under
+	// their own name would have an XSS primitive on whatever origin served it back. It is asserted
+	// here rather than only at the handler, because this is the gate that decides which media types
+	// the API will read a body of at all.
+	for _, ct := range []string{"image/png", "image/jpeg", "image/webp", "image/png; charset=binary"} {
+		require.Equal(t, 200, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": ct}), ct+" is an avatar upload")
+	}
+	require.Equal(t, 403, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "image/svg+xml"}), "svg is a script container and is refused")
+	require.Equal(t, "content-type", reason)
+	require.Equal(t, 403, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "image/gif"}), "only the three types the avatar takes")
+	require.Equal(t, "content-type", reason)
+	require.Equal(t, 403, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "multipart/form-data; boundary=x"}),
+		"multipart stays refused on PUT: it is what an HTML form can send without a preflight")
+	require.Equal(t, "content-type", reason)
+
 	// Origin is authoritative whenever it is present, so nothing about Sec-Fetch-Site rescues a mismatch.
 	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://evil.example.com", "Sec-Fetch-Site": "cross-site", "Content-Type": "application/json"}))
 	require.Equal(t, "origin", reason)

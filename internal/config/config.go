@@ -25,6 +25,7 @@ type Config struct {
 	Retention RetentionConfig `yaml:"retention"`
 	Slugs     SlugsConfig     `yaml:"slugs"`
 	Social    SocialConfig    `yaml:"social"`
+	Profiles  ProfilesConfig  `yaml:"profiles"`
 	Cache     CacheConfig     `yaml:"cache"`
 	Reaper    ReaperConfig    `yaml:"reaper"`
 	Log       LogConfig       `yaml:"log"`
@@ -144,6 +145,15 @@ type SocialConfig struct {
 	MaxCommentBytes int `yaml:"maxCommentBytes"`
 }
 
+// ProfilesConfig bounds what a member may put on their own profile. Both are storage bounds and so
+// count bytes: MaxAvatarBytes the object the upload writes, MaxBioBytes the trimmed text. The API
+// enforces both and GET /api/v1/instance reports them, so the dashboard's own counters are these
+// values rather than a second copy of them.
+type ProfilesConfig struct {
+	MaxAvatarBytes Bytes `yaml:"maxAvatarBytes"`
+	MaxBioBytes    int   `yaml:"maxBioBytes"`
+}
+
 type CacheConfig struct {
 	Dir              string `yaml:"dir"`
 	MaxBytes         Bytes  `yaml:"maxBytes"`
@@ -208,7 +218,8 @@ func Default() *Config {
 			MaxCustom:   days(365),
 			AllowPinned: true,
 		},
-		Social: SocialConfig{MaxCommentBytes: 4096},
+		Social:   SocialConfig{MaxCommentBytes: 4096},
+		Profiles: ProfilesConfig{MaxAvatarBytes: Bytes(2 << 20), MaxBioBytes: 1024},
 		Slugs: SlugsConfig{Reserved: []string{
 			"www", "api", "admin", "mail", "static", "assets", "docs", "status", "auth", "login", "logout",
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",
