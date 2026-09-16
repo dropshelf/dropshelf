@@ -183,11 +183,14 @@ function DeleteProbe() {
 
 // A delete is the one change no refetch can answer: the detail read for a site that is gone answers
 // 404, so its cache entry is dropped rather than invalidated. Update reads exactly that entry, which
-// is how a deleted site would otherwise still have a page.
-test('deleting a site drops the detail cache a page like Update reads', async () => {
+// is how a deleted site would otherwise still have a page. The thread is dropped beside it because
+// the name is free again the moment the server answers, and a kept entry would show this site's
+// comments under whatever is deployed at that address next.
+test('deleting a site drops the detail cache a page like Update reads, and the thread with it', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } })
   client.setQueryData(keys.site('lunch-votes'), site('7d'))
+  client.setQueryData(keys.comments('lunch-votes'), { items: [comment] })
   render(
     <QueryClientProvider client={client}>
       <DeleteProbe />
@@ -196,6 +199,7 @@ test('deleting a site drops the detail cache a page like Update reads', async ()
   await userEvent.click(screen.getByRole('button', { name: 'delete' }))
   expect(await screen.findByRole('button', { name: 'deleted' })).toBeInTheDocument()
   expect(client.getQueryData(keys.site('lunch-votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.comments('lunch-votes'))).toBeUndefined()
 })
 
 /**
@@ -267,6 +271,7 @@ test('useUpdateSite on a rename drops everything keyed by the old name and keeps
   client.setQueryData(keys.site('lunch votes'), site('7d'))
   client.setQueryData(keys.versions('lunch votes'), { items: [version] })
   client.setQueryData(keys.viewers('lunch votes'), { items: [{ email: 'b@example.com', user: null, addedAt: '' }] })
+  client.setQueryData(keys.comments('lunch votes'), { items: [comment] })
   client.setQueryData(keys.slug('lunch votes'), { available: false, reason: 'taken' })
   client.setQueryData(keys.slug('dinner'), { available: true })
   client.setQueryData(keys.site('dinner'), site('7d'))
@@ -276,6 +281,7 @@ test('useUpdateSite on a rename drops everything keyed by the old name and keeps
   expect(client.getQueryData(keys.site('lunch votes'))).toBeUndefined()
   expect(client.getQueryData(keys.versions('lunch votes'))).toBeUndefined()
   expect(client.getQueryData(keys.viewers('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.comments('lunch votes'))).toBeUndefined()
   expect(client.getQueryData(keys.slug('lunch votes'))).toBeUndefined()
   expect(client.getQueryData(keys.slug('dinner'))).toBeUndefined()
   expect(client.getQueryState(keys.site('dinner'))?.isInvalidated).toBe(true)
@@ -288,11 +294,13 @@ test('useUpdateSite on a change of visibility leaves the name\'s other entries a
   const client = quiet()
   client.setQueryData(keys.versions('lunch votes'), { items: [version] })
   client.setQueryData(keys.viewers('lunch votes'), { items: [] })
+  client.setQueryData(keys.comments('lunch votes'), { items: [comment] })
   mount(client, <PatchProbe patch={{ visibility: 'restricted' }} />)
   await userEvent.click(screen.getByRole('button', { name: 'patch' }))
   expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
   expect(client.getQueryData(keys.versions('lunch votes'))).toBeDefined()
   expect(client.getQueryData(keys.viewers('lunch votes'))).toBeDefined()
+  expect(client.getQueryData(keys.comments('lunch votes'))).toBeDefined()
 })
 
 function VersionsProbe() {
@@ -308,6 +316,7 @@ function VersionsProbe() {
   )
 }
 
+const comment = { id: 'C1', author: { id: 'A', email: 'a@example.com', name: 'Arman' }, body: 'looks right', createdAt: '' }
 const version = { id: 'D 1', status: 'ready', fileCount: 1, totalBytes: 1, source: 'web', createdAt: '', createdBy: { id: 'A', email: 'a@example.com', name: 'Arman' }, purged: false, live: false, previewUrl: 'https://lunch-votes.drop.example.com/_dropshelf/preview/D%201' }
 
 // The preview address is the server's: the site's own host plus the preview path, which is where the

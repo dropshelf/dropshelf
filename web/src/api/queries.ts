@@ -142,12 +142,13 @@ export function useUpdateRetention(slug: string) {
  * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
  * for the reasons useUpdateRetention gives.
  *
- * The detail is not the only one of those entries, which is what makes this a removal of four keys
- * and not one: the versions and the viewers are keyed by name too, so a cache that kept them would
- * hand the old name's history and invitations to whoever opened /sites/<old name> next, and after a
- * rename that address is free for a different site entirely. The two availability answers go for the
- * matching reason: the old name has just become free and the new one has just been taken, so both
- * cached answers now say the opposite of the truth to the next name field that asks.
+ * The detail is not the only one of those entries, which is what makes this a removal of five keys
+ * and not one: the versions, the viewers and the comments are keyed by name too, so a cache that
+ * kept them would hand the old name's history, invitations and thread to whoever opened
+ * /sites/<old name> next, and after a rename that address is free for a different site entirely.
+ * The two availability answers go for the matching reason: the old name has just become free and
+ * the new one has just been taken, so both cached answers now say the opposite of the truth to the
+ * next name field that asks.
  */
 export function useUpdateSite(slug: string) {
   const qc = useQueryClient()
@@ -158,6 +159,7 @@ export function useUpdateSite(slug: string) {
         qc.removeQueries({ queryKey: keys.site(slug) })
         qc.removeQueries({ queryKey: keys.versions(slug) })
         qc.removeQueries({ queryKey: keys.viewers(slug) })
+        qc.removeQueries({ queryKey: keys.comments(slug) })
         qc.removeQueries({ queryKey: keys.slug(slug) })
         qc.removeQueries({ queryKey: keys.slug(site.slug) })
       }
@@ -226,6 +228,8 @@ export function useRemoveViewer(slug: string) {
  * removed rather than invalidated: a refetch of a name that is gone answers 404, so there is nothing
  * to refresh it with. Update reads exactly that entry, which is how a site deleted from the list
  * would otherwise still have a page behind it, rendered from a cache nothing was going to correct.
+ * The thread goes with it for the same reason a rename drops it: the name can be taken again, and a
+ * kept entry would show the deleted site's comments under whatever is deployed there next.
  */
 export function useDeleteSite(slug: string) {
   const qc = useQueryClient()
@@ -233,6 +237,7 @@ export function useDeleteSite(slug: string) {
     mutationFn: () => api<void>(`/api/v1/sites/${enc(slug)}`, { method: 'DELETE' }),
     onSuccess: async () => {
       qc.removeQueries({ queryKey: keys.site(slug) })
+      qc.removeQueries({ queryKey: keys.comments(slug) })
       await qc.invalidateQueries({ queryKey: ['sites'] })
     },
   })
