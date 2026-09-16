@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import Comments from './Comments'
+import { useSites } from '../../api/queries'
 import { renderApp } from '../../test/render'
 import type { Comment, Site, User } from '../../api/types'
 
@@ -41,6 +42,11 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[] } = {}) {
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body })
       if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: opts.maxCommentBytes ?? 4096 } }))
+      // The home list carries whole site representations, and the comment count is one of their
+      // fields, so it answers with however many comments the thread holds at the time it is asked.
+      if (url.split('?')[0] === '/api/v1/sites') {
+        return new Response(JSON.stringify({ items: [{ ...site, social: { ...site.social, comments: items.length } }] }))
+      }
       if (url === '/api/v1/sites/lunch/comments' && method === 'POST') {
         const sent = (JSON.parse(init?.body as string) as { body: string }).body
         const c: Comment = { id: 'C3', author: { id: me.id, email: me.email, name: me.name }, body: sent, createdAt: new Date().toISOString() }
@@ -59,6 +65,22 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[] } = {}) {
 }
 
 const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET')
+
+/**
+ * Listed mounts the thread next to the home list, which is the other cache that holds this site's
+ * comment count. Nothing on the list renders that number yet, so this probe prints it: the claim is
+ * about the cache the hooks keep, and the cache is what exists now.
+ */
+function Listed({ me: reader }: { me: User }) {
+  const list = useSites(false, '')
+  const first = list.data?.pages.flatMap((p) => p.items)[0]
+  return (
+    <>
+      <Comments site={site} me={reader} />
+      <p>list {first === undefined ? 'unread' : String(first.social.comments)}</p>
+    </>
+  )
+}
 const box = () => screen.getByRole('textbox', { name: /add a comment/i })
 const post = () => screen.getByRole('button', { name: 'Post' })
 
@@ -115,6 +137,21 @@ test('deleting names the comment in the path and the comment goes', async () => 
   expect(writes(calls)[0]).toEqual({ url: '/api/v1/sites/lunch/comments/C1', method: 'DELETE', body: undefined })
   await vi.waitFor(() => expect(screen.queryByText('Mine')).not.toBeInTheDocument())
   expect(screen.getByText('Theirs')).toBeInTheDocument()
+})
+
+test('a comment posted or deleted moves the count in the list cache too', async () => {
+  server()
+  renderApp(<Listed me={me} />)
+  await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
+  await screen.findByText('Mine')
+
+  await userEvent.type(box(), 'Three')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(screen.getByText('list 3')).toBeInTheDocument())
+
+  // Two of the three are Bob's by now, so this is the first of them, which is the one he wrote first.
+  await userEvent.click(screen.getAllByRole('button', { name: 'Delete comment by bob@example.com' })[0])
+  await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
 })
 
 test('the cap counts bytes the way the server counts them, not characters', async () => {

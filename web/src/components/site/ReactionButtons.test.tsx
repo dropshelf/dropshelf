@@ -1,10 +1,12 @@
+import { useQuery } from '@tanstack/react-query'
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import ReactionButtons from './ReactionButtons'
-import { useSite } from '../../api/queries'
+import { api } from '../../api/client'
+import { keys, useSite, useSites } from '../../api/queries'
 import { renderApp } from '../../test/render'
-import type { Site, Social } from '../../api/types'
+import type { Page, Site, Social } from '../../api/types'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -21,24 +23,38 @@ const base: Omit<Site, 'social'> = {
 }
 
 type Call = { url: string; method: string; body: unknown; contentType: string | null }
+type Refusal = { status: number; title: string; detail: string }
 
 /**
- * server is the half of the API these buttons touch, holding the one social block it answers with.
- * The numbers it reports after a write are deliberately not the numbers a client could have guessed:
- * a like takes the count to 7 and an unlike to 5, neither of which is two plus or minus one, so a
- * count on screen that matches them can only have come from here.
+ * server is the half of the API these buttons touch, holding the one social block every route it
+ * answers is rendered from. The numbers it reports after a write are deliberately not numbers a
+ * client could have guessed: a like takes the count to 7 and an unlike to 5, neither of which is two
+ * plus or minus one, so a count on screen that matches them can only have come from here.
+ *
+ * refuseLike replaces the 204 on the PUT with a problem document, which is how the server says no to
+ * a site that has just turned private or to a member it will not take a reaction from.
  */
-function server(social: Social) {
+function server(social: Social, opts: { refuseLike?: Refusal } = {}) {
   const calls: Call[] = []
   let state = social
+  const site = () => ({ ...base, social: state })
+  const page = () => JSON.stringify({ items: [site()] } satisfies Page<Site>)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+      const url = String(input).replace(/^https?:\/\/[^/]+/, '').replace(/\?.*$/, '')
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body, contentType: (init?.headers as Record<string, string> | undefined)?.['Content-Type'] ?? null })
-      if (url === '/api/v1/sites/lunch' && method === 'GET') return new Response(JSON.stringify({ ...base, social: state }))
+      if (method === 'GET') {
+        if (url === '/api/v1/sites/lunch') return new Response(JSON.stringify(site()))
+        if (url === '/api/v1/sites') return new Response(page())
+        if (url === '/api/v1/me/bookmarks') return new Response(page())
+        if (url === '/api/v1/users/A/sites') return new Response(page())
+      }
       if (url === '/api/v1/sites/lunch/like' && method === 'PUT') {
+        if (opts.refuseLike) {
+          return new Response(JSON.stringify({ type: 'about:blank', ...opts.refuseLike }), { status: opts.refuseLike.status })
+        }
         state = { ...state, likes: 7, likedByMe: true }
         return new Response(null, { status: 204 })
       }
@@ -70,8 +86,34 @@ function Live() {
   return site.data ? <ReactionButtons site={site.data} /> : <p>waiting</p>
 }
 
-const likeBtn = () => screen.getByRole('button', { name: 'Like lunch' })
-const markBtn = () => screen.getByRole('button', { name: 'Bookmark lunch' })
+const firstLikes = (p?: { pages: Page<Site>[] } | Page<Site>) => {
+  const items = p === undefined ? [] : 'pages' in p ? p.pages.flatMap((q) => q.items) : p.items
+  return items[0] === undefined ? 'unread' : String(items[0].social.likes)
+}
+
+/**
+ * Everywhere mounts the same site through all four caches a reaction has to move: the home list, the
+ * site's own page, the caller's bookmarks and a member's profile listing. The last two are subscribed
+ * with the keys this module exports rather than through a hook, because the hooks that read them are
+ * Task 6's; the key is what the invalidation matches on, and the key is what exists now.
+ */
+function Everywhere() {
+  const one = useSite('lunch')
+  const list = useSites(false, '')
+  const marks = useQuery({ queryKey: keys.bookmarks, queryFn: () => api<Page<Site>>('/api/v1/me/bookmarks') })
+  const profile = useQuery({ queryKey: keys.userSites('A', ''), queryFn: () => api<Page<Site>>('/api/v1/users/A/sites') })
+  return (
+    <>
+      {one.data ? <ReactionButtons site={one.data} /> : <p>waiting</p>}
+      <p>list {firstLikes(list.data)}</p>
+      <p>bookmarks {firstLikes(marks.data)}</p>
+      <p>profile {firstLikes(profile.data)}</p>
+    </>
+  )
+}
+
+const likeBtn = () => screen.getByRole('button', { name: /^Like(d)? lunch, / })
+const markBtn = () => screen.getByRole('button', { name: /^Bookmark(ed)? lunch$/ })
 
 const reads = (calls: Call[], path: string) => calls.filter((c) => c.url === path && c.method !== 'GET')
 
@@ -152,4 +194,57 @@ test('the bookmark carries no number, so it says nothing about anybody but the r
   // The like's count is everyone's and is on screen, which is what makes the line above a claim
   // about the bookmark rather than about a component that prints no numbers at all.
   expect(likeBtn()).toHaveTextContent('Like 2')
+})
+
+test('a like tells a screen reader the site, the state and the count', () => {
+  server({ likes: 1, comments: 0, likedByMe: false, bookmarkedByMe: false })
+  const { rerender } = renderApp(<ReactionButtons site={{ ...base, social: { likes: 1, comments: 0, likedByMe: false, bookmarkedByMe: false } }} />)
+  // The whole accessible name, which is what is announced: an aria-label replaces the visible text
+  // rather than adding to it, so a name without the number would lose the number altogether.
+  expect(screen.getByRole('button', { name: 'Like lunch, 1 like' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Bookmark lunch' })).toBeInTheDocument()
+
+  rerender(<ReactionButtons site={{ ...base, social: { likes: 12, comments: 0, likedByMe: true, bookmarkedByMe: true } }} />)
+  expect(screen.getByRole('button', { name: 'Liked lunch, 12 likes' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Bookmarked lunch' })).toBeInTheDocument()
+})
+
+test('a refused like says why, and leaves the count where the server last put it', async () => {
+  const calls = server(
+    { likes: 2, comments: 0, likedByMe: false, bookmarkedByMe: false },
+    { refuseLike: { status: 403, title: 'Forbidden', detail: 'You may not react to this site.' } },
+  )
+  renderApp(<Live />)
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Like 2'))
+
+  await userEvent.click(likeBtn())
+
+  // The server's own sentence, not a sentence written here.
+  expect(await screen.findByRole('alert')).toHaveTextContent('You may not react to this site.')
+  // The request went out and was refused, so what is on screen is still the last thing the server
+  // said about this site: two likes, not liked, and the button ready to be pressed again.
+  expect(reads(calls, '/api/v1/sites/lunch/like')).toHaveLength(1)
+  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveAttribute('aria-pressed', 'false')
+  expect(likeBtn()).toBeEnabled()
+})
+
+test('a like moves the count in every cache that holds the site', async () => {
+  server({ likes: 2, comments: 0, likedByMe: false, bookmarkedByMe: false })
+  renderApp(<Everywhere />)
+  // All four caches start out agreeing, which is what makes the four assertions after the click a
+  // claim about the invalidation rather than about four fixtures that happened to differ.
+  await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
+  expect(screen.getByText('bookmarks 2')).toBeInTheDocument()
+  expect(screen.getByText('profile 2')).toBeInTheDocument()
+  expect(likeBtn()).toHaveTextContent('Like 2')
+
+  await userEvent.click(likeBtn())
+
+  // The home list, the bookmarks listing and a member's profile listing all carry whole site
+  // representations, so all three hold a like count and all three are now one behind.
+  await vi.waitFor(() => expect(screen.getByText('list 7')).toBeInTheDocument())
+  await vi.waitFor(() => expect(screen.getByText('bookmarks 7')).toBeInTheDocument())
+  await vi.waitFor(() => expect(screen.getByText('profile 7')).toBeInTheDocument())
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Liked 7'))
 })

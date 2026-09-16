@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api } from './client'
 import type { Comment, Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
 
@@ -243,38 +243,49 @@ export function useDeleteSite(slug: string) {
  * for a PUT whether or not there is anything to send. Sending {} instead would satisfy that rule and
  * misdescribe the request.
  *
- * The keys are deliberately three: a site is on the home list, on its own page, and on a member's
- * profile listing, and a like made on any one of those has to move the count on the other two.
+ * The keys are every listing a site can appear in, and the count has to agree across all of them: the
+ * home list, the site's own page, a member's profile listing and the caller's own bookmarks, which is
+ * a listing of whole site representations and so carries a like count of its own.
  */
+/**
+ * siteCaches is every cache entry that holds a whole site representation, and so every entry whose
+ * copy of this site is wrong the moment a reaction or a comment lands on it: the home list, the
+ * site's own page, the caller's bookmarks, and a member's profile listing. The bookmarks belong here
+ * even for a like, because that route answers with site representations and each of them carries a
+ * like count.
+ *
+ * It is one function rather than four lines copied into four hooks, because the failure a missing key
+ * causes is silent: a row and a page showing different numbers for the same site, with nothing on
+ * screen to say which is stale.
+ */
+function siteCaches(qc: QueryClient, slug: string) {
+  return [
+    qc.invalidateQueries({ queryKey: ['sites'] }),
+    qc.invalidateQueries({ queryKey: keys.site(slug) }),
+    qc.invalidateQueries({ queryKey: keys.bookmarks }),
+    qc.invalidateQueries({ queryKey: ['userSites'] }),
+  ]
+}
+
 export function useSetLike(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/like`, { method: on ? 'PUT' : 'DELETE' }),
-    onSuccess: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ['sites'] }),
-        qc.invalidateQueries({ queryKey: keys.site(slug) }),
-        qc.invalidateQueries({ queryKey: ['userSites'] }),
-      ]),
+    onSuccess: () => Promise.all(siteCaches(qc, slug)),
   })
 }
 
 /**
- * useSetBookmark is useSetLike with one more key. A bookmark is private to the member who made it and
- * appears in nobody else's answer, so nothing shared moves here; what does move is the caller's own
- * bookmarks listing, which is why keys.bookmarks is invalidated too.
+ * useSetBookmark invalidates the same four keys. A bookmark is private to the member who made it and
+ * appears in nobody else's answer, so nothing shared moves here; what moves is bookmarkedByMe on
+ * every listing that carries this site, and the caller's own bookmarks listing, which the site has
+ * just joined or left.
  */
 export function useSetBookmark(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/bookmark`, { method: on ? 'PUT' : 'DELETE' }),
-    onSuccess: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ['sites'] }),
-        qc.invalidateQueries({ queryKey: keys.site(slug) }),
-        qc.invalidateQueries({ queryKey: keys.bookmarks }),
-        qc.invalidateQueries({ queryKey: ['userSites'] }),
-      ]),
+    onSuccess: () => Promise.all(siteCaches(qc, slug)),
   })
 }
 
@@ -294,14 +305,16 @@ export function useComments(slug: string) {
 }
 
 /**
- * useAddComment posts one comment. The site is invalidated as well as the thread, because the comment
- * count lives on the site and is what the row and the page show.
+ * useAddComment posts one comment. The thread is invalidated, and so is every cache that holds the
+ * site: the comment count lives on the site representation, so a list holding this site now has a
+ * number in it that is one short. Nothing renders that number yet, and the invalidation is here
+ * anyway, because a cache left knowingly wrong is a bug waiting for its first reader.
  */
 export function useAddComment(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (body: string) => api<Comment>(`/api/v1/sites/${enc(slug)}/comments`, { method: 'POST', body: { body } }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), qc.invalidateQueries({ queryKey: keys.site(slug) })]),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
   })
 }
 
@@ -309,7 +322,7 @@ export function useDeleteComment(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => api<void>(`/api/v1/sites/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), qc.invalidateQueries({ queryKey: keys.site(slug) })]),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
   })
 }
 
