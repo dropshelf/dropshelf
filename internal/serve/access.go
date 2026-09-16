@@ -93,6 +93,9 @@ func (a *StoreAccess) CanView(ctx context.Context, userID string, site *store.Si
 	if isOwner(userID, site) || site.Visibility == store.VisibilityPublic || site.Visibility == "" {
 		return true, nil
 	}
+	if userID == "" {
+		return false, nil
+	}
 	p, err := a.principal(ctx, userID)
 	if err != nil {
 		return false, err
@@ -104,6 +107,9 @@ func (a *StoreAccess) CanManage(ctx context.Context, userID string, site *store.
 	if isOwner(userID, site) {
 		return true, nil
 	}
+	if userID == "" {
+		return false, nil
+	}
 	p, err := a.principal(ctx, userID)
 	if err != nil {
 		return false, err
@@ -111,6 +117,13 @@ func (a *StoreAccess) CanManage(ctx context.Context, userID string, site *store.
 	return access.CanManage(p, site), nil
 }
 
+// The empty id is nobody, which internal/access settles without a lookup too, and settling it here
+// keeps a store read off the path of a visitor who has no chance of being an admin. It matters most
+// on the preview cookie: a planted cookie carried by an anonymous visitor to a public site would
+// otherwise make that visitor's answer depend on the user table, where the same request without the
+// cookie depends on nothing. The answer is unchanged either way, since users.Get("") is a miss and a
+// miss is not an admin; what changes is that a store that is down cannot turn the refusal into a 503.
+//
 // isOwner is the one fast path both answers share, and it is the same claim internal/access makes:
 // nobody owns a site, so an empty id matches no owner and an empty owner is matched by no id.
 func isOwner(userID string, site *store.Site) bool {

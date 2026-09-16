@@ -14,12 +14,25 @@ import (
 
 // previewCookie is the Set-Cookie the preview path answered with, or nil.
 func previewCookie(rr *httptest.ResponseRecorder) *http.Cookie {
+	return cookieNamed(rr, PreviewCookieName(true))
+}
+
+func cookieNamed(rr *httptest.ResponseRecorder, name string) *http.Cookie {
 	for _, c := range rr.Result().Cookies() {
-		if c.Name == PreviewCookieName(true) {
+		if c.Name == name {
 			return c
 		}
 	}
 	return nil
+}
+
+// insecure rebuilds the fixture's handler as a plain-http instance. It is the one thing rebind does
+// not vary, and it is what the cookie's name and its Secure flag both turn on.
+func (f *fixture) insecure() {
+	cache, dir := newCache(f.t, f.log)
+	f.cacheDir = dir
+	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: 5 << 20, Secure: false},
+		f.sites, NewManifestCache(f.blob, 1<<20, nil), f.rows, f.access, cache, f.blob, f.visitor, f.nowFn, nil, f.log)
 }
 
 // TestPreviewCookieNameFollowsTheScheme pins the one rule the name carries: the __Host- prefix is
@@ -41,6 +54,8 @@ func TestPreviewServesAKeptVersionToTheOwner(t *testing.T) {
 	rr := f.get("GET", "pv", "/_dropshelf/preview/D-old", nil)
 	require.Equal(t, 303, rr.Code)
 	require.Equal(t, "/", rr.Header().Get("Location"))
+	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"), "the redirect that carries the cookie is not stored either")
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"), "http.Redirect writes an HTML body of its own")
 	ck := previewCookie(rr)
 	require.NotNil(t, ck, "the preview cookie is set")
 	require.Equal(t, "D-old", ck.Value)
@@ -63,6 +78,9 @@ func TestPreviewServesAKeptVersionToTheOwner(t *testing.T) {
 
 	rr = f.get("GET", "pv", "/_dropshelf/preview/off", hdr)
 	require.Equal(t, 303, rr.Code)
+	require.Equal(t, "/", rr.Header().Get("Location"))
+	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
+	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
 	ck = previewCookie(rr)
 	require.NotNil(t, ck)
 	require.Less(t, ck.MaxAge, 0, "off clears the cookie")
@@ -72,6 +90,98 @@ func TestPreviewServesAKeptVersionToTheOwner(t *testing.T) {
 	rr = f.get("GET", "pv", "/", map[string]string{"Cookie": PreviewCookieName(true) + "="})
 	require.Equal(t, "live", rr.Body.String())
 	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
+}
+
+// TestPreviewServesTheSitesOwnLiveVersion is the case the status switch's live arm exists for. The
+// dashboard's versions list renders a preview link for every previewable row, the live one included,
+// so a manager who clicks the live row's link has to land on a working preview rather than the
+// unknown-site page. Dropping store.DeployLive from previewable's switch turns the redirect below
+// into a 404 and takes the header off the answer after it.
+func TestPreviewServesTheSitesOwnLiveVersion(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"U"}, 5<<20)
+	f.publish(t, "cur", map[string]string{"index.html": "the live one"})
+	live := *f.site.CurrentDeployID
+	old := &store.Deploy{ID: "D-cur-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, old))
+	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "the old one"})
+
+	// Preview the old version first, so the handler and its caches are demonstrably showing that one
+	// when the live version's link is followed next. Without this the body below would prove nothing:
+	// it is the same body a request with no cookie at all gets.
+	rr := f.get("GET", "cur", "/_dropshelf/preview/"+old.ID, nil)
+	require.Equal(t, 303, rr.Code)
+	require.Equal(t, "the old one", f.get("GET", "cur", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID}).Body.String())
+
+	// Now the live row's own preview link, which is what Task 14 renders.
+	rr = f.get("GET", "cur", "/_dropshelf/preview/"+live, nil)
+	require.Equal(t, 303, rr.Code, "the live version is previewable")
+	require.Equal(t, "/", rr.Header().Get("Location"))
+	ck := previewCookie(rr)
+	require.NotNil(t, ck)
+	require.Equal(t, live, ck.Value)
+
+	rr = f.get("GET", "cur", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "the live one", rr.Body.String(), "the live version's own content, not the one just previewed")
+	require.Equal(t, live, rr.Header().Get("X-Dropshelf-Preview"), "and it came through the preview branch")
+	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
+
+	// Switching back is the same machinery in the other direction, which is what proves the cookie
+	// and not some cache decided each of the two bodies above.
+	rr = f.get("GET", "cur", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID})
+	require.Equal(t, "the old one", rr.Body.String())
+	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
+
+	// And with no cookie the site is unchanged: previewing the live version left nothing behind.
+	rr = f.get("GET", "cur", "/", nil)
+	require.Equal(t, "the live one", rr.Body.String())
+	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
+	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
+}
+
+// TestPreviewCookieOverPlainHTTP is the other half of PreviewCookieName's rule. A browser refuses a
+// __Host- cookie over plain http, so a dev instance has to set the bare name, and the Secure flag
+// moves with it: a Secure cookie over http is dropped just as silently. The name alone being right
+// is not enough, which is why the attributes are asserted on the cookie this instance really sets.
+func TestPreviewCookieOverPlainHTTP(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"U"}, 5<<20)
+	f.publish(t, "dev", map[string]string{"index.html": "live"})
+	old := &store.Deploy{ID: "D-dev-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, old))
+	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
+	f.insecure()
+
+	rr := f.get("GET", "dev", "/_dropshelf/preview/"+old.ID, nil)
+	require.Equal(t, 303, rr.Code)
+	require.Nil(t, previewCookie(rr), "no prefixed cookie over plain http")
+	ck := cookieNamed(rr, "dropshelf_preview")
+	require.NotNil(t, ck, "the bare name is what a dev instance sets")
+	require.Equal(t, old.ID, ck.Value)
+	require.Equal(t, "/", ck.Path)
+	require.True(t, ck.HttpOnly)
+	require.False(t, ck.Secure, "a Secure cookie over plain http is dropped")
+	require.Empty(t, ck.Domain, "still host-only, prefix or no prefix")
+	require.Equal(t, http.SameSiteLaxMode, ck.SameSite)
+	require.Equal(t, 3600, ck.MaxAge)
+
+	rr = f.get("GET", "dev", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
+	require.Equal(t, "old", rr.Body.String(), "and the bare cookie is the one this instance reads")
+	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
+
+	// The prefixed name means nothing here, so a cookie jar carried over from an https instance
+	// cannot preview through a dev one, and vice versa.
+	rr = f.get("GET", "dev", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID})
+	require.Equal(t, "live", rr.Body.String())
+	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
+
+	rr = f.get("GET", "dev", "/_dropshelf/preview/off", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
+	require.Equal(t, 303, rr.Code)
+	off := cookieNamed(rr, "dropshelf_preview")
+	require.NotNil(t, off)
+	require.Less(t, off.MaxAge, 0)
+	require.False(t, off.Secure, "the clearing cookie has to match the one it clears")
 }
 
 // TestPreviewMarksEveryAnswerDrawnFromTheVersion covers the answers that are not a plain body. The
@@ -101,6 +211,21 @@ func TestPreviewMarksEveryAnswerDrawnFromTheVersion(t *testing.T) {
 	require.Equal(t, "old 404", rr.Body.String())
 	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
+
+	// A version with no 404.html of its own takes the branded path-miss page instead, which is the
+	// other branch and the one that returns before the shared header block. Which paths exist is the
+	// previewed version's answer, so it says which version answered.
+	bare := &store.Deploy{ID: "D-shape-bare", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, bare))
+	f.upload(t, f.site.ID, bare.ID, map[string]string{"index.html": "bare"})
+	bareHdr := map[string]string{"Cookie": PreviewCookieName(true) + "=" + bare.ID}
+	require.Equal(t, "bare", f.get("GET", "shape", "/", bareHdr).Body.String(), "the preview is running")
+
+	rr = f.get("GET", "shape", "/nope", bareHdr)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "File not found on this site", "the branded page, not a version's own 404")
+	require.NotContains(t, rr.Body.String(), "old 404")
+	require.Equal(t, bare.ID, rr.Header().Get("X-Dropshelf-Preview"))
 }
 
 // TestPreviewLeavesNothingBehindForTheNextVisitor is the cache half of the claim above. The two

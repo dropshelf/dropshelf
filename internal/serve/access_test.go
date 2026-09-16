@@ -540,6 +540,40 @@ func TestStoreAccessRefusesTheEmptyVisitor(t *testing.T) {
 	require.True(t, ok, "an empty visibility is a row from before the column")
 }
 
+// TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead: the empty id is nobody, and nobody is not
+// an admin, so the answer is settled before the user table is touched. It is not only a saved read.
+// The preview cookie calls CanManage on every request that carries one, so without this an anonymous
+// visitor to a public site who has been handed a planted cookie would depend on the user table where
+// the same request without the cookie depends on nothing, and a store that is down would turn their
+// refusal into a 503. The repository here fails every read, so a lookup does not merely show up in
+// the counter, it changes the answer.
+func TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20)
+	users := &countingUsers{UserRepo: f.st.Users(), err: errors.New("sqlite: database is locked")}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
+
+	for _, site := range []*store.Site{
+		{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate},
+		{ID: "S", OwnerID: "U", Visibility: store.VisibilityRestricted},
+		{ID: "S", Visibility: store.VisibilityPrivate},
+	} {
+		ok, err := acc.CanView(ctx, "", site)
+		require.NoError(t, err, "visibility %q", site.Visibility)
+		require.False(t, ok, "visibility %q", site.Visibility)
+		ok, err = acc.CanManage(ctx, "", site)
+		require.NoError(t, err, "visibility %q", site.Visibility)
+		require.False(t, ok, "visibility %q", site.Visibility)
+	}
+	// And the public site, which the cookie-less path answers without a read and the preview cookie
+	// must not make any more expensive.
+	ok, err := acc.CanManage(ctx, "", &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPublic})
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	require.Zero(t, users.reads.Load(), "the empty id never reaches the user table")
+}
+
 // TestStoreAccessRefusesAUserRepoThatAnswersNothing: a nil user with a nil error breaks UserRepo's
 // contract. Assuming a flag off it would hand a stranger an admin's sight of every private site, so
 // it is a fault the handler answers 503 to.
