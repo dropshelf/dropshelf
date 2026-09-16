@@ -118,7 +118,13 @@ export default function Profile() {
           </form>
           <div className="space-y-2 text-sm">
             <label htmlFor={fileId} className="block font-medium">Upload a picture</label>
-            <input id={fileId} type="file" accept="image/png,image/jpeg,image/webp" className="block" onChange={chooseFile} />
+            {/* Disabled while the PUT is in flight, the way every other control on this branch is
+                disabled by its own mutation's isPending. A two megabyte image on a slow link is
+                seconds of nothing happening otherwise, and a second choice in that window is a
+                second overlapping upload: the server takes the last write, so nothing is corrupted,
+                but an interface that invites the race is still the wrong one. */}
+            <input id={fileId} type="file" accept="image/png,image/jpeg,image/webp" className="block" disabled={upload.isPending} onChange={chooseFile} />
+            {upload.isPending && <p role="status" className="text-muted">Uploading your picture</p>}
             {/* The types and the size are the server's own, read from the instance answer, so this
                 line cannot drift into offering an upload the server would refuse. */}
             <p className="text-muted">PNG, JPEG or WebP, up to {capOf(instance.data.profiles.maxAvatarBytes)}.</p>

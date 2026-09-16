@@ -1,7 +1,7 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import { Route, Routes } from 'react-router'
+import { Link, Route, Routes } from 'react-router'
 import Profile from './Profile'
 import type { Instance, Profile as ProfileT, Site, User } from '../api/types'
 import { renderApp } from '../test/render'
@@ -47,12 +47,17 @@ type Upload = { type: string | null; bytes: number[]; blob: boolean }
  *
  * avatarStatus turns the upload into a refusal, which is the other half of the upload path: the
  * server refuses PNGs that are not PNGs and images over the cap, and the member has to be told why.
+ *
+ * hold keeps the avatar PUT in flight until release is called, which is the only way to look at what
+ * the page shows while an upload is running rather than after it.
  */
-function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobSites?: Site[] } = {}) {
+function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobSites?: Site[]; hold?: boolean } = {}) {
   const calls: Call[] = []
   const uploads: Upload[] = []
   let avatar: string | null = opts.avatar ?? null
   let bio = alice.bio
+  let release = () => {}
+  const gate = opts.hold ? new Promise<void>((resolve) => { release = resolve }) : null
 
   vi.stubGlobal(
     'fetch',
@@ -74,6 +79,7 @@ function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDet
         const blob = sent instanceof Blob
         const bytes = blob ? [...new Uint8Array(await sent.arrayBuffer())] : []
         uploads.push({ type: headers.get('Content-Type'), bytes, blob })
+        if (gate) await gate
         if (opts.avatarStatus) {
           return new Response(JSON.stringify({ title: 'Image too large', status: opts.avatarStatus, detail: opts.avatarDetail }), { status: opts.avatarStatus })
         }
@@ -97,7 +103,7 @@ function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDet
       return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
     }),
   )
-  return { calls, uploads }
+  return { calls, uploads, release: () => release() }
 }
 
 function mount(route: string) {
@@ -106,6 +112,31 @@ function mount(route: string) {
       <Route path="users/:id" element={<Profile />} />
     </Routes>,
     { route },
+  )
+}
+
+/**
+ * mountWithNav is the same page with a way to walk from one member to another inside the running
+ * app, which is the only way to reach the thing a cache key is for: both profiles are the same route
+ * and the same mounted component, so what separates them is the id in the key and nothing else.
+ *
+ * The cache is given a lifetime here, unlike everywhere else in this file. With the default gcTime of
+ * 0 an entry is dropped the instant the screen stops reading it, so every arrival on a profile is a
+ * fresh fetch and a key shared between two members would never be observed being shared: the bug
+ * would be invisible precisely because the test threw the evidence away. The real app keeps entries
+ * for five minutes, and that is the condition under which one member's answer can be handed to
+ * another.
+ */
+function mountWithNav(route: string) {
+  return renderApp(
+    <>
+      <Link to="/users/A">To Alice</Link>
+      <Link to="/users/B">To Bob</Link>
+      <Routes>
+        <Route path="users/:id" element={<Profile />} />
+      </Routes>
+    </>,
+    { route, gcTime: 60_000 },
   )
 }
 
@@ -213,4 +244,73 @@ test('the sites section on a profile is a section heading, not a second page hea
   mount('/users/B')
   expect((await screen.findByRole('heading', { name: 'Sites' })).tagName).toBe('H2')
   expect(screen.getByRole('heading', { name: 'Bob' }).tagName).toBe('H1')
+})
+
+/**
+ * The cache keys are what keep two members apart. Both profiles are the same route and the same
+ * mounted component, so an entry keyed without the member id would be one entry shared by everybody,
+ * and the second profile opened would be handed the first one's answer: their name, their bio and
+ * their sites, under somebody else's address, with nothing on screen to say so. Walking from one
+ * profile to another inside the running app is the only thing that reaches that, because a reload
+ * throws the cache away and hides it.
+ */
+test('walking from one member to another shows the second member, not the first one over again', async () => {
+  server()
+  mountWithNav('/users/A')
+  expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
+  expect(await screen.findByText('mine.drop.example.com')).toBeInTheDocument()
+  expect(await screen.findByText('saved.drop.example.com')).toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('link', { name: 'To Bob' }))
+
+  expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
+  expect(screen.getByText('Bob here')).toBeInTheDocument()
+  expect(await screen.findByText('bobs.drop.example.com')).toBeInTheDocument()
+
+  // And nothing of Alice's is left behind: not her name, not her bio, not her sites, and not the
+  // bookmarks or the edit form that only her own page may carry.
+  expect(screen.queryByRole('heading', { name: 'Alice' })).not.toBeInTheDocument()
+  expect(screen.queryByText('mine.drop.example.com')).not.toBeInTheDocument()
+  expect(screen.queryByText('saved.drop.example.com')).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
+
+  // And back, and across again. The second arrival is the one that matters: this member's answers
+  // are in the cache by now, so the page renders them without a Loading pass, the listing under it is
+  // never unmounted, and an entry keyed without the member id would simply go on showing whoever it
+  // last held. The first crossing hides that, because the Loading pass takes the listing off the
+  // screen and the next mount fetches again whatever the key says.
+  await userEvent.click(screen.getByRole('link', { name: 'To Alice' }))
+  expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
+  expect(await screen.findByText('mine.drop.example.com')).toBeInTheDocument()
+  expect(screen.queryByText('bobs.drop.example.com')).not.toBeInTheDocument()
+
+  await userEvent.click(screen.getByRole('link', { name: 'To Bob' }))
+  expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
+  expect(await screen.findByText('bobs.drop.example.com')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByText('mine.drop.example.com')).not.toBeInTheDocument())
+  expect(screen.queryByText('Hi')).not.toBeInTheDocument()
+  expect(screen.getByText('Bob here')).toBeInTheDocument()
+})
+
+// An upload is seconds of nothing on a slow link, and a file input left enabled through it invites a
+// second overlapping PUT. The page says it is working and takes the control away while it is.
+test('an upload in flight is said out loud, and the input is not offered again until it lands', async () => {
+  const { release, uploads } = server({ hold: true })
+  mount('/users/A')
+  expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
+  const input = screen.getByLabelText(/upload a picture/i)
+  const file = new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' })
+  await userEvent.upload(input, file)
+
+  expect(await screen.findByText('Uploading your picture')).toBeInTheDocument()
+  expect(input).toBeDisabled()
+  // A second choice while the first is running reaches nothing, which is the point of disabling it.
+  await userEvent.upload(input, file)
+  expect(uploads).toHaveLength(1)
+
+  release()
+  await waitFor(() => expect(screen.queryByText('Uploading your picture')).not.toBeInTheDocument())
+  expect(screen.getByLabelText(/upload a picture/i)).toBeEnabled()
+  expect(await screen.findByAltText('')).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new')
 })
