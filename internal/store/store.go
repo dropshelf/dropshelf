@@ -469,6 +469,47 @@ type GrantRepo interface {
 	DeleteBySite(ctx context.Context, siteID string) error
 }
 
+// Comment is one member's remark on a site. Body is text; nothing interprets it.
+type Comment struct {
+	ID        string
+	SiteID    string
+	UserID    string
+	Body      string
+	CreatedAt time.Time
+}
+
+// SocialSummary is what a site representation says about reactions: the counts everyone sees and
+// the two facts about the viewer. It is computed for a page of sites in one query (D29).
+type SocialSummary struct {
+	Likes          int
+	Comments       int
+	LikedByMe      bool
+	BookmarkedByMe bool
+}
+
+// SocialRepo stores likes, bookmarks and comments. Every reaction write is idempotent, so a repeated
+// PUT or DELETE cannot leave the tables in a state one request did not intend.
+type SocialRepo interface {
+	Like(ctx context.Context, siteID, userID string, at time.Time) error
+	Unlike(ctx context.Context, siteID, userID string) error
+	Bookmark(ctx context.Context, siteID, userID string, at time.Time) error
+	Unbookmark(ctx context.Context, siteID, userID string) error
+	AddComment(ctx context.Context, c *Comment) error // ErrConflict on a duplicate id
+	GetComment(ctx context.Context, id string) (*Comment, error)
+	DeleteComment(ctx context.Context, id string) error // ErrNotFound when gone
+	// ListComments pages a site's comments oldest first, on (created_at, id). The cursor is opaque
+	// and ErrInvalidCursor for anything this store did not issue.
+	ListComments(ctx context.Context, siteID string, opts ListOptions) (Page[Comment], error)
+	// ListBookmarked pages the live sites userID has bookmarked, newest bookmark first, with
+	// ListOptions.VisibleTo applied like any other list, so a bookmark on a site later made private
+	// drops out rather than naming it.
+	ListBookmarked(ctx context.Context, userID string, opts ListOptions) (Page[Site], error)
+	// Summaries answers for every site id given, in one round trip. A site with no reactions is in
+	// the map with zeroes, so a caller can index without checking.
+	Summaries(ctx context.Context, siteIDs []string, viewerID string) (map[string]SocialSummary, error)
+	DeleteBySite(ctx context.Context, siteID string) error
+}
+
 // Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.
 type Store interface {
 	Users() UserRepo
@@ -477,6 +518,7 @@ type Store interface {
 	Deploys() DeployRepo
 	Tokens() TokenRepo
 	Grants() GrantRepo
+	Social() SocialRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error
 	// Savepoint runs fn against a nested scope of the transaction it is called in, so that a
 	// statement fn makes which fails does not take the transaction around it with it. Returning an

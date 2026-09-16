@@ -235,6 +235,9 @@ func (r *Reaper) deleteRows(ctx context.Context, siteID string) (bool, error) {
 		if err := tx.Grants().DeleteBySite(ctx, siteID); err != nil {
 			return err
 		}
+		if err := tx.Social().DeleteBySite(ctx, siteID); err != nil {
+			return err
+		}
 		if err := tx.Deploys().DeleteBySite(ctx, siteID); err != nil {
 			return err
 		}

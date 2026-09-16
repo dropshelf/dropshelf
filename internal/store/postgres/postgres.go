@@ -63,6 +63,7 @@ func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q, inTx: d.tx != nil} }
 func (d *DB) Deploys() store.DeployRepo { return &deploys{q: d.q} }
 func (d *DB) Tokens() store.TokenRepo   { return &tokens{q: d.q} }
 func (d *DB) Grants() store.GrantRepo   { return &grants{q: d.q} }
+func (d *DB) Social() store.SocialRepo  { return &social{q: d.q} }
 
 // Tx runs fn in a transaction at the default READ COMMITTED level, which the claim queries rely on.
 // A nested call reuses the enclosing transaction. A panicking callback is rolled back and re-panicked.
