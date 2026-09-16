@@ -27,6 +27,20 @@ describe('api', () => {
     expect((init.headers as Record<string, string>)['Content-Type']).toBeUndefined()
   })
 
+  // The server's CSRF rule refuses a POST, PUT or PATCH from a session unless it declares
+  // application/json or application/zip (internal/auth/middleware.go), and it refuses it with a 415
+  // whether or not there is anything to send. A POST with nothing to say is exactly what publishing
+  // a version is, so the header is the method's and not the body's.
+  test('a bodyless POST still declares application/json, which is the CSRF rule', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await api('/api/v1/sites/lunch/deploys/D/publish', { method: 'POST' })
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+    expect(init.method).toBe('POST')
+    expect(init.body).toBeUndefined()
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json')
+  })
+
   test('204 resolves to undefined', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })))
     await expect(api('/api/v1/x', { method: 'DELETE' })).resolves.toBeUndefined()

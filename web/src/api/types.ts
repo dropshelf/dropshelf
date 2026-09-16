@@ -4,11 +4,22 @@
 
 export type User = { id: string; email: string; name: string; picture?: string; admin: boolean }
 export type Owner = { id: string; email: string; name: string }
-export type DeployStatus = 'pending' | 'live' | 'superseded' | 'failed'
+export type Visibility = 'public' | 'private' | 'restricted'
+export type DeployStatus = 'pending' | 'live' | 'ready' | 'superseded' | 'failed'
 export type Deploy = { id: string; status: DeployStatus; fileCount: number; totalBytes: number; source: 'web' | 'api'; error?: string; createdAt: string; finishedAt?: string | null; site?: Site }
-export type Site = { slug: string; url: string; owner: Owner; retention: string; expiresAt: string | null; currentDeploy: Deploy | null; createdAt: string; updatedAt: string }
+export type Site = { slug: string; url: string; owner: Owner; visibility: Visibility; retention: string; expiresAt: string | null; currentDeploy: Deploy | null; createdAt: string; updatedAt: string }
+/**
+ * Version is one deploy as the site's history shows it. previewUrl is the server's own address for
+ * looking at that version, the site host plus /_dropshelf/preview/<id>, and it is absent when the
+ * version cannot be previewed: purged, pending or failed. It is never built here, because only the
+ * server knows the site host and which versions still have objects behind them.
+ */
+export type Version = Deploy & { createdBy: Owner; purged: boolean; live: boolean; previewUrl?: string }
+/** Viewer is one invitation on a restricted site. user is null until that address has logged in. */
+export type Viewer = { email: string; user: Owner | null; addedAt: string }
 export type Page<T> = { items: T[]; nextCursor?: string }
-export type SlugAvailability = { available: boolean; reason?: 'taken' | 'reserved' | 'invalid' }
+export type SlugAvailability = { available: boolean; reason?: 'taken' | 'reserved' | 'invalid'; suggestions?: string[] }
+export type SitePatch = { retention?: string; slug?: string; visibility?: Visibility }
 export type Token = { id: string; name: string; prefix: string; createdAt: string; lastUsedAt: string | null; expiresAt: string }
 export type NewToken = Token & { token: string }
 export type DeployAccepted = { deploy: Deploy; site: Site }
@@ -20,6 +31,7 @@ export type Instance = {
   retention: { default: string; presets: string[]; maxCustom: string; allowPinned: boolean }
   limits: { maxZipBytes: number; maxFiles: number; maxFileBytes: number; maxTotalBytes: number; maxSitesPerUser: number }
   tokens: { defaultTTL: string; maxTTL: string }
+  deploy: { keepHistory: number }
 }
 
 /**

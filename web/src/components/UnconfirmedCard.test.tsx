@@ -10,7 +10,7 @@ import UnconfirmedCard from './UnconfirmedCard'
 // cannot support, in both directions. Each test here is one state and the sentence it is entitled
 // to, and the doors it offers.
 
-const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a@example.com', name: 'Ada' }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a@example.com', name: 'Ada' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 
 const lost = 'The connection to the server was lost before its answer arrived.'
 

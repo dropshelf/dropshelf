@@ -13,6 +13,7 @@ const instance: Instance = {
   retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true },
   limits: { maxZipBytes: 1000, maxFiles: 3, maxFileBytes: 1000, maxTotalBytes: 1000, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
+  deploy: { keepHistory: 5 },
 }
 
 function stubAvailability(answers: Record<string, unknown>) {
@@ -58,7 +59,7 @@ test('shows the summary, checks availability live and deploys with slug and rete
   expect(await screen.findByText(/available/i)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('radio', { name: '30 days' }))
   await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '30d' })
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '30d', visibility: 'public', publish: true })
 })
 
 test('an empty slug means the server picks a name', async () => {
@@ -66,7 +67,7 @@ test('an empty slug means the server picks a name', async () => {
   const onDeploy = vi.fn()
   renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
   await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-  expect(onDeploy).toHaveBeenCalledWith({ slug: '', retention: '7d' })
+  expect(onDeploy).toHaveBeenCalledWith({ slug: '', retention: '7d', visibility: 'public', publish: true })
 })
 
 test('warns about a missing index.html and blocks over the limits', async () => {
@@ -143,7 +144,7 @@ test('a failed availability check says so and still allows the deploy', async ()
   await userEvent.type(slug, 'lunch')
   expect(await screen.findByText(/could not be checked/i)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '7d' })
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '7d', visibility: 'public', publish: true })
 })
 
 test('update mode locks the slug and hides retention', async () => {
@@ -155,7 +156,7 @@ test('update mode locks the slug and hides retention', async () => {
   expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   expect(screen.getByText(/retention .*unchanged.*clock/i)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Update' }))
-  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '' })
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '', visibility: 'public', publish: true })
 })
 
 test('discarding is offered next to the summary and beside the deploy button', async () => {
@@ -186,5 +187,72 @@ test('a name a previous attempt asked for is what the form starts from, and can 
   await userEvent.type(slug, 'lunch-votes')
   expect(await screen.findByText(/available/i)).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
-  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch-votes', retention: '7d' })
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch-votes', retention: '7d', visibility: 'public', publish: true })
+})
+
+test('a taken name offers the suggestions and one click takes it', async () => {
+  stubAvailability({ taken: { available: false, reason: 'taken', suggestions: ['taken-4', 'taken-27'] } })
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  const slug = screen.getByRole('textbox', { name: /site name/i })
+  await userEvent.type(slug, 'taken')
+  await screen.findByText(/already in use/i)
+  await userEvent.click(screen.getByRole('button', { name: 'Use taken-27' }))
+  expect(slug).toHaveValue('taken-27')
+  expect(await screen.findByText('Available')).toBeInTheDocument()
+})
+
+// A name that is free carries no suggestions, and a name the instance reserves is not one a number
+// on the end makes free, so neither is offered alternatives.
+test('a free name and a reserved one are offered nothing', async () => {
+  stubAvailability({ admin: { available: false, reason: 'reserved', suggestions: ['admin-4'] } })
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={() => {}} onDiscard={() => {}} />)
+  const slug = screen.getByRole('textbox', { name: /site name/i })
+  await userEvent.type(slug, 'lunch')
+  await screen.findByText('Available')
+  expect(screen.queryByText(/free instead/i)).not.toBeInTheDocument()
+
+  await userEvent.clear(slug)
+  await userEvent.type(slug, 'admin')
+  await screen.findByText(/reserved/i)
+  expect(screen.queryByText(/free instead/i)).not.toBeInTheDocument()
+})
+
+test('publish now is on by default, and visibility is public, and both reach the request', async () => {
+  stubAvailability({})
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  expect(screen.getByRole('checkbox', { name: /publish now/i })).toBeChecked()
+  expect(screen.getByRole('combobox', { name: /visibility/i })).toHaveValue('public')
+  await userEvent.click(screen.getByRole('checkbox', { name: /publish now/i }))
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: /visibility/i }), 'restricted')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith(expect.objectContaining({ publish: false, visibility: 'restricted' }))
+})
+
+// The defaults are the server's own, so a form nobody touches asks for exactly what omitting both
+// query parameters would have asked for.
+test('an untouched form asks for a published public site', async () => {
+  stubAvailability({})
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} onDeploy={onDeploy} onDiscard={() => {}} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: '', retention: '7d', visibility: 'public', publish: true })
+})
+
+test('the update form asks about publishing but not about visibility', () => {
+  renderApp(<DeployForm collection={files} instance={instance} lockedSlug="lunch" onDeploy={() => {}} onDiscard={() => {}} />)
+  expect(screen.getByRole('checkbox', { name: /publish now/i })).toBeInTheDocument()
+  expect(screen.queryByRole('combobox', { name: /visibility/i })).not.toBeInTheDocument()
+})
+
+// An update's visibility is the site's own and is changed on the site page, so the request carries
+// the default rather than a choice, and unticking publish still has to reach it.
+test('an unpublished update still carries the choice through', async () => {
+  stubAvailability({})
+  const onDeploy = vi.fn()
+  renderApp(<DeployForm collection={files} instance={instance} lockedSlug="lunch" onDeploy={onDeploy} onDiscard={() => {}} />)
+  await userEvent.click(screen.getByRole('checkbox', { name: /publish now/i }))
+  await userEvent.click(screen.getByRole('button', { name: 'Update' }))
+  expect(onDeploy).toHaveBeenCalledWith({ slug: 'lunch', retention: '', visibility: 'public', publish: false })
 })

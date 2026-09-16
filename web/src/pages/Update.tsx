@@ -112,7 +112,10 @@ export default function Update() {
           instance={instance.data}
           lockedSlug={slug}
           onDiscard={() => setCollection(null)}
-          onDeploy={(req) => void flow.start({ collection, ...req, redeploySlug: slug })}
+          // visibility is dropped rather than passed on: a site's visibility belongs to the site and
+          // is changed on its own page, so a redeploy never asks for one. The form still answers with
+          // its default, which is why it is overwritten here rather than trusted to be ignored.
+          onDeploy={(req) => void flow.start({ collection, ...req, visibility: undefined, redeploySlug: slug })}
         />
       )
     } else {

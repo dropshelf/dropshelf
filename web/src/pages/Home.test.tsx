@@ -8,9 +8,9 @@ import type { Deploy, Instance, Site } from '../api/types'
 import Home from './Home'
 import { renderApp } from '../test/render'
 
-const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' } }
+const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 } }
 
-const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a', name: 'A' }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 const deploy: Deploy = { id: 'D', status: 'live', fileCount: 1, totalBytes: 4, source: 'web', createdAt: '' }
 
 afterEach(() => vi.unstubAllGlobals())

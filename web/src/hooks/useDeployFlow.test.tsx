@@ -22,7 +22,7 @@ let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
 const files = summarize([{ path: 'index.html', file: new File(['x'], 'index.html') }])
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 const pending: Deploy = { id: 'D', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 1, site }
 const accepted: DeployAccepted = { deploy: pending, site }
@@ -58,7 +58,7 @@ test('runs zipping, uploading and publishing, then reports the live site', async
   vi.mocked(api).mockResolvedValueOnce(pending).mockResolvedValueOnce(live)
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   const done = result.current.phase
   if (done.name === 'done') {
@@ -94,7 +94,7 @@ test('names each phase while it is running and offers cancel for the first two o
 
   const many = summarize([1, 2, 3, 4].map((n) => ({ path: `${n}.html`, file: new File(['x'], `${n}.html`) })))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  act(() => void result.current.start({ collection: many, slug: '', retention: '7d' }))
+  act(() => void result.current.start({ collection: many, slug: '', retention: '7d', publish: true }))
 
   await waitFor(() => expect(result.current.phase).toEqual({ name: 'zipping', done: 0, total: 4 }))
   expect(result.current.canCancel).toBe(true)
@@ -121,7 +121,7 @@ test('a zip collection skips zipping and a redeploy posts to the site', async ()
   vi.mocked(api).mockResolvedValue(live)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   const zip = { kind: 'zip' as const, file: new File(['pk'], 's.zip', { type: 'application/zip' }) }
-  await act(() => result.current.start({ collection: zip, slug: 'lunch', retention: '', redeploySlug: 'lunch' }))
+  await act(() => result.current.start({ collection: zip, slug: 'lunch', retention: '', publish: true, redeploySlug: 'lunch' }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(zipFiles).not.toHaveBeenCalled()
   expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites/lunch/deploys')
@@ -134,7 +134,7 @@ test('a folder with no index.html carries the warning through to the result', as
   vi.mocked(api).mockResolvedValue(live)
   const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '' }))
+  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(result.current.phase).toMatchObject({ warnings: [expect.stringContaining('index.html')] })
   // Neither an empty slug nor an empty retention is sent as a parameter: the server picks both.
@@ -145,7 +145,7 @@ test('a failed deploy reports the server error', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue({ ...pending, status: 'failed', error: '5,412 files exceeds the limit of 5,000' })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('failed'))
   expect(result.current.phase).toMatchObject({ message: '5,412 files exceeds the limit of 5,000' })
 })
@@ -156,7 +156,7 @@ test('a deploy that was superseded while publishing is still a live site', async
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue({ ...live, status: 'superseded' })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(result.current.phase).toMatchObject({ warnings: [expect.stringContaining('replaced')] })
 })
@@ -167,7 +167,7 @@ test('a status this dashboard does not know ends the flow rather than polling on
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue({ ...pending, status: 'quarantined' as Deploy['status'] })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('failed'))
   expect(result.current.phase).toMatchObject({ message: expect.stringContaining('quarantined') })
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
@@ -181,7 +181,7 @@ test('a poll answer that is not a deploy stops watching rather than claiming a f
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue({})
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'), { timeout: 5000 })
   expect(result.current.phase).toMatchObject({
     // The deploy the 202 named, not the answer that could not be read: that id is still how the
@@ -195,7 +195,7 @@ test('a poll answer that is not a deploy stops watching rather than claiming a f
 test('a zip that fails reports its own error and never uploads', async () => {
   vi.mocked(zipFiles).mockRejectedValue(new Error('The zip worker failed.'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   expect(result.current.phase).toMatchObject({ name: 'failed', message: 'The zip worker failed.' })
   expect(upload).not.toHaveBeenCalled()
 })
@@ -209,7 +209,7 @@ test('cancel during zipping returns to idle and stops the worker', async () => {
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   let p!: Promise<void>
   act(() => {
-    p = result.current.start({ collection: files, slug: '', retention: '7d' })
+    p = result.current.start({ collection: files, slug: '', retention: '7d', publish: true })
   })
   await waitFor(() => expect(result.current.phase.name).toBe('zipping'))
   expect(result.current.canCancel).toBe(true)
@@ -230,7 +230,7 @@ test('cancel during upload returns to idle without an error', async () => {
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   let p!: Promise<void>
   act(() => {
-    p = result.current.start({ collection: files, slug: '', retention: '7d' })
+    p = result.current.start({ collection: files, slug: '', retention: '7d', publish: true })
   })
   await waitFor(() => expect(result.current.phase.name).toBe('uploading'))
   expect(result.current.canCancel).toBe(true)
@@ -250,7 +250,7 @@ test('while a deploy is in flight a stray drop on the page cannot navigate it aw
   expect(fireEvent.drop(document.body, { dataTransfer })).toBe(true)
   let p!: Promise<void>
   act(() => {
-    p = result.current.start({ collection: files, slug: '', retention: '7d' })
+    p = result.current.start({ collection: files, slug: '', retention: '7d', publish: true })
   })
   await waitFor(() => expect(result.current.phase.name).toBe('uploading'))
   expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
@@ -272,7 +272,7 @@ test('unmounting stops the flow', async () => {
     return new Promise((_, reject) => opts.signal?.addEventListener('abort', () => reject(new DOMException('x', 'AbortError'))))
   })
   const { result, unmount } = renderHook(() => useDeployFlow(), { wrapper })
-  act(() => void result.current.start({ collection: files, slug: '', retention: '7d' }))
+  act(() => void result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('uploading'))
   unmount()
   expect(signal?.aborted).toBe(true)
@@ -291,9 +291,9 @@ test('a second start supersedes the first', async () => {
     .mockImplementationOnce(async () => accepted)
   vi.mocked(api).mockResolvedValue(live)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  act(() => void result.current.start({ collection: files, slug: 'one', retention: '7d' }))
+  act(() => void result.current.start({ collection: files, slug: 'one', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('uploading'))
-  await act(() => result.current.start({ collection: files, slug: 'two', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'two', retention: '7d', publish: true }))
   expect(firstSignal?.aborted).toBe(true)
   // The first run rejects with its abort after the second has already finished, and its handler must
   // not put the flow back to idle over the second run's result.
@@ -311,7 +311,7 @@ test('reset stops a running deploy and clears the phase', async () => {
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   let p!: Promise<void>
   act(() => {
-    p = result.current.start({ collection: files, slug: '', retention: '7d' })
+    p = result.current.start({ collection: files, slug: '', retention: '7d', publish: true })
   })
   await waitFor(() => expect(result.current.phase.name).toBe('uploading'))
   act(() => result.current.reset())
@@ -335,7 +335,7 @@ test('a lost upload answer is unconfirmed and carries what the lookup saw', asyn
   vi.mocked(api).mockResolvedValue(site)
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(result.current.phase).toMatchObject({
     accepted: false,
@@ -359,7 +359,7 @@ test('no site of that name is recorded as an absence, not as an upload that neve
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Not Found', status: 404 }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'missing' } }))
 })
 
@@ -371,7 +371,7 @@ test('a site of that name owned by somebody else is marked as theirs', async () 
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockResolvedValue({ ...site, owner: { id: 'B', email: 'b', name: 'Bo' } })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'theirs' } }))
 })
 
@@ -382,7 +382,7 @@ test('a site of that name owned by the reader is marked as yours and settles not
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockResolvedValue(site)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'yours' } }))
 })
 
@@ -392,7 +392,7 @@ test('a lookup that could not be answered leaves the question open', async () =>
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockRejectedValue(new TypeError('Failed to fetch'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
   expect(result.current.phase).toMatchObject({ lookup: { reason: expect.stringContaining('Failed to fetch') } })
 })
@@ -403,7 +403,7 @@ test('a deploy with a generated name has nothing to look up and asks nothing', a
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'skipped' }, slug: '' }))
   expect(api).not.toHaveBeenCalled()
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
@@ -415,7 +415,7 @@ test('an unreadable acceptance is an acceptance, and the phase says so', async (
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
   vi.mocked(api).mockResolvedValue(site)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(result.current.phase).toMatchObject({ accepted: true })
 })
@@ -427,7 +427,7 @@ test('a cancel after the archive was sent is unconfirmed rather than idle', asyn
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The upload was cancelled after the whole archive had been sent.', false))
   vi.mocked(api).mockResolvedValue(site)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unconfirmed'))
   expect(result.current.phase).toMatchObject({ reason: expect.stringContaining('cancelled after the whole archive') })
 })
@@ -441,7 +441,7 @@ test('a redeploy with no answer skips the lookup and refreshes the site it was f
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '', redeploySlug: 'lunch' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: true, redeploySlug: 'lunch' }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', redeploy: true, slug: 'lunch', lookup: { state: 'skipped' } }))
   expect(api).not.toHaveBeenCalled()
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
@@ -460,7 +460,7 @@ test('recheck asks about the site again and never uploads twice', async () => {
   expect(result.current.phase.name).toBe('idle')
   expect(api).not.toHaveBeenCalled()
 
-  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
 
   vi.mocked(api).mockResolvedValueOnce(site)
@@ -475,7 +475,7 @@ test('recheck asks about the site again and never uploads twice', async () => {
 test('a refusal the server wrote is still a failure', async () => {
   vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: 'x', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: 'x', retention: '7d', publish: true }))
   expect(result.current.phase).toMatchObject({ name: 'failed', message: 'Another live site uses this name.' })
   expect(api).not.toHaveBeenCalled()
 })
@@ -487,7 +487,7 @@ test('a stray drop cannot navigate away the card that holds an unconfirmed uploa
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   const dataTransfer = { types: ['Files'] }
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unconfirmed'))
   // dispatchEvent answers false for an event whose default was prevented.
   expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
@@ -504,7 +504,7 @@ test('a poll that fails once is retried', async () => {
     .mockRejectedValueOnce(new ApiError({ type: 'about:blank', title: 'Bad Gateway', status: 502 }))
     .mockResolvedValueOnce(live)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(vi.mocked(api)).toHaveBeenCalledTimes(2)
 })
@@ -516,7 +516,7 @@ test('a poll that keeps failing stops watching rather than claiming a failure', 
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockRejectedValue(new TypeError('Failed to fetch'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   expect(result.current.phase).toMatchObject({
     deploy: { id: 'D', status: 'pending' },
@@ -533,7 +533,7 @@ test('a poll refused with a problem document is not retried and still claims no 
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   expect(result.current.phase).toMatchObject({ deploy: { id: 'D' }, reason: 'Your session has ended.' })
   expect(vi.mocked(api)).toHaveBeenCalledTimes(1)
@@ -552,7 +552,7 @@ test('resume watches the same deploy again and reports the site it finds', async
   expect(result.current.phase.name).toBe('idle')
   expect(api).not.toHaveBeenCalled()
 
-  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   // The warnings this deploy collected are carried through, so whichever page resumes can render the
   // result exactly as it would have if the poll had never been interrupted.
@@ -575,7 +575,7 @@ test('a stray drop cannot navigate away the card that holds an unwatched deploy 
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   const dataTransfer = { types: ['Files'] }
-  await act(() => result.current.start({ collection: files, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   // dispatchEvent answers false for an event whose default was prevented.
   expect(fireEvent.dragOver(document.body, { dataTransfer })).toBe(false)
@@ -592,7 +592,7 @@ test('resume does not write into the warnings held in the phase it was rendered 
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
   const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
-  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d' }))
+  await act(() => result.current.start({ collection: noIndex, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   const held = result.current.phase.name === 'unwatched' ? result.current.phase.warnings : []
   expect(held).toHaveLength(1)
@@ -604,4 +604,51 @@ test('resume does not write into the warnings held in the phase it was rendered 
   // The array the card was rendered with is untouched, so a second look at that same card would not
   // start from a warning the first look appended.
   expect(held).toHaveLength(1)
+})
+
+// The query string is the whole of what the two new controls do, so each is asserted as the
+// parameter it becomes rather than as a value that was passed along.
+test('a restricted draft asks for both parameters, and the defaults ask for neither', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockResolvedValue(live)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', visibility: 'restricted', publish: false }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d&visibility=restricted&publish=false')
+
+  // public and publish are the server's own defaults, so asking for them explicitly would be a
+  // different request that says the same thing.
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', visibility: 'public', publish: true }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d')
+})
+
+test('a redeploy kept as a draft says so in the query, and a published one sends nothing', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockResolvedValue(live)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: false, redeploySlug: 'lunch votes' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites/lunch%20votes/deploys?publish=false')
+
+  await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: true, redeploySlug: 'lunch votes' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/sites/lunch%20votes/deploys')
+})
+
+// ready is a deploy that finished and was not published. It is an outcome and not a failure, so the
+// flow stops on it the way it stops on live, and the card is what tells the two apart.
+test('a deploy that finishes as a draft ends the watch in done, not in failed', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  const ready: Deploy = { ...pending, status: 'ready', fileCount: 1, totalBytes: 1, site }
+  vi.mocked(api).mockResolvedValue(ready)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: false }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  const done = result.current.phase
+  if (done.name === 'done') {
+    expect(done.deploy.status).toBe('ready')
+    // The superseded warning is not a draft's: nothing replaced it, because it never went live.
+    expect(done.warnings).toEqual([])
+  }
 })

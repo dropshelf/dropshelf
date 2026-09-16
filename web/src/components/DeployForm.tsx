@@ -1,13 +1,14 @@
 import { useEffect, useId, useState } from 'react'
 import { useSlugAvailability } from '../api/queries'
-import type { Instance } from '../api/types'
+import type { Instance, Visibility } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { formatBytes, formatCount } from '../lib/format'
 import { SLUG_RULE, slugShape } from '../lib/slug'
 import Button from './ui/Button'
 import RetentionSelector from './RetentionSelector'
+import Suggestions from './Suggestions'
 
-export type DeployRequest = { slug: string; retention: string }
+export type DeployRequest = { slug: string; retention: string; visibility: Visibility; publish: boolean }
 
 type Props = {
   collection: Collection
@@ -77,6 +78,12 @@ export default function DeployForm({ collection, instance, initialSlug, lockedSl
   const id = useId()
   const [slug, setSlug] = useState(initialSlug ?? '')
   const [retention, setRetention] = useState(instance.retention.default)
+  // Both start at the server's own defaults, so a form nobody touches asks for what omitting the two
+  // query parameters would have asked for. The update form does not ask about visibility, because a
+  // site's visibility belongs to the site and is changed on its own page; the request still carries
+  // this default, and Update drops it rather than sending a choice nobody made.
+  const [visibility, setVisibility] = useState<Visibility>('public')
+  const [publish, setPublish] = useState(true)
 
   // One derived flag, so that an update and a deploy cannot disagree about which form this is.
   const locked = lockedSlug ?? null
@@ -110,7 +117,7 @@ export default function DeployForm({ collection, instance, initialSlug, lockedSl
       onSubmit={(e) => {
         e.preventDefault()
         // The guard is here as well as on the button because a form submits on Enter in any field.
-        if (canDeploy) onDeploy({ slug: locked ?? slug, retention: locked === null ? retention : '' })
+        if (canDeploy) onDeploy({ slug: locked ?? slug, retention: locked === null ? retention : '', visibility, publish })
       }}
     >
       <div className="flex items-baseline justify-between gap-4">
@@ -168,10 +175,28 @@ export default function DeployForm({ collection, instance, initialSlug, lockedSl
             <p id={`${id}-note`} aria-live="polite" className={`min-h-5 text-sm ${note ? tones[note.tone] : ''}`}>
               {note?.text ?? ''}
             </p>
+            {/* Only under a taken name, and only once the field has settled: the alternatives are
+                built from the name that was asked about, so offering the previous name's while this
+                one is still being checked would fill the field with the wrong thing. A reserved name
+                gets none, because a number on the end does not make a reserved word free. */}
+            {check.data?.reason === 'taken' && settled && <Suggestions suggestions={check.data.suggestions ?? []} onPick={setSlug} />}
           </div>
           <RetentionSelector value={retention} onChange={setRetention} rules={instance.retention} idPrefix={id} />
+          <div>
+            <label htmlFor={`${id}-visibility`} className="text-sm font-medium">Visibility</label>
+            <select id={`${id}-visibility`} value={visibility} onChange={(e) => setVisibility(e.target.value as Visibility)} className="mt-1 block rounded border border-gray-300 px-2 py-1 text-sm">
+              <option value="public">Public: every member can open it</option>
+              <option value="restricted">Restricted: only people you add</option>
+              <option value="private">Private: only you and admins</option>
+            </select>
+          </div>
         </>
       )}
+
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={publish} onChange={(e) => setPublish(e.target.checked)} />
+        Publish now. Unticked, this upload is kept as a draft you can preview and publish from the site page.
+      </label>
 
       <div className="flex gap-2">
         <Button type="submit" disabled={!canDeploy}>{locked !== null ? 'Update' : 'Deploy'}</Button>

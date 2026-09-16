@@ -19,9 +19,9 @@ import { zipFiles } from '../lib/zip'
 import Home from './Home'
 import { renderApp } from '../test/render'
 
-const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' } }
+const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.localhost', retention: { default: '7d', presets: ['1d', '7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 } }
 
-const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a', name: 'A' }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'http://lunch.drop.localhost:8080', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 const pending: Deploy = { id: 'dep_7', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const accepted: DeployAccepted = { deploy: pending, site }
 const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 4, site }
@@ -229,4 +229,24 @@ test('a deploy the poll gave up on can be picked back up from the page', async (
   expect(screen.getByText('1 file, 4 B')).toBeInTheDocument()
   expect(upload).toHaveBeenCalledTimes(1)
   expect(String(vi.mocked(fetch).mock.calls.at(-1)?.[0])).toBe(`/api/v1/deploys/${pending.id}?wait=25s`)
+})
+
+// The whole chain the form's two new controls travel: what the reader ticks becomes a query
+// parameter on the upload, and the draft the server answers with becomes a card that offers the site
+// page instead of the address.
+test('unticking publish and choosing restricted reaches the upload, and a draft says so on screen', async () => {
+  const ready: Deploy = { ...pending, status: 'ready', fileCount: 1, totalBytes: 4, site }
+  vi.mocked(upload).mockResolvedValue({ deploy: pending, site })
+  poll = () => Promise.resolve(new Response(JSON.stringify(ready)))
+  await collect()
+  await named('lunch')
+
+  await userEvent.click(screen.getByRole('checkbox', { name: /publish now/i }))
+  await userEvent.selectOptions(screen.getByRole('combobox', { name: /visibility/i }), 'restricted')
+  await userEvent.click(screen.getByRole('button', { name: 'Deploy' }))
+
+  expect(await screen.findByText(/uploaded as a draft/i)).toBeInTheDocument()
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d&visibility=restricted&publish=false')
+  expect(screen.getByRole('link', { name: /publish it from the site page/i })).toHaveAttribute('href', '/sites/lunch')
+  expect(screen.queryByRole('link', { name: /open in a new tab/i })).not.toBeInTheDocument()
 })
