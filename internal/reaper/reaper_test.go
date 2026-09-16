@@ -109,6 +109,9 @@ func TestExpireThenPurge(t *testing.T) {
 	past := e.now.Add(-time.Minute)
 	s := e.site(t, "old", &past)
 	require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{SiteID: s.ID, Email: "v@example.com", AddedBy: "U", AddedAt: e.now}))
+	require.NoError(t, e.st.Social().Like(ctx, s.ID, "U", e.now))
+	require.NoError(t, e.st.Social().Bookmark(ctx, s.ID, "U", e.now))
+	require.NoError(t, e.st.Social().AddComment(ctx, &store.Comment{ID: "C1", SiteID: s.ID, UserID: "U", Body: "hello", CreatedAt: e.now}))
 	d := e.deployWithObjects(t, s, "D1", store.DeployLive, nil)
 	e.serving(t, s, d)
 	future := e.now.Add(time.Hour)
@@ -139,6 +142,15 @@ func TestExpireThenPurge(t *testing.T) {
 	grants, err := e.st.Grants().ListBySite(ctx, s.ID)
 	require.NoError(t, err)
 	require.Empty(t, grants, "the purge takes the grants with the site")
+	// The comment listing is the assertion that the reactions went, because it is the only one of the
+	// three that does not read through the sites table: the site row is gone by now, so a summary
+	// would answer with zeroes whether the rows had been deleted or not.
+	comments, err := e.st.Social().ListComments(ctx, s.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, comments.Items, "the purge takes the reactions with the site")
+	sum, err := e.st.Social().Summaries(ctx, []string{s.ID}, "U")
+	require.NoError(t, err)
+	require.Equal(t, store.SocialSummary{}, sum[s.ID])
 }
 
 // A site that expired this tick is a 404 on this replica at once, but the other replicas still hold

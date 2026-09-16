@@ -68,8 +68,8 @@ in this repository.
   renders it. `GET /llms.txt` points at the other two.
 
 The whole lifecycle is three calls with a personal access token. Further down, the guide gives
-drafts, versions and preview a section of their own, and covers rename and visibility alongside
-retention and deletion:
+drafts, versions and preview a section of their own, another to likes, comments and bookmarks, and
+covers rename, visibility and a member's profile alongside retention and deletion:
 
 ```bash
 curl -sS -X POST "$DROPSHELF_URL/api/v1/sites?slug=lunch-votes&retention=30d" \
@@ -146,6 +146,17 @@ holding them died, and deletes the objects of finished versions beyond the newes
 Every step claims its rows with a leased `UPDATE ... RETURNING`, so several replicas can run the
 reaper without doing each other's work twice.
 
+**People.** Every member has a profile page: their picture, a short bio, their sites as the member
+asking may see them, and, on your own page, the sites you have bookmarked. Any member who can see a
+site can like it, comment on it and bookmark it, through routes that resolve the site the way the
+rest of the API does, so a site you may not see answers them as though it did not exist. Likes and
+comment counts belong to the site and are visible to everyone who can see it; a bookmark is private
+to the member who made it, is listed by a route that reads the session and takes no member id at
+all, and appears in nobody else's answer. An uploaded profile picture is one object per member under
+`users/` in the bucket, raster only, replaced in place, and served by the control plane to signed-in
+callers rather than read from the bucket by a browser. The design is
+`docs/design/2026-09-14-visibility-versions-and-people.md`.
+
 The full design, including the decision log and everything v0 deliberately does not do, is
 `docs/design/2026-09-05-architecture-and-v0.md`.
 
@@ -162,7 +173,10 @@ The defences that carry the most weight, in order:
   `SameSite=Lax` cookie flows from `evil.drop.example.com` to `drop.example.com` and contributes
   nothing. Every unsafe request without a bearer token must carry an `Origin` equal to the control
   plane's; an absent `Origin` may fall back to `Sec-Fetch-Site: same-origin` and nothing else. Form
-  content types are rejected with 415.
+  content types are rejected with 415. What a write may declare is JSON, zip and the three raster
+  image types the avatar upload takes, and admitting those three costs nothing: the origin check has
+  already run by then, and an image type is not one an HTML form can send, so a cross-origin page
+  asking for one needs a preflight that this API, which sends no CORS headers at all, never grants.
 - **Frame protection on the control plane,** and none on site hosts.
 - **Two cookies, one of them `__Host-` prefixed,** with the kind bound into the encryption so a
   visitor cookie cannot be presented as a session cookie.
@@ -181,6 +195,13 @@ The defences that carry the most weight, in order:
 - **Zip handling** caps the compressed size, the per-file and total uncompressed size and the entry
   count, runs structural checks before answering 202, and rejects encrypted entries, unsupported
   compression methods and the reserved `_dropshelf/` prefix.
+- **Comments and bios are text.** Trimmed, capped in bytes by `social.maxCommentBytes` and
+  `profiles.maxBioBytes`, stored as given and rendered as text. Control characters other than a
+  newline, a carriage return and a tab are refused.
+- **Avatars are raster only and sniffed.** PNG, JPEG or WebP, decided by the bytes rather than by
+  what the upload declared, one object per member, served with `nosniff` and `private` caching so a
+  shared cache cannot hand one member's picture to another. SVG is refused because it is a script
+  container.
 - **The container** is distroless, non-root, has a read-only root filesystem and no shell, and
   `govulncheck` runs in CI against the pinned toolchain.
 

@@ -13,8 +13,10 @@ Open the instance address, for example `https://drop.example.com`. If you have n
 short page headed **dropshelf** with the line "Sign in to deploy and manage sites." and a **Sign in**
 button, which sends you to your organisation's identity provider and back.
 
-Once you are in, the header carries the product name, your name or email with your avatar, and an
-**Account menu** holding **Tokens**, **Documentation** and **Sign out**.
+Once you are in, the header carries the product name, your name or email with your picture, and an
+**Account menu** holding **Profile**, **Tokens**, **Documentation** and **Sign out**. The picture is
+the one you uploaded if you have, and your identity provider's if you have not; with neither, the
+header shows the first two letters of your name or address instead.
 
 Two things you may see instead:
 
@@ -22,9 +24,9 @@ Two things you may see instead:
   reach it is an admin here, and every site is open to them." That instance is configured with no
   identity provider, so everything you do is done as one shared local account and every site is
   readable by anyone who can reach the service. It is meant for a laptop or a trusted network. The
-  account menu there holds **Tokens** and **Documentation** and no **Sign out**, because there is
-  nothing to sign out of: there is no session to end, and pressing it would return you to the same
-  page as the same shared account.
+  account menu there holds **Profile**, **Tokens** and **Documentation** and no **Sign out**, because
+  there is nothing to sign out of: there is no session to end, and pressing it would return you to
+  the same page as the same shared account.
 - **A page saying your account could not be loaded,** with a **Try again** button. That is the
   server failing to answer, not a rejected sign-in. If the answer says the credential could not be
   checked, the session is fine and retrying in a moment is the right move.
@@ -219,16 +221,23 @@ somebody else's site, the card says so, and the name field is what to change.
 This is not a failure. The server has the deploy and will finish it. The card names the deploy id
 and the site so you can go and look, and offers **Check again**, which asks about that same deploy
 rather than uploading anything again, and **Start over**. Two things are worth knowing. The deploy id
-lives only on that page: no v0 screen lists deploys, so closing the tab loses it. And if the reason
-the page cannot read the deploy is that the server answered 404 for that id, **Check again** will
-answer 404 again. A live deploy is visible as the site itself, so this only really matters for a
-deploy that ends up failing.
+lives only on that page, so closing the tab loses it, and how much that costs depends on what becomes
+of the site. For a deploy of a site that is still there the id is a convenience: the site's own page
+lists every version of that site, an uploading one and a failed one with its reason among them. The
+case where the id is the only handle left is a first deploy that fails, because a failed first deploy
+takes its site with it. The name is freed the moment the deploy fails, so the site's page then reads
+exactly like a name nobody has used, and nothing on any screen names that deploy any more. **Check
+again** still answers for it while its rows last, which is until the server purges the deleted site.
+And if the reason the page cannot read the deploy is that the server answered 404 for that id,
+**Check again** will answer 404 again.
 
 ## Your sites
 
 Below the drop zone is a table headed **Your sites**, with a **Search sites** box that filters by
 name, and a **Load more** button when there are more rows than one page. The columns are **Site**,
-**Size**, **Files**, **Expiry**, **Last deploy** and the actions.
+**Size**, **Files**, **Expiry**, **Last deploy**, **Reactions** and the actions. The Reactions cell
+holds the like and bookmark toggles described under the site page below, on every row you can see
+rather than on your own alone.
 
 With nothing to show it says "No sites yet. A drop site is a folder of static files served at its own
 address for as long as you keep it. Drop one above to start.", or "No sites match that name." when a
@@ -294,16 +303,27 @@ are 404s, and neither reloads itself.
 ### The site page
 
 Every row carries a **Details** link beside the address, and it opens that site's own page: the
-address, who owns it, the expiry and when it last published, and below that the versions. Anyone who
-can see the site can open the page. Rename, visibility and the version actions appear only if the
-site is yours or you are an admin, which is the same split the server makes: it refuses those actions
-to everyone else, so offering them would be offering something that cannot work. **Rename** and
-**Upload a new version** sit under the heading, the second going to the same update page the list's
-**Update** button opens. **Back to your sites** returns you to the list.
+address, who owns it, the expiry and when it last published, and below that the versions and the
+comments. Anyone who can see the site can open the page. Rename, visibility and the version actions
+appear only if the site is yours or you are an admin, which is the same split the server makes: it
+refuses those actions to everyone else, so offering them would be offering something that cannot
+work. **Rename** and **Upload a new version** sit under the heading, the second going to the same
+update page the list's **Update** button opens. **Back to your sites** returns you to the list.
 
 A site you may not see reads the same as one that is not there: "There is no site called `<name>`
 that you can see. It may have been deleted, expired, renamed or made private." The page names all
 four, because the server does not tell it which of them happened.
+
+**Like** and **Bookmark** sit on that page under the site's name and owner, and in the Reactions cell
+of every row of the sites list as well. Both
+are toggles, and neither is a manager's: anyone who can see the site can press them. **Like** carries
+the count, which is everyone's, and reads **Liked** once yours is in it. The number does not move
+until the server has answered, because two people can like at once and a guessed number is a number
+no other screen agrees with. **Bookmark** carries no count, because a bookmark is yours alone: nobody
+else's screen shows that you made one, and there is no request anyone can send that lists somebody
+else's. A press the server refuses leaves the button as it was, with a sentence beside it saying why,
+which is the honest thing to show when the last thing on screen is still the last thing the server
+said.
 
 **Rename** opens a dialog headed "Rename `<name>`", with "The old address stops working at once;
 anyone can take the old name." under it. The **New name** field checks as you type exactly as the
@@ -341,6 +361,25 @@ older one to go back to." where the operator keeps none. Beyond that count the f
 a grace period later, and the row stays behind saying **No longer available**, which is history
 rather than an error. Such a version can be neither previewed nor made live.
 
+**Comments** is the last section of the page, and it is everyone's: anyone who can see the site reads
+the thread and can add to it, and what you write is visible to all of them. Comments are listed
+oldest first, each with its author's name or address and how long ago it was written, with a **Load
+more** button when there are more than one page of them. With none it says "Nobody has commented
+yet."
+
+The box is labelled **Add a comment** and **Post** sends it. Under the box a line counts what you
+have typed, "128 of 4096 bytes. Accented and non-Latin letters take more than one byte each.",
+because the limit is a number of bytes and not of characters: a Norwegian or Japanese comment reaches
+it sooner than an English one of the same length. The count is taken after surrounding space is
+trimmed, which is what the server stores, and 4096 is the default; your instance may set another. Go
+over it and the line turns red, **Post** is unavailable, and a sentence says by how many bytes. A
+comment is plain text and nothing interprets it: line breaks and tabs are kept, and other characters
+that do nothing a reader can see are refused.
+
+**Delete** appears on a comment you wrote, and on every comment under a site of yours; an admin sees
+it on every comment anywhere. That is the same rule the server applies, so a Delete on screen is
+never one that would be refused. A deleted comment is gone rather than hidden.
+
 ### Tokens
 
 **Tokens** in the account menu opens **Personal access tokens**: "A token lets a script or an agent
@@ -369,6 +408,54 @@ working at once. This cannot be undone.", and the confirming button names the to
 
 A token can do almost everything you can: deploy, redeploy, change retention, delete, read any
 site's metadata, and open a site. It cannot create or revoke tokens; that needs a session.
+
+## Your profile
+
+**Profile** in the account menu opens your own page. Every member has one, and any member may read
+any other's, so what you put there is for the whole instance. Getting to somebody else's is thin in
+this version: an admin looking at all sites reaches an owner's page from their address in the
+**Owner** column, which is a link, and otherwise the only page linked from anywhere is your own.
+
+The page leads with the member's picture, name and address, and on somebody else's page their bio is
+under those and nothing on it can be changed. On your own page the bio is in the form below instead,
+with the two things that are yours to change.
+
+**Bio** is a box with **Save bio** under it, and a line counting what you have typed, "0 of 1024
+bytes. Accented and non-Latin letters take more than one byte each." As with a comment, the limit is
+in bytes rather than characters and the count is taken after surrounding space is trimmed, 1024 is
+the default and your instance may set another, and going over turns the line red and takes **Save
+bio** away until you are back under it. A saved bio is shown as text on your page to anyone who
+opens it.
+
+**Upload a picture** is a file chooser, and under it the rule: "PNG, JPEG or WebP, up to 2 MB." Those
+are the instance's own numbers, read from the server rather than written into this page. Three things
+are worth knowing about it. The type is decided by what is actually in the file and not by its name
+or by what your browser declares, so a renamed file is refused with a message saying what the bytes
+look like. An SVG is refused whatever it is called, deliberately, because an SVG can carry a script.
+And a picture is one file per member: uploading again replaces the one before it, everywhere it is
+shown, with no trace of the old one. While the upload is in flight the chooser is unavailable and the
+page says "Uploading your picture". **Remove picture** appears once you have uploaded one, and takes
+you back to whatever your identity provider supplies, or to your initials if it supplies nothing;
+there is no button to remove the identity provider's own picture, because it is not this instance's
+to remove.
+
+Under those is **Sites**, that member's sites in the same table as everywhere else, with a **Search
+sites** box of its own. What it shows is what **you** may see, not what its owner sees: their public
+sites and the restricted ones you were invited to, never their private ones, unless you are an admin,
+who sees every site on the instance. So a member with sites you cannot open reads as "This member has
+no sites you can see.", which is the sentence for both a member with nothing and a member with
+nothing for you.
+
+**Your bookmarks** follows, on your own page and nowhere else. A bookmark is private: it is listed by
+asking the server for your own bookmarks, a request that carries no member id at all, so there is no
+way for anyone to ask for somebody else's. With none it says "You have not bookmarked anything yet."
+The list holds only sites you can still open, so a site that has been deleted, has expired, or whose
+owner has made it private simply drops out of it rather than sitting there as a name you can do
+nothing with. Nothing announces it. A site whose owner shares it with you again is back in the list
+next time you open it, because the bookmark was never removed, only left out; a site that was deleted
+does not come back, since its rows go when the server purges it.
+
+An address that is not a member's answers "There is no member with that id."
 
 ## Keyboard and screen readers
 

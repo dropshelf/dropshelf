@@ -62,7 +62,7 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 				// next, and the publish route is addressed by the site's slug: a draft that carried no
 				// site would leave a client holding a deploy id and no name to send it to.
 				if d.Status == store.DeployLive || d.Status == store.DeploySuperseded || d.Status == store.DeployReady {
-					s := newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site)
+					s := h.repr(r).site(r.Context(), site)
 					repr.Site = &s
 				}
 			case !errors.Is(err, store.ErrNotFound):

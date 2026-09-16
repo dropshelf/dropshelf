@@ -51,7 +51,7 @@ func (h *handlers) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	b := newReprBuilder(h.Store, h.SiteURL)
+	b := h.repr(r)
 	out := PageRepr[VersionRepr]{Items: make([]VersionRepr, 0, len(deps))}
 	for i := range deps {
 		out.Items = append(out.Items, b.version(r.Context(), site, &deps[i]))
@@ -89,5 +89,5 @@ func (h *handlers) publishVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), fresh))
+	writeJSON(w, http.StatusOK, h.repr(r).site(r.Context(), fresh))
 }

@@ -69,6 +69,27 @@ curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys/$DEPLOY_ID/pub
 
 The answer is the site with `currentDeploy` now that version. A `410` means the version's files have been purged: the instance keeps a fixed number of versions per site, `deploy.keepHistory` in `GET /api/v1/instance`.
 
+## Likes, comments and bookmarks
+
+Every site answer carries a `social` block: `likes` and `comments` are everyone's counts, `likedByMe` and `bookmarkedByMe` are about you. Likes and comments are visible to everyone who can see the site; a bookmark is yours alone and appears in nobody else's answer.
+
+```bash
+curl -sS -X PUT "$DROPSHELF_URL/api/v1/sites/lunch-votes/like" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+curl -sS -X DELETE "$DROPSHELF_URL/api/v1/sites/lunch-votes/like" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+
+curl -sS -X PUT "$DROPSHELF_URL/api/v1/sites/lunch-votes/bookmark" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+
+curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/comments" \
+  -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
+  -d '{"body":"The numbers on slide 3 are from the old export."}'
+
+curl -sS "$DROPSHELF_URL/api/v1/sites/lunch-votes/comments" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+
+curl -sS "$DROPSHELF_URL/api/v1/me/bookmarks" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+The two `PUT`s are idempotent and take no body, and so does `DELETE`; a browser client on the session cookie still sends `Content-Type: application/json` on them, because the CSRF check requires a declared media type on `PUT`. A comment is text, trimmed, and at most `social.maxCommentBytes` bytes, which `GET /api/v1/instance` reports; nothing interprets what you write. `DELETE /api/v1/sites/{slug}/comments/{id}` removes one, and the author, the site's owner and an admin may. `GET /api/v1/me/bookmarks` is your own list, newest first, and a site you may no longer see drops out of it.
+
 ## Change retention, delete, look around
 
 ```bash
@@ -90,6 +111,8 @@ curl -sS "$DROPSHELF_URL/api/v1/sites?q=lunch" -H "Authorization: Bearer $DROPSH
 
 curl -sS "$DROPSHELF_URL/api/v1/slugs/lunch-votes" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
+
+A member's profile and sites are at `GET /api/v1/users/{id}` and `GET /api/v1/users/{id}/sites`; the id is the one in a site's `owner`. Your own bio is `PATCH /api/v1/me` with `{"bio":"..."}`.
 
 A site is `public` unless you say otherwise: pass `visibility=private` or `visibility=restricted` on the upload, or PATCH it later. A restricted site is visible to its owner, admins and the addresses you add under `viewers`. A private or restricted site you may not see answers 404, the same as an unknown name.
 

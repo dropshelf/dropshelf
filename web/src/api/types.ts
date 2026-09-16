@@ -2,12 +2,27 @@
 // generates from its own route table, so this file is a transcription of the server's contract and
 // not a place to invent fields.
 
-export type User = { id: string; email: string; name: string; picture?: string; admin: boolean }
+export type User = { id: string; email: string; name: string; picture?: string; admin: boolean; bio: string; avatarUrl: string | null }
 export type Owner = { id: string; email: string; name: string }
+/**
+ * Profile is a member as anyone may see them. picture is the identity provider's URL and avatarUrl
+ * the uploaded one; the dashboard prefers the second, which is why avatarUrl is null rather than
+ * absent when nothing has been uploaded: "absent" and "none uploaded" have to be one answer for that
+ * choice to be made in one place.
+ */
+export type Profile = { id: string; email: string; name: string; picture?: string; avatarUrl: string | null; bio: string; siteCount: number; createdAt: string }
+/**
+ * Social is what a site says about reactions. likes and comments are everyone's and are the server's
+ * to say, because two people can react at once; likedByMe and bookmarkedByMe are about the member who
+ * asked. A bookmark appears in nobody else's answer, so this is the only place it is ever seen.
+ */
+export type Social = { likes: number; comments: number; likedByMe: boolean; bookmarkedByMe: boolean }
+/** Comment is one remark on a site. body is text and nothing here interprets it. */
+export type Comment = { id: string; author: Owner; body: string; createdAt: string }
 export type Visibility = 'public' | 'private' | 'restricted'
 export type DeployStatus = 'pending' | 'live' | 'ready' | 'superseded' | 'failed'
 export type Deploy = { id: string; status: DeployStatus; fileCount: number; totalBytes: number; source: 'web' | 'api'; error?: string; createdAt: string; finishedAt?: string | null; site?: Site }
-export type Site = { slug: string; url: string; owner: Owner; visibility: Visibility; retention: string; expiresAt: string | null; currentDeploy: Deploy | null; createdAt: string; updatedAt: string }
+export type Site = { slug: string; url: string; owner: Owner; visibility: Visibility; social: Social; retention: string; expiresAt: string | null; currentDeploy: Deploy | null; createdAt: string; updatedAt: string }
 /**
  * Version is one deploy as the site's history shows it. previewUrl is the server's own address for
  * looking at that version, the site host plus /_dropshelf/preview/<id>, and it is absent when the
@@ -32,6 +47,11 @@ export type Instance = {
   limits: { maxZipBytes: number; maxFiles: number; maxFileBytes: number; maxTotalBytes: number; maxSitesPerUser: number }
   tokens: { defaultTTL: string; maxTTL: string }
   deploy: { keepHistory: number }
+  // The same caps the routes enforce, read from the same configuration, so a form can refuse what
+  // the server would refuse before anyone waits for the refusal. Both comment and bio caps are in
+  // bytes, not characters.
+  social: { maxCommentBytes: number }
+  profiles: { maxAvatarBytes: number; maxBioBytes: number }
 }
 
 /**

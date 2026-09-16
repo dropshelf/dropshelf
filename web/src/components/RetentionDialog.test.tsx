@@ -11,8 +11,8 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
-const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.example.com', retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 } }
+const site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const instance = { version: 't', authProvider: 'none', baseDomain: 'drop.example.com', retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 }, social: { maxCommentBytes: 4096 }, profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 } }
 
 test('saves the new retention with PATCH', async () => {
   const bodies: unknown[] = []

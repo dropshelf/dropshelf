@@ -5,6 +5,7 @@ import { useInstance, useMe } from './api/queries'
 import Banner from './components/Banner'
 import Header from './components/Header'
 import Home from './pages/Home'
+import Profile from './pages/Profile'
 import SignedOut from './pages/SignedOut'
 import Site from './pages/Site'
 import Tokens from './pages/Tokens'
@@ -83,6 +84,7 @@ export default function App() {
         <Route path="tokens" element={<Tokens />} />
         <Route path="sites/:slug" element={<Site />} />
         <Route path="sites/:slug/update" element={<Update />} />
+        <Route path="users/:id" element={<Profile />} />
         <Route
           path="*"
           element={

@@ -1,6 +1,6 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from './client'
-import type { Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { ApiError, api, problemOf } from './client'
+import type { Comment, Instance, NewToken, Page, Profile, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -11,6 +11,10 @@ export const keys = {
   slug: (slug: string) => ['slug', slug] as const,
   versions: (slug: string) => ['versions', slug] as const,
   viewers: (slug: string) => ['viewers', slug] as const,
+  comments: (slug: string) => ['comments', slug] as const,
+  bookmarks: ['bookmarks'] as const,
+  user: (id: string) => ['user', id] as const,
+  userSites: (id: string, q: string) => ['userSites', id, q] as const,
 }
 
 const enc = encodeURIComponent
@@ -37,11 +41,16 @@ export function useInstance() {
  * screen. The answers this actually fails with are a 401, which is a lost session that no number of
  * retries recovers, a 400 for a cursor the store did not issue, and a 503 from the store, and the
  * list puts all three in front of the reader with a Try again rather than making them wait.
+ *
+ * enabled is how the list asks this and nothing else. SitesList shows one of three listings and the
+ * three hooks are all called, because a hook cannot be called conditionally, so the two that are not
+ * the chosen one are switched off here rather than left to fire a request whose answer is discarded.
  */
-export function useSites(all: boolean, q: string) {
+export function useSites(all: boolean, q: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: keys.sites(all, q),
     retry: false,
+    enabled,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams()
       if (all) params.set('all', 'true')
@@ -133,12 +142,13 @@ export function useUpdateRetention(slug: string) {
  * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
  * for the reasons useUpdateRetention gives.
  *
- * The detail is not the only one of those entries, which is what makes this a removal of four keys
- * and not one: the versions and the viewers are keyed by name too, so a cache that kept them would
- * hand the old name's history and invitations to whoever opened /sites/<old name> next, and after a
- * rename that address is free for a different site entirely. The two availability answers go for the
- * matching reason: the old name has just become free and the new one has just been taken, so both
- * cached answers now say the opposite of the truth to the next name field that asks.
+ * The detail is not the only one of those entries, which is what makes this a removal of five keys
+ * and not one: the versions, the viewers and the comments are keyed by name too, so a cache that
+ * kept them would hand the old name's history, invitations and thread to whoever opened
+ * /sites/<old name> next, and after a rename that address is free for a different site entirely.
+ * The two availability answers go for the matching reason: the old name has just become free and
+ * the new one has just been taken, so both cached answers now say the opposite of the truth to the
+ * next name field that asks.
  */
 export function useUpdateSite(slug: string) {
   const qc = useQueryClient()
@@ -149,6 +159,7 @@ export function useUpdateSite(slug: string) {
         qc.removeQueries({ queryKey: keys.site(slug) })
         qc.removeQueries({ queryKey: keys.versions(slug) })
         qc.removeQueries({ queryKey: keys.viewers(slug) })
+        qc.removeQueries({ queryKey: keys.comments(slug) })
         qc.removeQueries({ queryKey: keys.slug(slug) })
         qc.removeQueries({ queryKey: keys.slug(site.slug) })
       }
@@ -217,6 +228,8 @@ export function useRemoveViewer(slug: string) {
  * removed rather than invalidated: a refetch of a name that is gone answers 404, so there is nothing
  * to refresh it with. Update reads exactly that entry, which is how a site deleted from the list
  * would otherwise still have a page behind it, rendered from a cache nothing was going to correct.
+ * The thread goes with it for the same reason a rename drops it: the name can be taken again, and a
+ * kept entry would show the deleted site's comments under whatever is deployed there next.
  */
 export function useDeleteSite(slug: string) {
   const qc = useQueryClient()
@@ -224,8 +237,209 @@ export function useDeleteSite(slug: string) {
     mutationFn: () => api<void>(`/api/v1/sites/${enc(slug)}`, { method: 'DELETE' }),
     onSuccess: async () => {
       qc.removeQueries({ queryKey: keys.site(slug) })
+      qc.removeQueries({ queryKey: keys.comments(slug) })
       await qc.invalidateQueries({ queryKey: ['sites'] })
     },
+  })
+}
+
+/**
+ * A reaction is one PUT or DELETE answered with a 204 and nothing else, so every cache that shows the
+ * site is invalidated rather than patched: the count is the server's to say, since two people can
+ * like at once and an optimistic guess would show a number nobody else's screen agrees with.
+ *
+ * Neither request carries a body, and neither needs one: the routes take no body, and the CSRF rule
+ * the session is checked by is about the media type rather than about content, which api() declares
+ * for a PUT whether or not there is anything to send. Sending {} instead would satisfy that rule and
+ * misdescribe the request.
+ *
+ * The keys are every listing a site can appear in, and the count has to agree across all of them: the
+ * home list, the site's own page, a member's profile listing and the caller's own bookmarks, which is
+ * a listing of whole site representations and so carries a like count of its own.
+ */
+/**
+ * siteCaches is every cache entry that holds a whole site representation, and so every entry whose
+ * copy of this site is wrong the moment a reaction or a comment lands on it: the home list, the
+ * site's own page, the caller's bookmarks, and a member's profile listing. The bookmarks belong here
+ * even for a like, because that route answers with site representations and each of them carries a
+ * like count.
+ *
+ * It is one function rather than four lines copied into four hooks, because the failure a missing key
+ * causes is silent: a row and a page showing different numbers for the same site, with nothing on
+ * screen to say which is stale.
+ */
+function siteCaches(qc: QueryClient, slug: string) {
+  return [
+    qc.invalidateQueries({ queryKey: ['sites'] }),
+    qc.invalidateQueries({ queryKey: keys.site(slug) }),
+    qc.invalidateQueries({ queryKey: keys.bookmarks }),
+    qc.invalidateQueries({ queryKey: ['userSites'] }),
+  ]
+}
+
+export function useSetLike(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/like`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () => Promise.all(siteCaches(qc, slug)),
+  })
+}
+
+/**
+ * useSetBookmark invalidates the same four keys. A bookmark is private to the member who made it and
+ * appears in nobody else's answer, so nothing shared moves here; what moves is bookmarkedByMe on
+ * every listing that carries this site, and the caller's own bookmarks listing, which the site has
+ * just joined or left.
+ */
+export function useSetBookmark(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/bookmark`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () => Promise.all(siteCaches(qc, slug)),
+  })
+}
+
+/**
+ * useComments pages one site's thread, oldest first. retry is off for the reason its neighbours have
+ * one: the likeliest failure is a 404 for a site that has gone or was never visible, and repeating it
+ * three times behind a growing delay only postpones the sentence that says so.
+ */
+export function useComments(slug: string) {
+  return useInfiniteQuery({
+    queryKey: keys.comments(slug),
+    retry: false,
+    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/sites/${enc(slug)}/comments` + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useAddComment posts one comment. The thread is invalidated, and so is every cache that holds the
+ * site: the comment count lives on the site representation, so a list holding this site now has a
+ * number in it that is one short. Nothing renders that number yet, and the invalidation is here
+ * anyway, because a cache left knowingly wrong is a bug waiting for its first reader.
+ */
+export function useAddComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: string) => api<Comment>(`/api/v1/sites/${enc(slug)}/comments`, { method: 'POST', body: { body } }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
+  })
+}
+
+export function useDeleteComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/v1/sites/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
+  })
+}
+
+/**
+ * useUser reads one member's profile. retry is off for the reason its neighbours have one, and one of
+ * its own: the likeliest failure is a 404 for an id that was never a member, and the page answers
+ * that with a sentence rather than with three more requests.
+ */
+export function useUser(id: string) {
+  return useQuery({ queryKey: keys.user(id), queryFn: () => api<Profile>(`/api/v1/users/${enc(id)}`), retry: false })
+}
+
+/**
+ * useUserSites pages one member's sites as the caller may see them, with the same q filter the list
+ * has. The visibility is the server's: /api/v1/users/{id}/sites filters by who is asking, so this is
+ * a different route from /api/v1/sites rather than the same answer narrowed here. Filtering a
+ * member's own listing in the browser would mean the browser had been handed sites it may not see,
+ * and no amount of client code can un-send that.
+ */
+export function useUserSites(id: string, q: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: keys.userSites(id, q),
+    retry: false,
+    enabled,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams()
+      if (q) params.set('q', q)
+      if (pageParam) params.set('cursor', pageParam)
+      const qs = params.toString()
+      return api<Page<Site>>(`/api/v1/users/${enc(id)}/sites` + (qs ? `?${qs}` : ''))
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useBookmarks pages the caller's own bookmarks. It takes no member id, and that is the point rather
+ * than an omission: /api/v1/me/bookmarks reads the id off the session and never off a parameter, so
+ * there is no argument to this hook that could ask for somebody else's, and a caller who wanted to
+ * would have to write a second hook against a route that does not exist. Bookmarks are private, and
+ * this is where the client half of that is kept honest.
+ */
+export function useBookmarks(enabled = true) {
+  return useInfiniteQuery({
+    queryKey: keys.bookmarks,
+    retry: false,
+    enabled,
+    queryFn: ({ pageParam }) => api<Page<Site>>('/api/v1/me/bookmarks' + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useUpdateBio writes the caller's own bio. The answer is the updated member, and both caches that
+ * hold it are invalidated: /me, which the shell and the header render, and that member's profile
+ * entry, which is the page the form is on.
+ */
+export function useUpdateBio() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (bio: string) => api<User>('/api/v1/me', { method: 'PATCH', body: { bio } }),
+    onSuccess: (u) => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.user(u.id) })]),
+  })
+}
+
+/**
+ * useUploadAvatar sends the file's own bytes with the file's own type. It goes through fetch rather
+ * than the api helper because the body is not JSON: api() serialises whatever it is given and
+ * declares application/json, which would hand the server a base64-ish string under a type the sniff
+ * would refuse. The zip upload has the same problem and answers it with XMLHttpRequest, because it
+ * needs upload progress; an avatar is a couple of hundred kilobytes and needs none, so this is the
+ * plainer half of the same idea. What it does reuse is the refusal: problemOf is the parser api() and
+ * upload() both read a failed answer with, so a 413 reads the same here as it does anywhere else.
+ *
+ * The server sniffs the bytes and refuses a body that is not what the type says, which is why nothing
+ * here rewrites file.type: the file's own type is the honest claim to make about it.
+ */
+export function useUploadAvatar() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const res = await fetch('/api/v1/me/avatar', {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type, Accept: 'application/json' },
+        body: file,
+        credentials: 'same-origin',
+      })
+      if (!res.ok) throw new ApiError(await problemOf(res))
+      return (await res.json()) as User
+    },
+    onSuccess: (u) => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.user(u.id) })]),
+  })
+}
+
+/**
+ * useRemoveAvatar clears the caller's picture. The answer is a 204 with no member in it, so there is
+ * no id to key the second invalidation by and every profile entry is invalidated instead: the caller
+ * may be looking at their own page under either address, and one stale entry would go on showing a
+ * picture whose URL the server no longer serves.
+ */
+export function useRemoveAvatar() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<void>('/api/v1/me/avatar', { method: 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: ['user'] })]),
   })
 }
 

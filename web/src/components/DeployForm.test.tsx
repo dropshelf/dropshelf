@@ -14,6 +14,8 @@ const instance: Instance = {
   limits: { maxZipBytes: 1000, maxFiles: 3, maxFileBytes: 1000, maxTotalBytes: 1000, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
   deploy: { keepHistory: 5 },
+  social: { maxCommentBytes: 4096 },
+  profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
 }
 
 function stubAvailability(answers: Record<string, unknown>) {

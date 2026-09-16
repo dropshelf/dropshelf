@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router'
 import { ApiError, detailOf } from '../api/client'
 import { useInstance, useMe, useSite } from '../api/queries'
 import ExpiryMark from '../components/ExpiryMark'
+import Comments from '../components/site/Comments'
+import ReactionButtons from '../components/site/ReactionButtons'
 import RenameDialog from '../components/site/RenameDialog'
 import VersionsTable from '../components/site/VersionsTable'
 import VisibilityPanel from '../components/site/VisibilityPanel'
@@ -55,6 +57,8 @@ export default function Site() {
           Owned by {s.owner.name || s.owner.email}. <ExpiryMark expiry={expiryOf(s)} />
           {s.currentDeploy ? ` Last published ${relative(new Date(), new Date(s.currentDeploy.createdAt))}.` : ' Nothing is published yet.'}
         </p>
+        {/* Reactions are for everyone who can see the site, so they sit above the manage-only row. */}
+        <ReactionButtons site={s} />
         {canManage && (
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" onClick={() => setRenaming(true)}>Rename</Button>
@@ -64,6 +68,7 @@ export default function Site() {
       </section>
       {canManage && <VisibilityPanel site={s} />}
       <VersionsTable slug={s.slug} siteUrl={s.url} canManage={canManage} keepHistory={instance.data.deploy.keepHistory} />
+      <Comments site={s} me={me.data} />
       {canManage && <RenameDialog site={s} instance={instance.data} open={renaming} onClose={() => setRenaming(false)} fallbackFocus={heading} />}
     </div>
   )

@@ -37,6 +37,23 @@ const maxLimit = 200
 // costs a keystroke a quarter of a second and then degrades to an answer without them.
 const suggestionTimeout = 250 * time.Millisecond
 
+// pageOptions reads the cursor and limit every listing route takes. It writes the answer and returns
+// false when the limit is out of range; a cursor this store did not issue is the store's to refuse,
+// which MapError turns into the same 400.
+func pageOptions(w http.ResponseWriter, r *http.Request) (store.ListOptions, bool) {
+	q := r.URL.Query()
+	opts := store.ListOptions{Cursor: q.Get("cursor")}
+	if l := q.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > maxLimit {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid limit", "limit must be between 1 and "+strconv.Itoa(maxLimit))
+			return opts, false
+		}
+		opts.Limit = n
+	}
+	return opts, true
+}
+
 // slugAvailability answers the dashboard's name check. It is a 200 either way: an unavailable name
 // is an answer, not an error. A taken name carries suggestions when the store could produce them in
 // time; a failure or a timeout there is logged and the answer goes out without, because the
@@ -72,15 +89,11 @@ func (h *handlers) slugAvailability(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) listSites(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	q := r.URL.Query()
-	opts := store.ListOptions{Cursor: q.Get("cursor"), Query: q.Get("q")}
-	if l := q.Get("limit"); l != "" {
-		n, err := strconv.Atoi(l)
-		if err != nil || n < 1 || n > maxLimit {
-			WriteProblem(w, r, http.StatusBadRequest, "Invalid limit", "limit must be between 1 and "+strconv.Itoa(maxLimit))
-			return
-		}
-		opts.Limit = n
+	opts, ok := pageOptions(w, r)
+	if !ok {
+		return
 	}
+	opts.Query = q.Get("q")
 	var page store.Page[store.Site]
 	var err error
 	if q.Get("all") == "true" {
@@ -98,12 +111,8 @@ func (h *handlers) listSites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	b := newReprBuilder(h.Store, h.SiteURL)
-	out := PageRepr[SiteRepr]{Items: make([]SiteRepr, 0, len(page.Items)), NextCursor: page.NextCursor}
-	for i := range page.Items {
-		out.Items = append(out.Items, b.site(r.Context(), &page.Items[i]))
-	}
-	writeJSON(w, http.StatusOK, out)
+	// The whole page's social blocks come from one query, not one per site.
+	writeJSON(w, http.StatusOK, PageRepr[SiteRepr]{Items: h.repr(r).sites(r.Context(), page.Items), NextCursor: page.NextCursor})
 }
 
 // siteFor resolves the request's slug and applies the visibility rule (design 2026-09-14 section
@@ -164,7 +173,7 @@ func (h *handlers) getSite(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site))
+	writeJSON(w, http.StatusOK, h.repr(r).site(r.Context(), site))
 }
 
 // requireZip is the upload gate. The CSRF middleware has already narrowed the media type to json or
@@ -239,7 +248,7 @@ func (h *handlers) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed(res.Site.Slug)
-	b := newReprBuilder(h.Store, h.SiteURL)
+	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), res.Site)})
 }
 
@@ -258,7 +267,7 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 		h.writeDeployError(w, r, err)
 		return
 	}
-	b := newReprBuilder(h.Store, h.SiteURL)
+	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), site)})
 }
 
@@ -352,7 +361,7 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, newReprBuilder(h.Store, h.SiteURL).site(r.Context(), fresh))
+	writeJSON(w, http.StatusOK, h.repr(r).site(r.Context(), fresh))
 }
 
 // deleteSite is a soft delete: the row is marked and the reaper purges the objects and rows later.

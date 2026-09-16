@@ -13,8 +13,9 @@ const instance: Instance = {
   retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowPinned: true },
   limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 },
+  social: { maxCommentBytes: 4096 }, profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
 }
-const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false }
+const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: '', avatarUrl: null }
 const alice = { id: 'A', email: 'alice@example.com', name: 'Alice' }
 
 // The preview addresses are the server's, and these fixtures deliberately spell them differently
@@ -24,7 +25,7 @@ const alice = { id: 'A', email: 'alice@example.com', name: 'Alice' }
 const newest: Version = { id: 'D2', status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D2-verbatim' }
 const draft: Version = { ...newest, id: 'D1', status: 'ready', source: 'api', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D1-verbatim' }
 const gone: Version = { ...newest, id: 'D0', status: 'superseded', live: false, purged: true, createdAt: '2026-09-12T10:00:00Z', previewUrl: undefined }
-const site: SiteT = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: alice, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: newest, createdAt: '', updatedAt: '' }
+const site: SiteT = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: alice, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: newest, createdAt: '', updatedAt: '' }
 
 /** history is what the server would answer once liveId is the live one, so the table after a publish can only be a fresh read. */
 function history(liveId: string): Version[] {
@@ -50,6 +51,10 @@ function server(opts: { site?: SiteT; me?: typeof me; viewers?: Viewer[] } = {})
     if (url === '/api/v1/me') return new Response(JSON.stringify(opts.me ?? me))
     if (url === '/api/v1/slugs/dinner') return new Response(JSON.stringify({ available: true }))
     if (url === '/api/v1/slugs/taken') return new Response(JSON.stringify({ available: false, reason: 'taken', suggestions: ['lunch-2', 'lunch-7'] }))
+    // The page carries a comments section for every reader, and an empty thread is what this suite's
+    // fixtures are about: without it the page would render a comments failure under every assertion
+    // here, which is one more alert on screen than any of these tests means to put there.
+    if (url === `/api/v1/sites/${current.slug}/comments`) return new Response(JSON.stringify({ items: [] }))
     if (url === `/api/v1/sites/${current.slug}/deploys`) return new Response(JSON.stringify({ items: history(liveId) }))
     if (url === `/api/v1/sites/${current.slug}/viewers` && method === 'POST') {
       const v: Viewer = { email: (JSON.parse(init?.body as string) as { email: string }).email.toLowerCase(), user: null, addedAt: '' }

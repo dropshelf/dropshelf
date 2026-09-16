@@ -23,6 +23,7 @@ func TestInstanceFromConfig(t *testing.T) {
 	require.Equal(t, LimitsRepr{MaxZipBytes: 100 << 20, MaxFiles: 5000, MaxFileBytes: 25 << 20, MaxTotalBytes: 500 << 20, MaxSitesPerUser: 100}, got.Limits)
 	require.Equal(t, TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}, got.Tokens)
 	require.Equal(t, DeployRulesRepr{KeepHistory: 5}, got.Deploy)
+	require.Equal(t, SocialRulesRepr{MaxCommentBytes: 4096}, got.Social)
 }
 
 // The dashboard says how many versions a site keeps, and the reaper reads the same field off the
@@ -102,4 +103,13 @@ func TestInstanceRoute(t *testing.T) {
 	require.Equal(t, []any{"1d", "7d"}, ret["presets"])
 	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/instance", user: "nobody"})
 	require.Equal(t, 401, rr.Code, "authenticated like the rest of the API")
+}
+
+// The comment cap the endpoint reports has to be this instance's, because addComment enforces the
+// same field of the same Config: a dashboard told 4096 by an instance that refuses everything over
+// 500 would let a person write a comment the server then rejects.
+func TestInstanceReportsTheConfiguredCommentCap(t *testing.T) {
+	c := config.Default()
+	c.Social.MaxCommentBytes = 500
+	require.Equal(t, 500, InstanceFromConfig(c, "1.2.3").Social.MaxCommentBytes)
 }

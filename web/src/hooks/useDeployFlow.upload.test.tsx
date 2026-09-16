@@ -19,7 +19,7 @@ let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
 const files = summarize([{ path: 'index.html', file: new File(['x'], 'index.html') }])
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 
 /** FakeXHR is the production client's own view of XMLHttpRequest and nothing more. */
 class FakeXHR {

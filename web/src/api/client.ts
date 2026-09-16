@@ -40,7 +40,17 @@ function problemFrom(text: string, status: number, statusText: string): Problem 
   return { type: 'about:blank', title: statusText || `HTTP ${status}`, status }
 }
 
-export type JsonInit = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal }
+/**
+ * problemOf reads a failed answer the same way api() and upload() read theirs. It exists for the one
+ * request in this dashboard whose body is not JSON and not a zip, the avatar PUT: that request cannot
+ * go through api(), and without this it would grow a second way of turning a refusal into a sentence,
+ * which is how two screens end up reporting the same 413 differently.
+ */
+export async function problemOf(res: Response): Promise<Problem> {
+  return problemFrom(await res.text(), res.status, res.statusText)
+}
+
+export type JsonInit = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; signal?: AbortSignal }
 
 /**
  * api sends one JSON request with the session cookie and turns every non-2xx answer into ApiError.

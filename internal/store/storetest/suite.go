@@ -71,6 +71,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("Savepoint", func(t *testing.T) { testSavepoint(t, open) })
 	t.Run("Tokens", func(t *testing.T) { testTokens(t, open) })
 	t.Run("Grants", func(t *testing.T) { testGrants(t, open) })
+	t.Run("Social", func(t *testing.T) { testSocial(t, open) })
 }
 
 func testUsers(t *testing.T, open Opener) {
@@ -280,6 +281,118 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	unmoved, err := s.Users().Get(ctx, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, "other@example.com", unmoved.Email, "and the refused write left the row alone")
+
+	// The member's own columns. Nothing above has written them, so they start empty, which is what
+	// makes the clear further down distinguishable from never having had an avatar at all.
+	before, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "", before.Bio)
+	require.Nil(t, before.AvatarHash)
+	require.Equal(t, "", before.AvatarType)
+
+	// SetProfile owns bio. Every other column on the row, the two avatar ones included, is as the
+	// login and the admin left it.
+	require.NoError(t, s.Users().SetProfile(ctx, u.ID, "I make dashboards."))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "I make dashboards.", got.Bio)
+	require.Nil(t, got.AvatarHash, "SetProfile must not touch the avatar")
+	require.Equal(t, "", got.AvatarType)
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
+	require.True(t, got.IsAdmin, "SetProfile must not overwrite a recomputed admin flag")
+	require.NotNil(t, got.DisabledAt, "SetProfile must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+
+	// SetAvatar owns avatar_hash and avatar_type, and only those two.
+	hash := "abc123"
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, &hash, "image/png"))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.AvatarHash)
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType)
+	require.Equal(t, "I make dashboards.", got.Bio, "SetAvatar must not touch the bio")
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture, "the provider's picture is not the avatar's to overwrite")
+	require.True(t, got.IsAdmin)
+	require.NotNil(t, got.DisabledAt, "SetAvatar must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+
+	// A second bio edit, this time with an avatar in place. Without it SetProfile would only ever be
+	// asserted against empty avatar columns, and a SET list that also blanked them would pass.
+	require.NoError(t, s.Users().SetProfile(ctx, u.ID, "I make dashboards and maps."))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "I make dashboards and maps.", got.Bio)
+	require.NotNil(t, got.AvatarHash, "SetProfile must not clear an avatar that is there")
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType, "nor the type that goes with it")
+	require.NotNil(t, got.DisabledAt, "SetProfile must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+
+	// A sign-in in between leaves both alone. The value the login hands over is a user it built from
+	// the identity provider, which knows nothing of these three columns, so they are zero on it: a
+	// whole-row write would erase a person's bio and avatar on every sign in, and this is what says
+	// UpdateProfile does not list them.
+	fromLogin, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	fromLogin.Name = "Renamed by login"
+	fromLogin.Bio, fromLogin.AvatarHash, fromLogin.AvatarType = "", nil, ""
+	require.NoError(t, s.Users().UpdateProfile(ctx, fromLogin))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed by login", got.Name)
+	require.Equal(t, "I make dashboards and maps.", got.Bio, "a sign in must not erase the bio")
+	require.NotNil(t, got.AvatarHash, "a sign in must not erase the avatar")
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType)
+
+	// A nil hash clears both avatar columns. The type goes with the hash, because a type left behind
+	// would describe an object that is no longer there.
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, nil, ""))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.AvatarHash, "cleared")
+	require.Equal(t, "", got.AvatarType, "and the type is cleared with it")
+	require.Equal(t, "I make dashboards and maps.", got.Bio, "the bio is not the avatar's to clear")
+	require.Equal(t, "Renamed by login", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
+	require.True(t, got.IsAdmin)
+	require.NotNil(t, got.DisabledAt, "clearing an avatar must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+
+	// The store keeps the promise its interface makes rather than trusting the caller to: a content
+	// type handed over with a nil hash is ignored, so a careless caller cannot leave a type behind
+	// describing an object that was just removed.
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, &hash, "image/png"))
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, nil, "image/png"))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.AvatarHash)
+	require.Equal(t, "", got.AvatarType, "a type passed with a nil hash is not stored")
+
+	// Create carries all three, so a row seeded with a profile on it reads back whole. Without this
+	// the insert could drop them and every assertion above would still pass on the default.
+	seeded := user("seeded@example.com")
+	seededHash := "def456"
+	seeded.Bio, seeded.AvatarHash, seeded.AvatarType = "Seeded.", &seededHash, "image/webp"
+	require.NoError(t, s.Users().Create(ctx, seeded))
+	got, err = s.Users().Get(ctx, seeded.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Seeded.", got.Bio)
+	require.NotNil(t, got.AvatarHash)
+	require.Equal(t, "def456", *got.AvatarHash)
+	require.Equal(t, "image/webp", got.AvatarType)
+
+	// A missing row is ErrNotFound from either writer rather than a silent no-op, clearing included.
+	require.ErrorIs(t, s.Users().SetProfile(ctx, newID(), "x"), store.ErrNotFound)
+	require.ErrorIs(t, s.Users().SetAvatar(ctx, newID(), &hash, "image/png"), store.ErrNotFound)
+	require.ErrorIs(t, s.Users().SetAvatar(ctx, newID(), nil, ""), store.ErrNotFound)
 }
 
 func testIdentities(t *testing.T, open Opener) {
@@ -1661,4 +1774,210 @@ func testGrants(t *testing.T, open Opener) {
 	otherList, err = s.Grants().ListBySite(ctx, other.ID)
 	require.NoError(t, err)
 	require.Len(t, otherList, 2, "and the other site keeps its own")
+}
+
+// slugsOf names a page of sites in the order it came back, so an ordering assertion reads as the
+// list the caller would render rather than as a chain of index expressions.
+func slugsOf(p store.Page[store.Site]) []string {
+	out := make([]string, 0, len(p.Items))
+	for _, s := range p.Items {
+		out = append(out, s.Slug)
+	}
+	return out
+}
+
+// testSocial pins likes, bookmarks and comments, and it is arranged so that every clause in the
+// three tables' queries has a row that only that clause excludes.
+//
+// Three sites and two members, because most of these statements filter on both a site and a user and
+// a fixture with one of either proves nothing: a count that is right because there is only one site
+// to attribute it to would be just as right with the site_id correlation deleted. So the two sites
+// that carry rows carry different numbers of them, the two members react to different sites, and
+// every deletion below is followed by an assertion that the rows it was not asked to take are
+// still there.
+func testSocial(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, a, b := user("so@example.com"), user("sa@example.com"), user("sb@example.com")
+	for _, u := range []*store.User{owner, a, b} {
+		require.NoError(t, s.Users().Create(ctx, u))
+	}
+	one, two, quiet := site(owner.ID, "one"), site(owner.ID, "two"), site(owner.ID, "quiet")
+	for _, st := range []*store.Site{one, two, quiet} {
+		require.NoError(t, s.Sites().Create(ctx, st))
+	}
+
+	// Likes. A second like is the same like, which the count has to say rather than the absence of an
+	// error: a PUT that arrives twice is one reaction.
+	require.NoError(t, s.Social().Like(ctx, one.ID, a.ID, T))
+	sum, err := s.Social().Summaries(ctx, []string{one.ID}, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum[one.ID].Likes)
+	require.NoError(t, s.Social().Like(ctx, one.ID, a.ID, T.Add(time.Minute)))
+	sum, err = s.Social().Summaries(ctx, []string{one.ID}, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum[one.ID].Likes, "liking twice is one like")
+
+	require.NoError(t, s.Social().Like(ctx, one.ID, b.ID, T))
+	// b also likes another site, so Unlike below has a row that only its site_id clause spares and a
+	// row that only its user_id clause spares.
+	require.NoError(t, s.Social().Like(ctx, two.ID, b.ID, T))
+	require.NoError(t, s.Social().Unlike(ctx, one.ID, b.ID))
+	require.NoError(t, s.Social().Unlike(ctx, one.ID, b.ID), "unliking twice is not an error")
+	require.NoError(t, s.Social().Unlike(ctx, quiet.ID, a.ID), "nor is unliking something never liked")
+	sum, err = s.Social().Summaries(ctx, []string{one.ID, two.ID}, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, sum[one.ID].Likes, "the unlike took b's like on this site and left a's")
+	require.Equal(t, 1, sum[two.ID].Likes, "and it left b's like on the other site alone")
+
+	// Bookmarks, arranged the same way: each member has one the other does not, and b's bookmark on
+	// site one is the row Unbookmark is asked for, with a's on the same site and b's on two others
+	// as the rows it must not take.
+	require.NoError(t, s.Social().Bookmark(ctx, one.ID, a.ID, T))
+	require.NoError(t, s.Social().Bookmark(ctx, one.ID, a.ID, T.Add(time.Minute)))
+	require.NoError(t, s.Social().Bookmark(ctx, two.ID, a.ID, T.Add(time.Hour)))
+	require.NoError(t, s.Social().Bookmark(ctx, one.ID, b.ID, T.Add(30*time.Minute)))
+	require.NoError(t, s.Social().Bookmark(ctx, two.ID, b.ID, T.Add(2*time.Hour)))
+	require.NoError(t, s.Social().Bookmark(ctx, quiet.ID, b.ID, T.Add(3*time.Hour)))
+	require.NoError(t, s.Social().Unbookmark(ctx, one.ID, b.ID))
+	require.NoError(t, s.Social().Unbookmark(ctx, quiet.ID, a.ID), "removing a bookmark that was never made is not an error")
+
+	// Comments. The other site's comment is older than every comment on this one, so a listing that
+	// lost its site_id clause returns it first and fails the ordering assertion rather than depending
+	// on which id sorts where.
+	elsewhere := &store.Comment{ID: newID(), SiteID: two.ID, UserID: a.ID, Body: "elsewhere", CreatedAt: T.Add(-time.Hour)}
+	require.NoError(t, s.Social().AddComment(ctx, elsewhere))
+	require.ErrorIs(t, s.Social().AddComment(ctx, elsewhere), store.ErrConflict)
+	var comments []*store.Comment
+	for i := 0; i < 3; i++ {
+		c := &store.Comment{ID: newID(), SiteID: one.ID, UserID: b.ID, Body: fmt.Sprintf("c%d", i), CreatedAt: T.Add(time.Duration(i) * time.Second)}
+		require.NoError(t, s.Social().AddComment(ctx, c))
+		comments = append(comments, c)
+	}
+
+	p1, err := s.Social().ListComments(ctx, one.ID, store.ListOptions{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, p1.Items, 2)
+	require.Equal(t, "c0", p1.Items[0].Body, "oldest first, and this site's comments alone")
+	require.Equal(t, "c1", p1.Items[1].Body)
+	require.NotEmpty(t, p1.NextCursor)
+	p2, err := s.Social().ListComments(ctx, one.ID, store.ListOptions{Limit: 2, Cursor: p1.NextCursor})
+	require.NoError(t, err)
+	require.Len(t, p2.Items, 1)
+	require.Equal(t, "c2", p2.Items[0].Body)
+	require.Empty(t, p2.NextCursor)
+	_, err = s.Social().ListComments(ctx, one.ID, store.ListOptions{Cursor: "not-a-cursor!!"})
+	require.ErrorIs(t, err, store.ErrInvalidCursor)
+	otherComments, err := s.Social().ListComments(ctx, two.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, otherComments.Items, 1)
+	require.Equal(t, "elsewhere", otherComments.Items[0].Body, "and the other site sees its own")
+
+	last := comments[2]
+	got, err := s.Social().GetComment(ctx, last.ID)
+	require.NoError(t, err)
+	require.Equal(t, last.ID, got.ID, "the comment asked for, not whichever row the table hands over first")
+	require.Equal(t, one.ID, got.SiteID)
+	require.Equal(t, b.ID, got.UserID)
+	require.Equal(t, "c2", got.Body)
+	require.True(t, got.CreatedAt.Equal(last.CreatedAt), "created_at round-trips, milliseconds included")
+	_, err = s.Social().GetComment(ctx, newID())
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	require.NoError(t, s.Social().DeleteComment(ctx, last.ID))
+	require.ErrorIs(t, s.Social().DeleteComment(ctx, last.ID), store.ErrNotFound)
+	_, err = s.Social().GetComment(ctx, last.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	left, err := s.Social().ListComments(ctx, one.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, left.Items, 2, "deleting one comment is not deleting the site's thread")
+	require.Equal(t, []string{"c0", "c1"}, []string{left.Items[0].Body, left.Items[1].Body})
+	otherComments, err = s.Social().ListComments(ctx, two.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, otherComments.Items, 1, "and it left the other site's alone")
+
+	// One query for a page: counts for everyone, two facts for the viewer, zeroes for a quiet site.
+	// The two sites carrying rows carry different numbers of them, so a count that lost its site_id
+	// correlation and answered with the table's total is wrong for both.
+	sum, err = s.Social().Summaries(ctx, []string{one.ID, two.ID, quiet.ID}, a.ID)
+	require.NoError(t, err)
+	require.Len(t, sum, 3)
+	require.Equal(t, store.SocialSummary{Likes: 1, Comments: 2, LikedByMe: true, BookmarkedByMe: true}, sum[one.ID])
+	require.Equal(t, store.SocialSummary{Likes: 1, Comments: 1, LikedByMe: false, BookmarkedByMe: true}, sum[two.ID],
+		"a bookmarked this one without liking it, so the two viewer facts cannot be one column read twice")
+	require.Equal(t, store.SocialSummary{}, sum[quiet.ID], "present, with zeroes")
+
+	// The same three sites through b's eyes. The counts are the same because they are everyone's, and
+	// both viewer facts differ on every site, which is what says they are about the asking user.
+	asB, err := s.Social().Summaries(ctx, []string{one.ID, two.ID, quiet.ID}, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.SocialSummary{Likes: 1, Comments: 2}, asB[one.ID], "b unliked this and unbookmarked it")
+	require.Equal(t, store.SocialSummary{Likes: 1, Comments: 1, LikedByMe: true, BookmarkedByMe: true}, asB[two.ID])
+	require.Equal(t, store.SocialSummary{BookmarkedByMe: true}, asB[quiet.ID], "a site with no reactions can still be bookmarked")
+
+	only, err := s.Social().Summaries(ctx, []string{two.ID}, a.ID)
+	require.NoError(t, err)
+	require.Len(t, only, 1, "the answer covers the ids asked for and no others")
+	none, err := s.Social().Summaries(ctx, nil, a.ID)
+	require.NoError(t, err)
+	require.Empty(t, none)
+
+	// Bookmarks are private: each member's list is their own, newest bookmark first.
+	marks, err := s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 10, VisibleTo: a.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"two", "one"}, slugsOf(marks))
+	marksB, err := s.Social().ListBookmarked(ctx, b.ID, store.ListOptions{Limit: 10, VisibleTo: b.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"quiet", "two"}, slugsOf(marksB), "b's own bookmarks, and not the one b removed")
+
+	// Paging walks the same order across the boundary.
+	first, err := s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 1, VisibleTo: a.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"two"}, slugsOf(first))
+	require.NotEmpty(t, first.NextCursor)
+	second, err := s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 1, VisibleTo: a.ID, Cursor: first.NextCursor})
+	require.NoError(t, err)
+	require.Equal(t, []string{"one"}, slugsOf(second))
+	require.Empty(t, second.NextCursor)
+	_, err = s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Cursor: "not-a-cursor!!"})
+	require.ErrorIs(t, err, store.ErrInvalidCursor)
+
+	// A bookmark on a site the member may no longer see is not listed, and the row is the only one
+	// visibility excludes: it is still live and still theirs.
+	require.NoError(t, s.Sites().SetVisibility(ctx, two.ID, store.VisibilityPrivate, T))
+	marks, err = s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 10, VisibleTo: a.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"one"}, slugsOf(marks))
+	marksB, err = s.Social().ListBookmarked(ctx, b.ID, store.ListOptions{Limit: 10, VisibleTo: b.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"quiet"}, slugsOf(marksB))
+	admin, err := s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, []string{"two", "one"}, slugsOf(admin), "an admin caller sets no VisibleTo and the clause is not applied")
+
+	// Nor is one on a deleted site, to a member or to an admin.
+	require.NoError(t, s.Sites().SoftDelete(ctx, one.ID, store.ReasonDeleted, T))
+	marks, err = s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 10, VisibleTo: a.ID})
+	require.NoError(t, err)
+	require.Empty(t, marks.Items)
+	admin, err = s.Social().ListBookmarked(ctx, a.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Equal(t, []string{"two"}, slugsOf(admin), "the deleted row is gone from the admin list too, and only that one")
+
+	// The purge takes all three kinds for the site it names, and nothing belonging to another.
+	require.NoError(t, s.Social().DeleteBySite(ctx, one.ID))
+	sum, err = s.Social().Summaries(ctx, []string{one.ID, two.ID}, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.SocialSummary{}, sum[one.ID], "likes, comments and this viewer's bookmark, all gone")
+	require.Equal(t, store.SocialSummary{Likes: 1, Comments: 1, LikedByMe: false, BookmarkedByMe: true}, sum[two.ID],
+		"and the other site keeps its own")
+	gone, err := s.Social().ListComments(ctx, one.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Empty(t, gone.Items)
+	otherComments, err = s.Social().ListComments(ctx, two.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, otherComments.Items, 1)
+	marksB, err = s.Social().ListBookmarked(ctx, b.ID, store.ListOptions{Limit: 10, VisibleTo: b.ID})
+	require.NoError(t, err)
+	require.Equal(t, []string{"quiet"}, slugsOf(marksB), "and another member's bookmarks elsewhere")
 }

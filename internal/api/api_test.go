@@ -88,15 +88,18 @@ func newFixture(t *testing.T) *fixture {
 		"alice": {UserID: "ALICE", Email: "alice@example.com", Name: "Alice", Kind: auth.KindSession},
 		"bob":   {UserID: "BOB", Email: "bob@example.com", Name: "Bob", Kind: auth.KindSession},
 	}
-	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Slugs: checker, Retention: rules,
+	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Blob: bl, Slugs: checker, Retention: rules,
 		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
-		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute,
+		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute, MaxCommentBytes: 4096,
+		MaxAvatarBytes: 2 << 20, MaxBioBytes: 1024,
 		TokenDefaultTTL: 90 * 24 * time.Hour, TokenMaxTTL: 365 * 24 * time.Hour,
 		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",
 			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowPinned: true},
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxSitesPerUser: 10},
 			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"},
-			Deploy:    DeployRulesRepr{KeepHistory: 5}},
+			Deploy:    DeployRulesRepr{KeepHistory: 5},
+			Social:    SocialRulesRepr{MaxCommentBytes: 4096},
+			Profiles:  ProfileRulesRepr{MaxAvatarBytes: 2 << 20, MaxBioBytes: 1024}},
 		Now: func() time.Time { return f.now }, Log: log}
 	f.h, f.deps, f.st, f.bl, f.svc, f.now, f.users = New(deps), deps, db, bl, svc, now, users
 	return f
@@ -115,6 +118,17 @@ func (f *fixture) pendingDeploy(t *testing.T, slugName string) string {
 		Source: "api", CreatedBy: site.OwnerID, CreatedAt: f.now, LeaseUntil: &lease}
 	require.NoError(t, f.st.Deploys().Create(ctx, d))
 	return d.ID
+}
+
+// principalLike clones one fixture principal under a new id and address and puts the user row in
+// the store, for a test that needs a member the fixture does not already have.
+func (f *fixture) principalLike(t *testing.T, from, id, email string) *auth.Principal {
+	t.Helper()
+	p := *f.users[from]
+	p.UserID, p.Email = id, email
+	require.NoError(t, f.st.Users().Create(context.Background(), &store.User{ID: id, Email: email, Name: id,
+		CreatedAt: f.now, LastLoginAt: f.now}))
+	return &p
 }
 
 type call struct {
@@ -137,6 +151,34 @@ func (f *fixture) do(t *testing.T, c call) (*httptest.ResponseRecorder, map[stri
 		req.Header.Set("Content-Type", c.contentType)
 	} else if c.body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req)
+	var out map[string]any
+	if rr.Body.Len() > 0 && json.Valid(rr.Body.Bytes()) {
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+	}
+	return rr, out
+}
+
+// doWithHeaders is do with extra request headers, for the few tests that need one the call struct
+// does not carry.
+func (f *fixture) doWithHeaders(t *testing.T, c call, hdr map[string]string) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	var body io.Reader
+	if c.body != "" {
+		body = bytes.NewReader([]byte(c.body))
+	}
+	req := httptest.NewRequest(c.method, origin+c.path, body)
+	req.Header.Set("X-Test-User", c.user)
+	if !c.noOrigin {
+		req.Header.Set("Origin", origin)
+	}
+	if c.contentType != "" {
+		req.Header.Set("Content-Type", c.contentType)
+	}
+	for k, v := range hdr {
+		req.Header.Set(k, v)
 	}
 	rr := httptest.NewRecorder()
 	f.h.ServeHTTP(rr, req)
@@ -380,7 +422,13 @@ func TestSiteReprShape(t *testing.T) {
 	for k := range out {
 		keys = append(keys, k)
 	}
-	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	require.ElementsMatch(t, []string{"slug", "url", "owner", "visibility", "social", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, keys)
+	social := out["social"].(map[string]any)
+	socialKeys := make([]string, 0, len(social))
+	for k := range social {
+		socialKeys = append(socialKeys, k)
+	}
+	require.ElementsMatch(t, []string{"likes", "comments", "likedByMe", "bookmarkedByMe"}, socialKeys)
 	require.Equal(t, "public", out["visibility"], "a site created without a visibility is public")
 	require.Equal(t, "2026-10-05T10:00:00Z", out["expiresAt"], "30 days after the fixed clock")
 	require.Equal(t, "2026-09-05T10:00:00Z", out["createdAt"])
@@ -603,7 +651,7 @@ func TestCSRFRules(t *testing.T) {
 	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
 	require.Equal(t, 415, rr.Code)
 	require.Equal(t, "Unsupported media type", out["title"])
-	require.Equal(t, "Use application/json or application/zip.", out["detail"])
+	require.Equal(t, "Use application/json, application/zip or a PNG, JPEG or WebP image.", out["detail"])
 
 	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/x", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
 	require.Equal(t, 415, rr.Code)

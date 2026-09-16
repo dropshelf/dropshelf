@@ -16,6 +16,21 @@ type InstanceRepr struct {
 	Limits       LimitsRepr         `json:"limits"`
 	Tokens       TokenRulesRepr     `json:"tokens"`
 	Deploy       DeployRulesRepr    `json:"deploy"`
+	Social       SocialRulesRepr    `json:"social"`
+	Profiles     ProfileRulesRepr   `json:"profiles"`
+}
+
+// ProfileRulesRepr is what the dashboard needs before it renders a profile editor: the same two caps
+// the routes enforce, read from the same configuration.
+type ProfileRulesRepr struct {
+	MaxAvatarBytes int64 `json:"maxAvatarBytes"`
+	MaxBioBytes    int   `json:"maxBioBytes"`
+}
+
+// SocialRulesRepr is what the dashboard needs before it renders a comment box: the same byte cap
+// addComment enforces, read from the same configuration.
+type SocialRulesRepr struct {
+	MaxCommentBytes int `json:"maxCommentBytes"`
 }
 
 type DeployRulesRepr struct {
@@ -60,8 +75,10 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 		Limits: LimitsRepr{MaxZipBytes: int64(cfg.Deploy.MaxZipBytes), MaxFiles: cfg.Deploy.MaxFiles,
 			MaxFileBytes: int64(cfg.Deploy.MaxFileBytes), MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
 			MaxSitesPerUser: cfg.Limits.MaxSitesPerUser},
-		Tokens: TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
-		Deploy: DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
+		Tokens:   TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
+		Deploy:   DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
+		Social:   SocialRulesRepr{MaxCommentBytes: cfg.Social.MaxCommentBytes},
+		Profiles: ProfileRulesRepr{MaxAvatarBytes: int64(cfg.Profiles.MaxAvatarBytes), MaxBioBytes: cfg.Profiles.MaxBioBytes},
 	}
 }
 

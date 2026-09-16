@@ -21,6 +21,8 @@ const instance: Instance = {
   limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '180d' },
   deploy: { keepHistory: 5 },
+  social: { maxCommentBytes: 4096 },
+  profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
 }
 const existing: Token = { id: 'T1', name: 'ci', prefix: 'abcdefgh', createdAt: inDays(-7), lastUsedAt: null, expiresAt: inDays(60) }
 const created = { id: 'T2', name: 'laptop', prefix: 'zzzzzzzz', createdAt: inDays(0), lastUsedAt: null, expiresAt: inDays(30), token: 'odp_zzzzzzzzSECRET' }
