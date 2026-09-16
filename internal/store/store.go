@@ -366,6 +366,11 @@ type DeployRepo interface {
 	// must hold no lease that is still live at now. It reports false when it does, exactly as
 	// Transition reports false for a row whose status moved.
 	//
+	// A lease is held through its own instant and lapses strictly after it, which is the comparison
+	// ClaimUnpurged and ClaimLapsedPending make when they decide a lease is free to take. The two
+	// predicates are the same fact read from opposite sides, so they agree to the millisecond: at
+	// exactly lease_until nothing may claim the row and nothing may write through it either.
+	//
 	// A lease on a finished row is the reaper holding it for purging, and it is the only thing that
 	// says so: ClaimUnpurged leases the rows it claims and leaves their status alone, so a publish
 	// that read a version as ready or superseded a moment earlier would find that status unchanged

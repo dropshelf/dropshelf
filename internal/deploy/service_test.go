@@ -1704,3 +1704,112 @@ func (d *staleLeaseDeploys) ListBySite(ctx context.Context, siteID string) ([]st
 	}
 	return rows, nil
 }
+
+// staleSitePointer wraps a store whose first site read inside a transaction answers with a pointer
+// the row no longer holds. That is a flip's own site read once a publish has committed between it
+// and the deploy list that follows, and only the first read is posed, so the one swap makes after
+// its pointer write still reads the real row.
+//
+// It is posed rather than driven, and the reason is worth recording: a publish cannot commit inside
+// a flip's window by any arrangement this suite can build from the outside, because Publish refuses
+// a site with a deploy in flight and the flip's deploy is in flight for the whole of it. Reaching it
+// takes a publish that passed that check before the upload began and committed during the flip, so
+// what this test establishes is what the flip does with a stale pointer, not that the interleaving
+// is common. lifecycletest.StaleDeploy says the same thing about posing a deploy read.
+type staleSitePointer struct {
+	store.Store
+	pointer *string
+	posed   *atomic.Int32
+	inTx    bool
+}
+
+// Sites poses only inside a transaction, because that is where the flip's read is. Redeploy's
+// pre-flight reads the row outside one, and posing that would refuse the deploy for a different
+// reason and prove nothing.
+func (s *staleSitePointer) Sites() store.SiteRepo {
+	if !s.inTx {
+		return s.Store.Sites()
+	}
+	return &staleSitePointerSites{SiteRepo: s.Store.Sites(), owner: s}
+}
+
+func (s *staleSitePointer) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+	})
+}
+
+func (s *staleSitePointer) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error {
+		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+	})
+}
+
+type staleSitePointerSites struct {
+	store.SiteRepo
+	owner *staleSitePointer
+}
+
+func (r *staleSitePointerSites) Get(ctx context.Context, id string) (*store.Site, error) {
+	got, err := r.SiteRepo.Get(ctx, id)
+	// Only the first in-transaction read is posed: swap makes another after its pointer write, to
+	// recompute the retention window, and that one has to see the real row.
+	if err != nil || r.owner.posed.Add(1) != 1 {
+		return got, err
+	}
+	out := *got
+	out.CurrentDeployID = r.owner.pointer
+	return &out, nil
+}
+
+// TestAFlipWithAStalePointerStillPublishes is the regression the pointer condition must not cause.
+// swap takes what it expects the pointer to be from its own deploy list and not from the site row
+// its caller read, because those two reads are not the same moment: a flip reads the site row, then
+// the deploy rows, and a publish committing in between leaves it holding a pointer that names a
+// deploy which is superseded now.
+//
+// For a publish, being refused there is a retry. For a flip it is a failed upload, because run
+// treats any error from flip as the deploy failing: the row is marked failed and DeleteDeployObjects
+// empties the prefix the upload has just written. Somebody else publishing a moment earlier must not
+// destroy a user's upload, so the flip recovers instead, superseding whatever its fresh list says is
+// live and expecting that.
+func TestAFlipWithAStalePointerStillPublishes(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "stalepointer", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, _ := e.st.Sites().GetBySlug(ctx, "stalepointer")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	// The flip's site read says the site still points at v1, which is what it would have said had it
+	// been made before the publication that moved the pointer to v2.
+	var posed atomic.Int32
+	e.svc.Store = &staleSitePointer{Store: e.st, pointer: &first.Deploy.ID, posed: &posed}
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	third, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.GreaterOrEqual(t, posed.Load(), int32(1), "the flip's site read has to have been posed for this to be about anything")
+
+	done, err := e.st.Deploys().Get(ctx, third.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, done.Status, "an upload does not fail because somebody else published first")
+	require.Empty(t, done.Error)
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, third.Deploy.ID))
+	require.NoError(t, err, "and nothing deleted the objects it had just written")
+
+	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, third.Deploy.ID, *after.CurrentDeployID)
+	v2, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, v2.Status, "the deploy that was really live is the one it superseded")
+	require.NotNil(t, v2.SupersededAt)
+	v1, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeploySuperseded, v1.Status)
+}

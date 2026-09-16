@@ -713,17 +713,30 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	//
 	// It excludes while a site has a live deploy, which is from its first publication onwards and for
 	// good, since the pointer never goes back to null. Before that there is no live row to exclude
-	// on, and the pointer write below is what excludes there instead: it is conditional on the
-	// pointer the caller read, so of two swaps racing on a site that has never published, whether
-	// two publishes or a publish and the site's own first flip, exactly one write fires.
+	// on, and the pointer write below is what excludes there instead.
 	deps, err := tx.Deploys().ListBySite(ctx, site.ID)
 	if err != nil {
 		return err
 	}
+	// expectPrev is what the pointer write below is conditional on, and it comes from this list
+	// rather than from the site row the caller read. The two can disagree, because the site read is
+	// the older of the two and took no row lock: a publish committing between them leaves the
+	// caller's copy naming a deploy that is superseded now, while this list names the one that is
+	// live. Expecting the copy would refuse the write on exactly the interleaving the loop below has
+	// just recovered from, and for a flip that is not a retry but a failed upload, because a flip
+	// that returns an error has its deploy marked failed and its objects deleted. Somebody else
+	// publishing a moment earlier must not fail a user's upload. So the expectation is the live row
+	// this list found, which is the row the pointer names, and nil when it found none.
+	var expectPrev *string
 	for i := range deps {
 		prev := &deps[i]
 		if prev.Status != store.DeployLive || prev.ID == target.ID {
 			continue
+		}
+		if expectPrev == nil {
+			// One live row is the invariant, so the first is the only one. A second would mean the
+			// invariant had already been broken, and superseding it is still the right move.
+			expectPrev = &prev.ID
 		}
 		prev.Status = store.DeploySuperseded
 		prev.SupersededAt = &now
@@ -756,12 +769,13 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	if !fired {
 		return ErrMoved
 	}
-	// The pointer the caller read is the condition on the write, which is the site's half of the one
-	// live deploy rule and the half the deploy rows cannot supply: a site that has never published
-	// has no live row for the loop above to exclude on, so two publications racing there meet
-	// nothing until this statement. store.SiteRepo.SetCurrentDeploy says how it is compared and why
-	// the loser's write matches nothing.
-	fired, err = tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, site.CurrentDeployID, now)
+	// The pointer is the site's half of the one live deploy rule, and the half the deploy rows cannot
+	// supply: a site that has never published has no live row for the loop above to exclude on, so
+	// two swaps racing there, two publishes or a publish and the site's own first flip, meet nothing
+	// until this statement. The expectation is nil for both of them, and a nil matches only a row
+	// that still points nowhere, so exactly one fires. store.SiteRepo.SetCurrentDeploy says how it
+	// is compared.
+	fired, err = tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, expectPrev, now)
 	if err != nil {
 		return err
 	}
@@ -812,8 +826,10 @@ func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string
 		// time purged_at is written its objects are already gone. So the claim is what this refuses
 		// on rather than the stamp that follows it, and the answer is the same one a purged version
 		// gets: the files are going or gone, and nothing can publish them. The statement in swap
-		// carries the same condition, because a claim can commit after this read.
-		case target.LeaseUntil != nil && target.LeaseUntil.After(now):
+		// carries the same condition, because a claim can commit after this read. A lease is held
+		// through its own instant and lapses strictly after it, which is the comparison both of the
+		// store's claims make.
+		case target.LeaseUntil != nil && !target.LeaseUntil.Before(now):
 			return ErrVersionGone
 		case cur.CurrentDeployID != nil && *cur.CurrentDeployID == target.ID:
 			return ErrAlreadyLive

@@ -102,7 +102,7 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 // rather than a condition on Transition.
 func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
-		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until <= $12)`,
+		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until < $12)`,
 		append(deployArgs(d), string(from), ms(now))...)
 	if isUnique(err) {
 		return false, store.ErrConflict

@@ -1171,11 +1171,26 @@ func testDeployTransitionUnleased(t *testing.T, open Opener) {
 	fired, err = s.Deploys().Transition(ctx, &stillLeased, store.DeploySuperseded)
 	require.NoError(t, err)
 	require.True(t, fired, "the lease is put back so that only time is what differs")
+	// The boundary, which is where the two lease predicates in this package have to agree: a lease is
+	// held through its own instant and lapses strictly after it, which is the comparison both claims
+	// make when they decide a lease is free to take. At exactly lease_until nothing may claim the row
+	// and nothing may write through it either.
+	at := *held.LeaseUntil
+	boundary := *d
+	boundary.Status, boundary.SupersededAt, boundary.LeaseUntil = store.DeployLive, nil, nil
+	fired, err = s.Deploys().TransitionUnleased(ctx, &boundary, store.DeploySuperseded, at)
+	require.NoError(t, err)
+	require.False(t, fired, "at exactly lease_until the lease is still held")
+	stillClaimable, err := s.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		at, at, at.Add(time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Empty(t, stillClaimable, "and the claim reads the same instant the same way")
+
 	after := *d
 	after.Status, after.SupersededAt, after.LeaseUntil = store.DeployLive, nil, nil
-	fired, err = s.Deploys().TransitionUnleased(ctx, &after, store.DeploySuperseded, now.Add(10*time.Minute))
+	fired, err = s.Deploys().TransitionUnleased(ctx, &after, store.DeploySuperseded, at.Add(time.Millisecond))
 	require.NoError(t, err)
-	require.True(t, fired, "a lease that lapsed holds nothing")
+	require.True(t, fired, "and one millisecond later it holds nothing")
 }
 
 func testDeployClaims(t *testing.T, open Opener) {

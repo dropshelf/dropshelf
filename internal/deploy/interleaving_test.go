@@ -518,7 +518,17 @@ func TestConcurrentPublishesOnPostgresLeaveOneLiveVersion(t *testing.T) {
 // TestTwoPublishesInEachOthersWindow drives the race the test above only hopes to hit, in a
 // deterministic order: one publish is stopped inside its transaction right after it has read the
 // site row, the other publish runs to completion from another replica, and then the first one goes
-// on and writes from the pointer it read before any of that.
+// on.
+//
+// What it demonstrates is recovery, not refusal. The held publish is stopped before it reads the
+// deploy rows, so every read it then makes is fresh: it finds the live deploy the other publish
+// left, supersedes that, and expects that same id as the pointer, which is what the row now holds.
+// So it succeeds, and the site ends on its target with one live deploy.
+//
+// That the site row it read at the top is stale by then is exactly the case the expectation must not
+// come from: swap takes it from the deploy list instead, because a flip refused here would not be a
+// retry but a failed upload with its objects deleted. TestAPublishWhoseLiveVersionMovedUnderItIsRefused
+// is the window one read later, where the copy really has gone stale and the refusal is right.
 func TestTwoPublishesInEachOthersWindow(t *testing.T) {
 	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
 	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
@@ -577,6 +587,9 @@ func TestTwoPublishesInEachOthersWindow(t *testing.T) {
 		}
 	}
 	t.Logf("held publish returned %v; live=%v pointer=%v (v1=%s v2=%s v3=%s)", heldErr, live, after.CurrentDeployID, v1, v2, v3)
+	require.NoError(t, heldErr,
+		"the held publish reads everything it decides from after the other one committed, so it recovers rather than being refused")
+	require.Equal(t, []string{v2}, live, "and the site ends on the held publish's own target")
 	require.NotNil(t, after.CurrentDeployID)
 	require.Len(t, live, 1, "exactly one deploy per site may be live")
 	require.Equal(t, live[0], *after.CurrentDeployID)
@@ -584,10 +597,11 @@ func TestTwoPublishesInEachOthersWindow(t *testing.T) {
 
 // TestAPublishWhoseLiveVersionMovedUnderItIsRefused is the other half of the window, and the half
 // that exercises the refusal rather than the recovery. Above, the held publish is stopped before it
-// reads the deploy rows, so when it goes on it reads the live row the other publish left and
-// supersedes that. Here it is stopped after that read, so the row it holds says live and the stored
-// row does not by the time it writes. The conditional write is then the only thing between this and
-// two live deploys, and what it produces is ErrMoved and a transaction that wrote nothing.
+// reads the deploy rows, so every read it makes afterwards is fresh and it recovers. Here it is
+// stopped after swap's own read, so the copy it holds says one deploy is live and the stored row
+// does not by the time it writes. There is nothing left to re-read, so the conditional write is the
+// only thing between this and two live deploys, and what it produces is ErrMoved and a transaction
+// that wrote nothing.
 func TestAPublishWhoseLiveVersionMovedUnderItIsRefused(t *testing.T) {
 	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
 	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
