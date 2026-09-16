@@ -93,9 +93,42 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// wireBytesPerCommentByte bounds how much longer the JSON form of a comment can be than the text it
+// carries, and it is what the request reader is sized by. The cap counts decoded bytes, so the reader
+// has to admit the longest encoding of a body that is exactly at the cap, and the longest is a
+// six-character \uXXXX escape standing for a single decoded byte. That is not a contrived shape: a
+// client that escapes everything outside ASCII, which Python's json.dumps does by default, sends six
+// wire bytes for each of the two bytes a Norwegian character decodes to and for each of the three a
+// CJK character does. A reader bounded by the cap itself would cut such a body off mid-string, and
+// the client would be told its JSON was malformed when the only thing wrong was the reader.
+const wireBytesPerCommentByte = 6
+
+// commentEnvelopeBytes is the slack above the body itself: the object around it, the field name and
+// whatever whitespace a client pretty-prints with.
+const commentEnvelopeBytes = 1024
+
+// allowedControl reports whether r is one of the control characters a comment may carry. A comment is
+// multi-line text, so a newline and a tab belong in it, and a carriage return does too rather than
+// refusing a client whose line endings are CRLF. Everything else below U+0020, and U+007F, is
+// refused: those characters do nothing a reader can see, and one of them, NUL, is refused outright by
+// a Postgres text column, so a body carrying one would leave this handler as a 500 rather than as the
+// 400 every other bad body gets.
+func allowedControl(r rune) bool { return r == '\n' || r == '\r' || r == '\t' }
+
+func hasDisallowedControl(s string) bool {
+	for _, r := range s {
+		if !allowedControl(r) && (r < 0x20 || r == 0x7f) {
+			return true
+		}
+	}
+	return false
+}
+
 // addComment stores text and nothing else. The body is trimmed and capped in bytes, because the cap
 // is a storage bound and not a typography rule; the dashboard shows the same number, which
-// GET /api/v1/instance carries as social.maxCommentBytes.
+// GET /api/v1/instance carries as social.maxCommentBytes. The length check is the only thing that
+// enforces the cap: the reader above it is sized so that it can never truncate a body the cap would
+// have accepted.
 //
 // The id is a ULID because the comment cursor carries it: the store's decoder refuses an id that is
 // not 26 characters, so an id of any other shape would page once and then reject its own cursor.
@@ -107,9 +140,8 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Body string `json:"body"`
 	}
-	// The reader is bounded a little above the cap, so an oversize body is refused without being held
-	// in memory whole and a body just over the cap still reaches the message that names the cap.
-	if err := json.NewDecoder(io.LimitReader(r.Body, int64(h.MaxCommentBytes)+1024)).Decode(&body); err != nil {
+	limit := int64(h.MaxCommentBytes)*wireBytesPerCommentByte + commentEnvelopeBytes
+	if err := json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(&body); err != nil {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"body": "text"}.`)
 		return
 	}
@@ -117,6 +149,11 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	if text == "" || len(text) > h.MaxCommentBytes {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
 			"body is required and is at most "+strconv.Itoa(h.MaxCommentBytes)+" bytes.")
+		return
+	}
+	if hasDisallowedControl(text) {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
+			"body must not contain control characters; a newline, a carriage return and a tab are the exceptions.")
 		return
 	}
 	c := &store.Comment{ID: ulid.Make().String(), SiteID: site.ID, UserID: principal(r).UserID, Body: text, CreatedAt: h.Now()}

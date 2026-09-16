@@ -54,7 +54,7 @@ components:
         CommentCreate:
             properties:
                 body:
-                    description: Text, trimmed, at most social.maxCommentBytes bytes.
+                    description: Text, trimmed, at most social.maxCommentBytes bytes. The cap counts the bytes of the text itself, not of the JSON that carries it, so escaping non-ASCII does not bring a body closer to it.
                     type: string
             required:
                 - body
@@ -1164,7 +1164,7 @@ paths:
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Comments on a site
         post:
-            description: Text only; nothing interprets it. Visible to everyone who can see the site. The body is trimmed of surrounding space and is at most social.maxCommentBytes bytes, which GET /api/v1/instance reports.
+            description: Text only; nothing interprets it. Visible to everyone who can see the site. The body is trimmed of surrounding space and is at most social.maxCommentBytes bytes, which GET /api/v1/instance reports. Control characters are refused, a newline, a carriage return and a tab excepted.
             operationId: addComment
             parameters:
                 - description: The site.
@@ -1192,7 +1192,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Empty after trimming, or over the byte cap.
+                    description: Empty after trimming, over the byte cap, or carrying a control character.
                 "401":
                     content:
                         application/problem+json:
@@ -1205,6 +1205,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Sent from a session without Content-Type: application/json.'
                 "503":
                     content:
                         application/problem+json:

@@ -1,9 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
 
@@ -314,6 +320,17 @@ func TestEverySiteRepresentationCarriesTheViewersBlock(t *testing.T) {
 		require.Equal(t, false, s["likedByMe"], where+": the like is alice's")
 		require.Equal(t, true, s["bookmarkedByMe"], where+": bob bookmarked it")
 	}
+	// The admin reacted to nothing, so both flags are false in an answer built for them. That is what
+	// makes the three management routes below discriminating: they can only be driven by someone who
+	// may manage the site, and if the builder took the site's owner as the viewer rather than the
+	// caller, an owner-only exercise of them would pass while this one fails on likedByMe.
+	asAdmin := func(t *testing.T, where string, site map[string]any) {
+		t.Helper()
+		s := socialOf(t, site)
+		require.Equal(t, float64(1), s["likes"], where)
+		require.Equal(t, false, s["likedByMe"], where+": the like is alice's, not the admin's")
+		require.Equal(t, false, s["bookmarkedByMe"], where+": the bookmark is bob's, not the admin's")
+	}
 
 	_, out := f.do(t, call{method: "GET", path: "/api/v1/sites/every", user: "alice"})
 	asAlice(t, "getSite", out)
@@ -340,6 +357,22 @@ func TestEverySiteRepresentationCarriesTheViewersBlock(t *testing.T) {
 		contentType: "application/json"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	asAlice(t, "publishVersion", out)
+
+	// The same three routes driven by a manager who is not the owner and who reacted to nothing.
+	rr, out = f.do(t, call{method: "PATCH", path: "/api/v1/sites/every", user: "admin", body: `{"retention":"7d"}`})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	asAdmin(t, "patchSite as an admin", out)
+
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites/every/deploys", user: "admin",
+		body: zipOf(t, map[string]string{"index.html": "v3"}), contentType: "application/zip"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	asAdmin(t, "redeploy as an admin", out["site"].(map[string]any))
+	f.svc.Wait()
+
+	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites/every/deploys/" + first + "/publish", user: "admin",
+		contentType: "application/json"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	asAdmin(t, "publishVersion as an admin", out)
 
 	_, out = f.do(t, call{method: "GET", path: "/api/v1/sites", user: "alice"})
 	asAlice(t, "listSites", out["items"].([]any)[0].(map[string]any))
@@ -460,6 +493,134 @@ func TestTheCommentCapCountsBytes(t *testing.T) {
 	f.h = New(deps)
 	require.Equal(t, 201, post(strings.Repeat("x", 10)))
 	require.Equal(t, 400, post(strings.Repeat("x", 11)))
+}
+
+// escapedJSON renders s the way a client that escapes everything outside ASCII does, which is what
+// Python's json.dumps produces by default: every non-ASCII rune as a six-character \uXXXX escape. It
+// is written here rather than taken from encoding/json because Go's encoder deliberately does not
+// escape those runes, so a body built with it would never reach the case this test is about.
+func escapedJSON(s string) string {
+	var b strings.Builder
+	b.WriteString(`{"body":"`)
+	for _, r := range s {
+		if r < 0x80 {
+			b.WriteRune(r)
+			continue
+		}
+		for _, u := range utf16.Encode([]rune{r}) {
+			fmt.Fprintf(&b, `\u%04x`, u)
+		}
+	}
+	b.WriteString(`"}`)
+	return b.String()
+}
+
+// TestTheCapCountsTheTextAndNotTheJSONThatCarriesIt is the reviewer's case. A client that escapes
+// non-ASCII sends six wire bytes for each of the two or three bytes such a character decodes to, so a
+// reader bounded by the cap itself cuts a legitimate body off mid-string and the client is told its
+// JSON is malformed. The cap counts the text, so the reader may not be what enforces it.
+func TestTheCapCountsTheTextAndNotTheJSONThatCarriesIt(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "escaped")
+	post := func(body string) (*httptest.ResponseRecorder, map[string]any) {
+		return f.do(t, call{method: "POST", path: "/api/v1/sites/escaped/comments", user: "bob",
+			body: body, contentType: "application/json"})
+	}
+
+	// 1365 three-byte characters are 4095 bytes of text, one under the cap, and 8190 bytes on the
+	// wire once escaped.
+	under := strings.Repeat("価", 1365)
+	require.Len(t, under, 4095, "the premise: just under the cap as text")
+	wire := escapedJSON(under)
+	require.Greater(t, len(wire), 2*f.deps.MaxCommentBytes, "the premise: and well over it on the wire")
+	rr, out := post(wire)
+	require.Equal(t, 201, rr.Code, "an escaped body under the cap is accepted: %s", rr.Body.String())
+	require.Equal(t, under, out["body"], "and is stored intact, not truncated")
+
+	// Read it back, so "intact" is what the store holds and not only what the answer echoed.
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/sites/escaped/comments", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	items := out["items"].([]any)
+	require.Len(t, items, 1)
+	require.Equal(t, under, items[0].(map[string]any)["body"])
+
+	// Just over the cap: refused for its size, which is the answer a client can act on, and not as a
+	// parse failure, which would tell it to fix JSON that was never wrong.
+	over := strings.Repeat("価", 1366)
+	require.Len(t, over, 4098)
+	rr, out = post(escapedJSON(over))
+	require.Equal(t, 400, rr.Code)
+	require.Equal(t, "Invalid comment", out["title"], "the size rule answered, not the parser")
+	require.Contains(t, out["detail"], "4096 bytes")
+
+	// The same text unescaped is the same decision either way, so the two encodings of one comment
+	// cannot disagree.
+	rr, _ = post(`{"body":"` + under + `"}`)
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	rr, out = post(`{"body":"` + over + `"}`)
+	require.Equal(t, 400, rr.Code)
+	require.Equal(t, "Invalid comment", out["title"])
+}
+
+// TestControlCharactersAreRefused covers the 500 a member could otherwise trigger at will: Postgres
+// refuses NUL in a text column, so a body carrying one would leave addComment as a store failure
+// rather than as the 400 every other bad body gets. A newline, a carriage return and a tab are
+// allowed, because a comment is multi-line text.
+func TestControlCharactersAreRefused(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "ctrl")
+	post := func(body string) (*httptest.ResponseRecorder, map[string]any) {
+		return f.do(t, call{method: "POST", path: "/api/v1/sites/ctrl/comments", user: "bob",
+			body: `{"body":"` + body + `"}`, contentType: "application/json"})
+	}
+	for _, bad := range []string{`\u0000`, `a\u0000b`, `\u0007`, `bell \u0007 here`, `\u001b[31m`, `del \u007f`} {
+		rr, out := post(bad)
+		require.Equal(t, 400, rr.Code, "body %q must be refused, not stored or answered with a 500", bad)
+		require.Equal(t, "Invalid comment", out["title"], bad)
+		require.Contains(t, out["detail"], "control characters", bad)
+	}
+
+	rr, out := post(`line one\nline two\ttabbed\r\nand a CRLF`)
+	require.Equal(t, 201, rr.Code, "a newline, a tab and a carriage return belong in a comment: %s", rr.Body.String())
+	require.Equal(t, "line one\nline two\ttabbed\r\nand a CRLF", out["body"], "and are stored as written")
+
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/sites/ctrl/comments", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	require.Len(t, out["items"].([]any), 1, "none of the refused bodies was stored")
+}
+
+// TestASocialOutageIsLogged pins the one degradation nothing else would show. A summary that cannot
+// be read renders a site exactly like a site nobody has reacted to, so the answer itself cannot say
+// anything went wrong and the log is the only place it can.
+func TestASocialOutageIsLogged(t *testing.T) {
+	f := newFixture(t)
+	f.deploySite(t, "alice", "quiet")
+	rr, _ := f.do(t, putJSON("/api/v1/sites/quiet/like", "bob"))
+	require.Equal(t, 204, rr.Code)
+
+	var logged bytes.Buffer
+	deps := f.deps
+	deps.Store = brokenSummaryStore{Store: f.st}
+	deps.Log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelError}))
+	f.h = New(deps)
+
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/sites/quiet", user: "bob"})
+	require.Equal(t, 200, rr.Code, "the site is still the answer to the question that was asked")
+	require.Equal(t, float64(0), socialOf(t, out)["likes"], "and the block degrades to zeroes")
+	require.Contains(t, logged.String(), "social summaries could not be read")
+	require.Contains(t, logged.String(), "tables are gone", "the store's own error reaches the log")
+}
+
+// brokenSummaryStore stands in for an instance whose social tables cannot be read. Every other call
+// passes through.
+type brokenSummaryStore struct{ store.Store }
+
+func (s brokenSummaryStore) Social() store.SocialRepo { return brokenSummaries{s.Store.Social()} }
+
+type brokenSummaries struct{ store.SocialRepo }
+
+func (brokenSummaries) Summaries(context.Context, []string, string) (map[string]store.SocialSummary, error) {
+	return nil, errors.New("sqlite: SELECT: the tables are gone")
 }
 
 // TestTheInstanceReportsTheCommentCap is the other end of the same value: the dashboard renders its

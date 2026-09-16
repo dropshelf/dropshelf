@@ -219,11 +219,14 @@ func operations() map[string]operation {
 			description:
 			// The cap is in bytes because it is a storage bound: a comment of multi-byte characters
 			// reaches it sooner than one of the same number of ASCII characters.
-			"Text only; nothing interprets it. Visible to everyone who can see the site. The body is trimmed of surrounding space and is at most social.maxCommentBytes bytes, which GET /api/v1/instance reports.",
+			"Text only; nothing interprets it. Visible to everyone who can see the site. The body is trimmed of surrounding space and is at most social.maxCommentBytes bytes, which GET /api/v1/instance reports. " +
+				"Control characters are refused, a newline, a carriage return and a tab excepted.",
 			params:      []object{pathParam("slug", "The site.")},
 			requestBody: jsonBody("The text.", ref("CommentCreate")),
-			responses: object{"201": response("The comment.", ref("Comment")), "400": problem("Empty after trimming, or over the byte cap."),
-				"401": unauthorized, "404": notFound, "503": authUnavailable}},
+			responses: object{"201": response("The comment.", ref("Comment")),
+				"400": problem("Empty after trimming, over the byte cap, or carrying a control character."),
+				"401": unauthorized, "404": notFound,
+				"415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
 		"deleteComment": {summary: "Delete a comment",
 			description: "The comment's author, the site's owner or an admin. The row is removed. A comment that is not this site's is a 404.",
 			params:      []object{pathParam("slug", "The site."), pathParam("id", "The comment id.")},
@@ -340,7 +343,9 @@ func components(sessionCookie string) object {
 			}),
 			"CommentPage": schema([]string{"items"}, object{"items": arrayOf(ref("Comment")),
 				"nextCursor": str("Pass as cursor= for the next page. Absent on the last page.")}),
-			"CommentCreate": schema([]string{"body"}, object{"body": str("Text, trimmed, at most social.maxCommentBytes bytes.")}),
+			"CommentCreate": schema([]string{"body"}, object{
+				"body": str("Text, trimmed, at most social.maxCommentBytes bytes. The cap counts the bytes of the text itself, not of the JSON that carries it, so escaping non-ASCII does not bring a body closer to it."),
+			}),
 			"Site": schema([]string{"slug", "url", "owner", "visibility", "social", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
 				"slug":          str("The subdomain label."),
 				"url":           str("Where the site is served."),

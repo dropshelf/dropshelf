@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -106,19 +107,23 @@ type reprBuilder struct {
 	st       store.Store
 	siteURL  func(string) string
 	viewerID string
+	log      *slog.Logger
 	users    map[string]*store.User
 	social   map[string]store.SocialSummary
 }
 
-func newReprBuilder(st store.Store, siteURL func(string) string, viewerID string) *reprBuilder {
-	return &reprBuilder{st: st, siteURL: siteURL, viewerID: viewerID,
+func newReprBuilder(st store.Store, siteURL func(string) string, viewerID string, log *slog.Logger) *reprBuilder {
+	if log == nil {
+		log = slog.Default()
+	}
+	return &reprBuilder{st: st, siteURL: siteURL, viewerID: viewerID, log: log,
 		users: map[string]*store.User{}, social: map[string]store.SocialSummary{}}
 }
 
-// repr is the builder for this request: the store, the site URL function and the caller, who is the
-// viewer every social block is answered for.
+// repr is the builder for this request: the store, the site URL function, the caller, who is the
+// viewer every social block is answered for, and the logger a degraded rendering reports through.
 func (h *handlers) repr(r *http.Request) *reprBuilder {
-	return newReprBuilder(h.Store, h.SiteURL, principal(r).UserID)
+	return newReprBuilder(h.Store, h.SiteURL, principal(r).UserID, h.logger())
 }
 
 // owner renders a site's owner. A user row that cannot be read yields the id alone rather than
@@ -151,7 +156,14 @@ func (b *reprBuilder) loadSocial(ctx context.Context, ids []string) {
 	if len(missing) == 0 {
 		return
 	}
-	sums, _ := b.st.Social().Summaries(ctx, missing, b.viewerID)
+	sums, err := b.st.Social().Summaries(ctx, missing, b.viewerID)
+	if err != nil {
+		// Logged rather than swallowed, because this degradation is invisible in the answer: a site
+		// whose summary could not be read is rendered exactly like a site nobody has reacted to, so
+		// without this line an outage of those tables reads as a quiet afternoon. It is an error and
+		// not a warning for the reason the visibility decision is: the store did not answer.
+		b.log.Error("social summaries could not be read", "sites", len(missing), "error", err)
+	}
 	for _, id := range missing {
 		b.social[id] = sums[id] // the zero value when the query failed or the row has gone
 	}
