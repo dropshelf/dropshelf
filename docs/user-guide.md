@@ -221,12 +221,15 @@ somebody else's site, the card says so, and the name field is what to change.
 This is not a failure. The server has the deploy and will finish it. The card names the deploy id
 and the site so you can go and look, and offers **Check again**, which asks about that same deploy
 rather than uploading anything again, and **Start over**. Two things are worth knowing. The deploy id
-lives only on that page, so closing the tab loses it; where the site has a name you can still find
-the deploy, because the site's own page lists every version of it and an uploading one is among them,
-and where it has not, which is a first deploy that asked for no name, the id goes with the tab. And
-if the reason the page cannot read the deploy is that the server answered 404 for that id, **Check
-again** will answer 404 again. A live deploy is visible as the site itself, so this only really
-matters for a deploy that ends up failing.
+lives only on that page, so closing the tab loses it, and how much that costs depends on what becomes
+of the site. For a deploy of a site that is still there the id is a convenience: the site's own page
+lists every version of that site, an uploading one and a failed one with its reason among them. The
+case where the id is the only handle left is a first deploy that fails, because a failed first deploy
+takes its site with it. The name is freed the moment the deploy fails, so the site's page then reads
+exactly like a name nobody has used, and nothing on any screen names that deploy any more. **Check
+again** still answers for it while its rows last, which is until the server purges the deleted site.
+And if the reason the page cannot read the deploy is that the server answered 404 for that id,
+**Check again** will answer 404 again.
 
 ## Your sites
 

@@ -734,6 +734,14 @@ count times that cap. If your instance wants smaller comments or smaller picture
 set `social.maxCommentBytes` and `profiles.maxAvatarBytes` with the upgrade rather than after it: a
 cap bounds what is written from the moment it is applied and never touches what is already stored.
 
+Comments are the one growth here you cannot size in advance. Nothing caps how many a site or a member
+may have and no route is rate limited, so `social.maxCommentBytes` bounds one comment and not the
+total. What bounds the total today is retention: a comment belongs to a site, and the reaper deletes a
+site's comments when it purges the site, so a thread on a site with a retention window goes when that
+window closes and only a pinned site keeps one indefinitely. The levers if that is not enough are a
+smaller `social.maxCommentBytes`, a rate limit in front of the instance at the Ingress, and deleting
+comments, which an admin may do on any of them.
+
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once
 serialise and the second finds nothing to do. To keep schema changes out of the serving path instead,
