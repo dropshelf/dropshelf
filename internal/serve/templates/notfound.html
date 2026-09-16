@@ -46,7 +46,7 @@
   <h1>No site at this address</h1>
   <p>Nothing has been deployed as <code>{{.Slug}}</code>.</p>
 {{end}}
-{{if .DashboardURL}}<p><a href="{{.DashboardURL}}">Deploy something here</a></p>{{end}}
+{{if and .DashboardURL .NameIsFree}}<p><a href="{{.DashboardURL}}">Deploy something here</a></p>{{end}}
 </main>
 </body>
 </html>

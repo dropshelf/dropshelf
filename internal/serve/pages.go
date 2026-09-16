@@ -26,6 +26,25 @@ type NotFoundData struct {
 	DashboardURL string
 }
 
+// NameIsFree reports whether the address the visitor asked for is one they could take themselves,
+// which is what decides whether the page offers to deploy something there. Three of the reasons are
+// about a site that exists and holds the name: the site is there and the path is not, the site is
+// there and unpublished, and the site is there and not shared with this visitor. Offering to deploy
+// on any of those invites a create that can only answer that the name is taken. The other reasons
+// all leave the name free: nothing was ever deployed, or the row was expired or deleted, which both
+// clear deleted_at's live uniqueness, or a first deploy failed and released the name.
+//
+// The template calls this rather than testing the reasons itself, so the rule is one expression in
+// Go with a test of its own instead of a condition that has to be read out of the markup.
+func (d NotFoundData) NameIsFree() bool {
+	switch d.Reason {
+	case "path", "unpublished", "restricted":
+		return false
+	default:
+		return true
+	}
+}
+
 func RenderNotFound(w http.ResponseWriter, status int, d NotFoundData) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "private, no-cache")
