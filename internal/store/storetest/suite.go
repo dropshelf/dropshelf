@@ -998,6 +998,28 @@ func testDeploys(t *testing.T, open Opener) {
 	require.True(t, got.LeaseUntil.Equal(newLease))
 	require.ErrorIs(t, s.Deploys().RenewLease(ctx, "missing", newLease), store.ErrNotFound)
 
+	// RenewLeaseHeld is the conditional half, and it is what a pass working through a batch of
+	// claimed rows renews with: a pass that has outrun its own claim must not be able to take the
+	// row back. The comparison is the exact complement of the claims', so a lease is held through its
+	// own instant and lapsed strictly after it.
+	longer := newLease.Add(time.Minute)
+	held, err := s.Deploys().RenewLeaseHeld(ctx, d1.ID, newLease, longer)
+	require.NoError(t, err)
+	require.True(t, held, "a lease is still held at exactly lease_until")
+	got, err = s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.True(t, got.LeaseUntil.Equal(longer), "and the renewal moved it")
+
+	held, err = s.Deploys().RenewLeaseHeld(ctx, d1.ID, longer.Add(time.Millisecond), T.Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, held, "a lapsed lease is not one this caller may extend")
+	held, err = s.Deploys().RenewLeaseHeld(ctx, "missing", newLease, longer)
+	require.NoError(t, err)
+	require.False(t, held, "and a row nobody can find is a refusal rather than an error, as every condition here is")
+	got, err = s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.True(t, got.LeaseUntil.Equal(longer), "a refused renewal writes nothing")
+
 	fin := T.Add(time.Minute)
 	got.Status = store.DeployLive
 	got.FileCount = 3

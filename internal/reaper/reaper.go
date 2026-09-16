@@ -381,10 +381,37 @@ func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 // internal/deploy's Publish makes any kept version live again. So the claim's lease is what says a
 // version is this pass's, and Publish refuses a target that carries one, in its own read and in the
 // statement that writes. markPurged's own refusal of a live row is the backstop behind that.
+//
+// Which is why the lease is renewed per deploy here rather than taken once for the batch. The claim
+// leases up to a batch of rows for one TTL, and the pass then works through them against a blob
+// store that may be slow: a batch whose deletes outrun the TTL leaves the rows at the end of it
+// carrying a lease that has lapsed, and a lapsed lease is exactly what Publish is allowed to write
+// live through. A manager publishing such a version then gets a 200 while this pass empties its
+// prefix, markPurged refuses the row for being live, and the site answers 503 on every path with a
+// row that still says live and is not marked purged. The renewal is what closes that: it is
+// conditional on the lease still being live, so a pass that has outrun it is told so and leaves the
+// deploy for the next tick instead of deleting objects it no longer holds the claim to. The window
+// that remains is a single deploy's own purge outrunning a whole TTL, which is one prefix listing
+// and its deletes rather than a batch of them.
 func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.Deploy, step string) []error {
 	var errs []error
 	done := 0
 	for _, d := range deps {
+		// The clock is read here rather than taken from the tick, because the whole point is that
+		// this pass may have been running for longer than its lease.
+		at := r.now()
+		held, err := r.Store.Deploys().RenewLeaseHeld(ctx, d.ID, at, at.Add(r.leaseTTL()))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("deploy %s lease: %w", d.ID, err))
+			continue
+		}
+		if !held {
+			// Nothing is lost: the row keeps purged_at null, so the next tick claims it again. A row
+			// another replica took after the lapse is being purged by that replica instead.
+			r.log().Warn("the purge pass outran its lease on this deploy, leaving it for the next tick",
+				"deploy", d.ID, "site", d.SiteID, "step", step)
+			continue
+		}
 		if err := deploy.DeleteDeployObjects(ctx, r.Blob, d.SiteID, d.ID); err != nil {
 			errs = append(errs, fmt.Errorf("deploy %s objects: %w", d.ID, err))
 			continue

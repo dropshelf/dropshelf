@@ -429,9 +429,11 @@ type siteMoment struct {
 //     sites.current_deploy_id goes from null to a deploy id once and is never written back to null
 //     while the row lives. What holds that up is the store's API rather than the deploy path's own
 //     care: store.SiteRepo.SetCurrentDeploy is the only method that writes the column, it names that
-//     column and updated_at and carries nothing else, and its one caller is the flip in
-//     internal/deploy, which passes the id of a deploy it has just made live. A site has at most one
-//     pending deploy at a time, so one flip is serialised against the next. Every other write to a
+//     column and updated_at and carries nothing else, and its one caller is the swap in
+//     internal/deploy, which two paths reach: the flip at the end of an upload, and the publish of a
+//     kept version. Both pass the id of a deploy they have just made live, so the column moves from
+//     one version's id to another's, an older version's included, and never back to null. A site has
+//     at most one pending deploy at a time, so one flip is serialised against the next. Every other write to a
 //     site row is field-scoped too and does not carry the column: retention goes through
 //     SetRetention, and the lifecycle columns belong to SoftDelete, SoftDeleteUnpublished,
 //     ClaimExpired and ClaimForPurge. So a row that says nothing is serving when it is read said the

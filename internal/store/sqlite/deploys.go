@@ -135,6 +135,18 @@ func (r *deploys) RenewLease(ctx context.Context, id string, until time.Time) er
 	return affectedOrNotFound(res)
 }
 
+// RenewLeaseHeld is RenewLease with the caller's claim in the WHERE clause: the stored lease has to
+// be one that is still live at now. store.DeployRepo says why a pass that has outrun its lease must
+// not be able to extend it.
+func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET lease_until = ?
+		WHERE id = ? AND lease_until IS NOT NULL AND lease_until >= ?`, enc(until), id, enc(now))
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
 func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
 	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = ? ORDER BY created_at DESC, id DESC`, siteID)
 	if err != nil {

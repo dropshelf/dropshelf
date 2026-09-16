@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -302,4 +303,113 @@ func TestTheJanitorNeverFailsADeployThatIsGoingLive(t *testing.T) {
 		assert.NotEqual(t, http.StatusServiceUnavailable, status,
 			"the janitor failed this site's only deploy and soft-deleted it, so a visitor gets its deleted page")
 	}
+}
+
+// TestAPurgePassThatOutrunsItsLeaseLeavesTheRestOfItsBatch is the Critical from the final
+// whole-branch review. It needs no backend, and that is a claim about the finding rather than a
+// convenience: the two operations meet between this package's transactions rather than inside one,
+// so what it turns on is the pass's own bookkeeping and newEnv's hermetic store is enough to show
+// it. The Postgres tests above are the ones whose findings live inside a transaction.
+//
+// The finding. ClaimUnpurged leases up to a batch of versions for one lease TTL, and the pass then
+// works through them one object prefix at a time without renewing anything. A blob store slow
+// enough to push that pass past the TTL leaves the rows at the end of its batch carrying a lease
+// that has lapsed, and a lapsed lease is exactly what internal/deploy's Publish is allowed to write
+// live through: its own read of the lease passes, the condition in swap's statement passes, the
+// manager is told 200, and this pass then empties the prefix the site has just been pointed at.
+// markPurged refuses to stamp a row that is live, which is the backstop doing its job and no help
+// at all to the visitor: what is left is a site that answers 503 on every path until somebody
+// publishes again, a row that still says live, and no purged_at to say what happened.
+//
+// The interleaving, driven rather than posed. The pass is held inside the delete of the first
+// version of its batch, which is where a real slow one spends its time, and inside that hook, on
+// the pass's own goroutine, the clock moves past the lease the claim took and a manager publishes
+// the second version of the batch. The hook is a rendezvous and not a duration: no sleep, no second
+// goroutine and no bound, so the order is the same on a loaded machine as on an idle one. The Gap
+// the other tests here use is for an operation that has to commit from a goroutine of its own so
+// that a fix which serialises the two completes rather than deadlocks; nothing can block here,
+// because the fix is one conditional statement made outside any transaction.
+//
+// The fix, and what this test says about it. The lease is renewed per deploy as the pass works
+// through its batch, conditionally on still being held, so a pass that has outrun its claim is told
+// so and leaves that version where it is for the next tick. The assertions are the invariant rather
+// than the mechanism, which is what keeps them worth reading after a different fix: the objects of
+// the version a site points at are there. Before the fix they were gone.
+func TestAPurgePassThatOutrunsItsLeaseLeavesTheRestOfItsBatch(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	// Nothing is kept, so both versions below are candidates and one claim leases the pair: a batch
+	// is the precondition of the finding, since the lease is what the batch shares.
+	e.r.KeepHistory = 0
+	future := e.now.Add(time.Hour)
+	s := e.site(t, "batch", &future)
+
+	ended := e.now.Add(-10 * time.Minute)
+	mk := func(id string, status store.DeployStatus, finished time.Time) *store.Deploy {
+		d := e.deployWithObjects(t, s, id, status, nil)
+		d.FinishedAt = &finished
+		require.NoError(t, e.st.Deploys().Update(ctx, d))
+		return d
+	}
+	e.serving(t, s, mk("LIVE", store.DeployLive, ended))
+	v1 := mk("V1", store.DeployReady, ended)
+	v2 := mk("V2", store.DeployReady, ended.Add(time.Minute))
+
+	// Publish is the manager's half, through the real service: what the finding is about is a
+	// version that internal/deploy let somebody make live, and a row this test made live by hand
+	// would be a claim about something else.
+	svc := &deploy.Service{Store: e.st, Now: func() time.Time { return e.now },
+		Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+
+	var target string
+	var publishErr error
+	e.bl.onDelete = lifecycletest.OnceWith(func(keys []string) {
+		// Which of the two the pass reaches first is the store's to decide, since the claim's
+		// RETURNING promises no order, so the publish aims at whichever one is not being deleted
+		// here. That is the version still ahead of the pass, and the one the finding is about.
+		switch {
+		case strings.HasPrefix(keys[0], deploy.DeployPrefix(s.ID, v1.ID)):
+			target = v2.ID
+		case strings.HasPrefix(keys[0], deploy.DeployPrefix(s.ID, v2.ID)):
+			target = v1.ID
+		default:
+			return
+		}
+		// The clock moves past the lease the claim took, which is what a slow blob store does to a
+		// batch: five minutes of deleting, and the rows still ahead of the pass are no longer its.
+		e.now = e.now.Add(6 * time.Minute)
+		publishErr = svc.Publish(ctx, s, target)
+	})
+
+	require.NoError(t, e.r.RunOnce(ctx))
+
+	// The two operations met, and these say so. They are separate from the invariant below because a
+	// test that stopped driving the interleaving has to be a red test rather than a pass that
+	// established nothing.
+	require.NotEmpty(t, target, "the pass has to have reached one of the two claimed versions; if the fixture stopped producing a batch, this hook is no longer inside one")
+	require.NoError(t, publishErr, "and the manager's publish of the version still ahead of the pass has to have succeeded, through a lease that had lapsed")
+
+	published, err := e.st.Deploys().Get(ctx, target)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, published.Status, "the version the manager published is the live one")
+	site, err := e.st.Sites().Get(ctx, s.ID)
+	require.NoError(t, err)
+	require.NotNil(t, site.CurrentDeployID)
+	require.Equal(t, target, *site.CurrentDeployID, "and the site points at it")
+
+	// The invariant: a site never points at a version whose objects are gone.
+	require.Nil(t, published.PurgedAt, "a live version is never stamped as purged")
+	require.Equal(t, 2, e.count(t, deploy.DeployPrefix(s.ID, target)),
+		"the pass emptied the prefix of the version the site is serving, under a lease it had already outrun")
+
+	// The rest of the batch is still done, which is what makes the refusal above one row's rather
+	// than the pass giving up.
+	first := v1.ID
+	if target == v1.ID {
+		first = v2.ID
+	}
+	purged, err := e.st.Deploys().Get(ctx, first)
+	require.NoError(t, err)
+	require.NotNil(t, purged.PurgedAt, "the version the pass still held its lease on is purged")
+	require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, first)))
 }

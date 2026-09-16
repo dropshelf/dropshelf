@@ -26,9 +26,18 @@ import (
 type flaky struct {
 	blob.Store
 	fail bool
+	// onDelete fires before each delete, carrying the keys about to go. It is the hook half of the
+	// interleaving TestAPurgePassThatOutrunsItsLeaseLeavesTheRestOfItsBatch drives: the finding there
+	// is about a blob store slow enough for the pass's lease to lapse while the batch runs, and a
+	// callback here is where that test puts the publish which races it. It fires on the pass's own
+	// goroutine, so the ordering is a rendezvous rather than a duration.
+	onDelete func(keys []string)
 }
 
 func (f *flaky) Delete(ctx context.Context, keys []string) error {
+	if f.onDelete != nil {
+		f.onDelete(keys)
+	}
 	if f.fail {
 		return errors.New("bucket unavailable")
 	}

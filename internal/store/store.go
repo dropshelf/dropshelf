@@ -174,10 +174,13 @@ type IdentityRepo interface {
 // SiteRepo stores one row per site. Two writers touch a live row concurrently, and what keeps their
 // interleaving harmless is that they hold disjoint columns:
 //
-//   - The flip in internal/deploy owns current_deploy_id, and writes it through SetCurrentDeploy.
-//     The id it writes is the deploy it has just made live, so the column goes from null to a
-//     deploy id once and then only forward. It is never written back to null, and a site has at most
-//     one pending deploy at a time, which is what serialises one flip against the next.
+//   - The swap in internal/deploy owns current_deploy_id, and writes it through SetCurrentDeploy.
+//     Two paths reach that swap, the flip at the end of an upload and the publish of a kept version,
+//     and the id each writes is the version it has just made live. So the column goes from null to a
+//     deploy id once and from then on to another version's id, an older one included: publishing a
+//     kept version points the site back at a version that was live before. What it never does is go
+//     back to null, and a site has at most one pending deploy at a time, which is what serialises
+//     one flip against the next.
 //   - The retention change in internal/api owns retention_days and expires_at, and writes them
 //     through SetRetention. The deploy pointer is not on that path at all.
 //
@@ -383,6 +386,21 @@ type DeployRepo interface {
 	// through Transition, and a publish of a kept version goes through this.
 	TransitionUnleased(ctx context.Context, d *Deploy, from DeployStatus, now time.Time) (bool, error)
 	RenewLease(ctx context.Context, id string, until time.Time) error
+	// RenewLeaseHeld extends a lease the caller still holds and reports whether it fired. The
+	// condition is in the statement: the stored row must carry a lease that is live at now, which is
+	// the exact complement of what the two claims below take. A row they could claim is a row this
+	// refuses, to the millisecond.
+	//
+	// That condition is the whole difference from RenewLease, and it is what a pass working through
+	// a batch of claimed rows has to renew with. A lease that has lapsed is a row anything may take:
+	// a publish of a kept version writes live through it, and another replica's claim takes it. So
+	// extending it unconditionally would hand the row back to a pass that no longer owns it, and
+	// that pass goes on to empty the version's object prefix. A false here says the row is not this
+	// caller's any more, and the answer is to leave it where it is.
+	//
+	// RenewLease stays unconditional, for the deploy path's heartbeat: a pending deploy's lease is
+	// renewed by the run that owns the row rather than by a pass that claimed it.
+	RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error)
 	ListBySite(ctx context.Context, siteID string) ([]Deploy, error) // newest first
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
 	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
