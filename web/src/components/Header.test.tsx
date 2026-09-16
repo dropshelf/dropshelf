@@ -13,7 +13,8 @@ test('shows the user and the account menu with tokens, docs and a sign-out form'
   const trigger = screen.getByRole('button', { name: /account menu/i })
   trigger.focus()
   await userEvent.keyboard('{Enter}')
-  expect(await screen.findByRole('menuitem', { name: 'Tokens' })).toHaveAttribute('href', '/tokens')
+  expect(await screen.findByRole('menuitem', { name: 'Profile' })).toHaveAttribute('href', '/users/A')
+  expect(screen.getByRole('menuitem', { name: 'Tokens' })).toHaveAttribute('href', '/tokens')
   expect(screen.getByRole('menuitem', { name: 'Documentation' })).toHaveAttribute('href', '/docs')
   const signOut = screen.getByRole('menuitem', { name: 'Sign out' })
   const form = signOut.closest('form')!
@@ -43,6 +44,15 @@ test('none mode offers no sign out, since there is nothing to sign out of', asyn
   expect(await screen.findByRole('menuitem', { name: 'Tokens' })).toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Sign out' })).not.toBeInTheDocument()
   expect(document.querySelector('form[action="/auth/logout"]')).toBeNull()
+})
+
+// An upload replaces the identity provider's picture everywhere, the header included, so the two
+// have to be tried in that order here as well.
+test('an uploaded picture is what the trigger shows, over the identity provider one', () => {
+  const { container, rerender } = renderApp(<Header user={{ ...alice, picture: 'https://idp.example.com/a.png' }} authProvider="oidc" />)
+  expect(container.querySelector('img')).toHaveAttribute('src', 'https://idp.example.com/a.png')
+  rerender(<Header user={{ ...alice, picture: 'https://idp.example.com/a.png', avatarUrl: '/api/v1/users/A/avatar?v=abc' }} authProvider="oidc" />)
+  expect(container.querySelector('img')).toHaveAttribute('src', '/api/v1/users/A/avatar?v=abc')
 })
 
 test('admins get the all-sites switch, which writes ?all=true', async () => {

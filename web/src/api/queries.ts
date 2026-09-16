@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { api } from './client'
-import type { Comment, Instance, NewToken, Page, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
+import { ApiError, api, problemOf } from './client'
+import type { Comment, Instance, NewToken, Page, Profile, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -41,11 +41,16 @@ export function useInstance() {
  * screen. The answers this actually fails with are a 401, which is a lost session that no number of
  * retries recovers, a 400 for a cursor the store did not issue, and a 503 from the store, and the
  * list puts all three in front of the reader with a Try again rather than making them wait.
+ *
+ * enabled is how the list asks this and nothing else. SitesList shows one of three listings and the
+ * three hooks are all called, because a hook cannot be called conditionally, so the two that are not
+ * the chosen one are switched off here rather than left to fire a request whose answer is discarded.
  */
-export function useSites(all: boolean, q: string) {
+export function useSites(all: boolean, q: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: keys.sites(all, q),
     retry: false,
+    enabled,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams()
       if (all) params.set('all', 'true')
@@ -323,6 +328,113 @@ export function useDeleteComment(slug: string) {
   return useMutation({
     mutationFn: (id: string) => api<void>(`/api/v1/sites/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
+  })
+}
+
+/**
+ * useUser reads one member's profile. retry is off for the reason its neighbours have one, and one of
+ * its own: the likeliest failure is a 404 for an id that was never a member, and the page answers
+ * that with a sentence rather than with three more requests.
+ */
+export function useUser(id: string) {
+  return useQuery({ queryKey: keys.user(id), queryFn: () => api<Profile>(`/api/v1/users/${enc(id)}`), retry: false })
+}
+
+/**
+ * useUserSites pages one member's sites as the caller may see them, with the same q filter the list
+ * has. The visibility is the server's: /api/v1/users/{id}/sites filters by who is asking, so this is
+ * a different route from /api/v1/sites rather than the same answer narrowed here. Filtering a
+ * member's own listing in the browser would mean the browser had been handed sites it may not see,
+ * and no amount of client code can un-send that.
+ */
+export function useUserSites(id: string, q: string, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: keys.userSites(id, q),
+    retry: false,
+    enabled,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams()
+      if (q) params.set('q', q)
+      if (pageParam) params.set('cursor', pageParam)
+      const qs = params.toString()
+      return api<Page<Site>>(`/api/v1/users/${enc(id)}/sites` + (qs ? `?${qs}` : ''))
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useBookmarks pages the caller's own bookmarks. It takes no member id, and that is the point rather
+ * than an omission: /api/v1/me/bookmarks reads the id off the session and never off a parameter, so
+ * there is no argument to this hook that could ask for somebody else's, and a caller who wanted to
+ * would have to write a second hook against a route that does not exist. Bookmarks are private, and
+ * this is where the client half of that is kept honest.
+ */
+export function useBookmarks(enabled = true) {
+  return useInfiniteQuery({
+    queryKey: keys.bookmarks,
+    retry: false,
+    enabled,
+    queryFn: ({ pageParam }) => api<Page<Site>>('/api/v1/me/bookmarks' + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/**
+ * useUpdateBio writes the caller's own bio. The answer is the updated member, and both caches that
+ * hold it are invalidated: /me, which the shell and the header render, and that member's profile
+ * entry, which is the page the form is on.
+ */
+export function useUpdateBio() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (bio: string) => api<User>('/api/v1/me', { method: 'PATCH', body: { bio } }),
+    onSuccess: (u) => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.user(u.id) })]),
+  })
+}
+
+/**
+ * useUploadAvatar sends the file's own bytes with the file's own type. It goes through fetch rather
+ * than the api helper because the body is not JSON: api() serialises whatever it is given and
+ * declares application/json, which would hand the server a base64-ish string under a type the sniff
+ * would refuse. The zip upload has the same problem and answers it with XMLHttpRequest, because it
+ * needs upload progress; an avatar is a couple of hundred kilobytes and needs none, so this is the
+ * plainer half of the same idea. What it does reuse is the refusal: problemOf is the parser api() and
+ * upload() both read a failed answer with, so a 413 reads the same here as it does anywhere else.
+ *
+ * The server sniffs the bytes and refuses a body that is not what the type says, which is why nothing
+ * here rewrites file.type: the file's own type is the honest claim to make about it.
+ */
+export function useUploadAvatar() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: async (file: File) => {
+      const res = await fetch('/api/v1/me/avatar', {
+        method: 'PUT',
+        headers: { 'Content-Type': file.type, Accept: 'application/json' },
+        body: file,
+        credentials: 'same-origin',
+      })
+      if (!res.ok) throw new ApiError(await problemOf(res))
+      return (await res.json()) as User
+    },
+    onSuccess: (u) => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: keys.user(u.id) })]),
+  })
+}
+
+/**
+ * useRemoveAvatar clears the caller's picture. The answer is a 204 with no member in it, so there is
+ * no id to key the second invalidation by and every profile entry is invalidated instead: the caller
+ * may be looking at their own page under either address, and one stale entry would go on showing a
+ * picture whose URL the server no longer serves.
+ */
+export function useRemoveAvatar() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api<void>('/api/v1/me/avatar', { method: 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.me }), qc.invalidateQueries({ queryKey: ['user'] })]),
   })
 }
 

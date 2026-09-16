@@ -50,7 +50,7 @@ export default function SiteRow({ site, me, showOwner, onRetention, onDelete, on
       </td>
       {showOwner && (
         <td className={cell}>
-          <span>{site.owner.email}</span>
+          <Link to={`/users/${encodeURIComponent(site.owner.id)}`} className="text-brand underline">{site.owner.email}</Link>
           {/* Hidden on the admin's own rows: the server refuses to disable the caller, and offering
               an action that cannot succeed is worse than not offering it. */}
           {me.admin && site.owner.id !== me.id && (

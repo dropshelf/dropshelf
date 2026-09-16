@@ -105,7 +105,8 @@ test('admins see the owner column and can disable another user', async () => {
   renderApp(<SitesList all={true} me={admin} />)
   const rows = await screen.findAllByRole('row')
   expect(within(rows[0]).getByRole('columnheader', { name: 'Owner' })).toBeInTheDocument()
-  expect(within(rows[1]).getByText('b@example.com')).toBeInTheDocument()
+  // The owner is a link to their profile, so an admin reading everyone's sites can get to the member.
+  expect(within(rows[1]).getByRole('link', { name: 'b@example.com' })).toHaveAttribute('href', '/users/B')
   expect(within(rows[1]).getByRole('button', { name: 'Disable user b@example.com' })).toBeInTheDocument()
   expect(within(rows[2]).queryByRole('button', { name: /disable user/i })).not.toBeInTheDocument()
   expect(within(rows[1]).getByRole('button', { name: 'Delete lunch' })).toBeInTheDocument()
@@ -169,4 +170,30 @@ test('deleting the only site hands the focus to the list heading, not the docume
   expect(await screen.findByText(/no sites yet/i)).toBeInTheDocument()
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Your sites' })).toHaveFocus())
   expect(document.body).not.toHaveFocus()
+})
+
+// A source is which listing this is, and the three are three routes rather than one route filtered.
+// The bookmarks listing is also the one with no search box: /api/v1/me/bookmarks takes no q, so a
+// box that sent one would be a control with nothing behind it.
+test('a bookmarks source asks the bookmarks route alone, and offers no search box', async () => {
+  const calls = stubSites({ '||': { items: [site('saved', 'B')] } })
+  renderApp(<SitesList all={false} me={me} source={{ kind: 'bookmarks' }} />)
+  expect(await screen.findByText('saved.drop.example.com')).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Your bookmarks' })).toBeInTheDocument()
+  expect(screen.queryByRole('searchbox', { name: 'Search sites' })).not.toBeInTheDocument()
+  expect(calls).toContain('/api/v1/me/bookmarks')
+  expect(calls.some((u) => u.split('?')[0] === '/api/v1/sites')).toBe(false)
+})
+
+// A member's listing is the server's answer about what this reader may see, so it is asked for by
+// the member's own route and never by the caller's list narrowed here.
+test('a user source asks that member route, with the same q the box sends', async () => {
+  const calls = stubSites({ '||': { items: [site('theirs', 'B')] }, '|lun|': { items: [] } })
+  renderApp(<SitesList all={false} me={me} source={{ kind: 'user', id: 'B' }} />)
+  expect(await screen.findByText('theirs.drop.example.com')).toBeInTheDocument()
+  expect(calls).toContain('/api/v1/users/B/sites')
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Search sites' }), 'lun')
+  await waitFor(() => expect(calls).toContain('/api/v1/users/B/sites?q=lun'))
+  expect(await screen.findByText('No sites match that name.')).toBeInTheDocument()
+  expect(calls.some((u) => u.split('?')[0] === '/api/v1/sites')).toBe(false)
 })

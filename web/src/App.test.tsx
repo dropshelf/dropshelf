@@ -94,6 +94,9 @@ test('the shell routes to each page, and an unknown path offers the way back', a
     '/api/v1/instance': json(instance),
     '/api/v1/sites/lunch': json(lunch),
     '/api/v1/sites/lunch/deploys': json({ items: [] }),
+    '/api/v1/users/A': json({ ...arman, avatarUrl: null, siteCount: 0, createdAt: '' }),
+    '/api/v1/users/A/sites': json({ items: [] }),
+    '/api/v1/me/bookmarks': json({ items: [] }),
   }))
   const tokens = renderApp(<App />, { route: '/tokens' })
   expect(await screen.findByRole('heading', { name: 'Personal access tokens' })).toBeInTheDocument()
@@ -106,6 +109,11 @@ test('the shell routes to each page, and an unknown path offers the way back', a
   const update = renderApp(<App />, { route: '/sites/lunch/update' })
   expect(await screen.findByRole('heading', { name: 'Update lunch' })).toBeInTheDocument()
   update.unmount()
+  // The header's account menu and every owner cell link here, so this route existing is what keeps
+  // those links off the unknown-path page.
+  const profile = renderApp(<App />, { route: '/users/A' })
+  expect(await screen.findByRole('heading', { name: 'Your bookmarks' })).toBeInTheDocument()
+  profile.unmount()
   renderApp(<App />, { route: '/nope' })
   expect(await screen.findByText(/nothing here/i)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Back to your sites' })).toHaveAttribute('href', '/')

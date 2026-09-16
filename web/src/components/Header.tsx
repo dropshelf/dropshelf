@@ -44,8 +44,10 @@ export default function Header({ user, authProvider }: { user: User; authProvide
         )}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger className="flex items-center gap-2 rounded-full border border-gray-200 px-2 py-1 text-sm" aria-label="Account menu">
-            {user.picture ? (
-              <img src={user.picture} alt="" className="h-6 w-6 rounded-full" />
+            {/* The uploaded picture wins over the identity provider's, the same order the profile
+                page uses, so the header does not go on showing the old one after an upload. */}
+            {user.avatarUrl ?? user.picture ? (
+              <img src={user.avatarUrl ?? user.picture} alt="" className="h-6 w-6 rounded-full" />
             ) : (
               <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-full bg-brand text-xs text-white">{initials}</span>
             )}
@@ -53,6 +55,9 @@ export default function Header({ user, authProvider }: { user: User; authProvide
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
             <DropdownMenu.Content align="end" className="min-w-44 rounded-md border border-gray-200 bg-white p-1 shadow-md">
+              <DropdownMenu.Item asChild>
+                <Link to={`/users/${encodeURIComponent(user.id)}`} className={item}>Profile</Link>
+              </DropdownMenu.Item>
               <DropdownMenu.Item asChild>
                 <Link to="/tokens" className={item}>Tokens</Link>
               </DropdownMenu.Item>
