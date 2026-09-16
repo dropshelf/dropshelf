@@ -193,9 +193,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is refused by
-	// refuseView, which tells a visitor who is not signed in what an unknown name is told, so nothing
-	// about which names exist leaks to a stranger (D22). This runs on the cached row, which a
-	// visibility change invalidates through OnChange; grants are never cached.
+	// refuseView, which names the owner to a member and tells a principal with no user id what an
+	// unknown name is told, so nothing about which names exist can leak that way (D22). This runs on
+	// the cached row, which a visibility change invalidates through OnChange; grants are never cached.
 	//
 	// It sits ahead of answerFromRow rather than behind it, which is where the brief put it: the
 	// pages that branch writes are about a site that exists, they name a deletion and the day it
@@ -367,9 +367,12 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 // refuseView writes the page a visitor who may not view the site is owed, and it is the only place
 // that decides which one, so the two checks that call it cannot drift apart.
 //
-// A visitor who is not signed in is told exactly what an unknown name is told, byte for byte, which
-// is D22 as it was written: an anonymous caller has no other way to learn that a name is taken, so
-// the two answers stay one answer.
+// A principal carrying no user id is told exactly what an unknown name is told, byte for byte, which
+// is D22 as it was written. That branch is defence in depth rather than the visitor a person meets:
+// ServeHTTP authenticates before the slug is resolved, so CookieVisitor challenges a visitor with no
+// credential long before this, and the none provider authenticates everyone as the local admin. What
+// can still arrive here is an authenticator that admits a principal with no id, which internal/access
+// calls nobody, and nobody must not be able to learn from this page that a name is taken.
 //
 // A signed-in visitor is told that the site exists, that they may not open it, and who owns it. That
 // is not a leak of anything they could not already establish: every API route sits behind
@@ -526,9 +529,10 @@ func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMomen
 // check in ServeHTTP ran on the cached row, and a cached row is only invalidated on the replica that
 // handled the write: another replica can hold a row that says public with nothing serving while the
 // store holds the same site made private with a deploy live. Serving what comes back from here on the
-// strength of the cached row's visibility would hand a stranger the content, and the answers written
-// below would tell them the name is taken. So the re-read row is asked about before anything is drawn
-// from it, and a denial is the same unknown-site page the first check gives.
+// strength of the cached row's visibility would hand someone with no access the content, and the
+// answers written below would tell them when it was deleted or that a deploy is coming. So the
+// re-read row is asked about before anything is drawn from it, and a denial goes through refuseView,
+// the one helper the first check uses too, so the two write the same page for the same visitor.
 func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID, userID string, now time.Time) *store.Site {
 	m, err := h.siteAtOneMoment(r.Context(), siteID)
 	switch {
