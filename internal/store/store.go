@@ -175,7 +175,9 @@ type UserRepo interface {
 	// ErrNotFound when the row is missing.
 	SetProfile(ctx context.Context, id, bio string) error
 	// SetAvatar writes avatar_hash and avatar_type by id, and nothing else. A nil hash clears both,
-	// which is what removing the picture is. ErrNotFound when the row is missing.
+	// which is what removing the picture is: the content type passed alongside a nil hash is ignored
+	// rather than stored, so a careless caller cannot leave a type describing an object that is not
+	// there. ErrNotFound when the row is missing.
 	SetAvatar(ctx context.Context, id string, hash *string, contentType string) error
 }
 

@@ -90,8 +90,13 @@ func (r *users) SetProfile(ctx context.Context, id, bio string) error {
 }
 
 // SetAvatar owns avatar_hash and avatar_type and touches no other column. A nil hash clears both:
-// a type left behind would describe an object that is no longer there.
+// a type left behind would describe an object that is no longer there. The type is coerced here
+// rather than trusted from the caller, so "no avatar" has one shape in the table whatever a caller
+// passes alongside the nil.
 func (r *users) SetAvatar(ctx context.Context, id string, hash *string, contentType string) error {
+	if hash == nil {
+		contentType = ""
+	}
 	res, err := r.q.ExecContext(ctx, `UPDATE users SET avatar_hash = $1, avatar_type = $2 WHERE id = $3`, nullStrPtr(hash), contentType, id)
 	if err != nil {
 		return err

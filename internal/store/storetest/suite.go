@@ -317,7 +317,10 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	require.Equal(t, "I make dashboards.", got.Bio, "SetAvatar must not touch the bio")
 	require.Equal(t, "moved@example.com", got.Email)
 	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture, "the provider's picture is not the avatar's to overwrite")
 	require.True(t, got.IsAdmin)
+	require.NotNil(t, got.DisabledAt, "SetAvatar must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
 	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
 
 	// A second bio edit, this time with an avatar in place. Without it SetProfile would only ever be
@@ -329,6 +332,8 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	require.NotNil(t, got.AvatarHash, "SetProfile must not clear an avatar that is there")
 	require.Equal(t, "abc123", *got.AvatarHash)
 	require.Equal(t, "image/png", got.AvatarType, "nor the type that goes with it")
+	require.NotNil(t, got.DisabledAt, "SetProfile must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
 
 	// A sign-in in between leaves both alone. The value the login hands over is a user it built from
 	// the identity provider, which knows nothing of these three columns, so they are zero on it: a
@@ -356,7 +361,20 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	require.Equal(t, "", got.AvatarType, "and the type is cleared with it")
 	require.Equal(t, "I make dashboards and maps.", got.Bio, "the bio is not the avatar's to clear")
 	require.Equal(t, "Renamed by login", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
 	require.True(t, got.IsAdmin)
+	require.NotNil(t, got.DisabledAt, "clearing an avatar must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+
+	// The store keeps the promise its interface makes rather than trusting the caller to: a content
+	// type handed over with a nil hash is ignored, so a careless caller cannot leave a type behind
+	// describing an object that was just removed.
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, &hash, "image/png"))
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, nil, "image/png"))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.AvatarHash)
+	require.Equal(t, "", got.AvatarType, "a type passed with a nil hash is not stored")
 
 	// Create carries all three, so a row seeded with a profile on it reads back whole. Without this
 	// the insert could drop them and every assertion above would still pass on the default.
