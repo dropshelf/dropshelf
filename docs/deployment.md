@@ -239,9 +239,10 @@ digit fails the check rather than passing a text search.
 
 1. **Create a Regular Web Application.** Note the domain, the client id and the client secret.
 2. **Allowed Callback URLs:** `https://drop.example.com/auth/callback`.
-3. **Allowed Logout URLs:** `https://drop.example.com/`. `POST /auth/logout` clears both cookies and
-   then redirects to the provider's logout endpoint with this as the `returnTo`, which Auth0 refuses
-   unless it is allow-listed.
+3. **Allowed Logout URLs:** `https://drop.example.com/`. `POST /auth/logout` clears the session and
+   visitor cookies, the two that carry identity, and then redirects to the provider's logout endpoint
+   with this as the `returnTo`, which Auth0 refuses unless it is allow-listed. The Cookies table in
+   section 6 lists all four and says which ones a logout cannot reach.
 4. **Configuration:**
 
    ```yaml
@@ -458,6 +459,38 @@ not be inside `server.spoolDir`.
 `provider` is `oidc` or `none`. Each session secret must be at least 32 bytes; the first signs and all
 of them verify, which is what makes rotation a prepend. `ttl` must be positive, and renewal happens
 past half of it.
+
+### Cookies
+
+An instance sets four cookies, two of which a signed-in person carries all the time. Every one of
+them is `HttpOnly`, `SameSite=Lax` and `Path=/`, and every one loses its name prefix and its `Secure`
+flag when `publicBaseURL` is http, because browsers refuse a prefixed cookie over plain http. That is
+the only thing the scheme changes about them, and it is why a proxy terminating TLS must be matched
+by an https `publicBaseURL`.
+
+| Cookie over https | Over http | Host | What it is |
+| --- | --- | --- | --- |
+| `__Host-dropshelf_session` | `dropshelf_session` | the control plane only | The dashboard and API session. Encrypted and authenticated with `auth.session.secrets`, lifetime `auth.session.ttl`, renewed past half of it. |
+| `__Secure-dropshelf_visitor` | `dropshelf_visitor` | `Domain=.<baseDomain>`, so every site host | What lets a signed-in member open a site. Same encryption and lifetime as the session cookie, and the cookie kind is bound into the encryption so neither can verify as the other. |
+| `__Host-dropshelf_preview` | `dropshelf_preview` | one site host, host-only | Which version that site shows this person. Set by `GET /_dropshelf/preview/<deployId>` on the site, cleared by `/_dropshelf/preview/off`, and it lapses on its own after one hour. |
+| `__Host-dropshelf_auth` | `dropshelf_auth` | the control plane only | The login state between `/auth/login` and `/auth/callback`, ten minutes at most, cleared as the callback consumes it. It exists only during a sign-in. |
+
+The preview cookie is the one an operator is most likely to meet without expecting it. It is a plain
+deploy id, not an encrypted token, and it carries no identity: the site host honours it only after
+checking that the requester is that site's owner or an admin and that the id names a deploy of that
+site whose objects are still there, and otherwise clears it in the response. So a cookie copied from
+somewhere else is inert, and a sibling site cannot plant one, because a browser refuses a `__Host-`
+cookie that carries a `Domain`. While a preview is in effect the site's responses are
+`Cache-Control: private, no-store` rather than the usual `private, no-cache`, and they carry
+`X-Dropshelf-Preview: <deployId>`. Both are worth knowing when a proxy or a CDN in front of the site
+hosts is being debugged: the header says at a glance that an answer came from a preview rather than
+from what visitors see, and the `no-store` is there because a manager previewing a version must never
+have those bytes stored where a visitor can be handed them.
+
+`POST /auth/logout` clears the session and the visitor cookie. It cannot clear a preview cookie,
+which belongs to a site host the control plane may not write cookies for, so a manager who signs out
+mid-preview still has one until it lapses or they open the site's own `off` path. It is inert to them
+once they are signed out either way.
 
 ### deploy, limits and tokens
 

@@ -108,7 +108,9 @@ func (h *handlers) listSites(w http.ResponseWriter, r *http.Request) {
 
 // siteFor resolves the request's slug and applies the visibility rule (design 2026-09-14 section
 // 5.4). A site the caller may not see is answered as an unknown name, so an unauthorised member
-// learns nothing about which names exist (D22). It writes the answer when it returns false.
+// learns nothing about a site they may not see (D22). Not that no name exists: slugAvailability
+// answers on the slug namespace and still says taken, deliberately. It writes the answer when it
+// returns false.
 //
 // A CanView that returns an error is a server failure, not a denial. access.CanView already answers
 // (false, nil) for every case it can decide, so an error means the grants table could not be read at

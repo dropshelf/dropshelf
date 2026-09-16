@@ -123,7 +123,7 @@ Below the retention chips is a **Visibility** selector with three values:
 | What it says | Who can open the site |
 | --- | --- |
 | Public: every member can open it | Anyone signed in to this instance. This is the default, and what a new site gets if you do not touch the selector. |
-| Restricted: only people you add | You, admins, and the addresses you invite from the site's own page after it is published. |
+| Restricted: only people you add | You, admins, and the addresses you invite from the site's own page. The site does not have to be published first: a site whose only upload is a draft has a page like any other, and can be shared from it. |
 | Private: only you and admins | You and admins, nobody else. |
 
 To anyone else, a restricted or private site is not refused, it is unknown: the address answers the
@@ -132,9 +132,13 @@ name is still taken, so the availability check tells them so if they type it.
 
 Under that is a checkbox, ticked by default: **"Publish now. Unticked, this upload is kept as a draft
 you can preview and publish from the site page."** Unticked, the upload runs to the end and then
-stops short of going live, so visitors keep seeing whatever was serving before, and a site whose
-first upload was a draft shows its holding page. You publish the draft yourself, from the site page
-described below.
+stops short of going live, so visitors keep seeing whatever was serving before. On a site whose only
+upload is a draft there is nothing to keep serving, and the address answers a 404 headed **"This site
+is not published yet"**, which says the site has a version uploaded as a draft and nothing published,
+and that its owner chooses which version is live from the dashboard. That is a different page from
+the **Publishing** holding page a first deploy shows while it is still going live, because a draft is
+not on its way anywhere and reloading will not change it. You publish the draft yourself, from the
+site page described below.
 
 The update page does not ask about visibility, because visibility belongs to the site rather than to
 one upload, and its page is where you change it. The publish checkbox is offered there as well.

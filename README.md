@@ -67,8 +67,9 @@ in this repository.
 - `GET /openapi.json` is the OpenAPI 3.1 document generated from the route table, and `GET /docs`
   renders it. `GET /llms.txt` points at the other two.
 
-The whole lifecycle is three calls with a personal access token, and drafts, versions, rename and
-visibility have their own sections further down the guide:
+The whole lifecycle is three calls with a personal access token. Further down, the guide gives
+drafts, versions and preview a section of their own, and covers rename and visibility alongside
+retention and deletion:
 
 ```bash
 curl -sS -X POST "$DROPSHELF_URL/api/v1/sites?slug=lunch-votes&retention=30d" \
@@ -123,13 +124,18 @@ cookie, site responses carry no frame restrictions because embedding one site in
 feature, and control-plane responses carry `frame-ancestors 'none'` because clickjacking Delete is
 not.
 
-**Two cookies.** `__Host-dropshelf_session` is the dashboard's. The `__Host-` prefix means a browser
-will only accept it from the exact host with `Secure`, `Path=/` and no `Domain`, so a page on a site
-subdomain cannot plant or replace it. `__Secure-dropshelf_visitor` is set with
+**Two cookies carry identity.** `__Host-dropshelf_session` is the dashboard's. The `__Host-` prefix
+means a browser will only accept it from the exact host with `Secure`, `Path=/` and no `Domain`, so a
+page on a site subdomain cannot plant or replace it. `__Secure-dropshelf_visitor` is set with
 `Domain=.drop.example.com` and is what lets a signed-in member open a site. Both are HttpOnly,
 encrypted and authenticated, with the cookie kind bound into the associated data so one can never
 verify as the other. Over plain http, which is local development only, the prefixes and the `Secure`
 flag are dropped.
+
+A third, `__Host-dropshelf_preview`, carries no identity: it is a deploy id on one site host, host-only
+and an hour long, and it makes that site show that version to a manager who asked for it. A fourth,
+`__Host-dropshelf_auth`, exists only for the seconds of a login. `docs/deployment.md` has the table an
+operator wants.
 
 **Retention and the reaper.** A site has a policy, `retention_days` or pinned, and a derived
 `expires_at` that every redeploy recomputes from the deploy time. A background reaper runs every
