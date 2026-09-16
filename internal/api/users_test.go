@@ -512,3 +512,68 @@ func TestAvatarSizeCap(t *testing.T) {
 	require.Equal(t, float64(f.deps.MaxAvatarBytes), profiles["maxAvatarBytes"])
 	require.Equal(t, float64(f.deps.MaxBioBytes), profiles["maxBioBytes"])
 }
+
+// failingBlob is an object store whose Get is broken, for the one case a test cannot otherwise
+// reach: the store answering an error rather than a missing object.
+type failingBlob struct {
+	blob.Store
+	err error
+}
+
+func (f failingBlob) Get(context.Context, string, blob.GetOptions) (*blob.Object, error) {
+	return nil, f.err
+}
+
+// TestAvatarErrorsAreNotCached is the rule that only an answer about the picture carries the
+// picture's caching headers. The URL is versioned by the hash and the cache is a year long, so a
+// failure that inherited those headers would be cached against an address that does not change until
+// the member changes their picture: one hiccup in the object store and their picture is broken for a
+// year, with no recovery short of clearing the cache.
+func TestAvatarErrorsAreNotCached(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	rr, out := f.do(t, call{method: "PUT", path: "/api/v1/me/avatar", user: "alice", body: pngBytes(t), contentType: "image/png"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	url, _ := out["avatarUrl"].(string)
+
+	// The two answers that are about the picture keep what they had before: the success carries both
+	// headers, and so does the not-modified one, which is the answer a cached copy is revalidated
+	// with. Asserting them here is what stops this test from being satisfiable by a handler that
+	// simply stopped caching.
+	rr, _ = f.do(t, call{method: "GET", path: url, user: "bob"})
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "private, max-age=31536000", rr.Header().Get("Cache-Control"))
+	etag := rr.Header().Get("ETag")
+	require.NotEmpty(t, etag)
+	rr, _ = f.doWithHeaders(t, call{method: "GET", path: url, user: "bob"}, map[string]string{"If-None-Match": etag})
+	require.Equal(t, 304, rr.Code)
+	require.Equal(t, "private, max-age=31536000", rr.Header().Get("Cache-Control"))
+	require.Equal(t, etag, rr.Header().Get("ETag"))
+
+	// The object has gone while the row still names it, which is what a purge or a half-applied
+	// removal leaves behind. The 404 must be as uncacheable as every other failure on the API.
+	require.NoError(t, f.bl.Delete(ctx, []string{"users/ALICE/avatar"}))
+	rr, _ = f.do(t, call{method: "GET", path: url, user: "bob"})
+	require.Equal(t, 404, rr.Code)
+	requireNotCacheable(t, rr)
+
+	// And the store answering an error rather than a missing object, which is the hiccup the rule is
+	// really about: it is transient, so caching it for a year would outlive the fault by a year.
+	d := f.deps
+	d.Blob = failingBlob{Store: f.bl, err: errors.New("object store is unwell")}
+	h := New(d)
+	rr = serve(t, h, "GET", url, "bob", "", nil)
+	require.Equal(t, 500, rr.Code)
+	requireNotCacheable(t, rr)
+}
+
+// requireNotCacheable asserts that an error response carries no validator and nothing a cache would
+// keep: the default private, no-store from SecurityHeaders is what should still stand.
+func requireNotCacheable(t *testing.T, rr *httptest.ResponseRecorder) {
+	t.Helper()
+	require.Empty(t, rr.Header().Get("ETag"), "an error is not a version of anything")
+	cc := rr.Header().Get("Cache-Control")
+	require.NotContains(t, cc, "max-age", "an error must not be stored against the versioned URL")
+	require.Equal(t, "private, no-store", cc, "the default from SecurityHeaders still stands")
+}

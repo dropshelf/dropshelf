@@ -230,16 +230,17 @@ func (h *handlers) getAvatar(w http.ResponseWriter, r *http.Request) {
 	}
 	etag := `"` + *u.AvatarHash + `"`
 	hdr := w.Header()
-	hdr.Set("ETag", etag)
-	// SecurityHeaders has already set private, no-store on this response; the Set replaces it, as the
-	// discovery routes replace it with their public value.
-	hdr.Set("Cache-Control", avatarCacheControl)
-	// SecurityHeaders already sets nosniff on every response, so this restates rather than adds. It
-	// is restated here because this is the one route that hands back bytes a member supplied, and the
-	// header is what stops a browser deciding for itself what those bytes are: a reader of this
-	// handler should not have to go and check that something above it is still setting it.
-	hdr.Set("X-Content-Type-Options", "nosniff")
+	// The validator and the year-long cache are written only on an answer that is about the picture:
+	// the not-modified one here, and the one carrying the bytes below. Neither runs before the blob
+	// read, and that is the point. A failure of that read is written by the problem writer, which
+	// leaves the response headers it finds alone, so headers set up here would be inherited by the
+	// 404 and the 500. A store that hiccupped once would then have that failure cached for a year
+	// against a URL that changes only when the picture does, and the member's picture would stay
+	// broken with no recovery short of clearing the cache. An error keeps SecurityHeaders' private,
+	// no-store instead, which is what every other failing route answers with.
 	if r.Header.Get("If-None-Match") == etag {
+		hdr.Set("ETag", etag)
+		hdr.Set("Cache-Control", avatarCacheControl)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
@@ -253,6 +254,15 @@ func (h *handlers) getAvatar(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = obj.Body.Close() }()
+	hdr.Set("ETag", etag)
+	// SecurityHeaders has already set private, no-store on this response; the Set replaces it, as the
+	// discovery routes replace it with their public value.
+	hdr.Set("Cache-Control", avatarCacheControl)
+	// SecurityHeaders already sets nosniff on every response, so this restates rather than adds. It
+	// is restated here because this is the one route that hands back bytes a member supplied, and the
+	// header is what stops a browser deciding for itself what those bytes are: a reader of this
+	// handler should not have to go and check that something above it is still setting it.
+	hdr.Set("X-Content-Type-Options", "nosniff")
 	// The type is the row's and not the object's, because the row's is what the sniff at upload
 	// agreed to. Content-Disposition is inline because this is a picture a page shows, and with
 	// nosniff beside it a browser renders only what the declared type says.
