@@ -41,6 +41,11 @@ export default function SiteRow({ site, me, showOwner, onRetention, onDelete, on
         <a href={site.url} target="_blank" rel="noopener noreferrer" className="font-mono text-sm text-brand hover:underline">
           {host}
         </a>
+        {/* Everyone who can see the row can open the page: the versions, the owner and the expiry
+            are a read, and the page itself withholds what only a manager may do. */}
+        <Link to={`/sites/${encodeURIComponent(site.slug)}`} aria-label={`Details of ${site.slug}`} className="ml-2 text-xs text-brand underline">
+          Details
+        </Link>
       </td>
       {showOwner && (
         <td className={cell}>

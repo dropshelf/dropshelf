@@ -255,16 +255,43 @@ test('useUpdateSite sends one PATCH carrying exactly the subset it was given', a
 
 // A rename leaves the old name unreadable, so its detail entry is dropped rather than refetched: a
 // refetch of it answers 404, and the page the caller navigates to is keyed by the new name.
-test('useUpdateSite on a rename drops the old name and keeps the new one fresh', async () => {
+//
+// The history and the invitations are dropped with it, because the old address is free the moment
+// the server answers: another site may take that name, and its page would otherwise open on this
+// site's versions and invited addresses. The two availability answers go the same way, one for a
+// name that has just become free and one for a name that has just been taken.
+test('useUpdateSite on a rename drops everything keyed by the old name and keeps the new one fresh', async () => {
   record(() => new Response(JSON.stringify({ ...site('7d'), slug: 'dinner' }), { status: 200 }))
   const client = quiet()
   client.setQueryData(keys.site('lunch votes'), site('7d'))
+  client.setQueryData(keys.versions('lunch votes'), { items: [version] })
+  client.setQueryData(keys.viewers('lunch votes'), { items: [{ email: 'b@example.com', user: null, addedAt: '' }] })
+  client.setQueryData(keys.slug('lunch votes'), { available: false, reason: 'taken' })
+  client.setQueryData(keys.slug('dinner'), { available: true })
   client.setQueryData(keys.site('dinner'), site('7d'))
   mount(client, <PatchProbe patch={{ slug: 'dinner' }} />)
   await userEvent.click(screen.getByRole('button', { name: 'patch' }))
   expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
   expect(client.getQueryData(keys.site('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.versions('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.viewers('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.slug('lunch votes'))).toBeUndefined()
+  expect(client.getQueryData(keys.slug('dinner'))).toBeUndefined()
   expect(client.getQueryState(keys.site('dinner'))?.isInvalidated).toBe(true)
+})
+
+// A change that is not a rename keeps the name's own entries: the history and the invitations are
+// still this site's, and dropping them would make every visibility change a refetch of both.
+test('useUpdateSite on a change of visibility leaves the name\'s other entries alone', async () => {
+  record(() => new Response(JSON.stringify({ ...site('7d'), slug: 'lunch votes' }), { status: 200 }))
+  const client = quiet()
+  client.setQueryData(keys.versions('lunch votes'), { items: [version] })
+  client.setQueryData(keys.viewers('lunch votes'), { items: [] })
+  mount(client, <PatchProbe patch={{ visibility: 'restricted' }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'patch' }))
+  expect(await screen.findByRole('button', { name: 'patched' })).toBeInTheDocument()
+  expect(client.getQueryData(keys.versions('lunch votes'))).toBeDefined()
+  expect(client.getQueryData(keys.viewers('lunch votes'))).toBeDefined()
 })
 
 function VersionsProbe() {

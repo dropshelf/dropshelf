@@ -29,6 +29,7 @@ const instance = {
   retention: { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowPinned: true },
   limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
+  deploy: { keepHistory: 5 },
 }
 
 function stubSites(pages: Record<string, unknown>) {
@@ -62,10 +63,14 @@ test('lists sites with expiry, actions, search and load more', async () => {
   expect(lunch.getByText('3 files')).toBeInTheDocument()
   // Every row action names its object, so ten rows are ten distinct controls to a screen reader.
   expect(lunch.getByRole('link', { name: 'Update lunch' })).toHaveAttribute('href', '/sites/lunch/update')
+  expect(lunch.getByRole('link', { name: 'Details of lunch' })).toHaveAttribute('href', '/sites/lunch')
   expect(lunch.getByRole('button', { name: 'Retention for lunch' })).toBeInTheDocument()
   expect(lunch.getByRole('button', { name: 'Delete lunch' })).toBeInTheDocument()
   const other = within(rows[2])
   expect(other.queryByRole('button', { name: 'Delete other' })).not.toBeInTheDocument()
+  // The page behind Details withholds what only a manager may do, so the link itself is offered on
+  // every row and not only on the reader's own.
+  expect(other.getByRole('link', { name: 'Details of other' })).toHaveAttribute('href', '/sites/other')
 
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
   expect(await screen.findByText('third.drop.example.com')).toBeInTheDocument()

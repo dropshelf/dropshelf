@@ -129,16 +129,29 @@ export function useUpdateRetention(slug: string) {
 
 /**
  * useUpdateSite changes any subset of a site's retention, name and visibility with one PATCH. On a
- * rename the old name's detail entry is removed rather than invalidated, because a refetch of it
- * answers 404, and the caller navigates to the new name. Everything else is invalidated, for the
- * reasons useUpdateRetention gives.
+ * rename every entry keyed by the old name is removed rather than invalidated, because a refetch of
+ * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
+ * for the reasons useUpdateRetention gives.
+ *
+ * The detail is not the only one of those entries, which is what makes this a removal of four keys
+ * and not one: the versions and the viewers are keyed by name too, so a cache that kept them would
+ * hand the old name's history and invitations to whoever opened /sites/<old name> next, and after a
+ * rename that address is free for a different site entirely. The two availability answers go for the
+ * matching reason: the old name has just become free and the new one has just been taken, so both
+ * cached answers now say the opposite of the truth to the next name field that asks.
  */
 export function useUpdateSite(slug: string) {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (patch: SitePatch) => api<Site>(`/api/v1/sites/${enc(slug)}`, { method: 'PATCH', body: patch }),
     onSuccess: async (site) => {
-      if (site.slug !== slug) qc.removeQueries({ queryKey: keys.site(slug) })
+      if (site.slug !== slug) {
+        qc.removeQueries({ queryKey: keys.site(slug) })
+        qc.removeQueries({ queryKey: keys.versions(slug) })
+        qc.removeQueries({ queryKey: keys.viewers(slug) })
+        qc.removeQueries({ queryKey: keys.slug(slug) })
+        qc.removeQueries({ queryKey: keys.slug(site.slug) })
+      }
       await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(site.slug) })])
     },
   })

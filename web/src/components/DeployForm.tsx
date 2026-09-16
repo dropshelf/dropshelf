@@ -1,6 +1,7 @@
-import { useEffect, useId, useState } from 'react'
+import { useId, useState } from 'react'
 import { useSlugAvailability } from '../api/queries'
 import type { Instance, Visibility } from '../api/types'
+import { useDebounced } from '../hooks/useDebounced'
 import type { Collection } from '../lib/collect'
 import { formatBytes, formatCount } from '../lib/format'
 import { SLUG_RULE, slugShape } from '../lib/slug'
@@ -17,15 +18,6 @@ type Props = {
   lockedSlug?: string
   onDeploy: (req: DeployRequest) => void
   onDiscard: () => void
-}
-
-function useDebounced<T>(value: T, ms: number): T {
-  const [v, setV] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setV(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return v
 }
 
 /**
