@@ -898,3 +898,109 @@ func TestAPublishRacingTheReapersClaim(t *testing.T) {
 	assert.Equal(t, store.DeploySuperseded, v1.Status)
 	assert.NotNil(t, v1.LeaseUntil, "and the reaper still holds it")
 }
+
+// TestAFlipRecoversFromAPublishThatCommittedInsideIt is the driven proof that swap's pointer
+// expectation has to come from its own deploy list. A flip reads the site row, then the deploy rows,
+// and a publish committing between the two leaves it holding a pointer that names a deploy which is
+// superseded by then. Expecting that copy refuses the write, and a refused flip is not a retry: run
+// treats any error from flip as the deploy failing, so the row is marked failed and the failure path
+// deletes the objects the upload has just written.
+//
+// The arrangement turns on where the publish is parked. Publish refuses a site with a deploy in
+// flight, and the flip's own deploy is in flight for the whole of its run, so a publish started
+// after the redeploy is refused before it can reach anything. Started before it and parked at its
+// own pending check, which is its first deploy list, it has already read the deploy rows as they
+// were: the redeploy's pending row appears after that read and is invisible to it, which is the
+// same staleness this whole finding is about, one read earlier.
+//
+// So: park the publish at its pending check, start the redeploy, park its flip at the site read,
+// release the publish and let it commit, then release the flip. The flip's site copy is stale by
+// then and its deploy list is not.
+func TestAFlipRecoversFromAPublishThatCommittedInsideIt(t *testing.T) {
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
+	ctx := context.Background()
+
+	first, err := e.create(t, e.user, "flipwins", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	site, err := e.st.Sites().GetBySlug(ctx, "flipwins")
+	require.NoError(t, err)
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	live, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, second.Deploy.ID, *live.CurrentDeployID, "the site starts on v2")
+
+	gapPublish := lifecycletest.NewGap(15 * time.Second)
+	defer gapPublish.Stop()
+	gapFlip := lifecycletest.NewGap(15 * time.Second)
+	defer gapFlip.Stop()
+
+	// The publish parks at its own first deploy list, which is the pending check.
+	var lists atomic.Int32
+	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx: true,
+		AfterDeployListBySite: func() {
+			if lists.Add(1) == 1 {
+				gapPublish.Reach()
+			}
+		},
+	})
+	var publishErr error
+	publishDone := make(chan struct{})
+	go func() {
+		defer close(publishDone)
+		publishErr = e.svc.Publish(ctx, site, first.Deploy.ID)
+	}()
+	require.NoError(t, gapPublish.Await(), "the publish has to reach its pending check and park there")
+
+	// Now the redeploy, whose pending row the publish has already read past, parking its flip at the
+	// site read.
+	var once sync.Once
+	other.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx:         true,
+		AfterSiteGet: func(*store.Site) { once.Do(func() { gapFlip.Reach() }) },
+	})
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	third, err := other.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	require.NoError(t, gapFlip.Await(), "the flip has to reach its site read and park there")
+
+	// The publish commits while the flip holds a site row read before it.
+	gapPublish.Done()
+	<-publishDone
+	require.NoError(t, publishErr, "the publish is an ordinary one and has to succeed")
+	moved, err := e.st.Sites().Get(ctx, site.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.Deploy.ID, *moved.CurrentDeployID,
+		"the publish has to have moved the pointer while the flip was parked, which is the whole arrangement")
+
+	gapFlip.Done()
+	other.Wait()
+
+	require.True(t, gapPublish.Reached() && gapFlip.Reached(),
+		"both hooks have to have fired: move them if the reads they hang off have gone")
+
+	// The upload survived, which is what the expectation coming from the deploy list buys.
+	done, err := e.st.Deploys().Get(ctx, third.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, done.Status,
+		"an upload does not fail because somebody published the same site a moment earlier")
+	require.Empty(t, done.Error)
+	_, err = e.blob.Head(ctx, ManifestKey(site.ID, third.Deploy.ID))
+	require.NoError(t, err, "and nothing deleted the objects it had just written")
+
+	// And the recovery is the right one, not merely an absence of errors: the flip superseded the
+	// deploy the publish had just made live, which is the row its own list found.
+	assertOneLive(t, e, site.ID, third.Deploy.ID)
+	v1, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.DeploySuperseded, v1.Status, "the publish's target is the one the flip superseded")
+	assert.NotNil(t, v1.SupersededAt)
+	v2, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
+	require.NoError(t, err)
+	assert.Equal(t, store.DeploySuperseded, v2.Status, "and the deploy the publish superseded stayed superseded")
+}

@@ -1710,12 +1710,12 @@ func (d *staleLeaseDeploys) ListBySite(ctx context.Context, siteID string) ([]st
 // and the deploy list that follows, and only the first read is posed, so the one swap makes after
 // its pointer write still reads the real row.
 //
-// It is posed rather than driven, and the reason is worth recording: a publish cannot commit inside
-// a flip's window by any arrangement this suite can build from the outside, because Publish refuses
-// a site with a deploy in flight and the flip's deploy is in flight for the whole of it. Reaching it
-// takes a publish that passed that check before the upload began and committed during the flip, so
-// what this test establishes is what the flip does with a stale pointer, not that the interleaving
-// is common. lifecycletest.StaleDeploy says the same thing about posing a deploy read.
+// Posing it is what makes the case hermetic, and the interleaving it stands in for is driven for
+// real in TestAFlipRecoversFromAPublishThatCommittedInsideIt, against the driver where a read takes
+// no row lock. So this test states the expectation and that one establishes it is reachable, which
+// is the division lifecycletest.StaleDeploy describes for a posed deploy read. Keeping both is
+// worth it here because the driven one needs a backend and this one does not, and the rule they
+// share is the one that decides whether a user's upload survives somebody else publishing first.
 type staleSitePointer struct {
 	store.Store
 	pointer *string
@@ -1762,11 +1762,12 @@ func (r *staleSitePointerSites) Get(ctx context.Context, id string) (*store.Site
 	return &out, nil
 }
 
-// TestAFlipWithAStalePointerStillPublishes is the regression the pointer condition must not cause.
-// swap takes what it expects the pointer to be from its own deploy list and not from the site row
-// its caller read, because those two reads are not the same moment: a flip reads the site row, then
-// the deploy rows, and a publish committing in between leaves it holding a pointer that names a
-// deploy which is superseded now.
+// TestAFlipWithAStalePointerStillPublishes is the regression the pointer condition must not cause,
+// stated hermetically. swap takes what it expects the pointer to be from its own deploy list and not
+// from the site row its caller read, because those two reads are not the same moment: a flip reads
+// the site row, then the deploy rows, and a publish committing in between leaves it holding a
+// pointer that names a deploy which is superseded now. That publish is driven for real in
+// TestAFlipRecoversFromAPublishThatCommittedInsideIt.
 //
 // For a publish, being refused there is a retry. For a flip it is a failed upload, because run
 // treats any error from flip as the deploy failing: the row is marked failed and DeleteDeployObjects
