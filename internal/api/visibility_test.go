@@ -77,6 +77,11 @@ func TestVisibilityGatesEveryRead(t *testing.T) {
 	require.Equal(t, 400, rr.Code, "a patch has to change something")
 }
 
+// gatedDeployID stands in for the {id} of the publish route below. It names no deploy, which is the
+// point: the site has to be refused before the id is looked at, so this call must answer exactly
+// what an unknown slug answers rather than "unknown deploy".
+const gatedDeployID = "01J000000000000000000000ZZ"
+
 // sitePathRoutes is every route whose slug names a site: the set an unauthorised caller must be
 // unable to tell apart from an unknown name. It is checked against the route table below, so a route
 // added later without a line here fails rather than going untested.
@@ -85,6 +90,8 @@ var sitePathRoutes = []call{
 	{method: "PATCH", path: "/api/v1/sites/%s", body: `{"retention":"pinned"}`},
 	{method: "DELETE", path: "/api/v1/sites/%s"},
 	{method: "POST", path: "/api/v1/sites/%s/deploys", contentType: "application/zip"},
+	{method: "GET", path: "/api/v1/sites/%s/deploys"},
+	{method: "POST", path: "/api/v1/sites/%s/deploys/" + gatedDeployID + "/publish", contentType: publishContentType},
 	{method: "GET", path: "/api/v1/sites/%s/viewers"},
 	{method: "POST", path: "/api/v1/sites/%s/viewers", body: `{"email":"x@example.com"}`},
 	{method: "DELETE", path: "/api/v1/sites/%s/viewers/x%%40example.com"},
@@ -109,8 +116,9 @@ func TestEveryStopRouteIsGated(t *testing.T) {
 		}
 	}
 	var covered []string
+	replace := strings.NewReplacer("%s", "{slug}", "x%%40example.com", "{email}", gatedDeployID, "{id}")
 	for _, c := range sitePathRoutes {
-		covered = append(covered, c.method+" "+strings.ReplaceAll(strings.ReplaceAll(c.path, "%s", "{slug}"), "x%%40example.com", "{email}"))
+		covered = append(covered, c.method+" "+replace.Replace(c.path))
 	}
 	require.ElementsMatch(t, mounted, covered, "every route under /sites/{slug} is exercised here")
 

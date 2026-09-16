@@ -73,6 +73,8 @@ func (h *handlers) routes() []route {
 		{"PATCH", "/api/v1/sites/{slug}", "updateSite", h.patchSite},
 		{"DELETE", "/api/v1/sites/{slug}", "deleteSite", h.deleteSite},
 		{"POST", "/api/v1/sites/{slug}/deploys", "redeploySite", h.redeploy},
+		{"GET", "/api/v1/sites/{slug}/deploys", "listVersions", h.listVersions},
+		{"POST", "/api/v1/sites/{slug}/deploys/{id}/publish", "publishVersion", h.publishVersion},
 		{"GET", "/api/v1/sites/{slug}/viewers", "listViewers", h.listViewers},
 		{"POST", "/api/v1/sites/{slug}/viewers", "addViewer", h.addViewer},
 		{"DELETE", "/api/v1/sites/{slug}/viewers/{email}", "removeViewer", h.removeViewer},

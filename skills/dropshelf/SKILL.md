@@ -40,7 +40,7 @@ curl -sS "$DROPSHELF_URL/api/v1/deploys/$DEPLOY_ID?wait=30s" \
   -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
 
-`status` is `pending`, `live`, `failed` or `superseded`. Poll again while it is `pending`. When it is `live` the answer carries `site.url`; open it or hand it to the person you are working for. When it is `failed`, `error` says why; fix the zip and redeploy. `superseded` means a newer deploy of that site replaced this one, so ask about the newer deploy instead.
+`status` is `pending`, `live`, `ready`, `failed` or `superseded`. Poll again while it is `pending`. When it is `live` the answer carries `site.url`; open it or hand it to the person you are working for. `ready` is a draft you uploaded with `publish=false`, waiting to be published. When it is `failed`, `error` says why; fix the zip and redeploy. `superseded` means a newer deploy of that site replaced this one, so ask about the newer deploy instead.
 
 ## Redeploy
 
@@ -52,6 +52,22 @@ curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys" \
 ```
 
 Same `202`, same polling. The old version keeps serving until the new one is live.
+
+## Drafts, versions and preview
+
+Add `publish=false` to either upload and the deploy finishes as `ready` instead of going live. Nothing changes for visitors. List every version of a site, newest first:
+
+```bash
+curl -sS "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: opening that URL in a browser signed in as the site's owner or an admin sets a cookie that makes the site's own address show that version to that person alone, for an hour or until `/_dropshelf/preview/off` on the site is opened. Then make any `ready` or `superseded` version the live one, older or newer than the current:
+
+```bash
+curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys/$DEPLOY_ID/publish" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+The answer is the site with `currentDeploy` now that version. A `410` means the version's files have been purged: the instance keeps a fixed number of versions per site, `deploy.keepHistory` in `GET /api/v1/instance`.
 
 ## Change retention, delete, look around
 

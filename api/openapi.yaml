@@ -54,7 +54,7 @@ components:
                     type: string
                 site:
                     $ref: '#/components/schemas/Site'
-                    description: Present when the deploy is live or superseded.
+                    description: Present when the deploy is live, ready or superseded.
                 source:
                     description: web for a session, api for a bearer token.
                     enum:
@@ -65,6 +65,7 @@ components:
                     enum:
                         - pending
                         - live
+                        - ready
                         - superseded
                         - failed
                     type: string
@@ -423,6 +424,34 @@ components:
             required:
                 - disabled
             type: object
+        Version:
+            allOf:
+                - $ref: '#/components/schemas/Deploy'
+                - properties:
+                    createdBy:
+                        $ref: '#/components/schemas/Owner'
+                    live:
+                        type: boolean
+                    previewUrl:
+                        description: Where a manager previews this version on the site host. Absent when purged, pending or failed.
+                        type: string
+                    purged:
+                        description: The objects are gone; the row stays as history and the version cannot be previewed or published.
+                        type: boolean
+                  required:
+                    - createdBy
+                    - purged
+                    - live
+                  type: object
+        VersionPage:
+            properties:
+                items:
+                    items:
+                        $ref: '#/components/schemas/Version'
+                    type: array
+            required:
+                - items
+            type: object
     securitySchemes:
         bearer:
             description: A personal access token, odp_ followed by 43 characters. Create one in the dashboard.
@@ -679,6 +708,12 @@ paths:
                   required: false
                   schema:
                     type: string
+                - description: 'Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published.'
+                  in: query
+                  name: publish
+                  required: false
+                  schema:
+                    type: boolean
             requestBody:
                 content:
                     application/zip:
@@ -886,6 +921,42 @@ paths:
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Change retention, name or visibility
     /api/v1/sites/{slug}/deploys:
+        get:
+            description: Newest first, every status. Anyone who may see the site may list them. live marks the one serving; ready is a draft; superseded was live once; a purged version is history only.
+            operationId: listVersions
+            parameters:
+                - description: The site.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/VersionPage'
+                    description: Every deploy, newest first. Complete, not a page.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Every version of a site
         post:
             description: Same contract as createSite. The current version keeps serving until the new one is live.
             operationId: redeploySite
@@ -896,6 +967,12 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: 'Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published.'
+                  in: query
+                  name: publish
+                  required: false
+                  schema:
+                    type: boolean
             requestBody:
                 content:
                     application/zip:
@@ -960,6 +1037,73 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment.
             summary: Redeploy a site from a zip
+    /api/v1/sites/{slug}/deploys/{id}/publish:
+        post:
+            description: 'Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. There is no body; a caller using the session cookie must still send Content-Type: application/json, which is the CSRF rule for every unsafe method.'
+            operationId: publishVersion
+            parameters:
+                - description: The site.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The deploy id from listVersions.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Site'
+                    description: The site, now serving that version.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is neither the site's owner nor an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug, or a deploy that is not this site's.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Already live, not a version (pending or failed), a deploy in progress, or the site changed while publishing.
+                "410":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The version's objects have been purged.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Sent from a session without Content-Type: application/json.'
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Make a version the live one
     /api/v1/sites/{slug}/viewers:
         get:
             description: Owner or admin. Each entry names the address invited and, once that person has logged in, their account.

@@ -58,7 +58,10 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 				if !h.viewable(w, r, site) {
 					return
 				}
-				if d.Status == store.DeployLive || d.Status == store.DeploySuperseded {
+				// Ready is here with the other two because a finished draft is what a client publishes
+				// next, and the publish route is addressed by the site's slug: a draft that carried no
+				// site would leave a client holding a deploy id and no name to send it to.
+				if d.Status == store.DeployLive || d.Status == store.DeploySuperseded || d.Status == store.DeployReady {
 					s := newReprBuilder(h.Store, h.SiteURL).site(r.Context(), site)
 					repr.Site = &s
 				}

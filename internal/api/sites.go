@@ -196,7 +196,11 @@ func (h *handlers) uploadRequest(w http.ResponseWriter, r *http.Request) deploy.
 	if p.Kind == auth.KindToken {
 		source = "api"
 	}
-	return deploy.Request{Principal: p, Body: http.MaxBytesReader(w, r.Body, h.MaxZipBytes), ContentLength: r.ContentLength, Source: source}
+	// publish=false, and only that spelling, uploads a draft: the deploy finishes as ready and the
+	// site row is not touched. Anything else, the parameter's absence included, publishes as before,
+	// so a client that has never heard of drafts cannot produce one by accident.
+	return deploy.Request{Principal: p, Body: http.MaxBytesReader(w, r.Body, h.MaxZipBytes), ContentLength: r.ContentLength,
+		Source: source, Draft: r.URL.Query().Get("publish") == "false"}
 }
 
 // writeDeployError renders a failed deploy attempt. The MaxBytesReader case is separate because it is

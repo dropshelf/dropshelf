@@ -114,6 +114,10 @@ func operations() map[string]operation {
 		"Retry after Retry-After seconds when the response carries one, otherwise in a moment.")
 	forbiddenOwner := problem("The caller is neither the site's owner nor an admin, or the request failed the CSRF check.")
 	notFound := problem("Unknown slug or id.")
+	// The one query parameter both uploads take beyond their own, described once so the two cannot
+	// drift apart.
+	draftParam := queryParam("publish", "Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published.",
+		object{"type": "boolean"})
 	return map[string]operation{
 		"getMe": {summary: "Current user",
 			responses: object{"200": response("The caller.", ref("User")), "401": unauthorized, "503": authUnavailable}},
@@ -140,6 +144,7 @@ func operations() map[string]operation {
 				queryParam("slug", "Optional. 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.", object{"type": "string"}),
 				queryParam("retention", "Optional. 1d to the instance maximum (365d by default), or pinned when the instance allows it. Defaults to the instance default.", object{"type": "string"}),
 				queryParam("visibility", "Optional. public (default), private or restricted.", object{"type": "string"}),
+				draftParam,
 			},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Invalid slug, retention or visibility."), "401": unauthorized,
@@ -163,11 +168,23 @@ func operations() map[string]operation {
 				"409": problem("A deploy is in progress."), "503": authUnavailable}},
 		"redeploySite": {summary: "Redeploy a site from a zip",
 			description: "Same contract as createSite. The current version keeps serving until the new one is live.",
-			params:      []object{pathParam("slug", "The site.")},
+			params:      []object{pathParam("slug", "The site."), draftParam},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "401": unauthorized, "403": forbiddenOwner, "404": notFound,
 				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
 				"422": problem("Zip rejected."), "503": deployUnavailable}},
+		"listVersions": {summary: "Every version of a site",
+			description: "Newest first, every status. Anyone who may see the site may list them. live marks the one serving; ready is a draft; superseded was live once; a purged version is history only.",
+			params:      []object{pathParam("slug", "The site.")},
+			responses:   object{"200": response("Every deploy, newest first. Complete, not a page.", ref("VersionPage")), "401": unauthorized, "404": notFound, "503": authUnavailable}},
+		"publishVersion": {summary: "Make a version the live one",
+			description: "Owner or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the site as it now stands. Refused while a deploy is pending. " +
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json, which is the CSRF rule for every unsafe method.",
+			params: []object{pathParam("slug", "The site."), pathParam("id", "The deploy id from listVersions.")},
+			responses: object{"200": response("The site, now serving that version.", ref("Site")), "401": unauthorized, "403": forbiddenOwner,
+				"404": problem("Unknown slug, or a deploy that is not this site's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, or the site changed while publishing."),
+				"410": problem("The version's objects have been purged."), "415": problem("Sent from a session without Content-Type: application/json."),
+				"503": authUnavailable}},
 		"listViewers": {summary: "Who may see a restricted site",
 			description: "Owner or admin. Each entry names the address invited and, once that person has logged in, their account.",
 			params:      []object{pathParam("slug", "The site.")},
@@ -226,14 +243,14 @@ func sessionCookieName(serverURL string) string {
 func components(sessionCookie string) object {
 	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "createdAt"}, object{
 		"id":         str("ULID."),
-		"status":     object{"type": "string", "enum": []string{"pending", "live", "superseded", "failed"}},
+		"status":     object{"type": "string", "enum": []string{"pending", "live", "ready", "superseded", "failed"}},
 		"fileCount":  object{"type": "integer"},
 		"totalBytes": object{"type": "integer", "format": "int64"},
 		"source":     object{"type": "string", "enum": []string{"web", "api"}, "description": "web for a session, api for a bearer token."},
 		"error":      str("Why the deploy failed. Present only when status is failed."),
 		"createdAt":  timestamp("When the deploy was accepted."),
 		"finishedAt": nullable(timestamp("When it became live or failed.")),
-		"site":       object{"$ref": "#/components/schemas/Site", "description": "Present when the deploy is live or superseded."},
+		"site":       object{"$ref": "#/components/schemas/Site", "description": "Present when the deploy is live, ready or superseded."},
 	})
 	return object{
 		"securitySchemes": object{
@@ -253,6 +270,13 @@ func components(sessionCookie string) object {
 			}),
 			"Owner":  schema([]string{"id", "email", "name"}, object{"id": str("ULID."), "email": str(""), "name": str("")}),
 			"Deploy": deploy,
+			"Version": object{"allOf": []object{ref("Deploy"), schema([]string{"createdBy", "purged", "live"}, object{
+				"createdBy":  ref("Owner"),
+				"purged":     object{"type": "boolean", "description": "The objects are gone; the row stays as history and the version cannot be previewed or published."},
+				"live":       object{"type": "boolean"},
+				"previewUrl": str("Where a manager previews this version on the site host. Absent when purged, pending or failed."),
+			})}},
+			"VersionPage": schema([]string{"items"}, object{"items": arrayOf(ref("Version"))}),
 			"Site": schema([]string{"slug", "url", "owner", "visibility", "retention", "expiresAt", "currentDeploy", "createdAt", "updatedAt"}, object{
 				"slug":          str("The subdomain label."),
 				"url":           str("Where the site is served."),

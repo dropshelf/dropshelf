@@ -77,6 +77,17 @@ func MapError(err error) (int, string, string) {
 		return http.StatusBadRequest, "Invalid cursor", "The cursor is not one this API issued."
 	case errors.Is(err, deploy.ErrInvalidVisibility):
 		return http.StatusBadRequest, "Invalid visibility", err.Error()
+	// The four refusals a publish can meet. Three of them are 409s and each keeps its own title,
+	// because "wait for the deploy to finish" and "that version is already live" are different moves
+	// and a client told the wrong one waits for nothing.
+	case errors.Is(err, deploy.ErrVersionGone):
+		return http.StatusGone, "Version purged", err.Error()
+	case errors.Is(err, deploy.ErrAlreadyLive):
+		return http.StatusConflict, "Already live", err.Error()
+	case errors.Is(err, deploy.ErrNotAVersion):
+		return http.StatusConflict, "Not a version", err.Error()
+	case errors.Is(err, deploy.ErrMoved):
+		return http.StatusConflict, "Site changed", err.Error()
 	// deploy.ErrSiteDeleted wraps store.ErrNotFound and lands here, which is the right answer: the
 	// slug no longer names a site.
 	case errors.Is(err, store.ErrNotFound):
