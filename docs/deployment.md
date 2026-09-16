@@ -557,6 +557,12 @@ support, it, hr`. Setting the key replaces the list rather than adding to it.
 | `profiles.maxAvatarBytes` | `2MB` | `DROPSHELF_PROFILES_MAX_AVATAR_BYTES` |
 | `profiles.maxBioBytes` | `1024` | `DROPSHELF_PROFILES_MAX_BIO_BYTES` |
 
+None of these three has to be set. An instance with no `social` or `profiles` block in its
+configuration takes comments of up to 4096 bytes, bios of up to 1024 and pictures of up to 2 MiB, and
+every member can like, bookmark, comment and upload a picture from its first start. There is no key
+that turns any of that off: all three values must be positive, so a zero is a startup error rather
+than a way to disable the feature.
+
 The cap is in bytes and not in characters, because it bounds what is stored: a comment of accented or
 non-Latin text reaches it sooner than one of the same number of ASCII characters. It is applied after
 the body is trimmed of surrounding space, and `GET /api/v1/instance` reports it under `social`, so the
@@ -716,6 +722,17 @@ old storage profile, set `deploy.keepHistory: 0` (`DROPSHELF_DEPLOY_KEEP_HISTORY
 Read what that costs in section 6 first, because the same ranking covers drafts: with `0` an
 unpublished draft is purged once `deploy.supersededGracePeriod` has passed since it finished
 uploading, which in practice turns drafts off.
+
+**Members can write on each other's sites, from the release that adds people.** Likes, bookmarks,
+comments and profiles arrive switched on and no key turns them off, so from that upgrade any member
+who can see a site can like, bookmark and comment on it, and every member has a profile page any
+other member can read. Two things follow for an operator. The database grows by three small tables,
+whose rows the reaper removes with the site they belong to, and by three columns on the user row. The
+bucket gains one object per member who uploads a picture, at `users/<user id>/avatar`, bounded by
+`profiles.maxAvatarBytes` and replaced in place rather than accumulated, so the ceiling is the member
+count times that cap. If your instance wants smaller comments or smaller pictures than the defaults,
+set `social.maxCommentBytes` and `profiles.maxAvatarBytes` with the upgrade rather than after it: a
+cap bounds what is written from the moment it is applied and never touches what is already stored.
 
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup under
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once
