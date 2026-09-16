@@ -160,7 +160,10 @@ func TestTheEmailIndexMigrationRefusesExistingDuplicates(t *testing.T) {
 	require.NotEmpty(t, index, "the migration this test is about has to exist")
 
 	for _, email := range []string{"a@example.com", "A@Example.com"} {
-		_, err := db.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES ($1, $2, '', '', FALSE, NULL, $3, $4)`,
+		// The column list is spelled out rather than taken from userCols: this test is about the
+		// email index alone, and every column a later migration adds to users would otherwise have
+		// to be given a value here.
+		_, err := db.db.ExecContext(ctx, `INSERT INTO users (id, email, name, picture, is_admin, disabled_at, created_at, last_login_at) VALUES ($1, $2, '', '', FALSE, NULL, $3, $4)`,
 			email, email, ms(storetest.T), ms(storetest.T))
 		require.NoError(t, err, "byte-exact uniqueness admits both of these, which is the defect")
 	}

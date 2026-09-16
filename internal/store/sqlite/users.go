@@ -10,20 +10,23 @@ import (
 
 type users struct{ q querier }
 
-const userCols = "id, email, name, picture, is_admin, disabled_at, created_at, last_login_at"
+const userCols = "id, email, name, picture, is_admin, disabled_at, created_at, last_login_at, bio, avatar_hash, avatar_type"
 
 type scanner interface{ Scan(dest ...any) error }
 
 func scanUser(r scanner) (*store.User, error) {
 	var u store.User
 	var admin int
-	var disabled sql.NullString
+	var disabled, avatarHash sql.NullString
 	var created, last string
-	if err := r.Scan(&u.ID, &u.Email, &u.Name, &u.Picture, &admin, &disabled, &created, &last); err != nil {
+	if err := r.Scan(&u.ID, &u.Email, &u.Name, &u.Picture, &admin, &disabled, &created, &last, &u.Bio, &avatarHash, &u.AvatarType); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	var err error
 	u.IsAdmin = admin == 1
+	if avatarHash.Valid {
+		u.AvatarHash = &avatarHash.String
+	}
 	if u.DisabledAt, err = decNull(disabled); err != nil {
 		return nil, err
 	}
@@ -46,8 +49,9 @@ func boolInt(b bool) int {
 // Create stores the canonical form of the address, not the form the caller passed, so one address is
 // one row whatever case or spacing reaches this method. u itself is left alone.
 func (r *users) Create(ctx context.Context, u *store.User) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		u.ID, store.CanonicalEmail(u.Email), u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.CreatedAt), enc(u.LastLoginAt))
+	_, err := r.q.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		u.ID, store.CanonicalEmail(u.Email), u.Name, u.Picture, boolInt(u.IsAdmin), encPtr(u.DisabledAt), enc(u.CreatedAt), enc(u.LastLoginAt),
+		u.Bio, nullStrPtr(u.AvatarHash), u.AvatarType)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -89,6 +93,26 @@ func (r *users) UpdateProfile(ctx context.Context, u *store.User) error {
 // survives it.
 func (r *users) SetDisabled(ctx context.Context, id string, at *time.Time) error {
 	res, err := r.q.ExecContext(ctx, `UPDATE users SET disabled_at = ? WHERE id = ?`, encPtr(at), id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetProfile owns bio and touches no other column, so a login's profile write survives it and it
+// survives the login's.
+func (r *users) SetProfile(ctx context.Context, id, bio string) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE users SET bio = ? WHERE id = ?`, bio, id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+// SetAvatar owns avatar_hash and avatar_type and touches no other column. A nil hash clears both:
+// a type left behind would describe an object that is no longer there.
+func (r *users) SetAvatar(ctx context.Context, id string, hash *string, contentType string) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE users SET avatar_hash = ?, avatar_type = ? WHERE id = ?`, nullStrPtr(hash), contentType, id)
 	if err != nil {
 		return err
 	}

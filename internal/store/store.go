@@ -33,10 +33,16 @@ var (
 )
 
 type User struct {
-	ID          string
-	Email       string
-	Name        string
-	Picture     string
+	ID      string
+	Email   string
+	Name    string
+	Picture string
+	// Bio, AvatarHash and AvatarType are the member's own profile, written through SetProfile and
+	// SetAvatar and never by a login. AvatarHash is the hex SHA-256 of the object at
+	// users/<id>/avatar and doubles as its cache key; nil means no upload, and Picture stands in.
+	Bio         string
+	AvatarHash  *string
+	AvatarType  string
 	IsAdmin     bool
 	DisabledAt  *time.Time
 	CreatedAt   time.Time
@@ -139,11 +145,13 @@ type Page[T any] struct {
 // now the belt to that braces: it no longer carries the guarantee on its own, and it still stops a
 // duplicate that something outside these methods inserts.
 //
-// There is deliberately no whole-row write. Two writers touch a user row concurrently: a login owns
-// the profile columns, an admin owns disabled_at. Each reads the row before it writes, and under
-// Postgres READ COMMITTED that read takes no row lock, so a whole-row write would carry the other
-// writer's stale value back to the database and silently revert its commit. The two methods below
-// hold disjoint columns, which is what makes the interleaving harmless.
+// There is deliberately no whole-row write. Four writers touch a user row concurrently: a login owns
+// the provider's profile columns, an admin owns disabled_at, and the member owns bio through
+// SetProfile and the two avatar columns through SetAvatar. Each reads the row before it writes, and
+// under Postgres READ COMMITTED that read takes no row lock, so a whole-row write would carry
+// another writer's stale value back to the database and silently revert its commit. The four methods
+// below hold four disjoint column sets, which is what makes the interleaving harmless: a sign-in
+// cannot erase a bio or an avatar, and an edit cannot revert a rename from the provider.
 type UserRepo interface {
 	// Create stores CanonicalEmail(u.Email) rather than u.Email, and leaves u alone. ErrConflict when
 	// the canonical address is taken or the id exists.
@@ -163,6 +171,12 @@ type UserRepo interface {
 	// concurrent login cannot overwrite that login's recomputed admin flag or its new email.
 	// ErrNotFound when the row is missing.
 	SetDisabled(ctx context.Context, id string, at *time.Time) error
+	// SetProfile writes bio by id, and nothing else. The caller trims and caps it.
+	// ErrNotFound when the row is missing.
+	SetProfile(ctx context.Context, id, bio string) error
+	// SetAvatar writes avatar_hash and avatar_type by id, and nothing else. A nil hash clears both,
+	// which is what removing the picture is. ErrNotFound when the row is missing.
+	SetAvatar(ctx context.Context, id string, hash *string, contentType string) error
 }
 
 type IdentityRepo interface {

@@ -281,6 +281,100 @@ func testUserFieldWrites(t *testing.T, open Opener) {
 	unmoved, err := s.Users().Get(ctx, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, "other@example.com", unmoved.Email, "and the refused write left the row alone")
+
+	// The member's own columns. Nothing above has written them, so they start empty, which is what
+	// makes the clear further down distinguishable from never having had an avatar at all.
+	before, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "", before.Bio)
+	require.Nil(t, before.AvatarHash)
+	require.Equal(t, "", before.AvatarType)
+
+	// SetProfile owns bio. Every other column on the row, the two avatar ones included, is as the
+	// login and the admin left it.
+	require.NoError(t, s.Users().SetProfile(ctx, u.ID, "I make dashboards."))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "I make dashboards.", got.Bio)
+	require.Nil(t, got.AvatarHash, "SetProfile must not touch the avatar")
+	require.Equal(t, "", got.AvatarType)
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.Equal(t, "https://example.com/b.png", got.Picture)
+	require.True(t, got.IsAdmin, "SetProfile must not overwrite a recomputed admin flag")
+	require.NotNil(t, got.DisabledAt, "SetProfile must not re-enable a disabled account")
+	require.True(t, got.DisabledAt.Equal(again))
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+
+	// SetAvatar owns avatar_hash and avatar_type, and only those two.
+	hash := "abc123"
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, &hash, "image/png"))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.NotNil(t, got.AvatarHash)
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType)
+	require.Equal(t, "I make dashboards.", got.Bio, "SetAvatar must not touch the bio")
+	require.Equal(t, "moved@example.com", got.Email)
+	require.Equal(t, "New Name", got.Name)
+	require.True(t, got.IsAdmin)
+	require.True(t, got.LastLoginAt.Equal(T.Add(2*time.Hour)))
+
+	// A second bio edit, this time with an avatar in place. Without it SetProfile would only ever be
+	// asserted against empty avatar columns, and a SET list that also blanked them would pass.
+	require.NoError(t, s.Users().SetProfile(ctx, u.ID, "I make dashboards and maps."))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "I make dashboards and maps.", got.Bio)
+	require.NotNil(t, got.AvatarHash, "SetProfile must not clear an avatar that is there")
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType, "nor the type that goes with it")
+
+	// A sign-in in between leaves both alone. The value the login hands over is a user it built from
+	// the identity provider, which knows nothing of these three columns, so they are zero on it: a
+	// whole-row write would erase a person's bio and avatar on every sign in, and this is what says
+	// UpdateProfile does not list them.
+	fromLogin, err := s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	fromLogin.Name = "Renamed by login"
+	fromLogin.Bio, fromLogin.AvatarHash, fromLogin.AvatarType = "", nil, ""
+	require.NoError(t, s.Users().UpdateProfile(ctx, fromLogin))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Renamed by login", got.Name)
+	require.Equal(t, "I make dashboards and maps.", got.Bio, "a sign in must not erase the bio")
+	require.NotNil(t, got.AvatarHash, "a sign in must not erase the avatar")
+	require.Equal(t, "abc123", *got.AvatarHash)
+	require.Equal(t, "image/png", got.AvatarType)
+
+	// A nil hash clears both avatar columns. The type goes with the hash, because a type left behind
+	// would describe an object that is no longer there.
+	require.NoError(t, s.Users().SetAvatar(ctx, u.ID, nil, ""))
+	got, err = s.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.AvatarHash, "cleared")
+	require.Equal(t, "", got.AvatarType, "and the type is cleared with it")
+	require.Equal(t, "I make dashboards and maps.", got.Bio, "the bio is not the avatar's to clear")
+	require.Equal(t, "Renamed by login", got.Name)
+	require.True(t, got.IsAdmin)
+
+	// Create carries all three, so a row seeded with a profile on it reads back whole. Without this
+	// the insert could drop them and every assertion above would still pass on the default.
+	seeded := user("seeded@example.com")
+	seededHash := "def456"
+	seeded.Bio, seeded.AvatarHash, seeded.AvatarType = "Seeded.", &seededHash, "image/webp"
+	require.NoError(t, s.Users().Create(ctx, seeded))
+	got, err = s.Users().Get(ctx, seeded.ID)
+	require.NoError(t, err)
+	require.Equal(t, "Seeded.", got.Bio)
+	require.NotNil(t, got.AvatarHash)
+	require.Equal(t, "def456", *got.AvatarHash)
+	require.Equal(t, "image/webp", got.AvatarType)
+
+	// A missing row is ErrNotFound from either writer rather than a silent no-op, clearing included.
+	require.ErrorIs(t, s.Users().SetProfile(ctx, newID(), "x"), store.ErrNotFound)
+	require.ErrorIs(t, s.Users().SetAvatar(ctx, newID(), &hash, "image/png"), store.ErrNotFound)
+	require.ErrorIs(t, s.Users().SetAvatar(ctx, newID(), nil, ""), store.ErrNotFound)
 }
 
 func testIdentities(t *testing.T, open Opener) {
