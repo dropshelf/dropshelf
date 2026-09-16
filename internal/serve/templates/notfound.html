@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{if eq .Reason "path"}}Not found{{else}}No site here{{end}}</title>
+<title>{{if eq .Reason "path"}}Not found{{else if eq .Reason "restricted"}}Access restricted{{else}}No site here{{end}}</title>
 <style>
   body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f6f7; color: #1f2328; }
   main { max-width: 32rem; padding: 2rem; text-align: center; }
@@ -18,6 +18,14 @@
 {{if eq .Reason "path"}}
   <h1>File not found on this site</h1>
   <p>The site <code>{{.Slug}}</code> exists, but this path does not.</p>
+{{else if eq .Reason "restricted"}}
+  {{/* The one page that says a name is taken to someone who may not open it, and it is given to a
+       signed-in visitor only: a visitor with no account gets the unknown-site page below instead.
+       The owner is named so the reader knows who to ask, by name alone, and the page stands without
+       one when the owner's row could not be read. */}}
+  <h1>This site is not shared with you</h1>
+  <p>The site <code>{{.Slug}}</code> exists, but your account does not have access to it.</p>
+  {{if .Owner}}<p>Ask {{.Owner}}, who owns it, for access.</p>{{else}}<p>Ask its owner for access.</p>{{end}}
 {{else if eq .Reason "expired"}}
   <h1>This site expired</h1>
   {{/* Not "has been removed": expiry ends the serving, and the objects go on the reaper's next

@@ -13,10 +13,16 @@ var templateFS embed.FS
 var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
 // NotFoundData feeds the branded 404 page. Every field is HTML-escaped by html/template.
+//
+// Owner is the display name shown on the restricted page, and it is only ever read there. It may be
+// empty, which is the page without a name on it: the site host renders that rather than failing when
+// the owner's row cannot be read. It is a name and never an address or an id, which is the product
+// decision the restricted page was added under.
 type NotFoundData struct {
 	Slug         string
-	Reason       string // unknown, expired, deleted, failed, unpublished, path
+	Reason       string // unknown, restricted, expired, deleted, failed, unpublished, path
 	When         string
+	Owner        string
 	DashboardURL string
 }
 

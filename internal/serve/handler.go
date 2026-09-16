@@ -192,9 +192,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is told what an
-	// unknown name is told, so nothing about which names exist leaks (D22). This runs on the cached
-	// row, which a visibility change invalidates through OnChange; grants are never cached.
+	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is refused by
+	// refuseView, which tells a visitor who is not signed in what an unknown name is told, so nothing
+	// about which names exist leaks to a stranger (D22). This runs on the cached row, which a
+	// visibility change invalidates through OnChange; grants are never cached.
 	//
 	// It sits ahead of answerFromRow rather than behind it, which is where the brief put it: the
 	// pages that branch writes are about a site that exists, they name a deletion and the day it
@@ -209,7 +210,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !visible {
-		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		h.refuseView(r.Context(), w, slug, p.UserID, site)
 		return
 	}
 
@@ -361,6 +362,36 @@ const referrerPolicy = "strict-origin-when-cross-origin"
 func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	RenderNotFound(w, http.StatusNotFound, d)
+}
+
+// refuseView writes the page a visitor who may not view the site is owed, and it is the only place
+// that decides which one, so the two checks that call it cannot drift apart.
+//
+// A visitor who is not signed in is told exactly what an unknown name is told, byte for byte, which
+// is D22 as it was written: an anonymous caller has no other way to learn that a name is taken, so
+// the two answers stay one answer.
+//
+// A signed-in visitor is told that the site exists, that they may not open it, and who owns it. That
+// is not a leak of anything they could not already establish: every API route sits behind
+// auth.Require, the availability check included, so a member can already learn from the dashboard
+// that a private site's name is taken (design 2026-09-14, 5.1 and D22). What it buys is the way out
+// of the dead end, a name to ask. The owner's name alone goes on the page: an address is a fact
+// about a person rather than about the site, and an id is of no use to a reader.
+//
+// A store that cannot answer for the owner is not allowed to cost the visitor their answer. The page
+// is rendered without a name, which still says the site exists and is restricted, and the failure is
+// logged where an operator will see it.
+func (h *Handler) refuseView(ctx context.Context, w http.ResponseWriter, slug, userID string, site *store.Site) {
+	if userID == "" {
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		return
+	}
+	owner, err := h.access.OwnerName(ctx, site)
+	if err != nil {
+		h.log.Error("site owner could not be read", "slug", slug, "site", site.ID, "error", err)
+		owner = ""
+	}
+	h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "restricted", Owner: owner, DashboardURL: h.cfg.DashboardURL})
 }
 
 func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
@@ -530,7 +561,10 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// next request for this name is decided by the row that is current, in ServeHTTP's own check,
 		// rather than repeating this pair of reads until the entry lapses.
 		h.sites.Invalidate(slug)
-		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
+		// The refusal is written by the same helper the first check uses, on the row this function
+		// read. Two refusals of one visitor for one site must read the same, or which row a request
+		// happened to be decided by would show through as a different page.
+		h.refuseView(r.Context(), w, slug, userID, m.row)
 		return nil
 	}
 	if rowSettles(m.row, now) {

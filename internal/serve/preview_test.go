@@ -337,9 +337,13 @@ func TestPreviewIsForManagersAndForThisSiteOnly(t *testing.T) {
 }
 
 // TestPreviewDoesNotReachPastTheVisibilityCheck is the security claim the cookie has to carry: a
-// visitor who may not see the site is told what an unknown name is told, whatever cookie they hold
-// and whichever of the two preview paths they ask for. The site is restricted and the visitor has no
-// grant, which is exactly the state ServeHTTP's CanView refuses.
+// visitor who may not see the site is refused before the cookie is looked at, whatever cookie they
+// hold and whichever of the two preview paths they ask for. The site is restricted and the visitor
+// has no grant, which is exactly the state ServeHTTP's CanView refuses.
+//
+// The page they get is the site root's own refusal, byte for byte, on every one of these paths. That
+// is the point rather than which page it happens to be: a deploy id in the address must change
+// nothing about the answer, or a visitor could learn from the page which ids this site holds.
 func TestPreviewDoesNotReachPastTheVisibilityCheck(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"V"}, 5<<20)
@@ -352,14 +356,15 @@ func TestPreviewDoesNotReachPastTheVisibilityCheck(t *testing.T) {
 	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
 	f.sites.Invalidate("priv")
 
-	// What the unknown-site page looks like here, taken from a name that truly does not exist.
-	unknown := f.get("GET", "nosuchsite", "/", nil)
-	require.Equal(t, 404, unknown.Code)
+	// The refusal this visitor gets for the site root, which every preview path below has to match.
+	refused := f.get("GET", "priv", "/", nil)
+	require.Equal(t, 404, refused.Code)
+	require.Contains(t, refused.Body.String(), "This site is not shared with you")
 
 	for _, target := range []string{"/", "/_dropshelf/preview/D-priv-old", "/_dropshelf/preview/off", "/_dropshelf/preview/D-does-not-exist"} {
 		rr := f.get("GET", "priv", target, map[string]string{"Cookie": PreviewCookieName(true) + "=D-priv-old"})
 		require.Equal(t, 404, rr.Code, "target %s", target)
-		require.Contains(t, rr.Body.String(), "No site at this address", "target %s", target)
+		require.Equal(t, refused.Body.String(), rr.Body.String(), "target %s: the address tells them nothing", target)
 		require.NotContains(t, rr.Body.String(), "old", "target %s: no previewed content", target)
 		require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "target %s", target)
 		require.Nil(t, previewCookie(rr), "target %s: no cookie is set or cleared past the visibility check", target)

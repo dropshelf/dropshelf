@@ -37,8 +37,8 @@ func TestVisibilityOnTheSiteHost(t *testing.T) {
 	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
 	f.sites.Invalidate("secret")
 	rr = f.get("GET", "secret", "/", nil)
-	require.Equal(t, 404, rr.Code, "a private site is an unknown address to a stranger")
-	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.Equal(t, 404, rr.Code, "a private site is refused to a member with no access")
+	require.Contains(t, rr.Body.String(), "This site is not shared with you")
 	require.NotContains(t, rr.Body.String(), "shh")
 
 	f.visitor = asUser{"U"}
@@ -121,19 +121,21 @@ func TestVisibilityOpensOnlyWhenAGrantIsResolved(t *testing.T) {
 	require.Equal(t, "members only", rr.Body.String())
 }
 
-// TestVisibilityHiddenIsTheSameAnswerAsAbsent is the claim the whole branch exists to make (D22).
-// A caller who may not see a site must not be able to tell it from a name nobody has taken, so the
-// two answers are compared status, header and byte, rather than both being called "a 404".
-func TestVisibilityHiddenIsTheSameAnswerAsAbsent(t *testing.T) {
+// TestVisibilityHiddenIsTheSameAnswerAsAbsentForAnonymousVisitors is the claim D22 still makes, and
+// the whole of what the restricted page left standing: a visitor with no account must not be able to
+// tell a site they may not see from a name nobody has taken, so the two answers are compared status,
+// header and byte, rather than both being called "a 404". A signed-in member is told more, and the
+// end of this test is what says the two visitors are not being given the same page by accident.
+func TestVisibilityHiddenIsTheSameAnswerAsAbsentForAnonymousVisitors(t *testing.T) {
 	ctx := context.Background()
 
-	hidden := newFixture(t, asUser{"V"}, 5<<20)
+	hidden := newFixture(t, asUser{""}, 5<<20)
 	hidden.publish(t, "taken", map[string]string{"index.html": "shh"})
 	require.NoError(t, hidden.st.Sites().SetVisibility(ctx, hidden.site.ID, store.VisibilityPrivate, hidden.now))
 	hidden.sites.Invalidate("taken")
 
 	// A second server where the name was never taken, asked for the same name by the same visitor.
-	absent := newFixture(t, asUser{"V"}, 5<<20)
+	absent := newFixture(t, asUser{""}, 5<<20)
 
 	for _, path := range []string{"/", "/index.html", "/deep/enough/to/miss"} {
 		h := hidden.get("GET", "taken", path, nil)
@@ -151,6 +153,18 @@ func TestVisibilityHiddenIsTheSameAnswerAsAbsent(t *testing.T) {
 	require.Equal(t, a.Code, h.Code)
 	require.Equal(t, a.Header(), h.Header())
 	require.Equal(t, a.Body.String(), h.Body.String())
+
+	// The same site, the same refusal, asked by a member who is signed in: this one is told the name
+	// is taken. Without this the test above would go on passing if the anonymous answer were the only
+	// answer left, which is the behaviour this page replaced.
+	anonymous := hidden.get("GET", "taken", "/", nil).Body.String()
+	hidden.visitor = asUser{"V"}
+	hidden.rebind(hidden.blob, 5<<20)
+	member := hidden.get("GET", "taken", "/", nil)
+	require.Equal(t, 404, member.Code)
+	require.NotEqual(t, anonymous, member.Body.String(), "a signed-in member is not told what a stranger is told")
+	require.Contains(t, member.Body.String(), "This site is not shared with you")
+	require.NotContains(t, member.Body.String(), "shh")
 }
 
 // TestVisibilityIsDecidedBeforeAnythingIsRead pins where the check sits. Everything past it can leak:
@@ -174,7 +188,7 @@ func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
 
 	rr := f.get("GET", "warm", "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.Contains(t, rr.Body.String(), "This site is not shared with you")
 	require.NotContains(t, rr.Body.String(), "shh", "the cached bytes are out of reach")
 	require.Empty(t, rr.Header().Get("ETag"))
 	require.Equal(t, gets, f.blob.gets.Load(), "and nothing was fetched")
@@ -182,8 +196,8 @@ func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
 	// The deploy's own 404 page is a file like any other, so a missing path must not reach it either.
 	rr = f.get("GET", "warm", "/missing", nil)
 	require.Equal(t, 404, rr.Code)
-	require.NotContains(t, rr.Body.String(), "custom 404", "the deploy's page would say the site is real")
-	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.NotContains(t, rr.Body.String(), "custom 404", "the deploy's own page is out of reach too")
+	require.Contains(t, rr.Body.String(), "This site is not shared with you")
 
 	// A handler whose bucket answers nothing. A manifest read would be a 503, so the 404 is proof the
 	// check ran before it, and the owner's 503 on the same handler is what makes that a real ordering
@@ -196,9 +210,10 @@ func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
 }
 
 // TestVisibilityIsDecidedBeforeTheLifecyclePages is the same rule for the pages a row writes on its
-// own. Each of them says a name is taken, names when it was deleted or when it expired, or promises a
-// deploy is on its way, and every one of those told to a stranger is the leak this task closes. The
-// owner still gets them, which is what says the pages were not simply removed.
+// own. Each of them names when the site was deleted or when it expired, or promises a deploy is on
+// its way, and none of that is owed to someone who may not see the site: the refusal page says the
+// site exists and nothing further. The owner still gets them, which is what says the pages were not
+// simply removed.
 func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 	ctx := context.Background()
 
@@ -212,7 +227,7 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 	}
 
 	t.Run("expired", func(t *testing.T) {
-		for _, c := range []struct{ visitor, want string }{{"V", "No site at this address"}, {"U", "This site expired"}} {
+		for _, c := range []struct{ visitor, want string }{{"V", "This site is not shared with you"}, {"U", "This site expired"}} {
 			f := private(t, c.visitor)
 			past := f.now.Add(-time.Minute)
 			require.NoError(t, f.st.Sites().SetRetention(ctx, f.site.ID, f.site.RetentionDays, &past, f.now))
@@ -221,13 +236,13 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 			require.Equal(t, 404, rr.Code)
 			require.Contains(t, rr.Body.String(), c.want)
 			if c.visitor == "V" {
-				require.NotContains(t, rr.Body.String(), "expired", "a stranger is not told the name was ever taken")
+				require.NotContains(t, rr.Body.String(), "expired", "a refused visitor is not told the site stopped being served")
 			}
 		}
 	})
 
 	t.Run("deleted", func(t *testing.T) {
-		for _, c := range []struct{ visitor, want string }{{"V", "No site at this address"}, {"U", "This site was deleted"}} {
+		for _, c := range []struct{ visitor, want string }{{"V", "This site is not shared with you"}, {"U", "This site was deleted"}} {
 			f := private(t, c.visitor)
 			require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, store.ReasonDeleted, f.now))
 			f.sites.Invalidate("hush")
@@ -245,7 +260,7 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 			visitor string
 			status  int
 			want    string
-		}{{"V", 404, "No site at this address"}, {"U", 503, "Publishing"}} {
+		}{{"V", 404, "This site is not shared with you"}, {"U", 503, "Publishing"}} {
 			f := newFixture(t, asUser{c.visitor}, 5<<20)
 			site := f.newSite(t, "quiet", f.pendingDeploy("D-quiet"))
 			require.NoError(t, f.st.Sites().SetVisibility(ctx, site.ID, store.VisibilityPrivate, f.now))
@@ -264,9 +279,11 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 // still cached as public with nothing serving on replica B, and the row B re-reads to decide what a
 // site with nothing serving is owed is the private one with a deploy live.
 //
-// Serving that row on the strength of the cached row's visibility hands a stranger the content. The
-// softer versions of the same window hand them the fact that the name is taken, through the holding
-// page, the failed-deploy page and the deletion page, each of which is written from the re-read row.
+// Serving that row on the strength of the cached row's visibility hands a visitor with no access the
+// content. The softer versions of the same window hand them a deletion date or a promise that a deploy
+// is coming, through the holding page, the failed-deploy page and the deletion page, each of which is
+// written from the re-read row. The refusal written here is the same one the first check writes, so a
+// visitor cannot tell which row decided their request.
 func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 	ctx := context.Background()
 
@@ -292,19 +309,38 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		})
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.Contains(t, rr.Body.String(), "This site is not shared with you")
+		require.Contains(t, rr.Body.String(), "Ada Owner", "the re-read row names its owner too")
 		require.NotContains(t, rr.Body.String(), "shh", "the content of a site this visitor may not see")
 		require.Empty(t, rr.Header().Get("ETag"))
 
-		// And the answer is the one a name nobody has taken gets, down to the byte.
-		absent := newFixture(t, asUser{"V"}, 5<<20)
+		// The stale entry is dropped with the denial, so the next request is decided by the row that
+		// is current, in the first check. It is the other refusal site, on another row, and it has to
+		// give the same page down to the byte: which row a request happened to be decided by is not
+		// something a visitor may be shown.
+		again := f.get("GET", "flip", "/", nil)
+		require.Equal(t, rr.Code, again.Code)
+		require.Equal(t, rr.Header(), again.Header())
+		require.Equal(t, rr.Body.String(), again.Body.String())
+	})
+
+	// The same window for a visitor with no account, who is owed the answer D22 still promises: what a
+	// name nobody has taken gets, down to the byte, from the re-read row as much as from the cached one.
+	t.Run("an anonymous visitor through the re-read row", func(t *testing.T) {
+		f := stale(t, "", func(f *fixture, site *store.Site, dep *store.Deploy) {
+			f.goLive(t, site, dep, map[string]string{"index.html": "shh"})
+		})
+		rr := f.get("GET", "flip", "/", nil)
+		require.NotContains(t, rr.Body.String(), "shh")
+
+		absent := newFixture(t, asUser{""}, 5<<20)
 		a := absent.get("GET", "flip", "/", nil)
 		require.Equal(t, a.Code, rr.Code)
 		require.Equal(t, a.Header(), rr.Header())
 		require.Equal(t, a.Body.String(), rr.Body.String())
+		require.NotContains(t, rr.Body.String(), "Ada Owner", "and no owner is named to a stranger")
 
-		// The stale entry is dropped with the denial, so the next request is decided by the row that
-		// is current, in the first check, and gives the same page.
+		// And again through the first check, on the row that is current after the invalidation.
 		again := f.get("GET", "flip", "/", nil)
 		require.Equal(t, a.Code, again.Code)
 		require.Equal(t, a.Header(), again.Header())
@@ -324,8 +360,8 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		f := stale(t, "V", nil)
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.NotContains(t, rr.Body.String(), "Publishing", "the holding page says the name is taken")
-		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.NotContains(t, rr.Body.String(), "Publishing", "the holding page is not this visitor's answer")
+		require.Contains(t, rr.Body.String(), "This site is not shared with you")
 	})
 
 	t.Run("a first deploy that failed", func(t *testing.T) {
@@ -336,8 +372,8 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		})
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.NotContains(t, rr.Body.String(), "Nothing was published here", "which would say something was tried here")
-		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.NotContains(t, rr.Body.String(), "Nothing was published here", "which is about a deploy, not about access")
+		require.Contains(t, rr.Body.String(), "This site is not shared with you")
 	})
 
 	t.Run("a site deleted behind the change", func(t *testing.T) {
@@ -348,7 +384,7 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		require.Equal(t, 404, rr.Code)
 		require.NotContains(t, rr.Body.String(), "This site was deleted")
 		require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "nor when")
-		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.Contains(t, rr.Body.String(), "This site is not shared with you")
 	})
 
 	t.Run("a decision that could not be made", func(t *testing.T) {
@@ -384,6 +420,10 @@ func (f failOnServingRow) CanManage(ctx context.Context, userID string, site *st
 	return f.inner.CanManage(ctx, userID, site)
 }
 
+func (f failOnServingRow) OwnerName(ctx context.Context, site *store.Site) (string, error) {
+	return f.inner.OwnerName(ctx, site)
+}
+
 // erroringAccess is an access reader whose store did not answer. It is the one failure the decision
 // has, and it must not become a decision.
 type erroringAccess struct{ err error }
@@ -394,6 +434,10 @@ func (e erroringAccess) CanView(context.Context, string, *store.Site) (bool, err
 }
 func (e erroringAccess) CanManage(context.Context, string, *store.Site) (bool, error) {
 	return true, e.err
+}
+func (e erroringAccess) OwnerName(context.Context, *store.Site) (string, error) {
+	// A name beside the error, which is what a caller that reads the string first would put on a page.
+	return "leaked owner", e.err
 }
 
 // TestVisibilityErrorNeverServesTheSite: a decision that could not be made is a 503, like every other
@@ -430,7 +474,7 @@ func (c *countingUsers) Get(ctx context.Context, id string) (*store.User, error)
 
 // TestStoreAccessReadsTheAdminFlagFromTheRow is the carried-over defect from task 4 in one test. The
 // visitor principal a site host builds has no admin flag, so a decision that trusted it would refuse
-// an admin every private site. The flag is read from the user row here, cached for adminTTL and no
+// an admin every private site. The flag is read from the user row here, cached for userTTL and no
 // longer, so a demotion takes effect within the same window it does on the dashboard.
 func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
 	ctx := context.Background()
@@ -441,7 +485,7 @@ func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
 
 	now := f.now
 	users := &countingUsers{UserRepo: f.st.Users()}
-	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: func() time.Time { return now }, admins: newAdminCache()}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: func() time.Time { return now }, cached: newUserCache()}
 
 	ok, err := acc.CanView(ctx, "A", site)
 	require.NoError(t, err)
@@ -470,20 +514,20 @@ func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, ok)
 	}
-	require.Equal(t, reads, users.reads.Load(), "the flag is cached for adminTTL")
+	require.Equal(t, reads, users.reads.Load(), "the flag is cached for userTTL")
 
 	// Demoted. Within the window the cached flag still stands, and past it the row decides again.
 	require.NoError(t, f.st.Users().UpdateProfile(ctx, &store.User{ID: "A", Email: "a@example.com", IsAdmin: false, LastLoginAt: f.now}))
-	now = f.now.Add(adminTTL - time.Nanosecond)
+	now = f.now.Add(userTTL - time.Nanosecond)
 	ok, err = acc.CanView(ctx, "A", site)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, reads, users.reads.Load())
 
-	now = f.now.Add(adminTTL)
+	now = f.now.Add(userTTL)
 	ok, err = acc.CanView(ctx, "A", site)
 	require.NoError(t, err)
-	require.False(t, ok, "a demoted admin loses sight of the site within adminTTL")
+	require.False(t, ok, "a demoted admin loses sight of the site within userTTL")
 	require.Equal(t, reads+1, users.reads.Load())
 }
 
@@ -494,7 +538,7 @@ func TestStoreAccessReportsAFailedRowRead(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	site := &store.Site{ID: "S", Slug: "s", OwnerID: "U", Visibility: store.VisibilityPrivate}
 	users := &countingUsers{UserRepo: f.st.Users(), err: errors.New("sqlite: database is locked")}
-	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, cached: newUserCache()}
 
 	ok, err := acc.CanView(ctx, "V", site)
 	require.Error(t, err)
@@ -551,7 +595,7 @@ func TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil, 5<<20)
 	users := &countingUsers{UserRepo: f.st.Users(), err: errors.New("sqlite: database is locked")}
-	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
+	acc := &StoreAccess{users: users, grants: f.st.Grants(), now: f.nowFn, cached: newUserCache()}
 
 	for _, site := range []*store.Site{
 		{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate},
@@ -580,7 +624,7 @@ func TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead(t *testing.T) {
 func TestStoreAccessRefusesAUserRepoThatAnswersNothing(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil, 5<<20)
-	acc := &StoreAccess{users: nilUsers{}, grants: f.st.Grants(), now: f.nowFn, admins: newAdminCache()}
+	acc := &StoreAccess{users: nilUsers{}, grants: f.st.Grants(), now: f.nowFn, cached: newUserCache()}
 	site := &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate}
 
 	ok, err := acc.CanView(ctx, "V", site)
@@ -604,18 +648,149 @@ func (missingUsers) Get(context.Context, string) (*store.User, error) { return n
 func TestStoreAccessAdminCacheIsBounded(t *testing.T) {
 	ctx := context.Background()
 	acc := &StoreAccess{users: missingUsers{}, grants: nil, now: func() time.Time { return time.Unix(0, 0) },
-		admins: newAdminCache()}
+		cached: newUserCache()}
 	site := &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPrivate}
 
-	for i := 0; i < adminCacheMax+500; i++ {
+	for i := 0; i < userCacheMax+500; i++ {
 		ok, err := acc.CanView(ctx, "ghost-"+strconv.Itoa(i), site)
 		require.NoError(t, err)
 		require.False(t, ok)
 	}
-	_, objects := acc.admins.Stats()
-	require.Equal(t, int64(adminCacheMax), objects, "the coldest ids are evicted rather than kept forever")
+	_, objects := acc.cached.Stats()
+	require.Equal(t, int64(userCacheMax), objects, "the coldest ids are evicted rather than kept forever")
 }
 
 type nilUsers struct{ store.UserRepo }
 
 func (nilUsers) Get(context.Context, string) (*store.User, error) { return nil, nil }
+
+// ownerNameFails answers as the real reader does about who may view a site, and fails on the owner's
+// row. It hands back a name beside the error, which is what a caller that read the string first would
+// put on the page.
+type ownerNameFails struct {
+	inner Access
+	err   error
+}
+
+func (o ownerNameFails) CanView(ctx context.Context, userID string, site *store.Site) (bool, error) {
+	return o.inner.CanView(ctx, userID, site)
+}
+
+func (o ownerNameFails) CanManage(ctx context.Context, userID string, site *store.Site) (bool, error) {
+	return o.inner.CanManage(ctx, userID, site)
+}
+
+func (o ownerNameFails) OwnerName(context.Context, *store.Site) (string, error) {
+	return "Ada Owner", o.err
+}
+
+// TestRestrictedPageNamesTheOwner is the page a signed-in visitor with no access is given. It says
+// the site exists, that they may not open it, and who to ask, by name.
+//
+// The name is the whole of what the owner's row contributes. The address on that same row is a fact
+// about a person rather than about the site, and the id is of no use to a reader, so both are proven
+// absent rather than left to the template's shape. The owner here is nobody else in this fixture, so
+// asking whether their id is on the page is a real question.
+func TestRestrictedPageNamesTheOwner(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "OWNER-7Q3K", Email: "ada@example.invalid",
+		Name: "Ada Owner", CreatedAt: f.now, LastLoginAt: f.now}))
+	require.NoError(t, f.st.Sites().Create(ctx, &store.Site{ID: "S-own", Slug: "own", OwnerID: "OWNER-7Q3K",
+		Visibility: store.VisibilityPrivate, CreatedAt: f.now, UpdatedAt: f.now}))
+
+	rr := f.get("GET", "own", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	body := rr.Body.String()
+	require.Contains(t, body, "This site is not shared with you")
+	require.Contains(t, body, "exists", "the visitor is told the name is taken")
+	require.Contains(t, body, "Ada Owner", "and who to ask for access")
+	require.NotContains(t, body, "ada@example.invalid", "the owner's address is never put on this page")
+	require.NotContains(t, body, "OWNER-7Q3K", "nor their id")
+	requirePageHeaders(t, rr)
+}
+
+// TestRestrictedPageIsTheSameFromBothRefusals pins the two places the site host refuses a view, which
+// have to write one page between them. The first runs on the slug cache's row, the second on the row
+// nothingServing re-reads, and a visitor must not be able to tell which one decided their request:
+// otherwise a replica with a stale entry shows a different page for the same site and the same person
+// than the replica that handled the write.
+//
+// The first request here is decided by the second check, because the cached row is still public, and
+// the invalidation that goes with the refusal leaves the next request to the first check.
+func TestRestrictedPageIsTheSameFromBothRefusals(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	site := f.newSite(t, "both", f.pendingDeploy("D-both"))
+	require.Equal(t, 503, f.get("GET", "both", "/", nil).Code, "the cached row is public with nothing serving")
+	// Made private on another replica, so this one's slug cache is deliberately left holding the old row.
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, site.ID, store.VisibilityPrivate, f.now))
+
+	reread := f.get("GET", "both", "/", nil)
+	require.Equal(t, 404, reread.Code, "the re-read row refuses, rather than the holding page being written")
+	require.Contains(t, reread.Body.String(), "This site is not shared with you")
+	require.Contains(t, reread.Body.String(), "Ada Owner")
+	require.NotContains(t, reread.Body.String(), "u@example.com", "no address, on either refusal")
+	require.NotContains(t, reread.Body.String(), "Publishing")
+
+	cached := f.get("GET", "both", "/", nil)
+	require.Equal(t, reread.Code, cached.Code)
+	require.Equal(t, reread.Header(), cached.Header())
+	require.Equal(t, reread.Body.String(), cached.Body.String(), "one page, whichever row decided")
+}
+
+// TestRestrictedPageStandsWithoutTheOwnersName: the owner's name is what this page offers, and never
+// what it depends on. A store that cannot answer for the owner's row costs the visitor the name and
+// nothing else, and the failure is logged where an operator will see it rather than being swallowed.
+func TestRestrictedPageStandsWithoutTheOwnersName(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"V"}, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	f.publish(t, "noname", map[string]string{"index.html": "shh"})
+	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
+	f.sites.Invalidate("noname")
+
+	logged := f.captureLog(slog.LevelError)
+	f.h.access = ownerNameFails{inner: f.access, err: errors.New("sqlite: database is locked")}
+	rr := f.get("GET", "noname", "/", nil)
+	require.Equal(t, 404, rr.Code, "the request is answered, not failed")
+	require.Contains(t, rr.Body.String(), "This site is not shared with you")
+	require.Contains(t, rr.Body.String(), "Ask its owner for access.")
+	require.NotContains(t, rr.Body.String(), "Ada Owner", "a name handed back beside an error is not used")
+	require.NotContains(t, rr.Body.String(), "shh")
+	require.Contains(t, logged.String(), "site owner could not be read")
+	require.Contains(t, logged.String(), "database is locked")
+
+	// And an owner whose row holds no name at all, which is not a failure and is not logged as one.
+	f.h.access = f.access
+	quiet := f.captureLog(slog.LevelError)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "NN", Email: "nn@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	require.NoError(t, f.st.Sites().Create(ctx, &store.Site{ID: "S-nn", Slug: "nn", OwnerID: "NN",
+		Visibility: store.VisibilityPrivate, CreatedAt: f.now, UpdatedAt: f.now}))
+	rr = f.get("GET", "nn", "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Contains(t, rr.Body.String(), "Ask its owner for access.")
+	require.NotContains(t, quiet.String(), "site owner could not be read")
+}
+
+// TestRestrictedPageIsNeverGivenToAnAnonymousVisitor is the rule the page was added under, as a rule
+// rather than as one comparison: whatever the site's state, a visitor with no account is told what an
+// unknown name is told, and is never told that a name is taken or who holds it.
+func TestRestrictedPageIsNeverGivenToAnAnonymousVisitor(t *testing.T) {
+	ctx := context.Background()
+	for _, visibility := range []string{store.VisibilityPrivate, store.VisibilityRestricted} {
+		f := newFixture(t, asUser{""}, 5<<20)
+		f.publish(t, "hushed", map[string]string{"index.html": "shh"})
+		require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, visibility, f.now))
+		f.sites.Invalidate("hushed")
+
+		rr := f.get("GET", "hushed", "/", nil)
+		require.Equal(t, 404, rr.Code, "visibility %q", visibility)
+		require.Contains(t, rr.Body.String(), "No site at this address", "visibility %q", visibility)
+		require.NotContains(t, rr.Body.String(), "Ada Owner", "visibility %q", visibility)
+		require.NotContains(t, rr.Body.String(), "u@example.com", "visibility %q", visibility)
+		require.NotContains(t, rr.Body.String(), "shh", "visibility %q", visibility)
+	}
+}

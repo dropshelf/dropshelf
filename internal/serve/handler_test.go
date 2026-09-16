@@ -83,7 +83,9 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
 
-	u := &store.User{ID: "U", Email: "u@example.com", CreatedAt: now, LastLoginAt: now}
+	// The owner carries a display name and an address, because the page a refused visitor gets names
+	// the one and must never carry the other.
+	u := &store.User{ID: "U", Email: "u@example.com", Name: "Ada Owner", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, db.Users().Create(ctx, u))
 	if visitor == nil {
 		none, err := auth.NewNone(ctx, db, now)

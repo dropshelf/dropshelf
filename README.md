@@ -199,8 +199,10 @@ for word, cross references included, because a shortened accepted risk is a diff
 - **SVG files can contain scripts.** They execute in the site's own origin, the same as any HTML the
   same author could upload.
 - **Any authenticated user can read any public site's metadata and content.** A site's owner can make
-  it private, or restricted to named addresses, and the site host and the API then answer such a site
-  as an unknown name to anyone else. That, and the trust model for public sites, is by design.
+  it private, or restricted to named addresses. The API then answers such a site as an unknown name to
+  anyone else, and so does the site host for a visitor who is not signed in; a signed-in visitor is
+  told that the site exists and who owns it, which is no more than the taken name above already tells
+  them. That, and the trust model for public sites, is by design.
 - **Slug takeover.** A freed slug can be re-registered by anyone immediately (D19), so a circulated
   link may start pointing at someone else's content. The trust model accepts this.
 - **Cross-domain embeds** cannot log in inside the frame (section 9.2).

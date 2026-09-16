@@ -21,16 +21,34 @@ func TestNotFoundEscapes(t *testing.T) {
 
 func TestNotFoundReasons(t *testing.T) {
 	for reason, want := range map[string]string{
-		"unknown": "No site at this address",
-		"expired": "expired",
-		"deleted": "deleted",
-		"failed":  "failed",
-		"path":    "not found on this site",
+		"unknown":    "No site at this address",
+		"restricted": "This site is not shared with you",
+		"expired":    "expired",
+		"deleted":    "deleted",
+		"failed":     "failed",
+		"path":       "not found on this site",
 	} {
 		rr := httptest.NewRecorder()
 		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "2026-09-05"})
 		require.Contains(t, rr.Body.String(), want, reason)
 	}
+}
+
+// TestRestrictedPageEscapesTheOwnerAndNamesNoOne pins the two things the restricted page owes: an
+// owner's name goes through the template's escaping like every other field, and a page with no name
+// to show still tells the visitor what to do rather than trailing off.
+func TestRestrictedPageEscapesTheOwnerAndNamesNoOne(t *testing.T) {
+	rr := httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted", Owner: "<script>alert(1)</script>"})
+	require.NotContains(t, rr.Body.String(), "<script>alert(1)</script>")
+	require.Contains(t, rr.Body.String(), "&lt;script&gt;")
+
+	rr = httptest.NewRecorder()
+	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted"})
+	body := rr.Body.String()
+	require.Contains(t, body, "This site is not shared with you")
+	require.Contains(t, body, "Ask its owner for access.")
+	require.NotContains(t, body, "Ask , ", "no gap where a name would have been")
 }
 
 // The expired page told the visitor the site "has been removed", which the server has not

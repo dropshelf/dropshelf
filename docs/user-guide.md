@@ -126,9 +126,13 @@ Below the retention chips is a **Visibility** selector with three values:
 | Restricted: only people you add | You, admins, and the addresses you invite from the site's own page. The site does not have to be published first: a site whose only upload is a draft has a page like any other, and can be shared from it. |
 | Private: only you and admins | You and admins, nobody else. |
 
-To anyone else, a restricted or private site is not refused, it is unknown: the address answers the
-same "No site at this address" page an unused name gets, and the site is absent from their list. The
-name is still taken, so the availability check tells them so if they type it.
+To anyone else the site is absent from their list, and the address answers one of two pages. Someone
+who is signed in is told plainly that the site exists, that it is not shared with them, and the name
+of its owner, so they know who to ask for access. That is what a member could establish anyway: the
+name is taken, and the availability check tells them so if they type it. Someone who is not signed in
+is told nothing at all, and gets the same **"No site at this address"** page an unused name gets, so
+a passer-by cannot use the address to find out which names exist. Neither page carries the owner's
+email address.
 
 Under that is a checkbox, ticked by default: **"Publish now. Unticked, this upload is kept as a draft
 you can preview and publish from the site page."** Unticked, the upload runs to the end and then
