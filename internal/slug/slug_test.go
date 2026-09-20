@@ -3,10 +3,23 @@ package slug
 import (
 	"crypto/rand"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+// TestSlugMaxLenReservesTheVersionBudget pins the limit to the arithmetic it comes from. A preview
+// address is v<n>--<slug> in one DNS label: 8 for the version (v plus up to 7 digits), 2 for the
+// separator, 53 for the slug, 63 in total. If this constant moves without the reservation moving
+// with it, long-named sites silently lose their preview address, which is the defect the version
+// number exists to remove.
+func TestSlugMaxLenReservesTheVersionBudget(t *testing.T) {
+	require.Equal(t, 53, MaxLen)
+	require.Equal(t, 63, 8+2+MaxLen, "version budget + separator + slug is one DNS label")
+	require.NoError(t, Validate(strings.Repeat("a", 53)))
+	require.ErrorIs(t, Validate(strings.Repeat("a", 54)), ErrInvalid)
+}
 
 func TestValidate(t *testing.T) {
 	for _, ok := range []string{"a", "a1", "brave-otter-42", "x-y", "abc123"} {

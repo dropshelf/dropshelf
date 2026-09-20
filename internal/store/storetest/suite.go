@@ -63,6 +63,7 @@ func Run(t *testing.T, open Opener) {
 	t.Run("SiteVisibleTo", func(t *testing.T) { testSiteVisibleTo(t, open) })
 	t.Run("SiteClaims", func(t *testing.T) { testSiteClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
+	t.Run("DeployVersions", func(t *testing.T) { testDeployVersions(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
 	t.Run("DeployTransitionUnleased", func(t *testing.T) { testDeployTransitionUnleased(t, open) })
 	t.Run("DeployClaims", func(t *testing.T) { testDeployClaims(t, open) })
@@ -1162,6 +1163,76 @@ func testDeploys(t *testing.T, open Opener) {
 	list, err = s.Deploys().ListBySite(ctx, st.ID)
 	require.NoError(t, err)
 	require.Empty(t, list)
+}
+
+// testDeployVersions is the numbering contract: every deploy has a number within its site, counting
+// from 1, assigned by the driver and never reused. It is what a preview address names, so a repeat
+// or a silent zero is two versions at one address.
+func testDeployVersions(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("dv@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	st := site(u.ID, "dver")
+	require.NoError(t, s.Sites().Create(ctx, st))
+	other := site(u.ID, "dver-other")
+	require.NoError(t, s.Sites().Create(ctx, other))
+
+	// settle moves a pending deploy to a terminal status so the site's one pending slot is free.
+	settle := func(d *store.Deploy, status store.DeployStatus) {
+		t.Helper()
+		fin := T.Add(time.Minute)
+		d.Status, d.FinishedAt, d.LeaseUntil = status, &fin, nil
+		require.NoError(t, s.Deploys().Update(ctx, d))
+	}
+
+	first := deploy(st.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, first))
+	require.Equal(t, 1, first.Version, "Create writes the assigned number back into the struct")
+	settle(first, store.DeployFailed)
+
+	second := deploy(st.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, second))
+	require.Equal(t, 2, second.Version, "a failed deploy still consumed its number")
+	settle(second, store.DeployLive)
+
+	o := deploy(other.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, o))
+	require.Equal(t, 1, o.Version, "versions are scoped to the site, so a second site starts again at 1")
+
+	got, err := s.Deploys().DeployByVersion(ctx, st.ID, 2)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, got.ID)
+
+	// The property that replaces "another site's deploy is refused". A version number is only
+	// meaningful within its site, so both sites have a version 1, and the lookup being scoped is
+	// what keeps them apart: there is no cross-site read to refuse.
+	mine, err := s.Deploys().DeployByVersion(ctx, st.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, mine.ID)
+	theirs, err := s.Deploys().DeployByVersion(ctx, other.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, o.ID, theirs.ID)
+	require.NotEqual(t, mine.ID, theirs.ID, "one number, two sites, two deploys")
+
+	_, err = s.Deploys().DeployByVersion(ctx, st.ID, 99)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// ListBySite orders by version now, newest first. The two deploys above share the fixed clock T
+	// and carry ascending ULIDs, so "created_at DESC, id DESC" returns [2, 1] as well and this
+	// assertion would pass whether or not the ordering was ever changed. Backdating the second one
+	// separates the two orders: by time it is oldest, by version it is newest.
+	back := deploy(st.ID, u.ID)
+	back.CreatedAt = T.Add(-time.Hour)
+	require.NoError(t, s.Deploys().Create(ctx, back))
+	require.Equal(t, 3, back.Version, "the number follows insertion, not the timestamp")
+	settle(back, store.DeployLive)
+
+	list, err := s.Deploys().ListBySite(ctx, st.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 3)
+	require.Equal(t, []int{3, 2, 1}, []int{list[0].Version, list[1].Version, list[2].Version},
+		"ordered by version; the old created_at ordering would put the backdated row last")
 }
 
 // testDeployTransition pins the conditional write every status change goes through, and it is the

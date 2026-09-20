@@ -67,7 +67,7 @@ export default function Site() {
         )}
       </section>
       {canManage && <VisibilityPanel site={s} />}
-      <VersionsTable slug={s.slug} siteUrl={s.url} canManage={canManage} keepHistory={instance.data.deploy.keepHistory} />
+      <VersionsTable slug={s.slug} canManage={canManage} keepHistory={instance.data.deploy.keepHistory} />
       <Comments site={s} me={me.data} />
       {canManage && <RenameDialog site={s} instance={instance.data} open={renaming} onClose={() => setRenaming(false)} fallbackFocus={heading} />}
     </div>

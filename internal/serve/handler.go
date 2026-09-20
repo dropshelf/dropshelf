@@ -57,9 +57,6 @@ func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
 type Config struct {
 	DashboardURL   string
 	MaxObjectBytes int64
-	// Secure is whether the instance is served over https, which decides the preview cookie's prefix
-	// and Secure flag, the same rule auth.CookieName applies.
-	Secure bool
 }
 
 // SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
@@ -74,8 +71,11 @@ type Config struct {
 type SiteReader interface {
 	Site(ctx context.Context, siteID string) (*store.Site, error)
 	NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error)
-	// Deploy reads one deploy by id, for the preview cookie's check. store.ErrNotFound when missing.
-	Deploy(ctx context.Context, id string) (*store.Deploy, error)
+	// DeployByVersion reads one of this site's deploys by its number within the site, for the check a
+	// version's own host makes. store.ErrNotFound when that site has no such version. The lookup is
+	// scoped to the site rather than filtered afterwards, so a version of another site cannot be
+	// reached through this site's name at all: a version number means nothing outside its site.
+	DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error)
 }
 
 // StoreSiteReader is the one implementation of SiteReader, over the metadata store. internal/server
@@ -98,10 +98,10 @@ func (s StoreSiteReader) Site(ctx context.Context, siteID string) (*store.Site, 
 }
 
 // NewestDeploy answers with the site's newest deploy. ListBySite is ordered newest first over the
-// deploys(site_id, created_at) index and carries no LIMIT, so this reads and decodes every deploy of
-// the site and keeps the first. That is affordable because of what a site is on this branch, one or
-// two deploys, and not because of the query: a site with a long redeploy history would want a
-// newest-only lookup in the store rather than this loop over its whole history.
+// deploys_site_version(site_id, version) index and carries no LIMIT, so this reads and decodes
+// every deploy of the site and keeps the first. That is affordable because of what a site is on
+// this branch, one or two deploys, and not because of the query: a site with a long redeploy
+// history would want a newest-only lookup in the store rather than this loop over all of it.
 func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
 	deps, err := s.deploys.ListBySite(ctx, siteID)
 	if err != nil {
@@ -113,11 +113,12 @@ func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*stor
 	return &deps[0], nil
 }
 
-// Deploy reads one deploy row by primary key, which is what the preview cookie is checked against.
-// It is never cached: the check has to see a purge or a status change the moment it lands, and it
-// runs only on requests that carry the cookie, which is owner traffic.
-func (s StoreSiteReader) Deploy(ctx context.Context, id string) (*store.Deploy, error) {
-	return s.deploys.Get(ctx, id)
+// DeployByVersion reads one of a site's deploys by its number within that site, which is what a
+// version's own host is checked against. It is never cached: the check has to see a purge or a
+// status change the moment it lands, and it runs only on requests to a version's own host, which is
+// owner traffic.
+func (s StoreSiteReader) DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error) {
+	return s.deploys.DeployByVersion(ctx, siteID, version)
 }
 
 // Handler serves site hosts.
@@ -218,30 +219,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The two reserved preview paths, handled before anything static (design 2026-09-14 section 6.4).
-	// They sit behind the visibility check above so that a stranger learns nothing from them, and
-	// ahead of everything else because no upload may hold a path under _dropshelf/, so nothing a site
-	// serves can be shadowed by putting them here.
-	if isPreviewPath(r.URL.Path) {
-		h.preview(w, r, p.UserID, slug, site)
-		return
-	}
-	// The deploy this request serves is the live one unless a manager's preview cookie names another
-	// (design 2026-09-14 section 6.4). The preview is decided before the nothing-serving branch so
-	// that a draft on a site that has never published can be looked at.
+	// The deploy this request serves is the live one unless the host names a version, which only a
+	// version's own address does. A site's own address carries nothing that could say otherwise, so
+	// it serves what is live and nothing a manager did earlier can change that. The preview is
+	// decided before the nothing-serving branch so that a draft on a site that has never published
+	// can still be looked at.
 	//
 	// It does not weaken either visibility check. Only a manager previews, and CanManage is a subset
 	// of CanView: internal/access.CanView answers yes to a manager before it looks at anything else,
-	// so nobody sees through this cookie what they would be refused without it. The row the manager
-	// is judged on is the cached one, which is the row ServeHTTP's own check used; the deploy it
-	// names is re-read from the store on every request, so a purge or a foreign deploy is caught at
-	// once. When a preview is running the nothing-serving branch is skipped and with it the re-read
-	// row's own check, which is sound for the same reason: managing a site does not depend on the
-	// fields that branch re-reads, and nothing but a manager gets past previewedDeploy.
-	deployID, err := h.previewedDeploy(w, r, p.UserID, site)
-	if err != nil {
-		h.log.Error("preview cookie could not be checked", "slug", slug, "error", err)
-		h.unavailable(w)
+	// so nobody sees through a version's host what they would be refused without it. The row the
+	// manager is judged on is the cached one, which is the row ServeHTTP's own check used; the
+	// deploy the host names is re-read from the store on every request, so a purge or a foreign
+	// deploy is caught at once. When a preview is running the nothing-serving branch is skipped and
+	// with it the re-read row's own check, which is sound for the same reason: managing a site does
+	// not depend on the fields that branch re-reads, and nothing but a manager gets past
+	// hostPreview.
+	deployID, goOn := h.hostPreview(w, r, p.UserID, slug, site)
+	if !goOn {
 		return
 	}
 	previewing := deployID != ""

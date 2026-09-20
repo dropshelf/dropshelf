@@ -72,6 +72,7 @@ type DeployRepr struct {
 	FileCount  int        `json:"fileCount"`
 	TotalBytes int64      `json:"totalBytes"`
 	Source     string     `json:"source"`
+	Version    int        `json:"version"`
 	Error      string     `json:"error,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
@@ -129,7 +130,7 @@ func deployRepr(d *store.Deploy) *DeployRepr {
 		return nil
 	}
 	return &DeployRepr{ID: d.ID, Status: string(d.Status), FileCount: d.FileCount, TotalBytes: d.TotalBytes, Source: d.Source,
-		Error: d.Error, CreatedAt: d.CreatedAt, FinishedAt: d.FinishedAt}
+		Version: d.Version, Error: d.Error, CreatedAt: d.CreatedAt, FinishedAt: d.FinishedAt}
 }
 
 // reprBuilder resolves owners, current deploys and social summaries with per-request memoisation, so
@@ -141,26 +142,27 @@ func deployRepr(d *store.Deploy) *DeployRepr {
 // forgetting to pass it: newReprBuilder takes it, so a handler that renders a site has to say who is
 // looking.
 type reprBuilder struct {
-	st       store.Store
-	siteURL  func(string) string
-	viewerID string
-	log      *slog.Logger
-	users    map[string]*store.User
-	social   map[string]store.SocialSummary
+	st         store.Store
+	siteURL    func(string) string
+	previewURL func(slug string, version int) string
+	viewerID   string
+	log        *slog.Logger
+	users      map[string]*store.User
+	social     map[string]store.SocialSummary
 }
 
-func newReprBuilder(st store.Store, siteURL func(string) string, viewerID string, log *slog.Logger) *reprBuilder {
+func newReprBuilder(st store.Store, siteURL func(string) string, previewURL func(string, int) string, viewerID string, log *slog.Logger) *reprBuilder {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &reprBuilder{st: st, siteURL: siteURL, viewerID: viewerID, log: log,
+	return &reprBuilder{st: st, siteURL: siteURL, previewURL: previewURL, viewerID: viewerID, log: log,
 		users: map[string]*store.User{}, social: map[string]store.SocialSummary{}}
 }
 
 // repr is the builder for this request: the store, the site URL function, the caller, who is the
 // viewer every social block is answered for, and the logger a degraded rendering reports through.
 func (h *handlers) repr(r *http.Request) *reprBuilder {
-	return newReprBuilder(h.Store, h.SiteURL, principal(r).UserID, h.logger())
+	return newReprBuilder(h.Store, h.SiteURL, h.PreviewURL, principal(r).UserID, h.logger())
 }
 
 // owner renders a site's owner. A user row that cannot be read yields the id alone rather than

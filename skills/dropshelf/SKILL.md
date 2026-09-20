@@ -61,7 +61,7 @@ Add `publish=false` to either upload and the deploy finishes as `ready` instead 
 curl -sS "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
 
-Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: opening that URL in a browser signed in as the site's owner or an admin sets a cookie that makes the site's own address show that version to that person alone, for an hour or until `/_dropshelf/preview/off` on the site is opened. Then make any `ready` or `superseded` version the live one, older or newer than the current:
+Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: that version's own address, `v<version>--<slug>` under the base domain. Opening it in a browser signed in as the site's owner or an admin serves that version there, and browsing around stays on it. The site's own address is never affected and always serves the live version. A version carries no `previewUrl` when its objects have been purged, when it never finished, or when the address would not fit in a DNS label. Then make any `ready` or `superseded` version the live one, older or newer than the current:
 
 ```bash
 curl -sS -X POST "$DROPSHELF_URL/api/v1/sites/lunch-votes/deploys/$DEPLOY_ID/publish" -H "Authorization: Bearer $DROPSHELF_TOKEN"
@@ -118,7 +118,7 @@ A site is `public` unless you say otherwise: pass `visibility=private` or `visib
 
 ## Rules the server enforces
 
-- Slugs are 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without `--`. Some names are reserved. `GET /api/v1/slugs/{slug}` says whether one is free before you upload, and when it is taken it lists up to three free alternatives in `suggestions`, each the same name with a number on the end.
+- Slugs are 1 to 53 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without `--`. Some names are reserved. `GET /api/v1/slugs/{slug}` says whether one is free before you upload, and when it is taken it lists up to three free alternatives in `suggestions`, each the same name with a number on the end.
 - Limits, by default: 100 MB zip, 5000 files, 25 MB per file, 500 MB unpacked. The instance may set others; `413` and `422` answers name the limit that was hit.
 - `409` means the slug is taken or a deploy for that site is already running. Wait for it, then retry.
 - `503` means this replica has too many deploys in flight, or is shutting down. Wait the `Retry-After` seconds and retry; a draining replica will not free the slot, so another one may answer sooner.

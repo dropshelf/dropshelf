@@ -145,6 +145,13 @@ func isUnique(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
+// isVersionConflict is a violation of deploys_site_version specifically. isUnique cannot tell the
+// constraints apart, and the two mean opposite things: one is a user-facing state, the other is a
+// broken invariant that has to reach a log.
+func isVersionConflict(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "deploys.site_id, deploys.version")
+}
+
 func notFoundIfNoRows(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound

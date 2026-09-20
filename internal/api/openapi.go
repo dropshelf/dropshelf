@@ -164,7 +164,7 @@ func operations() map[string]operation {
 		"createSite": {summary: "Create a site from a zip",
 			description: "Answers 202 as soon as the rows exist; the upload runs in the background. Poll getDeploy with wait= for the outcome. deploy.source is web for a session and api for a bearer token.",
 			params: []object{
-				queryParam("slug", "Optional. 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.", object{"type": "string"}),
+				queryParam("slug", "Optional. 1 to 53 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.", object{"type": "string"}),
 				queryParam("retention", "Optional. 1d to the instance maximum (365d by default), or pinned when the instance allows it. Defaults to the instance default.", object{"type": "string"}),
 				queryParam("visibility", "Optional. public (default), private or restricted.", object{"type": "string"}),
 				draftParam,
@@ -346,9 +346,10 @@ func sessionCookieName(serverURL string) string {
 }
 
 func components(sessionCookie string) object {
-	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "createdAt"}, object{
+	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "version", "createdAt"}, object{
 		"id":         str("ULID."),
 		"status":     object{"type": "string", "enum": []string{"pending", "live", "ready", "superseded", "failed"}},
+		"version":    object{"type": "integer", "description": "This deploy's number within its site, counting from 1. It is what a preview address names; id stays the handle every other route takes."},
 		"fileCount":  object{"type": "integer"},
 		"totalBytes": object{"type": "integer", "format": "int64"},
 		"source":     object{"type": "string", "enum": []string{"web", "api"}, "description": "web for a session, api for a bearer token."},
@@ -393,7 +394,7 @@ func components(sessionCookie string) object {
 				"createdBy":  ref("Owner"),
 				"purged":     object{"type": "boolean", "description": "The objects are gone; the row stays as history and the version cannot be previewed or published."},
 				"live":       object{"type": "boolean"},
-				"previewUrl": str("Where a manager previews this version on the site host. Absent when purged, pending or failed."),
+				"previewUrl": str("This version's own address, v<version>--<slug> under the base domain. A manager who opens it is served this version there; the site's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label."),
 			})}},
 			"VersionPage": schema([]string{"items"}, object{"items": arrayOf(ref("Version"))}),
 			"Social": schema([]string{"likes", "comments", "likedByMe", "bookmarkedByMe"}, object{

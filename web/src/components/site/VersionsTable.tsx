@@ -26,19 +26,21 @@ function statusWord(v: Version): string {
 
 /**
  * VersionsTable is every deploy of one site, newest first. A manager can preview any version that
- * still has its files, stop previewing, and make one live; everyone else reads. Preview opens the
- * site host's reserved path in a new tab, where the cookie takes effect.
+ * still has its files and make one live; everyone else reads. Preview opens that version's own
+ * address in a new tab. The site's own address is never touched by it and always serves the live
+ * version, so there is nothing to switch off afterwards.
  *
  * The preview address is the server's own, printed as it arrived. It is never assembled here from
  * the site address and a deploy id: the server is the only side that knows which versions still have
- * objects behind them, and it says so by leaving previewUrl off the ones that do not, which is also
- * why a version without one is offered no preview control at all.
+ * objects behind them, and whether an address can be built for one at all, and it says so by leaving
+ * previewUrl off the ones it cannot, which is why a version without one is offered no preview
+ * control at all.
  *
- * Both preview paths are gated on canManage because internal/serve gates them the same way: it
+ * The preview link is gated on canManage because internal/serve gates the address the same way: it
  * answers a non-manager with its unknown-address page, so a link offered to anyone else would lead
  * to a 404 that looks like the site has gone.
  */
-export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }: { slug: string; siteUrl: string; canManage: boolean; keepHistory: number }) {
+export default function VersionsTable({ slug, canManage, keepHistory }: { slug: string; canManage: boolean; keepHistory: number }) {
   const versions = useSiteVersions(slug)
   const publish = usePublishVersion(slug)
   const items = versions.data?.items ?? []
@@ -49,7 +51,7 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
         {keepHistory === 0
           ? 'Only the live version is kept on this instance, so there is no older one to go back to.'
           : `Besides the live one, the newest ${keepHistory} ${keepHistory === 1 ? 'version is' : 'versions are'} kept.`}{' '}
-        Preview shows a version to you alone at the site's address.
+        Preview opens a version at its own address; this site's address always shows the live one.
       </p>
       {versions.isPending && <p role="status" className="text-sm text-muted">Loading versions</p>}
       {versions.isError && <p role="alert" className="text-sm text-red">The versions could not be loaded. {detailOf(versions.error)}</p>}
@@ -59,6 +61,7 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
           <table aria-label="Versions" className="w-full text-left">
             <thead className="text-xs uppercase text-muted">
               <tr>
+                <th scope="col" className={cell}>Version</th>
                 <th scope="col" className={cell}>Uploaded</th>
                 <th scope="col" className={cell}>By</th>
                 <th scope="col" className={cell}>Source</th>
@@ -70,6 +73,7 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
             <tbody>
               {items.map((v) => (
                 <tr key={v.id} className="border-t border-gray-100">
+                  <td className={cell}>{`v${v.version}`}</td>
                   <td className={cell}>{relative(new Date(), new Date(v.createdAt))}</td>
                   <td className={cell}>{v.createdBy.email}</td>
                   <td className={`${cell} text-muted`}>{sourceWord[v.source]}</td>
@@ -77,12 +81,14 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
                   <td className={cell}>{statusWord(v)}{v.status === 'failed' && v.error ? `: ${v.error}` : ''}</td>
                   <td className={`${cell} text-right`}>
                     {/* Every action names its version: a history of ten rows otherwise announces ten
-                        buttons called Make live with nothing to tell them apart. */}
+                        buttons called Make live with nothing to tell them apart. It names it by the
+                        number, which is the column beside it and the label in the address, and not
+                        by the id, which announced a 26-character ULID to a screen reader. */}
                     {canManage && v.previewUrl && (
-                      <a href={v.previewUrl} target="_blank" rel="noopener noreferrer" aria-label={`Preview version ${v.id}`} className="mr-2 text-brand underline">Preview</a>
+                      <a href={v.previewUrl} target="_blank" rel="noopener noreferrer" aria-label={`Preview version v${v.version}`} className="mr-2 text-brand underline">Preview</a>
                     )}
                     {canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded') && (
-                      <Button variant="secondary" aria-label={`Make live version ${v.id}`} disabled={publish.isPending} onClick={() => publish.mutate(v.id)}>Make live</Button>
+                      <Button variant="secondary" aria-label={`Make live version v${v.version}`} disabled={publish.isPending} onClick={() => publish.mutate(v.id)}>Make live</Button>
                     )}
                   </td>
                 </tr>
@@ -90,15 +96,6 @@ export default function VersionsTable({ slug, siteUrl, canManage, keepHistory }:
             </tbody>
           </table>
         </div>
-      )}
-      {/* The cookie belongs to the site host and lasts an hour, so the dashboard cannot clear it and
-          a manager who previewed once would go on being shown that version everywhere on the site.
-          The reserved path that clears it is the only way back, so the page offers it. */}
-      {canManage && (
-        <p className="text-sm text-muted">
-          A preview lasts an hour or until you{' '}
-          <a href={`${siteUrl}/_dropshelf/preview/off`} target="_blank" rel="noopener noreferrer" className="text-brand underline">stop previewing</a>.
-        </p>
       )}
     </section>
   )

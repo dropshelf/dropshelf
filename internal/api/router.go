@@ -23,6 +23,7 @@ type Deps struct {
 	Slugs         *slug.Checker
 	Retention     retention.Rules
 	SiteURL       func(slug string) string
+	PreviewURL    func(slug string, version int) string
 	PublicOrigin  string
 	MaxZipBytes   int64
 	LongPollMax   time.Duration

@@ -462,7 +462,7 @@ past half of it.
 
 ### Cookies
 
-An instance sets four cookies, two of which a signed-in person carries all the time. Every one of
+An instance sets three cookies, two of which a signed-in person carries all the time. Every one of
 them is `HttpOnly`, `SameSite=Lax` and `Path=/`, and every one loses its name prefix and its `Secure`
 flag when `publicBaseURL` is http, because browsers refuse a prefixed cookie over plain http. That is
 the only thing the scheme changes about them, and it is why a proxy terminating TLS must be matched
@@ -472,25 +472,50 @@ by an https `publicBaseURL`.
 | --- | --- | --- | --- |
 | `__Host-dropshelf_session` | `dropshelf_session` | the control plane only | The dashboard and API session. Encrypted and authenticated with `auth.session.secrets`, lifetime `auth.session.ttl`, renewed past half of it. |
 | `__Secure-dropshelf_visitor` | `dropshelf_visitor` | `Domain=.<baseDomain>`, so every site host | What lets a signed-in member open a site. Same encryption and lifetime as the session cookie, and the cookie kind is bound into the encryption so neither can verify as the other. |
-| `__Host-dropshelf_preview` | `dropshelf_preview` | one site host, host-only | Which version that site shows this person. Set by `GET /_dropshelf/preview/<deployId>` on the site, cleared by `/_dropshelf/preview/off`, and it lapses on its own after one hour. |
 | `__Host-dropshelf_auth` | `dropshelf_auth` | the control plane only | The login state between `/auth/login` and `/auth/callback`, ten minutes at most, cleared as the callback consumes it. It exists only during a sign-in. |
 
-The preview cookie is the one an operator is most likely to meet without expecting it. It is a plain
-deploy id, not an encrypted token, and it carries no identity: the site host honours it only after
-checking that the requester is that site's owner or an admin and that the id names a deploy of that
-site whose objects are still there, and otherwise clears it in the response. So a cookie copied from
-somewhere else is inert, and a sibling site cannot plant one, because a browser refuses a `__Host-`
-cookie that carries a `Domain`. While a preview is in effect the site's responses are
-`Cache-Control: private, no-store` rather than the usual `private, no-cache`, and they carry
-`X-Dropshelf-Preview: <deployId>`. Both are worth knowing when a proxy or a CDN in front of the site
-hosts is being debugged: the header says at a glance that an answer came from a preview rather than
-from what visitors see, and the `no-store` is there because a manager previewing a version must never
-have those bytes stored where a visitor can be handed them.
+No cookie says which version a site shows. A preview is an address, `v<n>--<slug>.<baseDomain>`,
+rather than a mode a site's own address is put into, so there is no preview state in a browser for an
+operator to reason about and none of the cookies above has anything to do with it. The address is
+described under [preview hosts](#preview-hosts) below.
 
-`POST /auth/logout` clears the session and the visitor cookie. It cannot clear a preview cookie,
-which belongs to a site host the control plane may not write cookies for, so a manager who signs out
-mid-preview still has one until it lapses or they open the site's own `off` path. It is inert to them
-once they are signed out either way.
+`POST /auth/logout` clears the session and the visitor cookie, which is all there is to clear.
+
+### preview hosts
+
+A manager previewing one version of a site is served it at `v<n>--<slug>.<baseDomain>`, where `<n>`
+is that version's number within its site: `v7--blog.<baseDomain>` is the seventh deploy of `blog`. It
+is a name of the site's base domain like any site host. Three things follow that an operator should
+know before a rollout.
+
+It is **one DNS label**, so the wildcard certificate and the wildcard Ingress rule this document
+already prescribes cover it with no change: `*.<baseDomain>` matches `v7--blog` exactly as it matches
+`blog`. Nothing needs a second wildcard, which TLS could not give. The label is built this way rather
+than as `v7.blog.<baseDomain>` for precisely that reason. `--` is safe as the separator because a
+slug may never contain it. Eight characters of the label are reserved for the version, which is why a
+slug may be at most 53 characters rather than the 63 a label allows: `8 + 2 + 53` is that 63. The
+reservation is fixed rather than fitted to the version in hand, so every site has a preview address
+by construction rather than by luck, and keeps it however many times it is deployed.
+
+It is **the same origin rules as any site host**: the visitor cookie is scoped to `Domain=<baseDomain>`
+and so reaches it, and a manager who is signed out is bounced through the control plane's login and
+returned to the preview host, because the return address is checked as one label under the base domain.
+
+What it is **not** is public. The host carries no authority of its own: every request to it is checked
+for the same manage rights the dashboard checks, and anything else is answered with the page an
+address that names nothing gets, so the refusal cannot be used to learn which versions exist. The
+version is looked up within the site the slug resolved to, so one site's name can never reach
+another site's version. Responses carry `Cache-Control: private, no-store` and
+`X-Dropshelf-Preview: <deployId>`, which are worth knowing when a proxy or a CDN in front of the site
+hosts is being debugged: the header says at a glance that an answer came from a version's own host
+rather than from what visitors see, and the `no-store` is there because those bytes must never be
+stored where a visitor can be handed them. The header carries the deploy id and not the version
+number, because that is the handle the API's other routes take and it is the same whichever way the
+address is spelled.
+
+If anything in front of the cluster pins exact host names rather than the wildcard, a CDN host
+allowlist or a WAF rule, it has to admit these names too or previewing stops working while the sites
+themselves keep serving.
 
 ### deploy, limits and tokens
 

@@ -18,13 +18,16 @@ const instance: Instance = {
 const me = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: '', avatarUrl: null }
 const alice = { id: 'A', email: 'alice@example.com', name: 'Alice' }
 
-// The preview addresses are the server's, and these fixtures deliberately spell them differently
-// from the site address plus the deploy id, which is how the server does build them. The difference
-// is the test's own device: a table that assembled the link itself could not produce these, so the
-// assertions below prove the value is printed as it arrived rather than rebuilt.
-const newest: Version = { id: 'D2', status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D2-verbatim' }
-const draft: Version = { ...newest, id: 'D1', status: 'ready', source: 'api', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://lunch.drop.example.com/_dropshelf/preview/D1-verbatim' }
-const gone: Version = { ...newest, id: 'D0', status: 'superseded', live: false, purged: true, createdAt: '2026-09-12T10:00:00Z', previewUrl: undefined }
+// The preview addresses are the server's, printed as they arrived. They are deliberately under a
+// base domain no fixture on this page supplies: the instance answers drop.example.com, so a table
+// that assembled the link from the version, the slug and the base domain could not produce these
+// and fails on contact. That device is the test's own, and it holds however much of the page a
+// future refactor gives the table access to. The three versions are distinct and descend with the
+// rows on purpose too: a column off by one, or a row whose link points at its neighbour's address,
+// would pass every assertion below if two rows shared a number.
+const newest: Version = { id: 'D2', version: 3, status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://v3--lunch.preview.example.com' }
+const draft: Version = { ...newest, id: 'D1', version: 2, status: 'ready', source: 'api', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://v2--lunch.preview.example.com' }
+const gone: Version = { ...newest, id: 'D0', version: 1, status: 'superseded', live: false, purged: true, createdAt: '2026-09-12T10:00:00Z', previewUrl: undefined }
 const site: SiteT = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: alice, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: newest, createdAt: '', updatedAt: '' }
 
 /** history is what the server would answer once liveId is the live one, so the table after a publish can only be a fresh read. */
@@ -100,14 +103,30 @@ test('shows the versions with the server preview addresses and makes an older on
   const rows = await rowsOf()
   expect(rows).toHaveLength(3)
   expect(within(rows[0]).getByText('Live')).toBeInTheDocument()
-  expect(within(rows[0]).getByRole('link', { name: /preview/i })).toHaveAttribute('href', newest.previewUrl)
-  expect(within(rows[1]).getByRole('link', { name: /preview/i })).toHaveAttribute('href', draft.previewUrl)
+  // The column is named, because rowsOf drops the header row and every assertion below reads the
+  // body: without this, deleting the header leaves a data column a screen reader cannot name and
+  // the suite green.
+  expect(within(await screen.findByRole('table', { name: /versions/i }))
+    .getByRole('columnheader', { name: 'Version' })).toBeInTheDocument()
+  // The version is what the preview address names, so the row and the URL are recognisably the
+  // same thing. The controls are labelled by it too: they used to announce a 26-character ULID.
+  expect(within(rows[0]).getByText('v3')).toBeInTheDocument()
+  expect(within(rows[1]).getByText('v2')).toBeInTheDocument()
+  expect(within(rows[2]).getByText('v1')).toBeInTheDocument()
+  // The label and the address have to name the same version, which is why the fixtures use three
+  // distinct numbers: with two rows sharing one URL, a crossed link passes.
+  expect(within(rows[0]).getByRole('link', { name: 'Preview version v3' }))
+    .toHaveAttribute('href', 'https://v3--lunch.preview.example.com')
+  expect(within(rows[1]).getByRole('link', { name: 'Preview version v2' }))
+    .toHaveAttribute('href', 'https://v2--lunch.preview.example.com')
+  expect(within(rows[1]).getByRole('button', { name: 'Make live version v2' })).toBeInTheDocument()
   // Where each upload came from, which is a column of its own: the live one was dropped on the
   // dashboard and the draft was sent with a token.
   expect(within(rows[0]).getByText('Dashboard')).toBeInTheDocument()
   expect(within(rows[1]).getByText('API')).toBeInTheDocument()
-  // The cookie is the site host's and lasts an hour, so the way back is on the page for a manager.
-  expect(screen.getByRole('link', { name: /stop previewing/i })).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/preview/off')
+  // A preview is a different address rather than a mode this site's address is put into, so there is
+  // nothing to switch off and the page offers no way to: the site's own address always serves live.
+  expect(screen.queryByRole('link', { name: /stop previewing/i })).not.toBeInTheDocument()
   // A version whose objects are gone has no previewUrl from the server, so it is offered neither
   // preview nor publish: both would be a 404 at the site host.
   expect(within(rows[2]).getByText(/no longer available/i)).toBeInTheDocument()

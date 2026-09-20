@@ -8,8 +8,8 @@ test('slugShape mirrors the server rule', () => {
   expect(slugShape('-a')).toBe('invalid')
   expect(slugShape('a-')).toBe('invalid')
   expect(slugShape('Lunch')).toBe('invalid')
-  expect(slugShape('a'.repeat(63))).toBe('ok')
-  expect(slugShape('a'.repeat(64))).toBe('invalid')
+  expect(slugShape('a'.repeat(53))).toBe('ok')
+  expect(slugShape('a'.repeat(54))).toBe('invalid')
   expect(slugShape('a b')).toBe('invalid')
 })
 

@@ -111,12 +111,16 @@ components:
                 totalBytes:
                     format: int64
                     type: integer
+                version:
+                    description: This deploy's number within its site, counting from 1. It is what a preview address names; id stays the handle every other route takes.
+                    type: integer
             required:
                 - id
                 - status
                 - fileCount
                 - totalBytes
                 - source
+                - version
                 - createdAt
             type: object
         DeployAccepted:
@@ -571,7 +575,7 @@ components:
                     live:
                         type: boolean
                     previewUrl:
-                        description: Where a manager previews this version on the site host. Absent when purged, pending or failed.
+                        description: This version's own address, v<version>--<slug> under the base domain. A manager who opens it is served this version there; the site's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label.
                         type: string
                     purged:
                         description: The objects are gone; the row stays as history and the version cannot be previewed or published.
@@ -992,7 +996,7 @@ paths:
             description: Answers 202 as soon as the rows exist; the upload runs in the background. Poll getDeploy with wait= for the outcome. deploy.source is web for a session and api for a bearer token.
             operationId: createSite
             parameters:
-                - description: Optional. 1 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.
+                - description: Optional. 1 to 53 lowercase letters, digits and hyphens, not starting or ending with a hyphen and without --. Generated when omitted.
                   in: query
                   name: slug
                   required: false

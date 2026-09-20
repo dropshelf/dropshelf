@@ -31,9 +31,17 @@ func (b *reprBuilder) version(ctx context.Context, site *store.Site, d *store.De
 	v := VersionRepr{DeployRepr: *deployRepr(d), CreatedBy: b.owner(ctx, d.CreatedBy), Purged: d.PurgedAt != nil,
 		Live: site.CurrentDeployID != nil && *site.CurrentDeployID == d.ID}
 	if previewable(d) {
-		// The address is the site's own host, which is where internal/serve reads the preview cookie:
-		// opening it there is what makes the site show that version to that person.
-		v.PreviewURL = b.siteURL(site.Slug) + "/_dropshelf/preview/" + d.ID
+		// A version has an address of its own, "v<n>--<slug>.<baseDomain>". The site's own address is
+		// deliberately not it: that one always serves the live version, so nothing a manager opens
+		// here can change what they see at the site itself. The builder answers "" when no such
+		// address can be built, and then this version carries no preview link at all, the same as a
+		// purged one.
+		//
+		// A nil builder is deliberately not guarded against. siteURL, its neighbour in reprBuilder,
+		// is called unconditionally wherever a site is rendered, and a Deps that forgot to wire
+		// PreviewURL should fail as loudly rather than quietly drop the Preview control from every
+		// site of a running instance, which is the silent feature loss this change exists to remove.
+		v.PreviewURL = b.previewURL(site.Slug, d.Version)
 	}
 	return v
 }

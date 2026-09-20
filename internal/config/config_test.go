@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,4 +127,39 @@ func TestLoadReadsFile(t *testing.T) {
 	c, err := Load(p, noEnv)
 	require.NoError(t, err)
 	require.Equal(t, "drop.example.com", c.Server.BaseDomain)
+}
+
+// TestPreviewURL pins the address a single version is served at. It is one label, "v<n>--<slug>",
+// because that is what keeps it inside the single-label wildcard the certificate and the ingress
+// carry; a second label would need a second wildcard, which TLS does not have.
+func TestPreviewURL(t *testing.T) {
+	s := ServerConfig{PublicBaseURL: "https://drop.example.com", BaseDomain: "drop.example.com"}
+	require.Equal(t, "https://v7--foo.drop.example.com", s.PreviewURL("foo", 7))
+	require.Equal(t, "https://v1--foo.drop.example.com", s.PreviewURL("foo", 1))
+
+	// The port follows the instance, the same way SiteURL's does, so a shifted stack still agrees
+	// with itself.
+	dev := ServerConfig{PublicBaseURL: "http://drop.localhost:8080", BaseDomain: "drop.localhost"}
+	require.Equal(t, "http://v7--foo.drop.localhost:8080", dev.PreviewURL("foo", 7))
+
+	// The budget: v plus seven digits is eight characters, and a 53-character slug then fills the
+	// label exactly. One more of either has no address rather than an address that will not resolve.
+	longest := strings.Repeat("a", 53)
+	got := s.PreviewURL(longest, 9999999)
+	require.NotEmpty(t, got)
+	label := strings.Split(strings.TrimPrefix(got, "https://"), ".")[0]
+	require.Len(t, label, 63, "the reservation is exact")
+	// One character past the slug limit has no address at ANY version, including the ones where the
+	// assembled label would still have fitted. The reservation is fixed, not a function of the
+	// version currently being asked for.
+	require.Empty(t, s.PreviewURL(strings.Repeat("a", 54), 1), "a slug past the limit has no address")
+	require.Empty(t, s.PreviewURL(strings.Repeat("a", 54), 9999999))
+	require.Empty(t, s.PreviewURL("Foo", 1), "and the slug rule is the slug rule, not just a length")
+	require.Empty(t, s.PreviewURL("foo", 10000000), "past the version budget")
+	require.Empty(t, s.PreviewURL("foo", 0), "versions count from one")
+	require.Empty(t, s.PreviewURL("foo", -1))
+	require.Empty(t, s.PreviewURL("", 1))
+
+	// Nothing to build an address from is not an address.
+	require.Empty(t, ServerConfig{PublicBaseURL: "", BaseDomain: "drop.example.com"}.PreviewURL("foo", 1))
 }

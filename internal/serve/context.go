@@ -15,3 +15,18 @@ func SlugFromContext(ctx context.Context) string {
 	s, _ := ctx.Value(slugKey{}).(string)
 	return s
 }
+
+type previewVersionKey struct{}
+
+// WithPreviewVersion records the version the router read from a version's own preview host. It is
+// set only for "v<n>--<slug>.<baseDomain>" and never for a site's own address, which is what makes
+// the site address unable to serve anything but the live version.
+func WithPreviewVersion(ctx context.Context, version int) context.Context {
+	return context.WithValue(ctx, previewVersionKey{}, version)
+}
+
+// PreviewVersionFromContext returns the version set by the router, or 0.
+func PreviewVersionFromContext(ctx context.Context) int {
+	v, _ := ctx.Value(previewVersionKey{}).(int)
+	return v
+}

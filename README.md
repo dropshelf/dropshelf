@@ -122,7 +122,9 @@ request by comparing its host with `server.baseDomain`. The two share a listener
 else: a site host never reads the dashboard cookie, the control plane never reads the visitor
 cookie, site responses carry no frame restrictions because embedding one site in another is a
 feature, and control-plane responses carry `frame-ancestors 'none'` because clickjacking Delete is
-not.
+not. A version's preview address, `v7--blog.drop.example.com`, is a site host like any other: one
+label, so the wildcard certificate and the wildcard Ingress rule already cover it, and manager-only,
+which is what leaves `blog.drop.example.com` free to always serve the live version.
 
 **Two cookies carry identity.** `__Host-dropshelf_session` is the dashboard's. The `__Host-` prefix
 means a browser will only accept it from the exact host with `Secure`, `Path=/` and no `Domain`, so a
@@ -132,10 +134,8 @@ encrypted and authenticated, with the cookie kind bound into the associated data
 verify as the other. Over plain http, which is local development only, the prefixes and the `Secure`
 flag are dropped.
 
-A third, `__Host-dropshelf_preview`, carries no identity: it is a deploy id on one site host, host-only
-and an hour long, and it makes that site show that version to a manager who asked for it. A fourth,
-`__Host-dropshelf_auth`, exists only for the seconds of a login. `docs/deployment.md` has the table an
-operator wants.
+A third, `__Host-dropshelf_auth`, exists only for the seconds of a login. `docs/deployment.md` has the
+table an operator wants.
 
 **Retention and the reaper.** A site has a policy, `retention_days` or pinned, and a derived
 `expires_at` that every redeploy recomputes from the deploy time. A background reaper runs every
@@ -187,9 +187,10 @@ The defences that carry the most weight, in order:
 - **Slug lookup happens after authentication,** so an unauthenticated client learns nothing about
   which names exist. A signed-in one is still told that a name is taken, whoever holds it and
   whatever its visibility, because the name is taken.
-- **Preview cookies are host-only and manager-only.** The site host honours
-  `__Host-dropshelf_preview` only for the site's owner or an admin and only for that site's own
-  deploys, so a sibling site can neither plant one nor benefit from one.
+- **A preview address carries no authority of its own.** `v7--blog.drop.example.com` is guessable by
+  design, and every request to it is checked for the same manage rights the dashboard checks, against
+  a version looked up within that site rather than filtered afterwards. Every refusal renders the
+  same page an address naming nothing gets, so it cannot be used to learn which versions exist.
 - **Tokens** are shown once, stored as a SHA-256 hash, always expire, are prefixed `odp_` so secret
   scanners recognise them, and are revocable.
 - **Zip handling** caps the compressed size, the per-file and total uncompressed size and the entry

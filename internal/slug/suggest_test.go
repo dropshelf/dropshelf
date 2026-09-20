@@ -57,7 +57,7 @@ func TestSuggestKeepsTrailingDigitsAndSkipsTakenAndReserved(t *testing.T) {
 }
 
 func TestSuggestTrimsToTheLimit(t *testing.T) {
-	base := strings.Repeat("a", 61) + "-b" // 63 characters, the maximum
+	base := strings.Repeat("a", 51) + "-b" // 53 characters, the maximum
 	got, err := Suggest(context.Background(), base, NewChecker(nil), free, bytes.NewReader(rnd))
 	require.NoError(t, err)
 	require.NotEmpty(t, got)
@@ -128,14 +128,14 @@ func TestSuggestFallsThroughToALongerSpanWhenTheShortOnesAreGone(t *testing.T) {
 
 // Trimming is what keeps a long name inside the DNS label limit, and the trailing hyphen the cut
 // can leave behind is what would make the result invalid. Both are pinned to exact strings: the
-// base is 60 letters, a hyphen and two letters, so the cut for a one-digit number lands on the
+// base is 50 letters, a hyphen and two letters, so the cut for a one-digit number lands on the
 // hyphen and has to take it with it.
 func TestSuggestTrimsAndNeverLeavesADoubleHyphen(t *testing.T) {
-	a60 := strings.Repeat("a", 60)
-	base := a60 + "-bb" // 63 characters, the maximum
+	a50 := strings.Repeat("a", 50)
+	base := a50 + "-bb" // 53 characters, the maximum
 	got, err := Suggest(context.Background(), base, NewChecker(nil), free, bytes.NewReader(rnd))
 	require.NoError(t, err)
-	require.Equal(t, []string{a60 + "-6", a60 + "-9", a60 + "-42"}, got)
+	require.Equal(t, []string{a50 + "-6", a50 + "-9", a50 + "-42"}, got)
 	for _, s := range got {
 		require.LessOrEqual(t, len(s), MaxLen, s)
 		require.NoError(t, Validate(s), s)

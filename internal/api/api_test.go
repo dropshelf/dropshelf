@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,8 +90,18 @@ func newFixture(t *testing.T) *fixture {
 		"bob":   {UserID: "BOB", Email: "bob@example.com", Name: "Bob", Kind: auth.KindSession},
 	}
 	deps := Deps{Store: db, Deploys: svc, Auth: headerAuth{users}, Blob: bl, Slugs: checker, Retention: rules,
-		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" }, PublicOrigin: origin,
-		MaxZipBytes: 1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute, MaxCommentBytes: 4096,
+		SiteURL: func(s string) string { return "https://" + s + ".drop.example.com" },
+		// A version's own address, as config.ServerConfig.PreviewURL builds it: one label,
+		// "v<n>--<slug>", so it sits inside the same single-label wildcard a site does.
+		PreviewURL: func(slug string, version int) string {
+			label := "v" + strconv.Itoa(version) + "--" + slug
+			if len(label) > 63 {
+				return ""
+			}
+			return "https://" + label + ".drop.example.com"
+		},
+		PublicOrigin: origin,
+		MaxZipBytes:  1 << 20, LongPollMax: 10 * time.Second, UploadTimeout: time.Minute, MaxCommentBytes: 4096,
 		MaxAvatarBytes: 2 << 20, MaxBioBytes: 1024,
 		TokenDefaultTTL: 90 * 24 * time.Hour, TokenMaxTTL: 365 * 24 * time.Hour,
 		Instance: InstanceRepr{Version: "test", AuthProvider: "test", BaseDomain: "drop.example.com",

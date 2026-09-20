@@ -7,10 +7,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	slugName "github.com/dropshelf/dropshelf/internal/slug"
 )
 
 // Config is the whole dropshelf configuration. Field names are the YAML keys in camelCase.
@@ -276,6 +279,50 @@ func (s ServerConfig) SiteURL(slug string) string {
 		return ""
 	}
 	return originOf(u.Scheme, slug+"."+s.BaseDomain, u.Port())
+}
+
+// dnsLabelMax is the longest a single DNS label may be, which is the whole of the constraint on a
+// preview host: "v<n>--<slug>" is one label, so that it stays inside the single-label wildcard the
+// certificate and the ingress carry.
+const dnsLabelMax = 63
+
+// previewVersionMax is the largest version a preview address can name. It is the other half of
+// slug.MaxLen: "v" plus seven digits is eight characters, the separator is two, and a slug is at
+// most 53, which is a DNS label exactly. Ten million deploys of one site is unreachable in practice;
+// the bound exists so the slug limit can be fixed rather than shrinking as a site ages.
+const previewVersionMax = 9999999
+
+// PreviewURL returns the address one version is served at, e.g.
+// https://v7--foo.drop.example.com. A version has an address of its own so that a site's own address
+// never has to carry which version a particular person is looking at.
+//
+// The separator is "--" because internal/slug forbids it inside a slug, so a preview host can never
+// collide with a site and the router can split the label unambiguously.
+//
+// It returns "" when no address can be built, and the caller then omits previewUrl for that version,
+// the same as it does for a version whose objects have been purged.
+func (s ServerConfig) PreviewURL(slug string, version int) string {
+	u, err := url.Parse(s.PublicBaseURL)
+	if err != nil || u.Scheme == "" || u.Host == "" || slug == "" {
+		return ""
+	}
+	if version < 1 || version > previewVersionMax {
+		return ""
+	}
+	// The slug is held to its own rule rather than to the assembled length. Checking only the label
+	// would let a 54-character slug through at v1, where the label is 58 and fits, and then refuse
+	// the same site at v10000 -- a ceiling that shrinks as a site ages, which is the exact defect
+	// the fixed reservation exists to remove. slugName is an alias because "slug" is the parameter.
+	if slugName.Validate(slug) != nil {
+		return ""
+	}
+	label := "v" + strconv.Itoa(version) + "--" + slug
+	// Unreachable given the two checks above, and kept as the statement of what they are for: the
+	// reservation is what makes this true, so if either bound is ever loosened this is what fails.
+	if len(label) > dnsLabelMax {
+		return ""
+	}
+	return originOf(u.Scheme, label+"."+s.BaseDomain, u.Port())
 }
 
 var envRef = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)

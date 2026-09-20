@@ -16,7 +16,7 @@ const site = (slug: string, ownerId = 'A') => ({
   social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false },
   retention: '7d',
   expiresAt: soon,
-  currentDeploy: { id: 'D', status: 'live', fileCount: 3, totalBytes: 2048, source: 'web', createdAt: new Date().toISOString() },
+  currentDeploy: { id: 'D', version: 1, status: 'live', fileCount: 3, totalBytes: 2048, source: 'web', createdAt: new Date().toISOString() },
   createdAt: '',
   updatedAt: new Date().toISOString(),
 })

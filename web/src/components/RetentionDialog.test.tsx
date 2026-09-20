@@ -79,7 +79,7 @@ test('the expiry preview counts from the change, not from the last deploy', asyn
   stubRefusal()
   const deployed: Site = {
     ...site,
-    currentDeploy: { id: 'D0', status: 'live', fileCount: 4, totalBytes: 347, source: 'api', createdAt: '2026-09-03T12:00:00Z' },
+    currentDeploy: { id: 'D0', version: 1, status: 'live', fileCount: 4, totalBytes: 347, source: 'api', createdAt: '2026-09-03T12:00:00Z' },
   }
   renderApp(<RetentionDialog site={deployed} onClose={vi.fn()} />)
 

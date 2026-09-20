@@ -159,10 +159,11 @@ func (a *StoreAccess) CanManage(ctx context.Context, userID string, site *store.
 
 // The empty id is nobody, which internal/access settles without a lookup too, and settling it here
 // keeps a store read off the path of a visitor who has no chance of being an admin. It matters most
-// on the preview cookie: a planted cookie carried by an anonymous visitor to a public site would
-// otherwise make that visitor's answer depend on the user table, where the same request without the
-// cookie depends on nothing. The answer is unchanged either way, since users.Get("") is a miss and a
-// miss is not an admin; what changes is that a store that is down cannot turn the refusal into a 503.
+// on a version's own host: those addresses are guessable, so an anonymous request to one would
+// otherwise make that visitor's answer depend on the user table, where the same request to the
+// site's own address depends on nothing. The answer is unchanged either way, since users.Get("") is
+// a miss and a miss is not an admin; what changes is that a store that is down cannot turn the
+// refusal into a 503, and that a stranger cannot put load on the user table by guessing hosts.
 //
 // isOwner is the one fast path both answers share, and it is the same claim internal/access makes:
 // nobody owns a site, so an empty id matches no owner and an empty owner is matched by no id.

@@ -375,6 +375,14 @@ func TestValidReturnTo(t *testing.T) {
 	require.Empty(t, ValidReturnTo("https://user:pw@drop.example.com/x", pub, base), "no credentials in the URL")
 	require.Empty(t, ValidReturnTo("https://drop.example.com:8443/x", pub, base), "wrong port")
 	require.Equal(t, "http://x.drop.localhost:8080/", ValidReturnTo("http://x.drop.localhost:8080/", "http://drop.localhost:8080", "drop.localhost"), "dev over http with a port")
+
+	// A version's own preview address is one label under the base domain, so it is a valid place to
+	// come back to after signing in. That is what lets a signed-out manager follow a preview link
+	// and land on the version rather than on the dashboard. It passes today only because the rule is
+	// "one label" rather than "a slug", so it is pinned here: tightening this check to slug.Validate
+	// would otherwise break every signed-out preview without a test saying so.
+	const preview = "https://v7--lunch.drop.example.com/a?b=1"
+	require.Equal(t, preview, ValidReturnTo(preview, pub, base))
 }
 
 func TestPublicOriginTakesTheHeaderForm(t *testing.T) {

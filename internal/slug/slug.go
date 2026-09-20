@@ -11,11 +11,11 @@ import (
 )
 
 var (
-	ErrInvalid  = errors.New("slug must be 1 to 63 lowercase letters, digits or hyphens, not starting or ending with a hyphen, without --")
+	ErrInvalid  = errors.New("slug must be 1 to 53 lowercase letters, digits or hyphens, not starting or ending with a hyphen, without --")
 	ErrReserved = errors.New("slug is reserved")
 )
 
-var pattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var pattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$`)
 
 // Validate checks the pattern only.
 func Validate(s string) error {

@@ -317,10 +317,12 @@ function VersionsProbe() {
 }
 
 const comment = { id: 'C1', author: { id: 'A', email: 'a@example.com', name: 'Arman' }, body: 'looks right', createdAt: '' }
-const version = { id: 'D 1', status: 'ready', fileCount: 1, totalBytes: 1, source: 'web', createdAt: '', createdBy: { id: 'A', email: 'a@example.com', name: 'Arman' }, purged: false, live: false, previewUrl: 'https://lunch-votes.drop.example.com/_dropshelf/preview/D%201' }
+const version = { id: 'D 1', version: 7, status: 'ready', fileCount: 1, totalBytes: 1, source: 'web', createdAt: '', createdBy: { id: 'A', email: 'a@example.com', name: 'Arman' }, purged: false, live: false, previewUrl: 'https://v7--lunch-votes.drop.example.com' }
 
-// The preview address is the server's: the site's own host plus the preview path, which is where the
-// site host reads the cookie. Nothing here builds it, so the test asserts it arrives whole.
+// The preview address is the server's: a host of the version's own, v<n>--<slug> under the base
+// domain, where n is the version rather than the deploy id. Nothing here builds it, so the test
+// asserts it arrives whole. The id keeps its space, because it is still what the publish path is
+// built from and that path is what needs escaping.
 test('useSiteVersions reads the history and hands the server preview address through unchanged', async () => {
   const calls = record(() => new Response(JSON.stringify({ items: [version] }), { status: 200 }))
   mount(quiet(), <VersionsProbe />)

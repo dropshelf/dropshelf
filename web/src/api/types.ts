@@ -21,13 +21,17 @@ export type Social = { likes: number; comments: number; likedByMe: boolean; book
 export type Comment = { id: string; author: Owner; body: string; createdAt: string }
 export type Visibility = 'public' | 'private' | 'restricted'
 export type DeployStatus = 'pending' | 'live' | 'ready' | 'superseded' | 'failed'
-export type Deploy = { id: string; status: DeployStatus; fileCount: number; totalBytes: number; source: 'web' | 'api'; error?: string; createdAt: string; finishedAt?: string | null; site?: Site }
+export type Deploy = { id: string; version: number; status: DeployStatus; fileCount: number; totalBytes: number; source: 'web' | 'api'; error?: string; createdAt: string; finishedAt?: string | null; site?: Site }
 export type Site = { slug: string; url: string; owner: Owner; visibility: Visibility; social: Social; retention: string; expiresAt: string | null; currentDeploy: Deploy | null; createdAt: string; updatedAt: string }
 /**
  * Version is one deploy as the site's history shows it. previewUrl is the server's own address for
- * looking at that version, the site host plus /_dropshelf/preview/<id>, and it is absent when the
- * version cannot be previewed: purged, pending or failed. It is never built here, because only the
- * server knows the site host and which versions still have objects behind them.
+ * looking at that version: an address of the version's own, v<n>--<slug> under the base domain,
+ * where n is the deploy's version, so that the site's own address is never put into a preview and
+ * always serves the live version. It is absent when the version cannot be previewed, which is
+ * purged, pending or failed, and also when no such address can be built. It is never built here,
+ * because only the server knows the base domain, which versions still have objects behind them, and
+ * whether an address fits. The number in the address is the deploy's own version, which is what the
+ * table prints, so the address on screen and the row it sits in name the same thing.
  */
 export type Version = Deploy & { createdBy: Owner; purged: boolean; live: boolean; previewUrl?: string }
 /** Viewer is one invitation on a restricted site. user is null until that address has logged in. */

@@ -92,7 +92,7 @@ the answer is about the name you have finished typing. Under the field you will 
 | Already in use by another site. | Another live site holds it. |
 | This name is reserved on this instance. | The name is on the instance's reserved list, which covers authentication-flavoured and brand-adjacent names. |
 | This name is not valid. | The server rejected the shape. |
-| Use 1 to 63 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen. | The field itself can see the name breaks the rule, so it says the rule. |
+| Use 1 to 53 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen. | The field itself can see the name breaks the rule, so it says the rule. |
 | That name could not be checked, so the server may still refuse it. | The availability request failed. Deploy is not blocked: the server decides in the end. |
 
 If the name is taken, the form offers up to three free ones under it, each your name with a number on
@@ -341,16 +341,24 @@ address, and it takes effect at that person's first sign-in, not before. **Remov
 withdraws it. A site shared this way does not appear in an invitee's own list of sites yet, so send
 them its address, which is how they open it.
 
-**Versions** is a table of every deploy of the site, newest first, with the columns **Uploaded**,
-**By**, **Source**, **Size** and **State**. Uploaded is relative ("4 hours ago"), By is the address
-that sent it, Source is **Dashboard** or **API**, Size is the file count and the total bytes, and
-State is one of Live, Draft, Previous, Uploading, Failed, or **No longer available** for a version
-whose files the instance has since deleted. A failed version says why after the word.
+**Versions** is a table of every deploy of the site, newest first, with the columns **Version**,
+**Uploaded**, **By**, **Source**, **Size** and **State**. Version is the number this site gave that
+upload, `v1` for its first and one more for each after it, and it is the name the version goes by
+everywhere else on the page, in its preview address and in the labels a screen reader reads out.
+A number is never reused, so a failed upload keeps its own and the table shows it alongside the ones
+that worked. Uploaded is relative ("4 hours ago"), By is the address that sent it, Source is
+**Dashboard** or **API**, Size is the file count and the total bytes, and State is one of Live,
+Draft, Previous, Uploading, Failed, or **No longer available** for a version whose files the
+instance has since deleted. A failed version says why after the word.
 
-Two actions sit on the rows. **Preview** opens the site's own address in a new tab showing that
-version to you and nobody else; visitors go on seeing the live one. A preview lasts an hour, or until
-you use the **stop previewing** link under the table, which is the only way back, because the preview
-is a cookie the site host owns and this page cannot clear. **Make live** publishes that version: it
+Two actions sit on the rows. **Preview** opens that version at an address of its own in a new tab,
+`v7--blog.drop.example.com` for v7 of a site called blog. You can click around it there and
+every link stays on that version. The site's own address is not touched by any of it: it goes on
+serving the live version, to you as much as to everyone else, so there is nothing to switch off when
+you have finished looking and no way to leave yourself on an old version by accident. Only you and
+other people who manage the site can open a preview address; anyone else is given the same answer
+they would get for a name nobody has taken, or, on a site they may not see at all, the same refusal
+the site's own address gives them. **Make live** publishes that version: it
 becomes what the address serves, the version it replaced becomes Previous, and the expiry clock
 restarts as it does for any deploy. It is offered on a draft and on a previous version, not on the
 live one and not on one that is no longer available.

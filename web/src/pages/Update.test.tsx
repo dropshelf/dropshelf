@@ -21,11 +21,11 @@ import { renderApp } from '../test/render'
 
 const instance: Instance = { version: 't', authProvider: 'none', baseDomain: 'drop.example.com', retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowPinned: true }, limits: { maxZipBytes: 1e9, maxFiles: 1e4, maxFileBytes: 1e9, maxTotalBytes: 1e9, maxSitesPerUser: 0 }, tokens: { defaultTTL: '90d', maxTTL: '365d' }, deploy: { keepHistory: 5 }, social: { maxCommentBytes: 4096 }, profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 } }
 
-const live: Deploy = { id: 'dep_1', status: 'live', fileCount: 4, totalBytes: 340, source: 'web', createdAt: '2026-09-01T00:00:00Z' }
+const live: Deploy = { id: 'dep_1', version: 1, status: 'live', fileCount: 4, totalBytes: 340, source: 'web', createdAt: '2026-09-01T00:00:00Z' }
 const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
 // The site as the update's own 202 describes it: still serving the deploy it served before.
 const serving: Site = { ...site, currentDeploy: live }
-const pending: Deploy = { id: 'dep_7', status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
+const pending: Deploy = { id: 'dep_7', version: 1, status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
 const accepted: DeployAccepted = { deploy: pending, site: serving }
 // The same 202 for a site that has nothing serving: a first deploy that failed, being retried.
 const acceptedFirst: DeployAccepted = { deploy: pending, site }

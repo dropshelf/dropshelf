@@ -1,8 +1,10 @@
 /**
- * SLUG_PATTERN is internal/slug/slug.go's own regexp, character for character (spec 9.5): 1 to 63
- * lowercase letters, digits and hyphens, with no hyphen at either end.
+ * SLUG_PATTERN is internal/slug/slug.go's own regexp, character for character (spec 9.5): 1 to 53
+ * lowercase letters, digits and hyphens, with no hyphen at either end. 53 rather than a DNS label's
+ * 63 because a preview address is v<n>--<slug> in one label and eight characters are reserved for
+ * the version.
  */
-export const SLUG_PATTERN = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
+export const SLUG_PATTERN = /^[a-z0-9]([a-z0-9-]{0,51}[a-z0-9])?$/
 
 /**
  * DOUBLE_HYPHEN is the rest of the server's rule. slug.Validate rejects -- as well as the pattern,
@@ -22,4 +24,4 @@ export function slugShape(s: string): 'empty' | 'invalid' | 'ok' {
 }
 
 /** SLUG_RULE is the one sentence that states the rule above, for a field that has just broken it. */
-export const SLUG_RULE = 'Use 1 to 63 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen.'
+export const SLUG_RULE = 'Use 1 to 53 lowercase letters, digits and hyphens, with no hyphen at either end and no double hyphen.'

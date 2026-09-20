@@ -2,8 +2,6 @@ package serve
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -12,38 +10,45 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// previewCookie is the Set-Cookie the preview path answered with, or nil.
-func previewCookie(rr *httptest.ResponseRecorder) *http.Cookie {
-	return cookieNamed(rr, PreviewCookieName(true))
-}
+// TestTheSiteAddressAlwaysServesTheLiveVersion is the whole point of serving a version on its own
+// host, and the defect that put it there. Previewing used to be a mode the site's own address was
+// put into: a manager who opened one version went on being served that version at the site itself
+// for an hour, for every path, while everyone else saw the live one. Nothing on screen said so, and
+// the person it happened to was the person most likely to be checking whether a deploy had worked.
+//
+// So the claim is not that the preview ends promptly. It is that the site's address cannot express a
+// preview at all. Every kind of answer is asserted, because the old cookie hijacked all of them:
+// pages, assets, a nested path, and the version's own 404.
+func TestTheSiteAddressAlwaysServesTheLiveVersion(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"U"}, 5<<20)
+	f.publish(t, "always", map[string]string{
+		"index.html": "live home", "docs/index.html": "live docs", "app.js": "live js", "404.html": "live 404"})
+	old := &store.Deploy{ID: "D-always-old", SiteID: f.site.ID, Status: store.DeploySuperseded,
+		Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, old))
+	f.upload(t, f.site.ID, old.ID, map[string]string{
+		"index.html": "old home", "docs/index.html": "old docs", "app.js": "old js", "404.html": "old 404"})
 
-func cookieNamed(rr *httptest.ResponseRecorder, name string) *http.Cookie {
-	for _, c := range rr.Result().Cookies() {
-		if c.Name == name {
-			return c
-		}
+	// The manager looks at the older version, thoroughly, on its own host.
+	for _, path := range []string{"/", "/docs/", "/app.js", "/nope"} {
+		require.Contains(t, f.onVersion("GET", "always", old.Version, path, nil).Body.String(), "old",
+			"the version's own host serves that version at %s", path)
 	}
-	return nil
+
+	// The site's own address is untouched by any of it, in the same browser, immediately after.
+	for _, c := range []struct{ path, want string }{
+		{"/", "live home"}, {"/docs/", "live docs"}, {"/app.js", "live js"}, {"/nope", "live 404"},
+	} {
+		rr := f.get("GET", "always", c.path, nil)
+		require.Equal(t, c.want, rr.Body.String(), "the site's address serves the live version at %s", c.path)
+		require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "and never claims to be a preview at %s", c.path)
+	}
 }
 
-// insecure rebuilds the fixture's handler as a plain-http instance. It is the one thing rebind does
-// not vary, and it is what the cookie's name and its Secure flag both turn on.
-func (f *fixture) insecure() {
-	cache, dir := newCache(f.t, f.log)
-	f.cacheDir = dir
-	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: 5 << 20, Secure: false},
-		f.sites, NewManifestCache(f.blob, 1<<20, nil), f.rows, f.access, cache, f.blob, f.visitor, f.nowFn, nil, f.log)
-}
-
-// TestPreviewCookieNameFollowsTheScheme pins the one rule the name carries: the __Host- prefix is
-// what stops a sibling site planting the cookie, and it is dropped over plain http, where a browser
-// refuses a prefixed cookie outright and the site host would be setting a name nobody keeps.
-func TestPreviewCookieNameFollowsTheScheme(t *testing.T) {
-	require.Equal(t, "__Host-dropshelf_preview", PreviewCookieName(true))
-	require.Equal(t, "dropshelf_preview", PreviewCookieName(false))
-}
-
-func TestPreviewServesAKeptVersionToTheOwner(t *testing.T) {
+// TestVersionHostServesAKeptVersionToTheOwner is the ordinary case: a superseded version, still
+// holding its objects, served to whoever manages the site, marked as a preview and never stored.
+func TestVersionHostServesAKeptVersionToTheOwner(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"U"}, 5<<20)
 	f.publish(t, "pv", map[string]string{"index.html": "live"})
@@ -51,137 +56,42 @@ func TestPreviewServesAKeptVersionToTheOwner(t *testing.T) {
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
 
-	rr := f.get("GET", "pv", "/_dropshelf/preview/D-old", nil)
-	require.Equal(t, 303, rr.Code)
-	require.Equal(t, "/", rr.Header().Get("Location"))
-	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"), "the redirect that carries the cookie is not stored either")
-	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"), "http.Redirect writes an HTML body of its own")
-	ck := previewCookie(rr)
-	require.NotNil(t, ck, "the preview cookie is set")
-	require.Equal(t, "D-old", ck.Value)
-	require.Equal(t, "/", ck.Path)
-	require.True(t, ck.HttpOnly)
-	require.True(t, ck.Secure)
-	require.Empty(t, ck.Domain, "host-only: the __Host- prefix forbids a Domain")
-	require.Equal(t, http.SameSiteLaxMode, ck.SameSite)
-	require.Equal(t, 3600, ck.MaxAge)
-
-	hdr := map[string]string{"Cookie": ck.Name + "=" + ck.Value}
-	rr = f.get("GET", "pv", "/", hdr)
+	rr := f.onVersion("GET", "pv", old.Version, "/", nil)
 	require.Equal(t, 200, rr.Code)
-	require.Equal(t, "old", rr.Body.String(), "the previewed version is served")
+	require.Equal(t, "old", rr.Body.String(), "the version named by the host is served")
+	// The header keeps carrying the deploy id rather than the version: it is the machine-readable
+	// handle every other route takes, and it is the same whichever way the address is spelled.
 	require.Equal(t, "D-old", rr.Header().Get("X-Dropshelf-Preview"))
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"), "a preview is never stored")
+	require.Empty(t, rr.Result().Cookies(), "nothing is remembered in a cookie")
 
-	rr = f.get("GET", "pv", "/", nil)
-	require.Equal(t, "live", rr.Body.String(), "without the cookie the live version is served")
-
-	rr = f.get("GET", "pv", "/_dropshelf/preview/off", hdr)
-	require.Equal(t, 303, rr.Code)
-	require.Equal(t, "/", rr.Header().Get("Location"))
-	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
-	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
-	ck = previewCookie(rr)
-	require.NotNil(t, ck)
-	require.Less(t, ck.MaxAge, 0, "off clears the cookie")
-	require.Empty(t, ck.Value, "and carries no deploy id to fall back on")
-
-	// The cookie the browser was just handed back is the empty one, and an empty cookie is no preview.
-	rr = f.get("GET", "pv", "/", map[string]string{"Cookie": PreviewCookieName(true) + "="})
-	require.Equal(t, "live", rr.Body.String())
-	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
+	require.Equal(t, "live", f.get("GET", "pv", "/", nil).Body.String(), "the site's address is unaffected")
 }
 
-// TestPreviewServesTheSitesOwnLiveVersion is the case the status switch's live arm exists for. The
-// dashboard's versions list renders a preview link for every previewable row, the live one included,
-// so a manager who clicks the live row's link has to land on a working preview rather than the
-// unknown-site page. Dropping store.DeployLive from previewable's switch turns the redirect below
-// into a 404 and takes the header off the answer after it.
-func TestPreviewServesTheSitesOwnLiveVersion(t *testing.T) {
+// TestVersionHostServesTheSitesOwnLiveVersion is the case previewable's live arm exists for. The
+// versions table renders a preview link for every previewable row, the live one included, so the
+// live row's link has to land on a working preview rather than the unknown-site page.
+func TestVersionHostServesTheSitesOwnLiveVersion(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"U"}, 5<<20)
 	f.publish(t, "cur", map[string]string{"index.html": "the live one"})
-	live := *f.site.CurrentDeployID
+	live := f.live
 	old := &store.Deploy{ID: "D-cur-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "the old one"})
 
-	// Preview the old version first, so the handler and its caches are demonstrably showing that one
-	// when the live version's link is followed next. Without this the body below would prove nothing:
-	// it is the same body a request with no cookie at all gets.
-	rr := f.get("GET", "cur", "/_dropshelf/preview/"+old.ID, nil)
-	require.Equal(t, 303, rr.Code)
-	require.Equal(t, "the old one", f.get("GET", "cur", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID}).Body.String())
+	require.Equal(t, "the old one", f.onVersion("GET", "cur", old.Version, "/", nil).Body.String())
 
-	// Now the live row's own preview link, which is what Task 14 renders.
-	rr = f.get("GET", "cur", "/_dropshelf/preview/"+live, nil)
-	require.Equal(t, 303, rr.Code, "the live version is previewable")
-	require.Equal(t, "/", rr.Header().Get("Location"))
-	ck := previewCookie(rr)
-	require.NotNil(t, ck)
-	require.Equal(t, live, ck.Value)
-
-	rr = f.get("GET", "cur", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
-	require.Equal(t, 200, rr.Code)
-	require.Equal(t, "the live one", rr.Body.String(), "the live version's own content, not the one just previewed")
-	require.Equal(t, live, rr.Header().Get("X-Dropshelf-Preview"), "and it came through the preview branch")
+	rr := f.onVersion("GET", "cur", live.Version, "/", nil)
+	require.Equal(t, 200, rr.Code, "the live version is previewable")
+	require.Equal(t, "the live one", rr.Body.String())
+	require.Equal(t, live.ID, rr.Header().Get("X-Dropshelf-Preview"), "it came through the preview branch")
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
 
-	// Switching back is the same machinery in the other direction, which is what proves the cookie
-	// and not some cache decided each of the two bodies above.
-	rr = f.get("GET", "cur", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID})
-	require.Equal(t, "the old one", rr.Body.String())
-	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
-
-	// And with no cookie the site is unchanged: previewing the live version left nothing behind.
-	rr = f.get("GET", "cur", "/", nil)
-	require.Equal(t, "the live one", rr.Body.String())
-	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
-	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
-}
-
-// TestPreviewCookieOverPlainHTTP is the other half of PreviewCookieName's rule. A browser refuses a
-// __Host- cookie over plain http, so a dev instance has to set the bare name, and the Secure flag
-// moves with it: a Secure cookie over http is dropped just as silently. The name alone being right
-// is not enough, which is why the attributes are asserted on the cookie this instance really sets.
-func TestPreviewCookieOverPlainHTTP(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t, asUser{"U"}, 5<<20)
-	f.publish(t, "dev", map[string]string{"index.html": "live"})
-	old := &store.Deploy{ID: "D-dev-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
-	require.NoError(t, f.st.Deploys().Create(ctx, old))
-	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
-	f.insecure()
-
-	rr := f.get("GET", "dev", "/_dropshelf/preview/"+old.ID, nil)
-	require.Equal(t, 303, rr.Code)
-	require.Nil(t, previewCookie(rr), "no prefixed cookie over plain http")
-	ck := cookieNamed(rr, "dropshelf_preview")
-	require.NotNil(t, ck, "the bare name is what a dev instance sets")
-	require.Equal(t, old.ID, ck.Value)
-	require.Equal(t, "/", ck.Path)
-	require.True(t, ck.HttpOnly)
-	require.False(t, ck.Secure, "a Secure cookie over plain http is dropped")
-	require.Empty(t, ck.Domain, "still host-only, prefix or no prefix")
-	require.Equal(t, http.SameSiteLaxMode, ck.SameSite)
-	require.Equal(t, 3600, ck.MaxAge)
-
-	rr = f.get("GET", "dev", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
-	require.Equal(t, "old", rr.Body.String(), "and the bare cookie is the one this instance reads")
-	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
-
-	// The prefixed name means nothing here, so a cookie jar carried over from an https instance
-	// cannot preview through a dev one, and vice versa.
-	rr = f.get("GET", "dev", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID})
-	require.Equal(t, "live", rr.Body.String())
-	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
-
-	rr = f.get("GET", "dev", "/_dropshelf/preview/off", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
-	require.Equal(t, 303, rr.Code)
-	off := cookieNamed(rr, "dropshelf_preview")
-	require.NotNil(t, off)
-	require.Less(t, off.MaxAge, 0)
-	require.False(t, off.Secure, "the clearing cookie has to match the one it clears")
+	// Switching between the two is the same machinery in both directions, which is what proves the
+	// host and not some cache decided each body.
+	require.Equal(t, "the old one", f.onVersion("GET", "cur", old.Version, "/", nil).Body.String())
+	require.Equal(t, "the live one", f.onVersion("GET", "cur", live.Version, "/", nil).Body.String())
 }
 
 // TestPreviewMarksEveryAnswerDrawnFromTheVersion covers the answers that are not a plain body. The
@@ -195,33 +105,30 @@ func TestPreviewMarksEveryAnswerDrawnFromTheVersion(t *testing.T) {
 	old := &store.Deploy{ID: "D-shape-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old", "docs/index.html": "old docs", "404.html": "old 404"})
-	hdr := map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID}
 
 	// The live version has no /docs at all, so the redirect is the previewed version's answer.
 	require.Equal(t, 404, f.get("GET", "shape", "/docs", nil).Code)
-	rr := f.get("GET", "shape", "/docs", hdr)
+	rr := f.onVersion("GET", "shape", old.Version, "/docs", nil)
 	require.Equal(t, 302, rr.Code)
-	require.Equal(t, "/docs/", rr.Header().Get("Location"))
+	require.Equal(t, "/docs/", rr.Header().Get("Location"), "host-relative, so it stays on the version's host")
 	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
 
 	// The deploy's own 404 page is content too, so it carries both headers.
-	rr = f.get("GET", "shape", "/nope", hdr)
+	rr = f.onVersion("GET", "shape", old.Version, "/nope", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Equal(t, "old 404", rr.Body.String())
 	require.Equal(t, old.ID, rr.Header().Get("X-Dropshelf-Preview"))
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
 
 	// A version with no 404.html of its own takes the branded path-miss page instead, which is the
-	// other branch and the one that returns before the shared header block. Which paths exist is the
-	// previewed version's answer, so it says which version answered.
+	// other branch and the one that returns before the shared header block.
 	bare := &store.Deploy{ID: "D-shape-bare", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, bare))
 	f.upload(t, f.site.ID, bare.ID, map[string]string{"index.html": "bare"})
-	bareHdr := map[string]string{"Cookie": PreviewCookieName(true) + "=" + bare.ID}
-	require.Equal(t, "bare", f.get("GET", "shape", "/", bareHdr).Body.String(), "the preview is running")
+	require.Equal(t, "bare", f.onVersion("GET", "shape", bare.Version, "/", nil).Body.String(), "the preview is running")
 
-	rr = f.get("GET", "shape", "/nope", bareHdr)
+	rr = f.onVersion("GET", "shape", bare.Version, "/nope", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "File not found on this site", "the branded page, not a version's own 404")
 	require.NotContains(t, rr.Body.String(), "old 404")
@@ -241,10 +148,9 @@ func TestPreviewLeavesNothingBehindForTheNextVisitor(t *testing.T) {
 	old := &store.Deploy{ID: "D-cold-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
-	hdr := map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID}
 
 	// Cold caches, preview first.
-	require.Equal(t, "old", f.get("GET", "cold", "/", hdr).Body.String())
+	require.Equal(t, "old", f.onVersion("GET", "cold", old.Version, "/", nil).Body.String())
 	rr := f.get("GET", "cold", "/", nil)
 	require.Equal(t, "live", rr.Body.String(), "the preview did not become what the site serves")
 	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
@@ -253,10 +159,13 @@ func TestPreviewLeavesNothingBehindForTheNextVisitor(t *testing.T) {
 	// And the other way round, over caches the live version has already filled.
 	f.rebind(f.blob, 5<<20)
 	require.Equal(t, "live", f.get("GET", "cold", "/", nil).Body.String())
-	require.Equal(t, "old", f.get("GET", "cold", "/", hdr).Body.String())
+	require.Equal(t, "old", f.onVersion("GET", "cold", old.Version, "/", nil).Body.String())
 	require.Equal(t, "live", f.get("GET", "cold", "/", nil).Body.String())
 }
 
+// TestPreviewIsForManagersAndForThisSiteOnly is the access rule the host now carries. A version's
+// address is guessable, so it can carry no authority of its own: everything it refuses has to be
+// refused the way an address that names nothing is, or the refusal itself says which versions exist.
 func TestPreviewIsForManagersAndForThisSiteOnly(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"V"}, 5<<20)
@@ -266,84 +175,143 @@ func TestPreviewIsForManagersAndForThisSiteOnly(t *testing.T) {
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
 
-	// A visitor who is not a manager cannot set the cookie, and a cookie they hold anyway is inert
-	// and cleared.
-	rr := f.get("GET", "pm", "/_dropshelf/preview/D-pm-old", nil)
+	// A visitor who is not a manager is told what an unknown address is told, and is never served
+	// the version. The site's own address still works for them, because seeing the site is not what
+	// they lack.
+	rr := f.onVersion("GET", "pm", old.Version, "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Nil(t, previewCookie(rr), "a refusal sets no cookie")
-	rr = f.get("GET", "pm", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-pm-old"})
-	require.Equal(t, 200, rr.Code)
-	require.Equal(t, "live", rr.Body.String())
+	require.NotContains(t, rr.Body.String(), "old")
 	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
-	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"), "the ordinary answer, header for header")
-	ck := previewCookie(rr)
-	require.NotNil(t, ck, "the inert cookie is cleared in the answer")
-	require.Less(t, ck.MaxAge, 0)
+	require.Equal(t, "live", f.get("GET", "pm", "/", nil).Body.String())
+	// Byte for byte what a number naming nothing gets, so a non-manager cannot tell a version that
+	// exists from one that does not by the shape of the refusal.
+	require.Equal(t, f.onVersion("GET", "pm", 99, "/", nil).Body.String(), rr.Body.String())
+	// And which page that is, rather than only that the two agree. Both of those come from the same
+	// line, so on their own they would go on agreeing with each other after that line was changed to
+	// say the site exists. The needle is the h1, which only the unknown-address arm of
+	// templates/notfound.html writes; its <title> is shared with deleted, expired, failed and
+	// unpublished, so pinning that would let four of those through.
+	require.Contains(t, rr.Body.String(), "No site at this address")
 
 	// The same for an anonymous visitor, and for a signed-in visitor the store has never heard of.
 	for _, who := range []string{"", "GHOST"} {
 		f.visitor = asUser{who}
 		f.rebind(f.blob, 5<<20)
-		rr = f.get("GET", "pm", "/_dropshelf/preview/D-pm-old", nil)
+		rr = f.onVersion("GET", "pm", old.Version, "/", nil)
 		require.Equal(t, 404, rr.Code, "visitor %q", who)
-		rr = f.get("GET", "pm", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-pm-old"})
-		require.Equal(t, 200, rr.Code, "visitor %q", who)
-		require.Equal(t, "live", rr.Body.String(), "visitor %q", who)
-		require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "visitor %q", who)
+		require.NotContains(t, rr.Body.String(), "old", "visitor %q", who)
 	}
 
-	// The owner cannot preview another site's deploy through this host, and the answer is the one an
-	// id that names nothing gets, so the attempt says nothing about whether the deploy exists.
+	// The manager's own answers from here down. A version this site has never had is the page every
+	// other refusal below has to match, so the refusals say nothing about which numbers exist.
+	f.visitor = asUser{"U"}
+	f.rebind(f.blob, 5<<20)
+	absent := f.onVersion("GET", "pm", 99, "/", nil)
+	require.Equal(t, 404, absent.Code)
+	// Which page it is, not merely that the refusals below match it. absent comes from the same line
+	// as the purged and pending refusals, so comparing them to it says only that one line is
+	// consistent with itself: a line changed to name the site, or to say which path was missing,
+	// would leave every one of those comparisons passing. Pinning the page here pins all three,
+	// since each of them is asserted equal to this body. The needle is the h1 rather than the
+	// <title>, which five of the seven reasons share.
+	require.Contains(t, absent.Body.String(), "No site at this address")
+
+	// Two sites, each with a version 1. A version number means nothing outside its site, so what
+	// keeps them apart is the scoped lookup rather than a refusal: there is no cross-site read left
+	// to refuse. The foreign deploy needs objects of its own, because the point is no longer that it
+	// is refused but that each host serves its own site's deploy, and an empty one would pass either
+	// way.
 	other := &store.Site{ID: "S-other", Slug: "other", OwnerID: "U", CreatedAt: f.now, UpdatedAt: f.now}
 	require.NoError(t, f.st.Sites().Create(ctx, other))
 	foreign := &store.Deploy{ID: "D-foreign", SiteID: other.ID, Status: store.DeployLive, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, foreign))
-	f.visitor = asUser{"U"}
-	f.rebind(f.blob, 5<<20)
-	rr = f.get("GET", "pm", "/_dropshelf/preview/D-foreign", nil)
-	require.Equal(t, 404, rr.Code)
-	require.Nil(t, previewCookie(rr), "no cookie is handed out for another site's deploy")
-	foreignBody := rr.Body.String()
-	absent := f.get("GET", "pm", "/_dropshelf/preview/D-does-not-exist", nil)
-	require.Equal(t, 404, absent.Code)
-	require.Equal(t, foreignBody, absent.Body.String(), "a deploy that exists elsewhere answers as one that does not exist at all")
-	rr = f.get("GET", "pm", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-foreign"})
-	require.Equal(t, "live", rr.Body.String(), "a cookie naming another site's deploy is ignored")
-	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
-	require.NotNil(t, previewCookie(rr), "and is cleared")
+	f.upload(t, other.ID, foreign.ID, map[string]string{"index.html": "other-live"})
 
-	// A purged version is not previewable either, neither through the path nor through a cookie that
-	// was set while it still had its objects.
-	good := f.get("GET", "pm", "/_dropshelf/preview/D-pm-old", nil)
-	require.Equal(t, 303, good.Code, "the owner could preview it a moment ago")
-	require.Equal(t, "old", f.get("GET", "pm", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-pm-old"}).Body.String())
+	require.Equal(t, 1, foreign.Version, "the driver numbers each site's deploys from one of its own")
+	require.Equal(t, "live", f.onVersion("GET", "pm", 1, "/", nil).Body.String())
+	require.Equal(t, "other-live", f.onVersion("GET", "other", foreign.Version, "/", nil).Body.String())
+
+	// A purged version is not previewable either, and it stops being so the moment its objects go.
+	require.Equal(t, "old", f.onVersion("GET", "pm", old.Version, "/", nil).Body.String(), "previewable a moment ago")
 	purged := f.now
 	old.PurgedAt = &purged
 	require.NoError(t, f.st.Deploys().Update(ctx, old))
-	rr = f.get("GET", "pm", "/_dropshelf/preview/D-pm-old", nil)
+	rr = f.onVersion("GET", "pm", old.Version, "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Nil(t, previewCookie(rr))
-	rr = f.get("GET", "pm", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-pm-old"})
-	require.Equal(t, 200, rr.Code)
-	require.Equal(t, "live", rr.Body.String(), "a cookie naming a purged version is ignored")
-	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
-	require.NotNil(t, previewCookie(rr), "and is cleared")
+	require.NotContains(t, rr.Body.String(), "old")
+	require.Equal(t, absent.Body.String(), rr.Body.String(), "a purged version answers as one that never existed")
 
 	// A pending deploy has no objects to look at, so it is not previewable either.
 	lease := f.now.Add(time.Minute)
 	pending := &store.Deploy{ID: "D-pm-pending", SiteID: f.site.ID, Status: store.DeployPending, Source: "api", CreatedBy: "U", CreatedAt: f.now, LeaseUntil: &lease}
 	require.NoError(t, f.st.Deploys().Create(ctx, pending))
-	require.Equal(t, 404, f.get("GET", "pm", "/_dropshelf/preview/D-pm-pending", nil).Code)
+	rr = f.onVersion("GET", "pm", pending.Version, "/", nil)
+	require.Equal(t, 404, rr.Code)
+	require.Equal(t, absent.Body.String(), rr.Body.String(), "so does one that has not finished")
 }
 
-// TestPreviewDoesNotReachPastTheVisibilityCheck is the security claim the cookie has to carry: a
-// visitor who may not see the site is refused before the cookie is looked at, whatever cookie they
-// hold and whichever of the two preview paths they ask for. The site is restricted and the visitor
-// has no grant, which is exactly the state ServeHTTP's CanView refuses.
-//
-// The page they get is the site root's own refusal, byte for byte, on every one of these paths. That
-// is the point rather than which page it happens to be: a deploy id in the address must change
-// nothing about the answer, or a visitor could learn from the page which ids this site holds.
+// TestAVersionHostIsManagerOnlyWhateverTheSiteSays is the access matrix the spec asks for, over
+// every visibility and every kind of caller. A member who may read a public site may not read its
+// unpublished versions, and a status code alone does not establish the property that makes a
+// guessable host safe: each refusal is compared byte for byte with the right baseline.
+func TestAVersionHostIsManagerOnlyWhateverTheSiteSays(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, asUser{"U"}, 5<<20)
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	const slug = "matrix"
+	f.publish(t, slug, map[string]string{"index.html": "live"})
+	kept := &store.Deploy{ID: "D-matrix-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	require.NoError(t, f.st.Deploys().Create(ctx, kept))
+	f.upload(t, f.site.ID, kept.ID, map[string]string{"index.html": "old"})
+
+	// store.Visibility is not a type: the constants are untyped strings and Site.Visibility is a
+	// string, so the loop is over []string.
+	for _, vis := range []string{store.VisibilityPublic, store.VisibilityRestricted, store.VisibilityPrivate} {
+		require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, vis, f.now))
+		f.sites.Invalidate(slug)
+		for _, who := range []struct {
+			name    string
+			visitor VisitorAuth
+			manager bool
+		}{{"owner", asUser{"U"}, true}, {"member", asUser{"V"}, false}, {"anonymous", asUser{""}, false}} {
+			f.visitor = who.visitor
+			f.rebind(f.blob, 5<<20)
+
+			baseline := f.get("GET", slug, "/", nil)
+			rr := f.onVersion("GET", slug, kept.Version, "/", nil)
+
+			if who.manager {
+				require.Equal(t, 200, rr.Code, "%s/%s", vis, who.name)
+				require.Equal(t, "old", rr.Body.String(), "%s/%s", vis, who.name)
+				continue
+			}
+			require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "%s/%s", vis, who.name)
+
+			if baseline.Code == 200 {
+				// They may see the site, so the site's address is not the baseline: it serves them the
+				// live page. What the version host owes them is the answer a version that never existed
+				// gets, so that the refusal says nothing about which numbers this site holds.
+				missing := f.onVersion("GET", slug, 9999, "/", nil)
+				require.Equal(t, 404, rr.Code, "%s/%s", vis, who.name)
+				require.Equal(t, missing.Body.String(), rr.Body.String(), "%s/%s", vis, who.name)
+				// Both of those are written by the same line, so their agreement survives any change
+				// to it. This says which page the line writes, which is the property the matrix is
+				// about: a refusal that named the site, or said it had been deleted, would tell a
+				// non-manager it exists. The h1 is the needle because the <title> is shared.
+				require.Contains(t, rr.Body.String(), "No site at this address", "%s/%s", vis, who.name)
+				continue
+			}
+			// They were already refused the site itself, by visibility or by not being signed in at all.
+			// The version host must add nothing to what they were told: same status, same page.
+			require.Equal(t, baseline.Code, rr.Code, "%s/%s", vis, who.name)
+			require.Equal(t, baseline.Body.String(), rr.Body.String(), "%s/%s", vis, who.name)
+		}
+	}
+}
+
+// TestPreviewDoesNotReachPastTheVisibilityCheck is the security claim the host has to carry: a
+// visitor who may not see the site is refused before the deploy is looked at, and the refusal is the
+// one they get for the site itself, so a version in the address changes nothing about the answer.
 func TestPreviewDoesNotReachPastTheVisibilityCheck(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"V"}, 5<<20)
@@ -356,33 +324,29 @@ func TestPreviewDoesNotReachPastTheVisibilityCheck(t *testing.T) {
 	require.NoError(t, f.st.Sites().SetVisibility(ctx, f.site.ID, store.VisibilityPrivate, f.now))
 	f.sites.Invalidate("priv")
 
-	// The refusal this visitor gets for the site root, which every preview path below has to match.
 	refused := f.get("GET", "priv", "/", nil)
 	require.Equal(t, 404, refused.Code)
 	require.Contains(t, refused.Body.String(), "This site is not shared with you")
 
-	for _, target := range []string{"/", "/_dropshelf/preview/D-priv-old", "/_dropshelf/preview/off", "/_dropshelf/preview/D-does-not-exist"} {
-		rr := f.get("GET", "priv", target, map[string]string{"Cookie": PreviewCookieName(true) + "=D-priv-old"})
-		require.Equal(t, 404, rr.Code, "target %s", target)
-		require.Equal(t, refused.Body.String(), rr.Body.String(), "target %s: the address tells them nothing", target)
-		require.NotContains(t, rr.Body.String(), "old", "target %s: no previewed content", target)
-		require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "target %s", target)
-		require.Nil(t, previewCookie(rr), "target %s: no cookie is set or cleared past the visibility check", target)
+	for _, version := range []int{old.Version, 9999} {
+		rr := f.onVersion("GET", "priv", version, "/", nil)
+		require.Equal(t, 404, rr.Code, "version %d", version)
+		require.Equal(t, refused.Body.String(), rr.Body.String(), "version %d: the address tells them nothing", version)
+		require.NotContains(t, rr.Body.String(), "old", "version %d: no previewed content", version)
+		require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"), "version %d", version)
 	}
 
 	// The owner of the same private site previews it, so the refusal above is about the visitor and
-	// not about the site being unreachable.
+	// not about the version being unreachable.
 	f.visitor = asUser{"U"}
 	f.rebind(f.blob, 5<<20)
-	rr := f.get("GET", "priv", "/_dropshelf/preview/D-priv-old", nil)
-	require.Equal(t, 303, rr.Code)
-	require.Equal(t, "old", f.get("GET", "priv", "/", map[string]string{"Cookie": PreviewCookieName(true) + "=D-priv-old"}).Body.String())
+	require.Equal(t, "old", f.onVersion("GET", "priv", old.Version, "/", nil).Body.String())
 }
 
 // TestPreviewIsBehindTheAnswersTheRowGivesOnItsOwn pins the other half of where the preview sits.
 // A soft-deleted or expired row says everything a visitor is owed without anything else being read,
-// and that includes the site's own owner: there is nothing left to preview, so the preview paths are
-// not reachable past it and a cookie held over a deletion serves no bytes.
+// and that includes the site's own owner: there is nothing left to preview, so a version's host
+// serves no bytes either.
 func TestPreviewIsBehindTheAnswersTheRowGivesOnItsOwn(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"U"}, 5<<20)
@@ -390,17 +354,12 @@ func TestPreviewIsBehindTheAnswersTheRowGivesOnItsOwn(t *testing.T) {
 	old := &store.Deploy{ID: "D-gone-old", SiteID: f.site.ID, Status: store.DeploySuperseded, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, old))
 	f.upload(t, f.site.ID, old.ID, map[string]string{"index.html": "old"})
-	hdr := map[string]string{"Cookie": PreviewCookieName(true) + "=" + old.ID}
-	require.Equal(t, 303, f.get("GET", "gone", "/_dropshelf/preview/"+old.ID, nil).Code, "previewable while the site lives")
+	require.Equal(t, "old", f.onVersion("GET", "gone", old.Version, "/", nil).Body.String(), "previewable while the site lives")
 
 	require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, "owner", f.now))
 	f.sites.Invalidate("gone")
 
-	rr := f.get("GET", "gone", "/_dropshelf/preview/"+old.ID, nil)
-	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "was deleted")
-	require.Nil(t, previewCookie(rr), "a deleted site hands out no preview cookie")
-	rr = f.get("GET", "gone", "/", hdr)
+	rr := f.onVersion("GET", "gone", old.Version, "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "was deleted")
 	require.NotContains(t, rr.Body.String(), "old")
@@ -421,24 +380,29 @@ func TestADraftOnANeverPublishedSitePreviewsAndExplainsItself(t *testing.T) {
 	require.Equal(t, 404, rr.Code, "nothing is published")
 	require.Contains(t, rr.Body.String(), "not published yet")
 
-	rr = f.get("GET", "draft", "/_dropshelf/preview/D-draft", nil)
-	require.Equal(t, 303, rr.Code)
-	ck := previewCookie(rr)
-	require.NotNil(t, ck)
-	rr = f.get("GET", "draft", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
+	rr = f.onVersion("GET", "draft", d.Version, "/", nil)
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "draft", rr.Body.String(), "the preview runs before the nothing-serving branch")
 	require.Equal(t, "D-draft", rr.Header().Get("X-Dropshelf-Preview"))
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
 
-	// A stranger gets the draft-only page and never the draft, cookie or no cookie.
+	// The site's own address still says nothing is published, which is the point: a draft is
+	// something to look at, not something the site has started serving.
+	require.Contains(t, f.get("GET", "draft", "/", nil).Body.String(), "not published yet")
+
+	// A stranger gets the draft-only page and never the draft, whichever address they try.
 	f.visitor = asUser{""}
 	f.rebind(f.blob, 5<<20)
-	rr = f.get("GET", "draft", "/", map[string]string{"Cookie": ck.Name + "=" + ck.Value})
+	rr = f.onVersion("GET", "draft", d.Version, "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "not published yet")
 	require.NotEqual(t, "draft", rr.Body.String(), "the page, never the draft's content")
 	require.Empty(t, rr.Header().Get("X-Dropshelf-Preview"))
+	// A version's address answers a stranger with the unknown-address page rather than the site's
+	// "not published yet". That is a deliberate difference from the site's own address: the version
+	// host is the thing they may not reach, and saying a draft is waiting there would be telling
+	// them one exists.
+	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.NotContains(t, rr.Body.String(), "not published yet")
 }
 
 // TestUnpublishedIsOnlyForADraft keeps the new page honest: it is the answer for a site whose newest

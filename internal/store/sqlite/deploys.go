@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 
 type deploys struct{ q querier }
 
-const deployCols = "id, site_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until"
+const deployCols = "id, site_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version"
 
 func scanDeploy(r scanner) (*store.Deploy, error) {
 	var d store.Deploy
@@ -19,7 +20,7 @@ func scanDeploy(r scanner) (*store.Deploy, error) {
 	var errText, finished, superseded, purged, lease sql.NullString
 	var created string
 	if err := r.Scan(&d.ID, &d.SiteID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
-		&created, &finished, &superseded, &purged, &lease); err != nil {
+		&created, &finished, &superseded, &purged, &lease, &d.Version); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Status = store.DeployStatus(status)
@@ -59,9 +60,69 @@ func scanDeploys(rows *sql.Rows) ([]store.Deploy, error) {
 }
 
 func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO deploys (`+deployCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	// The version is assigned in the insert, rather than by the caller. A separate SELECT MAX would
+	// be a second statement under a second snapshot, and Redeploy calls this outside any
+	// transaction. On this driver the statement runs under the write lock, so the number is correct
+	// and no two inserts can read the same MAX; on Postgres they can, and the loser is refused by
+	// deploys_site_version.
+	//
+	// A conflict here is a lost race, so it is retried once with a fresh snapshot, which is what the
+	// Postgres driver needs and what keeps the two behaving identically. The retry cannot fire on
+	// this driver, and that is the point: the two Creates answer the same way without either one
+	// resting on its engine's locking.
+	err := retryOnVersionConflict(func() error { return r.insert(ctx, d) })
+	// Both unique indexes on this table can fire here and they mean opposite things, so the
+	// translation lives in one tested function rather than inline.
+	return createDeployErr(err, d.SiteID)
+}
+
+// insert is one attempt at Create's insert. It is a method of its own so the retry above re-runs
+// the whole statement, subquery included, rather than reusing a number read under the snapshot that
+// has just been beaten.
+func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
+	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployCols+`)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE site_id = ?))
+		RETURNING version`,
 		d.ID, d.SiteID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
-		enc(d.CreatedAt), encPtr(d.FinishedAt), encPtr(d.SupersededAt), encPtr(d.PurgedAt), encPtr(d.LeaseUntil))
+		enc(d.CreatedAt), encPtr(d.FinishedAt), encPtr(d.SupersededAt), encPtr(d.PurgedAt), encPtr(d.LeaseUntil),
+		d.SiteID).Scan(&d.Version)
+}
+
+// retryOnVersionConflict runs attempt, and runs it a second time if the first lost the version
+// race. The usual loser waits on the winner's index entry and so only sees the conflict after the
+// winner has committed, which means the retry's MAX already includes it.
+//
+// One retry is a bound, not a proof that the second attempt cannot lose too. On an engine where
+// two inserts can overlap, a third writer can take the next number during the retry's own window
+// between its subquery and its index check, which is the original race again. So a second conflict
+// does not establish a broken invariant; it only makes that overwhelmingly the likely explanation.
+// It is returned rather than retried further because an error an operator reads is the better
+// answer to a state nobody predicted: createDeployErr puts it in front of them instead of spinning
+// against a number that may never come free.
+//
+// The Postgres twin of this function runs each attempt inside a savepoint and this one does not.
+// The asymmetry is the engines' rather than an oversight: a constraint violation here aborts the
+// statement and leaves the transaction open and usable, so a second attempt on the same
+// transaction reports the conflict itself, while on Postgres a failed statement aborts the
+// transaction and an unguarded retry would report 25P02 instead of the constraint that fired.
+// TestAFailedInsertLeavesTheTransactionUsable pins this driver's half of that.
+func retryOnVersionConflict(attempt func() error) error {
+	err := attempt()
+	if isVersionConflict(err) {
+		err = attempt()
+	}
+	return err
+}
+
+// createDeployErr translates an insert failure. The deploys table has two unique indexes and they
+// mean opposite things: deploys_one_pending is a state the author can act on, "wait for the deploy
+// that is running", and deploys_site_version is a broken invariant that has to reach a log instead
+// of being dressed up as that state.
+func createDeployErr(err error, siteID string) error {
+	if isVersionConflict(err) {
+		return fmt.Errorf("sqlite: deploy version conflict for site %s: %w", siteID, err)
+	}
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -70,6 +131,11 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 
 func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = ?`, id))
+}
+
+func (r *deploys) DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error) {
+	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = ? AND version = ?`, siteID, version)
+	return scanDeploy(row)
 }
 
 // deploySet and deployArgs are the mutable columns and their values, shared by the whole-row write
@@ -147,8 +213,11 @@ func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time
 	return affected(res)
 }
 
+// ListBySite orders by version rather than by created_at: created_at is taken before the insert, so
+// two redeploys that stall between timestamp and commit can land in the opposite order to their
+// timestamps. The version is strictly monotonic and is what the reader is looking at.
 func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = ? ORDER BY created_at DESC, id DESC`, siteID)
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = ? ORDER BY version DESC`, siteID)
 	if err != nil {
 		return nil, err
 	}

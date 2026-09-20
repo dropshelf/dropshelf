@@ -25,6 +25,12 @@ func TestDraftUploadAndPublish(t *testing.T) {
 	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites/vers/deploys?publish=false", user: "alice",
 		body: zipOf(t, map[string]string{"index.html": "<h1>draft</h1>"}), contentType: "application/zip"})
 	require.Equal(t, 202, rr.Code, rr.Body.String())
+	// The 202 that accepts an upload renders the in-memory deploy the service has just built, so
+	// this is the one place the number can be missing while every later read of the same row has it.
+	// The site's first deploy is v1, so this one is v2; a zero here is the field claiming to be
+	// always present while answering nothing.
+	require.Equal(t, float64(2), out["deploy"].(map[string]any)["version"],
+		"the acceptance carries the number the driver assigned")
 	draftID := out["deploy"].(map[string]any)["id"].(string)
 	f.svc.Wait()
 
@@ -45,11 +51,17 @@ func TestDraftUploadAndPublish(t *testing.T) {
 	require.Equal(t, "ready", newest["status"])
 	require.Equal(t, false, newest["live"])
 	require.Equal(t, false, newest["purged"])
-	require.Equal(t, "https://vers.drop.example.com/_dropshelf/preview/"+draftID, newest["previewUrl"])
+	// The site's live deploy was made first and is therefore v1; this draft is v2. The number is
+	// asserted beside the address so a wrong one cannot hide inside a string. JSON numbers decode as
+	// float64 through map[string]any, which is why the comparison is written that way.
+	require.Equal(t, float64(2), newest["version"])
+	require.Equal(t, "https://v2--vers.drop.example.com", newest["previewUrl"],
+		"a version has an address of its own; the site's own address always serves the live one")
 	require.Equal(t, "ALICE", newest["createdBy"].(map[string]any)["id"])
 	require.Equal(t, true, items[1].(map[string]any)["live"])
 	require.Equal(t, first, items[1].(map[string]any)["id"])
-	require.Equal(t, "https://vers.drop.example.com/_dropshelf/preview/"+first, items[1].(map[string]any)["previewUrl"],
+	require.Equal(t, float64(1), items[1].(map[string]any)["version"])
+	require.Equal(t, "https://v1--vers.drop.example.com", items[1].(map[string]any)["previewUrl"],
 		"the live version is previewable too")
 
 	rr, out = f.do(t, call{method: "POST", path: "/api/v1/sites/vers/deploys/" + draftID + "/publish", user: "bob", contentType: publishContentType})

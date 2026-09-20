@@ -141,6 +141,14 @@ func isUnique(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
+// isVersionConflict is a violation of deploys_site_version specifically. isUnique cannot tell the
+// constraints apart, and the two mean opposite things: one is a user-facing state, the other is a
+// broken invariant that has to reach a log.
+func isVersionConflict(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "deploys_site_version"
+}
+
 func notFoundIfNoRows(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound

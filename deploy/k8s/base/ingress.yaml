@@ -38,6 +38,12 @@ spec:
     # One label, which is what sites need. A wildcard host matches a single DNS label, so
     # lunch-votes.drop.example.com matches and a.b.drop.example.com does not. Slugs are single
     # labels, so nothing is lost.
+    #
+    # A version's preview address is covered by this same rule, and is built to be: it is
+    # v<n>--<slug>, joined with a hyphen pair rather than a dot precisely so that it stays one label.
+    # v7.lunch-votes.drop.example.com would need a second wildcard level, which neither this rule nor
+    # a TLS certificate can express. Eight characters of the label are reserved for the version, so
+    # the 53-character slug limit leaves every site an address that fits.
     - host: "*.drop.example.com"
       http:
         paths:

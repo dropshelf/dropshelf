@@ -10,8 +10,10 @@ import (
 	"strings"
 )
 
-// MaxLen is the longest slug Validate accepts, a DNS label.
-const MaxLen = 63
+// MaxLen is the longest slug Validate accepts. A DNS label stops at 63 characters and a preview
+// address is v<n>--<slug> in one label, so eight characters are reserved for the version (v plus up
+// to 7 digits) and two for the separator, leaving 53 for the slug.
+const MaxLen = 53
 
 // suggestions is how many free names Suggest returns at most.
 const suggestions = 3

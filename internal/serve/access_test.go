@@ -492,7 +492,7 @@ func TestStoreAccessReadsTheAdminFlagFromTheRow(t *testing.T) {
 	require.True(t, ok, "an admin sees a private site they do not own")
 	ok, err = acc.CanManage(ctx, "A", site)
 	require.NoError(t, err)
-	require.True(t, ok, "and may manage it, which is what the preview cookie turns on")
+	require.True(t, ok, "and may manage it, which is what a version's own host turns on")
 
 	ok, err = acc.CanView(ctx, "V", site)
 	require.NoError(t, err)
@@ -586,11 +586,11 @@ func TestStoreAccessRefusesTheEmptyVisitor(t *testing.T) {
 
 // TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead: the empty id is nobody, and nobody is not
 // an admin, so the answer is settled before the user table is touched. It is not only a saved read.
-// The preview cookie calls CanManage on every request that carries one, so without this an anonymous
-// visitor to a public site who has been handed a planted cookie would depend on the user table where
-// the same request without the cookie depends on nothing, and a store that is down would turn their
-// refusal into a 503. The repository here fails every read, so a lookup does not merely show up in
-// the counter, it changes the answer.
+// A version's own host calls CanManage on every request to it, and those addresses are guessable, so
+// without this an anonymous request to one would depend on the user table where the same request to
+// the site's own address depends on nothing: a store that is down would turn their refusal into a
+// 503, and a stranger could put load on the user table by guessing hosts. The repository here fails
+// every read, so a lookup does not merely show up in the counter, it changes the answer.
 func TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil, 5<<20)
@@ -609,7 +609,7 @@ func TestStoreAccessSettlesTheEmptyVisitorWithoutAStoreRead(t *testing.T) {
 		require.NoError(t, err, "visibility %q", site.Visibility)
 		require.False(t, ok, "visibility %q", site.Visibility)
 	}
-	// And the public site, which the cookie-less path answers without a read and the preview cookie
+	// And the public site, which the site's own address answers without a read and a version's host
 	// must not make any more expensive.
 	ok, err := acc.CanManage(ctx, "", &store.Site{ID: "S", OwnerID: "U", Visibility: store.VisibilityPublic})
 	require.NoError(t, err)

@@ -114,6 +114,10 @@ type Deploy struct {
 	SupersededAt *time.Time
 	PurgedAt     *time.Time
 	LeaseUntil   *time.Time
+	// Version is this deploy's number within its site, counting from 1. Assigned by the driver when
+	// the row is inserted, never reused, and never renumbered: a failed deploy keeps its number, so
+	// the sequence has gaps where deploys failed. It is what a preview address names.
+	Version int
 }
 
 // ListOptions paginate and filter list calls. Cursor is opaque; an empty cursor starts at the newest row.
@@ -353,8 +357,14 @@ type SiteRepo interface {
 // them needs the write to be conditional on what it read, which is what Transition is for and why
 // nothing here moves a status without it.
 type DeployRepo interface {
-	Create(ctx context.Context, d *Deploy) error // ErrConflict when the site already has a pending deploy
+	// Create inserts the deploy and assigns d.Version, the next number within the site, writing it
+	// back into d. ErrConflict when the site already has a pending deploy.
+	Create(ctx context.Context, d *Deploy) error
 	Get(ctx context.Context, id string) (*Deploy, error)
+	// DeployByVersion reads one deploy by its site and version. ErrNotFound when that site has no
+	// such version, which is also the answer for a version of some other site: the lookup is scoped
+	// rather than filtered afterwards.
+	DeployByVersion(ctx context.Context, siteID string, version int) (*Deploy, error)
 	// Update writes the mutable columns of d by id, whatever the row holds now, and returns
 	// ErrNotFound when there is no such row.
 	//

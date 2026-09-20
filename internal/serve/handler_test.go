@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -46,6 +47,9 @@ type fixture struct {
 	blob     *countingBlob
 	now      time.Time
 	site     *store.Site
+	// live is the deploy publish made, kept because the store assigns its version number and a test
+	// that needs the address of the live version has to read that number back rather than assume it.
+	live *store.Deploy
 
 	// The pieces New was given, so a test can rebuild the handler over a different blob store.
 	sites   *SlugCache
@@ -110,8 +114,31 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache, cacheDir := newCache(t, log)
-	h := New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, Secure: true}, sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
+	h := New(testConfig(maxObject), sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
 	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
+}
+
+// testConfig is the one Config every fixture builds, so the three places that build a handler cannot
+// describe different instances.
+func testConfig(maxObject int64) Config {
+	return Config{
+		DashboardURL:   "https://drop.example.com",
+		MaxObjectBytes: maxObject,
+	}
+}
+
+// onVersion is a request to a version's own host, which is where a preview is served. The router
+// parses "v<n>--<slug>.<baseDomain>" in production (internal/server.Classify); a test states the two
+// halves directly, the same way get states the slug.
+func (f *fixture) onVersion(method, slug string, version int, target string, hdr map[string]string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "https://v"+strconv.Itoa(version)+"--"+slug+".drop.example.com"+target, nil)
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	ctx := WithPreviewVersion(WithSlug(req.Context(), slug), version)
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, req.WithContext(ctx))
+	return rr
 }
 
 // captureLog rebuilds the fixture's handler over a logger the test can read, at the given level so a
@@ -128,7 +155,7 @@ func (f *fixture) captureLog(level slog.Level) *strings.Builder {
 func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	cache, cacheDir := newCache(f.t, f.log)
 	f.cacheDir = cacheDir
-	f.h = New(Config{DashboardURL: "https://drop.example.com", MaxObjectBytes: maxObject, Secure: true},
+	f.h = New(testConfig(maxObject),
 		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log)
 }
 
@@ -144,7 +171,7 @@ func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
 	dep := &store.Deploy{ID: depID, SiteID: site.ID, Status: store.DeployLive, FileCount: m.FileCount, TotalBytes: m.TotalBytes, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, dep))
 	f.pointAt(t, site, depID)
-	f.site = site
+	f.site, f.live = site, dep
 	f.blob.gets.Store(0)
 }
 
