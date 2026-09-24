@@ -113,8 +113,7 @@ every request to resolve the path and answer a 304 or a 404 without touching the
 bytes are cached on a local disk volume, `cache.dir`, as files named by the hash of their object
 key: a byte-bounded LRU with an in-memory index, filled once per key however many visitors miss it
 at the same moment, and never able to fail a request, since a cache error falls through to the
-bucket. Both caches are per replica and disposable. The design is
-`docs/design/2026-09-13-disk-object-cache.md`.
+bucket. Both caches are per replica and disposable.
 
 **Two host classes.** `drop.example.com` is the control plane: the dashboard, the API, the login
 routes and the discovery routes. `*.drop.example.com` is a site host, and the router classifies a
@@ -154,11 +153,7 @@ comment counts belong to the site and are visible to everyone who can see it; a 
 to the member who made it, is listed by a route that reads the session and takes no member id at
 all, and appears in nobody else's answer. An uploaded profile picture is one object per member under
 `users/` in the bucket, raster only, replaced in place, and served by the control plane to signed-in
-callers rather than read from the bucket by a browser. The design is
-`docs/design/2026-09-14-visibility-versions-and-people.md`.
-
-The full design, including the decision log and everything v0 deliberately does not do, is
-`docs/design/2026-09-05-architecture-and-v0.md`.
+callers rather than read from the bucket by a browser.
 
 ## Security notes
 
@@ -273,9 +268,9 @@ warning to an `npm ci` failure by `web/.npmrc`'s `engine-strict=true`, and the D
 and CI's web job use the same major. `engines` on its own is only a warning, which is exactly the
 quiet drift the pin exists to prevent.
 
-The implementation plans that built v0 and everything after it are written and executed locally, at
-`docs/plans/`, and are not carried in the history. What they decided lives in the design documents
-under `docs/design/`, which the code cites by section, and in the commits themselves.
+The design documents and the implementation plans that built v0 and everything after it are
+written and kept locally, at `docs/design/` and `docs/plans/`, and are not carried in the history.
+The code cites a design by its date and section, and what was decided lives in the commits themselves.
 
 ## Stability and compatibility
 
@@ -283,8 +278,7 @@ The `0.x` line makes no compatibility promise: a minor may change any of it. Fro
 surface is `/api/v1` and its representations, the configuration keys and the environment variable
 derived from each, the image's two writable mounts and two probe paths, and the Helm chart's values.
 A breaking change to any of them is a major version. The dashboard's markup, the metric names and the
-shapes of log lines are not covered. What `1.0` contains, and what is designed but deferred, is in
-`docs/design/2026-09-05-v1-platform.md` and `docs/design/deferred-tasks.md`.
+shapes of log lines are not covered.
 
 ## License
 

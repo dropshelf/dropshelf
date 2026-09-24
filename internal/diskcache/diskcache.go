@@ -1,7 +1,7 @@
 // Package diskcache stores complete objects in a byte-bounded least-recently-used disk cache.
 // It knows keys, sizes and optional SHA-256 digests, but nothing about manifests, deploys or buckets.
-// Fills land in tmp/ and move atomically into objects/ only after verification. The design is in
-// docs/design/2026-09-13-disk-object-cache.md.
+// Fills land in tmp/ and move atomically into objects/ only after verification. The design is
+// the 2026-09-13 disk object cache document.
 //
 // Fetch and source read errors are returned unchanged. Failures of the cache itself wrap ErrCache,
 // allowing a caller to fall back to reading the source directly.

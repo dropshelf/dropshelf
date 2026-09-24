@@ -733,7 +733,7 @@ at the mounted default `/var/cache/dropshelf`, or set `DROPSHELF_CACHE_DIR` to a
 size `DROPSHELF_CACHE_MAX_BYTES` below its capacity. Compose needs the second tmpfs and
 `cache.maxBytes: 100MB` from the shipped configs.
 There is no fallback to the old in-memory cache, by decision;
-`docs/design/2026-09-13-disk-object-cache.md` has the reasoning. Local development needs nothing
+The 2026-09-13 disk object cache design has the reasoning. Local development needs nothing
 moved: `deploy/dev/config.yaml` adds `cache.dir: .dropshelf-dev/cache` beside the spool, the blob root
 and the database file, which stay where they were.
 

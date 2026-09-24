@@ -463,7 +463,7 @@ type TokenRepo interface {
 	TouchUsed(ctx context.Context, id string, at time.Time) error
 }
 
-// RoleViewer is the one grant role this release knows. Editors, deferred (docs/design/deferred-tasks.md
+// RoleViewer is the one grant role this release knows. Editors, deferred (deferred tasks design,
 // section 1), would add a value here rather than a second table.
 const RoleViewer = "viewer"
 
