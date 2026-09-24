@@ -75,7 +75,7 @@ folder with no top-level `index.html` and the form warns before you deploy:
 Drop a zip with the same problem and nothing warns you. The server does notice, and records the
 warning in the deploy's manifest, but v0 has no API field carrying it, so no screen can show it.
 The deploy succeeds either way; the site's root address is what answers 404. Surfacing the server's
-own manifest warnings is a v1 item.
+own manifest warnings is planned alongside the per-site config file, which is not scheduled yet.
 
 ### Choosing a name
 

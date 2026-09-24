@@ -106,7 +106,7 @@ type Deploy struct {
 	Status       DeployStatus
 	FileCount    int
 	TotalBytes   int64
-	Source       string // web, api; v1 adds cli, mcp
+	Source       string // web, api; v1 adds mcp
 	CreatedBy    string
 	Error        string
 	CreatedAt    time.Time
@@ -463,7 +463,8 @@ type TokenRepo interface {
 	TouchUsed(ctx context.Context, id string, at time.Time) error
 }
 
-// RoleViewer is the one grant role this release knows. v1's editors add a value here.
+// RoleViewer is the one grant role this release knows. Editors, deferred (docs/design/deferred-tasks.md
+// section 1), would add a value here rather than a second table.
 const RoleViewer = "viewer"
 
 // Grant is one person's access to a restricted site. Email is canonical and is the invitation key;

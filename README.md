@@ -277,6 +277,15 @@ The implementation plans that built v0 and everything after it are written and e
 `docs/plans/`, and are not carried in the history. What they decided lives in the design documents
 under `docs/design/`, which the code cites by section, and in the commits themselves.
 
+## Stability and compatibility
+
+The `0.x` line makes no compatibility promise: a minor may change any of it. From `1.0`, the public
+surface is `/api/v1` and its representations, the configuration keys and the environment variable
+derived from each, the image's two writable mounts and two probe paths, and the Helm chart's values.
+A breaking change to any of them is a major version. The dashboard's markup, the metric names and the
+shapes of log lines are not covered. What `1.0` contains, and what is designed but deferred, is in
+`docs/design/2026-09-05-v1-platform.md` and `docs/design/deferred-tasks.md`.
+
 ## License
 
 Apache-2.0. See `LICENSE`.
