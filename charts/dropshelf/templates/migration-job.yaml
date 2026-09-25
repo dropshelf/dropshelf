@@ -35,8 +35,12 @@ spec:
   backoffLimit: 1
   template:
     metadata:
+      # Not dropshelf.selectorLabels: the name differs on purpose, so the Deployment, the Service and
+      # the PodDisruptionBudget, which all select app.kubernetes.io/name: dropshelf, never count the
+      # migrate pod as a server pod.
       labels:
-        {{- include "dropshelf.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/name: dropshelf-migrate
+        app.kubernetes.io/instance: {{ .Release.Name }}
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: Never
