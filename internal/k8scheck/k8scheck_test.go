@@ -8,17 +8,20 @@ import (
 	"testing"
 )
 
-// The fixtures are exactly what "kubectl kustomize" writes for the two overlays. Regenerate them
-// after any change under deploy/k8s:
+// The fixtures are exactly what "kubectl kustomize" writes for the two overlays and what
+// "helm template" writes for the chart's two shapes. Regenerate them after any change under
+// deploy/k8s or charts/dropshelf:
 //
 //	kubectl kustomize deploy/k8s/overlays/postgres > internal/k8scheck/testdata/render-postgres.yaml
 //	kubectl kustomize deploy/k8s/overlays/sqlite   > internal/k8scheck/testdata/render-sqlite.yaml
+//	helm template dropshelf charts/dropshelf --namespace dropshelf -f charts/dropshelf/render-values/postgres.yaml > internal/k8scheck/testdata/render-chart-postgres.yaml
+//	helm template dropshelf charts/dropshelf --namespace dropshelf -f charts/dropshelf/render-values/sqlite.yaml   > internal/k8scheck/testdata/render-chart-sqlite.yaml
 //
 // What each half of this file catches when a fixture goes stale, which is not the same thing.
 // TestRendersCarryTheValues requires every assertion to hold on every fixture, so drift that moves
 // an asserted value announces itself here; drift that moves anything else, a label or a field this
-// package says nothing about, does not, and `make k8s-render` over the live overlays is what covers
-// that. Every mutation below asserts that the text it edits is present exactly once, so
+// package says nothing about, does not, and `make k8s-render` over the live overlays and chart is
+// what covers that. Every mutation below asserts that the text it edits is present exactly once, so
 // drift that moves the text a negative case edits fails rather than quietly testing nothing.
 var fixtures = []string{"render-postgres.yaml", "render-sqlite.yaml"}
 
@@ -34,7 +37,8 @@ func readFixture(t *testing.T, name string) string {
 // Every fixture is checked under every render shape it may be checked as. A Kustomize render
 // carries its Namespace object, so it holds with the Namespace required and with it not required;
 // the rows with it not required are what show that NamespaceObject false turns off that one
-// assertion and not the rest of the checker.
+// assertion and not the rest of the checker. The chart's renders carry no Namespace object, so they
+// are checked with that expectation off only.
 func TestRendersCarryTheValues(t *testing.T) {
 	cases := []struct {
 		fixture string
@@ -44,6 +48,8 @@ func TestRendersCarryTheValues(t *testing.T) {
 		{"render-sqlite.yaml", Options{NamespaceObject: true}},
 		{"render-postgres.yaml", Options{NamespaceObject: false}},
 		{"render-sqlite.yaml", Options{NamespaceObject: false}},
+		{"render-chart-postgres.yaml", Options{NamespaceObject: false}},
+		{"render-chart-sqlite.yaml", Options{NamespaceObject: false}},
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("%s/%+v", tc.fixture, tc.opts), func(t *testing.T) {

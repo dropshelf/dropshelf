@@ -1,0 +1,265 @@
+---
+# Source: dropshelf/templates/serviceaccount.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+
+---
+# Source: dropshelf/templates/configmap.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dropshelf-config
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+data:
+  config.yaml: |
+    auth:
+      admins:
+        emails:
+        - you@example.com
+      oidc:
+        clientId: your-client-id
+        issuer: https://your-tenant.eu.auth0.com/
+        requireVerifiedEmail: true
+      provider: oidc
+    cache:
+      maxBytes: 8GB
+    database:
+      autoMigrate: true
+      driver: postgres
+      url: ${DROPSHELF_DATABASE_URL}
+    log:
+      format: json
+      level: info
+    server:
+      baseDomain: drop.example.com
+      publicBaseURL: https://drop.example.com
+      timeouts:
+        shutdown: 50s
+      trustedProxies:
+      - 10.0.0.0/8
+    storage:
+      driver: s3
+      s3:
+        bucket: dropshelf-sites
+        region: eu-north-1
+
+---
+# Source: dropshelf/templates/service.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+spec:
+  selector:
+    app.kubernetes.io/name: dropshelf
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+
+---
+# Source: dropshelf/templates/deployment.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+spec:
+  replicas: 2
+  # maxUnavailable 0 keeps every replica serving throughout a rollout, and maxSurge 1 adds the new
+  # one before the old one goes. Sites are immutable and the store is shared, so two versions of the
+  # server serve side by side for the length of a rollout.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dropshelf
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dropshelf
+      annotations:
+        # A config change rolls the pods. The Secret is not rendered here and so cannot be hashed:
+        # a rotation needs kubectl rollout restart, which NOTES.txt and docs/deployment.md say.
+        checksum/config: a14d2ec7018d1cc0ee9addc4253427634cea2b22cb1cf042144455a82cf55fa3
+        # Metrics discovery for a Prometheus that discovers pods itself. /metrics is served on its own
+        # listener, never on 8080, which is why the port here is 9090.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: dropshelf
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        # Makes every mounted volume group-owned by 65532 and group-writable, which is
+        # what lets the sqlite shape's claim be written by a process that is not root.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dropshelf
+          image: ghcr.io/dropshelf/dropshelf:v0.0.0
+          imagePullPolicy: IfNotPresent
+          args: ["serve"]
+          env:
+            - name: DROPSHELF_CONFIG
+              value: /etc/dropshelf/config.yaml
+          # Absent when secrets.existingSecret is empty, for a cluster that supplies every key
+          # another way, such as the bare kind cluster CI installs into.
+          envFrom:
+            - secretRef:
+                name: dropshelf-secrets
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          # httpGet is the only probe kind this image can answer: distroless, no shell, no curl.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 250m
+              ephemeral-storage: 12Gi
+              memory: 256Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dropshelf
+              readOnly: true
+            - name: spool
+              mountPath: /tmp/dropshelf
+            - name: cache
+              mountPath: /var/cache/dropshelf
+      volumes:
+        - name: config
+          configMap:
+            name: dropshelf-config
+        - name: spool
+          # server.spoolDir. The root filesystem is read-only, so this and the cache volume are the
+          # only writable paths in the postgres shape, and both are emptied at every startup.
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: cache
+          # cache.dir. Disposable, refilled from the bucket by use. Never medium: Memory.
+          emptyDir:
+            sizeLimit: 10Gi
+
+---
+# Source: dropshelf/templates/ingress.yaml
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+spec:
+  tls:
+    - hosts:
+        - "drop.example.com"
+        - "*.drop.example.com"
+      secretName: dropshelf-tls
+  rules:
+    - host: "drop.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                # Named, never numbered, so no route here can reach the metrics listener.
+                port:
+                  name: http
+    # One label, which is what sites need. A version's preview address v7--blog.<baseDomain> is one
+    # label by construction, so this rule and the wildcard certificate already cover it.
+    - host: "*.drop.example.com"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                port:
+                  name: http
+
+---
+# Source: dropshelf/templates/certificate.yaml
+# The one certificate mechanism this chart ships. It needs cert-manager and an issuer that solves
+# DNS-01: the wildcard name cannot be issued through HTTP-01, because there is no single host to
+# serve the challenge from. An operator with their own certificate sets ingress.tls.existingSecret
+# instead, and this object is not rendered.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dropshelf-tls
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+spec:
+  secretName: dropshelf-tls
+  dnsNames:
+    - "drop.example.com"
+    - "*.drop.example.com"
+  issuerRef:
+    name: letsencrypt-dns
+    kind: ClusterIssuer

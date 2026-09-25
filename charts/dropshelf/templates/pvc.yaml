@@ -1,0 +1,19 @@
+{{- if .Values.persistence.enabled }}
+# The database file for the sqlite shape. ReadWriteOnce and one writer, which is why the Deployment
+# runs one replica with a Recreate strategy when this exists.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: dropshelf-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}
+{{- end }}
