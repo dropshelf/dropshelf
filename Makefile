@@ -102,6 +102,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
 .PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint chart-install \
+        chart-package chart-push \
         image image-push \
         web web-deps web-test web-lint dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
@@ -215,6 +216,37 @@ chart-install:
 	kind load docker-image $(IMAGE):ci --name $(KIND_CLUSTER)
 	ct lint --config charts/dropshelf/ci/ct.yaml --all
 	ct install --config charts/dropshelf/ci/ct.yaml --all
+
+# chart-package packages the chart with the git tag as both versions, the chart's without the v, so
+# a chart version and an image version are one git tag: 0.1.0 names v0.1.0. It packages a staged
+# copy under $(CHART_DIST)/chart-stage whose image.repository is $(IMAGE), because the chart has to
+# name the image the release pushed, and the release pushes under its own owner; the checkout's
+# values.yaml keeps its default. The staged line is read back before packaging, so a values.yaml
+# whose repository line moved fails here rather than publishing a chart that names the default.
+#
+# chart-push pushes that package to the OCI registry beside the image. Only the release workflow
+# runs it: VERSION defaults to git describe, which is not a semver on an untagged checkout, and
+# helm package refuses it, which is the right answer for a checkout nobody released. chart-package
+# alone pushes nothing, so a person can inspect what a release would publish with, for example,
+# make chart-package VERSION=v0.0.1 IMAGE=ghcr.io/someone/dropshelf CHART_DIST=/tmp/chart.
+CHART_DIST     ?= bin
+CHART_REGISTRY ?= oci://ghcr.io/dropshelf/charts
+CHART_VERSION   = $(patsubst v%,%,$(VERSION))
+chart-package:
+	rm -rf $(CHART_DIST)/chart-stage
+	mkdir -p $(CHART_DIST)/chart-stage
+	cp -R charts/dropshelf $(CHART_DIST)/chart-stage/
+	sed 's|^  repository: .*$$|  repository: $(IMAGE)|' charts/dropshelf/values.yaml \
+	  > $(CHART_DIST)/chart-stage/dropshelf/values.yaml
+	@test "$$(grep -c '^  repository: ' $(CHART_DIST)/chart-stage/dropshelf/values.yaml)" = 1 && \
+	  grep -qxF '  repository: $(IMAGE)' $(CHART_DIST)/chart-stage/dropshelf/values.yaml || { \
+	    echo "chart-package: the staged values.yaml does not name exactly one image.repository, $(IMAGE)" >&2; \
+	    exit 1; }
+	helm package $(CHART_DIST)/chart-stage/dropshelf --version $(CHART_VERSION) --app-version $(VERSION) \
+	  --destination $(CHART_DIST)
+
+chart-push: chart-package
+	helm push $(CHART_DIST)/dropshelf-$(CHART_VERSION).tgz $(CHART_REGISTRY)
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml

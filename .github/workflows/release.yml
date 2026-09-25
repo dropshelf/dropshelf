@@ -1,6 +1,7 @@
 name: release
 
-# A v* tag publishes the image. This is the only workflow in the repository that pushes anything.
+# A v* tag publishes the image and then the chart that names it. This is the only workflow in the
+# repository that pushes anything.
 #
 # It pushes through make image-push, the same target a person runs by hand, so the multi-architecture
 # build has one definition: the platforms, the build args and the Dockerfile stages are the target's
@@ -123,5 +124,50 @@ jobs:
             exit 1
           }
           echo "release OK: $IMAGE:$VERSION carries linux/amd64 and linux/arm64, and :latest is the same index"
+        env:
+          VERSION: ${{ github.ref_name }}
+
+  # The chart, published to the same registry at the same tag, after the image it names exists. A
+  # chart version and an image version are one git tag: 0.1.0 names v0.1.0. It goes through make
+  # chart-push, the same target a person runs by hand, as the image goes through make image-push.
+  #
+  # IMAGE is computed exactly as the image job computes it, the owner lowercased, and passed to the
+  # target, which writes it into the packaged chart's image.repository. Without it the chart would
+  # name the values.yaml default, which is not where this release pushed its image unless the owner
+  # happens to be dropshelf, so an install from it would pull an image that does not exist.
+  chart:
+    runs-on: ubuntu-latest
+    needs: image
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
+      - run: |
+          owner="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
+          echo "IMAGE=ghcr.io/$owner/dropshelf" >> "$GITHUB_ENV"
+          echo "CHART_REGISTRY=oci://ghcr.io/$owner/charts" >> "$GITHUB_ENV"
+        env:
+          OWNER: ${{ github.repository_owner }}
+      - run: echo "$TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+      - run: make chart-push VERSION="$VERSION" IMAGE="$IMAGE" CHART_REGISTRY="$CHART_REGISTRY"
+        env:
+          VERSION: ${{ github.ref_name }}
+      # Reads the published chart back from the registry rather than trusting the push: its
+      # appVersion has to be this tag, which is the image tag it defaults to, and its
+      # image.repository has to be the repository the image job pushed to.
+      - name: the published chart names this release's image
+        run: |
+          helm show chart "$CHART_REGISTRY/dropshelf" --version "${VERSION#v}" | tee published-chart.yaml
+          grep -qxF "appVersion: $VERSION" published-chart.yaml || {
+            echo "release FAILED: the published chart's appVersion is not $VERSION" >&2; exit 1; }
+          helm show values "$CHART_REGISTRY/dropshelf" --version "${VERSION#v}" > published-values.yaml
+          grep -qxF "  repository: $IMAGE" published-values.yaml || {
+            echo "release FAILED: the published chart's image.repository is not $IMAGE" >&2; exit 1; }
+          echo "release OK: $CHART_REGISTRY/dropshelf ${VERSION#v} names $IMAGE:$VERSION"
         env:
           VERSION: ${{ github.ref_name }}
