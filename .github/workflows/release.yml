@@ -8,6 +8,10 @@ name: release
 # business and not this file's. VERSION and COMMIT have to be passed, here as everywhere, because
 # .dockerignore excludes .git and an image built without them reports "dev (none)" for its version.
 #
+# The chart job does the same through make chart-push and make chart-verify: the first packages the
+# chart with this release's image and pushes it, the second reads the published chart back, and both
+# are targets a person can run, chart-verify against a local package as well as the registry.
+#
 # The image tag is the tag name unchanged, so a release built from this workflow and one built by
 # hand on the same tagged checkout produce the same name for the same commit: v0.1.0 stays v0.1.0
 # rather than becoming 0.1.0 in one place and v0.1.0 in the other.
@@ -157,17 +161,11 @@ jobs:
       - run: make chart-push VERSION="$VERSION" IMAGE="$IMAGE" CHART_REGISTRY="$CHART_REGISTRY"
         env:
           VERSION: ${{ github.ref_name }}
-      # Reads the published chart back from the registry rather than trusting the push: its
-      # appVersion has to be this tag, which is the image tag it defaults to, and its
-      # image.repository has to be the repository the image job pushed to.
+      # Reads the published chart back from the registry rather than trusting the push, through make
+      # chart-verify, the same checks a person runs against a local package: its version is the tag
+      # without the v, its appVersion is this tag, which is the image tag it defaults to, and its
+      # image.repository is the repository the image job pushed to.
       - name: the published chart names this release's image
-        run: |
-          helm show chart "$CHART_REGISTRY/dropshelf" --version "${VERSION#v}" | tee published-chart.yaml
-          grep -qxF "appVersion: $VERSION" published-chart.yaml || {
-            echo "release FAILED: the published chart's appVersion is not $VERSION" >&2; exit 1; }
-          helm show values "$CHART_REGISTRY/dropshelf" --version "${VERSION#v}" > published-values.yaml
-          grep -qxF "  repository: $IMAGE" published-values.yaml || {
-            echo "release FAILED: the published chart's image.repository is not $IMAGE" >&2; exit 1; }
-          echo "release OK: $CHART_REGISTRY/dropshelf ${VERSION#v} names $IMAGE:$VERSION"
+        run: make chart-verify VERSION="$VERSION" IMAGE="$IMAGE" CHART_REGISTRY="$CHART_REGISTRY"
         env:
           VERSION: ${{ github.ref_name }}

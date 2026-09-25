@@ -102,7 +102,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
 .PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint chart-install \
-        chart-package chart-push \
+        chart-package chart-push chart-verify \
         image image-push \
         web web-deps web-test web-lint dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
@@ -247,6 +247,29 @@ chart-package:
 
 chart-push: chart-package
 	helm push $(CHART_DIST)/dropshelf-$(CHART_VERSION).tgz $(CHART_REGISTRY)
+
+# chart-verify reads a chart back and fails unless it is the one chart-package makes for this VERSION
+# and IMAGE: its version is the tag without the v, its appVersion is the tag, which is the image tag
+# it defaults to, and its image.repository is IMAGE. The release runs it against the registry after
+# chart-push, so the published artefact is checked rather than the push trusted. CHART_REF defaults to
+# that published chart and can name a local package instead, which is how the checks are run without
+# a registry: make chart-verify VERSION=v0.0.1 IMAGE=ghcr.io/someone/dropshelf
+# CHART_REF=/tmp/chart/dropshelf-0.0.1.tgz CHART_DIST=/tmp/chart. helm ignores --version for a local
+# package, which is why the version line is checked as well. The matches are whole-line and literal,
+# so the dots in a version are not wildcards.
+CHART_REF ?= $(CHART_REGISTRY)/dropshelf
+chart-verify:
+	mkdir -p $(CHART_DIST)
+	helm show chart $(CHART_REF) --version $(CHART_VERSION) > $(CHART_DIST)/verify-chart.yaml
+	helm show values $(CHART_REF) --version $(CHART_VERSION) > $(CHART_DIST)/verify-values.yaml
+	@cat $(CHART_DIST)/verify-chart.yaml
+	@grep -qxF 'version: $(CHART_VERSION)' $(CHART_DIST)/verify-chart.yaml || { \
+	  echo "chart-verify FAILED: $(CHART_REF) has no version $(CHART_VERSION)" >&2; exit 1; }
+	@grep -qxF 'appVersion: $(VERSION)' $(CHART_DIST)/verify-chart.yaml || { \
+	  echo "chart-verify FAILED: the appVersion of $(CHART_REF) is not $(VERSION)" >&2; exit 1; }
+	@grep -qxF '  repository: $(IMAGE)' $(CHART_DIST)/verify-values.yaml || { \
+	  echo "chart-verify FAILED: the image.repository of $(CHART_REF) is not $(IMAGE)" >&2; exit 1; }
+	@echo "chart-verify OK: $(CHART_REF) $(CHART_VERSION) names $(IMAGE):$(VERSION)"
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml
