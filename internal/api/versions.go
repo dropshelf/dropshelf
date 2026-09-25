@@ -86,19 +86,24 @@ func (h *handlers) publishVersion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	deployID := r.PathValue("id")
-	if err := h.Deploys.Publish(r.Context(), site, deployID); err != nil {
+	// The deploy is read before anything is published, for the event's version number: a version
+	// never changes once assigned, so reading it first is as good as reading it after, and a failed
+	// read answers the request before it has changed anything. A deploy of some other site is the
+	// 404 Publish would give it, so this read teaches a caller nothing Publish would not.
+	target, err := h.Store.Deploys().Get(r.Context(), r.PathValue("id"))
+	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	// Publish found the deploy among the site's own, so this read names a row that exists. It is
-	// for the event's version number alone, and a failure of it costs the event that detail rather
-	// than the answer: the publish has committed.
-	details := map[string]any{"deploy": deployID}
-	if d, err := h.Store.Deploys().Get(r.Context(), deployID); err == nil {
-		details["version"] = d.Version
+	if target.SiteID != site.ID {
+		writeErr(w, r, store.ErrNotFound)
+		return
 	}
-	h.event(r, "site.publish", "site", site.Slug, details)
+	if err := h.Deploys.Publish(r.Context(), site, target.ID); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	h.event(r, "site.publish", "site", site.Slug, map[string]any{"deploy": target.ID, "version": target.Version})
 	// By id, not by slug, for the reason patchSite reads it that way: the answer has to describe the
 	// site this request changed, and a slug is only that site's name for as long as the row lives.
 	fresh, err := h.Store.Sites().Get(r.Context(), site.ID)

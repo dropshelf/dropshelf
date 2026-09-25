@@ -341,9 +341,9 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 	// events and the rename's own agree on what to search for.
 	name := site.Slug
 	// Each field goes through its own field-scoped write, so none of them can carry a stale copy
-	// of another column, the deploy pointer above all (store.SiteRepo says why). Each write that
-	// changed something is followed directly by its event; a field sent at the value it already has
-	// is still written but is not an event.
+	// of another column, the deploy pointer above all (store.SiteRepo says why). Each write is
+	// followed directly by its event. The from value is this request's read of the row, so it is
+	// what the caller saw rather than a guarantee about the row the write replaced.
 	if body.Slug != nil && *body.Slug != site.Slug {
 		if err := h.Store.Sites().SetSlug(r.Context(), site.ID, *body.Slug, now); err != nil {
 			if errors.Is(err, store.ErrConflict) {
@@ -368,20 +368,14 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		if from == "" {
 			from = store.VisibilityPublic
 		}
-		if from != *body.Visibility {
-			h.event(r, "site.visibility", "site", name, map[string]any{"from": from, "to": *body.Visibility})
-		}
+		h.event(r, "site.visibility", "site", name, map[string]any{"from": from, "to": *body.Visibility})
 	}
 	if policy != nil {
 		if err := h.Store.Sites().SetRetention(r.Context(), site.ID, policy.Days, policy.ExpiresAt(now), now); err != nil {
 			writeErr(w, r, err)
 			return
 		}
-		// A number of days is a change even when it is the number the site had: the write restarts
-		// the clock, so the site now expires later. Only pinned to pinned leaves the row as it was.
-		if from := retention.FromDays(site.RetentionDays).String(); policy.Days != nil || from != policy.String() {
-			h.event(r, "site.retention", "site", name, map[string]any{"from": from, "to": policy.String()})
-		}
+		h.event(r, "site.retention", "site", name, map[string]any{"from": retention.FromDays(site.RetentionDays).String(), "to": policy.String()})
 	}
 	h.changed(site.Slug)
 	// By id, not by slug: the answer has to describe the site this request changed, and a slug is

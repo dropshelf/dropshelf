@@ -141,7 +141,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	}
 }
 
-func TestPatchSiteEmitsOneEventPerChangedField(t *testing.T) {
+func TestPatchSiteEmitsOneEventPerFieldWrite(t *testing.T) {
 	f, buf := eventFixture(t)
 	f.deploySite(t, "alice", "ev-two")
 	buf.Reset()
@@ -159,21 +159,17 @@ func TestPatchSiteEmitsOneEventPerChangedField(t *testing.T) {
 	require.Equal(t, "site.retention", got[2]["event"])
 	require.Equal(t, map[string]any{"from": "30d", "to": "pinned"}, got[2]["details"])
 
-	// A field the body carries at the value the site already has is not a change.
+	// A field sent at the value the site already has is still written, so it is still an event. The
+	// slug is the exception because it is not written: a rename to the current name is skipped.
 	buf.Reset()
 	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/ev-three", user: "alice", body: `{"slug":"ev-three","visibility":"private","retention":"pinned"}`})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
-	require.Empty(t, events(buf))
-
-	// A number of days is, even the same number: the write restarts the clock, so the site now
-	// expires later than it did.
-	f.do(t, call{method: "PATCH", path: "/api/v1/sites/ev-three", user: "alice", body: `{"retention":"30d"}`})
-	buf.Reset()
-	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/ev-three", user: "alice", body: `{"retention":"30d"}`})
-	require.Equal(t, 200, rr.Code, rr.Body.String())
 	got = events(buf)
-	require.Len(t, got, 1)
-	require.Equal(t, map[string]any{"from": "30d", "to": "30d"}, got[0]["details"])
+	require.Len(t, got, 2)
+	require.Equal(t, "site.visibility", got[0]["event"])
+	require.Equal(t, map[string]any{"from": "private", "to": "private"}, got[0]["details"])
+	require.Equal(t, "site.retention", got[1]["event"])
+	require.Equal(t, map[string]any{"from": "pinned", "to": "pinned"}, got[1]["details"])
 }
 
 func TestDeleteCommentByAnotherEmitsAndByAuthorDoesNot(t *testing.T) {
@@ -218,10 +214,18 @@ func TestPublishVersionEventNamesTheDeployAndItsVersion(t *testing.T) {
 	require.Equal(t, "site.publish", got[0]["event"])
 	require.Equal(t, map[string]any{"deploy": first, "version": float64(1)}, got[0]["details"])
 
-	// A refused publish writes nothing, so it says nothing.
+	// A refused publish writes nothing, so it says nothing: one already live, an id that does not
+	// exist, and a deploy of a site the caller does not name.
 	buf.Reset()
 	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 409, rr.Code, rr.Body.String())
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/NOPE/publish", user: "alice", contentType: publishContentType})
+	require.Equal(t, 404, rr.Code, rr.Body.String())
+	require.Empty(t, events(buf))
+	other := f.deploySite(t, "alice", "ev-q")
+	buf.Reset()
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/" + other + "/publish", user: "alice", contentType: publishContentType})
+	require.Equal(t, 404, rr.Code, rr.Body.String())
 	require.Empty(t, events(buf))
 }
 
