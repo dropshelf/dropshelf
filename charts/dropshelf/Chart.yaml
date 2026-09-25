@@ -1,0 +1,14 @@
+apiVersion: v2
+name: dropshelf
+description: Internal static site hosting for one organisation. Drop a folder, get a URL behind the organisation login, let it expire.
+type: application
+# Both placeholders. The release workflow packages the chart with --version <tag without v> and
+# --app-version <tag>, so a chart version and an image version are one git tag. A checkout renders
+# ghcr.io/dropshelf/dropshelf:v0.0.0, which is a pinned tag that names nothing: helm template works,
+# helm install pulls nothing, which is the right failure for an unreleased checkout.
+version: 0.0.0
+appVersion: v0.0.0
+kubeVersion: ">=1.29.0-0"
+keywords: [static-sites, hosting, internal]
+sources:
+  - https://github.com/dropshelf/dropshelf

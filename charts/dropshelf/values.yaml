@@ -1,0 +1,171 @@
+# Values for the dropshelf chart. The config block is rendered verbatim into config.yaml, so the
+# reference for every key under it is docs/deployment.md section 6, not this file. Everything else
+# shapes Kubernetes objects. A value that deploy/k8s had to explain keeps its explanation here.
+
+image:
+  repository: ghcr.io/dropshelf/dropshelf
+  # Defaults to the chart's appVersion, which the release workflow sets to the image tag. latest,
+  # dev, edge, stable, main, master, nightly and an empty tag are refused at render time: a
+  # floating tag makes Kubernetes pull on every reschedule, so a node event can put a binary two
+  # releases ahead onto a replica set running the old one, which is the mixed-version rollout the
+  # N-1 rule in docs/deployment.md section 8 forbids.
+  tag: ""
+  # A digest pins harder than a tag and wins over tag when set: repository@sha256:...
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# Ignored when persistence.enabled is true, which forces one replica.
+replicaCount: 2
+
+# Rendered 1:1 into the ConfigMap as config.yaml. Every key has a derived environment variable
+# (server.baseDomain is DROPSHELF_SERVER_BASE_DOMAIN), and a variable outranks the file.
+config:
+  server:
+    baseDomain: drop.example.com
+    publicBaseURL: https://drop.example.com
+    # The Ingress controller's pod CIDR, so client IPs reach the logs.
+    trustedProxies: ["10.0.0.0/8"]
+    timeouts:
+      shutdown: 50s
+  database:
+    driver: postgres
+    # From DROPSHELF_DATABASE_URL in the Secret, referenced here rather than left to the environment
+    # override alone: a reference to an unset variable is a startup error that names the variable.
+    # Leaving the key out means url keeps its default, file:/data/dropshelf.db, and a Secret missing
+    # the key crash-loops with the postgres driver failing to parse a sqlite path.
+    url: ${DROPSHELF_DATABASE_URL}
+    # Every replica migrates under an advisory lock, so a rollout that starts both at once is safe.
+    # migrations.mode: job below overrides this to false in the rendered file.
+    autoMigrate: true
+  storage:
+    driver: s3
+    s3:
+      bucket: dropshelf-sites
+      region: eu-north-1
+  cache:
+    # Below volumes.cache.sizeLimit on purpose: the margin covers files a request still holds open
+    # after eviction and fills in flight. Raise the two together.
+    maxBytes: 8GB
+  auth:
+    provider: oidc
+    oidc:
+      issuer: https://your-tenant.eu.auth0.com/
+      clientId: your-client-id
+      # clientSecret is deliberately not a ${...} reference: a client secret is arbitrary text that
+      # can carry characters YAML reads as syntax, and the environment override never passes through
+      # the YAML parser. It comes from DROPSHELF_AUTH_OIDC_CLIENT_SECRET in the Secret.
+      requireVerifiedEmail: true
+    admins:
+      emails: [you@example.com]
+    # session.secrets comes from DROPSHELF_AUTH_SESSION_SECRETS in the Secret, comma separated to
+    # rotate: the first signs, all verify.
+  log:
+    level: info
+    format: json
+
+secrets:
+  # The chart creates no Secret. This one is created out of band, exactly as
+  # deploy/k8s/base/secret.example.yaml shows, and every key becomes an environment variable.
+  # Rotating a value here does not roll the pods, because the chart cannot hash a Secret it does not
+  # render: run kubectl rollout restart deployment/dropshelf after a rotation.
+  existingSecret: dropshelf-secrets
+
+volumes:
+  # server.spoolDir, an emptyDir emptied at every startup. 2Gi covers four concurrent 100MB uploads
+  # plus the files they inflate to.
+  spool:
+    sizeLimit: 2Gi
+  # cache.dir, an emptyDir emptied at every startup and refilled from the bucket by use. Sized above
+  # config.cache.maxBytes: the kubelet evicts a pod whose emptyDir exceeds its sizeLimit, so the two
+  # move together. Never a tmpfs, never a persistent volume; the chart renders neither.
+  cache:
+    sizeLimit: 10Gi
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  # Applied only when className is nginx. The body size must exceed config.deploy.maxZipBytes,
+  # 100 MiB by default, and the timeouts must cover config.server.timeouts.upload, 15 minutes by
+  # default, which also covers the long poll on GET /deploys/{id}?wait=.
+  nginx:
+    proxyBodySize: 110m
+    proxyReadTimeout: "900"
+    proxySendTimeout: "900"
+  tls:
+    # The one certificate mechanism the chart ships: a cert-manager Certificate requesting the
+    # wildcard through DNS-01. The Ingress never carries cert-manager.io/cluster-issuer, because that
+    # annotation makes ingress-shim create a second Certificate for the same Secret.
+    certManager:
+      enabled: true
+      issuerRef:
+        name: letsencrypt-dns
+        kind: ClusterIssuer
+    # Bring your own wildcard certificate instead. Setting this renders no Certificate object and
+    # wins over certManager.enabled, which can keep its default.
+    existingSecret: ""
+
+# The SQLite shape. Enabling it forces one replica and a Recreate strategy, renders no
+# PodDisruptionBudget, mounts the claim at /data, and refuses autoscaling. It goes with
+# config.database.driver: sqlite and config.database.url: file:/data/dropshelf.db, and the render
+# fails when persistence.enabled and the driver disagree. A CSI driver published with
+# fsGroupPolicy: None does not honour the pod's fsGroup, and on one of those the claim needs an init
+# container to chown /data, which this chart does not ship.
+persistence:
+  enabled: false
+  size: 5Gi
+  storageClass: ""
+
+serviceAccount:
+  create: true
+  # IRSA role, GCP workload identity, and so on.
+  annotations: {}
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+    # The two emptyDirs together, because both count against the pod's ephemeral storage and a
+    # request naming only one lets the scheduler place the pod where the other pushes the node into
+    # disk pressure. Keep it the sum of volumes.spool.sizeLimit and volumes.cache.sizeLimit.
+    ephemeral-storage: 12Gi
+  limits:
+    # Memory only, deliberately. A CPU limit throttles the deploy worker pool and the zip inflation
+    # for no benefit here, where the request already reserves the share.
+    memory: 512Mi
+
+# Must exceed config.server.timeouts.shutdown, which is how long an in-flight deploy gets after
+# SIGTERM before it is cancelled.
+terminationGracePeriodSeconds: 60
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  # CPU alone. The object cache is per pod, so a new replica starts cold and fills from the bucket
+  # by use; scale-ups cost bucket reads for a while.
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+metrics:
+  # /metrics is on the 9090 listener and never on 8080. The pod carries the three prometheus.io
+  # annotations for a Prometheus that discovers pods itself. Under prometheus-operator, enable the
+  # ServiceMonitor: it adds a metrics port to the Service, and the annotations go unread.
+  serviceMonitor:
+    enabled: false
+    labels: {}
+    interval: 30s
+
+migrations:
+  # startup: every replica migrates at startup under an advisory lock, the default.
+  # job: dropshelf migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
+  # database.autoMigrate: false.
+  mode: startup

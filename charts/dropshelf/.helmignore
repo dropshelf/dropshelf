@@ -1,0 +1,5 @@
+# Values files for the render gate and the kind install are repository tooling, not chart content.
+render-values/
+ci/
+.DS_Store
+*.swp

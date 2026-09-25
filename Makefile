@@ -101,7 +101,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render image image-push \
+.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint image image-push \
         web web-deps web-test web-lint dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
         integration-local integration-strict e2e e2e-deps load
@@ -183,6 +183,11 @@ openapi-check: openapi
 # overlays with its built-in kustomize, so there is no separate binary to install.
 k8s-render:
 	$(GO) run ./cmd/k8srendercheck
+
+# helm lint is the chart's syntax and schema check. The values it renders with are the defaults, so
+# a default that does not render fails here; the asserted values are make k8s-render's business.
+chart-lint:
+	helm lint charts/dropshelf
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml
