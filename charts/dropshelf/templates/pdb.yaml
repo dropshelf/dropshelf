@@ -1,0 +1,16 @@
+{{- if and .Values.podDisruptionBudget.enabled (not (include "dropshelf.sqlite" .)) }}
+# Not rendered for the sqlite shape on purpose: with a single replica any budget blocks node drains
+# forever.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dropshelf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+spec:
+  minAvailable: {{ .Values.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels:
+      {{- include "dropshelf.selectorLabels" . | nindent 6 }}
+{{- end }}

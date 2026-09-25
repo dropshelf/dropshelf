@@ -1,0 +1,81 @@
+{{- if eq .Values.migrations.mode "job" }}
+{{- /*
+A pre-install, pre-upgrade hook runs before the release's own objects exist, so the Job cannot mount
+the release's ConfigMap: it is not there yet on a first install. The hook therefore carries its own
+copy of the rendered configuration, weighted to be created first and deleted before the next run.
+Both copies come from dropshelf.config, so the Job migrates against the file the server reads.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dropshelf-config-migrate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+data:
+  config.yaml: |
+    {{- include "dropshelf.config" . | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dropshelf-migrate
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  template:
+    metadata:
+      labels:
+        {{- include "dropshelf.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: Never
+      # No serviceAccountName, on purpose: on a first install this hook runs before the chart's
+      # ServiceAccount exists, and a pod naming a missing account is never created. The default
+      # account is enough, because migrate touches only the database, never the bucket.
+      securityContext:
+        {{- include "dropshelf.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: migrate
+          image: {{ include "dropshelf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrate"]
+          env:
+            - name: DROPSHELF_CONFIG
+              value: /etc/dropshelf/config.yaml
+          {{- with .Values.secrets.existingSecret }}
+          # Absent when secrets.existingSecret is empty, as on the Deployment.
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          securityContext:
+            {{- include "dropshelf.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dropshelf
+              readOnly: true
+            {{- if include "dropshelf.sqlite" . }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: dropshelf-config-migrate
+        {{- if include "dropshelf.sqlite" . }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: dropshelf-data
+        {{- end }}
+{{- end }}

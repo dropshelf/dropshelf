@@ -1,4 +1,25 @@
 ---
+# Source: dropshelf/templates/pdb.yaml
+# Not rendered for the sqlite shape on purpose: with a single replica any budget blocks node drains
+# forever.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: dropshelf
+  namespace: dropshelf
+  labels:
+    app.kubernetes.io/name: dropshelf
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/version: "v0.0.0"
+    app.kubernetes.io/managed-by: Helm
+    helm.sh/chart: dropshelf-0.0.0
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: dropshelf
+
+---
 # Source: dropshelf/templates/serviceaccount.yaml
 apiVersion: v1
 kind: ServiceAccount

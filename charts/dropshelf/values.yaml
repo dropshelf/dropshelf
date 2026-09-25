@@ -174,5 +174,7 @@ metrics:
 migrations:
   # startup: every replica migrates at startup under an advisory lock, the default.
   # job: dropshelf migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
-  # database.autoMigrate: false.
+  # database.autoMigrate: false. Job is for the postgres shape. On the sqlite shape a first install's
+  # hook runs before the claim at /data exists, so the Job's pod stays Pending until the hook times
+  # out; an upgrade, where the claim exists, works.
   mode: startup
