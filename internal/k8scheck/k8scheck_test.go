@@ -1,6 +1,7 @@
 package k8scheck
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,10 +15,10 @@ import (
 //	kubectl kustomize deploy/k8s/overlays/sqlite   > internal/k8scheck/testdata/render-sqlite.yaml
 //
 // What each half of this file catches when a fixture goes stale, which is not the same thing.
-// TestRenderedOverlaysCarryTheValues requires every assertion to hold on both fixtures, so drift
-// that moves an asserted value announces itself here; drift that moves anything else, a label or a
-// field this package says nothing about, does not, and `make k8s-render` over the live overlays is
-// what covers that. Every mutation below asserts that the text it edits is present exactly once, so
+// TestRendersCarryTheValues requires every assertion to hold on every fixture, so drift that moves
+// an asserted value announces itself here; drift that moves anything else, a label or a field this
+// package says nothing about, does not, and `make k8s-render` over the live overlays is what covers
+// that. Every mutation below asserts that the text it edits is present exactly once, so
 // drift that moves the text a negative case edits fails rather than quietly testing nothing.
 var fixtures = []string{"render-postgres.yaml", "render-sqlite.yaml"}
 
@@ -30,12 +31,25 @@ func readFixture(t *testing.T, name string) string {
 	return string(b)
 }
 
-func TestRenderedOverlaysCarryTheValues(t *testing.T) {
-	for _, name := range fixtures {
-		t.Run(name, func(t *testing.T) {
-			result, err := Check([]byte(readFixture(t, name)))
+// Every fixture is checked under every render shape it may be checked as. A Kustomize render
+// carries its Namespace object, so it holds with the Namespace required and with it not required;
+// the rows with it not required are what show that NamespaceObject false turns off that one
+// assertion and not the rest of the checker.
+func TestRendersCarryTheValues(t *testing.T) {
+	cases := []struct {
+		fixture string
+		opts    Options
+	}{
+		{"render-postgres.yaml", Options{NamespaceObject: true}},
+		{"render-sqlite.yaml", Options{NamespaceObject: true}},
+		{"render-postgres.yaml", Options{NamespaceObject: false}},
+		{"render-sqlite.yaml", Options{NamespaceObject: false}},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%s/%+v", tc.fixture, tc.opts), func(t *testing.T) {
+			result, err := CheckWith([]byte(readFixture(t, tc.fixture)), tc.opts)
 			if err != nil {
-				t.Fatalf("Check: %v", err)
+				t.Fatalf("CheckWith: %v", err)
 			}
 			for _, f := range result.Failures {
 				t.Errorf("unexpected failure: %s", f)
@@ -379,6 +393,65 @@ func TestARenderWithoutTheDeploymentFails(t *testing.T) {
 			t.Errorf("the failures do not mention %s:\n%s", want, msg)
 		}
 	}
+}
+
+// A Helm render carries no Namespace object: the release namespace is the operator's, created with
+// --create-namespace or beforehand, and a chart that shipped one would fight helm over it. The
+// checker has to be told, because for a Kustomize render the missing Namespace is the real failure
+// that leaves the first apply of a fresh cluster with nowhere to put its objects. Whether the rest
+// of the checker still runs with the Namespace not required is TestRendersCarryTheValues' question.
+func TestARenderWithoutTheNamespaceObjectPassesOnlyWhenAllowed(t *testing.T) {
+	stripped := removeDocument(t, readFixture(t, "render-postgres.yaml"), "kind: Namespace")
+
+	got, err := Check([]byte(stripped))
+	if err != nil {
+		t.Fatalf("Check: %v", err)
+	}
+	if !hasFailureAt(got, "Namespace/dropshelf", "kind, metadata.name") {
+		t.Errorf("Check accepted a render with no Namespace object; failures: %v", got.Failures)
+	}
+	// The missing Namespace is one mistake and must be reported as one, or the message stops
+	// telling an operator what to fix.
+	if len(got.Failures) != 1 {
+		t.Errorf("want only the Namespace failure, got %d:\n%s", len(got.Failures), joinFailures(got.Failures))
+	}
+
+	got, err = CheckWith([]byte(stripped), Options{NamespaceObject: false})
+	if err != nil {
+		t.Fatalf("CheckWith: %v", err)
+	}
+	for _, f := range got.Failures {
+		t.Errorf("unexpected failure with NamespaceObject false: %s", f)
+	}
+}
+
+// removeDocument drops the one YAML document that contains marker, and fails if it is not present
+// exactly once, so a fixture that drifts fails loudly rather than testing nothing.
+func removeDocument(t *testing.T, rendered, marker string) string {
+	t.Helper()
+	docs := strings.Split(rendered, "\n---\n")
+	kept := docs[:0]
+	removed := 0
+	for _, d := range docs {
+		if strings.Contains(d, marker) {
+			removed++
+			continue
+		}
+		kept = append(kept, d)
+	}
+	if removed != 1 {
+		t.Fatalf("marker %q found in %d documents, want exactly 1", marker, removed)
+	}
+	return strings.Join(kept, "\n---\n")
+}
+
+func hasFailureAt(r Result, resource, path string) bool {
+	for _, f := range r.Failures {
+		if f.Resource == resource && f.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 func TestNonYAMLIsAnError(t *testing.T) {

@@ -60,10 +60,25 @@ type Result struct {
 // OK reports whether every assertion held.
 func (r Result) OK() bool { return len(r.Failures) == 0 }
 
+// Options selects which render shape is being checked. The assertions on the Deployment and the
+// Ingress are the same for every shape; what differs is what a render is allowed to leave out.
+type Options struct {
+	// NamespaceObject requires a Namespace/dropshelf document. True for a Kustomize render, whose
+	// first apply on a fresh cluster fails without one; false for a Helm render, where the release
+	// namespace is the operator's and a chart that shipped one would fight helm over it.
+	NamespaceObject bool
+}
+
 // Check parses a rendered manifest set, the multi-document YAML that "kubectl kustomize" writes,
 // and returns every spec 13.2 value that is wrong or missing. The error is non-nil only when the
-// input is not YAML at all; wrong values are Failures, not errors.
+// input is not YAML at all; wrong values are Failures, not errors. It is CheckWith for a Kustomize
+// render.
 func Check(rendered []byte) (Result, error) {
+	return CheckWith(rendered, Options{NamespaceObject: true})
+}
+
+// CheckWith is Check with the render shape named.
+func CheckWith(rendered []byte, opts Options) (Result, error) {
 	docs, err := parse(rendered)
 	if err != nil {
 		return Result{}, err
@@ -71,7 +86,7 @@ func Check(rendered []byte) (Result, error) {
 	if len(docs) == 0 {
 		return Result{}, errors.New("the render contains no documents")
 	}
-	c := &checker{docs: docs}
+	c := &checker{docs: docs, opts: opts}
 	c.run()
 	return c.result, nil
 }
@@ -111,6 +126,7 @@ func parse(rendered []byte) ([]document, error) {
 
 type checker struct {
 	docs   []document
+	opts   Options
 	result Result
 }
 
@@ -147,17 +163,20 @@ func (c *checker) run() {
 		})
 	}
 
-	// The Namespace every other object is placed in has to be part of the render, or the first
-	// apply of a fresh cluster fails on objects whose namespace does not exist yet.
-	if _, ok := c.doc("Namespace", "dropshelf"); !ok {
-		c.result.Failures = append(c.result.Failures, Failure{
-			Resource: "Namespace/dropshelf",
-			Path:     "kind, metadata.name",
-			Want:     "one document",
-			Got:      "nothing",
-		})
-	} else {
-		c.result.Passed++
+	// The Namespace every other object is placed in has to be part of a Kustomize render, or the
+	// first apply of a fresh cluster fails on objects whose namespace does not exist yet. A Helm
+	// render is exempt: see Options.NamespaceObject.
+	if c.opts.NamespaceObject {
+		if _, ok := c.doc("Namespace", "dropshelf"); !ok {
+			c.result.Failures = append(c.result.Failures, Failure{
+				Resource: "Namespace/dropshelf",
+				Path:     "kind, metadata.name",
+				Want:     "one document",
+				Got:      "nothing",
+			})
+		} else {
+			c.result.Passed++
+		}
 	}
 
 	// Every namespaced object has to carry the namespace, the ones an overlay adds included. A
