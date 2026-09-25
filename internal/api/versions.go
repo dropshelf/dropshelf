@@ -86,10 +86,19 @@ func (h *handlers) publishVersion(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.Deploys.Publish(r.Context(), site, r.PathValue("id")); err != nil {
+	deployID := r.PathValue("id")
+	if err := h.Deploys.Publish(r.Context(), site, deployID); err != nil {
 		writeErr(w, r, err)
 		return
 	}
+	// Publish found the deploy among the site's own, so this read names a row that exists. It is
+	// for the event's version number alone, and a failure of it costs the event that detail rather
+	// than the answer: the publish has committed.
+	details := map[string]any{"deploy": deployID}
+	if d, err := h.Store.Deploys().Get(r.Context(), deployID); err == nil {
+		details["version"] = d.Version
+	}
+	h.event(r, "site.publish", "site", site.Slug, details)
 	// By id, not by slug, for the reason patchSite reads it that way: the answer has to describe the
 	// site this request changed, and a slug is only that site's name for as long as the row lives.
 	fresh, err := h.Store.Sites().Get(r.Context(), site.ID)

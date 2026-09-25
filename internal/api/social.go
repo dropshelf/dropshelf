@@ -198,6 +198,11 @@ func (h *handlers) deleteComment(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// An author removing their own words is theirs to do and nobody's question later; a manager
+	// removing someone else's is the one a person may ask about.
+	if c.UserID != p.UserID {
+		h.event(r, "comment.delete", "comment", c.ID, map[string]any{"author": c.UserID, "site": site.Slug})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

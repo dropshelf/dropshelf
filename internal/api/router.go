@@ -108,13 +108,21 @@ func (h *handlers) routes() []route {
 	}
 }
 
+// routedHandler is what New returns: the handler plus the table it was mounted from, so a test can
+// walk every route without a second copy of the list.
+type routedHandler struct {
+	http.Handler
+	routes []route
+}
+
 // New mounts the API. Middleware order: security headers, CSRF, then authentication. The CSRF check
 // runs before authentication because spec section 10 requires it to be evaluated before anything
 // else, and the headers wrap both so that even a rejected request carries them.
 func New(d Deps) http.Handler {
 	h := &handlers{Deps: d}
 	mux := http.NewServeMux()
-	for _, rt := range h.routes() {
+	routes := h.routes()
+	for _, rt := range routes {
 		mux.HandleFunc(rt.method+" "+rt.path, rt.handler)
 	}
 	// The subtree pattern catches every other path and method under /api/v1/, so an unknown route
@@ -149,7 +157,7 @@ func New(d Deps) http.Handler {
 	var handler http.Handler = mux
 	handler = auth.Require(d.Auth, authFail)(handler)
 	handler = auth.SameOrigin(d.PublicOrigin, csrfFail)(handler)
-	return SecurityHeaders(handler)
+	return &routedHandler{Handler: SecurityHeaders(handler), routes: routes}
 }
 
 // SecurityHeaders applies the control-plane headers from spec section 12 to every response.

@@ -102,6 +102,7 @@ func (h *handlers) createToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.event(r, "token.create", "token", tok.ID, map[string]any{"name": name, "expiresAt": tok.ExpiresAt})
 	writeJSON(w, http.StatusCreated, NewTokenRepr{TokenRepr: tokenRepr(tok), Token: plain})
 }
 
@@ -115,5 +116,6 @@ func (h *handlers) deleteToken(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.event(r, "token.revoke", "token", r.PathValue("id"), nil)
 	w.WriteHeader(http.StatusNoContent)
 }

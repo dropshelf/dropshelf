@@ -44,11 +44,18 @@ func (h *handlers) patchUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// The event is decided before the row changes: a body that asks for the state the user is
+	// already in is still written, and still answered, but is not an event.
+	event := ""
 	switch {
 	case *body.Disabled && u.DisabledAt == nil:
 		now := h.Now()
 		u.DisabledAt = &now
+		event = "user.disable"
 	case !*body.Disabled:
+		if u.DisabledAt != nil {
+			event = "user.enable"
+		}
 		u.DisabledAt = nil
 	}
 	// SetDisabled, not Update: this endpoint owns disabled_at alone. The profile fields in u are only
@@ -64,6 +71,9 @@ func (h *handlers) patchUser(w http.ResponseWriter, r *http.Request) {
 	// invalidating first would let a read already in flight seed the cache with the old row.
 	if h.OnUserChange != nil {
 		h.OnUserChange(u.ID)
+	}
+	if event != "" {
+		h.event(r, event, "user", u.ID, map[string]any{"email": u.Email})
 	}
 	writeJSON(w, http.StatusOK, AdminUserRepr{ID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, DisabledAt: u.DisabledAt,
 		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt})

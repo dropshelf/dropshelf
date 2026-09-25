@@ -71,13 +71,14 @@ func (h *handlers) addViewer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	canonical := store.CanonicalEmail(addr.Address)
+	h.event(r, "grant.add", "grant", canonical, map[string]any{"site": site.Slug})
 	// Re-read for the answer: Add resolved the user id in the store and left g alone.
 	grants, err := h.Store.Grants().ListBySite(r.Context(), site.ID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	canonical := store.CanonicalEmail(addr.Address)
 	b := h.repr(r)
 	for i := range grants {
 		if grants[i].Email == canonical {
@@ -99,5 +100,7 @@ func (h *handlers) removeViewer(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	// Canonical, as Remove matched it, so the add and the remove of one address name the same target.
+	h.event(r, "grant.remove", "grant", store.CanonicalEmail(r.PathValue("email")), map[string]any{"site": site.Slug})
 	w.WriteHeader(http.StatusNoContent)
 }

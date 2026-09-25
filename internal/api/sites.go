@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/access"
-	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
@@ -203,10 +202,7 @@ func (h *handlers) uploadRequest(w http.ResponseWriter, r *http.Request) deploy.
 	_ = rc.SetReadDeadline(time.Now().Add(h.UploadTimeout))
 	_ = rc.SetWriteDeadline(time.Now().Add(h.UploadTimeout))
 	p := principal(r)
-	source := "web"
-	if p.Kind == auth.KindToken {
-		source = "api"
-	}
+	source := clientSource(r, p)
 	// publish=false, and only that spelling, uploads a draft: the deploy finishes as ready and the
 	// site row is not touched. Anything else, the parameter's absence included, publishes as before,
 	// so a client that has never heard of drafts cannot produce one by accident.
@@ -248,6 +244,7 @@ func (h *handlers) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed(res.Site.Slug)
+	h.event(r, eventForUpload(req.Draft, true), "site", res.Site.Slug, map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version})
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), res.Site)})
 }
@@ -262,13 +259,28 @@ func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 	if !h.requireZip(w, r) {
 		return
 	}
-	res, err := h.Deploys.Redeploy(r.Context(), site, h.uploadRequest(w, r))
+	req := h.uploadRequest(w, r)
+	res, err := h.Deploys.Redeploy(r.Context(), site, req)
 	if err != nil {
 		h.writeDeployError(w, r, err)
 		return
 	}
+	h.event(r, eventForUpload(req.Draft, false), "site", site.Slug, map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version})
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "site": b.site(r.Context(), site)})
+}
+
+// eventForUpload names an upload's event: a draft is site.draft whether the site is new or not, a
+// published upload is site.create for a new site and site.deploy for a redeploy.
+func eventForUpload(draft, isNew bool) string {
+	switch {
+	case draft:
+		return "site.draft"
+	case isNew:
+		return "site.create"
+	default:
+		return "site.deploy"
+	}
 }
 
 // patchSite changes retention, name and visibility, in any combination. A retention value goes
@@ -325,8 +337,13 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.Now()
+	// The event names the site by the name it has once this request is done, so a rename's later
+	// events and the rename's own agree on what to search for.
+	name := site.Slug
 	// Each field goes through its own field-scoped write, so none of them can carry a stale copy
-	// of another column, the deploy pointer above all (store.SiteRepo says why).
+	// of another column, the deploy pointer above all (store.SiteRepo says why). Each write that
+	// changed something is followed directly by its event; a field sent at the value it already has
+	// is still written but is not an event.
 	if body.Slug != nil && *body.Slug != site.Slug {
 		if err := h.Store.Sites().SetSlug(r.Context(), site.ID, *body.Slug, now); err != nil {
 			if errors.Is(err, store.ErrConflict) {
@@ -338,17 +355,32 @@ func (h *handlers) patchSite(w http.ResponseWriter, r *http.Request) {
 		// Both names leave the slug cache: the old one so it stops resolving, the new one in case a
 		// deleted row's entry for it is still cached.
 		h.changed(*body.Slug)
+		name = *body.Slug
+		h.event(r, "site.rename", "site", name, map[string]any{"from": site.Slug, "to": name})
 	}
 	if body.Visibility != nil {
 		if err := h.Store.Sites().SetVisibility(r.Context(), site.ID, *body.Visibility, now); err != nil {
 			writeErr(w, r, err)
 			return
 		}
+		// An empty stored visibility reads as public, as it does in the representation.
+		from := site.Visibility
+		if from == "" {
+			from = store.VisibilityPublic
+		}
+		if from != *body.Visibility {
+			h.event(r, "site.visibility", "site", name, map[string]any{"from": from, "to": *body.Visibility})
+		}
 	}
 	if policy != nil {
 		if err := h.Store.Sites().SetRetention(r.Context(), site.ID, policy.Days, policy.ExpiresAt(now), now); err != nil {
 			writeErr(w, r, err)
 			return
+		}
+		// A number of days is a change even when it is the number the site had: the write restarts
+		// the clock, so the site now expires later. Only pinned to pinned leaves the row as it was.
+		if from := retention.FromDays(site.RetentionDays).String(); policy.Days != nil || from != policy.String() {
+			h.event(r, "site.retention", "site", name, map[string]any{"from": from, "to": policy.String()})
 		}
 	}
 	h.changed(site.Slug)
@@ -388,6 +420,7 @@ func (h *handlers) deleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	h.event(r, "site.delete", "site", site.Slug, nil)
 	h.changed(site.Slug)
 	w.WriteHeader(http.StatusNoContent)
 }
