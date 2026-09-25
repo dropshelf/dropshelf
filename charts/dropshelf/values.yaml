@@ -101,8 +101,9 @@ ingress:
     proxySendTimeout: "900"
   tls:
     # The one certificate mechanism the chart ships: a cert-manager Certificate requesting the
-    # wildcard through DNS-01. The Ingress never carries cert-manager.io/cluster-issuer, because that
-    # annotation makes ingress-shim create a second Certificate for the same Secret.
+    # wildcard through DNS-01. The Ingress never carries cert-manager.io/cluster-issuer,
+    # cert-manager.io/issuer or kubernetes.io/tls-acme, because each of those annotations makes
+    # ingress-shim create a second Certificate for the same Secret.
     certManager:
       enabled: true
       issuerRef:

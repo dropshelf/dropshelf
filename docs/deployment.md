@@ -117,7 +117,9 @@ kubectl create namespace dropshelf
 kubectl -n dropshelf create secret generic dropshelf-secrets \
   --from-literal=DROPSHELF_DATABASE_URL='postgres://dropshelf:...@host:5432/dropshelf?sslmode=require' \
   --from-literal=DROPSHELF_AUTH_OIDC_CLIENT_SECRET='...' \
-  --from-literal=DROPSHELF_AUTH_SESSION_SECRETS="$(openssl rand -hex 32)"
+  --from-literal=DROPSHELF_AUTH_SESSION_SECRETS="$(openssl rand -hex 32)" \
+  --from-literal=AWS_ACCESS_KEY_ID='...' \
+  --from-literal=AWS_SECRET_ACCESS_KEY='...'
 helm install dropshelf oci://ghcr.io/<owner>/charts/dropshelf --version <version> -n dropshelf -f values.yaml
 ```
 
@@ -126,10 +128,20 @@ helm install dropshelf oci://ghcr.io/<owner>/charts/dropshelf --version <version
 `config.auth.admins.emails`. The `config` block is rendered verbatim into the ConfigMap, so section 6
 of this guide is the reference for every key under it. Everything outside `config` shapes Kubernetes
 objects, and `helm show values oci://ghcr.io/<owner>/charts/dropshelf --version <version>` prints the
-defaults with the comment each one carries. The chart creates no Secret and no Namespace. Set
-`persistence.enabled: true` with `config.database.driver: sqlite` and
+defaults with the comment each one carries. The chart creates no Secret and no Namespace, and every
+key of `secrets.existingSecret` becomes an environment variable in the pods.
+
+The bucket needs credentials. The preferred route is workload identity: leave the two `AWS_` keys
+out of the Secret and give the ServiceAccount the identity through `serviceAccount.annotations`, an
+IRSA role (`eks.amazonaws.com/role-arn`) or your platform's equivalent, which the S3 driver picks up
+through the standard AWS credential chain. The two keys in the command above are the fallback, for
+a cluster with no workload identity.
+
+Set `persistence.enabled: true` with `config.database.driver: sqlite` and
 `config.database.url: file:/data/dropshelf.db` for the single-replica shape on a
-PersistentVolumeClaim; leave it off for two replicas on Postgres.
+PersistentVolumeClaim; leave it off for two replicas on Postgres. On the SQLite shape, leave
+`DROPSHELF_DATABASE_URL` out of the Secret: an environment variable outranks the file, so a leftover
+key points the single replica at Postgres and `file:/data/dropshelf.db` is never read.
 
 GitHub creates a package private on its first push, the chart's as well as the image's. Until the
 owner makes both public in the package settings, `helm install` needs `helm registry login ghcr.io`
