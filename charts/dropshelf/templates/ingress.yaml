@@ -7,9 +7,11 @@ metadata:
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
   {{- /*
-  No cert-manager.io/cluster-issuer here, ever. That annotation makes ingress-shim create a second
-  Certificate for the Secret certificate.yaml already requests, and renewal ownership becomes
-  ambiguous. The nginx block is the controller tuning the base's comment told an operator to add.
+  No ingress-shim trigger here, ever: cert-manager.io/cluster-issuer, cert-manager.io/issuer and
+  kubernetes.io/tls-acme each make ingress-shim create its own Certificate for the Ingress's TLS
+  Secret, which is either the one certificate.yaml already requests or the operator's existingSecret,
+  and renewal ownership becomes ambiguous. The nginx block is the controller tuning the base's
+  comment told an operator to add, and it wins over the same keys in ingress.annotations.
   */ -}}
   {{- $ann := dict -}}
   {{- if eq .Values.ingress.className "nginx" -}}
@@ -18,8 +20,10 @@ metadata:
   {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-send-timeout" .Values.ingress.nginx.proxySendTimeout -}}
   {{- end -}}
   {{- $ann = merge $ann .Values.ingress.annotations -}}
-  {{- if hasKey $ann "cert-manager.io/cluster-issuer" -}}
-  {{- fail "ingress.annotations must not carry cert-manager.io/cluster-issuer: the Certificate object owns dropshelf-tls, and ingress-shim would create a second one for the same Secret" -}}
+  {{- range $key := list "cert-manager.io/cluster-issuer" "cert-manager.io/issuer" "kubernetes.io/tls-acme" -}}
+  {{- if hasKey $ann $key -}}
+  {{- fail (printf "ingress.annotations must not carry %s: the TLS Secret has one owner, the Certificate object or the operator's existingSecret, and ingress-shim would create a second Certificate for it" $key) -}}
+  {{- end -}}
   {{- end -}}
   {{- with $ann }}
   annotations:

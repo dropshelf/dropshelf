@@ -84,6 +84,13 @@ volumes:
 ingress:
   enabled: true
   className: ""
+  # Added to the Ingress as given, with two exceptions. When className is nginx, the three
+  # nginx.ingress.kubernetes.io/ proxy-body-size, proxy-read-timeout and proxy-send-timeout
+  # annotations come from ingress.nginx below and override the same keys set here, because they are
+  # sized against config.deploy.maxZipBytes and config.server.timeouts.upload; change
+  # ingress.nginx.proxyBodySize, proxyReadTimeout or proxySendTimeout instead. And
+  # cert-manager.io/cluster-issuer, cert-manager.io/issuer and kubernetes.io/tls-acme fail the
+  # render, because each makes ingress-shim create a second Certificate for the TLS Secret.
   annotations: {}
   # Applied only when className is nginx. The body size must exceed config.deploy.maxZipBytes,
   # 100 MiB by default, and the timeouts must cover config.server.timeouts.upload, 15 minutes by
