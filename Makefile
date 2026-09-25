@@ -186,8 +186,15 @@ k8s-render:
 
 # helm lint is the chart's syntax and schema check. The values it renders with are the defaults, so
 # a default that does not render fails here; the asserted values are make k8s-render's business.
+# --quiet prints warnings and errors only, which drops the one standing INFO line, that Chart.yaml
+# has no icon: the project has none to name.
+#
+# scripts/chart-refusals.sh is the other half: the settings the chart refuses, a floating or empty
+# image tag, each contradiction dropshelf.guards names and each ingress-shim annotation, each rendered
+# once, and a render that succeeds, or fails with some other message, fails this target.
 chart-lint:
-	helm lint charts/dropshelf
+	helm lint --quiet charts/dropshelf
+	./scripts/chart-refusals.sh
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml

@@ -3,7 +3,7 @@ name: ci
 # Spec 16's gate on every pull request and every push to main: the linter, the hermetic Go suite,
 # the two driver suites against real Postgres and MinIO, the dashboard's lint and unit tests, an
 # image build that is never pushed, the browser suite against the dex stack, govulncheck, the
-# OpenAPI drift check and the Kustomize render.
+# OpenAPI drift check, the Kustomize and chart render, and the chart lint.
 #
 # Every step is a make target, and they are the targets a developer runs. Nothing here reimplements a
 # build, a test command or a stack, so a failure names something a person can reproduce with one
@@ -45,11 +45,16 @@ jobs:
           go-version-file: go.mod
           cache: true
       # make k8s-render runs cmd/k8srendercheck, which renders both overlays with kubectl's built-in
-      # kustomize and asserts the spec 13.2 values in what came out. The Go toolchain above covers
-      # the rest of that target, so kubectl is the only thing this job has to add.
+      # kustomize and both chart shapes with helm, and asserts the spec 13.2 values in what came out.
+      # The Go toolchain above covers the rest of that target, so kubectl and helm are the only
+      # things this job has to add.
       - uses: azure/setup-kubectl@v5
         with:
           version: v1.37.0
+      # make k8s-render also renders charts/dropshelf with helm, and make chart-lint lints it.
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
       # golangci-lint is not installed here: make lint installs the version the Makefile pins, so
       # this job and a laptop report the same findings rather than whichever findings each host's
       # binary happens to have.
@@ -80,6 +85,7 @@ jobs:
       # Regenerates api/openapi.yaml from the route table and fails if the checked-in copy moved.
       - run: make openapi-check
       - run: make k8s-render
+      - run: make chart-lint
 
   # The dashboard. Node 26 is web/package.json's engines pin, which web/.npmrc turns from a warning
   # into an npm ci failure, and it is the line the Dockerfile's web stage builds with, so this job,
