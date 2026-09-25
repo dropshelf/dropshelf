@@ -1,0 +1,6 @@
+# chart-testing's configuration. The version is set by the release job from the git tag, so a
+# version bump per change is not required here.
+chart-dirs: [charts]
+check-version-increment: false
+validate-maintainers: false
+helm-extra-args: --timeout 300s

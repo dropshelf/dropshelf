@@ -3,7 +3,8 @@ name: ci
 # Spec 16's gate on every pull request and every push to main: the linter, the hermetic Go suite,
 # the two driver suites against real Postgres and MinIO, the dashboard's lint and unit tests, an
 # image build that is never pushed, the browser suite against the dex stack, govulncheck, the
-# OpenAPI drift check, the Kustomize and chart render, and the chart lint.
+# OpenAPI drift check, the Kustomize and chart render, the chart lint, and the chart installed on a
+# kind cluster.
 #
 # Every step is a make target, and they are the targets a developer runs. Nothing here reimplements a
 # build, a test command or a stack, so a failure names something a person can reproduce with one
@@ -133,6 +134,51 @@ jobs:
       # Runs the binary out of the image. This proves the distroless stage has a working entrypoint
       # and that the ldflags arrived: an image built without the build args reports "dev (none)".
       - run: docker run --rm "$IMAGE:dev" version
+
+  # The chart installed for real, on a kind cluster, with the values under charts/dropshelf/ci: the
+  # sqlite shape on the cluster's default StorageClass, the fs blob driver, no identity provider.
+  # It proves the claim mounts writable under fsGroup, the read-only root filesystem holds, the
+  # probes answer and helm test gets a 200 from /readyz. The image is the one this checkout builds,
+  # loaded into the cluster and never pulled.
+  #
+  # The image is built under the chart's default repository rather than the owner's, because that
+  # is the repository the kind values leave the chart naming, and ci is the tag they ask for. make
+  # chart-install loads it, runs ct lint and then ct install, which installs once per values file
+  # under charts/dropshelf/ci, in a namespace of its own, and uninstalls. The helm and ct versions are
+  # pinned here so the install cannot change under the branch when either tool releases.
+  chart-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
+      - uses: helm/kind-action@v1
+        with:
+          version: v0.30.0
+          cluster_name: dropshelf
+      - uses: helm/chart-testing-action@v2
+        with:
+          version: 3.14.0
+      - run: make image IMAGE=ghcr.io/dropshelf/dropshelf VERSION=ci
+      - run: make chart-install
+      # ct install names its namespace at random, and before it deletes the namespace, pass or fail,
+      # it prints that namespace's events, pods and logs into the step above. So this step reads the
+      # rest of the cluster and whatever a namespace still held, across every namespace for that
+      # reason, and finds the chart's pods by label: the server pods carry the name dropshelf, the
+      # migrate pod dropshelf-migrate and the helm test pod dropshelf-test.
+      - name: the cluster's pods, their events and the chart's logs
+        if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl describe pods -A
+          kubectl get pods -A -l 'app.kubernetes.io/name in (dropshelf, dropshelf-migrate, dropshelf-test)' \
+            -o custom-columns=NS:.metadata.namespace,NAME:.metadata.name --no-headers |
+            while read -r ns name; do
+              kubectl -n "$ns" logs "$name" --all-containers --prefix || true
+            done
 
   # The browser suite against the Compose stack's dex profile.
   #

@@ -101,7 +101,8 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint image image-push \
+.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint chart-install \
+        image image-push \
         web web-deps web-test web-lint dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
         integration-local integration-strict e2e e2e-deps load
@@ -195,6 +196,25 @@ k8s-render:
 chart-lint:
 	helm lint --quiet charts/dropshelf
 	./scripts/chart-refusals.sh
+
+# The kind cluster make chart-install installs into. CI's helm/kind-action creates it under this
+# name; kind create cluster --name dropshelf is the same cluster on a laptop.
+KIND_CLUSTER ?= dropshelf
+
+# chart-install installs the chart for real, once per charts/dropshelf/ci/*-values.yaml file, runs
+# helm test against each release and uninstalls it. ct install creates a namespace per install and
+# deletes it afterwards, so nothing is left on the cluster and no namespace is named here.
+#
+# It needs a kind cluster named $(KIND_CLUSTER) as kubectl's current context, and the image make image
+# IMAGE=ghcr.io/dropshelf/dropshelf VERSION=ci builds. The kind values ask for the tag ci with
+# pullPolicy Never, so the image is loaded onto the cluster's nodes here and is never pulled, and
+# IMAGE has to stay the chart's image.repository, which is this file's default. ct lint first, because
+# it checks what helm lint does not: Chart.yaml against chart-testing's schema, and the chart's YAML
+# files against its yamllint rules.
+chart-install:
+	kind load docker-image $(IMAGE):ci --name $(KIND_CLUSTER)
+	ct lint --config charts/dropshelf/ci/ct.yaml --all
+	ct install --config charts/dropshelf/ci/ct.yaml --all
 
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml
