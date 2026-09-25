@@ -175,7 +175,9 @@ metrics:
 migrations:
   # startup: every replica migrates at startup under an advisory lock, the default.
   # job: dropshelf migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
-  # database.autoMigrate: false. Job is for the postgres shape. On the sqlite shape a first install's
-  # hook runs before the claim at /data exists, so the Job's pod stays Pending until the hook times
-  # out; an upgrade, where the claim exists, works.
+  # database.autoMigrate: false. Job is for the postgres shape only, and the render fails with it
+  # and persistence.enabled: the hook cannot mount the ReadWriteOnce claim at /data, which does not
+  # exist yet on a first install and is still held by the running pod on an upgrade, because the
+  # hook runs before Recreate stops it. The Job's pod never starts and the hook times out, so the
+  # sqlite shape migrates at startup, where the one replica already holds the claim.
   mode: startup

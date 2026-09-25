@@ -149,9 +149,13 @@ first, and the pods cannot pull the image at all, because the chart names no ima
 
 The chart never sets `image.tag` to a moving tag: it defaults to the chart's own `appVersion`, which
 is the release the chart was published with, and a render with `latest`, any other floating tag the
-chart names, such as `dev` or `main`, or an empty tag fails. Two guards fail a render too:
-`persistence.enabled` with `autoscaling.enabled`, and `persistence.enabled` without
-`config.database.driver: sqlite`, or the driver without the claim. A render also fails on
+chart names, such as `dev` or `main`, or an empty tag fails. Three guards fail a render too:
+`persistence.enabled` with `autoscaling.enabled`; `persistence.enabled` without
+`config.database.driver: sqlite`, or the driver without the claim; and `migrations.mode: job` with
+`persistence.enabled`. The migrate hook runs in a pod of its own, which cannot mount the
+ReadWriteOnce claim: on a first install the claim does not exist yet, and on an upgrade the running
+server still holds it, since the hook runs before `Recreate` stops that pod. So the SQLite shape
+migrates at startup, and job mode is for Postgres. A render also fails on
 `cert-manager.io/cluster-issuer`, `cert-manager.io/issuer` or `kubernetes.io/tls-acme` in
 `ingress.annotations`, because each makes ingress-shim create a second Certificate for the TLS
 Secret. The chart's own Certificate object is the one certificate mechanism, and
@@ -830,7 +834,9 @@ comments, which an admin may do on any of them.
 `pg_advisory_xact_lock` on Postgres and `BEGIN IMMEDIATE` on SQLite, so replicas starting at once
 serialise and the second finds nothing to do. To keep schema changes out of the serving path instead,
 set `autoMigrate: false` and run `dropshelf migrate` as a Job or an init container: it applies the
-schema and exits without ever opening a listener.
+schema and exits without ever opening a listener. On the chart, `migrations.mode: job` is that Job
+for the Postgres shape; the SQLite shape keeps startup migrations, because a separate pod cannot
+mount the ReadWriteOnce claim the server holds.
 
 **The N-1 rule.** Every migration is compatible with the previous minor release's binary, because a
 rolling update runs old and new pods against the new schema at the same time. So upgrade one minor

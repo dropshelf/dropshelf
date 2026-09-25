@@ -41,7 +41,9 @@ reason values.yaml gives under image.tag.
 {{/*
 dropshelf.guards fails the render on settings that contradict each other. Included once, at the top
 of deployment.yaml, so every render runs it. The claim and the sqlite driver go together: a claim
-under postgres holds nothing, and sqlite without the claim writes its file to a read-only root.
+under postgres holds nothing, and sqlite without the claim writes its file to a read-only root. And
+the migration Job is the postgres shape's alone: its hook cannot reach the sqlite claim on either
+install or upgrade, so the sqlite shape migrates at startup.
 */}}
 {{- define "dropshelf.guards" -}}
 {{- if and .Values.persistence.enabled .Values.autoscaling.enabled -}}
@@ -53,6 +55,9 @@ under postgres holds nothing, and sqlite without the claim writes its file to a 
 {{- end -}}
 {{- if and $sqliteDriver (not .Values.persistence.enabled) -}}
 {{- fail "config.database.driver sqlite needs persistence.enabled: the root filesystem is read-only, so the database file lives on the claim at /data" -}}
+{{- end -}}
+{{- if and .Values.persistence.enabled (eq .Values.migrations.mode "job") -}}
+{{- fail "migrations.mode job needs the postgres shape, not persistence.enabled: startup is the sqlite shape's migration path, because the hook cannot mount the ReadWriteOnce claim, which does not exist yet on a first install and is still held by the old pod on an upgrade, so the Job's pod never starts and the hook times out" -}}
 {{- end -}}
 {{- end -}}
 

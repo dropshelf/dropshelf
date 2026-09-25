@@ -46,14 +46,16 @@ cp -R "$CHART" "$TMP/"
 sed 's/^appVersion:.*/appVersion: ""/' "$CHART/Chart.yaml" > "$TMP/dropshelf/Chart.yaml"
 refuse "$TMP/dropshelf" 'image.tag "" is a floating tag'
 
-# Each guard in dropshelf.guards. The first starts from the sqlite shape the render gate uses, so
-# the only contradiction in it is the autoscaler.
+# Each guard in dropshelf.guards. The first and the last start from the sqlite shape the render
+# gate uses, so the only contradiction in each is the autoscaler or the migration Job.
 refuse "$CHART" "persistence.enabled and autoscaling.enabled cannot both be true" \
   -f "$CHART/render-values/sqlite.yaml" --set autoscaling.enabled=true
 refuse "$CHART" "persistence.enabled needs config.database.driver sqlite" \
   --set persistence.enabled=true
 refuse "$CHART" "config.database.driver sqlite needs persistence.enabled" \
   --set config.database.driver=sqlite
+refuse "$CHART" "migrations.mode job needs the postgres shape, not persistence.enabled" \
+  -f "$CHART/render-values/sqlite.yaml" --set migrations.mode=job
 
 # Each ingress-shim annotation the Ingress refuses.
 for key in cert-manager.io/cluster-issuer cert-manager.io/issuer kubernetes.io/tls-acme; do
