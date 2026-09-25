@@ -19,7 +19,7 @@ metadata:
   {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-read-timeout" .Values.ingress.nginx.proxyReadTimeout -}}
   {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-send-timeout" .Values.ingress.nginx.proxySendTimeout -}}
   {{- end -}}
-  {{- $ann = merge $ann .Values.ingress.annotations -}}
+  {{- $ann = merge $ann (default (dict) .Values.ingress.annotations) -}}
   {{- range $key := list "cert-manager.io/cluster-issuer" "cert-manager.io/issuer" "kubernetes.io/tls-acme" -}}
   {{- if hasKey $ann $key -}}
   {{- fail (printf "ingress.annotations must not carry %s: the TLS Secret has one owner, the Certificate object or the operator's existingSecret, and ingress-shim would create a second Certificate for it" $key) -}}

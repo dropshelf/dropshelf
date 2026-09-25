@@ -1,7 +1,11 @@
+{{- $scheme := default "https" (urlParse .Values.config.server.publicBaseURL).scheme -}}
 dropshelf {{ .Chart.AppVersion }} is installed in namespace {{ .Release.Namespace }}.
 
-Control plane:  https://{{ .Values.config.server.baseDomain }}
-Sites:          https://<name>.{{ .Values.config.server.baseDomain }}
+Control plane:  {{ .Values.config.server.publicBaseURL }}
+Sites:          {{ $scheme }}://<name>.{{ .Values.config.server.baseDomain }}
+{{- if not .Values.ingress.enabled }}
+Ingress:        none, because ingress.enabled is false. Route these addresses yourself.
+{{- end }}
 Shape:          {{ if include "dropshelf.sqlite" . }}sqlite, one replica on a PersistentVolumeClaim{{ else }}postgres, {{ .Values.replicaCount }} replicas behind a RollingUpdate{{ end }}
 
 {{- with .Values.secrets.existingSecret }}
