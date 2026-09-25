@@ -4,9 +4,10 @@
 
 image:
   repository: ghcr.io/dropshelf/dropshelf
-  # Defaults to the chart's appVersion, which the release workflow sets to the image tag. latest,
-  # dev, edge, stable, main, master, nightly and an empty tag are refused at render time: a
-  # floating tag makes Kubernetes pull on every reschedule, so a node event can put a binary two
+  # Empty, the default, means the chart's appVersion, which the release workflow sets to the image
+  # tag. latest, dev, edge, stable, main, master and nightly are refused at render time, and so is
+  # an empty tag on a chart with no appVersion, though a packaged chart always has one. A floating
+  # tag makes Kubernetes pull on every reschedule, so a node event can put a binary two
   # releases ahead onto a replica set running the old one, which is the mixed-version rollout the
   # N-1 rule in docs/deployment.md section 8 forbids.
   tag: ""

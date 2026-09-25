@@ -212,6 +212,13 @@ KIND_CLUSTER ?= dropshelf
 # IMAGE has to stay the chart's image.repository, which is this file's default. ct lint first, because
 # it checks what helm lint does not: Chart.yaml against chart-testing's schema, and the chart's YAML
 # files against its yamllint rules.
+#
+# Those two are files, chart_schema.yaml and lintconf.yaml, that ct reads from ., ~/.ct or /etc/ct,
+# and it runs yamllint and yamale beside them. CI's helm/chart-testing-action installs all four,
+# the files under /etc/ct. A laptop copies the two files from the etc directory of the
+# chart-testing release archive into ~/.ct, or points CT_CHART_YAML_SCHEMA and CT_LINT_CONF at
+# them, and installs yamllint and yamale with pip; without them ct lint stops before ct install
+# runs. The laptop check that needs none of this is make chart-lint.
 chart-install:
 	kind load docker-image $(IMAGE):ci --name $(KIND_CLUSTER)
 	ct lint --config charts/dropshelf/ci/ct.yaml --all

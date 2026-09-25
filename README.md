@@ -253,6 +253,10 @@ has ever run Node still builds, tests and lints.
 | `make image` | The distroless image for the local platform. |
 | `make k8s-render` | Renders both Kustomize overlays and both chart shapes and asserts the deployment values in what came out. |
 | `make chart-lint` | `helm lint` over the chart, then every render the chart must refuse, each of which has to fail with its own message. |
+| `make chart-install` | Installs the chart on a kind cluster named `dropshelf` with `ct install`, runs `helm test` and uninstalls, after `make image IMAGE=ghcr.io/dropshelf/dropshelf VERSION=ci`. Needs chart-testing's `/etc/ct` files; the Makefile says how a laptop gets them. |
+| `make chart-package` | Packages the chart for `VERSION`, a git tag, with `IMAGE` as its `image.repository`, into `CHART_DIST`. |
+| `make chart-push` | Packages the chart, then pushes it to the OCI registry beside the image. The release workflow's target. |
+| `make chart-verify` | Reads a chart back, the published one or `CHART_REF`, and fails unless its version, `appVersion` and `image.repository` match `VERSION` and `IMAGE`. |
 | `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. |
 
 Two toolchains are pinned, and the pin is the point in both cases.

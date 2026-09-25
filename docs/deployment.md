@@ -148,11 +148,12 @@ owner makes both public in the package settings, `helm install` needs `helm regi
 first, and the pods cannot pull the image at all, because the chart names no image pull secret.
 
 The chart never sets `image.tag` to a moving tag: it defaults to the chart's own `appVersion`, which
-is the release the chart was published with, and a render with `latest`, any other floating tag the
-chart names, such as `dev` or `main`, or an empty tag fails. Three guards fail a render too:
-`persistence.enabled` with `autoscaling.enabled`; `persistence.enabled` without
-`config.database.driver: sqlite`, or the driver without the claim; and `migrations.mode: job` with
-`persistence.enabled`. The migrate hook runs in a pod of its own, which cannot mount the
+is the release the chart was published with, and a render with `latest` or any other floating tag
+the chart names, such as `dev` or `main`, fails. An empty `image.tag` is the default and renders the
+`appVersion`, so only a chart with no `appVersion` refuses it, and a packaged chart always has one.
+Three guards fail a render too: `persistence.enabled` with `autoscaling.enabled`;
+`persistence.enabled` without `config.database.driver: sqlite`, or the driver without the claim; and
+`migrations.mode: job` with `persistence.enabled`. The migrate hook runs in a pod of its own, which cannot mount the
 ReadWriteOnce claim: on a first install the claim does not exist yet, and on an upgrade the running
 server still holds it, since the hook runs before `Recreate` stops that pod. So the SQLite shape
 migrates at startup, and job mode is for Postgres. A render also fails on
