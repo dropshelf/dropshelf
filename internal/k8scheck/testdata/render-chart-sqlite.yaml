@@ -285,3 +285,44 @@ spec:
   issuerRef:
     name: letsencrypt-dns
     kind: ClusterIssuer
+---
+# Source: dropshelf/templates/tests/test-readyz.yaml
+# helm test: one pod that asks the Service for readiness. curl is not in the dropshelf image, which
+# is distroless, so the test runs a curl image against the Service's http port. A 200 means the
+# store and the bucket answered, since /readyz checks both.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dropshelf-test-readyz
+  namespace: dropshelf
+  # Not dropshelf.labels: the name differs on purpose, as on the migrate pod, so the Service and the
+  # PodDisruptionBudget, which select app.kubernetes.io/name: dropshelf, never count the test pod as
+  # a server pod.
+  labels:
+    app.kubernetes.io/name: dropshelf-test
+    app.kubernetes.io/instance: dropshelf
+    app.kubernetes.io/component: test
+  annotations:
+    helm.sh/hook: test
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  restartPolicy: Never
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    # Makes every mounted volume group-owned by 65532 and group-writable, which is
+    # what lets the sqlite shape's claim be written by a process that is not root.
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  containers:
+    - name: readyz
+      image: curlimages/curl:8.10.1
+      command: ["curl", "-fsS", "--retry", "10", "--retry-delay", "3", "--retry-all-errors", "http://dropshelf:80/readyz"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop: ["ALL"]
+

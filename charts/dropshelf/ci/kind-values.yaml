@@ -1,0 +1,44 @@
+# What ct install renders on a bare kind cluster: the sqlite shape with the fs blob driver on the
+# same claim and no identity provider, so nothing outside the chart has to exist. It exercises the
+# claim, the fsGroup rule, the probes, the read-only root filesystem, the two emptyDirs and the
+# Service, which is what an install test is for; the postgres shape is covered by the render gate.
+persistence:
+  enabled: true
+  size: 1Gi
+image:
+  # Built by CI from the same checkout and loaded into kind; never pulled.
+  tag: ci
+  pullPolicy: Never
+ingress:
+  enabled: false
+# No Secret exists on a bare cluster, and none is needed: the sqlite url, the fs driver and
+# auth.provider none read nothing from one. Empty renders no envFrom, because a container whose
+# envFrom names a missing Secret never starts.
+secrets:
+  existingSecret: ""
+config:
+  server:
+    baseDomain: drop.localhost
+    publicBaseURL: http://drop.localhost
+    trustedProxies: []
+  database:
+    driver: sqlite
+    url: file:/data/dropshelf.db
+  storage:
+    driver: fs
+    fs:
+      root: /data/blobs
+  cache:
+    maxBytes: 100MB
+  auth:
+    provider: none
+volumes:
+  cache:
+    sizeLimit: 200Mi
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+    ephemeral-storage: 3Gi
+  limits:
+    memory: 512Mi

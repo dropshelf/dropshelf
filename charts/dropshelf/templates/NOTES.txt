@@ -4,13 +4,16 @@ Control plane:  https://{{ .Values.config.server.baseDomain }}
 Sites:          https://<name>.{{ .Values.config.server.baseDomain }}
 Shape:          {{ if include "dropshelf.sqlite" . }}sqlite, one replica on a PersistentVolumeClaim{{ else }}postgres, {{ .Values.replicaCount }} replicas behind a RollingUpdate{{ end }}
 
+{{- with .Values.secrets.existingSecret }}
+
 Two things to check before the first sign-in:
 
-1. The Secret {{ .Values.secrets.existingSecret }} exists in {{ .Release.Namespace }} with the keys
+1. The Secret {{ . }} exists in {{ $.Release.Namespace }} with the keys
    DROPSHELF_DATABASE_URL (postgres shape only), DROPSHELF_AUTH_OIDC_CLIENT_SECRET and
    DROPSHELF_AUTH_SESSION_SECRETS. A missing key is a startup error naming it.
 2. Rotating a value in that Secret does not roll the pods, because the chart does not render it:
-   kubectl -n {{ .Release.Namespace }} rollout restart deployment/dropshelf
+   kubectl -n {{ $.Release.Namespace }} rollout restart deployment/dropshelf
+{{- end }}
 
 Readiness: kubectl -n {{ .Release.Namespace }} rollout status deployment/dropshelf
 Smoke test: helm test {{ .Release.Name }} -n {{ .Release.Namespace }}
