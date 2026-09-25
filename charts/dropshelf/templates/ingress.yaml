@@ -3,7 +3,7 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: dropshelf
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
   {{- /*
@@ -31,13 +31,13 @@ metadata:
   {{- end }}
 spec:
   {{- with .Values.ingress.className }}
-  ingressClassName: {{ . }}
+  ingressClassName: {{ . | quote }}
   {{- end }}
   tls:
     - hosts:
         - {{ .Values.config.server.baseDomain | quote }}
         - {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
-      secretName: {{ include "dropshelf.tlsSecretName" . }}
+      secretName: {{ include "dropshelf.tlsSecretName" . | quote }}
   rules:
     - host: {{ .Values.config.server.baseDomain | quote }}
       http:

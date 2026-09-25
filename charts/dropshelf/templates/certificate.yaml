@@ -7,7 +7,7 @@ apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
   name: dropshelf-tls
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
 spec:
@@ -16,6 +16,6 @@ spec:
     - {{ .Values.config.server.baseDomain | quote }}
     - {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
   issuerRef:
-    name: {{ .Values.ingress.tls.certManager.issuerRef.name }}
-    kind: {{ .Values.ingress.tls.certManager.issuerRef.kind }}
+    name: {{ .Values.ingress.tls.certManager.issuerRef.name | quote }}
+    kind: {{ .Values.ingress.tls.certManager.issuerRef.kind | quote }}
 {{- end }}

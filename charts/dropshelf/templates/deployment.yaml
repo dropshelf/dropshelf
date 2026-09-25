@@ -4,7 +4,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: dropshelf
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
 spec:
@@ -37,7 +37,7 @@ spec:
       annotations:
         # A config change rolls the pods. The Secret is not rendered here and so cannot be hashed:
         # a rotation needs kubectl rollout restart, which NOTES.txt and docs/deployment.md say.
-        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
         # Metrics discovery for a Prometheus that discovers pods itself. /metrics is served on its own
         # listener, never on 8080, which is why the port here is 9090.
         prometheus.io/scrape: "true"
@@ -52,8 +52,8 @@ spec:
         {{- include "dropshelf.podSecurityContext" . | nindent 8 }}
       containers:
         - name: dropshelf
-          image: {{ include "dropshelf.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: {{ include "dropshelf.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
           args: ["serve"]
           env:
             - name: DROPSHELF_CONFIG
@@ -63,7 +63,7 @@ spec:
           # another way, such as the bare kind cluster CI installs into.
           envFrom:
             - secretRef:
-                name: {{ . }}
+                name: {{ . | quote }}
           {{- end }}
           ports:
             - name: http

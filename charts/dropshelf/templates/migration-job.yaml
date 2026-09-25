@@ -9,7 +9,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata:
   name: dropshelf-config-migrate
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
   annotations:
@@ -24,7 +24,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: dropshelf-migrate
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Release.Namespace | quote }}
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
   annotations:
@@ -40,7 +40,7 @@ spec:
       # migrate pod as a server pod.
       labels:
         app.kubernetes.io/name: dropshelf-migrate
-        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: Never
@@ -51,8 +51,8 @@ spec:
         {{- include "dropshelf.podSecurityContext" . | nindent 8 }}
       containers:
         - name: migrate
-          image: {{ include "dropshelf.image" . }}
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: {{ include "dropshelf.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
           args: ["migrate"]
           env:
             - name: DROPSHELF_CONFIG
