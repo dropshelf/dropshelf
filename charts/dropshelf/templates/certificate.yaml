@@ -1,0 +1,21 @@
+{{- if and .Values.ingress.enabled .Values.ingress.tls.certManager.enabled (not .Values.ingress.tls.existingSecret) }}
+# The one certificate mechanism this chart ships. It needs cert-manager and an issuer that solves
+# DNS-01: the wildcard name cannot be issued through HTTP-01, because there is no single host to
+# serve the challenge from. An operator with their own certificate sets ingress.tls.existingSecret
+# instead, and this object is not rendered.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: dropshelf-tls
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+spec:
+  secretName: dropshelf-tls
+  dnsNames:
+    - {{ .Values.config.server.baseDomain | quote }}
+    - {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
+  issuerRef:
+    name: {{ .Values.ingress.tls.certManager.issuerRef.name }}
+    kind: {{ .Values.ingress.tls.certManager.issuerRef.kind }}
+{{- end }}

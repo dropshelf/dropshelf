@@ -1,0 +1,61 @@
+{{- if .Values.ingress.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dropshelf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+  {{- /*
+  No cert-manager.io/cluster-issuer here, ever. That annotation makes ingress-shim create a second
+  Certificate for the Secret certificate.yaml already requests, and renewal ownership becomes
+  ambiguous. The nginx block is the controller tuning the base's comment told an operator to add.
+  */ -}}
+  {{- $ann := dict -}}
+  {{- if eq .Values.ingress.className "nginx" -}}
+  {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-body-size" .Values.ingress.nginx.proxyBodySize -}}
+  {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-read-timeout" .Values.ingress.nginx.proxyReadTimeout -}}
+  {{- $_ := set $ann "nginx.ingress.kubernetes.io/proxy-send-timeout" .Values.ingress.nginx.proxySendTimeout -}}
+  {{- end -}}
+  {{- $ann = merge $ann .Values.ingress.annotations -}}
+  {{- if hasKey $ann "cert-manager.io/cluster-issuer" -}}
+  {{- fail "ingress.annotations must not carry cert-manager.io/cluster-issuer: the Certificate object owns dropshelf-tls, and ingress-shim would create a second one for the same Secret" -}}
+  {{- end -}}
+  {{- with $ann }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- with .Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  tls:
+    - hosts:
+        - {{ .Values.config.server.baseDomain | quote }}
+        - {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
+      secretName: {{ include "dropshelf.tlsSecretName" . }}
+  rules:
+    - host: {{ .Values.config.server.baseDomain | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                # Named, never numbered, so no route here can reach the metrics listener.
+                port:
+                  name: http
+    # One label, which is what sites need. A version's preview address v7--blog.<baseDomain> is one
+    # label by construction, so this rule and the wildcard certificate already cover it.
+    - host: {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dropshelf
+                port:
+                  name: http
+{{- end }}
