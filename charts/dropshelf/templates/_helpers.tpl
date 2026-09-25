@@ -63,3 +63,43 @@ Certificate object writes.
 {{- define "dropshelf.tlsSecretName" -}}
 {{- default "dropshelf-tls" .Values.ingress.tls.existingSecret -}}
 {{- end -}}
+
+{{/*
+dropshelf.config is the body of config.yaml, .Values.config rendered verbatim with one override:
+migrations.mode job turns database.autoMigrate off, because the hook Job is then the migrator and a
+replica that also migrated at startup would race it for nothing. The release ConfigMap and the
+migration Job's hooked copy both include this, so the two files cannot differ.
+*/}}
+{{- define "dropshelf.config" -}}
+{{- $cfg := deepCopy .Values.config -}}
+{{- if eq .Values.migrations.mode "job" -}}
+{{- $_ := set (index $cfg "database") "autoMigrate" false -}}
+{{- end -}}
+{{- toYaml $cfg -}}
+{{- end -}}
+
+{{/*
+dropshelf.podSecurityContext is the pod-level securityContext of every pod the chart runs, the
+server's and the migration Job's. Fixed here and never a value, because k8scheck asserts it.
+*/}}
+{{- define "dropshelf.podSecurityContext" -}}
+runAsNonRoot: true
+runAsUser: 65532
+runAsGroup: 65532
+# Makes every mounted volume group-owned by 65532 and group-writable, which is
+# what lets the sqlite shape's claim be written by a process that is not root.
+fsGroup: 65532
+seccompProfile:
+  type: RuntimeDefault
+{{- end -}}
+
+{{/*
+dropshelf.containerSecurityContext is the container-level securityContext of every container the
+chart runs. Fixed for the same reason as the pod-level one.
+*/}}
+{{- define "dropshelf.containerSecurityContext" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop: ["ALL"]
+{{- end -}}

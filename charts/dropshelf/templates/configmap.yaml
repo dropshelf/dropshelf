@@ -1,0 +1,14 @@
+{{- /*
+The whole configuration, rendered by dropshelf.config: .Values.config verbatim, with the one
+migrations.mode override the helper describes.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dropshelf-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "dropshelf.config" . | nindent 4 }}

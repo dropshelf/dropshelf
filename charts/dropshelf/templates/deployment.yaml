@@ -1,0 +1,134 @@
+{{- include "dropshelf.guards" . -}}
+{{- $sqlite := include "dropshelf.sqlite" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dropshelf
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+spec:
+  {{- if $sqlite }}
+  # One replica and Recreate: the claim is ReadWriteOnce and the database has a single writer, so
+  # the old pod has to be gone before the new one starts. A rollout is a short outage by design.
+  replicas: 1
+  strategy:
+    type: Recreate
+  {{- else }}
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  # maxUnavailable 0 keeps every replica serving throughout a rollout, and maxSurge 1 adds the new
+  # one before the old one goes. Sites are immutable and the store is shared, so two versions of the
+  # server serve side by side for the length of a rollout.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "dropshelf.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "dropshelf.selectorLabels" . | nindent 8 }}
+      annotations:
+        # A config change rolls the pods. The Secret is not rendered here and so cannot be hashed:
+        # a rotation needs kubectl rollout restart, which NOTES.txt and docs/deployment.md say.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        # Metrics discovery for a Prometheus that discovers pods itself. /metrics is served on its own
+        # listener, never on 8080, which is why the port here is 9090.
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: /metrics
+    spec:
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: dropshelf
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "dropshelf.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: dropshelf
+          image: {{ include "dropshelf.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["serve"]
+          env:
+            - name: DROPSHELF_CONFIG
+              value: /etc/dropshelf/config.yaml
+          {{- with .Values.secrets.existingSecret }}
+          # Absent when secrets.existingSecret is empty, for a cluster that supplies every key
+          # another way, such as the bare kind cluster CI installs into.
+          envFrom:
+            - secretRef:
+                name: {{ . }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          # httpGet is the only probe kind this image can answer: distroless, no shell, no curl.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 5
+            failureThreshold: 2
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- include "dropshelf.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dropshelf
+              readOnly: true
+            - name: spool
+              mountPath: /tmp/dropshelf
+            - name: cache
+              mountPath: /var/cache/dropshelf
+            {{- if $sqlite }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: dropshelf-config
+        - name: spool
+          # server.spoolDir. The root filesystem is read-only, so this and the cache volume are the
+          # only writable paths in the postgres shape, and both are emptied at every startup.
+          emptyDir:
+            sizeLimit: {{ .Values.volumes.spool.sizeLimit }}
+        - name: cache
+          # cache.dir. Disposable, refilled from the bucket by use. Never medium: Memory.
+          emptyDir:
+            sizeLimit: {{ .Values.volumes.cache.sizeLimit }}
+        {{- if $sqlite }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: dropshelf-data
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
