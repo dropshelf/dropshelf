@@ -90,12 +90,15 @@ provider, every configuration key, the single-host shape and upgrades.
 The short version. One image, `ghcr.io/<owner>/dropshelf:<version>`, built from
 `gcr.io/distroless/static:nonroot` for `linux/amd64` and `linux/arm64`. It carries no shell, runs as
 UID 65532 and expects a read-only root filesystem with two writable mounts, `server.spoolDir` for
-uploads and `cache.dir` for the object cache. The `deploy/k8s` Kustomize base has two overlays:
-`postgres`, which is two replicas behind a RollingUpdate, and `sqlite`, which is one replica with a
-PersistentVolumeClaim and a Recreate
-strategy. Configuration is one YAML file whose every key also has a derived environment variable
-(`server.baseDomain` becomes `DROPSHELF_SERVER_BASE_DOMAIN`), so a container can be configured
-entirely from the environment with no file at all, and secrets never go in the file.
+uploads and `cache.dir` for the object cache. The recommended install is the Helm chart at
+`oci://ghcr.io/<owner>/charts/dropshelf`, published at the same version as the image, with a `config`
+value that is rendered verbatim into the server's configuration file. The `deploy/k8s` Kustomize
+base is the reference rendering of the same decisions, with a `postgres` overlay of two replicas
+behind a RollingUpdate and a `sqlite` overlay of one replica on a PersistentVolumeClaim, and CI
+asserts the same values in both the chart and the base. Configuration is one YAML file whose every
+key also has a derived environment variable (`server.baseDomain` becomes
+`DROPSHELF_SERVER_BASE_DOMAIN`), so a container can be configured entirely from the environment with
+no file at all, and secrets never go in the file.
 
 ## How it works
 
@@ -248,7 +251,8 @@ has ever run Node still builds, tests and lints.
 | `make load` | The k6 acceptance gate against a running `dex` stack. |
 | `make smoke` | A whole deploy-and-serve cycle against a locally built binary, with curl. |
 | `make image` | The distroless image for the local platform. |
-| `make k8s-render` | Renders both Kustomize overlays and asserts the deployment values in what came out. |
+| `make k8s-render` | Renders both Kustomize overlays and both chart shapes and asserts the deployment values in what came out. |
+| `make chart-lint` | `helm lint` over the chart, then every render the chart must refuse, each of which has to fail with its own message. |
 | `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. |
 
 Two toolchains are pinned, and the pin is the point in both cases.

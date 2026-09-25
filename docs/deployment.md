@@ -110,9 +110,50 @@ workflow here deletes a published tag.
 
 ## 3. Kubernetes
 
-`deploy/k8s/` is a Kustomize base with two overlays. The base is not a deployment target on its own:
-the ConfigMap that the Deployment mounts lives in each overlay, so the file you edit is the one your
-overlay actually applies.
+The recommended install is the Helm chart, published to the same registry as the image:
+
+```bash
+kubectl create namespace dropshelf
+kubectl -n dropshelf create secret generic dropshelf-secrets \
+  --from-literal=DROPSHELF_DATABASE_URL='postgres://dropshelf:...@host:5432/dropshelf?sslmode=require' \
+  --from-literal=DROPSHELF_AUTH_OIDC_CLIENT_SECRET='...' \
+  --from-literal=DROPSHELF_AUTH_SESSION_SECRETS="$(openssl rand -hex 32)"
+helm install dropshelf oci://ghcr.io/<owner>/charts/dropshelf --version <version> -n dropshelf -f values.yaml
+```
+
+`values.yaml` is yours: at minimum `config.server.baseDomain`, `config.server.publicBaseURL`,
+`config.server.trustedProxies`, the storage bucket and region, the OIDC issuer and client id, and
+`config.auth.admins.emails`. The `config` block is rendered verbatim into the ConfigMap, so section 6
+of this guide is the reference for every key under it. Everything outside `config` shapes Kubernetes
+objects, and `helm show values oci://ghcr.io/<owner>/charts/dropshelf --version <version>` prints the
+defaults with the comment each one carries. The chart creates no Secret and no Namespace. Set
+`persistence.enabled: true` with `config.database.driver: sqlite` and
+`config.database.url: file:/data/dropshelf.db` for the single-replica shape on a
+PersistentVolumeClaim; leave it off for two replicas on Postgres.
+
+GitHub creates a package private on its first push, the chart's as well as the image's. Until the
+owner makes both public in the package settings, `helm install` needs `helm registry login ghcr.io`
+first, and the pods cannot pull the image at all, because the chart names no image pull secret.
+
+The chart never sets `image.tag` to a moving tag: it defaults to the chart's own `appVersion`, which
+is the release the chart was published with, and a render with `latest`, any other floating tag the
+chart names, such as `dev` or `main`, or an empty tag fails. Two guards fail a render too:
+`persistence.enabled` with `autoscaling.enabled`, and `persistence.enabled` without
+`config.database.driver: sqlite`, or the driver without the claim. A render also fails on
+`cert-manager.io/cluster-issuer`, `cert-manager.io/issuer` or `kubernetes.io/tls-acme` in
+`ingress.annotations`, because each makes ingress-shim create a second Certificate for the TLS
+Secret. The chart's own Certificate object is the one certificate mechanism, and
+`ingress.tls.existingSecret` replaces it: name a wildcard Secret you manage and the chart renders no
+Certificate, whatever `ingress.tls.certManager.enabled` says. With `ingress.className: nginx` the
+body-size and timeout annotations come from `ingress.nginx` and win over the same keys in
+`ingress.annotations`.
+
+`helm test dropshelf -n dropshelf` runs a pod that asks the Service for `/readyz`.
+
+**The Kustomize base** under `deploy/k8s/` is the reference rendering of the same decisions, and the
+one CI asserts against: `make k8s-render` renders both overlays and both chart shapes and checks the
+same values in all four, so the chart cannot drift from the base. Operators who prefer plain
+manifests can apply an overlay directly, and the rest of this section walks through that.
 
 **Step one, the configuration.** Edit the chosen overlay's `configmap.yaml`, not the base's, because
 the base has none. Both overlays carry a complete `config.yaml` of their own, so
@@ -723,6 +764,12 @@ The container writes as UID 65532, so a mounted host directory has to be writabl
 
 **Back up first.** `docs/runbook.md` has the procedure for both drivers. This is not a formality: there
 are no down migrations.
+
+**Rotating a secret does not roll the pods, on the chart.** The chart hashes the ConfigMap into the
+pod template, so a configuration change rolls the Deployment by itself. It cannot hash a Secret it
+does not render, so after changing a value in `secrets.existingSecret`, run
+`kubectl -n dropshelf rollout restart deployment/dropshelf`. The failure is silent otherwise: the old
+credential stays in the running pods until something else restarts them.
 
 **The cache volume, from the release that moves the object cache to disk.** That release adds a
 required directory, `cache.dir`, and a deployment that upgrades without providing it fails at startup
