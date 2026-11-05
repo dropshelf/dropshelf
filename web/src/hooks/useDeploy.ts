@@ -1,0 +1,68 @@
+import { createContext, useContext } from 'react'
+import type { Visibility } from '../api/types'
+import type { CardState } from '../components/drops/state'
+import type { Check } from '../lib/checks'
+import type { Collection } from '../lib/collect'
+import type { Phase } from './useDeployFlow'
+
+/** Pending is what the deploy dialog shows: the collection, who it is a new version of, and the check that stops it. */
+export type Pending = { collection: Collection; forSlug: string | null; check: Check | null }
+
+/**
+ * PutRequest is what the deploy dialog asks for. name and description are undefined when the field
+ * was never touched and empty, so the server takes the page's; "" is a person's "none".
+ */
+export type PutRequest = { slug: string; retention: string; visibility: Visibility; name?: string; description?: string }
+
+export type DeployApi = {
+  phase: Phase
+  /** current is the run on screen: the slug it is for (null when the name was left to the server) and the drop it is a new version of. */
+  current: { slug: string | null; forSlug: string | null; folder: string } | null
+  pending: Pending | null
+  /** asked is the name the last attempt asked for, which Try again puts back in the field. */
+  asked: string
+  chooseFolder: (forSlug?: string) => void
+  chooseZip: () => void
+  offer: (c: Collection, forSlug: string | null) => void
+  applyRoot: () => void
+  discard: () => void
+  put: (req: PutRequest) => void
+  tryAgain: () => void
+  startOver: () => void
+  recheck: () => Promise<void>
+  resume: () => Promise<void>
+  cancel: () => void
+  canCancel: boolean
+  /** stateOf is the badge a drop's card wears; null is the upload whose name the server picks. */
+  stateOf: (slug: string | null) => CardState | undefined
+  /** showOutcome opens the outcome dialog for the failed, unconfirmed or unwatched upload. */
+  showOutcome: () => void
+}
+
+export const DeployContext = createContext<DeployApi | null>(null)
+
+const inert: DeployApi = {
+  phase: { name: 'idle' },
+  current: null,
+  pending: null,
+  asked: '',
+  chooseFolder: () => {},
+  chooseZip: () => {},
+  offer: () => {},
+  applyRoot: () => {},
+  discard: () => {},
+  put: () => {},
+  tryAgain: () => {},
+  startOver: () => {},
+  recheck: async () => {},
+  resume: async () => {},
+  cancel: () => {},
+  canCancel: false,
+  stateOf: () => undefined,
+  showOutcome: () => {},
+}
+
+/** useDeploy is how the bar, the cards, the dialog and the viewer reach the one upload. Outside a provider it is inert. */
+export function useDeploy(): DeployApi {
+  return useContext(DeployContext) ?? inert
+}

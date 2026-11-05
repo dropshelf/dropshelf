@@ -1,4 +1,4 @@
-// Package serve is the site host handler (spec section 9.2) and its caches.
+// Package serve is the drop host handler (spec section 9.2) and its caches.
 package serve
 
 import "context"
@@ -19,8 +19,8 @@ func SlugFromContext(ctx context.Context) string {
 type previewVersionKey struct{}
 
 // WithPreviewVersion records the version the router read from a version's own preview host. It is
-// set only for "v<n>--<slug>.<baseDomain>" and never for a site's own address, which is what makes
-// the site address unable to serve anything but the live version.
+// set only for "v<n>--<slug>.<baseDomain>" and never for a drop's own address, which is what makes
+// the drop address unable to serve anything but the live version.
 func WithPreviewVersion(ctx context.Context, version int) context.Context {
 	return context.WithValue(ctx, previewVersionKey{}, version)
 }

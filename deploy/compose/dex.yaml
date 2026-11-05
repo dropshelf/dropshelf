@@ -1,5 +1,5 @@
 # Dex for the dex profile. Development only: the storage is in memory, so every login starts from a
-# clean slate after a restart, and the two users below have a published password.
+# clean slate after a restart, and the three users below have a published password.
 #
 # Dex does not expand environment variables in this file, so every value is literal. The compose
 # file rewrites the one value that has to follow DROPSHELF_HOST_PORT, the redirect URI, with a sed in
@@ -24,7 +24,7 @@ staticClients:
     redirectURIs:
       - http://drop.localhost:8080/auth/callback
 enablePasswordDB: true
-# Both passwords are "password". The hash is bcrypt, as Dex requires. A static password user carries
+# Every password is "password". The hash is bcrypt, as Dex requires. A static password user carries
 # email_verified: true in the ID token, which is what auth.oidc.requireVerifiedEmail asks for.
 staticPasswords:
   - email: admin@example.com
@@ -35,3 +35,11 @@ staticPasswords:
     hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
     username: user
     userID: 41331323-6f44-45e6-b3b9-2c4b60c02be5
+  - email: viewer@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: viewer
+    userID: 7d1f3c2a-9b4e-4f6a-8c21-5e0d9a7b3f14
+  - email: marketer@example.com
+    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    username: marketer
+    userID: 3e9b6f0c-2d71-4a8e-9c55-7b1a0d4f6e28

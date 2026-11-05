@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SPA drop</title></head>
+<body><nav><a href="#/a" id="to-a">A</a> <a href="#/b" id="to-b">B</a> <button id="push">pushState</button></nav><div id="view"></div>
+<script>
+const render = () => { document.getElementById('view').innerHTML = location.hash === '#/b' ? '<h2>Page B</h2><p class="b-text">Only on B</p>' : '<h2>Page A</h2><p class="a-text">Only on A</p>' }
+addEventListener('hashchange', render); render()
+document.getElementById('push').onclick = () => history.pushState({}, '', '/spa/other')
+</script></body></html>

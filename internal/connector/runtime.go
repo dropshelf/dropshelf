@@ -1,0 +1,666 @@
+package connector
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"golang.org/x/sync/singleflight"
+
+	"github.com/dropshelf/dropshelf/internal/lru"
+	"github.com/dropshelf/dropshelf/internal/store"
+)
+
+// The runtime's fixed intervals (design sections 6.5, 10.2 and 13).
+const (
+	catalogTTL = 10 * time.Minute
+	poolIdle   = 10 * time.Minute
+	statsEvery = 30 * time.Second
+	statsKeep  = 90 * 24 * time.Hour
+	rateWindow = time.Minute
+	busyRetry  = time.Second
+)
+
+// RuntimeConfig is connectors' per-replica configuration.
+type RuntimeConfig struct {
+	CacheBytes           int64
+	RunsPerMinutePerDrop int
+	Secrets              []string
+	// Getenv reads a credential reference; nil is os.Getenv.
+	Getenv func(string) string
+}
+
+// StatsStore is where run counters go: store.ConnectorRepo's two stats methods.
+type StatsStore interface {
+	AddStats(ctx context.Context, rows []store.QueryStat) error
+	DeleteStatsBefore(ctx context.Context, day time.Time) (int, error)
+}
+
+// Metrics is the part of the server's metrics the runtime writes; nil writes nothing.
+type Metrics interface {
+	ConnectorRun(source, result string, d time.Duration)
+	ConnectorCacheHit(source string)
+	ConnectorInFlight(source string, delta int)
+}
+
+// RunRequest is one run of one stored query. Args are bound in order, viewer values filled in;
+// ViewerID keys the cache per visitor when the query uses viewer parameters. CacheFor zero neither
+// reads nor fills the cache.
+type RunRequest struct {
+	Source   *store.ConnectorSource
+	Query    *store.DropQuery
+	DropID   string
+	Args     []any
+	ViewerID string
+	CacheFor time.Duration
+	Manager  bool
+	Info     RunInfo
+}
+
+// Answer is an encoded answer and when it was fetched; Body holds columns and rows, and the caller
+// adds the times.
+type Answer struct {
+	Body        []byte
+	FetchedAt   time.Time
+	CachedUntil time.Time
+}
+
+// RateLimitError is a drop over its runs per minute on this replica.
+type RateLimitError struct{ RetryAfter time.Duration }
+
+func (e *RateLimitError) Error() string {
+	return fmt.Sprintf("connector: this drop ran too many queries; retry in %s", e.RetryAfter.Round(time.Second))
+}
+
+// ErrBusy is a source with every slot taken for longer than its timeout.
+var ErrBusy = errors.New("connector: the source is busy; retry shortly")
+
+// BusyRetryAfter is what a caller tells a client to wait after ErrBusy.
+const BusyRetryAfter = busyRetry
+
+// Invalidation is what an admin change does to every replica's state: a whole source (its pool, its
+// catalog and every answer) when SQLHash is empty, or one query's answers.
+type Invalidation struct {
+	SourceID string `json:"source"`
+	SQLHash  string `json:"hash,omitempty"`
+}
+
+type pool struct {
+	src       Source
+	updatedAt time.Time
+	slots     chan struct{}
+	inFlight  int
+	lastUsed  time.Time
+	retired   bool
+}
+
+type catalogEntry struct {
+	updatedAt time.Time
+	at        time.Time
+	cat       Catalog
+}
+
+type statKey struct {
+	drop, source, hash string
+	day                string
+}
+
+// Runtime is one replica's connectors: pools per source, the answer cache, slots and run budgets,
+// and run counters (design sections 10 and 11).
+type Runtime struct {
+	cfg    RuntimeConfig
+	sealer *Sealer
+	stats  StatsStore
+	now    func() time.Time
+	log    *slog.Logger
+	m      Metrics
+
+	cache *lru.LRU[*Answer]
+	sf    singleflight.Group
+
+	mu       sync.Mutex
+	pools    map[string]*pool
+	catalogs map[string]catalogEntry
+	// lastCatalogs keeps every source's last catalog read, however old and whatever ForgetCatalog
+	// did, for a re-check whose fresh read fails (grants addendum 5).
+	lastCatalogs map[string]catalogEntry
+	gens         map[string]uint64 // by source id, and by source id + "|" + hash
+	epoch        uint64            // bumped when notifications may have been missed
+	budget       map[string][]time.Time
+	counters     map[statKey]*store.QueryStat
+	lastPrune    time.Time
+}
+
+// NewRuntime builds a replica's runtime. Close it at shutdown.
+func NewRuntime(cfg RuntimeConfig, stats StatsStore, now func() time.Time, log *slog.Logger, m Metrics) (*Runtime, error) {
+	sealer, err := NewSealer(cfg.Secrets)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Getenv == nil {
+		cfg.Getenv = os.Getenv
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if log == nil {
+		log = slog.Default()
+	}
+	if cfg.CacheBytes <= 0 {
+		cfg.CacheBytes = 64 << 20
+	}
+	return &Runtime{cfg: cfg, sealer: sealer, stats: stats, now: now, log: log, m: m,
+		cache: lru.New(cfg.CacheBytes, func(a *Answer) int64 { return int64(len(a.Body)) + 64 }),
+		pools: map[string]*pool{}, catalogs: map[string]catalogEntry{}, gens: map[string]uint64{},
+		budget: map[string][]time.Time{}, counters: map[statKey]*store.QueryStat{}}, nil
+}
+
+// Sealer is the runtime's sealer, for the admin service's writes.
+func (rt *Runtime) Sealer() *Sealer { return rt.sealer }
+
+// Close closes every pool.
+func (rt *Runtime) Close() {
+	rt.mu.Lock()
+	var closing []Source
+	for id, p := range rt.pools {
+		if s := rt.retireLocked(id, p); s != nil {
+			closing = append(closing, s)
+		}
+	}
+	rt.mu.Unlock()
+	closeAll(closing)
+}
+
+// closeAll closes retired pools. It runs outside rt.mu: a pool's Close waits for its connections
+// to come back, and every run on every source takes rt.mu.
+func closeAll(srcs []Source) {
+	for _, s := range srcs {
+		_ = s.Close()
+	}
+}
+
+// acquire is the source's pool, opened or reopened when the source's row changed, with one more run
+// in flight. release must follow.
+func (rt *Runtime) acquire(ctx context.Context, src *store.ConnectorSource) (*pool, error) {
+	rt.mu.Lock()
+	p := rt.pools[src.ID]
+	if p != nil && p.updatedAt.Equal(src.UpdatedAt) {
+		p.inFlight++
+		p.lastUsed = rt.now()
+		rt.mu.Unlock()
+		return p, nil
+	}
+	rt.mu.Unlock()
+
+	d, ok := LookupDriver(src.Driver)
+	if !ok {
+		return nil, fmt.Errorf("connector: no driver %q in this build", src.Driver)
+	}
+	secret, err := ResolveSecret(src, rt.sealer, rt.cfg.Getenv)
+	if err != nil {
+		return nil, err
+	}
+	opened, err := d.Open(ctx, src.Config, secret, OpenOptions{MaxConns: src.MaxConcurrent, Timeout: src.Timeout})
+	if err != nil {
+		return nil, err
+	}
+	rt.mu.Lock()
+	var closing []Source
+	defer func() { closeAll(closing) }()
+	defer rt.mu.Unlock()
+	if cur := rt.pools[src.ID]; cur != nil {
+		if cur.updatedAt.Equal(src.UpdatedAt) {
+			// Another caller opened it first.
+			closing = append(closing, opened)
+			cur.inFlight++
+			cur.lastUsed = rt.now()
+			return cur, nil
+		}
+		if s := rt.retireLocked(src.ID, cur); s != nil {
+			closing = append(closing, s)
+		}
+	}
+	slots := max(src.MaxConcurrent, 1)
+	p = &pool{src: opened, updatedAt: src.UpdatedAt, slots: make(chan struct{}, slots), inFlight: 1, lastUsed: rt.now()}
+	rt.pools[src.ID] = p
+	return p, nil
+}
+
+// retireLocked takes p out of service and returns it for the caller to close after unlocking when
+// nothing uses it, or nil: then its last user closes it.
+func (rt *Runtime) retireLocked(id string, p *pool) Source {
+	if rt.pools[id] == p {
+		delete(rt.pools, id)
+	}
+	if p.retired {
+		return nil
+	}
+	p.retired = true
+	if p.inFlight == 0 {
+		return p.src
+	}
+	return nil
+}
+
+func (rt *Runtime) release(p *pool) {
+	rt.mu.Lock()
+	p.inFlight--
+	p.lastUsed = rt.now()
+	done := p.retired && p.inFlight == 0
+	rt.mu.Unlock()
+	if done {
+		_ = p.src.Close()
+	}
+}
+
+// With runs fn on the source's pooled connection and keeps the pool open until fn returns, through
+// a retire or an idle sweep in the meantime.
+func (rt *Runtime) With(ctx context.Context, src *store.ConnectorSource, fn func(Source) error) error {
+	p, err := rt.acquire(ctx, src)
+	if err != nil {
+		return err
+	}
+	defer rt.release(p)
+	return fn(p.src)
+}
+
+// Catalog is the source's catalog, read at most every ten minutes per replica.
+func (rt *Runtime) Catalog(ctx context.Context, src *store.ConnectorSource) (Catalog, error) {
+	rt.mu.Lock()
+	e, ok := rt.catalogs[src.ID]
+	rt.mu.Unlock()
+	if ok && e.updatedAt.Equal(src.UpdatedAt) && rt.now().Sub(e.at) < catalogTTL {
+		return e.cat, nil
+	}
+	var cat Catalog
+	err := rt.With(ctx, src, func(s Source) error {
+		var err error
+		cat, err = s.Catalog(ctx)
+		return err
+	})
+	if err != nil {
+		return Catalog{}, err
+	}
+	rt.mu.Lock()
+	e = catalogEntry{updatedAt: src.UpdatedAt, at: rt.now(), cat: cat}
+	rt.catalogs[src.ID] = e
+	if rt.lastCatalogs == nil {
+		rt.lastCatalogs = map[string]catalogEntry{}
+	}
+	rt.lastCatalogs[src.ID] = e
+	rt.mu.Unlock()
+	return cat, nil
+}
+
+// Probe signs in to a source that may not be saved yet and reads its catalog on a connection of its
+// own, closed after: nothing is pooled or cached.
+func (rt *Runtime) Probe(ctx context.Context, src *store.ConnectorSource) (Catalog, error) {
+	d, ok := LookupDriver(src.Driver)
+	if !ok {
+		return Catalog{}, fmt.Errorf("connector: no driver %q in this build", src.Driver)
+	}
+	secret, err := ResolveSecret(src, rt.sealer, rt.cfg.Getenv)
+	if err != nil {
+		return Catalog{}, err
+	}
+	opened, err := d.Open(ctx, src.Config, secret, OpenOptions{MaxConns: 1, Timeout: src.Timeout})
+	if err != nil {
+		return Catalog{}, err
+	}
+	defer func() { _ = opened.Close() }()
+	if err := opened.Ping(ctx); err != nil {
+		return Catalog{}, err
+	}
+	return opened.Catalog(ctx)
+}
+
+// LastCatalog is the last catalog this replica read for a source and when, whether or not it has
+// expired.
+func (rt *Runtime) LastCatalog(sourceID string) (Catalog, time.Time, bool) {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	e, ok := rt.lastCatalogs[sourceID]
+	return e.cat, e.at, ok
+}
+
+// ForgetCatalog drops a source's cached catalog, so Test connection reads it fresh.
+func (rt *Runtime) ForgetCatalog(sourceID string) {
+	rt.mu.Lock()
+	delete(rt.catalogs, sourceID)
+	rt.mu.Unlock()
+}
+
+// key is the cache and single-flight key: source, the generations that invalidation bumps, hash,
+// arguments and, for a query that uses viewer parameters, the visitor (design section 11.1).
+func (rt *Runtime) key(req RunRequest) (string, error) {
+	args, err := json.Marshal(req.Args)
+	if err != nil {
+		return "", err
+	}
+	rt.mu.Lock()
+	gs, gh, ep := rt.gens[req.Source.ID], rt.gens[req.Source.ID+"|"+req.Query.SQLHash], rt.epoch
+	rt.mu.Unlock()
+	viewer := ""
+	if len(req.Query.ViewerParams) > 0 {
+		viewer = req.ViewerID
+	}
+	return req.Source.ID + "|" + strconv.FormatUint(ep, 10) + "." + strconv.FormatUint(gs, 10) + "." + strconv.FormatUint(gh, 10) +
+		"|" + req.Query.SQLHash + "|" + viewer + "|" + string(args), nil
+}
+
+// Run answers a stored query from the cache or from the source (design sections 9 to 11).
+func (rt *Runtime) Run(ctx context.Context, req RunRequest) (*Answer, error) {
+	key, err := rt.key(req)
+	if err != nil {
+		return nil, err
+	}
+	if req.CacheFor > 0 {
+		// A hit is judged by this request's cache time, not by the one the answer was filled under:
+		// another drop, or another version, may share the entry and ask for a shorter one.
+		if a, ok := rt.cache.Get(key); ok && rt.now().Before(a.FetchedAt.Add(req.CacheFor)) {
+			rt.hit(req)
+			return &Answer{Body: a.Body, FetchedAt: a.FetchedAt, CachedUntil: a.FetchedAt.Add(req.CacheFor)}, nil
+		}
+	}
+	if req.CacheFor <= 0 {
+		if err := rt.spend(req.DropID); err != nil {
+			return nil, err
+		}
+		return rt.runOnce(ctx, req, key)
+	}
+	var mine atomic.Bool
+	// Only the request that runs the query spends the drop's budget: one that joins a run in
+	// flight costs the source nothing, as a cache hit does (spec 9 step 6).
+	ch := rt.sf.DoChan(key, func() (any, error) {
+		mine.Store(true)
+		if err := rt.spend(req.DropID); err != nil {
+			return nil, err
+		}
+		return rt.runOnce(context.WithoutCancel(ctx), req, key)
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		a := res.Val.(*Answer)
+		if !mine.Load() {
+			rt.hit(req) // joined a run another request started
+		}
+		return &Answer{Body: a.Body, FetchedAt: a.FetchedAt, CachedUntil: a.FetchedAt.Add(req.CacheFor)}, nil
+	case <-ctx.Done():
+		if !mine.Load() {
+			rt.hit(req)
+		}
+		return nil, ctx.Err()
+	}
+}
+
+func (rt *Runtime) hit(req RunRequest) {
+	rt.count(req, 0, true, nil)
+	if rt.m != nil {
+		rt.m.ConnectorCacheHit(req.Source.Name)
+	}
+}
+
+// spend takes one of the drop's runs for this minute (design section 9 step 6); a cache hit never
+// gets here.
+func (rt *Runtime) spend(dropID string) error {
+	max := rt.cfg.RunsPerMinutePerDrop
+	if max <= 0 {
+		return nil
+	}
+	now := rt.now()
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	kept := rt.budget[dropID][:0]
+	for _, t := range rt.budget[dropID] {
+		if now.Sub(t) < rateWindow {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) >= max {
+		rt.budget[dropID] = kept
+		return &RateLimitError{RetryAfter: rateWindow - now.Sub(kept[0])}
+	}
+	rt.budget[dropID] = append(kept, now)
+	return nil
+}
+
+// pruneBudgetsLocked forgets drops with no run in the window, so the map holds the drops running
+// now and not every drop the replica ever served.
+func (rt *Runtime) pruneBudgetsLocked(now time.Time) {
+	for id, ts := range rt.budget {
+		if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= rateWindow {
+			delete(rt.budget, id)
+		}
+	}
+}
+
+func (rt *Runtime) runOnce(ctx context.Context, req RunRequest, key string) (*Answer, error) {
+	start := rt.now()
+	p, err := rt.acquire(ctx, req.Source)
+	if err != nil {
+		rt.count(req, 0, false, err)
+		if rt.m != nil {
+			rt.m.ConnectorRun(req.Source.Name, "error", 0)
+		}
+		return nil, err
+	}
+	defer rt.release(p)
+	timer := time.NewTimer(req.Source.Timeout)
+	select {
+	case p.slots <- struct{}{}:
+		timer.Stop()
+	case <-timer.C:
+		rt.count(req, 0, false, ErrBusy)
+		if rt.m != nil {
+			rt.m.ConnectorRun(req.Source.Name, "busy", 0)
+		}
+		return nil, ErrBusy
+	case <-ctx.Done():
+		timer.Stop()
+		return nil, ctx.Err()
+	}
+	defer func() { <-p.slots }()
+	if rt.m != nil {
+		rt.m.ConnectorInFlight(req.Source.Name, 1)
+		defer rt.m.ConnectorInFlight(req.Source.Name, -1)
+	}
+	d, _ := LookupDriver(req.Source.Driver)
+	prepared, err := PreparedFrom(req.Query, d.Bind())
+	if err != nil {
+		rt.count(req, 0, false, err)
+		return nil, err
+	}
+	enc := newEncoder(req.Source.MaxBytes)
+	lim := Limits{MaxRows: req.Source.MaxRows, MaxBytes: req.Source.MaxBytes, Timeout: req.Source.Timeout}
+	err = p.src.Run(ctx, prepared, req.Args, lim, req.Info, enc)
+	took := rt.now().Sub(start)
+	rt.count(req, took, false, err)
+	if rt.m != nil {
+		rt.m.ConnectorRun(req.Source.Name, resultLabel(err), took)
+	}
+	if err != nil {
+		return nil, err
+	}
+	fetched := rt.now()
+	a := &Answer{Body: enc.body(), FetchedAt: fetched, CachedUntil: fetched.Add(req.CacheFor)}
+	if req.CacheFor > 0 {
+		// Stored under the key computed before the run: an invalidation since then bumped a
+		// generation, so this entry can never be found again (Review Focus 1).
+		if now, err := rt.key(req); err == nil && now == key {
+			rt.cache.Add(key, a)
+		}
+	}
+	return a, nil
+}
+
+func resultLabel(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, ErrTimeout):
+		return "timeout"
+	case errors.Is(err, ErrTooManyRows), errors.Is(err, ErrTooLarge):
+		return "too_large"
+	}
+	return "error"
+}
+
+// Invalidate applies an admin change on this replica.
+func (rt *Runtime) Invalidate(inv Invalidation) {
+	rt.mu.Lock()
+	if inv.SQLHash != "" {
+		rt.gens[inv.SourceID+"|"+inv.SQLHash]++
+		rt.mu.Unlock()
+		return
+	}
+	rt.gens[inv.SourceID]++
+	delete(rt.catalogs, inv.SourceID)
+	var closing Source
+	if p := rt.pools[inv.SourceID]; p != nil {
+		closing = rt.retireLocked(inv.SourceID, p)
+	}
+	rt.mu.Unlock()
+	if closing != nil {
+		_ = closing.Close()
+	}
+}
+
+// invalidateAll is what a lost listener connection does: notifications may have been missed, so
+// every answer and catalog is dropped.
+func (rt *Runtime) invalidateAll() {
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	rt.epoch++
+	rt.catalogs = map[string]catalogEntry{}
+}
+
+// sweep closes pools nobody has used for ten minutes (design section 10.2).
+func (rt *Runtime) sweep() {
+	now := rt.now()
+	rt.mu.Lock()
+	var closing []Source
+	for id, p := range rt.pools {
+		if p.inFlight == 0 && now.Sub(p.lastUsed) >= poolIdle {
+			if s := rt.retireLocked(id, p); s != nil {
+				closing = append(closing, s)
+			}
+		}
+	}
+	rt.pruneBudgetsLocked(now)
+	rt.mu.Unlock()
+	closeAll(closing)
+}
+
+// count adds a run or a hit to this replica's counters.
+func (rt *Runtime) count(req RunRequest, took time.Duration, hit bool, err error) {
+	now := rt.now().UTC()
+	k := statKey{drop: req.DropID, source: req.Source.ID, hash: req.Query.SQLHash, day: now.Format("2006-01-02")}
+	rt.mu.Lock()
+	defer rt.mu.Unlock()
+	s := rt.counters[k]
+	if s == nil {
+		day, _ := time.Parse("2006-01-02", k.day)
+		s = &store.QueryStat{DropID: k.drop, SourceID: k.source, SQLHash: k.hash, Day: day}
+		rt.counters[k] = s
+	}
+	if hit {
+		s.CacheHits++
+		return
+	}
+	s.Runs++
+	ms := took.Milliseconds()
+	s.TotalMS += ms
+	s.MaxMS = max(s.MaxMS, ms)
+	at := now
+	s.LastRunAt = &at
+	if err != nil {
+		s.Errors++
+		s.LastError = statError(err)
+	}
+}
+
+// statError is what the Queries list shows for a failed run: the database's message, or the
+// connector's own words. Never a parameter value.
+func statError(err error) string {
+	var se *SourceError
+	if errors.As(err, &se) {
+		return se.Msg
+	}
+	return err.Error()
+}
+
+// Flush writes the counters now; the server calls it on its way out, after the last request.
+func (rt *Runtime) Flush(ctx context.Context) { rt.flush(ctx) }
+
+// flush writes the counters in one call; on failure they stay for the next.
+func (rt *Runtime) flush(ctx context.Context) {
+	rt.mu.Lock()
+	if len(rt.counters) == 0 {
+		rt.mu.Unlock()
+		return
+	}
+	batch := rt.counters
+	rt.counters = map[statKey]*store.QueryStat{}
+	rt.mu.Unlock()
+	rows := make([]store.QueryStat, 0, len(batch))
+	for _, s := range batch {
+		rows = append(rows, *s)
+	}
+	if rt.stats == nil {
+		return
+	}
+	if err := rt.stats.AddStats(ctx, rows); err != nil {
+		rt.log.Warn("connector stats could not be written, keeping them for the next flush", "error", err)
+		rt.mu.Lock()
+		for k, s := range batch {
+			if cur := rt.counters[k]; cur != nil {
+				s.Runs += cur.Runs
+				s.CacheHits += cur.CacheHits
+				s.Errors += cur.Errors
+				s.TotalMS += cur.TotalMS
+				s.MaxMS = max(s.MaxMS, cur.MaxMS)
+				if cur.LastRunAt != nil {
+					s.LastRunAt = cur.LastRunAt
+					if cur.LastError != "" {
+						s.LastError = cur.LastError
+					}
+				}
+			}
+			rt.counters[k] = s
+		}
+		rt.mu.Unlock()
+	}
+}
+
+// FlushLoop writes counters every 30 seconds, closes idle pools, and once a day deletes counters
+// older than 90 days. It returns when ctx ends, after a last flush.
+func (rt *Runtime) FlushLoop(ctx context.Context) {
+	t := time.NewTicker(statsEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			rt.flush(context.WithoutCancel(ctx))
+			return
+		case <-t.C:
+			rt.flush(ctx)
+			rt.sweep()
+			if now := rt.now(); rt.stats != nil && now.Sub(rt.lastPrune) >= 24*time.Hour {
+				rt.lastPrune = now
+				if _, err := rt.stats.DeleteStatsBefore(ctx, now.Add(-statsKeep)); err != nil {
+					rt.log.Warn("old connector stats could not be deleted", "error", err)
+				}
+			}
+		}
+	}
+}

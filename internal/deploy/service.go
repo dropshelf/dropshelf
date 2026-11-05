@@ -4,11 +4,13 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/limits"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/slug"
@@ -28,13 +32,17 @@ var (
 	ErrTooLarge  = errors.New("deploy: zip exceeds the size limit")
 	ErrSlugTaken = errors.New("deploy: slug is taken")
 	ErrPending   = errors.New("deploy: a deploy is already in progress")
-	ErrSiteLimit = errors.New("deploy: site limit reached")
+	ErrDropLimit = errors.New("deploy: drop limit reached")
+	// ErrByteQuota refuses an upload or a publish that would take its owner past their storage quota:
+	// the bytes of their drops' current deploys plus what their uploads in flight have reserved. It is
+	// never returned bare; a refusal is a *QuotaError, which carries the numbers and matches this.
+	ErrByteQuota = errors.New("deploy: storage quota reached")
 	ErrForbidden = errors.New("deploy: not the owner")
-	// ErrSiteDeleted rejects a deploy for a site whose row has been deleted. It wraps store.ErrNotFound
+	// ErrDropDeleted rejects a deploy for a drop whose row has been deleted. It wraps store.ErrNotFound
 	// because that is what the slug resolves to now: the row is invisible to GetBySlug and the name is
 	// free again, so the not-found answer the API already gives an unknown slug, a 404, is the right one
 	// here too.
-	ErrSiteDeleted = fmt.Errorf("deploy: site has been deleted: %w", store.ErrNotFound)
+	ErrDropDeleted = fmt.Errorf("deploy: drop has been deleted: %w", store.ErrNotFound)
 	// ErrLeaseLost ends a run whose lease this replica could no longer renew. The deploy belongs to
 	// whoever claims the lapsed lease next, so this run stops rather than finishing work it no longer
 	// owns.
@@ -50,20 +58,43 @@ var (
 	// the retry lands somewhere that can serve it.
 	ErrDraining = errors.New("deploy: this replica is shutting down")
 	// ErrInvalidVisibility refuses a visibility that is not one of the three values.
-	ErrInvalidVisibility = errors.New("deploy: visibility must be public, private or restricted")
+	ErrInvalidVisibility = errors.New("deploy: visibility must be public, restricted or private")
+	// ErrPrivateOff refuses private while the instance has not turned it on (visibility.allowPrivate).
+	// It is an ErrInvalidVisibility, so every surface answers it as one, with its own sentence.
+	ErrPrivateOff error = privateOff{}
+	// ErrUnknownType refuses a create whose type is missing or not one of store.Types.
+	ErrUnknownType = fmt.Errorf("deploy: type must be one of: %s", strings.Join(store.Types, ", "))
+	// ErrTypeMismatch refuses a redeploy that names a type other than the drop's (design 2026-10-02
+	// section 4.2 rule 2).
+	ErrTypeMismatch = errors.New("deploy: a drop's type cannot change")
 	// ErrVersionGone refuses publishing a version whose objects the reaper has purged.
 	ErrVersionGone = errors.New("deploy: that version's files have been purged and it cannot be published")
 	// ErrAlreadyLive refuses publishing the version that is already live.
 	ErrAlreadyLive = errors.New("deploy: that version is already live")
 	// ErrNotAVersion refuses publishing a deploy that is neither ready nor superseded. In practice
 	// that is a failed one: a pending deploy answers ErrPending first, whatever it was asked for, and
-	// a live one answers ErrAlreadyLive unless the site points somewhere else, which is a row nothing
+	// a live one answers ErrAlreadyLive unless the drop points somewhere else, which is a row nothing
 	// is meant to leave behind.
 	ErrNotAVersion = errors.New("deploy: only a ready or superseded version can be published")
-	// ErrMoved is a publish whose conditional write did not fire: another writer moved the site or
+	// ErrMoved is a publish whose conditional write did not fire: another writer moved the drop or
 	// the version between the read and the write. The client's move is to look again and retry.
-	ErrMoved = errors.New("deploy: the site changed while publishing, look again and retry")
+	ErrMoved = errors.New("deploy: the drop changed while publishing, look again and retry")
 )
+
+// QuotaError is a storage quota refusal with the two numbers a member needs to act on it: the quota
+// that applied and how many bytes of it were already in use, which is the owner's live bytes and the
+// declared totals of their uploads in flight, less the drop being replaced. errors.Is matches it
+// against ErrByteQuota.
+type QuotaError struct {
+	Limit int64
+	Used  int64
+}
+
+func (e *QuotaError) Error() string {
+	return fmt.Sprintf("%s: %d of %d bytes in use", ErrByteQuota, e.Used, e.Limit)
+}
+
+func (e *QuotaError) Is(target error) bool { return target == ErrByteQuota }
 
 // defaultRunTimeout bounds one background deploy.
 const defaultRunTimeout = 15 * time.Minute
@@ -79,7 +110,7 @@ const defaultLeaseTTL = 2 * time.Minute
 // store misbehaving, and a List that hangs must not spend the row's time as well as its own.
 //
 // rowTimeout is granted per write and not once for the whole path, which is the same reasoning one
-// step smaller. The deploy row and the site row are written for different reasons, and a store slow
+// step smaller. The deploy row and the drop row are written for different reasons, and a store slow
 // enough to time out the first write is precisely the store the second has to survive: on a shared
 // budget the slug write would be handed a context that is already done, so database/sql would return
 // the deadline before the statement was sent and the name would stay taken. That is the one shape
@@ -99,6 +130,10 @@ const slugAttempts = 5
 
 // Service orchestrates spec section 9.1. Fields are set once, then Init is called.
 type Service struct {
+	// AllowPrivate lets a drop be made private (visibility.allowPrivate). Private is read everywhere
+	// from this release; writing it waits for the operator, so no replica of the release before, which
+	// reads private as restricted, meets a private row during a rolling upgrade.
+	AllowPrivate    bool
 	Store           store.Store
 	Blob            blob.Store
 	Uploader        *Uploader
@@ -109,12 +144,21 @@ type Service struct {
 	RunTimeout      time.Duration
 	Retention       retention.Rules
 	Slugs           *slug.Checker
-	MaxSitesPerUser int
-	SpoolDir        string
-	Now             func() time.Time
-	Log             *slog.Logger
-	Metrics         *obs.Metrics
-	OnChange        func(slug string)
+	MaxDropsPerUser int
+	// MaxLiveBytesPerUser is the instance's storage quota per member, zero meaning unlimited.
+	// Package limits answers what applies to one member, starting from it.
+	MaxLiveBytesPerUser int64
+	SpoolDir            string
+	Now                 func() time.Time
+	Log                 *slog.Logger
+	Metrics             *obs.Metrics
+	OnChange            func(slug string)
+	// OnServingChange, when set, is told after a version of a drop starts serving: a deploy going
+	// live or a kept version published, so its queries are re-checked (grants addendum 5).
+	OnServingChange func(dropID string)
+	// Queries checks and records a version's _dropshelf/queries.yaml (connectors design 2026-10-26
+	// section 8.3). Nil refuses the file: connectors are off on this instance.
+	Queries QueryChecker
 
 	// sem and wg are the run lifecycle. Both are only ever entered through admit, under mu, which is
 	// what lets Shutdown close admission and then wait without racing a registration.
@@ -148,19 +192,68 @@ func (s *Service) Init() {
 }
 
 type Request struct {
-	Principal     auth.Principal
-	Slug          string
-	Retention     string
-	Visibility    string // empty means public
-	Draft         bool   // publish=false on the wire: finish as ready, do not go live
+	Principal  auth.Principal
+	Slug       string
+	Type       string // a drop type, required on Create; on Redeploy empty or the drop's own
+	Retention  string
+	Visibility string // empty means public
+	// Name is the drop's name on Create: nil takes the page's title when the version goes live, a
+	// pointer to "" is "none" and keeps the page's title out (design 2026-10-18 section 2). Redeploy
+	// ignores it: a drop keeps its name across versions.
+	Name          *string
+	Draft         bool // publish=false on the wire: finish as ready, do not go live
 	Body          io.Reader
 	ContentLength int64
 	Source        string
 }
 
 type Result struct {
-	Site   *store.Site
+	Drop   *store.Drop
 	Deploy *store.Deploy
+	// Queries is the version's queries and their approvals; empty without a queries file.
+	Queries []connector.QueryState
+}
+
+// QueryChecker is what a deploy asks about a version's queries. connector.Checker implements it.
+type QueryChecker interface {
+	// Check parses and checks a queries file for a deploy by p to a drop with this visibility; dropID
+	// is "" for a new drop. A refusal is a *connector.CheckError, which the deploy answers as a
+	// ValidationError.
+	Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]connector.CheckedQuery, error)
+	// Record stores the version's queries and creates the approvals they lack, inside the deploy's
+	// transaction; by is the deployer.
+	Record(ctx context.Context, tx store.Store, dropID, deployID, by string, qs []connector.CheckedQuery, now time.Time) ([]connector.QueryState, error)
+	// PublishAllowed refuses publishing a version that runs a query under a restricted-only grant
+	// while the drop is visible to everyone.
+	PublishAllowed(ctx context.Context, drop *store.Drop, deployID string) error
+}
+
+// checkQueries reads and checks the version's queries file, if it carries one.
+func (s *Service) checkQueries(ctx context.Context, zr *zip.Reader, insp *Inspection, p auth.Principal, dropID, visibility string) ([]connector.CheckedQuery, error) {
+	if insp.QueriesIndex < 0 {
+		return nil, nil
+	}
+	if s.Queries == nil {
+		return nil, invalid("%s declares queries, but connectors are off on this instance; remove the file or ask an admin", connector.QueriesPath)
+	}
+	rc, err := zr.File[insp.QueriesIndex].Open()
+	if err != nil {
+		return nil, invalid("%s could not be read: %v", connector.QueriesPath, err)
+	}
+	defer func() { _ = rc.Close() }()
+	file, err := io.ReadAll(io.LimitReader(rc, connector.MaxQueriesBytes+1))
+	if err != nil {
+		return nil, invalid("%s could not be read: %v", connector.QueriesPath, err)
+	}
+	if len(file) > connector.MaxQueriesBytes {
+		return nil, invalid("%s is larger than 256 KiB", connector.QueriesPath)
+	}
+	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file)
+	var ce *connector.CheckError
+	if errors.As(err, &ce) {
+		return nil, invalid("%s", ce.Msg)
+	}
+	return qs, err
 }
 
 // Wait blocks until every admitted deploy is over: the background runs, and any request that has
@@ -314,7 +407,7 @@ func (s *Service) prepare(req Request) (*os.File, *zip.Reader, *Inspection, erro
 	return f, zr, insp, nil
 }
 
-// Create validates, spools, inspects and records a new site plus its pending deploy, then runs the
+// Create validates, spools, inspects and records a new drop plus its pending deploy, then runs the
 // upload in the background. Errors before the return leave no rows behind.
 func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	if err := s.admit(); err != nil {
@@ -330,53 +423,70 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if !store.ValidType(req.Type) {
+		return nil, ErrUnknownType
+	}
 	visibility := req.Visibility
 	if visibility == "" {
 		visibility = store.VisibilityPublic
 	}
-	if !store.ValidVisibility(visibility) {
-		return nil, ErrInvalidVisibility
+	if err := s.CheckVisibility(visibility); err != nil {
+		return nil, err
 	}
 	name := req.Slug
 	if name != "" {
 		if err := s.Slugs.Check(name); err != nil {
 			return nil, err
 		}
-		if _, err := s.Store.Sites().GetBySlug(ctx, name); err == nil {
+		if _, err := s.Store.Drops().GetBySlug(ctx, name); err == nil {
 			return nil, ErrSlugTaken
 		} else if !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 	}
-	if err := s.checkSiteLimit(ctx, s.Store, req.Principal, false); err != nil {
+	// Before the body is read the declared total is not known, so this pre-flight refuses only what
+	// is already refused whatever the zip holds: the drop cap, and a quota with nothing left.
+	if _, err := s.checkLimits(ctx, s.Store, req.Principal, charge{ownerID: req.Principal.UserID, countBytes: !req.Draft}, false); err != nil {
 		return nil, err
 	}
 	f, zr, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
 	}
+	c := charge{ownerID: req.Principal.UserID, bytes: insp.TotalDeclared, countBytes: !req.Draft}
+	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
+		discard(f)
+		return nil, err
+	}
+	queries, err := s.checkQueries(ctx, zr, insp, req.Principal, "", visibility)
+	if err != nil {
+		discard(f)
+		return nil, err
+	}
 
 	now := s.Now()
-	site := &store.Site{ID: ulid.Make().String(), OwnerID: req.Principal.UserID, Visibility: visibility, RetentionDays: policy.Days,
-		ExpiresAt: policy.ExpiresAt(now), CreatedAt: now, UpdatedAt: now}
-	lease := now.Add(s.LeaseTTL)
-	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,
-		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
+	drop := &store.Drop{Type: req.Type, ID: ulid.Make().String(), OwnerID: req.Principal.UserID, Visibility: visibility, RetentionDays: policy.Days,
+		ExpiresAt: policy.ExpiresAt(now), CreatedAt: now, UpdatedAt: now, Name: req.Name}
+	dep := s.pendingDeploy(drop.ID, req, insp, now)
 
+	var budget int64
+	var states []connector.QueryState
 	err = s.Store.Tx(ctx, func(tx store.Store) error {
-		// The pre-flight check above is a courtesy that rejects without reading the body. This one is
+		// The pre-flight checks above are a courtesy that rejects without writing anything. This one is
 		// the rule, and what makes it one is the owner lock it takes rather than the transaction it
-		// runs in: a plain COUNT under READ COMMITTED cannot see another request's uncommitted
+		// runs in: a plain COUNT or SUM under READ COMMITTED cannot see another request's uncommitted
 		// insert, so counting and inserting in one transaction let two concurrent requests both see
-		// room for the last site and both commit. store.SiteRepo.LockOwner says the rest.
-		if err := s.checkSiteLimit(ctx, tx, req.Principal, true); err != nil {
+		// room for the last drop, or the last bytes, and both commit. store.DropRepo.LockOwner says
+		// the rest.
+		var err error
+		if budget, err = s.checkLimits(ctx, tx, req.Principal, c, true); err != nil {
 			return err
 		}
 		created := false
 		for attempt := 0; attempt < slugAttempts; attempt++ {
-			site.Slug = name
-			if site.Slug == "" {
-				site.Slug = slug.Generate(rand.Reader)
+			drop.Slug = name
+			if drop.Slug == "" {
+				drop.Slug = slug.Generate(rand.Reader)
 			}
 			// The insert runs inside a savepoint, because on Postgres a failed statement aborts the
 			// transaction around it: without a boundary to roll back to, every attempt after the
@@ -384,7 +494,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 			// just generated, and the whole retry is dead code on that driver. That is a plain
 			// functional bug rather than a race, and it was invisible because the only driver any
 			// suite exercised was the one where a failed statement leaves the transaction usable.
-			err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Sites().Create(ctx, site) })
+			err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Drops().Create(ctx, drop) })
 			if err == nil {
 				created = true
 				break
@@ -405,6 +515,11 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 			}
 			return err
 		}
+		if len(queries) > 0 {
+			if states, err = s.Queries.Record(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, now); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if err != nil {
@@ -412,14 +527,57 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	ok = true
-	s.launch(*site, *dep, f, zr, insp, true, req.Draft)
-	return &Result{Site: site, Deploy: dep}, nil
+	s.launch(*drop, *dep, f, zr, insp, true, req.Draft, budget)
+	return &Result{Drop: drop, Deploy: dep, Queries: states}, nil
 }
 
-// Redeploy records a pending deploy for an existing site and runs it in the background.
-func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (*Result, error) {
-	if !access.CanManage(req.Principal, site) {
+// pendingDeploy is the row Create and Redeploy insert. A publishing upload reserves its declared
+// total against its owner's storage quota until its flip makes those bytes the current deploy's; a
+// draft makes nothing live, so it reserves nothing (design 2026-09-25 section 6.3).
+func (s *Service) pendingDeploy(dropID string, req Request, insp *Inspection, now time.Time) *store.Deploy {
+	lease := now.Add(s.LeaseTTL)
+	dep := &store.Deploy{ID: ulid.Make().String(), DropID: dropID, Status: store.DeployPending, Source: req.Source,
+		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
+	if !req.Draft {
+		dep.ReservedBytes = insp.TotalDeclared
+	}
+	return dep
+}
+
+// CheckVisibility is the one validation every surface runs on a visibility it was given: one of
+// the three values, and private only while the instance allows it.
+func (s *Service) CheckVisibility(v string) error {
+	if err := CheckVisibility(v); err != nil {
+		return err
+	}
+	if v == store.VisibilityPrivate && !s.AllowPrivate {
+		return ErrPrivateOff
+	}
+	return nil
+}
+
+// CheckVisibility says whether v is one of the three values.
+func CheckVisibility(v string) error {
+	if !store.ValidVisibility(v) {
+		return ErrInvalidVisibility
+	}
+	return nil
+}
+
+// Redeploy records a pending deploy for an existing drop and runs it in the background.
+func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (*Result, error) {
+	can, err := access.CanEdit(ctx, s.Store.Grants(), req.Principal, drop)
+	if err != nil {
+		return nil, err
+	}
+	if !can {
 		return nil, ErrForbidden
+	}
+	if req.Type != "" && !store.ValidType(req.Type) {
+		return nil, ErrUnknownType
+	}
+	if req.Type != "" && req.Type != drop.Type {
+		return nil, ErrTypeMismatch
 	}
 	if err := s.admit(); err != nil {
 		return nil, err
@@ -430,82 +588,184 @@ func (s *Service) Redeploy(ctx context.Context, site *store.Site, req Request) (
 			s.release()
 		}
 	}()
-	// The caller's copy of the site says nothing about a delete that landed after it read the row, and
-	// callers do hold old copies: the site host resolves through a five second slug cache. So the row
-	// is re-read rather than trusted, before the body is, and a site that is gone is refused here.
-	if err := s.requireLive(ctx, site.ID); err != nil {
+	// The caller's copy of the drop says nothing about a delete that landed after it read the row, and
+	// callers do hold old copies: the drop host resolves through a five second slug cache. So the row
+	// is re-read rather than trusted, before the body is, and a drop that is gone is refused here.
+	if err := s.requireLive(ctx, drop.ID); err != nil {
+		return nil, err
+	}
+	// The same two checks Create makes, against the drop's owner rather than the caller, which for
+	// anyone but an admin is the same member. There is no drop count here, because the drop exists;
+	// the drop's own current bytes are not counted against it, because the new version replaces them.
+	c := charge{ownerID: drop.OwnerID, dropID: drop.ID, countBytes: !req.Draft}
+	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
 		return nil, err
 	}
 	f, zr, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
 	}
-	now := s.Now()
-	lease := now.Add(s.LeaseTTL)
-	dep := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: req.Source,
-		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
-	if err := s.Store.Deploys().Create(ctx, dep); err != nil {
+	c.bytes = insp.TotalDeclared
+	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
 		discard(f)
-		if errors.Is(err, store.ErrConflict) {
-			return nil, ErrPending
+		return nil, err
+	}
+	queries, err := s.checkQueries(ctx, zr, insp, req.Principal, drop.ID, drop.Visibility)
+	if err != nil {
+		discard(f)
+		return nil, err
+	}
+	now := s.Now()
+	dep := s.pendingDeploy(drop.ID, req, insp, now)
+	// The insert runs in a transaction for the owner lock alone: the quota check has to exclude
+	// another request's for as long as it takes this one to write the reservation it admitted.
+	var budget int64
+	var states []connector.QueryState
+	err = s.Store.Tx(ctx, func(tx store.Store) error {
+		var err error
+		if budget, err = s.checkLimits(ctx, tx, req.Principal, c, true); err != nil {
+			return err
 		}
+		if err := tx.Deploys().Create(ctx, dep); err != nil {
+			if errors.Is(err, store.ErrConflict) {
+				return ErrPending
+			}
+			return err
+		}
+		if len(queries) > 0 {
+			if states, err = s.Queries.Record(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		discard(f)
 		return nil, err
 	}
 	ok = true
-	s.launch(*site, *dep, f, zr, insp, false, req.Draft)
-	return &Result{Site: site, Deploy: dep}, nil
+	s.launch(*drop, *dep, f, zr, insp, false, req.Draft, budget)
+	return &Result{Drop: drop, Deploy: dep, Queries: states}, nil
 }
 
-// requireLive reads the site row and rejects a deploy for one that is gone. A soft-deleted row and a
-// row the reaper has already removed are the same answer: the slug no longer names a site, and objects
+// requireLive reads the drop row and rejects a deploy for one that is gone. A soft-deleted row and a
+// row the reaper has already removed are the same answer: the slug no longer names a drop, and objects
 // written under its prefix from here on would be left with nothing to claim them by. The reaper covers
-// the other side of the same race, refusing to purge a site whose deploy is still in flight.
-func (s *Service) requireLive(ctx context.Context, siteID string) error {
-	cur, err := s.Store.Sites().Get(ctx, siteID)
+// the other side of the same race, refusing to purge a drop whose deploy is still in flight.
+func (s *Service) requireLive(ctx context.Context, dropID string) error {
+	cur, err := s.Store.Drops().Get(ctx, dropID)
 	if errors.Is(err, store.ErrNotFound) {
-		return ErrSiteDeleted
+		return ErrDropDeleted
 	}
 	if err != nil {
 		return err
 	}
 	if cur.DeletedAt != nil {
-		return ErrSiteDeleted
+		return ErrDropDeleted
 	}
 	return nil
 }
 
-// checkSiteLimit refuses a request that would take an owner past MaxSitesPerUser.
+// charge is what one request would add to its owner's totals, and what checkLimits decides on.
+type charge struct {
+	// ownerID is whose caps apply: the drop's owner, which for a new drop is the caller.
+	ownerID string
+	// dropID is the existing drop the request writes to, empty for a new one. A new drop counts
+	// against the drop cap. An existing one does not, and its own bytes, current or reserved, are
+	// not counted against it, because the new version replaces them.
+	dropID string
+	// bytes is the declared total the request would make live, and countBytes says whether it
+	// counts at all: a draft makes nothing live, so it is never charged to the storage quota. Its
+	// publish is.
+	bytes      int64
+	countBytes bool
+}
+
+// effectiveLimits is the member's two caps, as package limits answers them from the instance's. A
+// zero means unlimited.
+func (s *Service) effectiveLimits(ctx context.Context, st store.Store, userID string) (maxDrops int, maxLive int64, err error) {
+	m, err := limits.ForMember(ctx, st, userID, limits.Member{MaxDrops: s.MaxDropsPerUser, MaxLiveBytes: s.MaxLiveBytesPerUser})
+	if err != nil {
+		return 0, 0, err
+	}
+	return m.MaxDrops, m.MaxLiveBytes, nil
+}
+
+// checkLimits refuses a request that would take an owner past their drop cap or their storage
+// quota, and returns the byte budget the upload may use, which bounds the running total during
+// inflation (Limits.QuotaBytes), or 0 for no bound. Admins are exempt from both.
+//
+// The used figure is the owner's live bytes plus the reservations of their uploads in flight, read
+// in one statement: store.DropRepo.SumUsedBytesByOwner says why one and not two.
 //
 // serialise says whether to lock the owner first, and it is the difference between the rule and a
-// courtesy. Inside the transaction that also inserts the site it is set, so this owner's
-// count-and-create is exclusive against another request's for the rest of that transaction. The
-// pre-flight call outside the transaction passes false, both because a lock there would be released
-// before the insert it is meant to cover and because the store refuses to take one outside a
-// transaction at all.
-func (s *Service) checkSiteLimit(ctx context.Context, st store.Store, p auth.Principal, serialise bool) error {
-	if s.MaxSitesPerUser <= 0 || p.Admin {
-		return nil // nothing is counted, so there is nothing to serialise either
+// courtesy. Inside the transaction that also inserts the drop or the pending deploy it is set, so
+// this owner's count-and-create and sum-and-reserve are exclusive against another request's for the
+// rest of that transaction. The pre-flight calls outside a transaction pass false, both because a
+// lock there would be released before the insert it is meant to cover and because the store refuses
+// to take one outside a transaction at all.
+//
+// The lock comes before the limits are read, and it is taken whatever they turn out to be, unlimited
+// included. A writer of a member's stored limits takes the same lock, and a limit read before the
+// lock is the one committed before a change that may be holding it: under Postgres READ COMMITTED the
+// check would wait for the change to commit and then decide on the figure it replaced, and a limit
+// that read as unlimited would not wait at all. So a publish on an instance with no quota takes the
+// owner lock too, which costs one member's concurrent publishes a short wait each.
+func (s *Service) checkLimits(ctx context.Context, st store.Store, p auth.Principal, c charge, serialise bool) (budget int64, err error) {
+	if p.Admin {
+		return 0, nil
 	}
 	if serialise {
-		if err := st.Sites().LockOwner(ctx, p.UserID); err != nil {
-			return err
+		if err := st.Drops().LockOwner(ctx, c.ownerID); err != nil {
+			return 0, err
 		}
 	}
-	n, err := st.Sites().CountLiveByOwner(ctx, p.UserID)
+	maxDrops, maxLive, err := s.effectiveLimits(ctx, st, c.ownerID)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if n >= s.MaxSitesPerUser {
-		return ErrSiteLimit
+	countDrops := maxDrops > 0 && c.dropID == ""
+	countBytes := maxLive > 0 && c.countBytes
+	if !countDrops && !countBytes {
+		return 0, nil
 	}
-	return nil
+	if countDrops {
+		n, err := st.Drops().CountLiveByOwner(ctx, c.ownerID)
+		if err != nil {
+			return 0, err
+		}
+		if n >= maxDrops {
+			return 0, ErrDropLimit
+		}
+	}
+	if !countBytes {
+		return 0, nil
+	}
+	used, err := st.Drops().SumUsedBytesByOwner(ctx, c.ownerID, c.dropID)
+	if err != nil {
+		return 0, err
+	}
+	// Written as a subtraction so that no sum can overflow: both figures are at most maxLive here.
+	if used >= maxLive || c.bytes > maxLive-used {
+		return 0, &QuotaError{Limit: maxLive, Used: used}
+	}
+	return maxLive - used, nil
+}
+
+// CanCreate is Create's pre-flight drop cap, for a caller that wants to refuse before any bytes are
+// sent: an upload ticket for a new drop. It reads the limits unlocked, as Create's own pre-flight
+// does, so it can only refuse early; Create still decides when the upload arrives. A draft counts no
+// bytes, so the storage quota is not part of it.
+func (s *Service) CanCreate(ctx context.Context, p auth.Principal) error {
+	_, err := s.checkLimits(ctx, s.Store, p, charge{ownerID: p.UserID}, false)
+	return err
 }
 
 // launch starts the background run. It is handed copies of the two rows rather than the pointers the
 // caller gets back in the Result, so nothing the run writes can race a handler still rendering them.
 // The run is already registered with the WaitGroup, by admit; there is no Add here, because an Add
 // this late could not be told apart from one racing Shutdown's Wait.
-func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew, draft bool) {
+func (s *Service) launch(drop store.Drop, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew, draft bool, budget int64) {
 	if s.Metrics != nil {
 		s.Metrics.DeployStarted()
 	}
@@ -516,20 +776,22 @@ func (s *Service) launch(site store.Site, dep store.Deploy, f *os.File, zr *zip.
 		// reported. The spool directory is emptied at startup, which bounds the leak.
 		defer func() { _ = os.Remove(f.Name()) }()
 		defer func() { _ = f.Close() }()
-		s.run(site, dep, zr, insp, isNew, draft)
+		s.run(drop, dep, zr, insp, isNew, draft, budget)
 	}()
 }
 
-func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew, draft bool) {
+func (s *Service) run(drop store.Drop, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew, draft bool, budget int64) {
 	start := s.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
 	defer cancel()
 	s.track(dep.ID, cancel)
 	defer s.untrack(dep.ID)
-	log := s.Log.With("site", site.Slug, "deploy", dep.ID)
+	log := s.Log.With("drop", drop.Slug, "deploy", dep.ID)
 
 	stopHeartbeat := s.heartbeat(ctx, cancel, dep.ID)
-	m, err := s.Uploader.Upload(ctx, zr, insp, site.ID, dep.ID, s.Limits)
+	limits := s.Limits
+	limits.QuotaBytes = budget
+	m, err := s.Uploader.Upload(ctx, zr, insp, drop.ID, dep.ID, limits)
 	// The lease vouches for work in progress, so it stops before the flip decides the outcome and
 	// long before this function can return: no renewal outlives the goroutine doing the uploading.
 	if lostLease := stopHeartbeat(); lostLease {
@@ -538,7 +800,7 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 		// one, so the outcome is decided here instead.
 		err = ErrLeaseLost
 	} else if err == nil {
-		err = s.flip(ctx, site.ID, dep.ID, m, draft)
+		err = s.flip(ctx, drop.ID, dep.ID, m, draft)
 	}
 	if err != nil && errors.Is(err, context.Canceled) {
 		// Only Shutdown cancels a run's context, so a bare "context canceled" in the row would name
@@ -552,13 +814,17 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 	}
 	if err != nil {
 		status = store.DeployFailed
-		s.fail(context.WithoutCancel(ctx), site.ID, dep.ID, isNew, err)
+		s.fail(context.WithoutCancel(ctx), drop.ID, dep.ID, isNew, err)
 		log.Warn("deploy failed", "error", err)
 	} else {
 		log.Info("deploy finished", "files", m.FileCount, "bytes", m.TotalBytes, "draft", draft)
 	}
 	if s.OnChange != nil {
-		s.OnChange(site.Slug)
+		s.OnChange(drop.Slug)
+	}
+	// A draft serves too, on its preview address (grants addendum 3), so ready is told as live is.
+	if (status == store.DeployLive || status == store.DeployReady) && s.OnServingChange != nil {
+		s.OnServingChange(drop.ID)
 	}
 	if s.Metrics != nil {
 		s.Metrics.DeployFinished(string(status), dep.Source, s.Now().Sub(start))
@@ -571,7 +837,7 @@ func (s *Service) run(site store.Site, dep store.Deploy, zr *zip.Reader, insp *I
 //
 // A lease that cannot be renewed is a lease this replica no longer holds. Once consecutive failures
 // have spanned the whole TTL the janitor is free to claim the deploy, so abandon is called and the
-// run stops rather than uploading on into a race for the site pointer. Any success resets the count:
+// run stops rather than uploading on into a race for the drop pointer. Any success resets the count:
 // what matters is an unbroken run of failures, not their total.
 func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, deployID string) func() bool {
 	hctx, cancel := context.WithCancel(ctx)
@@ -613,25 +879,25 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 }
 
 // flip is spec 9.1 step 9, with one branch for a draft (design 2026-09-14 section 6.2): the deploy
-// row is finished as ready and the site row is not touched at all, no pointer, no retention reset.
+// row is finished as ready and the drop row is not touched at all, no pointer, no retention reset.
 // The publishing branch is swap, which Publish shares.
 //
 // The order every writer that touches both rows keeps is set here and it is why this takes no locked
-// re-read of the site at the top: the deploy row comes before the site row. This does, the janitor's
-// failAbandoned does, and the reaper's whole-site purge does. Reversing it would put a flip and a
+// re-read of the drop at the top: the deploy row comes before the drop row. This does, the janitor's
+// failAbandoned does, and the reaper's whole-drop purge does. Reversing it would put a flip and a
 // janitor pass in a deadlock Postgres would have to break.
-func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest, draft bool) error {
+func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest, draft bool) error {
 	now := s.Now()
-	return s.Store.Tx(ctx, func(tx store.Store) error {
-		cur, err := tx.Sites().Get(ctx, siteID)
+	err := s.Store.Tx(ctx, func(tx store.Store) error {
+		cur, err := tx.Drops().Get(ctx, dropID)
 		if err != nil {
 			return err
 		}
 		if cur.DeletedAt != nil {
-			return errors.New("site was deleted while the deploy was running")
+			return errors.New("drop was deleted while the deploy was running")
 		}
 		// The row is re-read rather than trusted from memory: a lapsed lease lets the reaper mark this
-		// deploy failed and start removing its objects, and flipping a site onto that deploy would
+		// deploy failed and start removing its objects, and flipping a drop onto that deploy would
 		// point it at a prefix being emptied.
 		dep, err := tx.Deploys().Get(ctx, deployID)
 		if err != nil {
@@ -649,7 +915,7 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 			// The status the re-read above returned is checked by the statement that writes, for the
 			// reason the publishing branch checks it: this read takes no row lock on Postgres, so the
 			// janitor can fail and purge this deploy after it, and an unconditional write would hand a
-			// ready version back to a site whose objects are being emptied.
+			// ready version back to a drop whose objects are being emptied.
 			fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
 			if err != nil {
 				return err
@@ -659,22 +925,39 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 			}
 			return nil
 		}
+		// The visibility rule again, now: the drop may have been made public while this upload ran
+		// (connectors design 2026-10-26 section 6.2).
+		if s.Queries != nil {
+			var ce *connector.CheckError
+			if err := s.Queries.PublishAllowed(ctx, cur, dep.ID); errors.As(err, &ce) {
+				return errors.New(ce.Msg)
+			} else if err != nil {
+				return err
+			}
+		}
 		err = s.swap(ctx, tx, cur, dep, store.DeployPending, false, now)
 		if errors.Is(err, ErrMoved) {
 			// Either this deploy is no longer pending, its lease having lapsed and the janitor having
 			// failed it while this flip was committing, or the deploy this was superseding stopped
 			// being live under it, which is a publish that got in first. Both end the flip the same
 			// way, and both are a failure this run records rather than a second live deploy.
-			return errors.New("the site moved while this flip was committing: this deploy is no longer pending, or another writer published first")
+			return errors.New("the drop moved while this flip was committing: this deploy is no longer pending, or another writer published first")
 		}
 		return err
 	})
+	if err != nil || draft {
+		return err
+	}
+	// The version is live: it names a drop nobody has named (design 2026-10-18 section 2). The fill
+	// is its own write after the commit, as on Publish: a name is not worth failing a go-live over.
+	s.fillName(ctx, dropID, deployID, m.Title, m.Description, now)
+	return nil
 }
 
 // swap is the pointer swap a publishing flip and Publish share: the live deploy becomes superseded,
-// target becomes live, the site points at target, and the retention window is recomputed from a
+// target becomes live, the drop points at target, and the retention window is recomputed from a
 // read made after the pointer write. Every status write is conditional, from being the status the
-// caller read; a write that does not fire is ErrMoved. store.SiteRepo.SetCurrentDeploy says why the
+// caller read; a write that does not fire is ErrMoved. store.DropRepo.SetCurrentDeploy says why the
 // retention read has to follow the pointer write.
 //
 // The long version of that last sentence, because it is the finding this shape came from. Every
@@ -682,44 +965,44 @@ func (s *Service) flip(ctx context.Context, siteID, deployID string, m *Manifest
 // what internal/serve's pairing of a deploy read with a row read rests on. It used to be a whole-row
 // write from a copy re-read inside this transaction, on the reasoning that the re-read was enough;
 // it was not, because a re-read under Postgres READ COMMITTED takes no row lock, and a retention
-// change committing in the gap was written back over. A user was told a pin had succeeded and the
-// site expired on the schedule they had removed. So the pointer goes through SetCurrentDeploy, and
-// the expiry window is recomputed from a read made after that write rather than before it: that
-// statement takes the row's write lock, so a retention change either committed before it and is what
-// the read below returns, or waits for this transaction and applies on top of it. Either way the
-// last word is the user's.
+// change committing in the gap was written back over. A user was told a retention change had
+// succeeded and the drop expired on the schedule they had removed. So the pointer goes through
+// SetCurrentDeploy, and the expiry window is recomputed from a read made after that write rather
+// than before it: that statement takes the row's write lock, so a retention change either committed
+// before it and is what the read below returns, or waits for this transaction and applies on top of
+// it. Either way the last word is the user's.
 //
 // The pointer write also requires a live row, so a delete landing between the caller's check and
-// this fails with store.ErrNotFound instead of resurrecting the site. It never writes null: the site
+// this fails with store.ErrNotFound instead of resurrecting the drop. It never writes null: the drop
 // goes from no pointer to a pointer once, and from then on only ever to another version's id.
 //
 // unleased says the target must carry no lease that is still live, which a publish of a kept version
 // requires and a flip must not: a pending deploy holds the lease that says its upload is still its
 // replica's, and its own flip writes through it. store.DeployRepo.TransitionUnleased says the rest.
-func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, target *store.Deploy, from store.DeployStatus, unleased bool, now time.Time) error {
-	// Which deploy has to be superseded is read from the deploy rows rather than taken from the site
-	// row the caller read, and that is the difference between one live deploy per site and two. The
+func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, target *store.Deploy, from store.DeployStatus, unleased bool, now time.Time) error {
+	// Which deploy has to be superseded is read from the deploy rows rather than taken from the drop
+	// row the caller read, and that is the difference between one live deploy per drop and two. The
 	// caller's pointer is a copy: on Postgres the read that produced it took no row lock, so another
-	// publish can move the site between that read and this, and superseding what the copy names would
+	// publish can move the drop between that read and this, and superseding what the copy names would
 	// leave the other publish's deploy live beside this one. Both publishes then report success and
-	// the site has two live deploys, which internal/serve's pairing of a deploy read with a row read
+	// the drop has two live deploys, which internal/serve's pairing of a deploy read with a row read
 	// has no answer for.
 	//
 	// The deploy rows are where that exclusion can be enforced, because live is a status at most one
 	// of them holds and the write below is conditional on it. Two publishes inside each other's
 	// window aim at the same live row: one write fires, the other does not and is ErrMoved, and the
 	// caller looks again. It keeps the lock order every writer of both rows keeps, deploy row before
-	// site row, which a locked re-read of the site here would have reversed.
+	// drop row, which a locked re-read of the drop here would have reversed.
 	//
-	// It excludes while a site has a live deploy, which is from its first publication onwards and for
+	// It excludes while a drop has a live deploy, which is from its first publication onwards and for
 	// good, since the pointer never goes back to null. Before that there is no live row to exclude
 	// on, and the pointer write below is what excludes there instead.
-	deps, err := tx.Deploys().ListBySite(ctx, site.ID)
+	deps, err := tx.Deploys().ListByDrop(ctx, drop.ID)
 	if err != nil {
 		return err
 	}
 	// expectPrev is what the pointer write below is conditional on, and it comes from this list
-	// rather than from the site row the caller read. The two can disagree, because the site read is
+	// rather than from the drop row the caller read. The two can disagree, because the drop read is
 	// the older of the two and took no row lock: a publish committing between them leaves the
 	// caller's copy naming a deploy that is superseded now, while this list names the one that is
 	// live. Expecting the copy would refuse the write on exactly the interleaving the loop below has
@@ -755,7 +1038,7 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	// The lease condition is the reaper's claim excluded by the statement rather than by the read
 	// Publish made before it: the claim leases a row and leaves its status alone, so the status
 	// condition cannot see it and a claim committing after that read would otherwise take this write
-	// with it and point a site at a prefix already being emptied.
+	// with it and point a drop at a prefix already being emptied.
 	target.LeaseUntil = nil
 	var fired bool
 	if unleased {
@@ -769,42 +1052,91 @@ func (s *Service) swap(ctx context.Context, tx store.Store, site *store.Site, ta
 	if !fired {
 		return ErrMoved
 	}
-	// The pointer is the site's half of the one live deploy rule, and the half the deploy rows cannot
-	// supply: a site that has never published has no live row for the loop above to exclude on, so
-	// two swaps racing there, two publishes or a publish and the site's own first flip, meet nothing
+	// The pointer is the drop's half of the one live deploy rule, and the half the deploy rows cannot
+	// supply: a drop that has never published has no live row for the loop above to exclude on, so
+	// two swaps racing there, two publishes or a publish and the drop's own first flip, meet nothing
 	// until this statement. The expectation is nil for both of them, and a nil matches only a row
-	// that still points nowhere, so exactly one fires. store.SiteRepo.SetCurrentDeploy says how it
+	// that still points nowhere, so exactly one fires. store.DropRepo.SetCurrentDeploy says how it
 	// is compared.
-	fired, err = tx.Sites().SetCurrentDeploy(ctx, site.ID, target.ID, expectPrev, now)
+	fired, err = tx.Drops().SetCurrentDeploy(ctx, drop.ID, target.ID, expectPrev, now)
 	if err != nil {
 		return err
 	}
 	if !fired {
 		return ErrMoved
 	}
-	published, err := tx.Sites().Get(ctx, site.ID)
+	published, err := tx.Drops().Get(ctx, drop.ID)
 	if err != nil {
 		return err
 	}
-	return tx.Sites().SetRetention(ctx, site.ID, published.RetentionDays,
+	return tx.Drops().SetRetention(ctx, drop.ID, published.RetentionDays,
 		retention.FromDays(published.RetentionDays).ExpiresAt(now), now)
 }
 
 // Publish makes a kept version the live one (design 2026-09-14 section 6.3). A pending deploy
 // refuses it, as it refuses a delete: the flip that is coming would supersede whatever this made
 // live a moment later, and the conditional writes in swap are the backstop for the race this check
-// cannot see. The site row is re-read inside the transaction rather than trusted from the caller.
-func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string) error {
+// cannot see. The drop row is re-read inside the transaction rather than trusted from the caller.
+//
+// Publishing a draft or rolling back to a kept version makes bytes live that were never charged, so
+// it is checked against the owner's storage quota under the owner lock, in this transaction, the
+// way an upload is: the version's bytes replace the drop's current ones. p is for that check's
+// admin exemption alone. Publish authorises nothing; its caller has already decided the principal
+// may manage the drop.
+func (s *Service) Publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string) error {
 	now := s.Now()
+	err := s.publish(ctx, p, drop, deployID, now)
+	if err != nil {
+		return err
+	}
+	// The version is live: it names a drop nobody has named, as a flip does (design 2026-10-18
+	// section 2). The manifest is read after the commit and the fill is its own write: a name is not
+	// worth failing a publish over, so a manifest that cannot be read is logged and nothing else.
+	s.fillFromVersion(ctx, drop.ID, deployID, now)
+	return nil
+}
+
+// fillFromVersion reads a live version's manifest and fills the drop's NULL name and description
+// from the page's title and description it recorded.
+func (s *Service) fillFromVersion(ctx context.Context, dropID, deployID string, now time.Time) {
+	if s.Blob == nil {
+		return
+	}
+	o, err := s.Blob.Get(ctx, ManifestKey(dropID, deployID), blob.GetOptions{})
+	if err != nil {
+		s.Log.Warn("manifest could not be read for the name fill", "drop", dropID, "deploy", deployID, "error", err)
+		return
+	}
+	defer func() { _ = o.Body.Close() }()
+	var m Manifest
+	if err := json.NewDecoder(o.Body).Decode(&m); err != nil {
+		s.Log.Warn("manifest could not be decoded for the name fill", "drop", dropID, "deploy", deployID, "error", err)
+		return
+	}
+	s.fillName(ctx, dropID, deployID, m.Title, m.Description, now)
+}
+
+// fillName fills the drop's NULL name and description from a live version's page, and logs a
+// failure rather than returning it.
+func (s *Service) fillName(ctx context.Context, dropID, deployID, title, description string, now time.Time) {
+	if title == "" && description == "" {
+		return
+	}
+	if err := s.Store.Drops().FillNameDescription(ctx, dropID, title, description, now); err != nil && s.Log != nil {
+		s.Log.Warn("the name fill failed", "drop", dropID, "deploy", deployID, "error", err)
+	}
+}
+
+func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string, now time.Time) error {
 	err := s.Store.Tx(ctx, func(tx store.Store) error {
-		cur, err := tx.Sites().Get(ctx, site.ID)
+		cur, err := tx.Drops().Get(ctx, drop.ID)
 		if err != nil {
 			return err
 		}
 		if cur.DeletedAt != nil {
-			return ErrSiteDeleted
+			return ErrDropDeleted
 		}
-		deps, err := tx.Deploys().ListBySite(ctx, site.ID)
+		deps, err := tx.Deploys().ListByDrop(ctx, drop.ID)
 		if err != nil {
 			return err
 		}
@@ -820,7 +1152,7 @@ func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string
 		switch {
 		case target == nil:
 			return store.ErrNotFound
-		case target.PurgedAt != nil:
+		case target.PurgedAt != nil, target.PurgingAt != nil:
 			return ErrVersionGone
 		// A lease on a version that is not pending is the reaper holding it for purging, and by the
 		// time purged_at is written its objects are already gone. So the claim is what this refuses
@@ -836,13 +1168,53 @@ func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string
 		case target.Status != store.DeployReady && target.Status != store.DeploySuperseded:
 			return ErrNotAVersion
 		}
+		// A version that runs a query under a restricted-only grant cannot go live on a drop visible
+		// to everyone, whenever it was deployed (grants addendum 10).
+		if s.Queries != nil {
+			var ce *connector.CheckError
+			if err := s.Queries.PublishAllowed(ctx, cur, target.ID); errors.As(err, &ce) {
+				return invalid("%s", ce.Msg)
+			} else if err != nil {
+				return err
+			}
+		}
+		c := charge{ownerID: cur.OwnerID, dropID: cur.ID, bytes: target.TotalBytes, countBytes: true}
+		if _, err := s.checkLimits(ctx, tx, p, c, true); err != nil {
+			return err
+		}
 		return s.swap(ctx, tx, cur, target, target.Status, true, now)
 	})
 	if err != nil {
 		return err
 	}
 	if s.OnChange != nil {
-		s.OnChange(site.Slug)
+		s.OnChange(drop.Slug)
+	}
+	if s.OnServingChange != nil {
+		s.OnServingChange(drop.ID)
+	}
+	return nil
+}
+
+// Delete soft-deletes a drop: the slug is free at once and the objects go on the reaper's next purge
+// pass. It refuses while a deploy is pending, as the API always has, because the upload would go on
+// writing objects under a drop the caller has been told is gone. Both the API and the operator
+// toolbox delete through here.
+func (s *Service) Delete(ctx context.Context, drop *store.Drop) error {
+	deps, err := s.Store.Deploys().ListByDrop(ctx, drop.ID)
+	if err != nil {
+		return err
+	}
+	for _, d := range deps {
+		if d.Status == store.DeployPending {
+			return ErrPending
+		}
+	}
+	if err := s.Store.Drops().SoftDelete(ctx, drop.ID, store.ReasonDeleted, s.Now()); err != nil {
+		return err
+	}
+	if s.OnChange != nil {
+		s.OnChange(drop.Slug)
 	}
 	return nil
 }
@@ -853,7 +1225,7 @@ func (s *Service) Publish(ctx context.Context, site *store.Site, deployID string
 // here has a budget of its own for that same reason, the slug write included; rowTimeout says why.
 // The order orphans nothing: a failed row with purged_at null is what the janitor's purge pass
 // claims, so an interrupted cleanup becomes its work rather than a leak.
-func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bool, cause error) {
+func (s *Service) fail(parent context.Context, dropID, deployID string, isNew bool, cause error) {
 	now := s.Now()
 	ctx, cancel := context.WithTimeout(parent, rowTimeout)
 	fresh, err := s.Store.Deploys().Get(ctx, deployID)
@@ -861,7 +1233,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		cancel()
 		// The row is the only thing that says this replica still owns the deploy, and the one shape
 		// that puts a live deploy on this path is a commit whose acknowledgement was lost. Without the
-		// row, deleting is a guess, and guessing wrong empties the prefix a site is serving. Nothing
+		// row, deleting is a guess, and guessing wrong empties the prefix a drop is serving. Nothing
 		// is touched instead: the row keeps its lease, the janitor claims it once that lapses, and its
 		// purge pass removes the objects this did not.
 		s.Log.Error("could not load deploy to record its failure, leaving it to the janitor", "deploy", deployID, "error", err)
@@ -879,16 +1251,16 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	uncertain := false
 	switch fresh.Status {
 	case store.DeployLive:
-		// The flip committed and then reported an error, so this deploy is what the site serves.
+		// The flip committed and then reported an error, so this deploy is what the drop serves.
 		// Neither its row nor the objects behind it are ours to remove.
 		published = true
 		s.Log.Warn("deploy reported a failure after it went live, leaving it alone", "deploy", deployID, "error", cause)
 	case store.DeploySuperseded:
 		// The same lost acknowledgement, one deploy later: this one's flip committed, and a redeploy
 		// published on top of it before this handler read the row. Superseded is a publication and
-		// not a failure, so the row is left alone for the same reason live is, and the site is left
+		// not a failure, so the row is left alone for the same reason live is, and the drop is left
 		// alone for a stronger one: a first deploy that reaches here having been superseded means
-		// somebody's later deploy is what the site serves, and the cleanup below would delete it.
+		// somebody's later deploy is what the drop serves, and the cleanup below would delete it.
 		published = true
 		s.Log.Warn("deploy reported a failure after it had been superseded by a later one, leaving it alone",
 			"deploy", deployID, "error", cause)
@@ -899,9 +1271,9 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// version is, and a Publish of this id later is what serves them. Deleting them would leave a
 		// ready row promising a version with no files behind it.
 		//
-		// published is set for the site as well, and that is deliberate rather than an accident of
-		// sharing a flag: a site holding a draft is not one this run may free, which is the same rule
-		// store.SiteRepo.SoftDeleteUnpublished states in its own condition.
+		// published is set for the drop as well, and that is deliberate rather than an accident of
+		// sharing a flag: a drop holding a draft is not one this run may free, which is the same rule
+		// store.DropRepo.SoftDeleteUnpublished states in its own condition.
 		published = true
 		s.Log.Warn("deploy reported a failure after it had finished as a draft, leaving it alone",
 			"deploy", deployID, "error", cause)
@@ -913,15 +1285,15 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// The objects are still this run's to remove, and the row is what says so rather than this
 		// handler guessing: failed is a status nothing turns back, and a deploy cannot have been live
 		// before it, because every write of failed is conditional on pending now. So a row that says
-		// failed has never been what a site serves.
+		// failed has never been what a drop serves.
 		s.Log.Warn("deploy was already marked failed, leaving the row as it stands", "deploy", deployID, "error", cause)
 	default:
 		fresh.Status = store.DeployFailed
 		fresh.Error = cause.Error()
 		fresh.FinishedAt = &now
 		fresh.LeaseUntil = nil
-		// The read above is outside any transaction, so the row can move between it and this write
-		// on either driver. The status it returned is therefore checked by the statement that
+		// The read above is outside any transaction, so the row can move between it and this write.
+		// The status it returned is therefore checked by the statement that
 		// writes, and a write that does not fire is the same lost acknowledgement one step later:
 		// the row is read again and the decision below is made from what it says now.
 		fired, err := s.Store.Deploys().Transition(ctx, fresh, store.DeployPending)
@@ -931,8 +1303,8 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 			// the re-read below is how it is read; an error has none, because the statement may have
 			// committed and lost its response. And the trouble that broke it is the same trouble that
 			// can have timed out this run's flip while the server committed it anyway, so the row this
-			// handler read as pending may say live now and the site may already point at it. Deleting
-			// the objects on that would empty the prefix a site is serving, which is the loss the rule
+			// handler read as pending may say live now and the drop may already point at it. Deleting
+			// the objects on that would empty the prefix a drop is serving, which is the loss the rule
 			// above exists for, so they are left alone and the janitor recovers them, which is what the
 			// janitor is for and which is safe now that its own write is conditional on the status it
 			// read.
@@ -946,12 +1318,12 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 			// used to omit: ClaimLapsedPending selects on status = 'pending', so it never claims this
 			// row, failAbandoned and the one SoftDeleteUnpublished it holds are therefore never reached
 			// for it, and the purge pass claims it instead as an unpurged failed deploy and removes the
-			// objects without touching the site.
+			// objects without touching the drop.
 			//
 			// So on that third state the slug is this handler's to free or nobody's: expires_at is null
-			// under a pinned policy and ClaimExpired selects on it, which leaves the user deleting the
-			// site by hand. That is why the write below is not gated on this arm, and the two statements
-			// quoted there are why gating it was never what kept the site safe.
+			// under a forever policy and ClaimExpired selects on it, which leaves the user deleting the
+			// drop by hand. That is why the write below is not gated on this arm, and the two statements
+			// quoted there are why gating it was never what kept the drop safe.
 			uncertain = true
 			s.Log.Error("could not record failed deploy, and an unknown outcome cleans up nothing: leaving the deploy to the janitor",
 				"deploy", deployID, "error", err)
@@ -961,7 +1333,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	}
 	cancel()
 	if isNew && !published {
-		// A site whose first deploy never landed has nothing to serve, so it frees its slug at once
+		// A drop whose first deploy never landed has nothing to serve, so it frees its slug at once
 		// rather than waiting for its retention window.
 		//
 		// It runs on a budget of its own, and for the same reason the object delete below does rather
@@ -975,7 +1347,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// Whether it published is the statement's own condition and not this handler's to decide,
 		// even with the switch above: the two are separate writes, so a redeploy can publish between
 		// them, and the status this run read says nothing about a deploy that is not this one. A
-		// false answer is a site that has published, which is a site nobody here may delete.
+		// false answer is a drop that has published, which is a drop nobody here may delete.
 		//
 		// An uncertain outcome reaches this too, and the two statements are what make that safe, so
 		// read them rather than the order they run in. The flip's pointer write is SET
@@ -985,19 +1357,18 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 		// first: the flip's pointer write matches no row, which is store.ErrNotFound, and its whole
 		// transaction rolls back, the deploy's live transition with it, so there is no publication to
 		// have deleted under. The flip first: current_deploy_id is set, this matches no row and
-		// reports false. Overlapping is those same two outcomes and not a third, because on Postgres
-		// the flip holds the site row's write lock from its pointer write through its commit, so this
-		// statement waits and then evaluates its condition against the row the flip left; on SQLite a
-		// write transaction is exclusive, so the two never overlap at all. There is no interleaving on
-		// either driver that ends with a soft-deleted site pointing at a live deploy.
+		// reports false. Overlapping is those same two outcomes and not a third, because the flip
+		// holds the drop row's write lock from its pointer write through its commit, so this statement
+		// waits and then evaluates its condition against the row the flip left. There is no
+		// interleaving that ends with a soft-deleted drop pointing at a live deploy.
 		slugCtx, slugCancel := context.WithTimeout(parent, rowTimeout)
-		freed, err := s.Store.Sites().SoftDeleteUnpublished(slugCtx, siteID, store.ReasonFailedFirstDeploy, now)
+		freed, err := s.Store.Drops().SoftDeleteUnpublished(slugCtx, dropID, store.ReasonFailedFirstDeploy, now)
 		slugCancel()
 		if err != nil {
-			s.Log.Error("could not soft-delete site after failed first deploy", "site", siteID, "error", err)
+			s.Log.Error("could not soft-delete drop after failed first deploy", "drop", dropID, "error", err)
 		} else if !freed {
-			s.Log.Warn("site was published or already gone by the time its first deploy failed, leaving it alone",
-				"site", siteID, "deploy", deployID)
+			s.Log.Warn("drop was published or already gone by the time its first deploy failed, leaving it alone",
+				"drop", dropID, "deploy", deployID)
 		}
 	}
 	if published || uncertain {
@@ -1017,7 +1388,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 	// uploading, and that run's flip is the one that finds it.
 	octx, ocancel := context.WithTimeout(parent, cleanupTimeout)
 	defer ocancel()
-	if err := DeleteDeployObjects(octx, s.Blob, siteID, deployID); err != nil {
+	if err := DeleteDeployObjects(octx, s.Blob, dropID, deployID); err != nil {
 		s.Log.Warn("cleanup after failed deploy incomplete, janitor will retry", "deploy", deployID, "error", err)
 	}
 }
@@ -1030,7 +1401,7 @@ func (s *Service) fail(parent context.Context, siteID, deployID string, isNew bo
 // A read that cannot be made answers yes, which is the same rule the caller's uncertain arm follows
 // and the conservative direction for the same reason: the row is the only thing that says whose the
 // objects are, so without it the answer is unknown, and an unknown outcome does not take the
-// destructive branch. Guessing wrong empties the prefix a site is serving, while answering this way
+// destructive branch. Guessing wrong empties the prefix a drop is serving, while answering this way
 // leaves the janitor a deploy it can claim once the lease lapses.
 func (s *Service) publishedSince(ctx context.Context, deployID string, cause error) bool {
 	again, err := s.Store.Deploys().Get(ctx, deployID)
@@ -1048,3 +1419,12 @@ func (s *Service) publishedSince(ctx context.Context, deployID string, cause err
 	// which its own case above already leaves alone, and pending back again is not reachable.
 	return false
 }
+
+// privateOff is ErrPrivateOff: one sentence a person reads in the 400, and an ErrInvalidVisibility
+// for every errors.Is that asks.
+type privateOff struct{}
+
+func (privateOff) Error() string {
+	return "Private is not turned on for this instance yet; an operator turns it on with visibility.allowPrivate."
+}
+func (privateOff) Unwrap() error { return ErrInvalidVisibility }

@@ -1,6 +1,6 @@
 // Package postgres implements store.Store on PostgreSQL 14 or later through pgx and database/sql.
-// Query strings are the driver's own; the SQLite driver is not shared, the conformance suite in
-// internal/store/storetest is what the two have in common.
+// The conformance suite in conformance_test.go is the specification of the interface it
+// implements.
 package postgres
 
 import (
@@ -30,6 +30,12 @@ type DB struct {
 	db *sql.DB
 	q  querier
 	tx *sql.Tx
+	// url is the connection string Open was given, for the bus's listener connection; channel is
+	// dropshelf_docs_<current_schema()>, read once at Open.
+	url     string
+	channel string
+	// connChannel carries connectors' invalidations: dropshelf_connectors_<schema>.
+	connChannel string
 }
 
 // Open connects and pings. The URL is passed to pgx as is, so sslmode, search_path and every other
@@ -49,21 +55,59 @@ func Open(url string) (*DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("postgres: ping: %w", err)
 	}
-	return &DB{db: db, q: db}, nil
+	var schema string
+	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("postgres: current schema: %w", err)
+	}
+	d := &DB{db: db, q: db, url: url, channel: "dropshelf_docs_" + schema, connChannel: "dropshelf_connectors_" + schema}
+	return d, nil
 }
+
+// DB is the underlying pool, for tests outside this package that need a raw statement.
+func (d *DB) DB() *sql.DB { return d.db }
 
 func (d *DB) Users() store.UserRepo          { return &users{q: d.q} }
 func (d *DB) Identities() store.IdentityRepo { return &identities{q: d.q} }
 
-// Sites tells the repository whether it is transaction-scoped, because SiteRepo.Update and
-// SiteRepo.LockOwner may only run inside a transaction. d.tx is non-nil exactly for the store Tx
+// Drops tells the repository whether it is transaction-scoped, because DropRepo.LockOwner may only
+// run inside a transaction. d.tx is non-nil exactly for the store Tx
 // hands its callback.
-func (d *DB) Sites() store.SiteRepo { return &sites{q: d.q, inTx: d.tx != nil} }
+func (d *DB) Drops() store.DropRepo { return &drops{q: d.q, inTx: d.tx != nil} }
 
-func (d *DB) Deploys() store.DeployRepo { return &deploys{q: d.q} }
-func (d *DB) Tokens() store.TokenRepo   { return &tokens{q: d.q} }
-func (d *DB) Grants() store.GrantRepo   { return &grants{q: d.q} }
-func (d *DB) Social() store.SocialRepo  { return &social{q: d.q} }
+func (d *DB) Deploys() store.DeployRepo             { return &deploys{q: d.q} }
+func (d *DB) Tokens() store.TokenRepo               { return &tokens{q: d.q} }
+func (d *DB) Grants() store.GrantRepo               { return &grants{q: d.q} }
+func (d *DB) OAuthGrants() store.OAuthGrantRepo     { return &oauthGrants{db: d} }
+func (d *DB) UploadTickets() store.UploadTicketRepo { return &uploadTickets{q: d.q} }
+func (d *DB) Social() store.SocialRepo              { return &social{q: d.q} }
+func (d *DB) Notifications() store.NotificationRepo { return &notifications{q: d.q} }
+func (d *DB) Quotas() store.QuotaRepo               { return &quotas{q: d.q} }
+
+func (d *DB) Docs() store.DocRepo              { return &docs{db: d} }
+func (d *DB) Files() store.FileRepo            { return &files{db: d} }
+func (d *DB) DropLimits() store.DropLimitsRepo { return &dropLimits{q: d.q} }
+func (d *DB) Connectors() store.ConnectorRepo  { return &connectors{q: d.q, channel: d.connChannel} }
+
+// NotifyChannel is the channel every document write announces itself on: dropshelf_docs_<schema>,
+// so an instance on public listens on dropshelf_docs_public and a test schema never hears another's.
+func (d *DB) NotifyChannel() string { return d.channel }
+
+// ConnectorsChannel is the channel admin changes to connectors are announced on, so every replica
+// drops what they invalidate (connectors design 2026-10-26 section 11.3).
+func (d *DB) ConnectorsChannel() string { return d.connChannel }
+
+// URL is the connection string Open was given, for the listener connection the bus opens outside
+// the pool.
+func (d *DB) URL() string { return d.url }
+
+// NotifyQueueUsage is pg_notification_queue_usage(): the fraction of the notification queue in use.
+// A stalled listener fills it, and then every write fails.
+func (d *DB) NotifyQueueUsage(ctx context.Context) (float64, error) {
+	var f float64
+	err := d.db.QueryRowContext(ctx, `SELECT pg_notification_queue_usage()`).Scan(&f)
+	return f, err
+}
 
 // Tx runs fn in a transaction at the default READ COMMITTED level, which the claim queries rely on.
 // A nested call reuses the enclosing transaction. A panicking callback is rolled back and re-panicked.
@@ -81,7 +125,7 @@ func (d *DB) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 			panic(p)
 		}
 	}()
-	scoped := &DB{db: d.db, q: tx, tx: tx}
+	scoped := &DB{db: d.db, q: tx, tx: tx, url: d.url, channel: d.channel, connChannel: d.connChannel}
 	if err := fn(scoped); err != nil {
 		_ = tx.Rollback()
 		return err
@@ -129,24 +173,18 @@ func (d *DB) Ping(ctx context.Context) error {
 
 func (d *DB) Close() error { return d.db.Close() }
 
-// Backup exists so the backup subcommand can type-assert for it on any store. Postgres has its own
-// tooling, and pretending otherwise would give operators a worse copy than pg_dump makes.
-func (d *DB) Backup(ctx context.Context, path string) error {
-	return errors.New("postgres: use pg_dump or a managed snapshot; dropshelf backup is for sqlite")
-}
-
 // isUnique detects unique-constraint violations, SQLSTATE 23505.
 func isUnique(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
-// isVersionConflict is a violation of deploys_site_version specifically. isUnique cannot tell the
+// isVersionConflict is a violation of deploys_drop_version specifically. isUnique cannot tell the
 // constraints apart, and the two mean opposite things: one is a user-facing state, the other is a
 // broken invariant that has to reach a log.
 func isVersionConflict(err error) bool {
 	var pg *pgconn.PgError
-	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "deploys_site_version"
+	return errors.As(err, &pg) && pg.Code == "23505" && pg.ConstraintName == "deploys_drop_version"
 }
 
 func notFoundIfNoRows(err error) error {
@@ -178,8 +216,8 @@ func affectedOrNotFound(res sql.Result) error {
 	return nil
 }
 
-// ms truncates to millisecond precision, the SQLite driver's precision, so both drivers store the
-// same instant for the same input and the keyset cursor built from updated_at compares exactly.
+// ms truncates to millisecond precision. It is the precision the store has always kept, and the
+// keyset cursor built from updated_at compares exactly because of it.
 func ms(t time.Time) time.Time { return t.UTC().Truncate(time.Millisecond) }
 
 func msPtr(t *time.Time) any {

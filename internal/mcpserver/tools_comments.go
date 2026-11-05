@@ -1,0 +1,155 @@
+package mcpserver
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// The review loop's tools (design 2026-10-24 section 7). Their flags are named for the case that is
+// not the default, because an input is a Go struct whose schema the SDK infers and an omitted bool is
+// false: resolve_comment with only a comment id resolves, and list_comments with only a slug lists
+// what is still unresolved.
+
+type listCommentsIn struct {
+	Slug   string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	All    bool   `json:"all,omitempty" jsonschema:"include resolved comments; only unresolved ones when omitted"`
+	Limit  int    `json:"limit,omitempty" jsonschema:"page size, 1 to 200; 50 when omitted"`
+	Cursor string `json:"cursor,omitempty" jsonschema:"the nextCursor of the previous page, for the page after it"`
+}
+
+type replyIn struct {
+	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	CommentID string `json:"comment_id" jsonschema:"the top-level comment to answer, as list_comments names it"`
+	Body      string `json:"body" jsonschema:"the reply, plain text; say what changed and in which version"`
+}
+
+type resolveIn struct {
+	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	CommentID string `json:"comment_id" jsonschema:"the top-level comment, as list_comments names it"`
+	Reopen    bool   `json:"reopen,omitempty" jsonschema:"reopen a resolved comment instead of resolving it"`
+}
+
+func commentPath(slugName, id string) string {
+	return dropPath(slugName) + "/comments/" + url.PathEscape(id)
+}
+
+func (s *server) listCommentsTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "list_comments", Description: "A drop's comments, oldest first, each with its replies, the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone.",
+		Annotations: readOnly}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in listCommentsIn) (*mcp.CallToolResult, any, error) {
+		tok, err := token(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		q := url.Values{}
+		if !in.All {
+			q.Set("openChangeRequests", "true")
+		}
+		if in.Cursor != "" {
+			q.Set("cursor", in.Cursor)
+		}
+		// The API checks the range, and its 400 is the tool error.
+		if in.Limit != 0 {
+			q.Set("limit", strconv.Itoa(in.Limit))
+		}
+		page, fail, err := s.readJSON(ctx, outer(req.Extra), tok, dropPath(in.Slug)+"/comments?"+q.Encode(), in.Slug)
+		if err != nil || fail != nil {
+			return fail, nil, err
+		}
+		items, _ := page["items"].([]any)
+		what := "comment"
+		if !in.All {
+			what = "open change request"
+		}
+		if len(items) != 1 {
+			what += "s"
+		}
+		// A page that is not the last says so, so its count is not read as the drop's.
+		next, _ := page["nextCursor"].(string)
+		where := in.Slug
+		if next != "" {
+			where = "this page of " + in.Slug
+		}
+		summary := fmt.Sprintf("%d %s on %s", len(items), what, where)
+		if next != "" {
+			summary += "; more with cursor " + next
+		}
+		return ok(summary, page), page, nil
+	})
+}
+
+func (s *server) replyToCommentTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a comment asked for, say what changed, then resolve_comment it.",
+		Annotations: write}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in replyIn) (*mcp.CallToolResult, any, error) {
+		tok, err := token(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		hdr := outer(req.Extra)
+		res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/comments", jsonBody(map[string]string{"body": in.Body, "parentId": in.CommentID}), "application/json")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusCreated {
+			fail, err := s.fail(ctx, hdr, tok, res, "")
+			return fail, nil, err
+		}
+		var out map[string]any
+		if err := decode(res, &out); err != nil {
+			return nil, nil, err
+		}
+		return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
+	})
+}
+
+func (s *server) resolveCommentTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "resolve_comment", Description: "Mark a change request resolved, or reopen it with reopen; other comments are conversation and are not resolved. Its author is told and can reopen it. The owner, an editor, an admin or the comment's author may do this.",
+		Annotations: idempotent}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in resolveIn) (*mcp.CallToolResult, any, error) {
+		tok, err := token(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		method, done := "PUT", "resolved"
+		if in.Reopen {
+			method, done = "DELETE", "reopened"
+		}
+		hdr := outer(req.Extra)
+		res, err := s.c.do(ctx, hdr, tok, method, commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusOK {
+			fail, err := s.fail(ctx, hdr, tok, res, "")
+			return fail, nil, err
+		}
+		var out map[string]any
+		if err := decode(res, &out); err != nil {
+			return nil, nil, err
+		}
+		return ok(fmt.Sprintf("comment %s on %s", done, in.Slug), out), out, nil
+	})
+}
+
+// unresolvedNote is the sentence deploy_site and get_drop end with when the drop has unresolved
+// comments, so an agent that touches a drop learns there is feedback waiting (design 2026-10-24
+// section 7.1), and nothing when there is none.
+func unresolvedNote(drop map[string]any) string {
+	social, _ := drop["social"].(map[string]any)
+	n, _ := social["openChangeRequests"].(float64)
+	switch {
+	case n == 1:
+		return " 1 open change request on this drop; list_comments reads them."
+	case n > 1:
+		return fmt.Sprintf(" %d open change requests on this drop; list_comments reads them.", int(n))
+	}
+	return ""
+}

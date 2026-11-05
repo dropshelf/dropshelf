@@ -12,7 +12,7 @@ import (
 
 // HeldBlob is an object store whose Put waits until the test lets it through, and can be made to
 // fail. Holding a deploy there holds it exactly where a real one spends its time, between the
-// pending row a request answers 202 with and the flip that points the site at it, and it holds it
+// pending row a request answers 202 with and the flip that points the drop at it, and it holds it
 // for as long as a test needs rather than for as long as a sleep guesses. Nothing else about the
 // deploy changes: the same uploader writes the same objects through the same flip once the hold is
 // released.

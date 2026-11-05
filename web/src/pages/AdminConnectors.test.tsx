@@ -1,0 +1,228 @@
+import { screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import { Route, Routes } from 'react-router'
+import AdminConnectors from './AdminConnectors'
+import { connectorServer, salesSource } from '../test/connectorServer'
+import { me } from '../test/fixtures'
+import { renderApp } from '../test/render'
+
+afterEach(() => vi.unstubAllGlobals())
+
+/** opened is the source overlay once its form is up: opened by its address it says it is loading first. */
+async function opened(name = 'sales') {
+  await screen.findByRole('button', { name: 'Test connection' })
+  return screen.getByRole('dialog', { name })
+}
+
+function page(route = '/admin/connectors') {
+  return renderApp(
+    <Routes>
+      <Route path="admin/connectors/*" element={<AdminConnectors />} />
+    </Routes>,
+    { route },
+  )
+}
+
+test('the Sources tab lists each source with its counts', async () => {
+  connectorServer({ sources: [salesSource(), salesSource({ id: 'SRC2', name: 'marketing', grants: [], usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 2, grantQueries: [] } })] })
+  page()
+  const table = await screen.findByRole('table', { name: 'Sources' })
+  const sales = within(table).getByRole('link', { name: 'sales' }).closest('tr') as HTMLElement
+  expect(within(sales).getByRole('link', { name: 'sales' })).toHaveAttribute('href', '/admin/connectors/sources/sales')
+  expect(within(sales).getByText('db.internal:5432/sales')).toBeInTheDocument()
+  expect(within(sales).getByRole('link', { name: '3 grants on sales' })).toHaveAttribute('href', '/admin/connectors/grants?source=sales')
+  expect(within(sales).getByRole('link', { name: '1 waiting on sales' })).toBeInTheDocument()
+  const mkt = within(table).getByRole('link', { name: 'marketing' }).closest('tr') as HTMLElement
+  expect(within(mkt).getByText(/Admins only/)).toBeInTheDocument()
+  expect(within(mkt).getByRole('link', { name: '2 errors today on marketing' })).toBeInTheDocument()
+  expect(screen.getByRole('tab', { name: /Queries, 1 waiting/ })).toBeInTheDocument()
+})
+
+test('a member who is not an admin gets Not found, and connectors off say so', async () => {
+  connectorServer({ me: { ...me } })
+  const { unmount } = page()
+  expect(await screen.findByText(/Nothing here/)).toBeInTheDocument()
+  unmount()
+  vi.unstubAllGlobals()
+  connectorServer({ enabled: false })
+  page()
+  expect(await screen.findByText('Connectors are off')).toBeInTheDocument()
+  expect(screen.queryByRole('tab', { name: 'Sources' })).not.toBeInTheDocument()
+})
+
+test('Add source tests the typed fields, adds the source and leads to Add grant', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ sources: [] })
+  page()
+  await user.click(await screen.findByRole('button', { name: 'Add source' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add source' })
+  expect(within(dialog).getByLabelText('Name')).toHaveFocus()
+  await user.type(within(dialog).getByLabelText('Name'), 'warehouse')
+  await user.type(within(dialog).getByLabelText('Host'), 'db.internal')
+  await user.type(within(dialog).getByLabelText('Database'), 'sales')
+  await user.type(within(dialog).getByLabelText('User'), 'dropshelf_reader')
+  await user.type(within(dialog).getByLabelText('Password'), 'hunter2')
+
+  await user.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+  expect(await within(dialog).findByText(/Connected as dropshelf_reader\. This role can read 214 tables and views\./)).toBeInTheDocument()
+  const tested = s.find('POST', '/api/v1/admin/connectors/test')[0]
+  expect(tested.url).toBe('/api/v1/admin/connectors/test')
+  expect(tested.body).toMatchObject({ driver: 'postgres', secret: 'hunter2', config: { host: 'db.internal', port: 5432, database: 'sales', user: 'dropshelf_reader' } })
+  expect(within(dialog).queryByText(/consider narrowing it/)).not.toBeInTheDocument()
+
+  await user.click(within(dialog).getByRole('button', { name: 'Add source' }))
+  expect(await screen.findByText('warehouse was added.')).toBeInTheDocument()
+  const added = screen.getByRole('dialog', { name: 'warehouse' })
+  const created = s.calls.find((c) => c.method === 'POST' && c.url === '/api/v1/admin/connectors')!
+  expect(created.body).toMatchObject({ name: 'warehouse', driver: 'postgres', secret: 'hunter2' })
+  expect(within(added).getByRole('heading', { name: 'warehouse' })).toBeInTheDocument()
+  expect(within(added).getByText('Admins only until you add a grant')).toBeInTheDocument()
+  await waitFor(() => expect(within(added).getByRole('button', { name: 'Add grant' })).toHaveFocus())
+  expect(within(added).getByText('Set')).toBeInTheDocument()
+  expect(within(added).queryByDisplayValue('hunter2')).not.toBeInTheDocument()
+})
+
+test('a new source names what is missing before adding', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ sources: [] })
+  page('/admin/connectors/new')
+  const dialog = await screen.findByRole('dialog', { name: 'Add source' })
+  await user.type(within(dialog).getByLabelText('Name'), 'warehouse')
+  await user.click(within(dialog).getByRole('button', { name: 'Add source' }))
+  expect(within(dialog).getByText('Add a host, a database, a user and a password first.')).toBeInTheDocument()
+  expect(within(dialog).getByLabelText('Host')).toHaveFocus()
+  expect(s.calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/admin/connectors')).toHaveLength(0)
+})
+
+test('editing a source saves Connection and Limits together and never the grants or a secret', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer()
+  page()
+  await user.click(await screen.findByRole('link', { name: 'sales' }))
+  const dialog = await opened()
+  expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveFocus()
+  expect(within(dialog).getByText('Postgres · db.internal:5432/sales')).toBeInTheDocument()
+  expect(within(dialog).getByText('Set')).toBeInTheDocument()
+  expect(within(dialog).getByText(/3 grants: Everyone, data-analytics and kari@example\.com\./)).toBeInTheDocument()
+  const save = within(dialog).getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  const rows = within(dialog).getByLabelText('Rows per answer')
+  await user.clear(rows)
+  await user.type(rows, '500')
+  expect(within(dialog).getByText('Unsaved changes to Limits.')).toBeInTheDocument()
+  await user.click(save)
+  expect(await within(dialog).findByText('Saved')).toBeInTheDocument()
+  const patch = s.find('PATCH', '/api/v1/admin/connectors/SRC1')[0]
+  expect(patch.body).toMatchObject({ maxRows: 500 })
+  expect(patch.body).not.toHaveProperty('grants')
+  expect(patch.body).not.toHaveProperty('secret')
+})
+
+test('testing an added source sends its typed fields over the saved one', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ test: { ok: false, error: 'password authentication failed for user "dropshelf_reader"' } })
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  const host = within(dialog).getByLabelText('Host')
+  await user.clear(host)
+  await user.type(host, 'db2.internal')
+  await user.click(within(dialog).getByRole('button', { name: 'Test connection' }))
+  expect(await within(dialog).findByText(/Could not connect to sales\./)).toBeInTheDocument()
+  expect(within(dialog).getByText('password authentication failed for user "dropshelf_reader"')).toBeInTheDocument()
+  const tested = s.find('POST', '/api/v1/admin/connectors/test')[0]
+  expect(tested.url).toBe('/api/v1/admin/connectors/test?source=SRC1')
+  expect(tested.body).toMatchObject({ config: { host: 'db2.internal' } })
+  expect(tested.body).not.toHaveProperty('secret')
+})
+
+test('closing with changes asks inside the window first', async () => {
+  const user = userEvent.setup()
+  connectorServer()
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  const rows = within(dialog).getByLabelText('Rows per answer')
+  await user.clear(rows)
+  await user.type(rows, '50')
+  await user.keyboard('{Escape}')
+  expect(within(dialog).getByText('Close without saving? Changes to Limits are not saved.')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Keep editing' })).toHaveFocus()
+  await user.click(within(dialog).getByRole('button', { name: 'Close without saving' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+test('deleting a source drops still read is refused before anything is asked', async () => {
+  const user = userEvent.setup()
+  connectorServer()
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
+  expect(within(dialog).getByText('sales is still in use.')).toBeInTheDocument()
+  expect(within(dialog).queryByRole('button', { name: 'Delete source' })).not.toBeInTheDocument()
+})
+
+test('deleting an unused source confirms inside the window and says so on the tab', async () => {
+  const user = userEvent.setup()
+  const unused = salesSource({ usage: { grants: 3, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } })
+  const s = connectorServer({ sources: [unused] })
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
+  expect(within(dialog).getByText('Delete sales?')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source' }))
+  expect(await screen.findByText('sales was deleted.')).toBeInTheDocument()
+  expect(s.find('DELETE', '/api/v1/admin/connectors/SRC1')).toHaveLength(1)
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+// Fable review of Tasks 14-15, finding 5: after Save the saved values are the new baseline.
+test('after Save the source window has nothing unsaved', async () => {
+  const user = userEvent.setup()
+  connectorServer()
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  const rows = within(dialog).getByLabelText('Rows per answer')
+  await user.clear(rows)
+  await user.type(rows, '500')
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(await within(dialog).findByText('Saved')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+test('an untouched new source closes without asking', async () => {
+  const user = userEvent.setup()
+  connectorServer({ sources: [] })
+  page('/admin/connectors/new')
+  await screen.findByRole('dialog', { name: 'Add source' })
+  await user.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+test('after a delete the focus moves to the next source, and Esc on the question returns to Delete source', async () => {
+  const user = userEvent.setup()
+  const unused = (id: string, name: string) => salesSource({ id, name, usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } })
+  connectorServer({ sources: [unused('S1', 'alpha'), unused('S2', 'beta'), unused('S3', 'gamma')] })
+  page('/admin/connectors/sources/beta')
+  const dialog = await opened('beta')
+  expect(dialog).toHaveAccessibleDescription(/Postgres · db\.internal:5432\/sales/)
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
+  await user.keyboard('{Escape}')
+  expect(within(dialog).getByRole('button', { name: 'Delete source…' })).toHaveFocus()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source' }))
+  expect(await screen.findByText('beta was deleted.')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('link', { name: 'gamma' })).toHaveFocus())
+})
+
+test('a source drops read lists them when asked to delete', async () => {
+  const user = userEvent.setup()
+  connectorServer()
+  page('/admin/connectors/sources/sales')
+  const dialog = await opened()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
+  expect(await within(dialog).findByText('sales-dashboard')).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Replace the password of sales' })).toBeInTheDocument()
+})

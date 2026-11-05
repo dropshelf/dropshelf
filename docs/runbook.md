@@ -1,17 +1,18 @@
 # dropshelf runbook
 
-Eight procedures, one per section. Each says what you would see, what to do, and how to confirm it
-worked. `docs/deployment.md` covers first-time setup and every configuration key.
+Eleven sections, one procedure or one reference each. Each procedure says what you would see, what
+to do, and how to confirm it worked. `docs/deployment.md` covers first-time setup and every
+configuration key.
 
 Two facts that come up in several of these, so they are stated once here.
 
-**`server.spoolDir` is emptied at every startup.** The spool directory, the SQLite database file and
-the `fs` blob root must therefore be three separate directories, and neither of the latter two may
-sit inside the spool. Validation refuses that nesting at startup and names the setting.
+**`server.spoolDir` is emptied at every startup.** The `fs` blob root may therefore not sit inside it.
+Validation refuses that nesting at startup and names the setting.
 
 **Requests are not logged.** Neither host class writes a line per request, so a 500 seen by a client
 may leave nothing at all in the container log. `/readyz` is the first thing to read when a whole
-class of requests is failing, and section 6 is about reading it.
+class of requests is failing, and section 6 is about reading it. Writes are the exception: each
+change that succeeds writes one event line, and section 11 is about reading those.
 
 ## 1. Rotating session secrets
 
@@ -125,9 +126,20 @@ point rather than a fault; observation 4's reading of what the pods hold applies
 
 **When.** Somebody has left, or an account is compromised. Disabling is dropshelf's own switch and
 does not touch the identity provider; if the account still exists there, deactivate it there too.
+Somebody who has left needs more than this: section 10 is the whole offboarding.
 
-**Do this.** Either turn on **Show all sites** in the dashboard header, find one of their sites, and
-use **Disable user** beside the owner's email, or call the API directly:
+**Do this.** From inside the cluster, with the operator toolbox in the server binary:
+
+```bash
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users disable <email>
+```
+
+It takes the address rather than an id, prints what it did and the 30 second bound below, and exits
+0. It exits 4 when the account is the last enabled admin, which nothing may disable, and 1 with
+`user <email>: not found` for an address nobody has signed in with. The toolbox acts with operator
+authority and needs no token.
+
+Or from anywhere, with an admin's token:
 
 ```bash
 curl -sS -X PATCH "https://drop.example.com/api/v1/admin/users/<id>" \
@@ -136,74 +148,96 @@ curl -sS -X PATCH "https://drop.example.com/api/v1/admin/users/<id>" \
 ```
 
 The token has to belong to an admin, since the admin flag comes from the owning user's row either
-way. The user id is the `owner.id` on any of their sites, from `GET /api/v1/sites?all=true`. The
-endpoint refuses an admin disabling their own account, since the last admin locking themselves out has
-no way back.
+way. The user id is in `GET /api/v1/admin/users`, or in `dropshelf users list --json`. The endpoint
+refuses an admin disabling their own account with 400, and disabling the last enabled admin with 409,
+because a locked-out instance has no way back in. The dashboard does the same through **Admin**, then
+**Users**, then **Disable** on the person's row, and still offers **Disable user** beside an owner in
+**Show all drops**.
 
 **What stops, and when.**
 
 | | When |
 | --- | --- |
-| The dashboard and the API, with a session cookie | At once on the replica that served the call, and within 30 seconds on the others. The control plane reads the user row on every request through a per-replica cache of 30 seconds, and this endpoint invalidates only its own replica's copy, so 30 seconds is the cross-replica bound. |
+| The dashboard and the API, with a session cookie | Through the API or the dashboard: at once on the replica that served the call, and within 30 seconds on the others. The control plane reads the user row on every request through a per-replica cache of 30 seconds, and the call invalidates only its own replica's copy, so 30 seconds is the cross-replica bound. Through the toolbox: within 30 seconds everywhere, because it runs in a process of its own and invalidates no replica's copy. |
 | Their personal access tokens | At once, on every replica. Token authentication reads the owner's row itself rather than through that cache. |
 | Signing in again | At once. Login refuses a disabled user with a 403 page. |
-| An existing visitor cookie on site hosts | Within half of `auth.session.ttl`, twelve hours by default. A site host trusts the cookie until it is renewed, and renewal is what re-reads the row and fails closed. |
-| Their sites | Never. Sites stay up and keep their retention. Delete them separately if that is what you want. |
+| An existing visitor cookie on drop hosts | Within 30 seconds, on every replica. The member's drop cookies are refused within thirty seconds too: a disable sets `users.sessions_valid_after` beside `disabled_at`, and every drop host checks it on every request, through a per-replica cache of 30 seconds that no call invalidates. |
+| Their drops | Never. Drops stay up and keep their retention. Transfer them or delete them separately if that is what you want. |
 
-**Confirm.** `GET /api/v1/admin/users/<id>` is not a route, so read the answer of the PATCH itself:
-`disabledAt` is a timestamp rather than null. In the dashboard, that person's next action answers
-401.
+**Confirm.** `dropshelf users list` marks the line `disabled`, and the **Users** screen shows the row
+as **Disabled**. The PATCH answers with the member, whose `disabledAt` is a timestamp rather than
+null. In the dashboard, that person's next action answers 401. The change is an event line,
+`user.disable`, section 11.
 
-**Re-enabling** is the same call with `{"disabled": false}`, which the dashboard does not offer in
-v0. It clears `disabled_at` and the account works again from the next request.
+**Re-enabling** is `dropshelf users enable <email>`, **Enable** on the row in **Users**, or the same
+PATCH with `{"disabled": false}`. It clears `disabled_at`, and the member can sign in again from the
+next request, within the same 30 second bound on other replicas. They do have to sign in again: the
+disable signed them out, and `users.sessions_valid_after`, which re-enabling leaves alone, keeps
+every cookie they held before it refused.
 
-## 3. Force-expiring a site
+## 3. Force-expiring a drop
 
 **When.** Something must stop being served sooner than its retention allows.
 
 **Sooner, but not now.** Set a one-day window, which recomputes `expires_at` from the moment of the
-call:
+call. From inside the cluster:
 
 ```bash
-curl -sS -X PATCH "https://drop.example.com/api/v1/sites/<slug>" \
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf retention <slug> 1d
+```
+
+or through the API:
+
+```bash
+curl -sS -X PATCH "https://drop.example.com/api/v1/drops/<slug>" \
   -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" \
   -d '{"retention":"1d"}'
 ```
 
-**Now.** Delete it:
+**Now.** Delete it. The toolbox asks for `--yes`, because the name is free the moment it answers:
 
 ```bash
-curl -sS -X DELETE "https://drop.example.com/api/v1/sites/<slug>" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf rm <slug> --yes
 ```
 
-That answers 204 immediately, and 409 while a deploy of that site is still running. The slug is free
-from that moment, because the unique index covers only undeleted rows.
+or:
 
-**Confirm.** The site's address stops serving within a minute: expiry is checked against `expires_at`
+```bash
+curl -sS -X DELETE "https://drop.example.com/api/v1/drops/<slug>" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+The API answers 204 immediately, and 409 while a deploy of that drop is still running; the toolbox
+exits 0, or 4 for that same running deploy. The slug is free from that moment, because the unique
+index covers only undeleted rows. Either form records who did it: an admin deleting someone else's
+drop, or the toolbox, is `admin.force_delete` in the event log, the owner's own delete is
+`drop.delete` (section 11).
+
+**Confirm.** The drop's address stops serving within a minute: expiry is checked against `expires_at`
 on every request, so it is exact on the replica that handles it and within the five second slug cache
-everywhere else. A deleted site's address answers a 404 page headed "This site was deleted" naming the
-date, for as long as the soft-deleted row survives, and the generic "No site at this address" page
-after the reaper has purged it. An expired site answers "This site expired" naming the date. Neither
+everywhere else. A deleted drop's address answers a 404 page headed "This drop was deleted" naming the
+date, for as long as the soft-deleted row survives, and the generic "No drop at this address" page
+after the reaper has purged it. An expired drop answers "This drop expired" naming the date. Neither
 page reloads itself.
 
 **What deleting does not do immediately.** The objects go on the reaper's next purge pass, which
 claims rows soft-deleted at least ten seconds ago, so files last a little longer than the serving
 does. If the point of the exercise is that the bytes are gone, watch
-`dropshelf_reaper_processed_total{step="purge"}` move, and remember that bucket versioning, if you
-enabled it, keeps its own copies.
+`dropshelf_reaper_processed_total{step="purge"}` move, or look for the reaper's `drop.purge` event
+line naming the drop (section 11), and remember that bucket versioning, if you enabled it, keeps its
+own copies.
 
-**A retention change is safe to send during a deploy** of the same site: it writes retention and
-nothing else, and the answer describes the site after the change, so a `currentDeploy` appearing in
+**A retention change is safe to send during a deploy** of the same drop: it writes retention and
+nothing else, and the answer describes the drop after the change, so a `currentDeploy` appearing in
 the response to a PATCH sent during a first deploy is that deploy having gone live rather than an
 error. On Postgres there is one narrow exception: a retention change committing inside the window of a
-deploy's flip transaction can be reverted by that flip, because the flip re-reads the site row under
-`READ COMMITTED` without a row lock. It cannot affect what the site serves, and sending the change
-again fixes it. SQLite is not exposed to it, its transactions being `BEGIN IMMEDIATE`.
+deploy's flip transaction can be reverted by that flip, because the flip re-reads the drop row under
+`READ COMMITTED` without a row lock. It cannot affect what the drop serves, and sending the change
+again fixes it.
 
 ## 4. A full spool directory
 
 **Symptoms.** Deploys fail with 500 and nothing else changes: `/healthz` is fine, the dashboard
-serves, existing sites serve, and reads all work. In the container log there is **nothing**, because
+serves, existing drops serve, and reads all work. In the container log there is **nothing**, because
 the errors behind that 500 (`deploy: read body: ...` from a failed write, or a failed
 `CreateTemp`) are not mapped to a status of their own and unmapped errors are answered 500 without a
 log line. `/readyz` answers 503 with `not ready: spool: ...` when the directory cannot take a file at
@@ -211,17 +245,17 @@ all, which is the case you can see from outside; a directory that is merely out 
 take the probe's empty file and pass.
 
 **Why it fills.** Every deploy spools its compressed upload and then the files it inflates. Four
-concurrent 100 MiB deploys is what the base's `emptyDir` `sizeLimit: 2Gi` is sized for. Two things
+concurrent 100 MiB deploys is what the chart's spool `emptyDir`, `sizeLimit: 2Gi`, is sized for. Two things
 change that arithmetic: raising `deploy.maxZipBytes` or `deploy.maxTotalBytes`, and raising
 `deploy.maxConcurrentDeploys`.
 
 **Do this.**
 
-- **Raise the volume** to match the limits you have set. In `deploy/k8s/base/deployment.yaml`:
+- **Raise the volume** to match the limits you have set, in your chart values:
 
   ```yaml
-  - name: spool
-    emptyDir:
+  volumes:
+    spool:
       sizeLimit: 4Gi
   ```
 
@@ -241,14 +275,14 @@ the readiness check writes one empty file, so it passes on a directory with a fe
 
 ## 5. A stuck pending deploy
 
-**Symptoms.** A site cannot be redeployed: every attempt answers 409 "Deploy in progress". The
-dashboard's row shows a site with no deploy serving, or an old one. Usually the replica that held the
+**Symptoms.** A drop cannot be redeployed: every attempt answers 409 "Deploy in progress". The
+dashboard's row shows a drop with no deploy serving, or an old one. Usually the replica that held the
 deploy died mid-flight.
 
 **How it resolves itself.** A pending deploy carries a lease it renews while it runs. Once
 `lease_until` has passed, the reaper's janitor step marks the deploy `failed` with the error
 `deploy abandoned: the replica running it stopped renewing its lease`, deletes the objects it had
-uploaded, and, if this was a brand-new site with nothing serving, soft-deletes the site row with the
+uploaded, and, if this was a brand-new drop with nothing serving, soft-deletes the drop row with the
 reason `failed_first_deploy`, which frees the slug. The window is `deploy.leaseTTL` (two minutes) plus
 up to one `reaper.interval` (one minute), so about three minutes at the defaults, not thirty.
 
@@ -266,9 +300,9 @@ error. The janitor is not per-replica work, so any healthy replica will do it: t
 replica can do is hold the lease until it lapses.
 
 **What the deploy's own failure looks like to the person who started it.** The dashboard has already
-left that page in most cases. A site whose *first* deploy was abandoned answers a 404 page headed
+left that page in most cases. A drop whose *first* deploy was abandoned answers a 404 page headed
 "Nothing was published here", not a holding page, because the server established that nothing is
-coming. A site that was already live goes on serving the version it had.
+coming. A drop that was already live goes on serving the version it had.
 
 ## 6. A replica that fails readiness
 
@@ -290,7 +324,7 @@ traffic of its own.
 | --- | --- |
 | `ready` | All three answered. |
 | `not ready: store: ...` | The metadata store did not answer a trivial query. Postgres unreachable, credentials wrong, connection pool exhausted. |
-| `not ready: blob: ...` | The object store did not answer for the container the objects live in: on `s3` a `HeadBucket` of `storage.s3.bucket`, on `fs` the driver's directories. A bucket name that is wrong, an endpoint that is not the bucket's, credentials that cannot reach it, or credentials without `s3:ListBucket`. |
+| `not ready: blob: ...` | The object store did not answer for the container the objects live in: on `s3` a `HeadBucket` of `storage.s3.bucket`, on `gcs` and `azure` a listing of one object under the prefix (`gcs: health: ...`, `azure: health: ...`), on `fs` the driver's directories. A bucket name that is wrong, an endpoint that is not the bucket's, credentials that cannot reach it, or credentials without `s3:ListBucket`. |
 | `not ready: spool: ...` | `server.spoolDir` could not take a file. The rest of the line is the syscall error, usually `permission denied` or `no such file or directory`. |
 | `not ready: shutting down` | The pod has had SIGTERM and is draining on purpose. |
 
@@ -306,8 +340,8 @@ bucket it asked about. One consequence to know before it surprises you: `HeadBuc
 
 **Store versus bucket.** They fail differently and are worth telling apart before you touch anything.
 A store failure takes the dashboard and the API with it, because every request reads the user row. A
-bucket failure leaves the control plane working and makes sites answer 503 on a cache miss, while a
-site whose objects are already in this replica's cache goes on serving. If several replicas fail at
+bucket failure leaves the control plane working and makes drops answer 503 on a cache miss, while a
+drop whose objects are already in this replica's cache goes on serving. If several replicas fail at
 once it is the dependency; if one fails it is that replica.
 
 **The restart trap, which is the one worth recognising on sight.** Symptoms: every deploy answers 500,
@@ -336,7 +370,7 @@ cache contents remain, the failure can instead name `clear`; a failed scratch-fi
 directory `is not writable`. The remedy is the same recreate.
 
 That target is `docker compose up -d --force-recreate --no-deps <the app service>` and then a wait on
-`/readyz`. It names no volume and removes none, so Postgres, MinIO, Dex and every deployed site are
+`/readyz`. It names no volume and removes none, so Postgres, MinIO, Dex and every deployed drop are
 untouched: only the container with the broken mount is replaced. A stack brought up on shifted ports
 needs the same `DROPSHELF_HOST_PORT` and `DROPSHELF_METRICS_HOST_PORT` here, because the new container
 republishes them.
@@ -349,7 +383,7 @@ the one for this.
 What each step was measured to do on the Compose stack before the disk-cache release, with the
 spool as the failing mount. A cache mount that is also unwritable now stops startup earlier:
 
-- `docker compose stop` followed by `start` reproduces the fault. `/healthz` answers 200, sites that
+- `docker compose stop` followed by `start` reproduces the fault. `/healthz` answers 200, drops that
   are already live go on serving, a deploy answers 500, and `/readyz` says
   `not ready: spool: open /tmp/dropshelf/.readyz-2881215967: permission denied`.
 - A plain `docker compose up -d` does **not** clear it. Compose finds a container whose configuration
@@ -374,26 +408,6 @@ cannot take a 100 MiB upload.
 **Back up first.** There are no down migrations, and every migration is compatible only with the
 previous minor release's binary.
 
-**SQLite.** `dropshelf backup <path>` runs `VACUUM INTO`, so it takes a consistent copy while the
-server is running:
-
-```bash
-kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf backup /data/backup-$(date +%F).db
-```
-
-`/data` is the persistent volume, which is the only writable place besides the spool and the cache
-directory, both of which are emptied at every startup so neither is the place for this. It prints
-`backup written to <path>`.
-
-**Getting the file off the cluster needs a second pod, not `kubectl cp`.** That command runs `tar`
-inside the container and this image has none, so it fails. Attach the same claim to a throwaway pod
-that does have a shell and copy from there, or take a volume snapshot through your storage class,
-which is the better answer where it exists.
-
-Restore by stopping the single replica, replacing the file, and starting it again:
-`kubectl -n dropshelf scale deployment/dropshelf --replicas=0`, put the file in place through that same
-second pod, then scale back to 1. Do not replace the file under a running process.
-
 **Postgres.** Standard tooling, from a machine that can reach the database:
 
 ```bash
@@ -403,9 +417,9 @@ pg_dump --format=custom --file=dropshelf-$(date +%F).dump "$DROPSHELF_DATABASE_U
 or a managed snapshot, which is usually the better answer. Restore with `pg_restore` into an empty
 database, point `database.url` at it, and start.
 
-**The bucket is the other half of the state,** and neither command above touches it. A metadata backup
-restored beside a bucket that has moved on gives you sites whose objects are gone and objects no row
-points at. If the organisation needs deleted or expired sites to be recoverable, enable bucket
+**The bucket is the other half of the state,** and the command above does not touch it. A metadata backup
+restored beside a bucket that has moved on gives you drops whose objects are gone and objects no row
+points at. If the organisation needs deleted or expired drops to be recoverable, enable bucket
 versioning or replication: dropshelf keeps nothing once the reaper has purged it.
 
 **Then the upgrade.** Change the image tag and apply:
@@ -415,8 +429,8 @@ kubectl -n dropshelf set image deployment/dropshelf dropshelf=ghcr.io/<owner>/dr
 kubectl -n dropshelf rollout status deployment/dropshelf
 ```
 
-or edit `newTag` in the Kustomize base's `images` block and `kubectl apply -k` the overlay, which is
-the version that stays in git.
+or `helm upgrade` to the chart version that carries the release, which is the version that stays in
+your values.
 
 With `autoMigrate: true` the new pods migrate at startup under a lock, so replicas starting together
 serialise. To keep migrations off the serving path, set `autoMigrate: false` and run them first, as a
@@ -455,15 +469,12 @@ spec:
             name: dropshelf-config
 ```
 
-On the `sqlite` overlay this has to mount the same `ReadWriteOnce` claim, so the Job and the
-Deployment cannot run at once: scale to zero, run the Job, scale back.
-
 **Confirm.** `kubectl rollout status` returns, every pod is ready, and the running version is what you
 asked for: `dropshelf_build_info{version="...",commit="..."}` on `/metrics`, or
-`kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf version`. Then deploy a small site and open
+`kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf version`. Then deploy a small drop and open
 it, because readiness proves the dependencies answer and not that the loop works.
 
-**Rolling back** is the previous image tag, and that is all: sites are immutable, so an older binary
+**Rolling back** is the previous image tag, and that is all: drops are immutable, so an older binary
 serves the same deploys. What does not roll back is the schema. Going back more than one minor version
 is not supported.
 
@@ -474,33 +485,37 @@ reachable through the Ingress. Everything is prefixed `dropshelf_`.
 
 | Metric | Labels | What it tells you |
 | --- | --- | --- |
-| `http_requests_total` | `host_class`, `method`, `code` | `host_class` is `control` or `site`. The first split to make on any incident. |
-| `http_request_duration_seconds` | `host_class`, `route` | `route` is the route pattern on the control plane and the constant `site` for every site host, so a slug never becomes a label. |
+| `http_requests_total` | `host_class`, `method`, `code` | `host_class` is `control` or `drop`. The first split to make on any incident. |
+| `http_request_duration_seconds` | `host_class`, `route` | `route` is the route pattern on the control plane and the constant `drop` for every drop host, so a slug never becomes a label. |
 | `cache_hits_total`, `cache_misses_total`, `cache_bytes`, `cache_objects` | `cache` = `object` or `manifest` | A hit ratio that collapses after a deploy is normal: deploys are immutable, so a new deploy is a new set of keys. `cache_bytes{cache="object"}` is indexed disk bytes under `cache.dir`; the manifest cache is memory. |
 | `cache_errors_total` | `cache`, `op` = `fill`, `open` or `evict` | Each cache-owned failure reported by the hook, including failures recovered within a request. A rising rate can mean more bucket traffic: see section 9. |
-| `blob_ops_total`, `blob_op_errors_total`, `blob_op_duration_seconds` | `op` | Bucket traffic and bucket failures. Errors here with readiness still green means intermittent. |
+| `blob_ops_total`, `blob_op_errors_total`, `blob_op_duration_seconds` | `op` | Bucket traffic and bucket failures, for whichever driver is configured; the log line's prefix (`s3:`, `gcs:`, `azure:`) names it. Errors here with readiness still green means intermittent. |
 | `deploys_total` | `status`, `source` | `source` is `web` for a session and `api` for a bearer token. |
 | `deploy_duration_seconds`, `deploys_in_flight` | | `deploys_in_flight` sitting at `deploy.maxConcurrentDeploys` is why clients are getting 503s. |
-| `sites_live` | | Live sites, refreshed once per reaper tick. |
-| `reaper_processed_total` | `step` = `expire`, `purge`, `janitor_failed`, `janitor_purged`, `superseded` | What the reaper actually did. |
+| `drops_live` | `type` | Live drops by type, refreshed once per reaper tick. The series exists from startup, at zero. |
+| `reaper_processed_total` | `step` = `expire`, `purge`, `janitor_failed`, `janitor_purged`, `superseded`, `oauth`, `uploads`, `files_pending` | What the reaper actually did. |
 | `reaper_errors_total` | | One increment per failing step per tick. |
 | `reaper_last_run_timestamp` | | Unix seconds of the last tick. |
 | `build_info` | `version`, `commit` | Which build is answering. |
+| `connector_runs_total` | `source`, `result` = `ok`, `timeout`, `too_large`, `busy`, `error` | Queries run against a connector source, cache hits not counted. `busy` means every connection was taken for longer than the source's timeout. |
+| `connector_run_duration_seconds` | `source` | How long the source took. |
+| `connector_cache_hits_total` | `source` | Answers served from a replica's memory. A low ratio against `runs_total` on a busy dashboard means its cache time is short. |
+| `connector_runs_in_flight` | `source` | Queries running now; at the source's `maxConcurrent` is when visitors start getting 503. |
 
 Three readings worth knowing before you need them.
 
 **A rising `reaper_errors_total`** means one or more reaper steps are failing every tick, and the
 steps are independent so the others still run. The consequence is not lost data but cleanup not done.
-An expired site still stops serving on time, because serving checks `expires_at` on every request
+An expired drop still stops serving on time, because serving checks `expires_at` on every request
 (section 3), and what the failing expire step withholds is the soft delete that follows: the row is
 not marked deleted, so its name is not freed for reuse and its objects are not eligible for the purge
-pass. Deleted sites' objects stay in the bucket for the same reason, and abandoned deploys go on
-holding their sites' pending slot, which is what users see as a lasting 409. The cause is almost
+pass. Deleted drops' objects stay in the bucket for the same reason, and abandoned deploys go on
+holding their drops' pending slot, which is what users see as a lasting 409. The cause is almost
 always the bucket refusing deletes or the store refusing writes. The step name is in the log line;
 `reaper_processed_total` tells you which steps are still completing. Note that a failure leaves the
 rows alone and the lease lapses, so the next sweep retries: a transient failure needs no intervention.
 
-**A flat `sites_live`** is ambiguous, and the ambiguity is the point. The gauge is written once per
+**A flat `drops_live`** is ambiguous, and the ambiguity is the point. The gauge is written once per
 reaper tick, so a genuinely quiet instance and a reaper that has stopped running look identical.
 Disambiguate with `reaper_last_run_timestamp`: if that is advancing, the flat gauge is real. If it is
 not, the loop has stopped and the gauge is stale, and so is every `reaper_processed_total`.
@@ -519,7 +534,7 @@ readiness itself, which Kubernetes is already watching.
 
 **Symptoms.** `dropshelf_cache_errors_total{cache="object"}` is rising on a replica. Repeated fill
 failures send misses through the bucket, so bucket gets (`dropshelf_blob_ops_total{op="get"}`) can
-rise while cache hits stay flat and latency rises. The cache itself cannot fail a site request:
+rise while cache hits stay flat and latency rises. The cache itself cannot fail a drop request:
 when it cannot supply a file, the handler streams from the bucket, whose own failures can still
 make a request fail. Readiness stays green on purpose when only the cache fails at runtime; removing
 a replica that can still serve from the bucket would reduce capacity. An unusable directory at
@@ -552,14 +567,220 @@ failed operation can also report a separate cleanup failure.
 - **An unwritable directory.** On the Compose stack this is the tmpfs restart trap of section 6,
   and the fix is `make compose-recreate`. On Kubernetes, check that the `cache` volume is mounted
   at `cache.dir` and that the pod's `fsGroup` is honoured by the volume's driver. The directory must
-  be separate from the spool and the blob root, with no overlap in either direction, and the SQLite
-  file may not sit inside it.
+  be separate from the spool and the blob root, with no overlap in either direction.
 - **A digest mismatch.** The cache refused bytes the bucket returned because they do not match the
   SHA-256 the deploy recorded. The handler then attempts to serve from the bucket anyway. Check the
-  object in the bucket against its manifest entry; if the bucket's copy is wrong, redeploy the site.
+  object in the bucket against its manifest entry; if the bucket's copy is wrong, redeploy the drop.
 
 **Confirm.** `dropshelf_cache_errors_total{cache="object"}` stops rising, indexed bytes grow again
 as new objects are cached, and `dropshelf_cache_hits_total{cache="object"}` moves with repeat traffic.
 The byte and object gauges refresh after a miss even when `Cache.Open` fails, so removals of stale
 entries and failed-publication cleanup are reflected; they still exclude in-flight and unindexed
 files and blocks held by open readers after eviction.
+
+## 10. Offboarding a member
+
+**When.** Somebody has left, and what they owned has to keep working under someone else.
+
+Every step below is the operator toolbox, from inside the cluster. The toolbox never migrates: on a
+database with no dropshelf tables, or one at an older migration than the binary expects, it changes
+nothing and exits 1 with a message that names the database, and the fix is to start the server on it
+or to run `dropshelf migrate` with the same `--config`.
+
+**Do this.**
+
+1. **Disable them,** which is section 2, and ends their sessions and tokens:
+
+   ```bash
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users disable leaver@example.com
+   ```
+
+2. **Give their drops to whoever looks after them now.** Every live drop moves, addresses, versions,
+   retention and visibility unchanged, one transfer at a time. The recipient has to have signed in
+   at least once, and their own drop cap and storage quota are not checked, because refusing an
+   offboarding halfway is worse than a recipient over quota: they keep what they were given, and
+   where a limit applies to them, only an upload that does not fit is refused.
+
+   ```bash
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users transfer \
+     leaver@example.com keeper@example.com
+   ```
+
+   It prints how many drops moved and their names. A failure partway stops there and prints the
+   drops that moved before it; running the same line again moves the rest, because it always starts
+   from what the leaver still owns.
+
+3. **Revoke their tokens.** Disabling already stops every one of them at once, because a bearer
+   request reads the owner's row. Revoking them as well means a later re-enable does not bring back
+   credentials that are sitting in a CI variable somewhere:
+
+   ```bash
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf tokens list --user leaver@example.com
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf tokens revoke <id>
+   ```
+
+   The first column of the listing is the id; run the second line once for each. The `odp_` and
+   eight characters beside it are how each token begins, which is how to find the CI variables and
+   scripts that used it.
+
+The dashboard does the first two steps from **Admin**, **Users**, with **Disable** and **Transfer
+all** on the leaver's row. The third has no screen: an admin without cluster access revokes each
+token with `DELETE /api/v1/admin/tokens/<id>`, which is the same write as the toolbox's and writes
+the same event line. The id is the `target` of the token's `token.create` line (section 11).
+
+**Confirm.** The toolbox's `users list` shows the leaver `disabled` with 0 drops and the keeper
+with theirs added, `list --owner leaver@example.com` prints nothing, and `tokens list --user
+leaver@example.com` prints nothing. The dashboard's **Users** screen says the same.
+
+Every step is an event line with `actor_kind=operator`, `source=cli` and the pod's hostname in
+`details.host`: `user.disable`, one `drop.transfer` per drop, and one `token.revoke` per token.
+Section 11 says where they go.
+
+## 11. Reading the event log
+
+Every change writes one log record with the message `event` at Info: from the API and the dashboard,
+from the operator toolbox, and from the reaper when it expires or purges a drop. All of them go to
+the container log with every other line. The toolbox is a process of its own that `kubectl exec`
+starts beside the server, with its own standard error, so it writes each event line twice: to that
+standard error, which comes back to your terminal, and to the server's, which is the container log.
+The second copy needs the toolbox to be able to open the server's standard error, which it can when
+both run as the same user, as they do in the image; where it cannot, the toolbox says nothing about
+it and the terminal's copy is the only one. There is no audit table: the log store is the history, and it keeps
+what its own retention keeps. `log.level: warn` or `error` drops these records along with the rest of
+Info, so an instance that needs the history runs at `info` or `debug`.
+
+**The fields.** These names and no others, from one helper, so a query written against one event
+works against all of them. A field with nothing to say is left off rather than written empty.
+
+| Field | What it holds |
+| --- | --- |
+| `event` | The event name, from the list below. |
+| `actor_kind` | `user` for a member, whether through a session or a token; `operator` for the toolbox; `system` for the reaper. |
+| `actor` | The member's user id. Absent for `operator` and `system`. |
+| `source` | `web` for a session, `api` for a bearer token, `cli` for the toolbox, `reaper` for the reaper. |
+| `target_kind` | `drop`, `user`, `token`, `grant` or `comment`. |
+| `target` | The drop's name, the user id, the token id, the invited address, or the comment id. |
+| `request_id` | The request's id. Absent outside HTTP. |
+| `ip` | The address the request came from. When the connection is from an address in `server.trustedProxies`, it is the rightmost `X-Forwarded-For` entry that is not itself a trusted proxy; otherwise the connection's own address, which behind an Ingress that is not listed there is the Ingress, not the person. Absent outside HTTP. |
+| `ua` | The request's `User-Agent`. Absent outside HTTP. |
+| `details` | A small object where the event has more to say, listed below. A toolbox write adds `host`, the pod's hostname. |
+
+The record also carries what every log line does, `time`, `level` and `msg`, and a `component`
+naming the part of the server that wrote it; query on `msg` and the fields above, not on
+`component`.
+
+**The events.**
+
+| Event | `details` |
+| --- | --- |
+| `drop.create`, `drop.deploy`, `drop.draft` | `deploy`, `version`. Written when the upload is accepted, so a deploy that then failed still has one. `drop.create` is a new drop, `drop.deploy` a new version of an existing one, `drop.draft` an upload kept as a draft. |
+| `drop.publish` | `deploy`, `version`: a draft or a kept version made live. |
+| `drop.rename` | `from`, `to`. The target is the new name. |
+| `drop.visibility`, `drop.retention` | `from`, `to`. |
+| `drop.db.wipe` | `collection` and `docs`, the number of documents deleted: an owner or admin emptying a collection of the drop database. |
+| `drop.file.delete` | `file`, `name` and `size`: an owner, editor or admin deleting a visitor's uploaded file from the dashboard. A visitor deleting their own file on the drop host is counted in metrics, not logged. |
+| `drop.delete` | `type` only: the owner deleting their own drop. |
+| `admin.force_delete` | `owner`, the owner's user id: an admin or the toolbox deleting a drop they do not own. |
+| `drop.transfer` | `from`, `to`, both user ids. A transfer of every drop is one of these per drop. |
+| `drop.expire`, `drop.purge` | `dropId`, the drop's id, and `expiresAt` or `reason`. Written by the reaper. |
+| `grant.add`, `grant.remove` | `drop`, the drop's name, and `role`, `viewer` or `editor`: a person added to, or removed from, a drop of either visibility. |
+| `grant.update` | `drop`, `from` and `to`, the old and new role: a person already added given another role. |
+| `comment.delete` | `author`, a user id, and `drop`, the drop's name: only when someone other than the author deletes a comment. |
+| `token.create`, `token.revoke` | `name` and `expiresAt` on a create. |
+| `user.disable`, `user.enable` | `email`. |
+
+Every `drop.*` event, and `admin.force_delete`, also carries `type`, the drop's type.
+
+A request that changes several things writes one record per change: a drop PATCH with a new name
+and a new retention writes `drop.rename` and `drop.retention`. Disabling a member who is already disabled, or
+enabling one who is not, changes nothing and writes none. Posting a comment, likes, bookmarks, bios and pictures are not
+events. A drop's name is freed by a delete and can be taken again, so the same `target` can name two
+drops over time; the reaper's records carry the drop's id in `details.dropId` for that reason, and for
+the others the time is what tells them apart.
+
+**Three queries.** Written against `kubectl logs`, which is enough when the pods still hold the
+lines; the same filters on the same fields work in whatever store the logs are shipped to, and that
+store is where anything older than the pods' current and previous containers lives. `--tail=-1` is
+needed because `kubectl logs` with a label selector otherwise prints only the last ten lines of each
+pod. With `log.format: text` the lines are `key=value`, and `grep` on the same fields does the job.
+
+```bash
+events() { # events <since> <jq condition>
+  kubectl -n dropshelf logs -l app.kubernetes.io/name=dropshelf --since="$1" --tail=-1 \
+    | jq -cR "fromjson? | select(.msg == \"event\" and ($2))"
+}
+
+# Who deleted lunch-votes, or whether it expired
+events 720h '.target == "lunch-votes" and (.event | IN("drop.delete", "admin.force_delete", "drop.expire"))'
+
+# Everything one member did in the last day; the id is in the toolbox's `users list --json`
+events 24h '.actor == "01J9ZK3Q8V6N2W4XJ5T7B0C1DE"'
+
+# Every operator write from inside the cluster in the last week
+events 168h '.actor_kind == "operator"'
+```
+
+An operator's record is in the log of the pod the toolbox ran in, and its `details.host` names that
+pod.
+
+## 12. Removing the demo drops
+
+A first install with `demo.install: true`, and every `make compose-up` or `make compose-dex`,
+installs `demo-welcome`, with the drop database on `demo-all-hands`, and with file uploads on as well
+`demo-photo-wall`, owned by the disabled
+system user `dropshelf demo` (`demo@dropshelf.invalid`). They are ordinary public drops kept forever:
+remove one from its page in the dashboard as an admin, or from inside the cluster:
+
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf rm demo-welcome --yes
+
+A removed demo is not reinstalled by an upgrade. To bring the demos back, run the installer with
+`--again`, which adds only what is missing and never touches a drop that exists:
+
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf demo install --again
+
+An instance installed before the all-hands board replaced the lunch poll keeps `demo-lunch-vote`
+and has no `demo-all-hands`, since the installer runs once. Remove the old demo and add the new one:
+
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf rm demo-lunch-vote --yes
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf demo install --again
+
+The system user stays: it owns nothing else, cannot sign in, and `dropshelf users list` shows it as
+disabled. Leave it; its identity row is what tells the installer the demos were installed once.
+
+## 13. Connectors
+
+Sources are managed on the admin panel's Connectors page; the toolbox covers what an operator needs
+without a browser:
+
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors list
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors show sales
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors delete sales
+
+A source that kept versions of a drop still read cannot be deleted; the refusal names the drops.
+
+**Rotating `connectors.secrets`.** Put the new secret first in `DROPSHELF_CONNECTORS_SECRETS` (comma
+separated) and roll the pods, so every replica opens both. Then seal every stored credential with the
+new one:
+
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors reseal
+
+It writes a `connector.secrets.reseal` event with the count. Once it has run, remove the old secret and
+roll again. A credential held in an `DROPSHELF_CONNECTOR_*` variable is not sealed and is rotated by
+changing the variable on every replica.
+
+**A query that answers 403 "blocked".** An admin narrowed or removed the grant the query runs under,
+and it no longer covers what the query reads. A grant change re-checks every query on the source
+before the admin's save answers, and a publish, a draft becoming ready or a purge re-checks the
+drop's queries in the background; each block and unblock is a `query.block` or `query.unblock`
+event naming the drop, the source, the query and the kind of grant it runs under. A re-check that
+could not read the source's tables blocks what it cannot decide as "could not be checked" and tries
+again in the background; Check again on the Connectors page (`POST
+/api/v1/admin/connectors/{id}/recheck`) does it at once. The query returns to what it was when its
+grant covers it again or someone the grants cover deploys it again, unless an admin has denied it
+since.
+
+**A source that stops answering.** Visitors get 502 and the drop's managers see the database's own
+message on the version's preview address. Test connection on the Connectors page signs in and reads
+the catalog afresh. A wrong credential, a database that refuses the pods' network, or a role whose
+grants changed are the usual causes. `connector_runs_total{result="error"}` rising on one source while
+others are healthy says it is that source.

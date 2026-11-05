@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,17 +20,14 @@ import (
 
 	"github.com/dropshelf/dropshelf/internal/auth/authtest"
 	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/store"
-	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
 
 var T0 = time.Date(2026, 9, 7, 12, 0, 0, 0, time.UTC)
 
 func openStore(t *testing.T) store.Store {
-	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
-	require.NoError(t, err)
-	require.NoError(t, db.Migrate(context.Background()))
-	t.Cleanup(func() { db.Close() })
+	db := lifecycletest.Postgres(t)
 	return db
 }
 
@@ -53,21 +49,21 @@ func TestResolveUserCreatesLinksAndRefuses(t *testing.T) {
 	ctx := context.Background()
 	admins := config.AdminsConfig{Emails: []string{"boss@example.com"}}
 
-	// Somebody shares a restricted site with an address that has no account yet, which is the case
+	// Somebody shares a restricted drop with an address that has no account yet, which is the case
 	// the login path has to close: the grant is stored unresolved and only a login can fill in the
-	// user id. The store is empty at this point, so the sharer is created here to own the site.
+	// user id. The store is empty at this point, so the sharer is created here to own the drop.
 	sharer := &store.User{ID: "SHARER", Email: "sharer@example.com", CreatedAt: T0, LastLoginAt: T0}
 	require.NoError(t, st.Users().Create(ctx, sharer))
-	granted := &store.Site{ID: "S-granted", Slug: "granted", OwnerID: sharer.ID, Visibility: store.VisibilityRestricted, CreatedAt: T0, UpdatedAt: T0}
-	require.NoError(t, st.Sites().Create(ctx, granted))
-	require.NoError(t, st.Grants().Add(ctx, &store.Grant{SiteID: granted.ID, Email: "A@Example.com", AddedBy: sharer.ID, AddedAt: T0}))
+	granted := &store.Drop{Type: store.TypeSite, ID: "S-granted", Slug: "granted", OwnerID: sharer.ID, Visibility: store.VisibilityRestricted, CreatedAt: T0, UpdatedAt: T0}
+	require.NoError(t, st.Drops().Create(ctx, granted))
+	require.NoError(t, st.Grants().Add(ctx, &store.Grant{DropID: granted.ID, Email: "A@Example.com", AddedBy: sharer.ID, AddedAt: T0}))
 
 	// First login creates the user and the identity.
 	u, err := ResolveUser(ctx, st, identity("a", "a@example.com", true), admins, T0)
 	require.NoError(t, err)
-	has, err := st.Grants().Has(ctx, granted.ID, u.ID)
+	role, err := st.Grants().Role(ctx, granted.ID, u.ID)
 	require.NoError(t, err)
-	require.True(t, has, "a grant made before the first login resolves on it")
+	require.Equal(t, store.RoleViewer, role, "a grant made before the first login resolves on it")
 	require.Equal(t, "a@example.com", u.Email)
 	require.False(t, u.IsAdmin)
 	ident, err := st.Identities().Get(ctx, "https://iss|a")
@@ -169,7 +165,7 @@ func (u *disableAfterReadUsers) Get(ctx context.Context, id string) (*store.User
 // disabled_at back to the database and re-enable the account for good: dropping the cached copy
 // cannot repair a persisted NULL, and every later request would authenticate a departed person.
 // This is why ResolveUser writes with UpdateProfile, which owns the profile columns and not
-// disabled_at. The gate above makes the interleaving deterministic on either driver.
+// disabled_at. The gate above makes the interleaving deterministic.
 func TestResolveUserCannotUndoAConcurrentDisable(t *testing.T) {
 	st := openStore(t)
 	ctx := context.Background()
@@ -420,7 +416,7 @@ func newLoginFixture(t *testing.T, admins config.AdminsConfig) *loginFixture {
 	// against Login.Now. Both read the fixture's clock, so the round trip takes no wall-clock time and
 	// the test neither expires by accident nor depends on the hour it runs at.
 	p.now = func() time.Time { return f.now }
-	f.login = &Login{Provider: p, Codec: codec, Store: st, Admins: admins, RequireVerifiedEmail: true,
+	f.login = &Login{Provider: p, Codec: codec, Store: st, Admins: admins,
 		PublicBaseURL: "https://drop.example.com", BaseDomain: "drop.example.com", SessionTTL: 24 * time.Hour,
 		Now: func() time.Time { return f.now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	f.mux = http.NewServeMux()
@@ -747,7 +743,7 @@ func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
 	req.Header.Set("Origin", "https://evil.drop.example.com")
 	f.mux.ServeHTTP(rr, req)
 	requireProblem(t, rr, http.StatusForbidden, "/auth/logout")
-	require.Empty(t, rr.Result().Cookies(), "a site host cannot log the user out")
+	require.Empty(t, rr.Result().Cookies(), "a drop host cannot log the user out")
 
 	// A present Origin is authoritative: fetch metadata cannot forgive a mismatch.
 	rr = httptest.NewRecorder()
@@ -873,4 +869,144 @@ func TestNoneModeLoginRedirectsWithoutCookies(t *testing.T) {
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	require.Equal(t, "http://drop.localhost:8080/", rr.Header().Get("Location"), "no upstream session to end")
 	require.Empty(t, rr.Result().Cookies())
+}
+
+func TestLogoutRecordsTheSignOutAndInvalidates(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{})
+	var invalidated []string
+	f.login.OnUserChange = func(id string) { invalidated = append(invalidated, id) }
+	ctx := context.Background()
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	sealed, err := f.codec.Seal(CookieSession, SessionClaims{UserID: "U", IssuedAt: f.now.Unix(), ExpiresAt: f.now.Add(time.Hour).Unix()})
+	require.NoError(t, err)
+	req := httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://drop.example.com")
+	req.AddCookie(&http.Cookie{Name: f.codec.Name(CookieSession), Value: sealed})
+	rr := httptest.NewRecorder()
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	got, err := f.st.Users().Get(ctx, "U")
+	require.NoError(t, err)
+	require.NotNil(t, got.SessionsValidAfter, "logout records the instant")
+	require.True(t, got.SessionsValidAfter.Equal(f.now))
+	require.Equal(t, []string{"U"}, invalidated, "and drops this replica's cached row so the refusal is immediate")
+	cleared := 0
+	for _, c := range rr.Result().Cookies() {
+		if c.MaxAge == -1 {
+			cleared++
+		}
+	}
+	require.Equal(t, 2, cleared, "both cookies are still cleared in this browser")
+
+	// Without a session cookie there is nothing to record and nothing to invalidate.
+	rr = httptest.NewRecorder()
+	req = httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://drop.example.com")
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	require.Len(t, invalidated, 1)
+}
+
+// The column is millisecond precision and a cookie's IssuedAt is seconds, so the second the sign-out
+// falls in is ambiguous: a cookie stamped with it may have been minted just before the sign-out as well
+// as just after. The whole second is refused, since a renewal minted in it from a copied cookie must
+// not outlive the sign-out; a member signing straight back in is stamped past it instead, below.
+func TestSignedOutRefusesTheWholeSignOutSecond(t *testing.T) {
+	at := time.Date(2026, 9, 7, 12, 0, 0, 600_000_000, time.UTC)
+	require.True(t, SignedOut(at.Add(-time.Second).Unix(), &at), "issued in the second before")
+	require.True(t, SignedOut(at.Unix(), &at), "issued in the same second, before or after the instant")
+	require.False(t, SignedOut(at.Add(time.Second).Unix(), &at), "issued in the next second")
+	require.False(t, SignedOut(0, nil), "never signed out")
+	exact := time.Date(2026, 9, 7, 12, 0, 1, 0, time.UTC)
+	require.True(t, SignedOut(exact.Unix(), &exact), "a sign-out on a second boundary refuses that second")
+	require.False(t, SignedOut(exact.Unix()+1, &exact))
+}
+
+// A member who signs out and signs straight back in within one second gets cookies stamped with the
+// next second, which the sign-out does not reach, rather than cookies it refuses.
+func TestLoginInTheSignOutSecondIsStampedPastIt(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{})
+	rr := f.completeBrowserLogin(t, "")
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	first := cookieNames(rr)["__Host-dropshelf_session"]
+	require.NotNil(t, first)
+
+	f.now = T0.Add(500 * time.Millisecond)
+	req := httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://drop.example.com")
+	req.AddCookie(first)
+	out := httptest.NewRecorder()
+	f.mux.ServeHTTP(out, req)
+	require.Equal(t, http.StatusSeeOther, out.Code)
+
+	f.now = T0.Add(700 * time.Millisecond)
+	rr = f.completeBrowserLogin(t, "")
+	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
+	names := cookieNames(rr)
+	for _, kind := range []CookieKind{CookieSession, CookieVisitor} {
+		var claims SessionClaims
+		require.NoError(t, f.codec.Open(kind, names[f.codec.Name(kind)].Value, &claims))
+		require.Equal(t, T0.Unix()+1, claims.IssuedAt, "stamped with the second after the sign-out")
+		require.Equal(t, T0.Unix()+1+int64((24*time.Hour).Seconds()), claims.ExpiresAt, "and its lifetime counts from that stamp")
+	}
+
+	s := &SessionAuth{Codec: f.codec, Store: f.st, TTL: 24 * time.Hour, Now: func() time.Time { return f.now }}
+	r := httptest.NewRequest("GET", "https://drop.example.com/api/v1/me", nil)
+	r.AddCookie(names["__Host-dropshelf_session"])
+	_, err := s.Authenticate(r)
+	require.NoError(t, err, "the new session is good")
+	r = httptest.NewRequest("GET", "https://drop.example.com/api/v1/me", nil)
+	r.AddCookie(first)
+	_, err = s.Authenticate(r)
+	require.ErrorIs(t, err, ErrUnauthenticated, "and the old one, from the same second, is not")
+}
+
+// An expired session cookie still unseals, but it no longer speaks for the member: a logout carrying
+// one clears this browser's cookies and signs nobody out everywhere. Otherwise any old copy of a
+// session cookie could sign its member out of every device, as often as it liked.
+func TestLogoutWithAnExpiredSessionRecordsNothing(t *testing.T) {
+	f := newLoginFixture(t, config.AdminsConfig{})
+	var invalidated []string
+	f.login.OnUserChange = func(id string) { invalidated = append(invalidated, id) }
+	ctx := context.Background()
+	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
+	sealed, err := f.codec.Seal(CookieSession, SessionClaims{UserID: "U", IssuedAt: f.now.Add(-2 * time.Hour).Unix(), ExpiresAt: f.now.Add(-time.Hour).Unix()})
+	require.NoError(t, err)
+	req := httptest.NewRequest("POST", "https://drop.example.com/auth/logout", nil)
+	req.Header.Set("Origin", "https://drop.example.com")
+	req.AddCookie(&http.Cookie{Name: f.codec.Name(CookieSession), Value: sealed})
+	rr := httptest.NewRecorder()
+	f.mux.ServeHTTP(rr, req)
+	require.Equal(t, http.StatusSeeOther, rr.Code)
+	got, err := f.st.Users().Get(ctx, "U")
+	require.NoError(t, err)
+	require.Nil(t, got.SessionsValidAfter, "an expired cookie records no sign-out")
+	require.Empty(t, invalidated)
+	cleared := 0
+	for _, c := range rr.Result().Cookies() {
+		if c.MaxAge == -1 {
+			cleared++
+		}
+	}
+	require.Equal(t, 2, cleared, "this browser's cookies are still cleared")
+}
+
+func TestALoginReplacesGroups(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	id := identity("g", "g@example.com", true)
+	id.Groups = []string{"a"}
+	u, err := ResolveUser(ctx, st, id, config.AdminsConfig{}, T0)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, u.Groups)
+	stored, err := st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"a"}, stored.Groups)
+
+	id.Groups = []string{"b"}
+	_, err = ResolveUser(ctx, st, id, config.AdminsConfig{}, T0.Add(time.Hour))
+	require.NoError(t, err)
+	stored, err = st.Users().Get(ctx, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{"b"}, stored.Groups)
 }

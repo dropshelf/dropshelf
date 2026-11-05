@@ -49,6 +49,10 @@ func (b *Bytes) UnmarshalText(text []byte) error {
 	return nil
 }
 
+// MarshalText writes the size as String does, which UnmarshalText reads back, so a marshalled
+// configuration reads like the file it came from: 100MB rather than 104857600.
+func (b Bytes) MarshalText() ([]byte, error) { return []byte(b.String()), nil }
+
 // String renders whole binary units when exact, else the raw count.
 func (b Bytes) String() string {
 	n := int64(b)
@@ -96,6 +100,10 @@ func (d *Duration) UnmarshalText(text []byte) error {
 
 // D returns the underlying time.Duration.
 func (d Duration) D() time.Duration { return time.Duration(d) }
+
+// MarshalText writes the duration as String does, which UnmarshalText reads back: 7d and 2m0s rather
+// than nanoseconds.
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
 
 // String renders whole days as Nd, otherwise Go's format.
 func (d Duration) String() string {

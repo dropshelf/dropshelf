@@ -1,46 +1,40 @@
 import { useId, useState } from 'react'
 import type { Instance } from '../api/types'
-import { dateFormat, daysOf, expiryFrom, parseRetention } from '../lib/retention'
+import { dateFormat, daysOf, expiryFrom, keepLabel, parseRetention } from '../lib/retention'
 
-type Props = { value: string; onChange: (v: string) => void; rules: Instance['retention']; from?: Date; idPrefix?: string }
+type Props = { value: string; onChange: (v: string) => void; rules: Instance['retention']; from?: Date; idPrefix?: string; legend?: string }
 
 // Which control the reader is using. The value alone cannot say: 7 days typed into the custom field
 // is the same "7d" as the 7 days chip, and the field has to stay open while it is being typed into.
-type Mode = 'preset' | 'custom' | 'pinned'
-
-function label(preset: string): string {
-  const d = daysOf(preset)
-  if (!Number.isFinite(d)) return preset
-  return d === 1 ? '1 day' : `${d} days`
-}
+type Mode = 'preset' | 'custom' | 'forever'
 
 // The chip is a real radio with sr-only styling, so it is reachable and operable from the keyboard.
 // A checked chip changes its weight as well as its colour, and the focus ring is drawn from the
-// input's own focus, because an sr-only control cannot show one of its own.
+// input's own focus, because an sr-only control cannot show one of its own. The design's radio chip.
 const chip =
-  'cursor-pointer rounded-full border border-gray-300 px-3 py-1 text-sm has-[:checked]:border-brand has-[:checked]:bg-blue-50 has-[:checked]:font-semibold has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-brand'
+  'inline-flex h-8 cursor-pointer items-center rounded-full border border-input bg-card px-3 text-sm text-foreground hover:border-input-hover has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring'
 
 /**
  * RetentionSelector is one radio group: the instance's presets, Custom with a days field bounded by
- * maxCustom, and Pinned when the instance allows it. Every bound comes from the instance answer, so
- * an instance that forbids pinning or allows only 30 days offers exactly that. The preview says when
- * the site would expire, counted from `from`, which defaults to now.
+ * maxCustom, and Forever when the instance allows it. Every bound comes from the instance answer, so
+ * an instance that forbids forever or allows only 30 days offers exactly that. The preview says when
+ * the drop would expire, counted from `from`, which defaults to now.
  *
  * Now is what both callers want, and for one reason rather than two: the server anchors an expiry on
  * the event that sets it, so a deploy form is previewing a deploy about to happen and the retention
  * dialog is previewing a change about to happen. `from` stays a prop so a test can fix the clock; no
  * screen passes it.
  */
-export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix }: Props) {
+export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix, legend = 'Keep the drop for' }: Props) {
   const generated = useId()
   const name = `${idPrefix ?? generated}-retention`
   const daysId = `${name}-days`
   const hintId = `${name}-hint`
   const max = daysOf(rules.maxCustom)
 
-  const modeOf = (v: string): Mode => (v === 'pinned' ? 'pinned' : rules.presets.includes(v) ? 'preset' : 'custom')
+  const modeOf = (v: string): Mode => (v === 'forever' ? 'forever' : rules.presets.includes(v) ? 'preset' : 'custom')
   // The days a custom field should show for a value, falling back to the instance default for a
-  // value that names no number: pinned, or an empty string.
+  // value that names no number: forever, or an empty string.
   const daysFor = (v: string): number => (Number.isFinite(daysOf(v)) ? daysOf(v) : daysOf(rules.default))
 
   const [mode, setMode] = useState<Mode>(() => modeOf(value))
@@ -49,7 +43,7 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
   const [asked, setAsked] = useState<string | null>(null)
 
   // A value changed from outside moves the controls; the reader's own edits do not. Both halves
-  // matter: Task 8 reuses this selector in a dialog that stays mounted while another site's
+  // matter: Task 8 reuses this selector in a dialog that stays mounted while another drop's
   // retention arrives, and typing 7 on the way to 70 must not close the days field just because 7d
   // happens to be one of the chips. seen is the value the last render was given, so a difference is
   // a change and not a re-render, and asked is the last value this component itself asked for.
@@ -79,7 +73,7 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
   }
 
   // Choosing Custom changes the control, not the retention: the field opens on the number the reader
-  // can already see, and only a pinned value has none to carry over.
+  // can already see, and only a forever value has none to carry over.
   function pickCustom() {
     const d = daysFor(value)
     setMode('custom')
@@ -87,9 +81,9 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
     ask(`${d}d`)
   }
 
-  function pickPinned() {
-    setMode('pinned')
-    ask('pinned')
+  function pickForever() {
+    setMode('forever')
+    ask('forever')
   }
 
   function changeDays(raw: string) {
@@ -109,26 +103,26 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
 
   const policy = parseRetention(value)
   const expiry = expiryFrom(policy, from)
-  const preview = policy.kind === 'pinned' ? 'Never expires while pinned' : expiry ? `Expires ${dateFormat.format(expiry)}` : ''
+  const preview = policy.kind === 'forever' ? 'Stays online until you delete it' : expiry ? `Online until ${dateFormat.format(expiry)}` : ''
 
   return (
     <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">Keep the site for</legend>
+      <legend className="text-sm font-medium">{legend}</legend>
       <div className="flex flex-wrap gap-2">
         {rules.presets.map((p) => (
           <label key={p} className={chip}>
-            <input type="radio" name={name} className="sr-only" checked={mode === 'preset' && value === p} onChange={() => pickPreset(p)} aria-label={label(p)} />
-            {label(p)}
+            <input type="radio" name={name} className="sr-only" checked={mode === 'preset' && value === p} onChange={() => pickPreset(p)} aria-label={keepLabel(p)} />
+            {keepLabel(p)}
           </label>
         ))}
         <label className={chip}>
           <input type="radio" name={name} className="sr-only" checked={mode === 'custom'} onChange={pickCustom} aria-label="Custom" />
           Custom
         </label>
-        {rules.allowPinned && (
+        {rules.allowForever && (
           <label className={chip}>
-            <input type="radio" name={name} className="sr-only" checked={mode === 'pinned'} onChange={pickPinned} aria-label="Pinned" />
-            Pinned
+            <input type="radio" name={name} className="sr-only" checked={mode === 'forever'} onChange={pickForever} aria-label="Forever" />
+            Forever
           </label>
         )}
       </div>
@@ -144,14 +138,14 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
             value={days}
             onChange={(e) => changeDays(e.target.value)}
             aria-describedby={hintId}
-            className="w-24 rounded border border-gray-300 px-2 py-1"
+            className="h-9 w-24 rounded-sm border border-input bg-card px-2 text-sm focus-ring"
           />
-          <span id={hintId} className="text-muted">{`1 to ${max}, the most this instance allows`}</span>
+          <span id={hintId} className="text-muted-foreground">{`1 to ${max}, the most this instance allows`}</span>
         </p>
       )}
       {/* Always rendered, empty or not: a live region has to be in the page before its text changes
           or the change is never announced. */}
-      <p className="min-h-5 text-sm text-muted" aria-live="polite">{preview}</p>
+      <p className="min-h-5 text-sm text-muted-foreground" aria-live="polite">{preview}</p>
     </fieldset>
   )
 }

@@ -37,9 +37,9 @@ var avatarTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/
 // picture is a new address and nothing has to expire.
 const avatarCacheControl = "private, max-age=31536000"
 
-// visibleTo is the listing filter for this caller: none for an admin, who sees every site, and their
-// own id otherwise, which is what restricts a listing to public sites, their own, and restricted
-// sites shared with them.
+// visibleTo is the listing filter for this caller: none for an admin, who sees every drop, and their
+// own id otherwise, which is what restricts a listing to public drops, their own, and restricted
+// drops shared with them.
 func visibleTo(p auth.Principal) string {
 	if p.Admin {
 		return ""
@@ -47,9 +47,9 @@ func visibleTo(p auth.Principal) string {
 	return p.UserID
 }
 
-// getUser is a member's public profile. siteCount is counted under the asking member's visibility,
-// not the profile owner's, so it agrees with the list at /sites under it rather than announcing the
-// existence of private sites the caller cannot open.
+// getUser is a member's public profile. dropCount is counted under the asking member's visibility,
+// not the profile owner's, so it agrees with the list at /drops under it rather than announcing the
+// existence of private drops the caller cannot open.
 func (h *handlers) getUser(w http.ResponseWriter, r *http.Request) {
 	u, err := h.Store.Users().Get(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -57,12 +57,12 @@ func (h *handlers) getUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	// The count is a walk of everything the caller may see; sites per member are few, and one count
+	// The count is a walk of everything the caller may see; drops per member are few, and one count
 	// that disagrees with the list under it would be worse than one larger read.
 	n := 0
 	opts := store.ListOptions{Limit: maxLimit, VisibleTo: visibleTo(p)}
 	for {
-		page, err := h.Store.Sites().ListByOwner(r.Context(), u.ID, opts)
+		page, err := h.Store.Drops().ListByOwner(r.Context(), u.ID, opts)
 		if err != nil {
 			writeErr(w, r, err)
 			return
@@ -74,13 +74,13 @@ func (h *handlers) getUser(w http.ResponseWriter, r *http.Request) {
 		opts.Cursor = page.NextCursor
 	}
 	writeJSON(w, http.StatusOK, ProfileRepr{ID: u.ID, Email: u.Email, Name: u.Name, Picture: u.Picture,
-		AvatarURL: avatarURL(u), Bio: u.Bio, SiteCount: n, CreatedAt: u.CreatedAt})
+		AvatarURL: avatarURL(u), Bio: u.Bio, DropCount: n, CreatedAt: u.CreatedAt})
 }
 
-// listUserSites is one member's sites as the caller may see them (D30). The user row is read first so
+// listUserDrops is one member's drops as the caller may see them (D30). The user row is read first so
 // that an unknown id is a 404 rather than an empty page, which would otherwise read as "that member
-// has no sites".
-func (h *handlers) listUserSites(w http.ResponseWriter, r *http.Request) {
+// has no drops".
+func (h *handlers) listUserDrops(w http.ResponseWriter, r *http.Request) {
 	u, err := h.Store.Users().Get(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, r, err)
@@ -91,13 +91,14 @@ func (h *handlers) listUserSites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts.Query = r.URL.Query().Get("q")
+	opts.Types = typesQuery(r.URL.Query())
 	opts.VisibleTo = visibleTo(principal(r))
-	page, err := h.Store.Sites().ListByOwner(r.Context(), u.ID, opts)
+	page, err := h.Store.Drops().ListByOwner(r.Context(), u.ID, opts)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, PageRepr[SiteRepr]{Items: h.repr(r).sites(r.Context(), page.Items), NextCursor: page.NextCursor})
+	writeJSON(w, http.StatusOK, PageRepr[DropRepr]{Items: h.repr(r).drops(r.Context(), page.Items), NextCursor: page.NextCursor})
 }
 
 // patchMe writes the caller's bio and nothing else. The text is trimmed and capped in bytes, because

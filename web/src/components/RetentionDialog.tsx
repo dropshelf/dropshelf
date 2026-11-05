@@ -1,39 +1,39 @@
 import { useState, type RefObject } from 'react'
 import { detailOf } from '../api/client'
 import { useInstance, useUpdateRetention } from '../api/queries'
-import type { Site } from '../api/types'
+import type { Drop } from '../api/types'
 import Dialog from './ui/Dialog'
 import Button from './ui/Button'
 import RetentionSelector from './RetentionSelector'
 
 /**
- * RetentionDialog changes how long one site is kept. It is the selector from the deploy form with a
+ * RetentionDialog changes how long one drop is kept. It is the selector from the deploy form with a
  * Save, and the expiry it previews is counted from now, because that is what the server counts from:
- * PATCH /api/v1/sites/{slug} recomputes expires_at as the request time plus the new policy, the same
+ * PATCH /api/v1/drops/{slug} recomputes expires_at as the request time plus the new policy, the same
  * way a deploy recomputes it from its own flip. An expiry is anchored on the event that sets it. So
  * the selector is given no `from` and takes its default, which is now.
  *
  * Two things follow from this dialog being mounted once for a whole list rather than per row. Its
- * value belongs to whichever site is open now, and so does its mutation: a save that failed for one
- * site must not leave its alert under the dialog the reader opens for the next one.
+ * value belongs to whichever drop is open now, and so does its mutation: a save that failed for one
+ * drop must not leave its alert under the dialog the reader opens for the next one.
  */
-export default function RetentionDialog({ site, onClose, fallbackFocus }: { site: Site | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
+export default function RetentionDialog({ drop, onClose, fallbackFocus }: { drop: Drop | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
   const instance = useInstance()
-  const update = useUpdateRetention(site?.slug ?? '')
+  const update = useUpdateRetention(drop?.slug ?? '')
   const [value, setValue] = useState('')
   const [openFor, setOpenFor] = useState<string | null>(null)
 
   // A change of subject moves the controls, and nothing else does. The slug is what is compared and
-  // not the site object, because a list refetch behind an open dialog hands down a new object for the
-  // same site: re-reading its retention then would take away a number the reader is part way through
+  // not the drop object, because a list refetch behind an open dialog hands down a new object for the
+  // same drop: re-reading its retention then would take away a number the reader is part way through
   // typing. React's own pattern for this, adjusting state during render rather than in an effect.
-  const slug = site?.slug ?? null
+  const slug = drop?.slug ?? null
   if (slug !== openFor) {
     setOpenFor(slug)
-    if (site) setValue(site.retention)
+    if (drop) setValue(drop.retention)
   }
 
-  // Closing clears the mutation, whichever way it was closed, so nothing about this site follows the
+  // Closing clears the mutation, whichever way it was closed, so nothing about this drop follows the
   // dialog to the next one.
   function close() {
     update.reset()
@@ -42,15 +42,15 @@ export default function RetentionDialog({ site, onClose, fallbackFocus }: { site
 
   return (
     <Dialog
-      open={site !== null}
+      open={drop !== null}
       onOpenChange={(o) => {
         if (!o) close()
       }}
-      title={`Retention for ${site?.slug ?? ''}`}
+      title={`Retention for ${drop?.slug ?? ''}`}
       description="The expiry is counted from when you save this change."
       fallbackFocus={fallbackFocus}
     >
-      {site && instance.data && (
+      {drop && instance.data && (
         <form
           className="space-y-4"
           onSubmit={(e) => {
@@ -69,12 +69,12 @@ export default function RetentionDialog({ site, onClose, fallbackFocus }: { site
             idPrefix="dialog"
           />
           {update.isError && (
-            <p role="alert" className="text-sm text-red">
+            <p role="alert" className="text-sm text-danger">
               {detailOf(update.error)}
             </p>
           )}
           <div className="flex justify-end gap-2">
-            <Button variant="secondary" onClick={close}>
+            <Button variant="outline" onClick={close}>
               Cancel
             </Button>
             <Button type="submit" disabled={update.isPending}>

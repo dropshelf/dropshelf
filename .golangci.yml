@@ -7,10 +7,9 @@ linters:
       # Test cleanups legitimately close things whose outcome they do not own: a fixture's database
       # handle closed on the way out is not the assertion the test came to make.
       #
-      # The two conformance suites, internal/store/storetest and internal/blob/blobtest, are
-      # deliberately not excluded even though they only ever run from tests. They are ordinary
-      # source, they are the contract both drivers are held to, and an error dropped there is a hole
-      # in that contract rather than a tidy-up.
+      # The blob conformance suite, internal/blob/blobtest, is deliberately not excluded even though
+      # it only ever runs from tests. It is ordinary source, it is the contract every blob driver is
+      # held to, and an error dropped there is a hole in that contract rather than a tidy-up.
       - path: _test\.go
         linters: [errcheck]
 issues:

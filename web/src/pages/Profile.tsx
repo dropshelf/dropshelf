@@ -2,7 +2,10 @@ import { useId, useState, type ChangeEvent, type FormEvent } from 'react'
 import { useParams } from 'react-router'
 import { ApiError, detailOf } from '../api/client'
 import { useInstance, useMe, useRemoveAvatar, useUpdateBio, useUploadAvatar, useUser } from '../api/queries'
-import SitesList from '../components/SitesList'
+import type { User } from '../api/types'
+import DropGrid from '../components/drops/DropGrid'
+import { useUserDrops } from '../api/queries'
+import { useNavigate } from 'react-router'
 import Button from '../components/ui/Button'
 import { byteLength } from '../lib/format'
 
@@ -17,7 +20,7 @@ function capOf(bytes: number): string {
 }
 
 /**
- * Profile is one member's page: picture, name, bio, and their sites as this reader may see them. On
+ * Profile is one member's page: picture, name, bio, and their drops as this reader may see them. On
  * the reader's own page it also holds the bio form, the picture upload and their bookmarks.
  *
  * The bookmarks are the one thing here that is a rule rather than a preference. They are private, and
@@ -25,7 +28,7 @@ function capOf(bytes: number): string {
  * parameter. This page's part is not to ask at all when the page is not the reader's own, which is
  * what the `own` guard below does, and useBookmarks takes no id, so there is no way to ask wrongly.
  *
- * The member's sites come from /api/v1/users/{id}/sites rather than from the caller's own list
+ * The member's drops come from /api/v1/users/{id}/drops rather than from the caller's own list
  * filtered here, because visibility is the server's decision: that route answers with what the asking
  * member may see, which is not what the owner may see. Nothing is filtered in this browser.
  *
@@ -47,12 +50,12 @@ export default function Profile() {
   // is what this reader has typed, the empty string included.
   const [bio, setBio] = useState<string | null>(null)
 
-  if (user.isPending || me.isPending || instance.isPending) return <p role="status" className="text-muted">Loading</p>
+  if (user.isPending || me.isPending || instance.isPending) return <p role="status" className="text-muted-foreground">Loading</p>
   if (user.isError && user.error instanceof ApiError && user.error.status === 404) {
-    return <p role="alert" className="text-red">There is no member with that id.</p>
+    return <p role="alert" className="text-danger">There is no member with that id.</p>
   }
-  if (user.isError) return <p role="alert" className="text-red">This profile could not be loaded. {detailOf(user.error)}</p>
-  if (me.isError || instance.isError) return <p role="alert" className="text-red">Your account could not be loaded.</p>
+  if (user.isError) return <p role="alert" className="text-danger">This profile could not be loaded. {detailOf(user.error)}</p>
+  if (me.isError || instance.isError) return <p role="alert" className="text-danger">Your account could not be loaded.</p>
 
   const u = user.data
   const own = u.id === me.data.id
@@ -87,18 +90,18 @@ export default function Profile() {
         {picture ? (
           <img src={picture} alt="" className="h-20 w-20 rounded-full object-cover" />
         ) : (
-          <span aria-hidden="true" className="grid h-20 w-20 place-items-center rounded-full bg-brand text-2xl text-white">{initials}</span>
+          <span aria-hidden="true" className="grid h-20 w-20 place-items-center rounded-full bg-primary text-2xl text-primary-foreground">{initials}</span>
         )}
         <div className="space-y-1">
           <h1 className="text-2xl font-semibold">{u.name || u.email}</h1>
-          <p className="text-sm text-muted">{u.email}</p>
+          <p className="text-sm text-muted-foreground">{u.email}</p>
           {/* On the reader's own page the bio is in the form below, so it is not also printed here. */}
           {!own && u.bio && <p className="whitespace-pre-wrap break-words text-sm">{u.bio}</p>}
         </div>
       </section>
 
       {own && (
-        <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-4">
+        <section className="space-y-4 rounded-card border bg-card p-4">
           <form onSubmit={saveBio} className="space-y-2">
             <label htmlFor={bioId} className="block text-sm font-medium">Bio</label>
             <textarea
@@ -107,13 +110,13 @@ export default function Profile() {
               onChange={(e) => setBio(e.target.value)}
               rows={3}
               aria-describedby={`${bioId}-count`}
-              className="block w-full max-w-xl rounded border border-gray-300 px-2 py-1 text-sm"
+              className="block w-full max-w-xl rounded-sm border border-input bg-card px-2 py-1 text-sm"
             />
-            <p id={`${bioId}-count`} className={`text-xs ${bioTooLong ? 'text-red' : 'text-muted'}`}>
+            <p id={`${bioId}-count`} className={`text-xs ${bioTooLong ? 'text-danger' : 'text-muted-foreground'}`}>
               {usedBio} of {maxBio} bytes. Accented and non-Latin letters take more than one byte each.
             </p>
-            {bioTooLong && <p role="alert" className="text-sm text-red">This bio is too long by {usedBio - maxBio} bytes.</p>}
-            {updateBio.isError && <p role="alert" className="text-sm text-red">{detailOf(updateBio.error)}</p>}
+            {bioTooLong && <p role="alert" className="text-sm text-danger">This bio is too long by {usedBio - maxBio} bytes.</p>}
+            {updateBio.isError && <p role="alert" className="text-sm text-danger">{detailOf(updateBio.error)}</p>}
             <Button type="submit" disabled={updateBio.isPending || bio === null || bioTooLong}>Save bio</Button>
           </form>
           <div className="space-y-2 text-sm">
@@ -124,25 +127,60 @@ export default function Profile() {
                 second overlapping upload: the server takes the last write, so nothing is corrupted,
                 but an interface that invites the race is still the wrong one. */}
             <input id={fileId} type="file" accept="image/png,image/jpeg,image/webp" className="block" disabled={upload.isPending} onChange={chooseFile} />
-            {upload.isPending && <p role="status" className="text-muted">Uploading your picture</p>}
+            {upload.isPending && <p role="status" className="text-muted-foreground">Uploading your picture</p>}
             {/* The types and the size are the server's own, read from the instance answer, so this
                 line cannot drift into offering an upload the server would refuse. */}
-            <p className="text-muted">PNG, JPEG or WebP, up to {capOf(instance.data.profiles.maxAvatarBytes)}.</p>
-            {upload.isError && <p role="alert" className="text-red">{detailOf(upload.error)}</p>}
+            <p className="text-muted-foreground">PNG, JPEG or WebP, up to {capOf(instance.data.profiles.maxAvatarBytes)}.</p>
+            {upload.isError && <p role="alert" className="text-danger">{detailOf(upload.error)}</p>}
             {/* Offered only for an uploaded picture: the identity provider's is not this member's to
                 remove, and there is nothing behind the button when nothing was uploaded. */}
             {u.avatarUrl && (
-              <Button variant="secondary" disabled={remove.isPending} onClick={() => remove.mutate()}>
+              <Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate()}>
                 Remove picture
               </Button>
             )}
-            {remove.isError && <p role="alert" className="text-red">{detailOf(remove.error)}</p>}
+            {remove.isError && <p role="alert" className="text-danger">{detailOf(remove.error)}</p>}
           </div>
         </section>
       )}
 
-      <SitesList all={false} me={me.data} source={{ kind: 'user', id: u.id }} />
-      {own && <SitesList all={false} me={me.data} source={{ kind: 'bookmarks' }} />}
+      <MemberDrops id={u.id} me={me.data} />
     </div>
+  )
+}
+
+/**
+ * MemberDrops is the member's drops as this reader may see them, as a card grid under the member's
+ * name: a section, so the page keeps one h1. The route answers with what the asking member may
+ * see, which is why a member with restricted drops can read as empty here, and the sentence says
+ * which of the two it is. The reader's own bookmarks live on the Bookmarks page, not here.
+ */
+function MemberDrops({ id, me }: { id: string; me: User }) {
+  const drops = useUserDrops(id, '')
+  const navigate = useNavigate()
+  const items = drops.data?.pages.flatMap((p) => p.items) ?? []
+  return (
+    <section aria-labelledby="member-drops" className="space-y-3">
+      <h2 id="member-drops" className="text-xl font-semibold">
+        Drops
+      </h2>
+      {drops.isPending && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading drops
+        </p>
+      )}
+      {drops.isError && (
+        <p role="alert" className="text-sm text-danger">
+          The drops could not be loaded. {detailOf(drops.error)}
+        </p>
+      )}
+      {drops.isSuccess && items.length === 0 && <p className="rounded-card border border-dashed border-input p-6 text-sm text-muted-foreground">This member has no drops you can see.</p>}
+      {items.length > 0 && <DropGrid drops={items} me={me} page="yours" states={{}} onOpen={(slug, where) => void navigate(`/drops/${encodeURIComponent(slug)}${where === 'overview' ? '' : `#${where}`}`, { state: { page: 'yours' } })} />}
+      {drops.hasNextPage && (
+        <Button variant="outline" onClick={() => void drops.fetchNextPage()} loading={drops.isFetchingNextPage}>
+          Load more
+        </Button>
+      )}
+    </section>
   )
 }

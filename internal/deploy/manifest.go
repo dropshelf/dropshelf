@@ -19,6 +19,11 @@ type Manifest struct {
 	TotalBytes int64                `json:"totalBytes"`
 	Files      map[string]FileEntry `json:"files"`
 	Warnings   []string             `json:"warnings,omitempty"`
+	// Title and Description are what the root index.html says about itself (PageMeta), kept with
+	// the version so a later reader (the backfill, a listing) need not open the page again. Empty
+	// when there is no index.html or it says nothing.
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // Lookup returns the entry for an exact path.
@@ -27,13 +32,17 @@ func (m *Manifest) Lookup(path string) (FileEntry, bool) {
 	return e, ok
 }
 
-func SitePrefix(siteID string) string                { return "sites/" + siteID + "/" }
-func DeployPrefix(siteID, deployID string) string    { return SitePrefix(siteID) + deployID + "/" }
-func ObjectKey(siteID, deployID, path string) string { return DeployPrefix(siteID, deployID) + path }
-func ManifestKey(siteID, deployID string) string {
-	return ObjectKey(siteID, deployID, ReservedPrefix+"manifest.json")
+func DropPrefix(dropID string) string { return "drops/" + dropID + "/" }
+
+// FileKey is where an uploaded file lives (design 2026-10-04 section 15). Deploy ids are ULIDs, so
+// "_files" cannot collide with a deploy prefix, and the purge's DeleteDropObjects takes it with the drop.
+func FileKey(dropID, fileID string) string           { return DropPrefix(dropID) + "_files/" + fileID }
+func DeployPrefix(dropID, deployID string) string    { return DropPrefix(dropID) + deployID + "/" }
+func ObjectKey(dropID, deployID, path string) string { return DeployPrefix(dropID, deployID) + path }
+func ManifestKey(dropID, deployID string) string {
+	return ObjectKey(dropID, deployID, ReservedPrefix+"manifest.json")
 }
 
-// maxPathBytes leaves room for "sites/<26>/<26>/" inside blob.MaxKeyBytes. Identifiers are ULIDs as
+// maxPathBytes leaves room for "drops/<26>/<26>/" inside blob.MaxKeyBytes. Identifiers are ULIDs as
 // 26 characters of text, so the prefix an entry path has to live inside is a fixed 60 bytes.
-const maxPathBytes = blob.MaxKeyBytes - len("sites/") - 26 - 1 - 26 - 1
+const maxPathBytes = blob.MaxKeyBytes - len("drops/") - 26 - 1 - 26 - 1

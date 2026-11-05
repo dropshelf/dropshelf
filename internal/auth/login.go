@@ -29,17 +29,16 @@ const authStateTTL = 10 * time.Minute
 // Login serves the three auth routes of spec 9.3. Codec is nil in none mode, and then no cookies are
 // issued: every request is the local admin anyway, so there is nothing for a cookie to say.
 type Login struct {
-	Provider             Provider
-	Codec                *Codec
-	Store                store.Store
-	Admins               config.AdminsConfig
-	AllowedEmailDomains  []string
-	RequireVerifiedEmail bool
-	PublicBaseURL        string
-	BaseDomain           string
-	SessionTTL           time.Duration
-	Now                  func() time.Time
-	Log                  *slog.Logger
+	Provider            Provider
+	Codec               *Codec
+	Store               store.Store
+	Admins              config.AdminsConfig
+	AllowedEmailDomains []string
+	PublicBaseURL       string
+	BaseDomain          string
+	SessionTTL          time.Duration
+	Now                 func() time.Time
+	Log                 *slog.Logger
 	// OnUserChange drops this replica's cached copy of a user row: the same call PATCH /admin/users
 	// makes, and nil in none mode, where there is no session cache to invalidate. A login is the only
 	// path that rewrites is_admin, recomputing it from auth.admins on every sign-in, so without this
@@ -50,7 +49,7 @@ type Login struct {
 }
 
 // Routes mounts the handlers. Logout is behind an Origin check because it changes state, and a page
-// on a site host must not be able to sign the visitor out of the dashboard.
+// on a drop host must not be able to sign the visitor out of the dashboard.
 func (l *Login) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", l.begin)
 	mux.HandleFunc("GET /auth/callback", l.callback)
@@ -63,11 +62,8 @@ func (l *Login) Routes(mux *http.ServeMux) {
 // present Origin must equal the public origin; an absent Origin passes only with
 // Sec-Fetch-Site: same-origin, the same fallback the API applies.
 func (l *Login) sameOriginPost(next http.Handler) http.Handler {
-	origin := publicOrigin(l.PublicBaseURL)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		o := r.Header.Get("Origin")
-		ok := (o != "" && o == origin) || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
-		if !ok {
+		if !FormFromPublicOrigin(r, l.PublicBaseURL) {
 			// The HTML denial page is the exception for a login the browser was redirected to. Logout
 			// is a state-changing POST the dashboard submits, so its refusal takes the instance-wide
 			// error format: RFC 9457 problem+json.
@@ -84,12 +80,20 @@ func (l *Login) sameOriginPost(next http.Handler) http.Handler {
 // the port only when it is not the scheme's default, which browsers leave out. It defers to the config
 // helper the API's own CSRF check is handed, so the two rules cannot drift apart, and an IPv6 literal
 // keeps its brackets.
+// FormFromPublicOrigin is the Origin rule for a plain HTML form the dashboard's own pages submit:
+// logout here, and the OAuth consent form. A present Origin must equal the public origin; an absent
+// one passes only with Sec-Fetch-Site: same-origin, the same fallback the API applies.
+func FormFromPublicOrigin(r *http.Request, publicBaseURL string) bool {
+	o := r.Header.Get("Origin")
+	return (o != "" && o == publicOrigin(publicBaseURL)) || (o == "" && r.Header.Get("Sec-Fetch-Site") == "same-origin")
+}
+
 func publicOrigin(base string) string {
 	return config.ServerConfig{PublicBaseURL: base}.PublicOrigin()
 }
 
 // ValidReturnTo accepts a URL with publicBaseURL's scheme whose host is the base domain or exactly one
-// label under it (a site), with the port publicBaseURL uses. Anything else is dropped, so a login link
+// label under it (a drop), with the port publicBaseURL uses. Anything else is dropped, so a login link
 // can never bounce a user off the instance.
 func ValidReturnTo(raw, publicBaseURL, baseDomain string) string {
 	pub, err := url.Parse(publicBaseURL)
@@ -176,7 +180,11 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 		l.deny(w, fmt.Errorf("%w: %s is not in %s", ErrEmailNotAllowed, id.Email, strings.Join(l.AllowedEmailDomains, ", ")))
 		return
 	}
-	if l.RequireVerifiedEmail && !id.EmailVerified {
+	// An address the provider has not verified is refused outright. The address is what the admin
+	// list, shares made by email and a second identity's account are all keyed on, so an unverified
+	// one could claim any of them. A provider that verifies its addresses but does not say so is what
+	// auth.oidc.assumeEmailVerified is for.
+	if !id.EmailVerified {
 		l.deny(w, ErrEmailUnverified)
 		return
 	}
@@ -196,7 +204,8 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 		l.OnUserChange(user.ID)
 	}
 	if l.Codec != nil {
-		claims := SessionClaims{UserID: user.ID, IssuedAt: now.Unix(), ExpiresAt: now.Add(l.SessionTTL).Unix()}
+		issued := issueSecond(now, user)
+		claims := SessionClaims{UserID: user.ID, IssuedAt: issued, ExpiresAt: time.Unix(issued, 0).Add(l.SessionTTL).Unix()}
 		for _, kind := range []CookieKind{CookieSession, CookieVisitor} {
 			sealed, err := l.Codec.Seal(kind, claims)
 			if err != nil {
@@ -244,8 +253,27 @@ func (l *Login) deny(w http.ResponseWriter, err error) {
 	}
 }
 
+// logout is the sign-out (site database design, section 3.2). Clearing the two cookies signs this
+// browser out; what signs out every other device, and every drop host that holds a copy of the
+// visitor cookie, is the row: sessions_valid_after moves to now, every cookie issued before it is
+// refused from then on, and this replica's cached row is dropped so the refusal is immediate here
+// and within the cache window everywhere else.
 func (l *Login) logout(w http.ResponseWriter, r *http.Request) {
 	if l.Codec != nil {
+		// Only a live session speaks for the member. An expired one still unseals, and without this
+		// check any old copy of it could sign its member out of every device, as often as it liked.
+		var c SessionClaims
+		if l.Codec.Read(r, CookieSession, &c) == nil && c.UserID != "" && l.Now().Unix() < c.ExpiresAt {
+			if err := l.Store.Users().SetSessionsValidAfter(r.Context(), c.UserID, l.Now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+				// The cookies are still cleared below, which signs this browser out. The row failing
+				// to record it means other devices keep their cookies until they expire, which is
+				// worth a line.
+				l.Log.Error("logout: record sign-out", "user_id", c.UserID, "error", err)
+			}
+			if l.OnUserChange != nil {
+				l.OnUserChange(c.UserID)
+			}
+		}
 		l.Codec.Clear(w, CookieSession)
 		l.Codec.Clear(w, CookieVisitor)
 	}
@@ -254,6 +282,29 @@ func (l *Login) logout(w http.ResponseWriter, r *http.Request) {
 		target = l.PublicBaseURL + "/"
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// SignedOut reports whether a cookie stamped issuedAt is refused by the sign-out instant validAfter,
+// the user row's sessions_valid_after (nil is never signed out). It is the one statement of the rule,
+// shared by the control plane's session and the drop host's visitor check.
+//
+// IssuedAt is seconds and the column is milliseconds, so a cookie stamped with the second the sign-out
+// falls in may have been minted just before it: a renewal from a copied cookie, landing in the same
+// second as the member's sign-out. The whole second is therefore refused. A member signing straight
+// back in within that second is not refused for it, because the login stamps their new cookies with
+// the next second instead (issueSecond).
+func SignedOut(issuedAt int64, validAfter *time.Time) bool {
+	return validAfter != nil && issuedAt <= validAfter.Unix()
+}
+
+// issueSecond is the IssuedAt a login stamps: now, or the second after the member's sign-out when
+// that is later, which it is only for a login in the sign-out's own second. The cookie is dated under
+// a second ahead of the clock at most, which neither the expiry check nor renewal notices.
+func issueSecond(now time.Time, u *store.User) int64 {
+	if u.SessionsValidAfter != nil && now.Unix() <= u.SessionsValidAfter.Unix() {
+		return u.SessionsValidAfter.Unix() + 1
+	}
+	return now.Unix()
 }
 
 func emailAllowed(email string, domains []string) bool {
@@ -283,20 +334,7 @@ func IsAdmin(id *Identity, admins config.AdminsConfig) bool {
 	if admins.Claim.Name == "" || len(admins.Claim.Values) == 0 {
 		return false
 	}
-	var have []string
-	switch v := id.Claims[admins.Claim.Name].(type) {
-	case string:
-		have = []string{v}
-	case []any:
-		for _, x := range v {
-			if s, ok := x.(string); ok {
-				have = append(have, s)
-			}
-		}
-	case []string:
-		have = v
-	}
-	for _, h := range have {
+	for _, h := range claimStrings(id.Claims, admins.Claim.Name) {
 		for _, want := range admins.Claim.Values {
 			if h == want {
 				return true
@@ -304,6 +342,28 @@ func IsAdmin(id *Identity, admins config.AdminsConfig) bool {
 		}
 	}
 	return false
+}
+
+// claimStrings reads a claim that may be a string or a list of strings, which is how Auth0 roles and
+// most providers' groups arrive. Anything else, and an empty name, is an empty list, never nil.
+func claimStrings(claims map[string]any, name string) []string {
+	out := []string{}
+	if name == "" {
+		return out
+	}
+	switch v := claims[name].(type) {
+	case string:
+		out = append(out, v)
+	case []any:
+		for _, x := range v {
+			if s, ok := x.(string); ok {
+				out = append(out, s)
+			}
+		}
+	case []string:
+		out = append(out, v...)
+	}
+	return out
 }
 
 // ResolveUser is spec 9.3 step 3 in one transaction. Refusals return before any write, so a refused
@@ -372,7 +432,7 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 				}
 				user = existing
 			case errors.Is(err, store.ErrNotFound):
-				user = &store.User{ID: ulid.Make().String(), Email: email, Name: id.Name, Picture: id.Picture, CreatedAt: now, LastLoginAt: now}
+				user = &store.User{ID: ulid.Make().String(), Email: email, Name: id.Name, Picture: id.Picture, Groups: id.Groups, CreatedAt: now, LastLoginAt: now}
 				if err := tx.Users().Create(ctx, user); err != nil {
 					return err
 				}
@@ -392,8 +452,9 @@ func ResolveUser(ctx context.Context, st store.Store, id *Identity, admins confi
 			user.Picture = id.Picture
 		}
 		user.IsAdmin = IsAdmin(&canonical, admins)
+		user.Groups = id.Groups
 		user.LastLoginAt = now
-		// UpdateProfile, not Update: this login owns email, name, picture, is_admin and
+		// UpdateProfile, not Update: this login owns email, name, picture, is_admin, groups and
 		// last_login_at, and user.DisabledAt is only as fresh as the read above. An admin disable
 		// that commits between that read and this write must stand, and a whole-row write would
 		// carry the stale NULL back and re-enable the account.

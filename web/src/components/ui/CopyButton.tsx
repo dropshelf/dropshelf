@@ -18,7 +18,7 @@ type Copied = 'no' | 'yes' | 'failed'
 type Feedback = { state: Copied; nth: number; text: string }
 
 /**
- * CopyButton is the dashboard's one copy control: the result card copies a site's address with it and
+ * CopyButton is the dashboard's one copy control: the result card copies a drop's address with it and
  * the tokens page copies a plaintext that is shown once. Both need the same three answers, and a
  * clipboard that refuses is the reason it is one component rather than two handlers.
  *
@@ -56,7 +56,7 @@ export default function CopyButton({ text, label }: { text: string; label: strin
   }
 
   return (
-    <Button variant="secondary" onClick={() => void copy()}>
+    <Button variant="outline" onClick={() => void copy()}>
       {labels[shown]}
     </Button>
   )

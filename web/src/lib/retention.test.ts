@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { daysOf, expiryFrom, formatRetention, lifetimeLabel, msOf, parseRetention } from './retention'
+import { daysOf, expiryFrom, formatRetention, keepLabel, lifetimeLabel, msOf, parseRetention } from './retention'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -8,16 +8,16 @@ const DAY = 24 * HOUR
 
 test('retention round-trips', () => {
   expect(parseRetention('7d')).toEqual({ kind: 'days', days: 7 })
-  expect(parseRetention('pinned')).toEqual({ kind: 'pinned' })
+  expect(parseRetention('forever')).toEqual({ kind: 'forever' })
   expect(formatRetention({ kind: 'days', days: 30 })).toBe('30d')
-  expect(formatRetention({ kind: 'pinned' })).toBe('pinned')
+  expect(formatRetention({ kind: 'forever' })).toBe('forever')
   expect(daysOf('365d')).toBe(365)
 })
 
-test('expiryFrom adds whole days or is null when pinned', () => {
+test('expiryFrom adds whole days or is null when forever', () => {
   const from = new Date('2026-09-07T12:00:00Z')
   expect(expiryFrom({ kind: 'days', days: 7 }, from)?.toISOString()).toBe('2026-09-14T12:00:00.000Z')
-  expect(expiryFrom({ kind: 'pinned' }, from)).toBeNull()
+  expect(expiryFrom({ kind: 'forever' }, from)).toBeNull()
 })
 
 // Both shapes config.Duration renders. Whole days come as "Nd" and everything else as a Go duration,
@@ -39,7 +39,7 @@ test('msOf reads a lifetime in whole days and one in Go duration form', () => {
 
 test('msOf is NaN for a shape it cannot read, digits and all', () => {
   expect(msOf('')).toBeNaN()
-  expect(msOf('pinned')).toBeNaN()
+  expect(msOf('forever')).toBeNaN()
   expect(msOf('6 months')).toBeNaN()
   expect(msOf('30')).toBeNaN()
   expect(msOf('7 d')).toBeNaN()
@@ -73,4 +73,17 @@ test('expiryFrom is null rather than an invalid date when the days are not a num
   const from = new Date('2026-09-07T12:00:00Z')
   expect(expiryFrom(parseRetention(''), from)).toBeNull()
   expect(daysOf('')).toBeNaN()
+})
+
+// The words the drop zone's dialog and the viewer's Keep online use for a retention: the design's
+// "Keep for 1 week" and "Forever", never "7d" or "forever".
+test('keepLabel names a retention the way the design does', () => {
+  expect(keepLabel('1d')).toBe('1 day')
+  expect(keepLabel('7d')).toBe('1 week')
+  expect(keepLabel('30d')).toBe('1 month')
+  expect(keepLabel('90d')).toBe('3 months')
+  expect(keepLabel('365d')).toBe('1 year')
+  expect(keepLabel('45d')).toBe('45 days')
+  expect(keepLabel('forever')).toBe('Forever')
+  expect(keepLabel('12h')).toBe('12h')
 })

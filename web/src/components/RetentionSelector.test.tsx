@@ -5,27 +5,27 @@ import { expect, test, vi } from 'vitest'
 import RetentionSelector from './RetentionSelector'
 import { dateFormat } from '../lib/retention'
 
-const rules = { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '90d', allowPinned: true }
+const rules = { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '90d', allowForever: true }
 const from = new Date('2026-09-07T12:00:00Z')
 
 // The expected preview is built with the component's own formatter rather than written out, because
 // the formatter has no timezone of its own: it renders the reader's, and an assertion on "14 Sept"
 // would fail on a machine east of UTC+12 while the component was right.
-const expires = (iso: string) => `Expires ${dateFormat.format(new Date(iso))}`
+const expires = (iso: string) => `Online until ${dateFormat.format(new Date(iso))}`
 
-test('renders presets as radios, custom days and pinned, and previews the expiry', async () => {
+test('renders presets as radios, custom days and forever, and previews the expiry', async () => {
   const onChange = vi.fn()
   const { rerender } = render(<RetentionSelector value="7d" onChange={onChange} rules={rules} from={from} />)
   expect(screen.getByRole('radio', { name: '1 day' })).toBeInTheDocument()
-  expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
-  expect(screen.getByRole('radio', { name: '30 days' })).toBeInTheDocument()
-  expect(screen.getByRole('radio', { name: 'Pinned' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: '1 week' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '1 month' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: 'Forever' })).toBeInTheDocument()
   expect(screen.getByText(expires('2026-09-14T12:00:00Z'))).toBeInTheDocument()
 
-  await userEvent.click(screen.getByRole('radio', { name: 'Pinned' }))
-  expect(onChange).toHaveBeenLastCalledWith('pinned')
-  rerender(<RetentionSelector value="pinned" onChange={onChange} rules={rules} from={from} />)
-  expect(screen.getByText(/never expires/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', { name: 'Forever' }))
+  expect(onChange).toHaveBeenLastCalledWith('forever')
+  rerender(<RetentionSelector value="forever" onChange={onChange} rules={rules} from={from} />)
+  expect(screen.getByText('Stays online until you delete it')).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('radio', { name: 'Custom' }))
   const days = screen.getByRole('spinbutton', { name: /days/i })
@@ -35,10 +35,10 @@ test('renders presets as radios, custom days and pinned, and previews the expiry
   expect(onChange).toHaveBeenLastCalledWith('45d')
 })
 
-test('custom is clamped to the instance maximum and pinned is hidden when disallowed', async () => {
+test('custom is clamped to the instance maximum and forever is hidden when disallowed', async () => {
   const onChange = vi.fn()
-  render(<RetentionSelector value="45d" onChange={onChange} rules={{ ...rules, allowPinned: false }} from={from} />)
-  expect(screen.queryByRole('radio', { name: 'Pinned' })).not.toBeInTheDocument()
+  render(<RetentionSelector value="45d" onChange={onChange} rules={{ ...rules, allowForever: false }} from={from} />)
+  expect(screen.queryByRole('radio', { name: 'Forever' })).not.toBeInTheDocument()
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
   const days = screen.getByRole('spinbutton', { name: /days/i })
   await userEvent.clear(days)
@@ -73,17 +73,17 @@ test('typing a number that matches a preset keeps the custom field open', async 
   expect(screen.getByText('value 70d')).toBeInTheDocument()
 })
 
-// Task 8 reuses this selector in a dialog that stays mounted and changes value when another site is
+// Task 8 reuses this selector in a dialog that stays mounted and changes value when another drop is
 // opened. An outside change has to move the controls, unlike the reader's own edits above.
 test('a value changed from outside moves the selection', () => {
   const onChange = vi.fn()
   const { rerender } = render(<RetentionSelector value="7d" onChange={onChange} rules={rules} from={from} />)
-  expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '1 week' })).toBeChecked()
   rerender(<RetentionSelector value="45d" onChange={onChange} rules={rules} from={from} />)
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
   expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(45)
-  rerender(<RetentionSelector value="pinned" onChange={onChange} rules={rules} from={from} />)
-  expect(screen.getByRole('radio', { name: 'Pinned' })).toBeChecked()
+  rerender(<RetentionSelector value="forever" onChange={onChange} rules={rules} from={from} />)
+  expect(screen.getByRole('radio', { name: 'Forever' })).toBeChecked()
   expect(screen.queryByRole('spinbutton', { name: /days/i })).not.toBeInTheDocument()
   expect(onChange).not.toHaveBeenCalled()
 })
@@ -99,7 +99,7 @@ test('a remembered local edit suppresses its own echo and nothing after it', asy
       <>
         <RetentionSelector value={value} onChange={setValue} rules={rules} from={from} />
         <p>{`value ${value}`}</p>
-        {['pinned', '30d', '45d', '60d'].map((v) => (
+        {['forever', '30d', '45d', '60d'].map((v) => (
           <button key={v} type="button" onClick={() => setValue(v)}>{`push ${v}`}</button>
         ))}
       </>
@@ -120,23 +120,23 @@ test('a remembered local edit suppresses its own echo and nothing after it', asy
   expect(screen.getByText('value 45d')).toBeInTheDocument()
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
 
-  await push('pinned')
-  expect(screen.getByRole('radio', { name: 'Pinned' })).toBeChecked()
+  await push('forever')
+  expect(screen.getByRole('radio', { name: 'Forever' })).toBeChecked()
   // This update repeats the value the reader last asked for, but it is not that edit's echo: the echo
-  // was already taken by the pinned update before it, so the controls have to move.
+  // was already taken by the forever update before it, so the controls have to move.
   await push('45d')
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
-  expect(screen.getByRole('radio', { name: 'Pinned' })).not.toBeChecked()
+  expect(screen.getByRole('radio', { name: 'Forever' })).not.toBeChecked()
   expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(45)
 
   // Once more in a row, because a marker that is only refreshed rather than consumed would let the
   // same shape through on the next edit.
   await editDays('60')
   await push('30d')
-  expect(screen.getByRole('radio', { name: '30 days' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '1 month' })).toBeChecked()
   await push('60d')
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
-  expect(screen.getByRole('radio', { name: '30 days' })).not.toBeChecked()
+  expect(screen.getByRole('radio', { name: '1 month' })).not.toBeChecked()
   expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(60)
 })
 
@@ -153,7 +153,7 @@ test('every radio carries its own accessible name and both selectors on a page s
   const names = new Set(Array.from(container.querySelectorAll('input[type=radio]'), (r) => r.getAttribute('name')))
   expect(names).toEqual(new Set(['form-retention', 'dialog-retention']))
   // Two groups, so the second selector's 1 day does not unselect the first selector's 7 days.
-  expect(screen.getAllByRole('radio', { name: '7 days' })[0]).toBeChecked()
+  expect(screen.getAllByRole('radio', { name: '1 week' })[0]).toBeChecked()
   expect(screen.getAllByRole('radio', { name: '1 day' })[1]).toBeChecked()
 })
 
@@ -167,7 +167,7 @@ function rolls(seed: number) {
   }
 }
 
-const presetOf: Record<string, string> = { '1 day': '1d', '7 days': '7d', '30 days': '30d' }
+const presetOf: Record<string, string> = { '1 day': '1d', '1 week': '7d', '1 month': '30d' }
 
 // The invariant this selector exists to hold: what it shows and what it would submit agree. It is
 // worth a property test rather than another example because the component has two sources of truth
@@ -188,10 +188,10 @@ test('what the selector shows and what it would submit always agree', async () =
 
   function agrees(step: number) {
     const submitted = screen.getByTestId('submitted').textContent
-    const pinned = screen.getByRole<HTMLInputElement>('radio', { name: 'Pinned' })
+    const forever = screen.getByRole<HTMLInputElement>('radio', { name: 'Forever' })
     const days = screen.queryByRole<HTMLInputElement>('spinbutton', { name: /days/i })
-    if (pinned.checked) {
-      expect(submitted, `step ${step}`).toBe('pinned')
+    if (forever.checked) {
+      expect(submitted, `step ${step}`).toBe('forever')
       return
     }
     if (days) {
@@ -212,7 +212,7 @@ test('what the selector shows and what it would submit always agree', async () =
       const names = Object.keys(presetOf)
       await userEvent.click(screen.getByRole('radio', { name: names[Math.floor(next() * names.length)] }))
     } else if (roll < 0.55) {
-      await userEvent.click(screen.getByRole('radio', { name: 'Pinned' }))
+      await userEvent.click(screen.getByRole('radio', { name: 'Forever' }))
     } else if (roll < 0.7) {
       await userEvent.click(screen.getByRole('radio', { name: 'Custom' }))
     } else {

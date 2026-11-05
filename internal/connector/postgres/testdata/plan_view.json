@@ -1,0 +1,19 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Hashed",
+      "Output": ["daily_signups.channel", "sum(daily_signups.signups)"],
+      "Plans": [
+        {
+          "Node Type": "Seq Scan",
+          "Parent Relationship": "Outer",
+          "Relation Name": "daily_signups",
+          "Schema": "marketing",
+          "Alias": "daily_signups",
+          "Output": ["daily_signups.day", "daily_signups.channel", "daily_signups.signups"]
+        }
+      ]
+    }
+  }
+]

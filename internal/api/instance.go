@@ -2,22 +2,87 @@ package api
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
 // InstanceRepr is what the dashboard needs to know about this instance before it renders a form.
 // Nothing here is secret; the values are the public consequences of the configuration.
 type InstanceRepr struct {
-	Version      string             `json:"version"`
-	AuthProvider string             `json:"authProvider"` // none or oidc
-	BaseDomain   string             `json:"baseDomain"`
-	Retention    RetentionRulesRepr `json:"retention"`
-	Limits       LimitsRepr         `json:"limits"`
-	Tokens       TokenRulesRepr     `json:"tokens"`
-	Deploy       DeployRulesRepr    `json:"deploy"`
-	Social       SocialRulesRepr    `json:"social"`
-	Profiles     ProfileRulesRepr   `json:"profiles"`
+	Version      string              `json:"version"`
+	Types        []string            `json:"types"`        // the drop types this instance accepts on create
+	AuthProvider string              `json:"authProvider"` // none or oidc
+	BaseDomain   string              `json:"baseDomain"`
+	Retention    RetentionRulesRepr  `json:"retention"`
+	Limits       LimitsRepr          `json:"limits"`
+	Tokens       TokenRulesRepr      `json:"tokens"`
+	Deploy       DeployRulesRepr     `json:"deploy"`
+	Social       SocialRulesRepr     `json:"social"`
+	Visibility   VisibilityRulesRepr `json:"visibility"`
+	Profiles     ProfileRulesRepr    `json:"profiles"`
+	Platform     PlatformRepr        `json:"platform"`
+	MCP          MCPRepr             `json:"mcp"`
+	// Features are the capabilities registered in this build (RegisterFeature), sorted, so a client
+	// shows what the server serves.
+	Features []string `json:"features"`
+}
+
+// MCPRepr is how an MCP client connects to this instance: the endpoint, and whether it signs in
+// through the OAuth server (design 2026-10-03 section 5.13) or needs a personal access token. The
+// dashboard's Connect page renders its commands from it.
+type MCPRepr struct {
+	URL   string `json:"url"`
+	OAuth bool   `json:"oauth"`
+}
+
+// PlatformRepr says which platform APIs this instance serves. A capability that is off is reported
+// as off rather than omitted, because an agent that finds no field cannot tell "off" from "an older
+// instance" (design section 11).
+type PlatformRepr struct {
+	DB         PlatformDBRepr         `json:"db"`
+	Files      PlatformFilesRepr      `json:"files"`
+	Connectors PlatformConnectorsRepr `json:"connectors"`
+}
+
+// PlatformConnectorsRepr is connectors (design 2026-10-26 section 5): whether a drop may declare
+// queries and the dashboard shows the Connectors page.
+type PlatformConnectorsRepr struct {
+	Enabled bool `json:"enabled"`
+}
+
+// PlatformFilesRepr is file uploads (design 2026-10-04 section 14). The limits are the instance's
+// defaults; an admin may set others for one drop, and /_dropshelf/limits answers the drop's own.
+type PlatformFilesRepr struct {
+	Enabled bool                     `json:"enabled"`
+	Limits  *PlatformFilesLimitsRepr `json:"limits,omitempty"`
+}
+
+type PlatformFilesLimitsRepr struct {
+	MaxFileBytes             int64 `json:"maxFileBytes"`
+	MaxBytesPerDrop          int64 `json:"maxBytesPerDrop"`
+	WritesPerMinutePerMember int   `json:"writesPerMinutePerMember"`
+}
+
+type PlatformDBRepr struct {
+	Enabled bool                  `json:"enabled"`
+	Limits  *PlatformDBLimitsRepr `json:"limits,omitempty"`
+}
+
+// PlatformDBLimitsRepr is the caps the drop host enforces, for the skill file's rules and the
+// dashboard's Data card. The subscriber caps are per replica.
+type PlatformDBLimitsRepr struct {
+	MaxCollectionsPerDrop    int   `json:"maxCollectionsPerDrop"`
+	MaxDocsPerDrop           int   `json:"maxDocsPerDrop"`
+	MaxDocsPerMemberPerDrop  int   `json:"maxDocsPerMemberPerDrop"`
+	MaxDocBytes              int64 `json:"maxDocBytes"`
+	MaxBytesPerDrop          int64 `json:"maxBytesPerDrop"`
+	MaxImportBytes           int64 `json:"maxImportBytes"`
+	WritesPerMinutePerMember int   `json:"writesPerMinutePerMember"`
+	MaxSubscribersPerDrop    int   `json:"maxSubscribersPerDrop"`
+	MaxSubscribersPerMember  int   `json:"maxSubscribersPerMember"`
 }
 
 // ProfileRulesRepr is what the dashboard needs before it renders a profile editor: the same two caps
@@ -34,14 +99,14 @@ type SocialRulesRepr struct {
 }
 
 type DeployRulesRepr struct {
-	KeepHistory int `json:"keepHistory"` // versions kept per site besides the live one
+	KeepHistory int `json:"keepHistory"` // versions kept per drop besides the live one
 }
 
 type RetentionRulesRepr struct {
-	Default     string   `json:"default"`   // e.g. 7d
-	Presets     []string `json:"presets"`   // e.g. [1d 7d 30d 90d]
-	MaxCustom   string   `json:"maxCustom"` // e.g. 365d
-	AllowPinned bool     `json:"allowPinned"`
+	Default      string   `json:"default"`   // e.g. 7d
+	Presets      []string `json:"presets"`   // e.g. [1d 7d 30d 90d]
+	MaxCustom    string   `json:"maxCustom"` // e.g. 365d
+	AllowForever bool     `json:"allowForever"`
 }
 
 type LimitsRepr struct {
@@ -49,7 +114,10 @@ type LimitsRepr struct {
 	MaxFiles        int   `json:"maxFiles"`
 	MaxFileBytes    int64 `json:"maxFileBytes"`
 	MaxTotalBytes   int64 `json:"maxTotalBytes"`
-	MaxSitesPerUser int   `json:"maxSitesPerUser"` // 0 means unlimited
+	MaxDropsPerUser int   `json:"maxDropsPerUser"` // 0 means unlimited
+	// MaxLiveBytesPerUser is the bytes of a member's live deploys, summed over their drops. 0 means
+	// unlimited. What applies to one member is on their own /me.
+	MaxLiveBytesPerUser int64 `json:"maxLiveBytesPerUser"`
 }
 
 type TokenRulesRepr struct {
@@ -66,22 +134,47 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 	for _, p := range cfg.Retention.Presets {
 		presets = append(presets, p.String())
 	}
+	platform := PlatformRepr{DB: PlatformDBRepr{Enabled: cfg.Platform.DB.Enabled}, Files: PlatformFilesRepr{Enabled: cfg.Platform.Files.Enabled},
+		Connectors: PlatformConnectorsRepr{Enabled: cfg.Connectors.Enabled}}
+	if fl := cfg.Platform.Files; fl.Enabled {
+		platform.Files.Limits = &PlatformFilesLimitsRepr{MaxFileBytes: int64(fl.MaxFileBytes), MaxBytesPerDrop: int64(fl.MaxBytesPerDrop),
+			WritesPerMinutePerMember: fl.WritesPerMinutePerMember}
+	}
+	if d := cfg.Platform.DB; d.Enabled {
+		platform.DB.Limits = &PlatformDBLimitsRepr{MaxCollectionsPerDrop: d.MaxCollectionsPerDrop, MaxDocsPerDrop: d.MaxDocsPerDrop,
+			MaxDocsPerMemberPerDrop: d.MaxDocsPerMemberPerDrop, MaxDocBytes: int64(d.MaxDocBytes), MaxBytesPerDrop: int64(d.MaxBytesPerDrop), MaxImportBytes: int64(d.MaxImportBytes),
+			WritesPerMinutePerMember: d.WritesPerMinutePerMember, MaxSubscribersPerDrop: d.MaxSubscribersPerDrop, MaxSubscribersPerMember: d.MaxSubscribersPerMember}
+	}
 	return InstanceRepr{
 		Version:      version,
+		Types:        slices.Clone(store.Types),
 		AuthProvider: cfg.Auth.Provider,
 		BaseDomain:   cfg.Server.BaseDomain,
 		Retention: RetentionRulesRepr{Default: cfg.Retention.Default.String(), Presets: presets,
-			MaxCustom: cfg.Retention.MaxCustom.String(), AllowPinned: cfg.Retention.AllowPinned},
+			MaxCustom: cfg.Retention.MaxCustom.String(), AllowForever: cfg.Retention.AllowForever},
 		Limits: LimitsRepr{MaxZipBytes: int64(cfg.Deploy.MaxZipBytes), MaxFiles: cfg.Deploy.MaxFiles,
 			MaxFileBytes: int64(cfg.Deploy.MaxFileBytes), MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
-			MaxSitesPerUser: cfg.Limits.MaxSitesPerUser},
-		Tokens:   TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
-		Deploy:   DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
-		Social:   SocialRulesRepr{MaxCommentBytes: cfg.Social.MaxCommentBytes},
-		Profiles: ProfileRulesRepr{MaxAvatarBytes: int64(cfg.Profiles.MaxAvatarBytes), MaxBioBytes: cfg.Profiles.MaxBioBytes},
+			MaxDropsPerUser: cfg.Limits.MaxDropsPerUser, MaxLiveBytesPerUser: int64(cfg.Limits.MaxLiveBytesPerUser)},
+		Tokens:     TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
+		Deploy:     DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
+		Social:     SocialRulesRepr{MaxCommentBytes: cfg.Social.MaxCommentBytes},
+		Visibility: VisibilityRulesRepr{AllowPrivate: cfg.Visibility.AllowPrivate},
+		Profiles:   ProfileRulesRepr{MaxAvatarBytes: int64(cfg.Profiles.MaxAvatarBytes), MaxBioBytes: cfg.Profiles.MaxBioBytes},
+		Platform:   platform,
+		MCP: MCPRepr{URL: strings.TrimSuffix(cfg.Server.PublicBaseURL, "/") + "/mcp",
+			OAuth: cfg.Auth.Provider == "oidc" && cfg.Auth.OAuth.Enabled},
+		Features: Features(),
 	}
 }
 
 func (h *handlers) instance(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, h.Instance)
+	in := h.Instance
+	in.Features = Features() // a feature can turn off while the server runs
+	writeJSON(w, http.StatusOK, in)
+}
+
+// VisibilityRulesRepr says which visibilities a drop may be given here: private only once the
+// operator has turned it on (visibility.allowPrivate).
+type VisibilityRulesRepr struct {
+	AllowPrivate bool `json:"allowPrivate"`
 }

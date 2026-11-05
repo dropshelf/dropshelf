@@ -3,36 +3,43 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Link, Route, Routes } from 'react-router'
 import Profile from './Profile'
-import type { Instance, Profile as ProfileT, Site, User } from '../api/types'
+import type { Instance, Profile as ProfileT, Drop, User } from '../api/types'
 import { renderApp } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const instance: Instance = {
   version: 't',
+  types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',
-  retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowPinned: true },
-  limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
+  retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowForever: true },
+  limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxDropsPerUser: 0, maxLiveBytesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
   deploy: { keepHistory: 5 },
+  visibility: { allowPrivate: true },
   social: { maxCommentBytes: 4096 },
   profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
+  platform: { connectors: { enabled: false }, db: { enabled: false }, files: { enabled: false } },
+  mcp: { url: 'https://drop.example.com/mcp', oauth: true },
+  features: ['connectors'],
 }
 const me: User = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: 'Hi', avatarUrl: null }
-const alice: ProfileT = { id: 'A', email: 'alice@example.com', name: 'Alice', avatarUrl: null, bio: 'Hi', siteCount: 1, createdAt: '2026-01-01T00:00:00Z' }
+const alice: ProfileT = { id: 'A', email: 'alice@example.com', name: 'Alice', avatarUrl: null, bio: 'Hi', dropCount: 1, createdAt: '2026-01-01T00:00:00Z' }
 const bob: ProfileT = { ...alice, id: 'B', email: 'bob@example.com', name: 'Bob', bio: 'Bob here', avatarUrl: '/api/v1/users/B/avatar?v=abc' }
-const site = (slug: string, owner: string): Site => ({
+const drop = (slug: string, owner: string): Drop => ({ name: null, description: null,
   slug,
+  type: 'site',
   url: `https://${slug}.drop.example.com`,
   owner: { id: owner, email: `${owner}@x`, name: owner },
-  visibility: 'public',
+  visibility: 'public', role: 'owner',
   retention: '7d',
   expiresAt: null,
   currentDeploy: null,
+  waitingVersion: null,
   createdAt: '',
   updatedAt: new Date().toISOString(),
-  social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: true },
+  social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: true, openChangeRequests: 0 },
 })
 
 type Call = { url: string; method: string; type: string | null; body?: unknown }
@@ -51,7 +58,7 @@ type Upload = { type: string | null; bytes: number[]; blob: boolean }
  * hold keeps the avatar PUT in flight until release is called, which is the only way to look at what
  * the page shows while an upload is running rather than after it.
  */
-function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobSites?: Site[]; hold?: boolean } = {}) {
+function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobDrops?: Drop[]; hold?: boolean } = {}) {
   const calls: Call[] = []
   const uploads: Upload[] = []
   let avatar: string | null = opts.avatar ?? null
@@ -94,12 +101,12 @@ function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDet
       if (path === '/api/v1/users/A') return new Response(JSON.stringify({ ...alice, bio, avatarUrl: avatar }))
       if (path === '/api/v1/users/B') return new Response(JSON.stringify(bob))
       // Two different routes with two different answers, which is what makes "the page asked the
-      // right one" an assertion worth making: /users/B/sites is B's sites as A may see them, and
-      // /sites is A's own list, which must never be what a profile of B renders.
-      if (path === '/api/v1/users/A/sites') return new Response(JSON.stringify({ items: [site('mine', 'A')] }))
-      if (path === '/api/v1/users/B/sites') return new Response(JSON.stringify({ items: opts.bobSites ?? [site('bobs', 'B')] }))
-      if (path === '/api/v1/sites') return new Response(JSON.stringify({ items: [site('own-list', 'A')] }))
-      if (path === '/api/v1/me/bookmarks') return new Response(JSON.stringify({ items: [site('saved', 'B')] }))
+      // right one" an assertion worth making: /users/B/drops is B's drops as A may see them, and
+      // /drops is A's own list, which must never be what a profile of B renders.
+      if (path === '/api/v1/users/A/drops') return new Response(JSON.stringify({ items: [drop('mine', 'A')] }))
+      if (path === '/api/v1/users/B/drops') return new Response(JSON.stringify({ items: opts.bobDrops ?? [drop('bobs', 'B')] }))
+      if (path === '/api/v1/drops') return new Response(JSON.stringify({ items: [drop('own-list', 'A')] }))
+      if (path === '/api/v1/me/bookmarks') return new Response(JSON.stringify({ items: [drop('saved', 'B')] }))
       return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
     }),
   )
@@ -141,16 +148,17 @@ function mountWithNav(route: string) {
 }
 
 const urls = (calls: Call[]) => calls.map((c) => c.url)
+/** picture is the profile's own image, the one in the header, not a card's owner chip. */
+const picture = () => (screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement).querySelector('img')
 
-test('my own page: bio form, avatar upload and bookmarks', async () => {
+test('my own page: bio form, avatar upload and my drops', async () => {
   const { calls, uploads } = server()
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
-  expect(await screen.findByText('mine.drop.example.com')).toBeInTheDocument()
-  expect(await screen.findByText('saved.drop.example.com')).toBeInTheDocument()
-  // The bookmarks are asked for by the one route that reads the member off the session.
-  expect(urls(calls)).toContain('/api/v1/me/bookmarks')
-  expect(screen.getByRole('heading', { name: 'Your bookmarks' })).toBeInTheDocument()
+  expect(await screen.findByRole('article', { name: 'mine.drop.example.com' })).toBeInTheDocument()
+  // The reader's bookmarks live on the Bookmarks page, not on their profile: never asked for here.
+  expect(urls(calls)).not.toContain('/api/v1/me/bookmarks')
+  expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
 
   const bio = screen.getByRole('textbox', { name: /bio/i })
   await userEvent.clear(bio)
@@ -168,17 +176,16 @@ test('my own page: bio form, avatar upload and bookmarks', async () => {
   // The bytes themselves, with the image's own type: not a form post, not JSON, not re-encoded.
   expect(uploads[0]).toEqual({ type: 'image/png', bytes: [137, 80, 78, 71], blob: true })
   // And the picture afterwards is the URL the server answered with, hash and all.
-  const img = await screen.findByAltText('')
-  expect(img).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new')
+  await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
 })
 
-test("someone else's page: read only, their sites, their picture", async () => {
+test("someone else's page: read only, their drops, their picture", async () => {
   const { calls } = server()
-  const { container } = mount('/users/B')
+  mount('/users/B')
   expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
   expect(screen.getByText('Bob here')).toBeInTheDocument()
-  expect(container.querySelector('img')).toHaveAttribute('src', '/api/v1/users/B/avatar?v=abc')
-  expect(await screen.findByText('bobs.drop.example.com')).toBeInTheDocument()
+  expect(picture()).toHaveAttribute('src', '/api/v1/users/B/avatar?v=abc')
+  expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
 
   // Nothing here is editable: no bio form, no upload, no remove.
   expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
@@ -191,33 +198,33 @@ test("someone else's page: read only, their sites, their picture", async () => {
   expect(screen.queryByText('saved.drop.example.com')).not.toBeInTheDocument()
   expect(urls(calls).filter((u) => u.includes('bookmark'))).toEqual([])
 
-  // The sites are B's as A may see them, which is a different route from A's own list. A page that
-  // read /api/v1/sites and filtered here would show A's sites and would have been handed sites the
+  // The drops are B's as A may see them, which is a different route from A's own list. A page that
+  // read /api/v1/drops and filtered here would show A's drops and would have been handed drops the
   // server never meant B's profile to carry.
-  expect(urls(calls).some((u) => u.startsWith('/api/v1/users/B/sites'))).toBe(true)
-  expect(urls(calls).some((u) => u.split('?')[0] === '/api/v1/sites')).toBe(false)
+  expect(urls(calls).some((u) => u.startsWith('/api/v1/users/B/drops'))).toBe(true)
+  expect(urls(calls).some((u) => u.split('?')[0] === '/api/v1/drops')).toBe(false)
   expect(screen.queryByText('own-list.drop.example.com')).not.toBeInTheDocument()
 })
 
 test('a refused upload says why, and leaves the picture alone', async () => {
   const { calls } = server({ avatarStatus: 413, avatarDetail: 'The limit is 2097152 bytes.' })
-  const { container } = mount('/users/A')
+  mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
   const file = new File([new Uint8Array(new Array(10).fill(65))], 'big.png', { type: 'image/png' })
   await userEvent.upload(screen.getByLabelText(/upload a picture/i), file)
   expect(await screen.findByRole('alert')).toHaveTextContent('The limit is 2097152 bytes.')
   // And nothing pretends the upload worked.
-  expect(container.querySelector('img')).toBeNull()
+  expect(picture()).toBeNull()
   expect(calls.filter((c) => c.url === '/api/v1/me/avatar' && c.method === 'PUT')).toHaveLength(1)
 })
 
 test('removing the picture sends the delete and leaves the page showing none', async () => {
   const { calls } = server({ avatar: '/api/v1/users/A/avatar?v=abc' })
-  const { container } = mount('/users/A')
-  expect(await screen.findByAltText('')).toHaveAttribute('src', '/api/v1/users/A/avatar?v=abc')
+  mount('/users/A')
+  await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=abc'))
   await userEvent.click(screen.getByRole('button', { name: 'Remove picture' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ url: '/api/v1/me/avatar', method: 'DELETE' })))
-  await waitFor(() => expect(container.querySelector('img')).toBeNull())
+  await waitFor(() => expect(picture()).toBeNull())
   expect(screen.queryByRole('button', { name: 'Remove picture' })).not.toBeInTheDocument()
   // The initials stand in, so the reader is not left looking at a gap.
   expect(screen.getByText('AL')).toBeInTheDocument()
@@ -227,22 +234,22 @@ test('a member who does not exist is a not-found sentence, not an empty profile'
   server()
   mount('/users/ZZZ')
   expect(await screen.findByRole('alert')).toHaveTextContent('There is no member with that id.')
-  expect(screen.queryByRole('heading', { name: 'Sites' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Drops' })).not.toBeInTheDocument()
   expect(screen.queryByLabelText(/upload a picture/i)).not.toBeInTheDocument()
 })
 
 test('a member with nothing this reader may see says so, rather than claiming they have none', async () => {
-  server({ bobSites: [] })
+  server({ bobDrops: [] })
   mount('/users/B')
-  expect(await screen.findByText('This member has no sites you can see.')).toBeInTheDocument()
+  expect(await screen.findByText('This member has no drops you can see.')).toBeInTheDocument()
 })
 
 // The member's name is the page, so the two listings under it are sections. Three h1s on one page is
 // what the alternative would be.
-test('the sites section on a profile is a section heading, not a second page heading', async () => {
+test('the drops section on a profile is a section heading, not a second page heading', async () => {
   server()
   mount('/users/B')
-  expect((await screen.findByRole('heading', { name: 'Sites' })).tagName).toBe('H2')
+  expect((await screen.findByRole('heading', { name: 'Drops' })).tagName).toBe('H2')
   expect(screen.getByRole('heading', { name: 'Bob' }).tagName).toBe('H1')
 })
 
@@ -250,7 +257,7 @@ test('the sites section on a profile is a section heading, not a second page hea
  * The cache keys are what keep two members apart. Both profiles are the same route and the same
  * mounted component, so an entry keyed without the member id would be one entry shared by everybody,
  * and the second profile opened would be handed the first one's answer: their name, their bio and
- * their sites, under somebody else's address, with nothing on screen to say so. Walking from one
+ * their drops, under somebody else's address, with nothing on screen to say so. Walking from one
  * profile to another inside the running app is the only thing that reaches that, because a reload
  * throws the cache away and hides it.
  */
@@ -258,21 +265,18 @@ test('walking from one member to another shows the second member, not the first 
   server()
   mountWithNav('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
-  expect(await screen.findByText('mine.drop.example.com')).toBeInTheDocument()
-  expect(await screen.findByText('saved.drop.example.com')).toBeInTheDocument()
+  expect(await screen.findByRole('article', { name: 'mine.drop.example.com' })).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('link', { name: 'To Bob' }))
 
   expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
   expect(screen.getByText('Bob here')).toBeInTheDocument()
-  expect(await screen.findByText('bobs.drop.example.com')).toBeInTheDocument()
+  expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
 
-  // And nothing of Alice's is left behind: not her name, not her bio, not her sites, and not the
+  // And nothing of Alice's is left behind: not her name, not her bio, not her drops, and not the
   // bookmarks or the edit form that only her own page may carry.
   expect(screen.queryByRole('heading', { name: 'Alice' })).not.toBeInTheDocument()
-  expect(screen.queryByText('mine.drop.example.com')).not.toBeInTheDocument()
-  expect(screen.queryByText('saved.drop.example.com')).not.toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: 'mine.drop.example.com' })).not.toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
 
   // And back, and across again. The second arrival is the one that matters: this member's answers
@@ -282,13 +286,13 @@ test('walking from one member to another shows the second member, not the first 
   // screen and the next mount fetches again whatever the key says.
   await userEvent.click(screen.getByRole('link', { name: 'To Alice' }))
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
-  expect(await screen.findByText('mine.drop.example.com')).toBeInTheDocument()
-  expect(screen.queryByText('bobs.drop.example.com')).not.toBeInTheDocument()
+  expect(await screen.findByRole('article', { name: 'mine.drop.example.com' })).toBeInTheDocument()
+  expect(screen.queryByRole('article', { name: 'bobs.drop.example.com' })).not.toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('link', { name: 'To Bob' }))
   expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
-  expect(await screen.findByText('bobs.drop.example.com')).toBeInTheDocument()
-  await waitFor(() => expect(screen.queryByText('mine.drop.example.com')).not.toBeInTheDocument())
+  expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByRole('article', { name: 'mine.drop.example.com' })).not.toBeInTheDocument())
   expect(screen.queryByText('Hi')).not.toBeInTheDocument()
   expect(screen.getByText('Bob here')).toBeInTheDocument()
 })
@@ -312,5 +316,5 @@ test('an upload in flight is said out loud, and the input is not offered again u
   release()
   await waitFor(() => expect(screen.queryByText('Uploading your picture')).not.toBeInTheDocument())
   expect(screen.getByLabelText(/upload a picture/i)).toBeEnabled()
-  expect(await screen.findByAltText('')).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new')
+  await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
 })

@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -19,10 +20,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/api"
 	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 	"github.com/dropshelf/dropshelf/internal/version"
@@ -41,8 +45,8 @@ server:
   publicBaseURL: http://drop.localhost:8080
   spoolDir: `+filepath.Join(dir, "spool")+`
 database:
-  driver: sqlite
-  url: file:`+filepath.Join(dir, "o.db")+`
+  driver: postgres
+  url: `+lifecycletest.PostgresURL(t)+`
 storage:
   driver: fs
   fs: { root: `+filepath.Join(dir, "blobs")+` }
@@ -56,39 +60,19 @@ log: { level: warn, format: text }
 	return c
 }
 
-// A fresh clone, or a fresh volume, has nothing at the path the database URL names. sqlite.Open does
-// not create it, so the directory is made here rather than in the run target, which is what makes the
-// binary work for anyone who starts it and not only for make run.
-func TestOpenStoreCreatesTheDatabaseDirectory(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "state", "nested")
+// OpenStore pings, so an unreachable database is reported here and not on the first request.
+func TestOpenStoreReportsAnUnreachableDatabase(t *testing.T) {
 	c := devConfig(t)
-	c.Database.URL = "file:" + filepath.Join(dir, "dropshelf.db")
-	st, err := OpenStore(c)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
-	require.FileExists(t, filepath.Join(dir, "dropshelf.db"))
+	c.Database.URL = "postgres://nobody@127.0.0.1:1/nothing?sslmode=disable&connect_timeout=1"
+	_, err := OpenStore(c)
+	require.ErrorContains(t, err, "postgres: ping")
 }
 
-// The dev config's URL is relative, which url.Parse reports as an opaque path rather than a Path.
-func TestOpenStoreCreatesTheDatabaseDirectoryForARelativeURL(t *testing.T) {
-	t.Chdir(t.TempDir())
-	c := devConfig(t)
-	c.Database.URL = "file:.dropshelf-dev/dropshelf.db"
-	st, err := OpenStore(c)
+func TestOpenStoreOpensTheConfiguredDatabase(t *testing.T) {
+	st, err := OpenStore(devConfig(t))
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, st.Close()) })
-	require.FileExists(t, filepath.Join(".dropshelf-dev", "dropshelf.db"))
-}
-
-// Nothing is created for a URL with no directory of its own, and nothing at all for a driver whose
-// URL is not a path. The postgres branch of OpenStore never calls this, which is the other half of
-// the same rule: only a file: URL names a directory anyone has to make.
-func TestEnsureDBDirLeavesOtherURLsAlone(t *testing.T) {
-	t.Chdir(t.TempDir())
-	require.NoError(t, ensureDBDir("file::memory:"))
-	require.NoError(t, ensureDBDir("file:dropshelf.db?mode=memory"))
-	require.NoError(t, ensureDBDir("postgres://user@host:5432/dropshelf"))
-	require.NoDirExists(t, "dropshelf.db")
+	require.NoError(t, st.Ping(context.Background()))
+	require.NoError(t, st.Close())
 }
 
 func buildApp(t *testing.T, c *config.Config) *App {
@@ -145,6 +129,7 @@ func TestBuildAndServe(t *testing.T) {
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	require.Equal(t, 200, mrr.Code)
 	require.Contains(t, mrr.Body.String(), "dropshelf_build_info")
+	require.Contains(t, mrr.Body.String(), `dropshelf_drops_live{type="site"} 0`, "the series exists from startup, before the reaper's first count")
 }
 
 // readyz drives one readiness probe through the whole application handler. Every test below calls it
@@ -257,10 +242,11 @@ func TestBuildWiresTheInstanceDocumentFromTheConfig(t *testing.T) {
 	require.Equal(t, version.Version, got.Version)
 	require.NotEmpty(t, got.Version)
 	require.Equal(t, "none", got.AuthProvider, "the mode buildAuth switched on")
-	require.Equal(t, "drop.localhost", got.BaseDomain, "the domain sites are served under")
-	require.Equal(t, "7d", got.Retention.Default)
+	require.Equal(t, "drop.localhost", got.BaseDomain, "the domain drops are served under")
+	require.Equal(t, "30d", got.Retention.Default)
 	require.Equal(t, int64(c.Deploy.MaxZipBytes), got.Limits.MaxZipBytes, "the same limit the upload gate enforces")
-	require.Equal(t, c.Limits.MaxSitesPerUser, got.Limits.MaxSitesPerUser)
+	require.Equal(t, c.Limits.MaxDropsPerUser, got.Limits.MaxDropsPerUser)
+	require.Contains(t, got.Features, "connectors", "the capabilities this build registered")
 	require.Equal(t, api.InstanceFromConfig(c, version.Version), got, "and every other field of the same configuration")
 }
 
@@ -304,7 +290,7 @@ func TestBuildWiresTheCommentCapFromTheConfig(t *testing.T) {
 	require.Equal(t, 12, inst.Social.MaxCommentBytes, "the cap the dashboard renders its counter from")
 
 	json200 := map[string]string{"Content-Type": "application/json", "Origin": "http://drop.localhost:8080"}
-	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites?slug=capped",
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/drops?type=site&slug=capped",
 		bytes.NewReader(zipOf(t, map[string]string{"index.html": "x"})), map[string]string{
 			"Content-Type": "application/zip", "Origin": "http://drop.localhost:8080",
 		})
@@ -316,10 +302,10 @@ func TestBuildWiresTheCommentCapFromTheConfig(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &created))
 
-	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites/capped/comments",
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/drops/capped/comments",
 		bytes.NewReader([]byte(`{"body":"`+strings.Repeat("x", 12)+`"}`)), json200)
 	require.Equal(t, 201, rr.Code, "exactly the configured cap is accepted: %s", rr.Body.String())
-	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/sites/capped/comments",
+	rr = do(h, "POST", "drop.localhost:8080", "/api/v1/drops/capped/comments",
 		bytes.NewReader([]byte(`{"body":"`+strings.Repeat("x", 13)+`"}`)), json200)
 	require.Equal(t, 400, rr.Code, "one byte over the configured cap is not")
 
@@ -328,13 +314,13 @@ func TestBuildWiresTheCommentCapFromTheConfig(t *testing.T) {
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 }
 
-// The reaper must wait twice the slug cache TTL before purging a soft-deleted site: every replica's
-// slug cache has lapsed and is already answering 404 for the site before its objects go, rather than
+// The reaper must wait twice the slug cache TTL before purging a soft-deleted drop: every replica's
+// slug cache has lapsed and is already answering 404 for the drop before its objects go, rather than
 // a 503 from whichever replica still has the old entry cached. This is what section 9.4 of the spec
 // promises, and it is only true if Build actually wires the field.
 func TestBuildWiresThePurgeGraceToTwiceTheSlugCacheTTL(t *testing.T) {
 	app := buildApp(t, devConfig(t))
-	require.NotZero(t, app.reaper.PurgeGrace, "a zero PurgeGrace purges on the same tick a site expires")
+	require.NotZero(t, app.reaper.PurgeGrace, "a zero PurgeGrace purges on the same tick a drop expires")
 	require.Equal(t, 2*slugCacheTTL, app.reaper.PurgeGrace)
 }
 
@@ -374,7 +360,7 @@ func TestOpenBlobBuildsTheS3Driver(t *testing.T) {
 	c.Storage.S3 = config.S3Config{Bucket: "dropshelf-test", Region: "us-east-1",
 		Endpoint: "http://127.0.0.1:1", ForcePathStyle: true, Checksums: "auto"}
 	require.NoError(t, config.Validate(c))
-	bl, err := openBlob(context.Background(), c)
+	bl, err := OpenBlob(context.Background(), c)
 	require.NoError(t, err)
 	require.NotNil(t, bl)
 }
@@ -427,7 +413,7 @@ func TestMetricsRouteLabel(t *testing.T) {
 	app := buildApp(t, devConfig(t))
 	h := app.Handler()
 	do(h, "GET", "drop.localhost:8080", "/api/v1/me", nil, nil)
-	do(h, "GET", "drop.localhost:8080", "/api/v1/sites", nil, nil)
+	do(h, "GET", "drop.localhost:8080", "/api/v1/drops", nil, nil)
 	do(h, "GET", "drop.localhost:8080", "/api/v1/nothing", nil, nil)
 	do(h, "GET", "drop.localhost:8080", "/", nil, nil)
 	do(h, "GET", "nothing.drop.localhost:8080", "/", nil, nil)
@@ -436,11 +422,11 @@ func TestMetricsRouteLabel(t *testing.T) {
 	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
 	body := mrr.Body.String()
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/me"}`)
-	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/sites"}`)
+	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/drops"}`)
 	// The catch-all keeps every unknown API path in one series rather than one per path.
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="/api/v1/"}`)
 	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /{$}"}`)
-	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="site",route="site"}`)
+	require.Contains(t, body, `dropshelf_http_request_duration_seconds_count{host_class="drop",route="drop"}`)
 	require.NotContains(t, body, `route=""`, "an empty route label means the metrics middleware is not directly around the mux")
 	require.Contains(t, body, `dropshelf_http_requests_total{code="200",host_class="control",method="GET"}`)
 }
@@ -466,7 +452,7 @@ func TestHostTreeCountsPanics(t *testing.T) {
 }
 
 // TestDeployAndServeEndToEnd drives a real upload through the wired application and then fetches the
-// published file from the site host. It is the one test that proves the deploy service, the uploader,
+// published file from the drop host. It is the one test that proves the deploy service, the uploader,
 // the blob store and the serving path were handed the same components.
 func TestDeployAndServeEndToEnd(t *testing.T) {
 	c := devConfig(t)
@@ -477,7 +463,7 @@ func TestDeployAndServeEndToEnd(t *testing.T) {
 	h := app.Handler()
 
 	body := zipOf(t, map[string]string{"index.html": "<h1>hello from dropshelf</h1>"})
-	rr := do(h, "POST", "drop.localhost:8080", "/api/v1/sites?slug=demo", bytes.NewReader(body), map[string]string{
+	rr := do(h, "POST", "drop.localhost:8080", "/api/v1/drops?type=site&slug=demo", bytes.NewReader(body), map[string]string{
 		"Content-Type": "application/zip",
 		"Origin":       "http://drop.localhost:8080",
 	})
@@ -486,14 +472,14 @@ func TestDeployAndServeEndToEnd(t *testing.T) {
 		Deploy struct {
 			ID string `json:"id"`
 		} `json:"deploy"`
-		Site struct {
+		Drop struct {
 			Slug string `json:"slug"`
 			URL  string `json:"url"`
-		} `json:"site"`
+		} `json:"drop"`
 	}
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &created))
-	require.Equal(t, "demo", created.Site.Slug)
-	require.Equal(t, "http://demo.drop.localhost:8080", created.Site.URL)
+	require.Equal(t, "demo", created.Drop.Slug)
+	require.Equal(t, "http://demo.drop.localhost:8080", created.Drop.URL)
 
 	var status string
 	deadline := time.Now().Add(20 * time.Second)
@@ -634,7 +620,7 @@ func TestRunForcesTheDrainWhenAnUploadOutlastsIt(t *testing.T) {
 	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 	require.NoError(t, err)
 	defer conn.Close()
-	_, err = fmt.Fprintf(conn, "POST /api/v1/sites?slug=held HTTP/1.1\r\nHost: drop.localhost:8080\r\n"+
+	_, err = fmt.Fprintf(conn, "POST /api/v1/drops?type=site&slug=held HTTP/1.1\r\nHost: drop.localhost:8080\r\n"+
 		"Content-Type: application/zip\r\nOrigin: http://drop.localhost:8080\r\nContent-Length: %d\r\n\r\n", len(body)+1)
 	require.NoError(t, err)
 	_, err = conn.Write(body)
@@ -659,8 +645,8 @@ func TestRunForcesTheDrainWhenAnUploadOutlastsIt(t *testing.T) {
 		"Run returned while the upload handler was still running, so Close releases the store underneath it")
 
 	// The refused upload is accounted for rather than abandoned: it never got past reading its body,
-	// so it left no site and no deploy row for the janitor to guess about.
-	_, err = app.store.Sites().GetBySlug(context.Background(), "held")
+	// so it left no drop and no deploy row for the janitor to guess about.
+	_, err = app.store.Drops().GetBySlug(context.Background(), "held")
 	require.ErrorIs(t, err, store.ErrNotFound)
 
 	// And the connection is gone, which is what actually ended that body read.
@@ -725,4 +711,285 @@ func TestReadyzAcceptsAMissingCacheDirectory(t *testing.T) {
 	require.DirExists(t, filepath.Join(c.Cache.Dir, "objects"))
 	require.NoError(t, os.RemoveAll(c.Cache.Dir))
 	require.Equal(t, 200, readyz(app).Code, "cache failure never enters readiness")
+}
+
+// The admin routes are wired to a service and the Settings screen to this process: the storage quota
+// the configuration names is the one the deploy service enforces and the instance reports, the
+// configuration it shows is this one in its own units, and the reaper's last run appears once the
+// reaper has run.
+func TestBuildWiresTheAdminServiceAndSettings(t *testing.T) {
+	c := devConfig(t)
+	c.Limits.MaxLiveBytesPerUser = config.Bytes(5 << 30)
+	app := buildApp(t, c)
+	require.Equal(t, int64(5<<30), app.deploys.MaxLiveBytesPerUser)
+
+	rr := do(app.Handler(), "GET", "drop.localhost:8080", "/api/v1/instance", nil, nil)
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	var inst api.InstanceRepr
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &inst))
+	require.Equal(t, int64(5<<30), inst.Limits.MaxLiveBytesPerUser)
+
+	rr = do(app.Handler(), "GET", "drop.localhost:8080", "/api/v1/admin/users", nil, nil)
+	require.Equal(t, 200, rr.Code, "the none mode's member is an admin, and the route has a service behind it: %s", rr.Body.String())
+
+	settings := func() api.SettingsRepr {
+		rr := do(app.Handler(), "GET", "drop.localhost:8080", "/api/v1/admin/settings", nil, nil)
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		var s api.SettingsRepr
+		require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &s))
+		return s
+	}
+	s := settings()
+	require.Equal(t, version.Version, s.Version)
+	require.Contains(t, s.Config, "baseDomain: drop.localhost")
+	require.Contains(t, s.Config, "maxLiveBytesPerUser: 5GB", "sizes in the file's units")
+	require.Nil(t, s.ReaperLastRun, "the reaper has not run")
+	require.NoError(t, app.reaper.RunOnce(context.Background()))
+	s = settings()
+	require.NotNil(t, s.ReaperLastRun)
+	require.Equal(t, app.reaper.LastRun(), *s.ReaperLastRun)
+}
+
+// TestMCPIsMountedBehindABearerCheck pins the wiring of /mcp in none mode, where there is no OAuth
+// server: the token authenticator alone, not the control plane's fallback, a refusal that points at
+// no metadata, and no metadata documents promising an authorization server that is not there.
+func TestMCPIsMountedBehindABearerCheck(t *testing.T) {
+	app := buildApp(t, devConfig(t))
+
+	// auth.provider none makes every control-plane request the local admin, so a 401 here is what
+	// shows /mcp does not use that fallback: the SDK itself would have answered 200 or 400.
+	rr := do(app.Handler(), "POST", "drop.localhost:8080", "/mcp", strings.NewReader(`{}`), map[string]string{"Content-Type": "application/json"})
+	require.Equal(t, 401, rr.Code)
+	require.Equal(t, "Bearer", rr.Header().Get("WWW-Authenticate"))
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+
+	rr = do(app.Handler(), "POST", "drop.localhost:8080", "/mcp", strings.NewReader(`{}`),
+		map[string]string{"Content-Type": "application/json", "Authorization": "Bearer odp_revoked"})
+	require.Equal(t, 401, rr.Code)
+	require.Equal(t, `Bearer error="invalid_token"`, rr.Header().Get("WWW-Authenticate"), "a refused token is told so, so a client refreshes")
+
+	for _, path := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server", "/oauth/authorize"} {
+		rr = do(app.Handler(), "GET", "drop.localhost:8080", path, nil, nil)
+		require.Contains(t, []int{404, 405}, rr.Code, path)
+		require.NotContains(t, rr.Header().Get("Content-Type"), "text/html", path+": not the dashboard's page")
+	}
+}
+
+// A session cookie does not open /mcp: the transport is a token client's. The oidc harness is the
+// one that can present a real session.
+func TestMCPRefusesASessionCookie(t *testing.T) {
+	a := buildOIDCApp(t, nil)
+	_, cookies := a.login(t, "")
+	session := cookies["dropshelf_session"]
+	require.Equal(t, 200, do(a.h, "GET", controlHost, "/api/v1/me", nil, withCookie(session)).Code, "the session itself works")
+
+	rr := do(a.h, "POST", controlHost, "/mcp", strings.NewReader(`{}`), sessionHeaders(session, "application/json"))
+	require.Equal(t, 401, rr.Code)
+	require.Equal(t, `Bearer resource_metadata="`+controlOrigin+`/.well-known/oauth-protected-resource"`, rr.Header().Get("WWW-Authenticate"))
+}
+
+// lockedBuffer is a log sink the deploy service's goroutines and the test can share under -race.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// mcpTransport presents the token and a request id on every call, names the control plane in Host
+// while dialing the loopback test server, and records the request id each answer carries.
+type mcpTransport struct {
+	token, requestID string
+	mu               sync.Mutex
+	answered         []string
+}
+
+func (m *mcpTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Host = controlHost
+	r.Header.Set("Authorization", "Bearer "+m.token)
+	r.Header.Set("X-Request-Id", m.requestID)
+	res, err := http.DefaultTransport.RoundTrip(r)
+	if err == nil {
+		m.mu.Lock()
+		m.answered = append(m.answered, res.Header.Get("X-Request-Id"))
+		m.mu.Unlock()
+	}
+	return res, err
+}
+
+func (m *mcpTransport) ids() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.answered...)
+}
+
+// TestMCPThroughTheMountedHandler drives the SDK's own client through a real listener. The listener
+// is loopback and the Host is not, which is the request the SDK's DNS rebinding guard refuses with
+// 403 unless New disables it. A write made through a tool reaches the API with the outer request's
+// id and the mcp source, so its event line is traceable to the agent's HTTP request. The id the
+// agent sends is one obs.RequestID replaces, so the event line can only carry the minted id if the
+// tool call's context derives from the outer request.
+func TestMCPThroughTheMountedHandler(t *testing.T) {
+	logs := &lockedBuffer{}
+	app, err := Build(context.Background(), devConfig(t), slog.New(slog.NewTextHandler(logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, app.Close()) })
+
+	rr := do(app.Handler(), "POST", controlHost, "/api/v1/tokens", strings.NewReader(`{"name":"agent"}`),
+		map[string]string{"Content-Type": "application/json", "Origin": controlOrigin})
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	var tok struct {
+		Token string `json:"token"`
+	}
+	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &tok))
+
+	srv := httptest.NewServer(app.Handler())
+	t.Cleanup(srv.Close)
+	unusable := strings.Repeat("x", 129)
+	tr := &mcpTransport{token: tok.Token, requestID: unusable}
+	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "0"}, nil)
+	s, err := c.Connect(context.Background(), &mcp.StreamableClientTransport{Endpoint: srv.URL + "/mcp",
+		HTTPClient: &http.Client{Transport: tr}}, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Close() })
+
+	tools, err := s.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, tools.Tools, 18)
+
+	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "deploy_site", Arguments: map[string]any{
+		"slug": "agent-demo", "files": []map[string]any{{"path": "index.html", "content": "<h1>from mcp</h1>"}}}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "set_visibility", Arguments: map[string]any{
+		"slug": "agent-demo", "visibility": "restricted"}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+
+	var line string
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(l, "event=drop.visibility") {
+			line = l
+		}
+	}
+	require.NotEmpty(t, line, logs.String())
+	require.Contains(t, line, "source=mcp")
+	require.NotContains(t, line, unusable)
+	var rid string
+	for _, f := range strings.Fields(line) {
+		if v, ok := strings.CutPrefix(f, "request_id="); ok {
+			rid = v
+		}
+	}
+	require.NotEmpty(t, rid, line)
+	require.Contains(t, tr.ids(), rid, "the event carries the id the outer request was answered under")
+}
+
+// TestRunServesTheDropDatabaseStreamAndEndsItOnTheDrain drives the wiring end to end on a real
+// listener: with platform.db on, the bus's listener comes up, a write through the drop host reaches
+// an open stream, and the drain closes the stream without waiting for its heartbeat.
+func TestRunServesTheDropDatabaseStreamAndEndsItOnTheDrain(t *testing.T) {
+	c := devConfig(t)
+	c.Server.Listen = "127.0.0.1:0"
+	c.Server.MetricsListen = "127.0.0.1:0"
+	c.Server.Timeouts.Default = config.Duration(2 * time.Second)
+	c.Server.Timeouts.Shutdown = config.Duration(2 * time.Second)
+	c.Platform.DB.Enabled = true
+	c.Platform.DB.Heartbeat = config.Duration(5 * time.Second)
+	require.NoError(t, config.Validate(c))
+	app := buildApp(t, c)
+	ctx := context.Background()
+	local, err := app.store.Identities().Get(ctx, "none|local")
+	require.NoError(t, err)
+	now := time.Now().UTC()
+	require.NoError(t, app.store.Drops().Create(ctx, &store.Drop{Type: store.TypeSite, ID: "S-lunch", Slug: "lunch", OwnerID: local.UserID, CreatedAt: now, UpdatedAt: now}))
+
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- app.Run(runCtx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	listenerUp := func() bool {
+		rr := httptest.NewRecorder()
+		app.MetricsHandler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
+		return app.Addr() != "" && strings.Contains(rr.Body.String(), "dropshelf_platform_listener_up 1")
+	}
+	for deadline := time.Now().Add(10 * time.Second); !listenerUp(); time.Sleep(20 * time.Millisecond) {
+		require.True(t, time.Now().Before(deadline), "the realtime listener never came up")
+	}
+
+	req, err := http.NewRequest("GET", "http://"+app.Addr()+"/_dropshelf/db/votes/_events", nil)
+	require.NoError(t, err)
+	req.Host = "lunch.drop.localhost"
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	events := make(chan string, 16)
+	go func() {
+		defer close(events)
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if e, ok := strings.CutPrefix(sc.Text(), "event: "); ok {
+				events <- e
+			}
+		}
+	}()
+	next := func() string {
+		select {
+		case e, ok := <-events:
+			require.True(t, ok, "the stream closed")
+			return e
+		case <-time.After(5 * time.Second):
+			t.Fatal("no event")
+		}
+		return ""
+	}
+	require.Equal(t, "ready", next())
+
+	post, err := http.NewRequest("POST", "http://"+app.Addr()+"/_dropshelf/db/votes?id=a", strings.NewReader(`{"place":"Taco Truck"}`))
+	require.NoError(t, err)
+	post.Host = "lunch.drop.localhost"
+	post.Header.Set("Content-Type", "application/json")
+	presp, err := http.DefaultClient.Do(post)
+	require.NoError(t, err)
+	_ = presp.Body.Close()
+	require.Equal(t, http.StatusCreated, presp.StatusCode)
+	require.Equal(t, "change", next())
+
+	cancel()
+	select {
+	case _, ok := <-events:
+		require.False(t, ok, "the drain ends the stream with no event of its own")
+	case <-time.After(3 * time.Second):
+		t.Fatal("the drain left the stream open")
+	}
+}
+
+// Connectors on builds the runtime, and the Postgres driver is in the binary.
+func TestBuildWithConnectors(t *testing.T) {
+	c := devConfig(t)
+	off := buildApp(t, c)
+	require.Nil(t, off.connectors, "off by default")
+	c.Connectors.Enabled = true
+	c.Connectors.Secrets = []string{"0123456789abcdef0123456789abcdef"}
+	app := buildApp(t, c)
+	require.NotNil(t, app.connectors)
+	require.NotNil(t, app.deploys.Queries, "the deploy service checks queries files")
+	require.Nil(t, off.deploys.Queries)
+	_, ok := connector.LookupDriver("postgres")
+	require.True(t, ok, "the server registers the Postgres driver")
 }

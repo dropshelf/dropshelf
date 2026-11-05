@@ -17,6 +17,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/auth/authtest"
 	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/serve"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -30,6 +31,16 @@ type oidcApp struct {
 	app *App
 	h   http.Handler
 	iss *authtest.Issuer
+	// host is the control host requests are addressed to; empty is controlHost, the http instance
+	// every test but the https one below uses.
+	host string
+}
+
+func (a *oidcApp) controlHost() string {
+	if a.host != "" {
+		return a.host
+	}
+	return controlHost
 }
 
 func buildOIDCApp(t *testing.T, mutate func(*config.Config)) *oidcApp {
@@ -61,11 +72,13 @@ func (a *oidcApp) login(t *testing.T, returnTo string) (*httptest.ResponseRecord
 	if returnTo != "" {
 		target += "?return_to=" + url.QueryEscape(returnTo)
 	}
-	rr := do(a.h, "GET", controlHost, target, nil, nil)
+	rr := do(a.h, "GET", a.controlHost(), target, nil, nil)
 	require.Equal(t, http.StatusSeeOther, rr.Code, rr.Body.String())
 	state := rr.Result().Cookies()
 	require.Len(t, state, 1)
-	require.Equal(t, "dropshelf_auth", state[0].Name, "no __Host- prefix over http")
+	if a.host == "" {
+		require.Equal(t, "dropshelf_auth", state[0].Name, "no __Host- prefix over http")
+	}
 
 	client := *a.iss.Client() // a copy: the driver shares the original through oidc.ClientContext
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
@@ -73,7 +86,7 @@ func (a *oidcApp) login(t *testing.T, returnTo string) (*httptest.ResponseRecord
 	require.NoError(t, err)
 	resp.Body.Close()
 	cb := httptest.NewRequest("GET", resp.Header.Get("Location"), nil)
-	cb.Host = controlHost
+	cb.Host = a.controlHost()
 	cb.AddCookie(state[0])
 	rr = httptest.NewRecorder()
 	a.h.ServeHTTP(rr, cb)
@@ -130,7 +143,7 @@ func TestBuildAuthPopulatesTheLoggers(t *testing.T) {
 		w := newWiring(t, oidc.ClientContext(context.Background(), iss.Client()), c)
 		require.NotNil(t, w.control.(auth.BearerFirst).Bearer.(*auth.TokenAuth).Log)
 		require.NotNil(t, w.sessions.Log)
-		// The site-host visitor is the one authenticator with no logger, on purpose: it reports a
+		// The drop-host visitor is the one authenticator with no logger, on purpose: it reports a
 		// failure by returning it and serve.Handler logs it once at the boundary, at the level
 		// auth.LogLevelFor picks. A logger here would make an outage two entries per request.
 		require.IsType(t, &serve.CookieVisitor{}, w.visitor)
@@ -191,6 +204,39 @@ func TestBuildAuthGivesTheLoginTheSessionInvalidation(t *testing.T) {
 	})
 }
 
+// A logout or an admin change drops this replica's drop-host copy of the row too, not only the
+// session cache's, so a single-replica instance refuses a signed-out visitor cookie at once rather
+// than at the end of the drop host's cache window.
+func TestUserChangeInvalidatesTheDropHostCache(t *testing.T) {
+	iss := authtest.New(t)
+	c := devConfig(t)
+	c.Auth.Provider = "oidc"
+	c.Auth.OIDC = iss.Config()
+	c.Auth.Session.Secrets = []string{"0123456789abcdef0123456789abcdef"}
+	require.NoError(t, config.Validate(c))
+	st, err := OpenStore(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	require.NoError(t, st.Migrate(context.Background()))
+	access := serve.NewStoreAccess(st, time.Now)
+	w, err := buildAuth(oidc.ClientContext(context.Background(), iss.Client()), c, st, access, publicBaseURL(c), time.Now, quietLogger(), obs.NewMetrics(nil))
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	now := time.Now()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: now, LastLoginAt: now}))
+	state, err := access.UserState(ctx, "U")
+	require.NoError(t, err)
+	require.Nil(t, state.SessionsValidAfter, "this read caches the row")
+
+	require.NoError(t, st.Users().SetSessionsValidAfter(ctx, "U", now))
+	w.onUserChange("U")
+	state, err = access.UserState(ctx, "U")
+	require.NoError(t, err)
+	require.NotNil(t, state.SessionsValidAfter, "the hook dropped the drop host's cached row")
+	require.Same(t, access.Cache(), w.sessions.Users, "the session check and the drop host read through one cache")
+}
+
 // wiringWithStore builds the auth wiring over a store the caller can write to, which is what a test
 // about cache invalidation needs: the same rows the authenticators read.
 func wiringWithStore(t *testing.T, ctx context.Context, c *config.Config) (*authWiring, store.Store) {
@@ -199,15 +245,15 @@ func wiringWithStore(t *testing.T, ctx context.Context, c *config.Config) (*auth
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	require.NoError(t, st.Migrate(context.Background()))
-	w, err := buildAuth(ctx, c, st, publicBaseURL(c), time.Now, quietLogger())
+	w, err := buildAuth(ctx, c, st, serve.NewStoreAccess(st, time.Now), publicBaseURL(c), time.Now, quietLogger(), obs.NewMetrics(nil))
 	require.NoError(t, err)
 	return w, st
 }
 
-func TestOIDCLoginSessionAndSites(t *testing.T) {
+func TestOIDCLoginSessionAndDrops(t *testing.T) {
 	a := buildOIDCApp(t, nil)
 
-	// Before login: the API is 401 problem+json, a site navigation is a 302 to login, an XHR is 401.
+	// Before login: the API is 401 problem+json, a drop navigation is a 302 to login, an XHR is 401.
 	rr := do(a.h, "GET", controlHost, "/api/v1/me", nil, nil)
 	require.Equal(t, 401, rr.Code)
 	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
@@ -240,7 +286,7 @@ func TestOIDCLoginSessionAndSites(t *testing.T) {
 	require.True(t, session.HttpOnly)
 	require.False(t, session.Secure, "plain http in dev")
 	require.Equal(t, "", session.Domain, "host-only")
-	require.Equal(t, "drop.localhost", visitor.Domain, "shared with the site hosts")
+	require.Equal(t, "drop.localhost", visitor.Domain, "shared with the drop hosts")
 	require.Equal(t, http.SameSiteLaxMode, session.SameSite)
 
 	// The codec's cookie names and the published document's session scheme come from the same rule
@@ -273,7 +319,7 @@ func TestOIDCLoginSessionAndSites(t *testing.T) {
 
 	// Deploy with the session, then visit with the visitor cookie.
 	body := zipOf(t, map[string]string{"index.html": "<h1>private</h1>"})
-	rr = do(a.h, "POST", controlHost, "/api/v1/sites?slug=demo", bytes.NewReader(body), sessionHeaders(session, "application/zip"))
+	rr = do(a.h, "POST", controlHost, "/api/v1/drops?type=site&slug=demo", bytes.NewReader(body), sessionHeaders(session, "application/zip"))
 	require.Equal(t, 202, rr.Code, rr.Body.String())
 	var created struct {
 		Deploy struct {
@@ -299,7 +345,7 @@ func TestOIDCLoginSessionAndSites(t *testing.T) {
 	}
 	require.Equal(t, 2, cleared)
 	rr = do(a.h, "POST", controlHost, "/auth/logout", nil, map[string]string{"Origin": "http://evil.drop.localhost:8080"})
-	require.Equal(t, 403, rr.Code, "a site host cannot log the user out")
+	require.Equal(t, 403, rr.Code, "a drop host cannot log the user out")
 }
 
 func TestTokensBearerAndDisable(t *testing.T) {
@@ -325,12 +371,12 @@ func TestTokensBearerAndDisable(t *testing.T) {
 	// The slug is deliberately not "api": that name is on the reserved list of spec section 7, so a
 	// deploy to it would be refused before any of the token behaviour below could be observed.
 	body := zipOf(t, map[string]string{"index.html": "<h1>agent</h1>"})
-	rr = do(a.h, "POST", controlHost, "/api/v1/sites?slug=agent", bytes.NewReader(body), map[string]string{
+	rr = do(a.h, "POST", controlHost, "/api/v1/drops?type=site&slug=agent", bytes.NewReader(body), map[string]string{
 		"Content-Type": "application/zip", "Authorization": "Bearer " + tok.Token})
 	require.Equal(t, 202, rr.Code, rr.Body.String())
 	require.Contains(t, rr.Body.String(), `"source":"api"`)
 	a.app.deploys.Wait()
-	require.Equal(t, 200, do(a.h, "GET", "agent.drop.localhost:8080", "/", nil, bearer).Code, "a token opens a site too")
+	require.Equal(t, 200, do(a.h, "GET", "agent.drop.localhost:8080", "/", nil, bearer).Code, "a token opens a drop too")
 
 	// Revoke: the token stops at once.
 	rr = do(a.h, "DELETE", controlHost, "/api/v1/tokens/"+tok.ID, nil, sessionHeaders(session, ""))

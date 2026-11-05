@@ -1,0 +1,15 @@
+{
+  "name": "dropshelf-pins",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Browser tests of the drop host's pin script (internal/serve/pins_assets/pins.js) against a stand-in dashboard",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "license": "Apache-2.0",
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "@types/node": "^24.13.3"
+  }
+}

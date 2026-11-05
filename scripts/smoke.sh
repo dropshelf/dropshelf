@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# End-to-end check of the core loop against a freshly started server with the fs and sqlite drivers.
+# End-to-end check of the core loop against a freshly started server with the fs driver and a schema of its own on the Compose Postgres.
 #
 # This is the first thing a person runs to find out whether their build works, so every step asserts
 # an exact status code or an exact piece of content, and every failure says which step failed, what
@@ -17,8 +17,18 @@ PORT="${PORT:-18080}"
 METRICS_PORT="${METRICS_PORT:-19090}"
 BASE="http://drop.localhost:$PORT"
 ORIGIN="$BASE"
-SITE="http://smoke.drop.localhost:$PORT"
+DROP="http://smoke.drop.localhost:$PORT"
 BIN=./bin/dropshelf
+
+# A schema per run on the Compose stack's Postgres, created before the server starts and dropped on
+# exit, so every run meets an empty database and two runs cannot see each other. psql is not
+# assumed on the host: the statements run inside the stack's own postgres container, which is why
+# the URL is that container's published port and not DROPSHELF_TEST_POSTGRES_URL, which may name
+# another server that the statements would never reach.
+COMPOSE="${COMPOSE:-docker compose -f deploy/compose/docker-compose.yaml}"
+PG_URL="postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable"
+SCHEMA="smoke_$(date +%s)_$$"
+pg() { $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -qU dropshelf -d dropshelf -c "$1"; }
 
 # Every path below is relative to the repository root, so the script works from any directory.
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -35,6 +45,7 @@ cleanup() {
     kill "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
+  [ -z "${SCHEMA_MADE:-}" ] || pg "DROP SCHEMA IF EXISTS $SCHEMA CASCADE" >/dev/null 2>&1 || true
   rm -rf "$TMP"
 }
 trap cleanup EXIT
@@ -87,12 +98,16 @@ export DROPSHELF_SERVER_LISTEN=":$PORT"
 export DROPSHELF_SERVER_METRICS_LISTEN=":$METRICS_PORT"
 export DROPSHELF_SERVER_SPOOL_DIR="$TMP/spool"
 export DROPSHELF_CACHE_DIR="$TMP/cache"
-export DROPSHELF_DATABASE_DRIVER=sqlite
-export DROPSHELF_DATABASE_URL="file:$TMP/dropshelf.db"
+export DROPSHELF_DATABASE_DRIVER=postgres
+export DROPSHELF_DATABASE_URL="${PG_URL}&search_path=$SCHEMA"
 export DROPSHELF_STORAGE_DRIVER=fs
 export DROPSHELF_STORAGE_FS_ROOT="$TMP/blobs"
 export DROPSHELF_AUTH_PROVIDER=none
 export DROPSHELF_LOG_LEVEL=warn
+
+echo "create schema $SCHEMA"
+pg "CREATE SCHEMA $SCHEMA" >/dev/null || fail "could not create schema $SCHEMA on the Compose Postgres; is the stack up? Run: make compose-backends"
+SCHEMA_MADE=yes
 
 # An empty --config means defaults plus the environment above, so the run cannot pick up a stray
 # DROPSHELF_CONFIG or a developer's own file.
@@ -117,7 +132,7 @@ done
 (cd test/fixtures/site && zip -qr "$TMP/site.zip" .) || fail "could not zip test/fixtures/site"
 
 echo "deploy"
-request POST "$BASE/api/v1/sites?slug=smoke&retention=1d" \
+request POST "$BASE/api/v1/drops?type=site&slug=smoke&retention=1d" \
   -H "Origin: $ORIGIN" -H "Content-Type: application/zip" --data-binary "@$TMP/site.zip"
 expect_status 202 "deploy"
 DEPLOY_ID=$(sed -n 's/^{"deploy":{"id":"\([^"]*\)".*/\1/p' "$BODY")
@@ -130,7 +145,7 @@ STATUS=$(sed -n 's/^{"id":"[^"]*","status":"\([a-z]*\)".*/\1/p' "$BODY")
 [ "$STATUS" = "live" ] || fail "wait for live: deploy $DEPLOY_ID is '$STATUS', not 'live'. Body: $(body_head)"
 
 echo "serve index"
-request GET "$SITE/"
+request GET "$DROP/"
 expect_status 200 "serve index"
 expect_body "dropshelf fixture" "serve index"
 expect_header "Cache-Control: private, no-cache" "serve index"
@@ -139,40 +154,43 @@ ETAG=$(sed -n 's/^[Ee][Tt]ag: *//p' "$HEADERS" | tr -d '\r')
 $(cat "$HEADERS")"
 
 echo "304 on revalidation"
-request GET "$SITE/" -H "If-None-Match: $ETAG"
+request GET "$DROP/" -H "If-None-Match: $ETAG"
 expect_status 304 "304 on revalidation"
 
 echo "asset"
-request GET "$SITE/assets/app.js"
+request GET "$DROP/assets/app.js"
 expect_status 200 "asset"
 expect_body 'document.body.dataset.loaded = "true";' "asset"
 
 echo "clean url and custom 404"
-request GET "$SITE/about"
+request GET "$DROP/about"
 expect_status 200 "clean url"
 expect_body "<h1>About</h1>" "clean url"
-request GET "$SITE/nope"
+request GET "$DROP/nope"
 expect_status 404 "custom 404"
 expect_body "Custom 404" "custom 404"
-# The reserved prefix is never served, so this is the deploy's own 404 page and not the manifest.
-request GET "$SITE/_dropshelf/manifest.json"
+# The reserved prefix is never served from the deploy. Every path under it belongs to the platform
+# routes, which answer a problem rather than a page (design 2026-09-29 section 5.1), so the manifest
+# a deploy keeps there is a 404 problem and not the file, nor the deploy's own 404 page.
+request GET "$DROP/_dropshelf/manifest.json"
 expect_status 404 "reserved prefix"
-expect_body "Custom 404" "reserved prefix"
+expect_header "Content-Type: application/problem+json" "reserved prefix"
+expect_body '"title":"Not found"' "reserved prefix"
 
 echo "retention change"
-request PATCH "$BASE/api/v1/sites/smoke" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
-  -d '{"retention":"pinned"}'
+request PATCH "$BASE/api/v1/drops/smoke" -H "Origin: $ORIGIN" -H "Content-Type: application/json" \
+  -d '{"retention":"forever"}'
 expect_status 200 "retention change"
-expect_body '"retention":"pinned"' "retention change"
+expect_body '"retention":"forever"' "retention change"
 
 echo "csrf rejected without origin"
-request PATCH "$BASE/api/v1/sites/smoke" -H "Content-Type: application/json" -d '{"retention":"7d"}'
+request PATCH "$BASE/api/v1/drops/smoke" -H "Content-Type: application/json" -d '{"retention":"7d"}'
 expect_status 403 "csrf rejected without origin"
 
 echo "delete"
-request DELETE "$BASE/api/v1/sites/smoke" -H "Origin: $ORIGIN"
+request DELETE "$BASE/api/v1/drops/smoke" -H "Origin: $ORIGIN"
 expect_status 204 "delete"
-request GET "$SITE/"
+request GET "$DROP/"
 expect_status 404 "delete"
 
 echo "metrics"

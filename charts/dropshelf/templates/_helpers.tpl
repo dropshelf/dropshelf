@@ -9,6 +9,14 @@ app.kubernetes.io/name: dropshelf
 
 {{- define "dropshelf.labels" -}}
 {{ include "dropshelf.selectorLabels" . }}
+{{ include "dropshelf.commonLabels" . }}
+{{- end -}}
+
+{{/*
+dropshelf.commonLabels is dropshelf.labels without app.kubernetes.io/name, for an object that must
+carry a name of its own, such as the helm test pod, which the server selector must never match.
+*/}}
+{{- define "dropshelf.commonLabels" -}}
 app.kubernetes.io/instance: {{ .Release.Name | quote }}
 app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service | quote }}
@@ -33,31 +41,26 @@ reason values.yaml gives under image.tag.
 {{- end -}}
 {{- end -}}
 
-{{/* dropshelf.sqlite is true for the single-replica shape on a PersistentVolumeClaim. */}}
-{{- define "dropshelf.sqlite" -}}
-{{- if .Values.persistence.enabled -}}true{{- end -}}
-{{- end -}}
-
 {{/*
-dropshelf.guards fails the render on settings that contradict each other. Included once, at the top
-of deployment.yaml, so every render runs it. The claim and the sqlite driver go together: a claim
-under postgres holds nothing, and sqlite without the claim writes its file to a read-only root. And
-the migration Job is the postgres shape's alone: its hook cannot reach the sqlite claim on either
-install or upgrade, so the sqlite shape migrates at startup.
+dropshelf.guards fails the render on settings this chart no longer has. Included once, at the top of
+deployment.yaml, so every render runs it. The sqlite shape was removed on 2026-09-29; a values file
+from before that still names the driver or the claim, and rendering it would produce a Deployment
+that crash-loops against a URL the postgres driver cannot parse, or orphan a kept claim. Such a file
+names both, since the old guards kept them together, so both are named in one message rather than
+the second only after the first is fixed.
 */}}
 {{- define "dropshelf.guards" -}}
-{{- if and .Values.persistence.enabled .Values.autoscaling.enabled -}}
-{{- fail "persistence.enabled and autoscaling.enabled cannot both be true: the sqlite shape is one replica on a ReadWriteOnce claim" -}}
+{{- $driver := eq (toString .Values.config.database.driver) "sqlite" -}}
+{{- $claim := (default (dict) .Values.persistence).enabled -}}
+{{- if and $driver $claim -}}
+{{- fail "config.database.driver sqlite is no longer supported, and persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see docs/deployment.md" -}}
+{{- else if $driver -}}
+{{- fail "config.database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md" -}}
+{{- else if $claim -}}
+{{- fail "persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see docs/deployment.md" -}}
 {{- end -}}
-{{- $sqliteDriver := eq .Values.config.database.driver "sqlite" -}}
-{{- if and .Values.persistence.enabled (not $sqliteDriver) -}}
-{{- fail (printf "persistence.enabled needs config.database.driver sqlite, not %q: the claim at /data holds the sqlite file and nothing else" .Values.config.database.driver) -}}
-{{- end -}}
-{{- if and $sqliteDriver (not .Values.persistence.enabled) -}}
-{{- fail "config.database.driver sqlite needs persistence.enabled: the root filesystem is read-only, so the database file lives on the claim at /data" -}}
-{{- end -}}
-{{- if and .Values.persistence.enabled (eq .Values.migrations.mode "job") -}}
-{{- fail "migrations.mode job needs the postgres shape, not persistence.enabled: startup is the sqlite shape's migration path, because the hook cannot mount the ReadWriteOnce claim, which does not exist yet on a first install and is still held by the old pod on an upgrade, so the Job's pod never starts and the hook times out" -}}
+{{- if and .Values.demo.install (eq (toString .Values.config.storage.driver) "fs") -}}
+{{- fail "demo.install needs a shared object store: with storage.driver fs the demo Job's files would land on its own pod, see docs/deployment.md" -}}
 {{- end -}}
 {{- end -}}
 
@@ -85,14 +88,14 @@ migration Job's hooked copy both include this, so the two files cannot differ.
 
 {{/*
 dropshelf.podSecurityContext is the pod-level securityContext of every pod the chart runs, the
-server's and the migration Job's. Fixed here and never a value, because k8scheck asserts it.
+server's and the migration Job's. Fixed here and never a value, because charts/render_test.go asserts it.
 */}}
 {{- define "dropshelf.podSecurityContext" -}}
 runAsNonRoot: true
 runAsUser: 65532
 runAsGroup: 65532
-# Makes every mounted volume group-owned by 65532 and group-writable, which is
-# what lets the sqlite shape's claim be written by a process that is not root.
+# Makes every mounted volume group-owned by 65532 and group-writable. Harmless on the two
+# emptyDirs and what any volume added later needs, so it stays fixed here; charts/render_test.go asserts it.
 fsGroup: 65532
 seccompProfile:
   type: RuntimeDefault

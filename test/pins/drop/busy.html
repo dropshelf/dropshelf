@@ -1,0 +1,10 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>A page that animates a style every frame</title>
+<style>body{margin:0;font:14px system-ui}main{padding:16px}.kpi{display:inline-block;border:1px solid #ddd;padding:10px;margin:4px;width:150px}#bar{height:6px;background:#4f7cf0}</style></head>
+<body><div id="bar"></div><main><div class="kpi"><span>Revenue</span> <b>4.2 M</b></div><div class="kpi"><span>Orders</span> <b>1 284</b></div><div class="kpi"><span>Churn</span> <b>212</b></div></main>
+<script>
+// A progress bar tweened through its style attribute on every frame, as chart and motion libraries do.
+const bar = document.getElementById('bar')
+const tick = (t) => { bar.style.width = (50 + 50 * Math.sin(t / 300)) + '%'; requestAnimationFrame(tick) }
+requestAnimationFrame(tick)
+</script></body></html>

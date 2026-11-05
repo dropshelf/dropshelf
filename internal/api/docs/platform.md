@@ -1,0 +1,257 @@
+# Building on the dropshelf platform
+
+Every drop host serves a small platform under `/_dropshelf/` on the drop's own origin, for the
+page's own JavaScript: who the visitor is, and, when the instance enables them, a document database
+with a live stream and file uploads. `/_dropshelf/` is reserved; a deploy can never occupy it. This is the reference
+for those routes; the agents guide (`$DROPSHELF_URL/docs/agents.md`) is how a drop gets deployed.
+
+<!-- instance -->
+Check `platform.db.enabled` on `GET $DROPSHELF_URL/api/v1/instance` before using the database:
+when it is `false`, the sections "Store data in a drop" and "Keep tabs in sync" do not apply to
+that instance. Check `platform.files.enabled` the same way before accepting files: when it is
+`false`, the section "Accept files" does not apply. `me` and `users` work on every instance.
+<!-- /instance -->
+
+Everything below is same-origin: the page loads `/_dropshelf/dropshelf.js` from its own host and the
+module sends every request there with the visitor's cookie. Errors are `application/problem+json`
+with `status`, `title` and `detail`; the module throws them as `DropshelfError`. Read `detail` first.
+
+## Who the visitor is
+
+```js
+import dropshelf from '/_dropshelf/dropshelf.js';
+
+const me = await dropshelf.me();
+// { id, email, name, picture?, avatarUrl, admin }
+document.querySelector('h1').textContent = `Hi ${me.name}`;
+img.src = me.avatarUrl ?? me.picture ?? '/placeholder.svg';
+
+const people = await dropshelf.users(['01J8...', '01J7...']);
+// { '01J8...': { name, picture?, avatarUrl }, ... }   unknown ids are left out
+```
+
+- `me` is the signed-in member opening the drop, or the owner of the token the request carries.
+  `picture` is the identity provider's URL and is absent when there is none; `avatarUrl` is the
+  member's uploaded avatar, served by this drop host at `/_dropshelf/avatar/{id}?v=<hash>`, and is
+  `null` when there is none. `avatarUrl ?? picture` is the picture the dashboard shows. `admin` is
+  the member's flag on this instance.
+- `users` labels members by id, up to 100 per call, with the same three fields; the module caches
+  answers for the page's lifetime. Use it to show who created a document rather than storing a
+  name in the document, since names change and any writer could store any name.
+- Put names and every other field into the page with `textContent`, never `innerHTML`.
+- Beyond `picture`, identity-provider claims are not exposed.
+- There is no switch: these work on every instance.
+
+## Store data in a drop
+
+A drop can store and sync small amounts of data with no backend:
+
+```js
+const votes = dropshelf.db.collection('votes');
+await votes.create({ place: 'Taco Truck' });             // -> { id, rev, place, createdBy, createdAt, ... }
+await votes.put(me.id, { place: 'Taco Truck' });         // one document per member: an id that is a member's is theirs
+await votes.patch(id, { score: 5, note: null });         // sets score, removes note
+const page = await votes.list({ where: [['place', 'eq', 'Taco Truck']], orderBy: 'createdAt', order: 'desc', limit: 50 });
+const people = await dropshelf.users(page.items.map(v => v.createdBy));
+await votes.delete(id);
+```
+
+- Documents are JSON objects. The server sets `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`
+  and `updatedAt`; a body naming them is a 400. Collections match `[a-z0-9][a-z0-9_-]{0,63}`, ids
+  `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`; neither starts with `_`.
+- The data belongs to the drop, not to a deploy: a redeploy or a publish keeps it.
+- Anyone who can open the drop can read and create. Only a document's creator, the drop's owner, an
+  editor or an admin can update or delete it. Reads follow the drop's visibility.
+- Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
+  or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.
+  `list` answers `{ items, next }`; pass `next` back as `after` with the same query, or call
+  `all()` for every page.
+- Limits are on `GET $DROPSHELF_URL/api/v1/instance` under `platform.db.limits`: documents per drop
+  and per member, bytes per document and per drop, writes per minute. A full quota is a 507; the
+  write rate is a 429 with `Retry-After`.
+- Owners, editors and admins read, export, import, delete from and wipe a collection without the
+  page, under `/api/v1/drops/{slug}/db/{collection}`:
+  - `GET .../docs` pages through it: `where=field:op:value` (repeat it for more conditions),
+    `orderBy`, `order`, `limit` up to 200, and `cursor` set to the previous page's `nextCursor`.
+  - `GET .../export` streams the whole collection as JSON Lines, one document per line.
+  - `POST .../import` with an `application/x-ndjson` body merges those lines in one transaction:
+    a line whose document exists replaces it whole, any other is created, and a line with no `id`
+    gets a new one. `dryRun=true` checks without writing; `force=true` overwrites documents that
+    changed since you read them. A body is at most `platform.db.limits.maxImportBytes`, a 413 over it.
+    Send the file as it is, newlines included:
+    `curl -X POST "$DROPSHELF_URL/api/v1/drops/lunch/db/votes/import?dryRun=true" -H "Authorization: Bearer $DROPSHELF_TOKEN" -H 'Content-Type: application/x-ndjson' --data-binary @votes.jsonl`.
+    `-d` strips the newlines and joins the file into one invalid line.
+  - `DELETE .../docs` deletes up to 1000 documents in one transaction: `{"ids": [...]}`, or
+    `{"documents": [{"id": ..., "rev": ...}]}` to refuse those changed since you read them unless
+    `force=true`. Ids already gone are reported as `missing`, not refused.
+  - `DELETE /api/v1/drops/{slug}/db/{collection}` wipes it. The dashboard's Data card exports and
+    wipes too.
+- An import answers a report. 200 is applied, or a dry run that found nothing wrong; 422 names
+  each invalid line by number in `errors`; 409 lists the documents that changed since they were
+  read in `conflicts`, each with the `read` and `stored` rev; 507 says which drop limit in
+  `quota`. A file that names more documents than the drop can hold answers 507 before its lines
+  are checked. Otherwise a file with invalid lines answers 422, and one with conflicts 409, even
+  when it is also over a limit: fix it before splitting it, and `quota` still names the limit. `errors` and
+  `conflicts` list at most 100; `errorsTotal` and `conflictsTotal` count all of them. Nothing is
+  written unless it is 200, and a dry run answers the status the import would.
+  `created`, `replaced` and `unchanged` count lines; `recreated` counts documents deleted since
+  they were read and created again; `authoredByYou` counts new documents an editor's import made
+  theirs. An import keeps a new document's `createdBy` and `createdAt` for the drop's owner or an
+  admin, which can leave a member over their share of documents, after which their own creates on
+  the page answer 507. An editor's import makes the editor the author of every document it
+  creates, and refuses one whose id is another member's user id.
+- Over MCP the same operations are `list_collections`, `list_documents`, `import_collection`,
+  `delete_documents` and `wipe_collection`. `import_collection` takes up to 1000 documents and 1 MB a call, each with
+  an `id` so a retried call cannot duplicate it; a larger collection takes several calls, each one
+  transaction.
+
+### Changing the shape of your documents
+
+The data belongs to the drop, so publishing an older version does not bring old documents back.
+The simplest change is a page that reads both shapes and upgrades a document when it writes it. When
+the new version needs every document moved first:
+
+1. Upload the new version as a draft.
+2. Read each affected collection and keep the file: it is your backup.
+3. Transform the documents, keeping each one's `id` and `rev`. The `rev` is what turns a visitor's
+   write in between into a conflict; a document without one is overwritten whatever happened to it.
+4. Import with `dryRun`, read the report, then import. On a 409, read those documents again and
+   repeat. A document a visitor deleted in between comes back, counted as `recreated`.
+5. Delete what the new shape no longer needs with `delete_documents`.
+6. Publish the draft straight away: until you do, the live page reads documents in the new shape.
+
+To go back, publish the old version, wipe the collection and import the kept file. This is a job
+for the drop's owner or an admin: their import keeps every document's author, where an editor's
+makes the editor the author and refuses documents whose id is a member's own. So an editor should
+not wipe a collection that holds per-member documents (one per member, under the member's id) to go
+back: a dry run before the wipe passes, because those documents still exist, and the import after
+it is refused, leaving the collection empty until an owner or admin restores it. The page sees the
+collection empty until the import lands, and partly filled between calls when it takes several.
+If the import fails, the collection stays empty, or partly filled, until the same file is imported
+again, and anything written since the change is lost.
+
+## Keep tabs in sync
+
+```js
+// items is the current state after every change, in every open tab.
+const stop = votes.sync({ where: [['place', 'eq', 'Taco Truck']], onChange: items => render(items), onError: err => banner(err) });
+
+// The lower-level stream, for a page that keeps its own state.
+const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelete: id => remove(id), onReset });
+```
+
+`sync` is the right call for a tally, a board or a dashboard: it lists, applies live changes by
+`rev`, and starts over on a `reset`. A stream is one server-sent-events connection per synced
+collection; keep the number small, since a browser allows about six connections per host on
+HTTP/1.1.
+
+## Accept files
+
+A drop can take files from its visitors, screenshots, photos, audio, video and documents, with no
+backend:
+
+```js
+const f = await dropshelf.files.upload(input.files[0], { onProgress: (p) => bar.value = p });
+// -> { id, url, name, type, size, createdBy, createdAt }
+img.src = f.url;                                   // same origin, follows the drop's visibility
+await votes.create({ place: 'Pho', photo: f.id }); // keep the id in a document; files have no stream
+const mine = await dropshelf.files.list({ createdBy: me.id });
+await dropshelf.files.delete(f.id);
+const { files } = await dropshelf.limits();         // { maxFileBytes, maxBytes, usedBytes }
+```
+
+- The body is the file itself. A file is at most `maxFileBytes` and the drop holds at most `maxBytes`
+  in all; one drop's limits may differ from the instance's defaults, so read `dropshelf.limits()`
+  rather than assuming them. A full drop is a 507, too large a file a 413, too many uploads a 429,
+  and a server taking all the uploads it can a 503.
+- A member uploads at most two files to a drop at once, and four across drops. `upload` waits its
+  turn so a page never sends more than two, and checks the drop's limits first, so a file too large
+  or a full drop is thrown before a byte is sent. Retry a 429 or a 503 after its `Retry-After`.
+- PNG, JPEG, GIF, WebP and AVIF images, audio and video open in the page. Every other file,
+  including SVG, HTML and PDF, downloads when opened in a tab, and every file is served sandboxed,
+  because the drop's files share the drop's origin. An SVG in an `<img>` still shows, as a static
+  image with no script. A PNG, JPEG, GIF or WebP whose bytes are not that image is
+  stored as a download.
+- Anyone who can open the drop can upload, list and open files. The uploader, the drop's owner, an
+  editor or an admin can delete one. A file's link opens from a chat or an email for anyone who can
+  open the drop.
+- Files belong to the drop: a redeploy keeps them, and they are deleted with the drop.
+
+## Read company data
+
+A drop can read the company's own data, a warehouse or a database, through a connector source an
+admin has set up. The page never sends SQL and never holds a credential: it calls a query by name,
+and dropshelf runs it as the source's read-only role, inside the scope the admin approved.
+
+Declare the queries in `_dropshelf/queries.yaml` at the root of the folder you deploy:
+
+```yaml
+queries:
+  daily_signups:
+    source: sales                     # a source you may use: list_sources over MCP
+    sql: |
+      SELECT day, channel, signups
+      FROM marketing.daily_signups
+      WHERE day >= :from AND day < :to
+      ORDER BY day
+    params:
+      from: { type: date }
+      to:   { type: date, default: today }
+    cache: 1h                         # optional; at least the source's minimum
+```
+
+```js
+const res = await dropshelf.connect('sales').run('daily_signups', { from: '2026-10-01' });
+// { columns: [{ name, type }], rows: [[...], ...], fetchedAt, cachedUntil }
+const rows = res.objects();   // [{ day, channel, signups }, ...]
+el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
+```
+
+- `sql` is one SELECT (or `WITH ... SELECT`) in the source's own dialect. A deploy checks every query
+  against the database's plan and refuses one that writes, reads outside the source's scope, or calls
+  a function that reads data the plan cannot show; the refusal names the query and the reason.
+- Parameter types: `string` (at most 1,000 characters), `int`, `number`, `bool`, `date`
+  (`YYYY-MM-DD`; default `today`), `timestamp` (RFC 3339; default `now`) and `enum` with `values`. A
+  parameter without a `default` is required. Values travel in the query string; a wrong one is a 400
+  naming it.
+- Viewer parameters are filled by dropshelf from the signed-in visitor and are never declared or
+  passed: `:viewer_id` and `:viewer_email`. A `:viewer_` name the instance does not fill refuses
+  the deploy.
+- Column types are `string`, `int`, `number`, `bool`, `date`, `timestamp`, `json` and `bytes`
+  (base64). An integer beyond JavaScript's safe range, and every decimal, arrive as strings so no
+  digit is lost: convert with `Number()` only when you know it fits.
+- Column names are the database's own. Snowflake answers an unquoted name in upper case (`DAY`), so
+  alias it in double quotes, `day AS "day"`, for the name the page reads.
+- Answers are cached: 15 minutes by default, or the query's `cache`, never less than the source's
+  minimum. `fetchedAt` says when the numbers were read. Everyone opening the drop shares one answer,
+  except for a query with viewer parameters, which is cached per visitor.
+- What a query may read is a grant's: an admin gives people grants on a source, each with
+  a scope, and each query runs under the narrowest grant of the deployer's that covers it, or the
+  smallest set of them that together cover it, or the one its entry names with `as: everyone` or
+  `as: email:<address>` (`role`, the source's whole role, for an admin's deploy only). A table a scope
+  admits only behind a view is read through the view and never named. Narrowing or removing that
+  grant blocks the query: the live address answers 403 ("blocked since its source's access
+  changed") until the grant covers it again or someone it does cover redeploys it.
+- A query serves as soon as it deploys. A query an admin denied answers 403 with the admin's reason.
+- Errors: 400 a parameter, 403 denied or blocked, 404 no such query in this version, 422 too many rows or
+  too large an answer (aggregate or add a `LIMIT`), 429 too many queries this minute and 503 the
+  source is busy (both with `Retry-After`), 502 the source failed, 504 the query ran too long.
+
+## Rules the drop host enforces
+
+- `GET` and `HEAD` for pages; any method under `/_dropshelf/`. A request whose `Sec-Fetch-Site` is
+  not `same-origin`, a write whose `Origin` is not the drop's, or a write whose body is not
+  `application/json`, is refused: the platform is for the drop's own page, never for another drop.
+  There is no CORS on `/_dropshelf/`. Two exceptions: a file upload's body is the file, and opening
+  a file's link from another site in a tab is allowed.
+- A visitor who may not see the drop gets a 404 on every route, as for the drop's pages.
+- On a version host (`v3--<name>`) only the drop's owner, editors and admins reach the platform,
+  against the same data as the live drop.
+- Every answer is `Cache-Control: no-store` except `dropshelf.js`, the avatar route and a file's
+  bytes, which are `private, no-cache` with the file's hash as its ETag.
+
+## Tokens
+
+A personal access token works on a drop host too: an agent or a CI job can
+`curl -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" -d '{"place":"Pho"}' "$DROP_URL/_dropshelf/db/votes"`,
+attributed to the token's user, with the same rules as the browser. A revoked token stops at once.

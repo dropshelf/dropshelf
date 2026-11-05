@@ -284,10 +284,10 @@ func TestInspectReadsZipWithPrependedBlob(t *testing.T) {
 }
 
 func TestKeys(t *testing.T) {
-	require.Equal(t, "sites/S/D/index.html", ObjectKey("S", "D", "index.html"))
-	require.Equal(t, "sites/S/D/_dropshelf/manifest.json", ManifestKey("S", "D"))
-	require.Equal(t, "sites/S/", SitePrefix("S"))
-	require.Equal(t, "sites/S/D/", DeployPrefix("S", "D"))
+	require.Equal(t, "drops/S/D/index.html", ObjectKey("S", "D", "index.html"))
+	require.Equal(t, "drops/S/D/_dropshelf/manifest.json", ManifestKey("S", "D"))
+	require.Equal(t, "drops/S/", DropPrefix("S"))
+	require.Equal(t, "drops/S/D/", DeployPrefix("S", "D"))
 }
 
 // zipWriterInto is the plain archive builder the service tests use, with none of the header
@@ -387,7 +387,7 @@ func finderZip(t *testing.T, n int) ([]byte, int) {
 		files = append(files,
 			zfile{name: "site/" + dir + "/"},
 			zfile{name: "site/" + dir + "/index.html", body: "<h1>"},
-			zfile{name: "__MACOSX/site/" + dir + "/._index.html", body: "junk"})
+			zfile{name: "__MACOSX/drop/" + dir + "/._index.html", body: "junk"})
 	}
 	return buildZipBytes(t, files...), len(files)
 }
@@ -408,9 +408,9 @@ func TestCheckDirectoryCountAcceptsANormalArchive(t *testing.T) {
 	require.ErrorAs(t, checkBytes(buildZipBytes(t, manyFiles(budget+1)...), lim.MaxFiles), &ve, "one record past it does not")
 }
 
-// A Finder-compressed site carries several records per file: a directory entry per folder and a
+// A Finder-compressed drop carries several records per file: a directory entry per folder and a
 // __MACOSX/ companion per file, neither of which Inspect counts. Comparing records against MaxFiles
-// would refuse such a site at roughly half the advertised limit, so the pre-check has headroom and
+// would refuse such a drop at roughly half the advertised limit, so the pre-check has headroom and
 // the file limit stays Inspect's to enforce on the filtered set.
 func TestCheckDirectoryCountLeavesFinderArchivesToInspect(t *testing.T) {
 	budget := directoryRecordBudget(lim.MaxFiles)
@@ -418,7 +418,7 @@ func TestCheckDirectoryCountLeavesFinderArchivesToInspect(t *testing.T) {
 	raw, records := finderZip(t, 90)
 	require.Greater(t, records, lim.MaxFiles, "the shape is only interesting above the file limit")
 	require.Less(t, records, budget, "and below the ceiling")
-	require.NoError(t, checkBytes(raw, lim.MaxFiles), "a legitimate site of 90 files must not trip the allocation guard")
+	require.NoError(t, checkBytes(raw, lim.MaxFiles), "a legitimate drop of 90 files must not trip the allocation guard")
 
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	require.NoError(t, err)
@@ -620,4 +620,32 @@ func TestCheckDirectoryCountTerminatesOnMalformedDirectories(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInspectAcceptsTheQueriesFile(t *testing.T) {
+	insp, err := Inspect(buildZip(t, zfile{name: "index.html", body: "x"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {}"}), lim)
+	require.NoError(t, err)
+	require.Len(t, insp.Entries, 1, "the queries file is not a file of the site")
+	require.Equal(t, "index.html", insp.Entries[0].Path)
+	require.Equal(t, 1, insp.QueriesIndex)
+
+	insp, err = Inspect(buildZip(t, zfile{name: "site/index.html", body: "x"}, zfile{name: "site/_dropshelf/queries.yaml", body: "q"}), lim)
+	require.NoError(t, err, "under a stripped root folder too")
+	require.Len(t, insp.Entries, 1)
+	require.Equal(t, 1, insp.QueriesIndex)
+
+	insp, err = Inspect(buildZip(t, zfile{name: "index.html", body: "x"}), lim)
+	require.NoError(t, err)
+	require.Equal(t, -1, insp.QueriesIndex)
+
+	for _, name := range []string{"_dropshelf/other.yaml", "_dropshelf/queries.yml", "_dropshelf", "site/_dropshelf/manifest.json"} {
+		_, err := Inspect(buildZip(t, zfile{name: "site/index.html", body: "x"}, zfile{name: name, body: "q"}), lim)
+		require.Error(t, err, name)
+	}
+}
+
+// A zip of nothing but the queries file has no site, and the file is never taken for one.
+func TestALoneQueriesFileIsNotASite(t *testing.T) {
+	_, err := Inspect(buildZip(t, zfile{name: "_dropshelf/queries.yaml", body: "queries: {}"}), lim)
+	require.Error(t, err)
 }

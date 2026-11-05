@@ -1,0 +1,15 @@
+# Test-only emulators for the GCS and Azure blob drivers (design 2026-10-04 section 13.3). Nothing in
+# the app stacks uses these; make test-gcs and make test-azure start the one they need, and CI runs
+# both. The images are pinned so a new release cannot change a run under a branch.
+name: dropshelf-blobtest
+services:
+  fake-gcs:
+    image: fsouza/fake-gcs-server:1.52.2
+    command: ["-scheme", "http", "-port", "4443", "-public-host", "127.0.0.1:4443", "-backend", "memory"]
+    ports:
+      - "4443:4443"
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:3.35.0
+    command: ["azurite-blob", "--blobHost", "0.0.0.0", "--blobPort", "10000", "--skipApiVersionCheck", "--loose", "--inMemoryPersistence"]
+    ports:
+      - "10000:10000"

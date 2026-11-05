@@ -1,6 +1,0 @@
-persistence:
-  enabled: true
-config:
-  database:
-    driver: sqlite
-    url: file:/data/dropshelf.db

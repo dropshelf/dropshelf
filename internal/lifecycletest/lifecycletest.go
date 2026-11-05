@@ -4,15 +4,15 @@
 // rather than an argument about a window nobody can reach. NewGap says what that distinction costs
 // a test and what a test has to assert for its pass to mean anything.
 //
-// Every defect of this class found on this branch was found by reading code, and the reason is that
-// the only concurrency the suites exercised was SQLite's, which serialises writers at BEGIN.
+// Every defect of this class found on the branch that introduced this package was found by reading
+// code, because the only concurrency the suites then exercised serialised writers at BEGIN.
 //
 // Nothing here is new. It generalises the technique internal/api/retention_test.go used to
-// demonstrate the lost update that SiteRepo.SetRetention now exists to prevent, which is the one
+// demonstrate the lost update that DropRepo.SetRetention now exists to prevent, which is the one
 // that worked, and it is the one home for the near-copies three packages had grown of its halves:
 //
 //   - HeldBlob parks a deploy where a real one spends its time, between the pending row a request
-//     answers 202 with and the flip that points the site at it.
+//     answers 202 with and the flip that points the drop at it.
 //   - Wrap fires a callback at a named store call, which is how a test commits the other operation
 //     at the exact point the operation under test has read a row and not yet written it.
 //
@@ -28,9 +28,6 @@
 // it to distrust the instrument. Gap is what that takes. It runs the second operation on a schedule
 // of its own and bounds the wait, so a fix that serialises the two completes instead of deadlocking,
 // and a test's assertions are written about the outcome rather than about which writer won.
-//
-// KnownFailing is how a test that reproduces a defect nobody has fixed yet stays in the suite
-// without blocking it. Read its comment before adding another.
 package lifecycletest
 
 import (

@@ -1,0 +1,290 @@
+import * as RD from '@radix-ui/react-dialog'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useLocation, useNavigate } from 'react-router'
+import { ApiError, detailOf } from '../../api/client'
+import { useDrop, useDropVersions } from '../../api/queries'
+import type { Instance, User, Version } from '../../api/types'
+import { useKey } from '../../hooks/useKey'
+import { useStored } from '../../hooks/useStored'
+import { useToast } from '../../hooks/useToast'
+import { hostOf } from '../../lib/drops'
+import { canEdit } from '../../lib/roles'
+import { PAGES, type PageKey } from '../shell/pages'
+import Button from '../ui/Button'
+import { cn } from '../ui/cn'
+import ToastEcho from '../ui/ToastEcho'
+import Panel, { type Tab } from './Panel'
+import Stage, { type Width } from './Stage'
+import { useCommentMode } from './useCommentMode'
+import ViewerHeader from './ViewerHeader'
+import type { OpenWhere } from '../drops/state'
+
+/** whereOf reads the door out of the address: #comments, #settings, #versions, #keep, #name, and #data or #query-<name>. */
+function whereOf(hash: string): OpenWhere {
+  const h = hash.replace(/^#/, '')
+  if (commentOf(hash)) return 'comments'
+  if (h === 'data' || h.startsWith('query-')) return 'data'
+  return h === 'comments' || h === 'settings' || h === 'versions' || h === 'keep' || h === 'name' ? h : 'overview'
+}
+
+/** commentOf is the comment a notification opened, from #comment-<id> (design 2026-10-24 section 3.5). */
+function commentOf(hash: string): string | undefined {
+  const m = /^#comment-(.+)$/.exec(hash)
+  if (!m) return undefined
+  // A hand-typed or mangled link must not throw during render and blank the page.
+  try {
+    return decodeURIComponent(m[1])
+  } catch {
+    return undefined
+  }
+}
+
+/** settingsDoor says whether a door opens the Settings tab. */
+function settingsDoor(w: OpenWhere): boolean {
+  return w === 'settings' || w === 'versions' || w === 'keep' || w === 'name' || w === 'data'
+}
+
+/**
+ * Viewer is the window that opens when someone clicks a drop card (design/components/drop-viewer.md):
+ * the website in a frame, large, with a panel beside it for Overview and, on the reader's own
+ * drops, Settings. The grid stays behind it, and the website stays one click away. It is a modal
+ * dialog labelled by the address, at its own address, so it can be shared and the back button
+ * closes it. The arrow keys move through the order of the page behind.
+ *
+ * Comment mode and pins (design 2026-10-24 sections 3.2 to 3.4) live in useCommentMode; the viewer
+ * places what it returns and gives Esc to it before the dialog: picking stops first, then an attached
+ * spot is dropped, and only then the viewer closes.
+ */
+export default function Viewer({ slug, order, page, me, instance }: { slug: string; order: string[]; page: PageKey; me: User; instance: Instance }) {
+  const navigate = useNavigate()
+  const location = useLocation()
+  const toast = useToast()
+  const drop = useDrop(slug)
+  const versions = useDropVersions(slug)
+  const [width, setWidth] = useState<Width>('desktop')
+  const [panel, setPanel] = useStored<boolean>('od.viewer.panel', true)
+  const [preview, setPreview] = useState<Version | null>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const frame = useRef<HTMLIFrameElement>(null)
+  const where = whereOf(location.hash)
+  const comment = commentOf(location.hash)
+  const [tab, setTab] = useState<Tab>(settingsDoor(where) ? 'settings' : 'overview')
+  // A door moves the tab every time it is used, also to the hash already in the address: each go()
+  // is a new location, told apart by its key. The reader's own tab clicks do not navigate.
+  const [seen, setSeen] = useState(location.key)
+  if (seen !== location.key) {
+    setSeen(location.key)
+    setTab(settingsDoor(where) ? 'settings' : 'overview')
+  }
+  // Another drop through the arrows starts at Overview on the live version.
+  const [slugSeen, setSlugSeen] = useState(slug)
+  if (slugSeen !== slug) {
+    setSlugSeen(slug)
+    setPreview(null)
+  }
+
+  const close = useCallback(() => void navigate(PAGES[page].path), [navigate, page])
+  const go = useCallback(
+    (w: OpenWhere) => {
+      void navigate(`/drops/${encodeURIComponent(slug)}${w === 'overview' ? '' : `#${w}`}`, { state: { page }, replace: true })
+    },
+    [navigate, slug, page],
+  )
+  const step = useCallback(
+    (dir: 1 | -1) => {
+      const i = order.indexOf(slug)
+      if (i < 0) return
+      const next = order[i + dir]
+      if (next) void navigate(`/drops/${encodeURIComponent(next)}`, { state: { page }, replace: true })
+    },
+    [order, slug, navigate, page],
+  )
+  // A pin clicked on the website highlights its comment, the way a notification does.
+  const openComment = useCallback(
+    (id: string) => {
+      setPanel(true)
+      void navigate(`/drops/${encodeURIComponent(slug)}#comment-${encodeURIComponent(id)}`, { state: { page }, replace: true })
+    },
+    [setPanel, navigate, slug, page],
+  )
+  // A spot picked on the website opens the panel on Overview, so the comment box is there to write in.
+  const openPanel = useCallback(() => {
+    setPanel(true)
+    setTab('overview')
+  }, [setPanel, setTab])
+  const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach: openPanel })
+
+
+  const opts = { within: content }
+  useKey('ArrowRight', () => step(1), opts)
+  useKey('ArrowLeft', () => step(-1), opts)
+  useKey('c', () => go('comments'), opts)
+  useKey('s', () => go('settings'), opts)
+  useKey('v', () => go('versions'), opts)
+  useKey('o', () => drop.data && window.open(drop.data.url, '_blank', 'noopener'), opts)
+  useKey('p', () => setPanel(!panel), opts)
+  useKey('m', comments.toggle, opts)
+
+  // Loaded, not the drop itself: a refetch of the drop (a like, a saved setting) is not a door, and
+  // the focus stays where the reader put it.
+  const loaded = drop.data !== undefined
+  // Focus follows the door: the comment box, the name field, or the versions, once the panel has
+  // rendered them. The target is looked for over a few frames: a tab's content mounts one render
+  // after the tab changes, and a door opened from a control the switch unmounts (the Overview's
+  // pencil) leaves the dialog's focus scope refocusing its container first.
+  useEffect(() => {
+    if (!loaded) return
+    const find = () => {
+      const root = content.current
+      if (!root) return null
+      if (where === 'comments') return root.querySelector<HTMLElement>('[data-comment-box]')
+      if (where === 'name') return root.querySelector<HTMLElement>('[data-section="name"] input')
+      if (where === 'versions' || where === 'keep') return root.querySelector<HTMLElement>(`[data-section="${where}"]`)
+      // A query a notification opened is ringed by the Data section once its list has loaded.
+      if (where === 'data') return root.querySelector<HTMLElement>('[data-section="data"] [data-ringed]') ?? root.querySelector<HTMLElement>('[data-section="data"]')
+      return null
+    }
+    // A comment a notification opened is focused by its own card when the thread has loaded.
+    if (where === 'overview' || where === 'settings' || comment) return
+    let tries = 0
+    let t = 0
+    const tick = () => {
+      const target = find()
+      if (target) {
+        // The section comes to the top, so a field arrives with its heading above it; focusing
+        // without scrolling keeps the browser from moving it again to show the field alone.
+        const section = target.closest<HTMLElement>('[data-section]') ?? target
+        target.focus({ preventScroll: true })
+        section.scrollIntoView?.({ block: 'start' })
+      } else if (tries++ < 10) {
+        t = window.setTimeout(tick, 16)
+      }
+    }
+    t = window.setTimeout(tick, 0)
+    return () => clearTimeout(t)
+  }, [where, comment, loaded, tab, location.key])
+
+  async function copy() {
+    if (!drop.data) return
+    try {
+      await navigator.clipboard.writeText(drop.data.url)
+      toast.show('Address copied')
+    } catch {
+      toast.show('Copy did not work')
+    }
+  }
+
+  const host = drop.data ? hostOf(drop.data) : slug
+  const edit = drop.data ? canEdit(drop.data, me) : false
+  const items = useMemo(() => versions.data?.items ?? [], [versions.data])
+
+  return (
+    <RD.Root
+      open
+      onOpenChange={(o) => {
+        if (!o) close()
+      }}
+    >
+      <RD.Portal>
+        <RD.Overlay className="fixed inset-0 z-40 bg-slate-900/[.48] data-[state=open]:animate-in data-[state=open]:fade-in motion-reduce:animate-none" />
+        <RD.Content
+          aria-modal="true"
+          ref={content}
+          aria-label={host}
+          onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('[data-toast-region]')) e.preventDefault()
+          }}
+          onEscapeKeyDown={(e) => {
+            // A control that handles Escape itself (the reply box) keeps it; the modal stays.
+            if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
+            else if (comments.escape()) e.preventDefault()
+          }}
+          // Closing gives the focus back to the card or row that opened the viewer, which is still on
+          // the page behind it; the arrows may have moved to another drop, so it is found by address
+          // (data-host, since a named drop's link is labelled by its name).
+          onCloseAutoFocus={(e) => {
+            const back = document.querySelector<HTMLElement>(`.card-link[data-host="${host}"], .row-link[data-host="${host}"]`)
+            if (back) {
+              e.preventDefault()
+              back.focus()
+            }
+          }}
+          className={cn(
+            'fixed z-40 flex flex-col overflow-clip bg-card text-card-foreground shadow-lg outline-none',
+            'inset-0 min-[760px]:inset-x-12 min-[760px]:inset-y-8 min-[760px]:mx-auto min-[760px]:max-w-[1480px] min-[760px]:rounded-lg',
+            'data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 data-[state=open]:duration-[220ms] motion-reduce:animate-none',
+          )}
+        >
+          <RD.Title className="sr-only">{host}</RD.Title>
+          <RD.Description className="sr-only">The website and its details.</RD.Description>
+          <ToastEcho />
+          {drop.isPending && (
+            <p role="status" className="p-6 text-muted-foreground">
+              Loading
+            </p>
+          )}
+          {drop.isError && (
+            <div className="space-y-4 p-6">
+              <p role="alert" className="text-danger">
+                {drop.error instanceof ApiError && drop.error.status === 404
+                  ? `There is no drop called ${slug} that you can see. It may have been deleted, expired, renamed or restricted.`
+                  : `This drop could not be loaded. ${detailOf(drop.error)}`}
+              </p>
+              <Button variant="outline" onClick={close}>
+                Back to {PAGES[page].title}
+              </Button>
+            </div>
+          )}
+          {drop.data && (
+            <>
+              <ViewerHeader
+                drop={drop.data}
+                me={me}
+                versions={items}
+                width={width}
+                onWidth={setWidth}
+                panel={panel}
+                onPanel={() => setPanel(!panel)}
+                onCopy={() => void copy()}
+                onClose={close}
+                onGo={go}
+              />
+              <div className="flex min-h-0 flex-1 flex-col min-[760px]:flex-row">
+                <Stage
+                  drop={drop.data}
+                  width={width}
+                  preview={preview}
+                  onBackToLive={() => setPreview(null)}
+                  frameRef={frame}
+                  onFrameLoad={comments.onFrameLoad}
+                  commenting={comments.picking}
+                  at={comments.frameAt}
+                />
+                {panel && (
+                  <Panel
+                    drop={drop.data}
+                    me={me}
+                    instance={instance}
+                    versions={items}
+                    edit={edit}
+                    tab={tab}
+                    onTab={setTab}
+                    where={where}
+                    comment={comment}
+                    commentKey={location.key}
+                    onGo={go}
+                    onPreview={setPreview}
+                    boxPin={comments.boxPin}
+                    pins={comments.pins}
+                    onDeleted={close}
+                    onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}
+                  />
+                )}
+              </div>
+            </>
+          )}
+        </RD.Content>
+      </RD.Portal>
+    </RD.Root>
+  )
+}

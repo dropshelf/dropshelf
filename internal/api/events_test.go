@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
 // events returns every event record the fixture's logger wrote, newest last.
@@ -36,6 +38,14 @@ func eventFixture(t *testing.T) (*fixture, *bytes.Buffer) {
 	f := newFixture(t)
 	var buf bytes.Buffer
 	f.deps.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	// The admin routes emit through the admin service, so it writes to the same buffer. A copy, so
+	// the fixture's own service keeps its logger.
+	svc := *f.deps.Admin
+	svc.Log = f.deps.Log
+	f.deps.Admin = &svc
+	// The full database limits, so an import is checked against real ones.
+	lim := testDBLimits
+	f.deps.Instance.Platform.DB = PlatformDBRepr{Enabled: true, Limits: &lim}
 	f.h = New(f.deps)
 	return f, &buf
 }
@@ -45,16 +55,23 @@ func eventFixture(t *testing.T) (*fixture, *bytes.Buffer) {
 // is in neither list fails, so nobody adds one without deciding.
 func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	f, buf := eventFixture(t)
+	f.withFiles()
+	withConnectors(t, f)
 
 	exempt := map[string]string{
-		"likeSite": "a reaction, not a change anyone asks about", "unlikeSite": "same",
-		"bookmarkSite": "private to the member", "unbookmarkSite": "same",
-		"addComment": "content, listed on the site itself", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
+		"likeDrop": "a reaction, not a change anyone asks about", "unlikeDrop": "same",
+		"bookmarkDrop": "private to the member", "unbookmarkDrop": "same",
+		"addComment": "content, listed on the drop itself", "markNotificationsRead": "private to the member", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
+		"uploadWithTicket":       "runs createDrop or redeployDrop, whose drop.draft is its event; uploads_test checks it",
+		"testConnectorSource":    "signs in and reads the catalog; it changes nothing",
+		"testConnectorFields":    "signs in with typed fields and reads the catalog; it stores nothing",
+		"runQuery":               "a read; it is counted in the query stats, not the event log",
+		"recheckConnectorSource": "its events are per query it blocks or restores (query.block, query.unblock), none when nothing changes",
 	}
-	site := zipOf(t, map[string]string{"index.html": "<h1>hi</h1>"})
+	drop := zipOf(t, map[string]string{"index.html": "<h1>hi</h1>"})
 	// Later cases name ids that earlier answers carried: the draft to publish, the token to revoke,
 	// the comment to delete.
-	var draftID, tokenID, commentID string
+	var draftID, tokenID, memberTokenID, commentID, resolveID, sourceID, decidePath string
 	cases := []struct {
 		op     string
 		setup  func() // runs before the buffer is reset, so its own writes are not counted
@@ -63,32 +80,45 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		target func() string
 		keep   func(out map[string]any)
 	}{
-		{op: "createSite", call: func() call {
-			return call{method: "POST", path: "/api/v1/sites?slug=ev-one", user: "alice", body: site, contentType: "application/zip"}
-		}, event: "site.create", target: func() string { return "ev-one" }},
-		{op: "redeploySite", call: func() call {
-			return call{method: "POST", path: "/api/v1/sites/ev-one/deploys?publish=false", user: "alice", body: site, contentType: "application/zip"}
-		}, event: "site.draft", target: func() string { return "ev-one" },
+		{op: "createDrop", call: func() call {
+			return call{method: "POST", path: "/api/v1/drops?type=site&slug=ev-one", user: "alice", body: drop, contentType: "application/zip"}
+		}, event: "drop.create", target: func() string { return "ev-one" }},
+		{op: "redeployDrop", call: func() call {
+			return call{method: "POST", path: "/api/v1/drops/ev-one/deploys?publish=false", user: "alice", body: drop, contentType: "application/zip"}
+		}, event: "drop.draft", target: func() string { return "ev-one" },
 			keep: func(out map[string]any) { draftID = out["deploy"].(map[string]any)["id"].(string) }},
+		{op: "createUploadTicket", call: func() call {
+			return call{method: "POST", path: "/api/v1/upload-tickets", user: "alice", body: `{"slug":"ev-one"}`}
+		}, event: "upload.ticket.create", target: func() string { return "ev-one" }},
 		{op: "publishVersion", call: func() call {
-			return call{method: "POST", path: "/api/v1/sites/ev-one/deploys/" + draftID + "/publish", user: "alice", contentType: publishContentType}
-		}, event: "site.publish", target: func() string { return "ev-one" }},
-		{op: "updateSite", call: func() call {
-			return call{method: "PATCH", path: "/api/v1/sites/ev-one", user: "alice", body: `{"retention":"pinned"}`}
-		}, event: "site.retention", target: func() string { return "ev-one" }},
-		{op: "addViewer", call: func() call {
-			return call{method: "POST", path: "/api/v1/sites/ev-one/viewers", user: "alice", body: `{"email":"c@example.com"}`}
+			return call{method: "POST", path: "/api/v1/drops/ev-one/deploys/" + draftID + "/publish", user: "alice", contentType: publishContentType}
+		}, event: "drop.publish", target: func() string { return "ev-one" }},
+		{op: "updateDrop", call: func() call {
+			return call{method: "PATCH", path: "/api/v1/drops/ev-one", user: "alice", body: `{"retention":"forever"}`}
+		}, event: "drop.retention", target: func() string { return "ev-one" }},
+		{op: "addPerson", call: func() call {
+			return call{method: "POST", path: "/api/v1/drops/ev-one/people", user: "alice", body: `{"email":"c@example.com"}`}
 		}, event: "grant.add", target: func() string { return "c@example.com" }},
-		{op: "removeViewer", call: func() call {
-			return call{method: "DELETE", path: "/api/v1/sites/ev-one/viewers/C@Example.com", user: "alice"}
+		{op: "removePerson", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/people/C@Example.com", user: "alice"}
 		}, event: "grant.remove", target: func() string { return "c@example.com" }},
 		{op: "deleteComment", setup: func() {
-			rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites/ev-one/comments", user: "bob", body: `{"body":"hi"}`})
+			rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/ev-one/comments", user: "bob", body: `{"body":"hi"}`})
 			require.Equal(t, 201, rr.Code, rr.Body.String())
 			commentID = out["id"].(string)
 		}, call: func() call {
-			return call{method: "DELETE", path: "/api/v1/sites/ev-one/comments/" + commentID, user: "alice"}
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/comments/" + commentID, user: "alice"}
 		}, event: "comment.delete", target: func() string { return commentID }},
+		{op: "resolveComment", setup: func() {
+			rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/ev-one/comments", user: "bob", body: `{"body":"fix","changeRequest":true}`})
+			require.Equal(t, 201, rr.Code, rr.Body.String())
+			resolveID = out["id"].(string)
+		}, call: func() call {
+			return call{method: "PUT", path: "/api/v1/drops/ev-one/comments/" + resolveID + "/resolved", user: "alice", contentType: "application/json"}
+		}, event: "comment.resolve", target: func() string { return resolveID }},
+		{op: "reopenComment", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/comments/" + resolveID + "/resolved", user: "alice"}
+		}, event: "comment.reopen", target: func() string { return resolveID }},
 		{op: "createToken", call: func() call {
 			return call{method: "POST", path: "/api/v1/tokens", user: "alice", body: `{"name":"t"}`}
 		}, event: "token.create", target: func() string { return tokenID },
@@ -96,12 +126,64 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "deleteToken", call: func() call {
 			return call{method: "DELETE", path: "/api/v1/tokens/" + tokenID, user: "alice"}
 		}, event: "token.revoke", target: func() string { return tokenID }},
+		// An admin revoking a token of Bob's, which deleteToken cannot: the event names the admin.
+		{op: "revokeMemberToken", setup: func() {
+			rr, out := f.do(t, call{method: "POST", path: "/api/v1/tokens", user: "bob", body: `{"name":"b"}`})
+			require.Equal(t, 201, rr.Code, rr.Body.String())
+			memberTokenID = out["id"].(string)
+		}, call: func() call {
+			return call{method: "DELETE", path: "/api/v1/admin/tokens/" + memberTokenID, user: "admin"}
+		}, event: "token.revoke", target: func() string { return memberTokenID }},
 		{op: "updateUser", call: func() call {
 			return call{method: "PATCH", path: "/api/v1/admin/users/BOB", user: "admin", body: `{"disabled":true}`}
 		}, event: "user.disable", target: func() string { return "BOB" }},
-		{op: "deleteSite", call: func() call {
-			return call{method: "DELETE", path: "/api/v1/sites/ev-one", user: "alice"}
-		}, event: "site.delete", target: func() string { return "ev-one" }},
+		// The drop goes to Bob and every drop of Bob's comes back, so Alice owns it again for the delete.
+		{op: "transferDrop", call: func() call {
+			return call{method: "POST", path: "/api/v1/admin/drops/ev-one/transfer", user: "admin", body: `{"email":"bob@example.com"}`}
+		}, event: "drop.transfer", target: func() string { return "ev-one" }},
+		{op: "transferAllDrops", call: func() call {
+			return call{method: "POST", path: "/api/v1/admin/users/BOB/transfer", user: "admin", body: `{"to":"ALICE"}`}
+		}, event: "drop.transfer", target: func() string { return "ev-one" }},
+		{op: "importCollection", call: func() call {
+			return call{method: "POST", path: "/api/v1/drops/ev-one/db/votes/import", user: "alice", body: `{"id":"a"}`, contentType: "application/x-ndjson"}
+		}, event: "drop.db.import", target: func() string { return "ev-one" }},
+		// Its own document, so the row does not depend on the import row before it.
+		{op: "deleteDocuments", setup: func() { f.seedDocs(t, "ev-one", "gone", 1) }, call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/db/gone/docs", user: "alice", body: `{"ids":["gone-0"]}`}
+		}, event: "drop.db.delete", target: func() string { return "ev-one" }},
+		{op: "wipeCollection", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/db/votes", user: "alice"}
+		}, event: "drop.db.wipe", target: func() string { return "ev-one" }},
+		{op: "deleteDropFile", setup: func() { f.seedFile(t, "ev-one", "01EVFILEEVFILEEVFILEEVFILE", "ALICE", 3, f.now) }, call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/files/01EVFILEEVFILEEVFILEEVFILE", user: "alice"}
+		}, event: "drop.file.delete", target: func() string { return "ev-one" }},
+		{op: "createConnectorSource", call: func() call {
+			return call{method: "POST", path: "/api/v1/admin/connectors", user: "admin", body: sourceBody(t, "ev-src", nil), contentType: "application/json"}
+		}, event: "connector.source.create", target: func() string { return "ev-src" },
+			keep: func(out map[string]any) { sourceID = out["id"].(string) }},
+		{op: "updateConnectorSource", call: func() call {
+			return call{method: "PATCH", path: "/api/v1/admin/connectors/" + sourceID, user: "admin", body: `{"maxRows":50}`, contentType: "application/json"}
+		}, event: "connector.source.update", target: func() string { return "ev-src" }},
+		{op: "approveQuery", setup: func() {
+			sourceID2, hash2 := connectorDrop(t, f, "alice@example.com", store.QueryPending)
+			d, err := f.st.Drops().GetBySlug(context.Background(), "dash")
+			require.NoError(t, err)
+			decidePath = "/api/v1/admin/queries/" + d.ID + "/" + sourceID2 + "/" + hash2
+		}, call: func() call {
+			return call{method: "POST", path: decidePath + "/approve", user: "admin", body: "{}", contentType: "application/json"}
+		}, event: "query.approve", target: func() string { return "dash" }},
+		{op: "setQueryNote", call: func() call {
+			return call{method: "PUT", path: decidePath + "/note", user: "admin", body: `{"note":"why"}`, contentType: "application/json"}
+		}, event: "query.note", target: func() string { return "dash" }},
+		{op: "denyQuery", call: func() call {
+			return call{method: "POST", path: decidePath + "/deny", user: "admin", body: `{"reason":"no"}`, contentType: "application/json"}
+		}, event: "query.deny", target: func() string { return "dash" }},
+		{op: "deleteConnectorSource", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/admin/connectors/" + sourceID, user: "admin"}
+		}, event: "connector.source.delete", target: func() string { return "ev-src" }},
+		{op: "deleteDrop", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one", user: "alice"}
+		}, event: "drop.delete", target: func() string { return "ev-one" }},
 	}
 	covered := map[string]bool{}
 	for _, c := range cases {
@@ -116,7 +198,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 			c.keep(out)
 		}
 		// The event fires on the answer, not on the finished deploy, so it is already in the buffer.
-		// The wait is for the next case: a second upload, a publish and a delete all refuse a site
+		// The wait is for the next case: a second upload, a publish and a delete all refuse a drop
 		// that still has a pending deploy.
 		f.svc.Wait()
 		got := events(buf)
@@ -128,6 +210,12 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		require.Equal(t, c.target(), got[0]["target"], c.op)
 		require.NotEmpty(t, got[0]["target_kind"], c.op)
 		require.NotEmpty(t, got[0]["ip"], c.op)
+		// A drop's events name the drop and carry its type (design 2026-10-02 section 4.8).
+		if strings.HasPrefix(c.event, "drop.") {
+			require.Equal(t, "drop", got[0]["target_kind"], c.op)
+			details, _ := got[0]["details"].(map[string]any)
+			require.Equal(t, "site", details["type"], c.op)
+		}
 		covered[c.op] = true
 	}
 	for _, rt := range f.h.(*routedHandler).routes {
@@ -141,90 +229,99 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	}
 }
 
-func TestPatchSiteEmitsOneEventPerFieldWrite(t *testing.T) {
+func TestPatchDropEmitsOneEventPerFieldWrite(t *testing.T) {
 	f, buf := eventFixture(t)
-	f.deploySite(t, "alice", "ev-two")
+	f.deployDrop(t, "alice", "ev-two")
 	buf.Reset()
 
-	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/sites/ev-two", user: "alice", body: `{"slug":"ev-three","visibility":"private","retention":"pinned"}`})
+	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/drops/ev-two", user: "alice", body: `{"slug":"ev-three","visibility":"restricted","retention":"forever"}`})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	got := events(buf)
 	require.Len(t, got, 3)
-	require.Equal(t, "site.rename", got[0]["event"])
+	require.Equal(t, "drop.rename", got[0]["event"])
 	require.Equal(t, "ev-three", got[0]["target"])
-	require.Equal(t, map[string]any{"from": "ev-two", "to": "ev-three"}, got[0]["details"])
-	require.Equal(t, "site.visibility", got[1]["event"])
+	require.Equal(t, map[string]any{"type": "site", "from": "ev-two", "to": "ev-three"}, got[0]["details"])
+	require.Equal(t, "drop.visibility", got[1]["event"])
 	require.Equal(t, "ev-three", got[1]["target"])
-	require.Equal(t, map[string]any{"from": "public", "to": "private"}, got[1]["details"])
-	require.Equal(t, "site.retention", got[2]["event"])
-	require.Equal(t, map[string]any{"from": "30d", "to": "pinned"}, got[2]["details"])
+	require.Equal(t, map[string]any{"type": "site", "from": "public", "to": "restricted"}, got[1]["details"])
+	require.Equal(t, "drop.retention", got[2]["event"])
+	require.Equal(t, map[string]any{"type": "site", "from": "30d", "to": "forever"}, got[2]["details"])
 
-	// A field sent at the value the site already has is still written, so it is still an event. The
+	// A field sent at the value the drop already has is still written, so it is still an event. The
 	// slug is the exception because it is not written: a rename to the current name is skipped.
 	buf.Reset()
-	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/ev-three", user: "alice", body: `{"slug":"ev-three","visibility":"private","retention":"pinned"}`})
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/drops/ev-three", user: "alice", body: `{"slug":"ev-three","visibility":"restricted","retention":"forever"}`})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	got = events(buf)
 	require.Len(t, got, 2)
-	require.Equal(t, "site.visibility", got[0]["event"])
-	require.Equal(t, map[string]any{"from": "private", "to": "private"}, got[0]["details"])
-	require.Equal(t, "site.retention", got[1]["event"])
-	require.Equal(t, map[string]any{"from": "pinned", "to": "pinned"}, got[1]["details"])
+	require.Equal(t, "drop.visibility", got[0]["event"])
+	require.Equal(t, map[string]any{"type": "site", "from": "restricted", "to": "restricted"}, got[0]["details"])
+	require.Equal(t, "drop.retention", got[1]["event"])
+	require.Equal(t, map[string]any{"type": "site", "from": "forever", "to": "forever"}, got[1]["details"])
+
+	// And back from forever to a number of days, which is the direction the old word could hide in.
+	buf.Reset()
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/drops/ev-three", user: "alice", body: `{"retention":"7d"}`})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	got = events(buf)
+	require.Len(t, got, 1)
+	require.Equal(t, "drop.retention", got[0]["event"])
+	require.Equal(t, map[string]any{"type": "site", "from": "forever", "to": "7d"}, got[0]["details"])
 }
 
 func TestDeleteCommentByAnotherEmitsAndByAuthorDoesNot(t *testing.T) {
 	f, buf := eventFixture(t)
-	f.deploySite(t, "alice", "ev-c")
-	_, c := f.do(t, call{method: "POST", path: "/api/v1/sites/ev-c/comments", user: "bob", body: `{"body":"hi"}`})
+	f.deployDrop(t, "alice", "ev-c")
+	_, c := f.do(t, call{method: "POST", path: "/api/v1/drops/ev-c/comments", user: "bob", body: `{"body":"hi"}`})
 	buf.Reset()
-	rr, _ := f.do(t, call{method: "DELETE", path: "/api/v1/sites/ev-c/comments/" + c["id"].(string), user: "bob"})
+	rr, _ := f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-c/comments/" + c["id"].(string), user: "bob"})
 	require.Equal(t, 204, rr.Code, rr.Body.String())
 	require.Empty(t, events(buf), "an author deleting their own comment is not an event")
 
-	_, c = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-c/comments", user: "bob", body: `{"body":"again"}`})
+	_, c = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-c/comments", user: "bob", body: `{"body":"again"}`})
 	buf.Reset()
-	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/sites/ev-c/comments/" + c["id"].(string), user: "alice"})
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-c/comments/" + c["id"].(string), user: "alice"})
 	require.Equal(t, 204, rr.Code, rr.Body.String())
 	got := events(buf)
 	require.Len(t, got, 1)
 	require.Equal(t, "comment.delete", got[0]["event"])
 	require.Equal(t, "comment", got[0]["target_kind"])
-	require.Equal(t, map[string]any{"author": "BOB", "site": "ev-c"}, got[0]["details"])
+	require.Equal(t, map[string]any{"author": "BOB", "drop": "ev-c"}, got[0]["details"])
 }
 
 func TestPublishVersionEventNamesTheDeployAndItsVersion(t *testing.T) {
 	f, buf := eventFixture(t)
-	first := f.deploySite(t, "alice", "ev-p")
-	// A published redeploy is site.deploy; the walk's redeploy is a draft.
+	first := f.deployDrop(t, "alice", "ev-p")
+	// A published redeploy is drop.deploy; the walk's redeploy is a draft.
 	buf.Reset()
-	rr, out := f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys", user: "alice",
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys", user: "alice",
 		body: zipOf(t, map[string]string{"index.html": "two"}), contentType: "application/zip"})
 	require.Equal(t, 202, rr.Code, rr.Body.String())
 	f.svc.Wait()
 	got := events(buf)
 	require.Len(t, got, 1)
-	require.Equal(t, "site.deploy", got[0]["event"])
-	require.Equal(t, map[string]any{"deploy": out["deploy"].(map[string]any)["id"], "version": float64(2)}, got[0]["details"])
+	require.Equal(t, "drop.deploy", got[0]["event"])
+	require.Equal(t, map[string]any{"type": "site", "deploy": out["deploy"].(map[string]any)["id"], "version": float64(2)}, got[0]["details"])
 	buf.Reset()
 
-	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	got = events(buf)
 	require.Len(t, got, 1)
-	require.Equal(t, "site.publish", got[0]["event"])
-	require.Equal(t, map[string]any{"deploy": first, "version": float64(1)}, got[0]["details"])
+	require.Equal(t, "drop.publish", got[0]["event"])
+	require.Equal(t, map[string]any{"type": "site", "deploy": first, "version": float64(1)}, got[0]["details"])
 
 	// A refused publish writes nothing, so it says nothing: one already live, an id that does not
-	// exist, and a deploy of a site the caller does not name.
+	// exist, and a deploy of a drop the caller does not name.
 	buf.Reset()
-	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 409, rr.Code, rr.Body.String())
-	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/NOPE/publish", user: "alice", contentType: publishContentType})
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys/NOPE/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 404, rr.Code, rr.Body.String())
 	require.Empty(t, events(buf))
-	other := f.deploySite(t, "alice", "ev-q")
+	other := f.deployDrop(t, "alice", "ev-q")
 	buf.Reset()
-	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/ev-p/deploys/" + other + "/publish", user: "alice", contentType: publishContentType})
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys/" + other + "/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 404, rr.Code, rr.Body.String())
 	require.Empty(t, events(buf))
 }
@@ -278,11 +375,70 @@ func TestClientSource(t *testing.T) {
 	r := httptest.NewRequest("POST", "/", nil)
 	require.Equal(t, obs.SourceWeb, clientSource(r, auth.Principal{Kind: auth.KindSession}))
 	require.Equal(t, obs.SourceAPI, clientSource(r, auth.Principal{Kind: auth.KindToken}))
+	r.Header.Set(ClientHeader, MCPClientPrefix+"1.0.0")
+	require.Equal(t, obs.SourceMCP, clientSource(r, auth.Principal{Kind: auth.KindToken}))
+	require.Equal(t, obs.SourceWeb, clientSource(r, auth.Principal{Kind: auth.KindSession}), "a session cannot claim mcp")
+}
+
+// The MCP server is a token client that names itself in ClientHeader, and its deploys say mcp. The
+// token requests carry a real Authorization header and no Origin, which is what the in-process client
+// sends: without the header the CSRF gate would refuse them before the handler ever read the source.
+func TestABearerRequestNamingTheMCPClientRecordsTheMCPSource(t *testing.T) {
+	f := newFixture(t)
+	drop := zipOf(t, map[string]string{"index.html": "x"})
+	f.users["agent"] = &auth.Principal{UserID: "ALICE", Email: "alice@example.com", Name: "Alice", Kind: auth.KindToken}
+	bearer := func(client string) map[string]string {
+		return map[string]string{"Authorization": "Bearer odp_test", ClientHeader: client}
+	}
+
+	rr, out := f.doWithHeaders(t, call{method: "POST", path: "/api/v1/drops?type=site&slug=from-mcp", user: "agent", body: drop, contentType: "application/zip", noOrigin: true},
+		bearer(MCPClientPrefix+"1.0.0"))
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	require.Equal(t, "mcp", out["deploy"].(map[string]any)["source"])
+
+	rr, out = f.doWithHeaders(t, call{method: "POST", path: "/api/v1/drops?type=site&slug=from-api", user: "agent", body: drop, contentType: "application/zip", noOrigin: true},
+		bearer("something-else/1"))
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	require.Equal(t, "api", out["deploy"].(map[string]any)["source"], "an unknown client is a plain api caller")
+
+	rr, out = f.doWithHeaders(t, call{method: "POST", path: "/api/v1/drops?type=site&slug=from-web", user: "alice", body: drop, contentType: "application/zip"},
+		map[string]string{ClientHeader: MCPClientPrefix + "1.0.0"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	require.Equal(t, "web", out["deploy"].(map[string]any)["source"], "a session cannot claim to be the MCP server")
 }
 
 func TestEventForUpload(t *testing.T) {
-	require.Equal(t, "site.draft", eventForUpload(true, true))
-	require.Equal(t, "site.draft", eventForUpload(true, false))
-	require.Equal(t, "site.create", eventForUpload(false, true))
-	require.Equal(t, "site.deploy", eventForUpload(false, false))
+	require.Equal(t, "drop.draft", eventForUpload(true, true))
+	require.Equal(t, "drop.draft", eventForUpload(true, false))
+	require.Equal(t, "drop.create", eventForUpload(false, true))
+	require.Equal(t, "drop.deploy", eventForUpload(false, false))
+}
+
+// An admin deleting a drop they do not own is admin.force_delete, the event the toolbox's delete
+// emits, and not drop.delete as well: one write, one line. An admin deleting their own drop is the
+// owner's delete.
+func TestAdminDeleteOfAnotherMembersDropIsAForceDelete(t *testing.T) {
+	f, buf := eventFixture(t)
+	f.deployDrop(t, "alice", "ev-f")
+	f.deployDrop(t, "admin", "ev-g")
+	buf.Reset()
+
+	rr, _ := f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-f", user: "admin"})
+	require.Equal(t, 204, rr.Code, rr.Body.String())
+	got := events(buf)
+	require.Len(t, got, 1)
+	require.Equal(t, "admin.force_delete", got[0]["event"])
+	require.Equal(t, "ADMIN", got[0]["actor"])
+	require.Equal(t, "web", got[0]["source"])
+	require.Equal(t, "ev-f", got[0]["target"])
+	require.Equal(t, map[string]any{"type": "site", "owner": "ALICE"}, got[0]["details"])
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/ev-f", user: "alice"})
+	require.Equal(t, 404, rr.Code, "the drop is gone")
+
+	buf.Reset()
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-g", user: "admin"})
+	require.Equal(t, 204, rr.Code, rr.Body.String())
+	got = events(buf)
+	require.Len(t, got, 1)
+	require.Equal(t, "drop.delete", got[0]["event"])
 }

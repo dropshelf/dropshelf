@@ -1,0 +1,10 @@
+{
+  "GlobalStats": {"partitionsTotal": 2, "partitionsAssigned": 2, "bytesAssigned": 2048},
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["R.MONTH", "R.REVENUE"]},
+    {"id": 1, "parentOperators": [0], "operation": "InnerJoin", "expressions": ["joinKey: (O.REGION = R.REGION)"]},
+    {"id": 2, "parentOperators": [1], "operation": "Filter", "expressions": ["R.MONTH >= ?"]},
+    {"id": 3, "parentOperators": [2], "operation": "TableScan", "objects": ["ANALYTICS.SALES.REVENUE_BY_REGION"], "expressions": ["MONTH", "REGION", "REVENUE"], "alias": "R", "partitionsAssigned": 1, "partitionsTotal": 1, "bytesAssigned": 1024},
+    {"id": 4, "parentOperators": [1], "operation": "TableScan", "objects": ["\"Raw Data\".\"sales\".\"region_owners\""], "expressions": ["REGION"], "alias": "O", "partitionsAssigned": 1, "partitionsTotal": 1, "bytesAssigned": 1024}
+  ]]
+}

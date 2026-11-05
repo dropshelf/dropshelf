@@ -4,8 +4,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/admin"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/deploy"
@@ -22,7 +24,7 @@ type Deps struct {
 	Blob          blob.Store
 	Slugs         *slug.Checker
 	Retention     retention.Rules
-	SiteURL       func(slug string) string
+	DropURL       func(slug string) string
 	PreviewURL    func(slug string, version int) string
 	PublicOrigin  string
 	MaxZipBytes   int64
@@ -32,6 +34,10 @@ type Deps struct {
 	Log           *slog.Logger
 	OnChange      func(slug string) // slug cache invalidation, may be nil
 
+	// TrustedProxies is server.trustedProxies: a peer inside one of these has its X-Forwarded-For
+	// read for the event line's ip. Empty means the peer is always the answer.
+	TrustedProxies []netip.Prefix
+
 	MaxCommentBytes int // social.maxCommentBytes
 
 	MaxAvatarBytes int64 // profiles.maxAvatarBytes
@@ -40,6 +46,14 @@ type Deps struct {
 	TokenDefaultTTL time.Duration       // tokens.defaultTTL
 	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
 	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
+
+	// Admin is the service every /admin route calls. New hands it OnUserChange, so the wiring sets
+	// the callback once, here, rather than on both.
+	Admin *admin.Service
+	// Settings answers the admin Settings screen: the redacted configuration, the build and the
+	// reaper's last run. It is a function because the last run changes while the process runs. May
+	// be nil, and then the screen is empty.
+	Settings func() SettingsRepr
 
 	Draining <-chan struct{} // closed when the process is draining; ends long polls early. May be nil
 
@@ -68,44 +82,66 @@ type route struct {
 	handler      http.HandlerFunc
 }
 
-// routes is the API surface of spec section 10. Every entry needs a matching description in
-// openapi.go's operations map, keyed by operationID.
+// routes is the API surface of spec section 10, the built-in table followed by the registered
+// routes (extend.go). Every entry needs a matching description, in openapi.go's operations map keyed
+// by operationID or, for a registered route, in its own Operation.
 func (h *handlers) routes() []route {
-	return []route{
+	return append([]route{
 		{"GET", "/api/v1/me", "getMe", h.me},
 		{"GET", "/api/v1/instance", "getInstance", h.instance},
 		{"GET", "/api/v1/slugs/{slug}", "checkSlug", h.slugAvailability},
-		{"GET", "/api/v1/sites", "listSites", h.listSites},
-		{"POST", "/api/v1/sites", "createSite", h.createSite},
-		{"GET", "/api/v1/sites/{slug}", "getSite", h.getSite},
-		{"PATCH", "/api/v1/sites/{slug}", "updateSite", h.patchSite},
-		{"DELETE", "/api/v1/sites/{slug}", "deleteSite", h.deleteSite},
-		{"POST", "/api/v1/sites/{slug}/deploys", "redeploySite", h.redeploy},
-		{"GET", "/api/v1/sites/{slug}/deploys", "listVersions", h.listVersions},
-		{"POST", "/api/v1/sites/{slug}/deploys/{id}/publish", "publishVersion", h.publishVersion},
-		{"PUT", "/api/v1/sites/{slug}/like", "likeSite", h.like},
-		{"DELETE", "/api/v1/sites/{slug}/like", "unlikeSite", h.unlike},
-		{"PUT", "/api/v1/sites/{slug}/bookmark", "bookmarkSite", h.bookmark},
-		{"DELETE", "/api/v1/sites/{slug}/bookmark", "unbookmarkSite", h.unbookmark},
-		{"GET", "/api/v1/sites/{slug}/comments", "listComments", h.listComments},
-		{"POST", "/api/v1/sites/{slug}/comments", "addComment", h.addComment},
-		{"DELETE", "/api/v1/sites/{slug}/comments/{id}", "deleteComment", h.deleteComment},
+		{"GET", "/api/v1/drops", "listDrops", h.listDrops},
+		{"POST", "/api/v1/drops", "createDrop", h.createDrop},
+		{"GET", "/api/v1/drops/{slug}", "getDrop", h.getDrop},
+		{"GET", "/api/v1/drops/{slug}/db", "getDropDB", h.dropDB},
+		{"GET", "/api/v1/drops/{slug}/files", "listDropFiles", h.listDropFiles},
+		{"DELETE", "/api/v1/drops/{slug}/files/{id}", "deleteDropFile", h.deleteDropFile},
+		{"GET", "/api/v1/drops/{slug}/db/{collection}/export", "exportCollection", h.exportCollection},
+		{"POST", "/api/v1/drops/{slug}/db/{collection}/import", "importCollection", h.importCollection},
+		{"GET", "/api/v1/drops/{slug}/db/{collection}/docs", "listDocuments", h.listDocuments},
+		{"DELETE", "/api/v1/drops/{slug}/db/{collection}/docs", "deleteDocuments", h.deleteDocuments},
+		{"DELETE", "/api/v1/drops/{slug}/db/{collection}", "wipeCollection", h.wipeCollection},
+		{"PATCH", "/api/v1/drops/{slug}", "updateDrop", h.patchDrop},
+		{"DELETE", "/api/v1/drops/{slug}", "deleteDrop", h.deleteDrop},
+		{"POST", "/api/v1/drops/{slug}/deploys", "redeployDrop", h.redeploy},
+		{"POST", "/api/v1/upload-tickets", "createUploadTicket", h.createUploadTicket},
+		{"POST", UploadPath, "uploadWithTicket", h.uploadWithTicket},
+		{"GET", "/api/v1/drops/{slug}/deploys", "listVersions", h.listVersions},
+		{"POST", "/api/v1/drops/{slug}/deploys/{id}/publish", "publishVersion", h.publishVersion},
+		{"PUT", "/api/v1/drops/{slug}/like", "likeDrop", h.like},
+		{"DELETE", "/api/v1/drops/{slug}/like", "unlikeDrop", h.unlike},
+		{"PUT", "/api/v1/drops/{slug}/bookmark", "bookmarkDrop", h.bookmark},
+		{"DELETE", "/api/v1/drops/{slug}/bookmark", "unbookmarkDrop", h.unbookmark},
+		{"GET", "/api/v1/drops/{slug}/comments", "listComments", h.listComments},
+		{"POST", "/api/v1/drops/{slug}/comments", "addComment", h.addComment},
+		{"DELETE", "/api/v1/drops/{slug}/comments/{id}", "deleteComment", h.deleteComment},
+		{"PUT", "/api/v1/drops/{slug}/comments/{id}/resolved", "resolveComment", h.resolveComment},
+		{"DELETE", "/api/v1/drops/{slug}/comments/{id}/resolved", "reopenComment", h.reopenComment},
 		{"GET", "/api/v1/me/bookmarks", "myBookmarks", h.myBookmarks},
+		{"GET", "/api/v1/me/notifications", "listNotifications", h.listNotifications},
+		{"POST", "/api/v1/me/notifications/read", "markNotificationsRead", h.markNotificationsRead},
 		{"PATCH", "/api/v1/me", "updateMe", h.patchMe},
 		{"PUT", "/api/v1/me/avatar", "putAvatar", h.putAvatar},
 		{"DELETE", "/api/v1/me/avatar", "deleteAvatar", h.deleteAvatar},
 		{"GET", "/api/v1/users/{id}", "getUser", h.getUser},
-		{"GET", "/api/v1/users/{id}/sites", "listUserSites", h.listUserSites},
+		{"GET", "/api/v1/users/{id}/drops", "listUserDrops", h.listUserDrops},
 		{"GET", "/api/v1/users/{id}/avatar", "getAvatar", h.getAvatar},
-		{"GET", "/api/v1/sites/{slug}/viewers", "listViewers", h.listViewers},
-		{"POST", "/api/v1/sites/{slug}/viewers", "addViewer", h.addViewer},
-		{"DELETE", "/api/v1/sites/{slug}/viewers/{email}", "removeViewer", h.removeViewer},
+		{"GET", "/api/v1/drops/{slug}/mentionable", "listMentionable", h.listMentionable},
+		{"GET", "/api/v1/drops/{slug}/people", "listPeople", h.listPeople},
+		{"POST", "/api/v1/drops/{slug}/people", "addPerson", h.addPerson},
+		{"DELETE", "/api/v1/drops/{slug}/people/{email}", "removePerson", h.removePerson},
 		{"GET", "/api/v1/deploys/{id}", "getDeploy", h.getDeploy},
 		{"GET", "/api/v1/tokens", "listTokens", h.listTokens},
 		{"POST", "/api/v1/tokens", "createToken", h.createToken},
 		{"DELETE", "/api/v1/tokens/{id}", "deleteToken", h.deleteToken},
+		{"GET", "/api/v1/admin/users", "listUsers", h.listUsers},
 		{"PATCH", "/api/v1/admin/users/{id}", "updateUser", h.patchUser},
-	}
+		{"POST", "/api/v1/admin/users/{id}/transfer", "transferAllDrops", h.transferAll},
+		{"GET", "/api/v1/admin/drops", "listAdminDrops", h.listAdminDrops},
+		{"POST", "/api/v1/admin/drops/{slug}/transfer", "transferDrop", h.transferDrop},
+		{"DELETE", "/api/v1/admin/tokens/{id}", "revokeMemberToken", h.revokeMemberToken},
+		{"GET", "/api/v1/admin/settings", "getSettings", h.settings},
+	}, h.registeredRoutes()...)
 }
 
 // routedHandler is what New returns: the handler plus the table it was mounted from, so a test can
@@ -119,6 +155,13 @@ type routedHandler struct {
 // runs before authentication because spec section 10 requires it to be evaluated before anything
 // else, and the headers wrap both so that even a rejected request carries them.
 func New(d Deps) http.Handler {
+	if d.Admin != nil {
+		// A copy, so the caller's service is not written to: two handlers built from one Deps with
+		// different callbacks would otherwise share whichever was set last.
+		svc := *d.Admin
+		svc.OnUserChange = d.OnUserChange
+		d.Admin = &svc
+	}
 	h := &handlers{Deps: d}
 	mux := http.NewServeMux()
 	routes := h.routes()
@@ -149,7 +192,7 @@ func New(d Deps) http.Handler {
 	}
 	csrfFail := func(w http.ResponseWriter, r *http.Request, reason string) {
 		if reason == "content-type" {
-			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json, application/zip or a PNG, JPEG or WebP image.")
+			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.")
 			return
 		}
 		WriteProblem(w, r, http.StatusForbidden, "Cross-origin request rejected", "Origin must match the control plane.")
@@ -157,7 +200,15 @@ func New(d Deps) http.Handler {
 	var handler http.Handler = mux
 	handler = auth.Require(d.Auth, authFail)(handler)
 	handler = auth.SameOrigin(d.PublicOrigin, csrfFail)(handler)
-	return &routedHandler{Handler: SecurityHeaders(handler), routes: routes}
+	// An upload ticket is its own credential, so its route is served ahead of both middlewares: it
+	// takes no session or bearer token, and a browser cannot send its header across origins without
+	// a preflight. The route is in the table like any other, for the document and the metrics.
+	outer := http.NewServeMux()
+	outer.HandleFunc("POST "+UploadPath, h.uploadWithTicket)
+	// The catch-all is the subtree the API is mounted on, so a request the middlewares refuse keeps the
+	// /api/v1/ route label it had before this mux existed, rather than "/".
+	outer.Handle("/api/v1/", handler)
+	return &routedHandler{Handler: SecurityHeaders(outer), routes: routes}
 }
 
 // SecurityHeaders applies the control-plane headers from spec section 12 to every response.

@@ -385,3 +385,36 @@ func TestBearerFirst(t *testing.T) {
 	_, err = BearerFirst{Bearer: deny, Fallback: sess}.Authenticate(r)
 	require.ErrorIs(t, err, ErrUnauthenticated, "a bad bearer never falls through to the cookie")
 }
+
+func TestSessionRefusesACookieIssuedBeforeSignOut(t *testing.T) {
+	s, codec, st, now := sessionFixture(t)
+	ctx := context.Background()
+	claims := SessionClaims{UserID: "U", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+	r := withSession(t, codec, claims)
+	_, err := s.Authenticate(r)
+	require.NoError(t, err)
+
+	require.NoError(t, st.Users().SetSessionsValidAfter(ctx, "U", now.Add(time.Second)))
+	s.Invalidate("U")
+	_, err = s.Authenticate(r)
+	require.ErrorIs(t, err, ErrUnauthenticated, "issued before the sign-out")
+
+	// A cookie issued after the sign-out is good again.
+	*now = now.Add(2 * time.Second)
+	fresh := SessionClaims{UserID: "U", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+	_, err = s.Authenticate(withSession(t, codec, fresh))
+	require.NoError(t, err)
+
+	// Renewal past half the TTL clears both cookies for a signed-out member, as for a disabled one,
+	// rather than re-issuing a fresh pair.
+	*now = now.Add(31 * time.Minute)
+	rr := httptest.NewRecorder()
+	s.Renew(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(rr, r)
+	cleared := 0
+	for _, c := range rr.Result().Cookies() {
+		if c.MaxAge == -1 {
+			cleared++
+		}
+	}
+	require.Equal(t, 2, cleared)
+}

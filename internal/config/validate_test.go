@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ func valid() *Config {
 	c := Default()
 	c.Server.BaseDomain = "drop.example.com"
 	c.Server.PublicBaseURL = "https://drop.example.com"
+	c.Database.URL = "postgres://dropshelf@localhost/dropshelf?sslmode=disable"
 	c.Storage.S3.Bucket = "b"
 	c.Auth.Provider = "none"
 	return c
@@ -117,7 +119,7 @@ func TestValidateRejectsKeywordDSN(t *testing.T) {
 }
 
 func TestValidateAcceptsDatabaseURLs(t *testing.T) {
-	for _, dsn := range []string{"file:/data/dropshelf.db", "postgres://u:pw@h/db"} {
+	for _, dsn := range []string{"postgres://u:pw@h/db", "postgresql://h/db?sslmode=require"} {
 		c := valid()
 		c.Database.URL = dsn
 		require.NoError(t, Validate(c), dsn)
@@ -176,13 +178,13 @@ func TestValidateRequiresWholeDayRetention(t *testing.T) {
 func TestValidateRejectsZeroRetentionDefault(t *testing.T) {
 	c := valid()
 	c.Retention.Default = 0
-	// A zero default floors to Days: 0, which expires every new site the moment it is created.
+	// A zero default floors to Days: 0, which expires every new drop the moment it is created.
 	require.ErrorContains(t, Validate(c), "retention.default must be a whole number of days of at least 1d")
 }
 
 func TestValidateAcceptsShippedRetentionDefaults(t *testing.T) {
 	c := valid()
-	require.Equal(t, days(7), c.Retention.Default)
+	require.Equal(t, days(30), c.Retention.Default)
 	require.Equal(t, days(365), c.Retention.MaxCustom)
 	require.Equal(t, []Duration{days(1), days(7), days(30), days(90)}, c.Retention.Presets)
 	require.NoError(t, Validate(c))
@@ -211,7 +213,7 @@ func TestValidateRequiresPositiveTokenTTLAndTimeouts(t *testing.T) {
 // launched with the shutdown budget. With that budget the shorter of the two, a request whose body
 // finishes spooling after it has lapsed but inside the listener budget is launched and cancelled at
 // once: a client that already holds its 202 sees the deploy fail with "server shutting down", and a
-// first deploy leaves its site soft-deleted. The defaults are the right way round.
+// first deploy leaves its drop soft-deleted. The defaults are the right way round.
 func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T) {
 	c := valid()
 	require.Greater(t, c.Server.Timeouts.Shutdown.D(), c.Server.Timeouts.Default.D(),
@@ -241,33 +243,28 @@ func TestValidateRefusesAShutdownBudgetShorterThanTheListenerBudget(t *testing.T
 	require.Len(t, err.(*ValidationErrors).Problems, 1)
 }
 
-// TestValidateRefusesDataInsideTheSpoolDirectory pins the rule that keeps a restart from deleting the
-// instance. internal/server empties server.spoolDir on every Build, deliberately, because a spool
-// file belongs to a deploy the replica that made it cannot finish. With the sqlite file or the fs
-// blob root inside that directory the deletion is silent: the server answers /readyz with "ready"
-// and serves the dashboard with its database file already unlinked, and the first deploy is what
-// finally fails. Only the two local drivers can be placed there, so both are checked, and both
-// orderings of relative and absolute paths are compared as cleaned absolute paths.
+// TestValidateRefusesDataInsideTheSpoolDirectory pins the rule that keeps a restart from deleting
+// the instance. internal/server empties server.spoolDir on every Build, deliberately, because a
+// spool file belongs to a deploy the replica that made it cannot finish. With the fs blob root
+// inside that directory the deletion is silent: the server answers /readyz with "ready", and the
+// first request for a deployed file is what finally fails. Only the fs driver can be placed there,
+// and both orderings of relative and absolute paths are compared as cleaned absolute paths.
 func TestValidateRefusesDataInsideTheSpoolDirectory(t *testing.T) {
-	// The exact shape of the container smoke command in this plan's own task 10 brief, which is what
-	// a reader would copy: the default spool directory with both local backends inside it.
+	// The shape a reader would copy from a container smoke command: the default spool directory with
+	// the blob root inside it.
 	c := valid()
 	c.Server.SpoolDir = "/tmp/dropshelf"
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:/tmp/dropshelf/o.db"
 	c.Storage.Driver = "fs"
 	c.Storage.FS.Root = "/tmp/dropshelf/blobs"
 	err := Validate(c)
 	require.Error(t, err)
 	msg := err.Error()
-	require.Contains(t, msg, "database.url")
-	require.Contains(t, msg, "/tmp/dropshelf/o.db")
 	require.Contains(t, msg, "storage.fs.root")
 	require.Contains(t, msg, "/tmp/dropshelf/blobs")
 	require.Contains(t, msg, "server.spoolDir /tmp/dropshelf", "the message names both paths")
 	require.Contains(t, msg, "emptied at every startup", "and says why, not just that it is refused")
 	require.Contains(t, msg, "outside the spool directory", "and what to change")
-	require.Len(t, err.(*ValidationErrors).Problems, 2, "one problem per setting, and nothing else")
+	require.Len(t, err.(*ValidationErrors).Problems, 1, "one problem, and nothing else")
 
 	// Equality counts as nesting: a blob root that is the spool directory loses its contents just as
 	// surely as one below it.
@@ -282,9 +279,9 @@ func TestValidateRefusesDataInsideTheSpoolDirectory(t *testing.T) {
 	t.Chdir(dir)
 	c = valid()
 	c.Server.SpoolDir = "spool"
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:" + filepath.Join(dir, "spool", "o.db")
-	require.ErrorContains(t, Validate(c), "server.spoolDir")
+	c.Storage.Driver = "fs"
+	c.Storage.FS.Root = filepath.Join(dir, "spool", "blobs")
+	require.ErrorContains(t, Validate(c), "storage.fs.root")
 
 	c = valid()
 	c.Server.SpoolDir = filepath.Join(dir, "spool")
@@ -300,8 +297,6 @@ func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
 	// Siblings, which is what every configuration this repository ships uses.
 	c := valid()
 	c.Server.SpoolDir = "/var/lib/dropshelf/spool"
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:/var/lib/dropshelf/dropshelf.db"
 	c.Storage.Driver = "fs"
 	c.Storage.FS.Root = "/var/lib/dropshelf/blobs"
 	require.NoError(t, Validate(c))
@@ -313,11 +308,9 @@ func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
 	c.Storage.FS.Root = "/tmp/dropshelf-blobs"
 	require.NoError(t, Validate(c))
 
-	// The reverse nesting: the spool inside the blob root, and inside the database's own directory.
+	// The reverse nesting: the spool inside the blob root.
 	c = valid()
 	c.Server.SpoolDir = "/data/blobs/spool"
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:/data/dropshelf.db"
 	c.Storage.Driver = "fs"
 	c.Storage.FS.Root = "/data/blobs"
 	require.NoError(t, Validate(c))
@@ -332,30 +325,19 @@ func TestValidateAllowsDataBesideAndAroundTheSpoolDirectory(t *testing.T) {
 	c.Storage.FS.Root = "/tmp/dropshelf/blobs"
 	require.NoError(t, Validate(c))
 
-	// An in-memory sqlite database names no file to lose.
-	for _, dsn := range []string{"file::memory:", "file:/tmp/dropshelf/o.db?mode=memory"} {
-		c = valid()
-		c.Server.SpoolDir = "/tmp/dropshelf"
-		c.Database.Driver = "sqlite"
-		c.Database.URL = dsn
-		require.NoError(t, Validate(c), dsn)
-	}
-
 	// An empty spool directory names nothing to compare. filepath.Abs("") is the working directory,
 	// which every relative path would otherwise look nested inside.
 	t.Chdir(t.TempDir())
 	c = valid()
 	c.Server.SpoolDir = ""
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:.dropshelf-dev/dropshelf.db"
 	c.Storage.Driver = "fs"
 	c.Storage.FS.Root = ".dropshelf-dev/blobs"
 	require.NoError(t, Validate(c))
 }
 
 // The shipped dev configuration is what make run and make dev start. Its spool, cache and blob root
-// are siblings under .dropshelf-dev, and the database file sits beside them at the top of that
-// directory, where it has always been: neither scratch directory ever clears anything outside itself.
+// are siblings under .dropshelf-dev, so neither scratch directory ever clears anything outside
+// itself, and its database is the Compose stack's Postgres.
 func TestValidateAcceptsTheShippedDevConfig(t *testing.T) {
 	text, err := os.ReadFile(filepath.Join("..", "..", "deploy", "dev", "config.yaml"))
 	require.NoError(t, err)
@@ -364,7 +346,8 @@ func TestValidateAcceptsTheShippedDevConfig(t *testing.T) {
 	require.NoError(t, Validate(c))
 	require.Equal(t, ".dropshelf-dev/spool", c.Server.SpoolDir)
 	require.Equal(t, ".dropshelf-dev/cache", c.Cache.Dir)
-	require.Equal(t, "file:.dropshelf-dev/dropshelf.db", c.Database.URL)
+	require.Equal(t, "postgres", c.Database.Driver)
+	require.Equal(t, "postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable", c.Database.URL)
 	require.Equal(t, ".dropshelf-dev/blobs", c.Storage.FS.Root)
 }
 
@@ -377,7 +360,7 @@ func TestIsDev(t *testing.T) {
 
 // TestValidateRequiresACacheDirectoryOfItsOwn pins the rules around cache.dir. The directory is
 // emptied at every startup like the spool, and it is meant to be a volume of its own, so it may not
-// be missing and may not share a directory with the spool, the SQLite file or the fs blob root:
+// be missing and may not share a directory with the spool or the fs blob root:
 // upload pressure and cache pressure on one volume is what a dedicated cache volume exists to
 // prevent, and a cache under the blob root would be listed as objects.
 func TestValidateRequiresACacheDirectoryOfItsOwn(t *testing.T) {
@@ -394,15 +377,6 @@ func TestValidateRequiresACacheDirectoryOfItsOwn(t *testing.T) {
 	require.ErrorContains(t, err, "server.spoolDir /tmp/dropshelf")
 	c.Cache.Dir = "/tmp"
 	require.ErrorContains(t, Validate(c), "cache.dir /tmp ")
-
-	// The database file inside the cache directory.
-	c = valid()
-	c.Cache.Dir = "/var/cache/dropshelf"
-	c.Database.Driver = "sqlite"
-	c.Database.URL = "file:/var/cache/dropshelf/o.db"
-	err = Validate(c)
-	require.ErrorContains(t, err, "database.url")
-	require.ErrorContains(t, err, "cache.dir /var/cache/dropshelf")
 
 	// The blob root, in either direction.
 	c = valid()
@@ -424,41 +398,26 @@ func TestValidateRequiresACacheDirectoryOfItsOwn(t *testing.T) {
 	require.Equal(t, Bytes(64<<20), Default().Cache.MaxObjectBytes)
 }
 
-// The cache may not overlap the spool or the blob root in either direction, and the SQLite file may
-// not sit inside it. The database rule is one-directional on purpose: the cache clears only its own
-// objects/ and tmp/ subdirectories at startup, so a database beside them, or one whose directory is
-// an ancestor of the cache, is never at risk, and /data/dropshelf.db next to /data/cache is the
-// natural single-host layout. Paths are compared after cleaning.
+// The cache may not overlap the spool or the blob root in either direction. Paths are compared
+// after cleaning.
 func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
 	for _, tc := range []struct {
-		name, cache, spool, database, blobs, want string
+		name, cache, spool, blobs, want string
 	}{
-		{"spool equal", "/data/spool", "/data/spool", "", "", "server.spoolDir"},
-		{"spool ancestor", "/data", "/data/spool", "", "", "server.spoolDir"},
-		{"spool descendant", "/data/spool/cache", "/data/spool", "", "", "server.spoolDir"},
-		{"database inside the cache", "/data/db", "", "file:/data/db/o.db", "", "database.url"},
-		{"database under a cache ancestor", "/data", "", "file:/data/db/o.db", "", "database.url"},
-		{"cache under the database directory", "/data/db/cache", "", "file:/data/db/o.db", "", ""},
-		{"database beside the cache", "/data/cache", "", "file:/data/dropshelf.db", "", ""},
-		{"database siblings", "/data/cache", "", "file:/data/db/o.db", "", ""},
-		{"database prefix siblings", "/data/db-cache", "", "file:/data/db/o.db", "", ""},
-		{"blob equal", "/data/blobs", "", "", "/data/blobs", "storage.fs.root"},
-		{"blob ancestor", "/data", "", "", "/data/blobs", "storage.fs.root"},
-		{"blob descendant", "/data/blobs/cache", "", "", "/data/blobs", "storage.fs.root"},
-		{"blob prefix siblings", "/data/blobs-cache", "", "", "/data/blobs", ""},
-		{"cleaned paths", "/data/cache/../db", "", "file:/data/db/o.db", "", "database.url"},
-		{"memory opaque", "/data/cache", "", "file::memory:?cache=shared", "", ""},
-		{"memory query", "/data/cache", "", "file:/data/cache/o.db?mode=memory", "", ""},
+		{"spool equal", "/data/spool", "/data/spool", "", "server.spoolDir"},
+		{"spool ancestor", "/data", "/data/spool", "", "server.spoolDir"},
+		{"spool descendant", "/data/spool/cache", "/data/spool", "", "server.spoolDir"},
+		{"blob equal", "/data/blobs", "", "/data/blobs", "storage.fs.root"},
+		{"blob ancestor", "/data", "", "/data/blobs", "storage.fs.root"},
+		{"blob descendant", "/data/blobs/cache", "", "/data/blobs", "storage.fs.root"},
+		{"blob prefix siblings", "/data/blobs-cache", "", "/data/blobs", ""},
+		{"cleaned paths", "/data/cache/../blobs", "", "/data/blobs", "storage.fs.root"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := valid()
 			c.Cache.Dir = tc.cache
-			c.Database.URL = "file:/metadata/db/o.db"
 			if tc.spool != "" {
 				c.Server.SpoolDir = tc.spool
-			}
-			if tc.database != "" {
-				c.Database.URL = tc.database
 			}
 			if tc.blobs != "" {
 				c.Storage.Driver, c.Storage.FS.Root = "fs", tc.blobs
@@ -474,31 +433,314 @@ func TestValidateCacheDirectoryOverlapRules(t *testing.T) {
 
 	t.Chdir(t.TempDir())
 	c := valid()
-	c.Cache.Dir = "state/db"
-	c.Database.URL = "file:state/db/o.db"
-	require.ErrorContains(t, Validate(c), "database.url")
-	absoluteDB, err := filepath.Abs("state/db/o.db")
+	c.Cache.Dir = "state/blobs/cache"
+	c.Storage.Driver = "fs"
+	absoluteRoot, err := filepath.Abs("state/blobs")
 	require.NoError(t, err)
-	c.Database.URL = "file:" + absoluteDB
-	require.ErrorContains(t, Validate(c), "database.url", "relative cache and absolute database paths compare consistently")
-	c.Cache.Dir = "state/db/cache"
-	require.NoError(t, Validate(c), "a cache under the database's directory is a sibling of the file, not a threat to it")
+	c.Storage.FS.Root = absoluteRoot
+	require.ErrorContains(t, Validate(c), "storage.fs.root", "relative cache and absolute blob paths compare consistently")
 	c.Cache.Dir = "state/cache"
 	require.NoError(t, Validate(c))
 	c.Storage.Driver = "s3"
 	c.Storage.FS.Root = c.Cache.Dir
-	c.Database.Driver = "postgres"
-	c.Database.URL = "file:state/cache/o.db"
 	require.NoError(t, Validate(c), "inactive filesystem settings do not name active data directories")
 }
 
 func TestCacheDirectoryEnvironmentOverride(t *testing.T) {
 	c, err := Parse([]byte(`
 server: {baseDomain: drop.example.com, publicBaseURL: https://drop.example.com}
+database: {url: "postgres://dropshelf@localhost/dropshelf"}
 storage: {driver: fs}
 auth: {provider: none}
 cache: {dir: /configured/cache}
 `), envMap(map[string]string{"DROPSHELF_CACHE_DIR": "/overridden/cache"}))
 	require.NoError(t, err)
 	require.Equal(t, "/overridden/cache", c.Cache.Dir)
+}
+
+func TestDefaultDatabaseIsPostgresWithNoURL(t *testing.T) {
+	d := Default()
+	require.Equal(t, "postgres", d.Database.Driver)
+	require.Empty(t, d.Database.URL, "there is no default database; the URL is required")
+	require.True(t, d.Database.AutoMigrate)
+}
+
+// A configuration that names SQLite, by driver or by a file: URL under any driver, is refused with
+// a message that says what to do; one that names no database at all is told the URL is required.
+func TestValidateRefusesSQLiteByName(t *testing.T) {
+	const gone = "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md"
+
+	c := valid()
+	c.Database.Driver = "sqlite"
+	c.Database.URL = "file:/data/dropshelf.db"
+	require.ErrorContains(t, Validate(c), gone)
+
+	c = valid() // driver left at its default, only the URL names SQLite
+	c.Database.URL = "file:/data/dropshelf.db"
+	require.ErrorContains(t, Validate(c), gone)
+
+	c = valid()
+	c.Database.URL = "FILE:relative.db"
+	require.ErrorContains(t, Validate(c), gone, "the scheme is matched without regard to case")
+
+	c = valid()
+	c.Database.URL = ""
+	err := Validate(c)
+	require.ErrorContains(t, err, "database.url is required, for example postgres://user:pass@host/db?sslmode=require")
+	require.NotContains(t, err.Error(), "sqlite", "an absent URL is not a SQLite URL")
+}
+
+// A configuration file is the first way a driver arrives: one that still says driver: sqlite, and
+// one that only kept its file: URL while the driver fell to the new default.
+func TestParseRefusesSQLiteFromAFile(t *testing.T) {
+	head := "server:\n  baseDomain: drop.example.com\n  publicBaseURL: https://drop.example.com\nstorage: { driver: fs, fs: { root: /tmp/blobs } }\nauth: { provider: none }\n"
+	for name, db := range map[string]string{
+		"driver":   "database: { driver: sqlite, url: \"file:/data/dropshelf.db\" }\n",
+		"url only": "database: { url: \"file:/data/dropshelf.db\" }\n",
+	} {
+		_, err := Parse([]byte(head+db), noEnv)
+		require.ErrorContains(t, err, "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md", name)
+		require.Len(t, err.(*ValidationErrors).Problems, 1, name+": the refusal is the only problem")
+	}
+}
+
+// The environment is the other way a driver arrives, and the refusal has to hold there too.
+func TestLoadRefusesSQLiteFromTheEnvironment(t *testing.T) {
+	env := map[string]string{
+		"DROPSHELF_SERVER_BASE_DOMAIN":     "drop.example.com",
+		"DROPSHELF_SERVER_PUBLIC_BASE_URL": "https://drop.example.com",
+		"DROPSHELF_DATABASE_DRIVER":        "sqlite",
+		"DROPSHELF_DATABASE_URL":           "file:/tmp/o.db",
+		"DROPSHELF_STORAGE_DRIVER":         "fs",
+		"DROPSHELF_STORAGE_FS_ROOT":        "/tmp/blobs",
+		"DROPSHELF_AUTH_PROVIDER":          "none",
+	}
+	_, err := Load("", func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+	require.ErrorContains(t, err, "database.driver sqlite is no longer supported")
+}
+
+func TestPlatformDBDefaultsAreOffAndSane(t *testing.T) {
+	d := Default().Platform.DB
+	require.False(t, d.Enabled)
+	require.Equal(t, 50, d.MaxCollectionsPerDrop)
+	require.Equal(t, 20000, d.MaxDocsPerDrop)
+	require.Equal(t, 5000, d.MaxDocsPerMemberPerDrop)
+	require.Equal(t, Bytes(64<<10), d.MaxDocBytes)
+	require.Equal(t, Bytes(64<<20), d.MaxBytesPerDrop)
+	require.Equal(t, Bytes(16<<20), d.MaxImportBytes)
+	require.Equal(t, 300, d.WritesPerMinutePerMember)
+	require.Equal(t, 500, d.MaxSubscribersPerDrop)
+	require.Equal(t, 20, d.MaxSubscribersPerMember)
+	require.Equal(t, 5000, d.MaxSubscribers)
+	require.Equal(t, Duration(25*time.Second), d.Heartbeat)
+	require.Equal(t, Bytes(32<<20), d.ReplayBufferBytes)
+	require.Equal(t, 256, d.SubscriberQueue)
+	require.NoError(t, Validate(valid()))
+}
+
+func TestPlatformDBValidation(t *testing.T) {
+	for name, mutate := range map[string]func(*Config){
+		"heartbeat too short":     func(c *Config) { c.Platform.DB.Heartbeat = Duration(time.Second) },
+		"heartbeat too long":      func(c *Config) { c.Platform.DB.Heartbeat = Duration(6 * time.Minute) },
+		"doc over 1MB":            func(c *Config) { c.Platform.DB.MaxDocBytes = Bytes(2 << 20) },
+		"queue too small":         func(c *Config) { c.Platform.DB.SubscriberQueue = 8 },
+		"queue times doc too big": func(c *Config) { c.Platform.DB.SubscriberQueue = 256; c.Platform.DB.MaxDocBytes = Bytes(1 << 20) },
+		"member share above drop": func(c *Config) { c.Platform.DB.MaxDocsPerMemberPerDrop = 30000 },
+		"zero docs":               func(c *Config) { c.Platform.DB.MaxDocsPerDrop = 0 },
+	} {
+		c := valid()
+		mutate(c)
+		require.ErrorContains(t, Validate(c), "platform.db.", name)
+	}
+	c := valid()
+	c.Platform.DB.Enabled = true
+	require.NoError(t, Validate(c), "the defaults are valid switched on")
+}
+
+func TestPlatformDBReadsFromTheEnvironment(t *testing.T) {
+	require.Equal(t, "DROPSHELF_PLATFORM_DB_MAX_DOC_BYTES", EnvName("platform", "db", "maxDocBytes"))
+	c, err := Load("", func(k string) (string, bool) {
+		switch k {
+		case "DROPSHELF_SERVER_BASE_DOMAIN":
+			return "drop.example.com", true
+		case "DROPSHELF_SERVER_PUBLIC_BASE_URL":
+			return "https://drop.example.com", true
+		case "DROPSHELF_DATABASE_URL":
+			return "postgres://u@h/d", true
+		case "DROPSHELF_STORAGE_S3_BUCKET":
+			return "b", true
+		case "DROPSHELF_AUTH_PROVIDER":
+			return "none", true
+		case "DROPSHELF_PLATFORM_DB_ENABLED":
+			return "true", true
+		case "DROPSHELF_PLATFORM_DB_MAX_DOC_BYTES":
+			return "128KB", true
+		}
+		return "", false
+	})
+	require.NoError(t, err)
+	require.True(t, c.Platform.DB.Enabled)
+	require.Equal(t, Bytes(128<<10), c.Platform.DB.MaxDocBytes)
+}
+
+func TestOAuthDefaultsAllowClaudeCodeAndCodex(t *testing.T) {
+	o := Default().Auth.OAuth
+	require.True(t, o.Enabled)
+	require.Equal(t, time.Hour, o.AccessTokenTTL.D())
+	require.Equal(t, 30*24*time.Hour, o.IdleTTL.D())
+	require.Equal(t, []OAuthClient{
+		{ID: "https://claude.ai/oauth/claude-code-client-metadata"},
+		{IDPrefix: "https://chatgpt.com/oauth/codex/"},
+	}, o.Clients)
+	require.NoError(t, Validate(valid()))
+}
+
+func TestValidateOAuth(t *testing.T) {
+	oidc := func() *Config {
+		c := valid()
+		c.Auth.Provider = "oidc"
+		c.Auth.OIDC = OIDCConfig{Issuer: "https://idp.example.com", ClientID: "id", ClientSecret: "secret", RequireVerifiedEmail: true}
+		c.Auth.Session.Secrets = []string{strings.Repeat("s", 32)}
+		return c
+	}
+	require.NoError(t, Validate(oidc()))
+
+	for name, tc := range map[string]struct {
+		edit func(o *OAuthConfig)
+		want string
+	}{
+		"short access token": {func(o *OAuthConfig) { o.AccessTokenTTL = Duration(time.Minute) }, "auth.oauth.accessTokenTTL must be between 5m and 24h"},
+		"long access token":  {func(o *OAuthConfig) { o.AccessTokenTTL = Duration(48 * time.Hour) }, "auth.oauth.accessTokenTTL must be between 5m and 24h"},
+		"idle above tokens":  {func(o *OAuthConfig) { o.IdleTTL = days(400) }, "auth.oauth.idleTTL exceeds tokens.maxTTL"},
+		"no clients":         {func(o *OAuthConfig) { o.Clients = nil }, "auth.oauth.clients must name at least one client"},
+		"both id and prefix": {func(o *OAuthConfig) {
+			o.Clients = []OAuthClient{{ID: "https://a.example/c", IDPrefix: "https://a.example/"}}
+		}, "exactly one of id and idPrefix"},
+		"http id":              {func(o *OAuthConfig) { o.Clients = []OAuthClient{{ID: "http://a.example/c.json"}} }, "must be an https URL"},
+		"dot segment":          {func(o *OAuthConfig) { o.Clients = []OAuthClient{{IDPrefix: "https://a.example/x/../"}} }, "must have a plain path"},
+		"encoded slash":        {func(o *OAuthConfig) { o.Clients = []OAuthClient{{IDPrefix: "https://a.example/x%2F/"}} }, "must have a plain path"},
+		"bare host prefix":     {func(o *OAuthConfig) { o.Clients = []OAuthClient{{IDPrefix: "https://a.example/"}} }, "must have a plain path"},
+		"prefix without slash": {func(o *OAuthConfig) { o.Clients = []OAuthClient{{IDPrefix: "https://a.example/codex"}} }, "must end in /"},
+		"half pinned":          {func(o *OAuthConfig) { o.Clients = []OAuthClient{{ID: "https://a.example/c", Name: "C"}} }, "name and redirectURIs together"},
+		"pinned prefix": {func(o *OAuthConfig) {
+			o.Clients = []OAuthClient{{IDPrefix: "https://a.example/c/", Name: "C", RedirectURIs: []string{"http://localhost/cb"}}}
+		}, "can only pin a client named by id"},
+		"plain http redirect": {func(o *OAuthConfig) {
+			o.Clients = []OAuthClient{{ID: "https://a.example/c", Name: "C", RedirectURIs: []string{"http://evil.example/cb"}}}
+		}, "must be http to localhost"},
+	} {
+		c := oidc()
+		tc.edit(&c.Auth.OAuth)
+		require.ErrorContains(t, Validate(c), tc.want, name)
+	}
+
+	pinned := oidc()
+	pinned.Auth.OAuth.Clients = []OAuthClient{{ID: "https://claude.ai/oauth/claude-code-client-metadata", Name: "Claude Code",
+		RedirectURIs: []string{"http://localhost/callback", "http://127.0.0.1/callback", "https://claude.ai/api/mcp/auth_callback"}}}
+	require.NoError(t, Validate(pinned), "a pinned client is accepted")
+
+	off := oidc()
+	off.Auth.OAuth.Enabled = false
+	off.Auth.OAuth.Clients = nil
+	require.NoError(t, Validate(off), "a disabled server is not validated")
+}
+
+func TestOAuthClientsFromAFileReplaceTheDefaults(t *testing.T) {
+	head := "server:\n  baseDomain: drop.example.com\n  publicBaseURL: https://drop.example.com\ndatabase: { url: \"postgres://u:p@h/db\" }\nstorage: { driver: fs, fs: { root: /tmp/blobs } }\nauth:\n  provider: none\n  oauth:\n    clients:\n      - idPrefix: https://example.com/clients/\n"
+	c, err := Parse([]byte(head), noEnv)
+	require.NoError(t, err)
+	require.Equal(t, []OAuthClient{{IDPrefix: "https://example.com/clients/"}}, c.Auth.OAuth.Clients, "a list in the file is the whole list")
+	require.Len(t, Default().Auth.OAuth.Clients, 2, "and the defaults were not changed under it")
+}
+
+func TestOAuthEnvironmentNames(t *testing.T) {
+	require.Equal(t, "DROPSHELF_AUTH_OAUTH_ACCESS_TOKEN_TTL", EnvName("auth", "oauth", "accessTokenTTL"))
+	require.Equal(t, "DROPSHELF_AUTH_OAUTH_IDLE_TTL", EnvName("auth", "oauth", "idleTTL"))
+	c := Default()
+	require.NoError(t, applyEnv(c, envMap(map[string]string{"DROPSHELF_AUTH_OAUTH_ENABLED": "false", "DROPSHELF_AUTH_OAUTH_ACCESS_TOKEN_TTL": "2h"})))
+	require.False(t, c.Auth.OAuth.Enabled)
+	require.Equal(t, 2*time.Hour, c.Auth.OAuth.AccessTokenTTL.D())
+}
+
+// TestOnlyTheSelectedDriverIsValidated: one storage driver per instance (design 2026-10-04 section
+// 13.1), and the blocks for the others are ignored, so a chart whose default s3 block is still filled
+// in starts cleanly on gcs.
+func TestOnlyTheSelectedDriverIsValidated(t *testing.T) {
+	c := valid()
+	c.Storage.Driver = "gcs"
+	c.Storage.GCS.Bucket = "drops"
+	c.Storage.S3 = S3Config{Checksums: "nonsense"}
+	require.NoError(t, Validate(c))
+
+	c.Storage.GCS.Bucket = ""
+	require.ErrorContains(t, Validate(c), "storage.gcs.bucket is required when storage.driver is gcs")
+
+	c.Storage.Driver = "azure"
+	c.Storage.Azure = AzureConfig{Container: "drops"}
+	require.ErrorContains(t, Validate(c), "storage.azure.account is required when storage.driver is azure and neither storage.azure.connectionString nor storage.azure.endpoint is set")
+	c.Storage.Azure.ConnectionString = "UseDevelopmentStorage=true"
+	require.NoError(t, Validate(c))
+	c.Storage.Azure.ConnectionString = ""
+	c.Storage.Azure.Endpoint = "https://acct.blob.core.chinacloudapi.cn"
+	require.NoError(t, Validate(c), "an endpoint names the account, so no account is needed beside it")
+	c.Storage.Azure.Endpoint = ""
+	c.Storage.Azure.ConnectionString = "UseDevelopmentStorage=true"
+	c.Storage.Azure.Container = ""
+	require.ErrorContains(t, Validate(c), "storage.azure.container is required when storage.driver is azure")
+
+	c.Storage.Driver = "dropbox"
+	require.ErrorContains(t, Validate(c), "storage.driver must be fs, s3, gcs or azure")
+}
+
+func TestAzureConnectionStringIsRedactedAndHasItsEnvName(t *testing.T) {
+	require.Equal(t, "DROPSHELF_STORAGE_AZURE_CONNECTION_STRING", EnvName("storage", "azure", "connectionString"))
+	c := valid()
+	c.Storage.Azure.ConnectionString = "AccountKey=secret"
+	require.Equal(t, "[redacted]", c.Redacted().Storage.Azure.ConnectionString)
+	require.Equal(t, "AccountKey=secret", c.Storage.Azure.ConnectionString, "the original is untouched")
+}
+
+func TestFilesDefaultsAndValidation(t *testing.T) {
+	d := Default()
+	require.False(t, d.Platform.Files.Enabled)
+	require.Equal(t, Bytes(25<<20), d.Platform.Files.MaxFileBytes)
+	require.Equal(t, Bytes(500<<20), d.Platform.Files.MaxBytesPerDrop)
+	require.Equal(t, 30, d.Platform.Files.WritesPerMinutePerMember)
+	require.Equal(t, "DROPSHELF_PLATFORM_FILES_MAX_BYTES_PER_DROP", EnvName("platform", "files", "maxBytesPerDrop"))
+
+	c := valid()
+	c.Platform.Files.MaxFileBytes = Bytes(600 << 20)
+	require.ErrorContains(t, Validate(c), "platform.files.maxFileBytes must not exceed platform.files.maxBytesPerDrop")
+	c = valid()
+	c.Platform.Files.WritesPerMinutePerMember = 0
+	require.ErrorContains(t, Validate(c), "platform.files.writesPerMinutePerMember must be at least 1")
+	c = valid()
+	c.Platform.Files.MaxFileBytes = 0
+	require.ErrorContains(t, Validate(c), "platform.files.maxFileBytes must be at least 1")
+
+	// The upload timeout is the one deadline on a file's body; without it a trickled body holds its
+	// reservation for as long as the connection lives.
+	c = valid()
+	c.Server.Timeouts.Upload = 0
+	require.NoError(t, Validate(c), "files are off")
+	c.Platform.Files.Enabled = true
+	require.ErrorContains(t, Validate(c), "server.timeouts.upload must be positive when platform.files.enabled is true")
+}
+
+func TestPlatformDBImportCapMustBePositive(t *testing.T) {
+	c := Default()
+	c.Platform.DB.MaxImportBytes = 0
+	require.ErrorContains(t, Validate(c), "platform.db.maxImportBytes must be positive")
+}
+
+// An unverified address is always refused now, so the switch that turned the check off is refused
+// rather than silently ignored, and the message names the setting to use instead.
+func TestValidateRefusesTurningOffTheVerifiedEmailCheck(t *testing.T) {
+	c := valid()
+	c.Auth.Provider = "oidc"
+	c.Auth.OIDC = OIDCConfig{Issuer: "https://x", ClientID: "id", ClientSecret: "s", RequireVerifiedEmail: true}
+	c.Auth.Session.Secrets = []string{"0123456789abcdef0123456789abcdef"}
+	require.NoError(t, Validate(c))
+	c.Auth.OIDC.RequireVerifiedEmail = false
+	require.ErrorContains(t, Validate(c), "auth.oidc.assumeEmailVerified")
 }

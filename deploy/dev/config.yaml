@@ -1,6 +1,8 @@
 # Development configuration. auth.provider none makes every request the local admin, so this file is
-# for a laptop only. The relative paths resolve against the working directory, which is the
-# repository root when the server is started with make run.
+# for a laptop only. The database is the Compose stack's Postgres, so make compose-backends first;
+# the server names the database and its host and port in its startup error when the port is closed.
+# The relative paths resolve against the working directory, which is the repository root when the
+# server is started with make run.
 server:
   baseDomain: drop.localhost
   publicBaseURL: http://drop.localhost:8080
@@ -8,8 +10,8 @@ server:
   metricsListen: ":9090"
   spoolDir: .dropshelf-dev/spool
 database:
-  driver: sqlite
-  url: file:.dropshelf-dev/dropshelf.db
+  driver: postgres
+  url: postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable
 storage:
   driver: fs
   fs:
@@ -38,3 +40,13 @@ auth:
 log:
   level: debug
   format: text
+# The development stacks run with the drop database on, so the Q&A demo and the browser suite
+# work; the chart leaves it off.
+platform:
+  db:
+    enabled: true
+
+# Private drops (design 2026-10-18 section 4). On here: these configs run one replica, so no older
+# binary reads a private row during an upgrade (docs/deployment.md section 8).
+visibility:
+  allowPrivate: true

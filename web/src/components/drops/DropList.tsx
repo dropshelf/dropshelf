@@ -1,0 +1,151 @@
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useRef, type KeyboardEvent } from 'react'
+import type { Drop, User } from '../../api/types'
+import { inField } from '../../hooks/useKey'
+import type { SortKey } from '../../lib/sort'
+import type { PageKey } from '../shell/pages'
+import Checkbox from '../ui/Checkbox'
+import { cn } from '../ui/cn'
+import { columnsFor, type Column } from './columns'
+import DropRow from './DropRow'
+import type { CardState, OpenWhere } from './state'
+
+export type Sort = { key: SortKey; desc: boolean }
+
+const headers: Record<Column, { label: string; sort?: SortKey; hidden?: boolean }> = {
+  select: { label: 'Select all shown' },
+  picture: { label: 'Picture', hidden: true },
+  name: { label: 'Name', sort: 'name' },
+  updated: { label: 'Updated', sort: 'updated' },
+  expires: { label: 'Expires', sort: 'expires' },
+  status: { label: 'Status', sort: 'attention' },
+  likes: { label: 'Likes', sort: 'likes' },
+  actions: { label: 'Actions', hidden: true },
+}
+
+/**
+ * DropList is the dashboard's List view, built to design/components/drop-list.md: a table of rows,
+ * two lines each, with the columns the page asks for and headers that sort both ways. On Your drops
+ * and Expiring soon rows can be selected: a checkbox, Shift-click for a range, X on a focused row,
+ * and the header checkbox for all shown. ↑ and ↓ move between rows; Enter on the name link opens the
+ * viewer, as a link does.
+ */
+export default function DropList({
+  drops,
+  me,
+  page,
+  states,
+  sort,
+  onSort,
+  selectable,
+  selected,
+  onSelect,
+  onOpen,
+  onAction,
+  dragTargets,
+  bind,
+}: {
+  drops: Drop[]
+  me: User
+  page: PageKey
+  states: Record<string, CardState>
+  /** sort is absent on Home, which keeps the server's order: the headers are then plain text. */
+  sort?: Sort
+  onSort: (key: SortKey) => void
+  selectable: boolean
+  selected: Set<string>
+  onSelect: (next: Set<string>) => void
+  onOpen: (slug: string, where: OpenWhere) => void
+  onAction: (slug: string, action: 'make-live' | 'extend') => void
+  dragTargets?: { possible: boolean; over: string | null }
+  bind?: (slug: string) => Record<string, unknown>
+}) {
+  const columns = columnsFor(page, selectable)
+  // The last row a checkbox was clicked on, which is where a Shift-click's range starts.
+  const anchor = useRef<string | null>(null)
+  const allOn = drops.length > 0 && drops.every((d) => selected.has(d.slug))
+  const someOn = drops.some((d) => selected.has(d.slug))
+
+  function select(slug: string, on: boolean, shift: boolean) {
+    const next = new Set(selected)
+    const from = shift && anchor.current ? drops.findIndex((d) => d.slug === anchor.current) : -1
+    const to = drops.findIndex((d) => d.slug === slug)
+    if (from >= 0 && to >= 0) {
+      for (let i = Math.min(from, to); i <= Math.max(from, to); i++) next.add(drops[i].slug)
+    } else if (on) next.add(slug)
+    else next.delete(slug)
+    anchor.current = slug
+    onSelect(next)
+  }
+
+  const body = useRef<HTMLTableSectionElement>(null)
+  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
+    if (inField(e.target)) return
+    const row = (e.target as HTMLElement).closest('tr')
+    if (!row || !body.current) return
+    const rows = Array.from(body.current.querySelectorAll('tr'))
+    const i = rows.indexOf(row)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const next = rows[i + (e.key === 'ArrowDown' ? 1 : -1)]
+      next?.querySelector<HTMLElement>('.row-link')?.focus()
+      e.preventDefault()
+    } else if ((e.key === 'x' || e.key === 'X') && selectable) {
+      const slug = drops[i]?.slug
+      if (slug) select(slug, !selected.has(slug), false)
+      e.preventDefault()
+    }
+  }
+
+  return (
+    <div className="@container overflow-x-auto rounded-card border bg-card text-card-foreground">
+      <table className="w-full border-collapse text-left text-sm @max-[720px]:table-fixed">
+        {/* Under 720px of the list's own width there is no header: the sort menu above is the only sort. */}
+        <thead className="h-9 bg-subtle text-xs text-muted-foreground @max-[720px]:hidden">
+          <tr>
+            {columns.map((c) => {
+              const h = headers[c]
+              const active = h.sort !== undefined && sort?.key === h.sort
+              return (
+                <th key={c} scope="col" aria-sort={active && sort ? (sort.desc ? 'descending' : 'ascending') : undefined} className={cn('px-2 font-medium', c === 'name' && 'px-3', c === 'actions' && 'text-right')}>
+                  {c === 'select' ? (
+                    <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-2" />
+                  ) : h.sort && sort ? (
+                    <button type="button" onClick={() => onSort(h.sort!)} className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-ring">
+                      {h.label}
+                      {active && sort && (sort.desc ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}
+                    </button>
+                  ) : (
+                    <span className={h.hidden ? 'sr-only' : undefined}>{h.label}</span>
+                  )}
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody ref={body}>
+          {drops.map((d) => {
+            const mine = d.owner.id === me.id
+            const target = !dragTargets || !mine ? 'idle' : dragTargets.over === d.slug ? 'over' : dragTargets.possible ? 'possible' : 'idle'
+            return (
+              <DropRow
+                key={d.slug}
+                drop={d}
+                me={me}
+                page={page}
+                columns={columns}
+                state={states[d.slug]}
+                selected={selected.has(d.slug)}
+                onSelect={(on, shift) => select(d.slug, on, shift)}
+                onOpen={(where) => onOpen(d.slug, where)}
+                onAction={(action) => onAction(d.slug, action)}
+                dragTarget={target}
+                bind={mine && bind ? bind(d.slug) : undefined}
+                onKey={onKeyDown}
+              />
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}

@@ -11,22 +11,22 @@ import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { api, upload, ApiError, UploadUnresolved } from '../api/client'
 import { keys } from '../api/queries'
-import type { Deploy, DeployAccepted, Site, User } from '../api/types'
+import type { Deploy, DeployAccepted, Drop, User } from '../api/types'
 import { zipFiles } from '../lib/zip'
 import { summarize } from '../lib/collect'
 import { useDeployFlow } from './useDeployFlow'
 
-// The hook invalidates the sites query when a deploy finishes, so it needs a QueryClient around it.
+// The hook invalidates the drops query when a deploy finishes, so it needs a QueryClient around it.
 // One client per test, held here so a test can watch what the flow does to the cache.
 let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
 const files = summarize([{ path: 'index.html', file: new File(['x'], 'index.html') }])
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const drop: Drop = { name: null, description: null, slug: 'lunch', type: 'site', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', role: 'owner' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 }, retention: '7d', expiresAt: null, currentDeploy: null, waitingVersion: null, createdAt: '', updatedAt: '' }
 const pending: Deploy = { id: 'D', version: 1, status: 'pending', fileCount: 0, totalBytes: 0, source: 'web', createdAt: '' }
-const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 1, site }
-const accepted: DeployAccepted = { deploy: pending, site }
-// The signed-in reader, whom the shell has always loaded by the time a deploy runs. The site above
+const live: Deploy = { ...pending, status: 'live', fileCount: 1, totalBytes: 1, drop }
+const accepted: DeployAccepted = { deploy: pending, drop, queries: [] }
+// The signed-in reader, whom the shell has always loaded by the time a deploy runs. The drop above
 // is owned by A, so this is its owner.
 const me: User = { id: 'A', email: 'a', name: 'A', admin: false, bio: '', avatarUrl: null }
 
@@ -50,7 +50,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.resetAllMocks())
 
-test('runs zipping, uploading and publishing, then reports the live site', async () => {
+test('runs zipping, uploading and publishing, then reports the live drop', async () => {
   vi.mocked(upload).mockImplementation(async (opts) => {
     opts.onProgress?.(50, 100)
     return accepted
@@ -62,16 +62,18 @@ test('runs zipping, uploading and publishing, then reports the live site', async
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   const done = result.current.phase
   if (done.name === 'done') {
-    expect(done.site.slug).toBe('lunch')
+    expect(done.drop.slug).toBe('lunch')
     expect(done.deploy.status).toBe('live')
     expect(done.warnings).toEqual([])
   }
-  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d')
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops?type=site&slug=lunch&retention=7d')
   expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/deploys/D?wait=25s')
-  // Task 8's list is showing the sites this deploy just changed, and the site's own detail, which is
+  // Task 8's list is showing the drops this deploy just changed, and the drop's own detail, which is
   // keyed apart from the lists and describes the deploy this one has replaced.
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['site', 'lunch'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drops'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drop', 'lunch'] })
+  // And the drop's version list, which the viewer shows: a new version is on it from now on.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['versions', 'lunch'] })
 })
 
 // The three phases are the deliverable, so each one is observed while it is the one that is on: a
@@ -116,7 +118,7 @@ test('names each phase while it is running and offers cancel for the first two o
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
 })
 
-test('a zip collection skips zipping and a redeploy posts to the site', async () => {
+test('a zip collection skips zipping and a redeploy posts to the drop', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue(live)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -124,11 +126,11 @@ test('a zip collection skips zipping and a redeploy posts to the site', async ()
   await act(() => result.current.start({ collection: zip, slug: 'lunch', retention: '', publish: true, redeploySlug: 'lunch' }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(zipFiles).not.toHaveBeenCalled()
-  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites/lunch/deploys')
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops/lunch/deploys')
 })
 
 // A folder with nothing at its root is published all the same, and the warning rides along to the
-// result card so it is still on screen once the site is live.
+// result card so it is still on screen once the drop is live.
 test('a folder with no index.html carries the warning through to the result', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue(live)
@@ -138,7 +140,7 @@ test('a folder with no index.html carries the warning through to the result', as
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(result.current.phase).toMatchObject({ warnings: [expect.stringContaining('index.html')] })
   // Neither an empty slug nor an empty retention is sent as a parameter: the server picks both.
-  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites')
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops?type=site')
 })
 
 test('a failed deploy reports the server error', async () => {
@@ -150,9 +152,9 @@ test('a failed deploy reports the server error', async () => {
   expect(result.current.phase).toMatchObject({ message: '5,412 files exceeds the limit of 5,000' })
 })
 
-// A deploy of this site that landed while this one was publishing takes the site over. The site is
+// A deploy of this drop that landed while this one was publishing takes the drop over. The drop is
 // live either way, so this is the result card with a sentence about it and not a failure.
-test('a deploy that was superseded while publishing is still a live site', async () => {
+test('a deploy that was superseded while publishing is still a live drop', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockResolvedValue({ ...live, status: 'superseded' })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -299,7 +301,7 @@ test('a second start supersedes the first', async () => {
   // not put the flow back to idle over the second run's result.
   act(() => first.reject(new DOMException('x', 'AbortError')))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/sites?slug=two&retention=7d')
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/drops?type=site&slug=two&retention=7d')
 })
 
 test('reset stops a running deploy and clears the phase', async () => {
@@ -322,17 +324,17 @@ test('reset stops a running deploy and clears the phase', async () => {
 
 // The three ways of never reading the answer to an upload. The server can accept an archive and
 // begin publishing before the 202 arrives, so none of them is a failure and none is a cancellation:
-// each lands in `unconfirmed`, which then asks the server about the site rather than guessing.
+// each lands in `unconfirmed`, which then asks the server about the drop rather than guessing.
 
 // Case one, a lost response. It used to say "The upload did not reach the server" and enter failed,
-// which invited a retry that would have created a second site.
+// which invited a retry that would have created a second drop.
 //
-// What the lookup answers is recorded as an observation and not as a verdict: a site of that name is
+// What the lookup answers is recorded as an observation and not as a verdict: a drop of that name is
 // there whether this upload created it or the server refused this upload because it was already
-// there, and the phase carries the site rather than a conclusion about it.
+// there, and the phase carries the drop rather than a conclusion about it.
 test('a lost upload answer is unconfirmed and carries what the lookup saw', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
-  vi.mocked(api).mockResolvedValue(site)
+  vi.mocked(api).mockResolvedValue(drop)
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
@@ -344,18 +346,18 @@ test('a lost upload answer is unconfirmed and carries what the lookup saw', asyn
     reason: expect.stringContaining('lost before its answer arrived'),
     // whose is unknown here because nothing has loaded the reader: the two tests below are the two
     // answers that are available when the shell has.
-    lookup: { state: 'present', site: { slug: 'lunch' }, whose: 'unknown' },
+    lookup: { state: 'present', drop: { slug: 'lunch' }, whose: 'unknown' },
   })
-  expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/sites/lunch')
+  expect(vi.mocked(api).mock.calls[0][0]).toBe('/api/v1/drops/lunch')
   // The list is what the deploy left behind whether or not this page read the 202, so it is
   // refreshed either way: on the home screen it is on the same page as the card.
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drops'] })
 })
 
 // A 404 is what is there now and nothing more. The server prepares the archive before it records the
-// site, so this same answer comes back for a deploy that is landing, and the phase records the
+// drop, so this same answer comes back for a deploy that is landing, and the phase records the
 // absence rather than reading it as an archive that never arrived.
-test('no site of that name is recorded as an absence, not as an upload that never arrived', async () => {
+test('no drop of that name is recorded as an absence, not as an upload that never arrived', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Not Found', status: 404 }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -363,24 +365,24 @@ test('no site of that name is recorded as an absence, not as an upload that neve
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'missing' } }))
 })
 
-// The one thing a lookup does settle, and it settles it in one direction only. A site this upload
-// created is owned by whoever is signed in, so a site owned by anybody else was not created by this
+// The one thing a lookup does settle, and it settles it in one direction only. A drop this upload
+// created is owned by whoever is signed in, so a drop owned by anybody else was not created by this
 // upload: nothing of the reader's is published under that name.
-test('a site of that name owned by somebody else is marked as theirs', async () => {
+test('a drop of that name owned by somebody else is marked as theirs', async () => {
   client.setQueryData(keys.me, me)
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
-  vi.mocked(api).mockResolvedValue({ ...site, owner: { id: 'B', email: 'b', name: 'Bo' } })
+  vi.mocked(api).mockResolvedValue({ ...drop, owner: { id: 'B', email: 'b', name: 'Bo' } })
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'theirs' } }))
 })
 
-// The reader's own site of that name settles nothing: it can be this upload's, or one from last
+// The reader's own drop of that name settles nothing: it can be this upload's, or one from last
 // week that the server refused this upload for.
-test('a site of that name owned by the reader is marked as yours and settles nothing', async () => {
+test('a drop of that name owned by the reader is marked as yours and settles nothing', async () => {
   client.setQueryData(keys.me, me)
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
-  vi.mocked(api).mockResolvedValue(site)
+  vi.mocked(api).mockResolvedValue(drop)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present', whose: 'yours' } }))
@@ -406,14 +408,14 @@ test('a deploy with a generated name has nothing to look up and asks nothing', a
   await act(() => result.current.start({ collection: files, slug: '', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'skipped' }, slug: '' }))
   expect(api).not.toHaveBeenCalled()
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drops'] })
 })
 
 // Case two, a malformed response. A 202 is an explicit acceptance whatever its body holds, so the
 // deploy exists: that is the one thing this phase can assert, and it used to enter failed instead.
 test('an unreadable acceptance is an acceptance, and the phase says so', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The server accepted the upload, and its answer could not be read.', true))
-  vi.mocked(api).mockResolvedValue(site)
+  vi.mocked(api).mockResolvedValue(drop)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
@@ -425,32 +427,34 @@ test('an unreadable acceptance is an acceptance, and the phase says so', async (
 // claiming a cancellation. A cancel with bytes still to send is unchanged and is covered above.
 test('a cancel after the archive was sent is unconfirmed rather than idle', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The upload was cancelled after the whole archive had been sent.', false))
-  vi.mocked(api).mockResolvedValue(site)
+  vi.mocked(api).mockResolvedValue(drop)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('unconfirmed'))
   expect(result.current.phase).toMatchObject({ reason: expect.stringContaining('cancelled after the whole archive') })
 })
 
-// A redeploy names a site that is there whether or not the archive landed, so looking it up would
+// A redeploy names a drop that is there whether or not the archive landed, so looking it up would
 // answer a different question and is not asked. What the phase carries instead is the redeploy flag,
-// which is what lets the card offer a second attempt: a redeploy cannot become a second site, and
-// the server refuses one outright while a deploy of it is in progress. The site detail is
+// which is what lets the card offer a second attempt: a redeploy cannot become a second drop, and
+// the server refuses one outright while a deploy of it is in progress. The drop detail is
 // invalidated, because the update screen's own description of what that address serves is now stale.
-test('a redeploy with no answer skips the lookup and refreshes the site it was for', async () => {
+test('a redeploy with no answer skips the lookup and refreshes the drop it was for', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: true, redeploySlug: 'lunch' }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', redeploy: true, slug: 'lunch', lookup: { state: 'skipped' } }))
   expect(api).not.toHaveBeenCalled()
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['sites'] })
-  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['site', 'lunch'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drops'] })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['drop', 'lunch'] })
+  // And the drop's version list, which the viewer shows: a new version is on it from now on.
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['versions', 'lunch'] })
 })
 
 // recheck is the way out of the phase and it is not a second upload: it asks the same question
 // again, which is what the card's Check again offers.
-test('recheck asks about the site again and never uploads twice', async () => {
+test('recheck asks about the drop again and never uploads twice', async () => {
   vi.mocked(upload).mockRejectedValue(new UploadUnresolved('The connection to the server was lost before its answer arrived.', false))
   vi.mocked(api).mockRejectedValueOnce(new TypeError('Failed to fetch'))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
@@ -463,7 +467,7 @@ test('recheck asks about the site again and never uploads twice', async () => {
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true }))
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
 
-  vi.mocked(api).mockResolvedValueOnce(site)
+  vi.mocked(api).mockResolvedValueOnce(drop)
   await act(() => result.current.recheck())
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'present' } }))
   expect(upload).toHaveBeenCalledTimes(1)
@@ -473,10 +477,10 @@ test('recheck asks about the site again and never uploads twice', async () => {
 // A status the server chose is an answer and stays a failure: it is the deploy not existing, which
 // is the one thing an unresolved upload is not.
 test('a refusal the server wrote is still a failure', async () => {
-  vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }))
+  vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live drop uses this name.' }))
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'x', retention: '7d', publish: true }))
-  expect(result.current.phase).toMatchObject({ name: 'failed', message: 'Another live site uses this name.' })
+  expect(result.current.phase).toMatchObject({ name: 'failed', message: 'Another live drop uses this name.' })
   expect(api).not.toHaveBeenCalled()
 })
 
@@ -510,7 +514,7 @@ test('a poll that fails once is retried', async () => {
 })
 
 // A poll nobody could answer is not the server saying the deploy failed. The server has owned the
-// deploy since it answered 202, so the flow stops watching and says so, keeping the id and the site
+// deploy since it answered 202, so the flow stops watching and says so, keeping the id and the drop
 // it was given: the deploy is whatever it is, and the reader can still go and look.
 test('a poll that keeps failing stops watching rather than claiming a failure', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
@@ -520,7 +524,7 @@ test('a poll that keeps failing stops watching rather than claiming a failure', 
   await waitFor(() => expect(result.current.phase.name).toBe('unwatched'))
   expect(result.current.phase).toMatchObject({
     deploy: { id: 'D', status: 'pending' },
-    site: { slug: 'lunch' },
+    drop: { slug: 'lunch' },
     reason: expect.stringContaining('Failed to fetch'),
   })
   expect(vi.mocked(api).mock.calls.length).toBeGreaterThan(1)
@@ -541,7 +545,7 @@ test('a poll refused with a problem document is not retried and still claims no 
 
 // Losing sight of a deploy is recoverable, and recovering means watching the deploy that was already
 // accepted rather than uploading the files a second time.
-test('resume watches the same deploy again and reports the site it finds', async () => {
+test('resume watches the same deploy again and reports the drop it finds', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
   vi.mocked(api).mockRejectedValueOnce(new ApiError({ type: 'about:blank', title: 'Unauthorized', status: 401, detail: 'Your session has ended.' }))
   const noIndex = summarize([{ path: 'about.html', file: new File(['x'], 'about.html') }])
@@ -561,7 +565,7 @@ test('resume watches the same deploy again and reports the site it finds', async
   vi.mocked(api).mockResolvedValueOnce(live)
   await act(() => result.current.resume())
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(result.current.phase).toMatchObject({ site: { slug: 'lunch' }, warnings: [expect.stringContaining('index.html')] })
+  expect(result.current.phase).toMatchObject({ drop: { slug: 'lunch' }, warnings: [expect.stringContaining('index.html')] })
   expect(vi.mocked(api).mock.calls[1][0]).toBe('/api/v1/deploys/D?wait=25s')
   // The archive was posted once: resume is not a second upload.
   expect(upload).toHaveBeenCalledTimes(1)
@@ -614,13 +618,13 @@ test('a restricted draft asks for both parameters, and the defaults ask for neit
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', visibility: 'restricted', publish: false }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d&visibility=restricted&publish=false')
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops?type=site&slug=lunch&retention=7d&visibility=restricted&publish=false')
 
   // public and publish are the server's own defaults, so asking for them explicitly would be a
   // different request that says the same thing.
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', visibility: 'public', publish: true }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/sites?slug=lunch&retention=7d')
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/drops?type=site&slug=lunch&retention=7d')
 })
 
 test('a redeploy kept as a draft says so in the query, and a published one sends nothing', async () => {
@@ -629,18 +633,18 @@ test('a redeploy kept as a draft says so in the query, and a published one sends
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: false, redeploySlug: 'lunch votes' }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/sites/lunch%20votes/deploys?publish=false')
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops/lunch%20votes/deploys?publish=false')
 
   await act(() => result.current.start({ collection: files, slug: '', retention: '', publish: true, redeploySlug: 'lunch votes' }))
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
-  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/sites/lunch%20votes/deploys')
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/drops/lunch%20votes/deploys')
 })
 
 // ready is a deploy that finished and was not published. It is an outcome and not a failure, so the
 // flow stops on it the way it stops on live, and the card is what tells the two apart.
 test('a deploy that finishes as a draft ends the watch in done, not in failed', async () => {
   vi.mocked(upload).mockResolvedValue(accepted)
-  const ready: Deploy = { ...pending, status: 'ready', fileCount: 1, totalBytes: 1, site }
+  const ready: Deploy = { ...pending, status: 'ready', fileCount: 1, totalBytes: 1, drop }
   vi.mocked(api).mockResolvedValue(ready)
   const { result } = renderHook(() => useDeployFlow(), { wrapper })
   await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: false }))
@@ -651,4 +655,32 @@ test('a deploy that finishes as a draft ends the watch in done, not in failed', 
     // The superseded warning is not a draft's: nothing replaced it, because it never went live.
     expect(done.warnings).toEqual([])
   }
+})
+
+// A description does not travel on create (the body is the zip): it is a PATCH right after the
+// 202, and a refused PATCH is a warning on the outcome, not a failed deploy (design 2026-10-18
+// section 2). The name travels as a query parameter, an empty one included, since "" is "none".
+test('a name goes in the query, a description is a PATCH after the 202, and a refused PATCH is a warning', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api).mockResolvedValueOnce(drop).mockResolvedValueOnce(pending).mockResolvedValueOnce(live)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true, name: 'Team lunch', description: 'Where we eat' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[0][0].path).toBe('/api/v1/drops?type=site&slug=lunch&retention=7d&name=Team+lunch')
+  expect(vi.mocked(api).mock.calls[0]).toEqual(['/api/v1/drops/lunch', { method: 'PATCH', body: { description: 'Where we eat' } }])
+  if (result.current.phase.name === 'done') expect(result.current.phase.warnings).toEqual([])
+
+  vi.mocked(api).mockReset()
+  vi.mocked(api).mockRejectedValueOnce(new ApiError({ type: 'about:blank', title: 'Invalid description', status: 400, detail: 'The description is longer than 1000 characters.' })).mockResolvedValueOnce(pending).mockResolvedValueOnce(live)
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true, name: '', description: 'x' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(upload).mock.calls[1][0].path).toBe('/api/v1/drops?type=site&slug=lunch&retention=7d&name=')
+  if (result.current.phase.name === 'done') expect(result.current.phase.warnings).toEqual(['The description was not saved: The description is longer than 1000 characters.'])
+
+  // A prefilled description the person cleared is "" and is sent, so the page's does not fill it.
+  vi.mocked(api).mockReset()
+  vi.mocked(api).mockResolvedValueOnce(drop).mockResolvedValueOnce(pending).mockResolvedValueOnce(live)
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', publish: true, description: '' }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(api).mock.calls[0]).toEqual(['/api/v1/drops/lunch', { method: 'PATCH', body: { description: '' } }])
 })

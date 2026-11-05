@@ -21,12 +21,12 @@ func TestNotFoundEscapes(t *testing.T) {
 
 func TestNotFoundReasons(t *testing.T) {
 	for reason, want := range map[string]string{
-		"unknown":    "No site at this address",
-		"restricted": "This site is not shared with you",
+		"unknown":    "No drop at this address",
+		"restricted": "This drop is not shared with you",
 		"expired":    "expired",
 		"deleted":    "deleted",
 		"failed":     "failed",
-		"path":       "not found on this site",
+		"path":       "not found on this drop",
 	} {
 		rr := httptest.NewRecorder()
 		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "2026-09-05"})
@@ -46,14 +46,14 @@ func TestRestrictedPageEscapesTheOwnerAndNamesNoOne(t *testing.T) {
 	rr = httptest.NewRecorder()
 	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted"})
 	body := rr.Body.String()
-	require.Contains(t, body, "This site is not shared with you")
+	require.Contains(t, body, "This drop is not shared with you")
 	require.Contains(t, body, "Ask its owner for access.")
 	require.NotContains(t, body, "Ask , ", "no gap where a name would have been")
 }
 
-// The expired page told the visitor the site "has been removed", which the server has not
+// The expired page told the visitor the drop "has been removed", which the server has not
 // established: expiry soft-deletes the row and the objects stay in the bucket until the reaper's
-// purge pass has run, a grace period later. What is true is that the site expired and is not served
+// purge pass has run, a grace period later. What is true is that the drop expired and is not served
 // any more, so that is what it says.
 func TestExpiredPageDoesNotClaimTheFilesAreGone(t *testing.T) {
 	rr := httptest.NewRecorder()
@@ -64,7 +64,7 @@ func TestExpiredPageDoesNotClaimTheFilesAreGone(t *testing.T) {
 	require.Contains(t, body, "no longer served")
 }
 
-// A first deploy that failed leaves nothing published, and the site row that says so carries either
+// A first deploy that failed leaves nothing published, and the drop row that says so carries either
 // no deploy at all or the reason failed_first_deploy. Neither is a deletion anyone performed, so the
 // page names the failure instead of reporting an act nobody took.
 func TestFailedPageNamesTheFailureRatherThanADeletion(t *testing.T) {
@@ -78,7 +78,7 @@ func TestFailedPageNamesTheFailureRatherThanADeletion(t *testing.T) {
 	require.Contains(t, body, "https://drop.example.com", "and a way back to dropshelf")
 }
 
-// The holding page's two states. Both are a 503, because the slug names a site and no
+// The holding page's two states. Both are a 503, because the slug names a drop and no
 // representation of it exists; what separates them is the refresh and the Retry-After that goes with
 // it, which only a deploy on its way earns.
 func TestPublishing(t *testing.T) {
@@ -99,7 +99,7 @@ func TestPublishing(t *testing.T) {
 }
 
 // TestNotFoundEscapesEveryField walks the fields a visitor can influence. The slug is user chosen
-// and the reason and the timestamp come from the site row, so none of them may reach the browser
+// and the reason and the timestamp come from the drop row, so none of them may reach the browser
 // as markup.
 func TestNotFoundEscapesEveryField(t *testing.T) {
 	const payload = `"><img src=x onerror=alert(1)>`
@@ -130,9 +130,9 @@ func TestNotFoundOmitsTheDashboardLink(t *testing.T) {
 
 // TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree walks every reason the page can carry, with a
 // dashboard URL configured throughout, so the only thing deciding the link is the reason. The three
-// reasons that describe a site which exists must not invite a deploy on a name that is taken: the
+// reasons that describe a drop which exists must not invite a deploy on a name that is taken: the
 // create behind that link could only answer that it is in use, and on the restricted page it would
-// be offered to the one visitor who has just been told the site is not theirs. The assertions name
+// be offered to the one visitor who has just been told the drop is not theirs. The assertions name
 // the link text rather than the anchor, because the restricted page may grow a link of its own.
 func TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree(t *testing.T) {
 	free := []string{"unknown", "expired", "deleted", "failed", "", "weird"}
@@ -151,9 +151,9 @@ func TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree(t *testing.T) {
 	}
 }
 
-// TestNameIsFreeMatchesThePagesThatDescribeAnExistingSite pins the rule itself, so a reason added
+// TestNameIsFreeMatchesThePagesThatDescribeAnExistingDrop pins the rule itself, so a reason added
 // later has to decide which half it belongs to rather than falling silently into the free one.
-func TestNameIsFreeMatchesThePagesThatDescribeAnExistingSite(t *testing.T) {
+func TestNameIsFreeMatchesThePagesThatDescribeAnExistingDrop(t *testing.T) {
 	for _, reason := range []string{"unknown", "expired", "deleted", "failed", ""} {
 		require.True(t, NotFoundData{Reason: reason}.NameIsFree(), reason)
 	}
@@ -182,7 +182,7 @@ func TestPublishingEscapesTheSlug(t *testing.T) {
 	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
 }
 
-// TestErrorPageEscapesAndCaches covers the branded answer for the statuses a site host gives that
+// TestErrorPageEscapesAndCaches covers the branded answer for the statuses a drop host gives that
 // are neither a file nor a 404. The caller's own header has to survive the renderer, because the
 // Allow on a 405 and the Retry-After on a 503 are what make those answers correct.
 func TestErrorPageEscapesAndCaches(t *testing.T) {

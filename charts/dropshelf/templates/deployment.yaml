@@ -1,5 +1,4 @@
 {{- include "dropshelf.guards" . -}}
-{{- $sqlite := include "dropshelf.sqlite" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,25 +7,17 @@ metadata:
   labels:
     {{- include "dropshelf.labels" . | nindent 4 }}
 spec:
-  {{- if $sqlite }}
-  # One replica and Recreate: the claim is ReadWriteOnce and the database has a single writer, so
-  # the old pod has to be gone before the new one starts. A rollout is a short outage by design.
-  replicas: 1
-  strategy:
-    type: Recreate
-  {{- else }}
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   # maxUnavailable 0 keeps every replica serving throughout a rollout, and maxSurge 1 adds the new
-  # one before the old one goes. Sites are immutable and the store is shared, so two versions of the
+  # one before the old one goes. Drops are immutable and the store is shared, so two versions of the
   # server serve side by side for the length of a rollout.
   strategy:
     type: RollingUpdate
     rollingUpdate:
       maxUnavailable: 0
       maxSurge: 1
-  {{- end }}
   selector:
     matchLabels:
       {{- include "dropshelf.selectorLabels" . | nindent 6 }}
@@ -34,6 +25,9 @@ spec:
     metadata:
       labels:
         {{- include "dropshelf.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         # A config change rolls the pods. The Secret is not rendered here and so cannot be hashed:
         # a rotation needs kubectl rollout restart, which NOTES.txt and docs/deployment.md say.
@@ -94,28 +88,19 @@ spec:
               mountPath: /tmp/dropshelf
             - name: cache
               mountPath: /var/cache/dropshelf
-            {{- if $sqlite }}
-            - name: data
-              mountPath: /data
-            {{- end }}
       volumes:
         - name: config
           configMap:
             name: dropshelf-config
         - name: spool
           # server.spoolDir. The root filesystem is read-only, so this and the cache volume are the
-          # only writable paths in the postgres shape, and both are emptied at every startup.
+          # only writable paths, and both are emptied at every startup.
           emptyDir:
             sizeLimit: {{ .Values.volumes.spool.sizeLimit }}
         - name: cache
           # cache.dir. Disposable, refilled from the bucket by use. Never medium: Memory.
           emptyDir:
             sizeLimit: {{ .Values.volumes.cache.sizeLimit }}
-        {{- if $sqlite }}
-        - name: data
-          persistentVolumeClaim:
-            claimName: dropshelf-data
-        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

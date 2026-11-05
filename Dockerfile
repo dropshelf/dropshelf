@@ -13,11 +13,14 @@ WORKDIR /src/web
 COPY web/package.json web/package-lock.json web/.npmrc ./
 RUN npm ci --no-audit --no-fund
 COPY web/ ./
+# The site hosts' client module lives in the Go tree, where it is embedded, and the dashboard's type
+# check reaches it: web/src/platform tests the module the site hosts serve rather than a copy.
+COPY internal/serve/platform_assets/ /src/internal/serve/platform_assets/
 # vite.config.ts writes to ../internal/web/dist and empties it first, so the directory has to exist
 # under /src rather than under the Vite root.
 RUN mkdir -p /src/internal/web/dist && npm run build
 
-# Stage 2: the binary. Cross-compiled for the target platform with CGO off, so SQLite is pure Go.
+# Stage 2: the binary. Cross-compiled for the target platform with CGO off.
 #
 # The tag is a full patch version and matches go.mod's toolchain directive exactly, which
 # internal/toolchaincheck asserts, so this image, every CI job and govulncheck all build with one
@@ -25,7 +28,7 @@ RUN mkdir -p /src/internal/web/dist && npm run build
 # by nobody. It was golang:1.26 before, a line rather than a version, which is unpinned in the
 # direction that matters: whatever patch that tag pointed at was what shipped, and nothing compared
 # it with what the vulnerability gate had scanned.
-FROM --platform=$BUILDPLATFORM golang:1.26.8 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.10 AS build
 ARG TARGETOS
 ARG TARGETARCH
 # .dockerignore excludes .git, so these are the only way the version and the commit reach the build.

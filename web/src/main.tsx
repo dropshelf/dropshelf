@@ -1,8 +1,11 @@
+import './lib/loadExtensions'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router'
 import App from './App'
+import '@fontsource-variable/instrument-sans'
+import '@fontsource-variable/geist-mono'
 import './index.css'
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })

@@ -41,11 +41,11 @@ func Require(a Authenticator, onFail func(w http.ResponseWriter, r *http.Request
 
 // unsafeBodyTypes are the media types an unsafe request may carry. The rule exists to refuse what an
 // HTML form can send without a preflight (urlencoded, multipart, text/plain), so anything else a
-// form cannot produce is admissible: JSON and zip for the API, and the three raster image types the
-// avatar upload takes (design 2026-09-14 section 9). SVG is not here because it is a script
-// container, and a form could not send it anyway.
+// form cannot produce is admissible: JSON and zip for the API, JSON Lines for a collection import,
+// and the three raster image types the avatar upload takes (design 2026-09-14 section 9). SVG is
+// not here because it is a script container, and a form could not send it anyway.
 var unsafeBodyTypes = map[string]bool{
-	"application/json": true, "application/zip": true,
+	"application/json": true, "application/zip": true, "application/x-ndjson": true,
 	"image/png": true, "image/jpeg": true, "image/webp": true,
 }
 

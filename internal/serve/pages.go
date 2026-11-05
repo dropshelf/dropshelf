@@ -15,7 +15,7 @@ var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 // NotFoundData feeds the branded 404 page. Every field is HTML-escaped by html/template.
 //
 // Owner is the display name shown on the restricted page, and it is only ever read there. It may be
-// empty, which is the page without a name on it: the site host renders that rather than failing when
+// empty, which is the page without a name on it: the drop host renders that rather than failing when
 // the owner's row cannot be read. It is a name and never an address or an id, which is the product
 // decision the restricted page was added under.
 type NotFoundData struct {
@@ -28,8 +28,8 @@ type NotFoundData struct {
 
 // NameIsFree reports whether the address the visitor asked for is one they could take themselves,
 // which is what decides whether the page offers to deploy something there. Three of the reasons are
-// about a site that exists and holds the name: the site is there and the path is not, the site is
-// there and unpublished, and the site is there and not shared with this visitor. Offering to deploy
+// about a drop that exists and holds the name: the drop is there and the path is not, the drop is
+// there and unpublished, and the drop is there and not shared with this visitor. Offering to deploy
 // on any of those invites a create that can only answer that the name is taken. The other reasons
 // all leave the name free: nothing was ever deployed, or the row was expired or deleted, which both
 // clear deleted_at's live uniqueness, or a first deploy failed and released the name.
@@ -53,7 +53,7 @@ func RenderNotFound(w http.ResponseWriter, status int, d NotFoundData) {
 	_ = pages.ExecuteTemplate(w, "notfound.html", d)
 }
 
-// ErrorData feeds the branded error page for the answers a site host gives that are neither a file
+// ErrorData feeds the branded error page for the answers a drop host gives that are neither a file
 // nor a 404: the 405, every 503, and the 401 an authenticator with nowhere to send the visitor
 // gives. Every field is escaped by html/template.
 type ErrorData struct {
@@ -87,7 +87,7 @@ func RenderError(w http.ResponseWriter, d ErrorData) {
 	errorHeaders(w, "text/html; charset=utf-8")
 	w.WriteHeader(d.Status)
 	// The status is on the wire, so a write that fails here cannot be answered. Unlike
-	// auth.RenderDenied it is not returned either: the one caller is a site host that has already
+	// auth.RenderDenied it is not returned either: the one caller is a drop host that has already
 	// logged why it is answering, and a second line per request saying the visitor hung up while
 	// reading the explanation is the duplication Plan 2 took out of this boundary.
 	_, _ = w.Write(buf.Bytes())
@@ -99,18 +99,18 @@ func errorHeaders(w http.ResponseWriter, contentType string) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 }
 
-// PublishingState is what the site host managed to establish about a site whose slug resolves to a
+// PublishingState is what the drop host managed to establish about a drop whose slug resolves to a
 // row with no deploy serving. It decides both sentences of the holding page and whether the page
 // refreshes itself, so a caller that cannot tell must say so rather than pick the hopeful one.
 type PublishingState string
 
 const (
-	// Deploying is a site whose newest deploy is pending or live while the site's row, read at the
+	// Deploying is a drop whose newest deploy is pending or live while the drop's row, read at the
 	// same moment, points at no deploy: either a deploy is running, or one has succeeded and nothing
 	// is serving it yet. Both are a deploy that is not serving, so this is the page that waits.
 	Deploying PublishingState = "deploying"
-	// UnknownDeploy is a site with no deploy this server could read a status from. It is the answer
-	// for a row with no deploy at all, which the deploy path cannot produce because a site and its
+	// UnknownDeploy is a drop with no deploy this server could read a status from. It is the answer
+	// for a row with no deploy at all, which the deploy path cannot produce because a drop and its
 	// first deploy are one transaction, and for a status that means nothing here. It never refreshes.
 	UnknownDeploy PublishingState = "unknown"
 )
@@ -126,8 +126,8 @@ type PublishingData struct {
 // string of its own, so the three of them cannot drift apart.
 func (d PublishingData) Waiting() bool { return d.State == Deploying }
 
-// RenderPublishing writes the holding page for a site with nothing serving yet, always as a 503:
-// the slug names a site and no representation of it exists.
+// RenderPublishing writes the holding page for a drop with nothing serving yet, always as a 503:
+// the slug names a drop and no representation of it exists.
 //
 // Retry-After is set for Deploying alone, and its two seconds are the meta refresh's. On the other
 // state there is nothing to promise: a client that retries at an interval this server named would

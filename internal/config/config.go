@@ -18,20 +18,23 @@ import (
 
 // Config is the whole dropshelf configuration. Field names are the YAML keys in camelCase.
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	Database  DatabaseConfig  `yaml:"database"`
-	Storage   StorageConfig   `yaml:"storage"`
-	Auth      AuthConfig      `yaml:"auth"`
-	Deploy    DeployConfig    `yaml:"deploy"`
-	Limits    LimitsConfig    `yaml:"limits"`
-	Tokens    TokensConfig    `yaml:"tokens"`
-	Retention RetentionConfig `yaml:"retention"`
-	Slugs     SlugsConfig     `yaml:"slugs"`
-	Social    SocialConfig    `yaml:"social"`
-	Profiles  ProfilesConfig  `yaml:"profiles"`
-	Cache     CacheConfig     `yaml:"cache"`
-	Reaper    ReaperConfig    `yaml:"reaper"`
-	Log       LogConfig       `yaml:"log"`
+	Server     ServerConfig     `yaml:"server"`
+	Database   DatabaseConfig   `yaml:"database"`
+	Storage    StorageConfig    `yaml:"storage"`
+	Auth       AuthConfig       `yaml:"auth"`
+	Deploy     DeployConfig     `yaml:"deploy"`
+	Limits     LimitsConfig     `yaml:"limits"`
+	Tokens     TokensConfig     `yaml:"tokens"`
+	Retention  RetentionConfig  `yaml:"retention"`
+	Slugs      SlugsConfig      `yaml:"slugs"`
+	Social     SocialConfig     `yaml:"social"`
+	Visibility VisibilityConfig `yaml:"visibility"`
+	Profiles   ProfilesConfig   `yaml:"profiles"`
+	Platform   PlatformConfig   `yaml:"platform"`
+	Connectors ConnectorsConfig `yaml:"connectors"`
+	Cache      CacheConfig      `yaml:"cache"`
+	Reaper     ReaperConfig     `yaml:"reaper"`
+	Log        LogConfig        `yaml:"log"`
 }
 
 type ServerConfig struct {
@@ -59,10 +62,32 @@ type DatabaseConfig struct {
 	AutoMigrate bool   `yaml:"autoMigrate"`
 }
 
+// StorageConfig picks one object store for the instance (design 2026-10-04 section 13.1). Only the
+// chosen driver's block is read and validated; the others are ignored.
 type StorageConfig struct {
-	Driver string   `yaml:"driver"`
-	S3     S3Config `yaml:"s3"`
-	FS     FSConfig `yaml:"fs"`
+	Driver string      `yaml:"driver"` // fs, s3, gcs or azure
+	S3     S3Config    `yaml:"s3"`
+	FS     FSConfig    `yaml:"fs"`
+	GCS    GCSConfig   `yaml:"gcs"`
+	Azure  AzureConfig `yaml:"azure"`
+}
+
+// GCSConfig is the Google Cloud Storage driver. Credentials come from Application Default
+// Credentials; Endpoint is for fake-gcs-server and turns authentication off.
+type GCSConfig struct {
+	Bucket   string `yaml:"bucket"`
+	Prefix   string `yaml:"prefix"`
+	Endpoint string `yaml:"endpoint"`
+}
+
+// AzureConfig is the Azure Blob driver. Credentials come from DefaultAzureCredential unless
+// ConnectionString is set, which Azurite and clusters outside Azure use.
+type AzureConfig struct {
+	Account          string `yaml:"account"`
+	Container        string `yaml:"container"`
+	Prefix           string `yaml:"prefix"`
+	Endpoint         string `yaml:"endpoint"`
+	ConnectionString string `yaml:"connectionString"`
 }
 
 type S3Config struct {
@@ -83,15 +108,44 @@ type AuthConfig struct {
 	OIDC     OIDCConfig    `yaml:"oidc"`
 	Admins   AdminsConfig  `yaml:"admins"`
 	Session  SessionConfig `yaml:"session"`
+	OAuth    OAuthConfig   `yaml:"oauth"`
 }
 
+// OAuthConfig is the authorization server MCP clients sign in through (design 2026-10-03). It only
+// runs with auth.provider oidc: it seals its codes with the session secrets, and none mode has none.
+type OAuthConfig struct {
+	Enabled        bool          `yaml:"enabled"`
+	AccessTokenTTL Duration      `yaml:"accessTokenTTL"`
+	IdleTTL        Duration      `yaml:"idleTTL"` // a sign-in not refreshed for this long ends
+	Clients        []OAuthClient `yaml:"clients"`
+}
+
+// OAuthClient is one entry of the client allowlist. ID names one client by its metadata document's
+// URL, and IDPrefix every document under a URL prefix. An ID entry with Name and RedirectURIs is
+// pinned: its document is never fetched, for an instance with no way out to the internet.
+type OAuthClient struct {
+	ID           string   `yaml:"id"`
+	IDPrefix     string   `yaml:"idPrefix"`
+	Name         string   `yaml:"name"`
+	RedirectURIs []string `yaml:"redirectURIs"`
+}
+
+// Pinned reports whether the entry carries its client's details instead of fetching them.
+func (c OAuthClient) Pinned() bool { return c.Name != "" && len(c.RedirectURIs) > 0 }
+
 type OIDCConfig struct {
-	Issuer               string   `yaml:"issuer"`
-	ClientID             string   `yaml:"clientId"`
-	ClientSecret         string   `yaml:"clientSecret"`
-	Scopes               []string `yaml:"scopes"`
-	AllowedEmailDomains  []string `yaml:"allowedEmailDomains"`
-	RequireVerifiedEmail bool     `yaml:"requireVerifiedEmail"`
+	Issuer              string   `yaml:"issuer"`
+	ClientID            string   `yaml:"clientId"`
+	ClientSecret        string   `yaml:"clientSecret"`
+	Scopes              []string `yaml:"scopes"`
+	AllowedEmailDomains []string `yaml:"allowedEmailDomains"`
+	// RequireVerifiedEmail must stay true: a login whose address is unverified is always refused. The
+	// key is kept so existing configuration files still load; false is refused by validation.
+	RequireVerifiedEmail bool `yaml:"requireVerifiedEmail"`
+	// AssumeEmailVerified counts an ID token that carries no email_verified claim as verified, for a
+	// directory that controls every address it admits and does not say so. A claim that is present is
+	// always read as it is: email_verified false stays unverified.
+	AssumeEmailVerified bool `yaml:"assumeEmailVerified"`
 }
 
 type AdminsConfig struct {
@@ -122,7 +176,8 @@ type DeployConfig struct {
 }
 
 type LimitsConfig struct {
-	MaxSitesPerUser int `yaml:"maxSitesPerUser"`
+	MaxDropsPerUser     int   `yaml:"maxDropsPerUser"`
+	MaxLiveBytesPerUser Bytes `yaml:"maxLiveBytesPerUser"` // the bytes of a member's live deploys; 0 is unlimited
 }
 
 type TokensConfig struct {
@@ -131,21 +186,30 @@ type TokensConfig struct {
 }
 
 type RetentionConfig struct {
-	Default     Duration   `yaml:"default"`
-	Presets     []Duration `yaml:"presets"`
-	MaxCustom   Duration   `yaml:"maxCustom"`
-	AllowPinned bool       `yaml:"allowPinned"`
+	Default      Duration   `yaml:"default"`
+	Presets      []Duration `yaml:"presets"`
+	MaxCustom    Duration   `yaml:"maxCustom"`
+	AllowForever bool       `yaml:"allowForever"`
 }
 
 type SlugsConfig struct {
 	Reserved []string `yaml:"reserved"`
 }
 
-// SocialConfig bounds what members may write on each other's sites. MaxCommentBytes is a storage
+// SocialConfig bounds what members may write on each other's drops. MaxCommentBytes is a storage
 // bound and so counts bytes rather than characters, which is what the API enforces and what
 // GET /api/v1/instance reports.
 type SocialConfig struct {
 	MaxCommentBytes int `yaml:"maxCommentBytes"`
+}
+
+// VisibilityConfig is what drop visibility an instance offers. AllowPrivate lets a drop be made
+// private (design 2026-10-18 section 4). It is off by default in the release that adds private:
+// that release reads private everywhere, and a replica of the release before, which reads it as
+// restricted, never meets a private row while a rolling upgrade runs both. Turn it on once every
+// replica runs this release (docs/deployment.md section 8).
+type VisibilityConfig struct {
+	AllowPrivate bool `yaml:"allowPrivate"`
 }
 
 // ProfilesConfig bounds what a member may put on their own profile. Both are storage bounds and so
@@ -156,6 +220,76 @@ type ProfilesConfig struct {
 	MaxAvatarBytes Bytes `yaml:"maxAvatarBytes"`
 	MaxBioBytes    int   `yaml:"maxBioBytes"`
 }
+
+// PlatformConfig switches and bounds the drop-facing platform APIs (site database design). Each
+// capability is a block of its own with its own switch, so an instance that wants only hosting
+// keeps every switch off and serves none of them.
+type PlatformConfig struct {
+	DB    PlatformDBConfig    `yaml:"db"`
+	Files PlatformFilesConfig `yaml:"files"`
+}
+
+// PlatformFilesConfig is file uploads (design 2026-10-04 section 14). Every limit is validated whether
+// or not the switch is on, as platform.db's are. An admin can raise or lower the two byte limits for
+// one drop; these are the instance defaults.
+type PlatformFilesConfig struct {
+	Enabled                  bool  `yaml:"enabled"`
+	MaxFileBytes             Bytes `yaml:"maxFileBytes"`
+	MaxBytesPerDrop          Bytes `yaml:"maxBytesPerDrop"`
+	WritesPerMinutePerMember int   `yaml:"writesPerMinutePerMember"`
+}
+
+// PlatformDBConfig is the site database (design section 7). Every limit but Enabled is validated
+// whether or not the switch is on, so turning the feature on never meets a configuration that was
+// never checked. The subscriber limits are per replica, because subscriptions are connections.
+type PlatformDBConfig struct {
+	Enabled                  bool     `yaml:"enabled"`
+	MaxCollectionsPerDrop    int      `yaml:"maxCollectionsPerDrop"`
+	MaxDocsPerDrop           int      `yaml:"maxDocsPerDrop"`
+	MaxDocsPerMemberPerDrop  int      `yaml:"maxDocsPerMemberPerDrop"`
+	MaxDocBytes              Bytes    `yaml:"maxDocBytes"`
+	MaxBytesPerDrop          Bytes    `yaml:"maxBytesPerDrop"`
+	MaxImportBytes           Bytes    `yaml:"maxImportBytes"`
+	WritesPerMinutePerMember int      `yaml:"writesPerMinutePerMember"`
+	MaxSubscribersPerDrop    int      `yaml:"maxSubscribersPerDrop"`
+	MaxSubscribersPerMember  int      `yaml:"maxSubscribersPerMember"`
+	MaxSubscribers           int      `yaml:"maxSubscribers"`
+	Heartbeat                Duration `yaml:"heartbeat"`
+	ReplayBufferBytes        Bytes    `yaml:"replayBufferBytes"`
+	SubscriberQueue          int      `yaml:"subscriberQueue"`
+}
+
+// ConnectorsConfig is connectors (design 2026-10-26 section 5): drops reading company data through
+// sources an admin connects. Every limit is validated whether or not the switch is on, as
+// platform.db's are. Secrets seal the sources' credentials and are separate from the session
+// secrets, so rotating one never touches the other; the first seals, every one opens.
+type ConnectorsConfig struct {
+	Enabled              bool              `yaml:"enabled"`
+	Secrets              []string          `yaml:"secrets"`
+	CacheBytes           Bytes             `yaml:"cacheBytes"`
+	RunsPerMinutePerDrop int               `yaml:"runsPerMinutePerDrop"`
+	Defaults             ConnectorDefaults `yaml:"defaults"`
+}
+
+// ConnectorDefaults is what a new source starts with; an admin changes them per source, within the
+// ceilings in section 10.3.
+type ConnectorDefaults struct {
+	Cache         Duration `yaml:"cache"`
+	MinCache      Duration `yaml:"minCache"`
+	Timeout       Duration `yaml:"timeout"`
+	MaxRows       int      `yaml:"maxRows"`
+	MaxConcurrent int      `yaml:"maxConcurrent"`
+	MaxBytes      Bytes    `yaml:"maxBytes"`
+}
+
+// The per-source ceilings (connectors design section 10.3): no default, and no admin, may set more.
+const (
+	ConnectorMaxRowsCeiling       = 100000
+	ConnectorMaxBytesCeiling      = Bytes(50 << 20)
+	ConnectorTimeoutCeiling       = Duration(5 * time.Minute)
+	ConnectorMaxConcurrentCeiling = 32
+	connectorMinSecretBytes       = 32
+)
 
 type CacheConfig struct {
 	Dir              string `yaml:"dir"`
@@ -191,7 +325,7 @@ func Default() *Config {
 				Shutdown:    Duration(50 * time.Second),
 			},
 		},
-		Database: DatabaseConfig{Driver: "sqlite", URL: "file:/data/dropshelf.db", AutoMigrate: true},
+		Database: DatabaseConfig{Driver: "postgres", AutoMigrate: true},
 		Storage: StorageConfig{
 			Driver: "s3",
 			S3:     S3Config{Region: "eu-north-1", Checksums: "auto"},
@@ -201,6 +335,10 @@ func Default() *Config {
 			Provider: "oidc",
 			OIDC:     OIDCConfig{Scopes: []string{"openid", "profile", "email"}, RequireVerifiedEmail: true},
 			Session:  SessionConfig{TTL: Duration(24 * time.Hour)},
+			OAuth: OAuthConfig{Enabled: true, AccessTokenTTL: Duration(time.Hour), IdleTTL: days(30), Clients: []OAuthClient{
+				{ID: "https://claude.ai/oauth/claude-code-client-metadata"},
+				{IDPrefix: "https://chatgpt.com/oauth/codex/"},
+			}},
 		},
 		Deploy: DeployConfig{
 			MaxZipBytes:           Bytes(100 << 20),
@@ -213,23 +351,33 @@ func Default() *Config {
 			SupersededGracePeriod: Duration(60 * time.Second),
 			KeepHistory:           5,
 		},
-		Limits: LimitsConfig{MaxSitesPerUser: 100},
+		Limits: LimitsConfig{MaxDropsPerUser: 100},
 		Tokens: TokensConfig{DefaultTTL: days(90), MaxTTL: days(365)},
 		Retention: RetentionConfig{
-			Default:     days(7),
-			Presets:     []Duration{days(1), days(7), days(30), days(90)},
-			MaxCustom:   days(365),
-			AllowPinned: true,
+			Default:      days(30),
+			Presets:      []Duration{days(1), days(7), days(30), days(90)},
+			MaxCustom:    days(365),
+			AllowForever: true,
 		},
 		Social:   SocialConfig{MaxCommentBytes: 4096},
 		Profiles: ProfilesConfig{MaxAvatarBytes: Bytes(2 << 20), MaxBioBytes: 1024},
+		Platform: PlatformConfig{DB: PlatformDBConfig{
+			MaxCollectionsPerDrop: 50, MaxDocsPerDrop: 20000, MaxDocsPerMemberPerDrop: 5000,
+			MaxDocBytes: Bytes(64 << 10), MaxBytesPerDrop: Bytes(64 << 20), MaxImportBytes: Bytes(16 << 20), WritesPerMinutePerMember: 300,
+			MaxSubscribersPerDrop: 500, MaxSubscribersPerMember: 20, MaxSubscribers: 5000,
+			Heartbeat: Duration(25 * time.Second), ReplayBufferBytes: Bytes(32 << 20), SubscriberQueue: 256,
+		},
+			Files: PlatformFilesConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30}},
+		Connectors: ConnectorsConfig{CacheBytes: Bytes(64 << 20), RunsPerMinutePerDrop: 120, Defaults: ConnectorDefaults{
+			Cache: Duration(15 * time.Minute), MinCache: Duration(time.Minute), Timeout: Duration(30 * time.Second),
+			MaxRows: 10000, MaxConcurrent: 4, MaxBytes: Bytes(5 << 20)}},
 		Slugs: SlugsConfig{Reserved: []string{
 			"www", "api", "admin", "mail", "static", "assets", "docs", "status", "auth", "login", "logout",
 			"signin", "sso", "oauth", "account", "accounts", "secure", "security", "password", "mcp", "cli",
 			"dropshelf", "help", "support", "it", "hr",
 		}},
 		// The object cache lives on disk under Dir, so MaxBytes is disk and 1GB is what is safe on any
-		// machine the binary runs on; the Kubernetes overlays set the production value against their
+		// machine the binary runs on; the Helm chart sets the production value against its
 		// volume. MaxObjectBytes is the threshold above which an object streams from the bucket
 		// uncached, and with a local file behind the cache it can sit far above the 5MB the heap cache
 		// allowed. The manifest cache stays in memory: ManifestMaxBytes bounds the JSON as fetched,
@@ -271,9 +419,9 @@ func (s ServerConfig) PublicOrigin() string {
 	return originOf(u.Scheme, u.Hostname(), u.Port())
 }
 
-// SiteURL returns the public URL for a slug, e.g. https://foo.drop.example.com or http://foo.drop.localhost:8080.
-// It is normalised like PublicOrigin, so a site link never carries a default port or an uppercase host.
-func (s ServerConfig) SiteURL(slug string) string {
+// DropURL returns the public URL for a slug, e.g. https://foo.drop.example.com or http://foo.drop.localhost:8080.
+// It is normalised like PublicOrigin, so a drop link never carries a default port or an uppercase host.
+func (s ServerConfig) DropURL(slug string) string {
 	u, err := url.Parse(s.PublicBaseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
@@ -288,16 +436,16 @@ const dnsLabelMax = 63
 
 // previewVersionMax is the largest version a preview address can name. It is the other half of
 // slug.MaxLen: "v" plus seven digits is eight characters, the separator is two, and a slug is at
-// most 53, which is a DNS label exactly. Ten million deploys of one site is unreachable in practice;
-// the bound exists so the slug limit can be fixed rather than shrinking as a site ages.
+// most 53, which is a DNS label exactly. Ten million deploys of one drop is unreachable in practice;
+// the bound exists so the slug limit can be fixed rather than shrinking as a drop ages.
 const previewVersionMax = 9999999
 
 // PreviewURL returns the address one version is served at, e.g.
-// https://v7--foo.drop.example.com. A version has an address of its own so that a site's own address
+// https://v7--foo.drop.example.com. A version has an address of its own so that a drop's own address
 // never has to carry which version a particular person is looking at.
 //
 // The separator is "--" because internal/slug forbids it inside a slug, so a preview host can never
-// collide with a site and the router can split the label unambiguously.
+// collide with a drop and the router can split the label unambiguously.
 //
 // It returns "" when no address can be built, and the caller then omits previewUrl for that version,
 // the same as it does for a version whose objects have been purged.
@@ -311,7 +459,7 @@ func (s ServerConfig) PreviewURL(slug string, version int) string {
 	}
 	// The slug is held to its own rule rather than to the assembled length. Checking only the label
 	// would let a 54-character slug through at v1, where the label is 58 and fits, and then refuse
-	// the same site at v10000 -- a ceiling that shrinks as a site ages, which is the exact defect
+	// the same drop at v10000 -- a ceiling that shrinks as a drop ages, which is the exact defect
 	// the fixed reservation exists to remove. slugName is an alias because "slug" is the parameter.
 	if slugName.Validate(slug) != nil {
 		return ""
@@ -352,6 +500,9 @@ func expand(text []byte, lookupEnv func(string) (string, bool)) ([]byte, error) 
 func Parse(text []byte, lookupEnv func(string) (string, bool)) (*Config, error) {
 	expanded, err := expand(text, lookupEnv)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkRenamed(expanded, lookupEnv); err != nil {
 		return nil, err
 	}
 	c := Default()

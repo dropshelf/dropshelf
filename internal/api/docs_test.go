@@ -14,7 +14,7 @@ import (
 )
 
 func TestDocsRoutes(t *testing.T) {
-	h, err := Docs("https://drop.example.com")
+	h, err := Docs("https://drop.example.com", InstanceRepr{})
 	require.NoError(t, err)
 	get := func(path string) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
@@ -46,9 +46,18 @@ func TestDocsRoutes(t *testing.T) {
 	require.Equal(t, "text/plain; charset=utf-8", rr.Header().Get("Content-Type"))
 	require.Contains(t, rr.Body.String(), "https://drop.example.com/docs/agents.md")
 	require.Contains(t, rr.Body.String(), "https://drop.example.com/openapi.json")
+	require.Contains(t, rr.Body.String(), "(https://drop.example.com/mcp)")
+	require.Contains(t, rr.Body.String(), "https://drop.example.com/.well-known/oauth-protected-resource")
 	require.NotContains(t, rr.Body.String(), "{{")
+	require.Contains(t, rr.Body.String(), "https://drop.example.com/docs/platform.md")
+
+	rr = get("/docs/platform.md")
+	require.Equal(t, 200, rr.Code)
+	require.Equal(t, "text/markdown; charset=utf-8", rr.Header().Get("Content-Type"))
+	require.Contains(t, rr.Body.String(), "does not enable the drop database")
 
 	require.Equal(t, 404, get("/docs/other").Code)
+	require.Contains(t, get("/docs/other").Body.String(), "/docs/platform.md", "the 404 names every discovery route")
 	require.Equal(t, http.StatusMethodNotAllowed, func() int {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest("POST", "https://drop.example.com/docs", nil))
@@ -62,7 +71,7 @@ func TestDocsRoutes(t *testing.T) {
 // pinned exactly, the bytes are checked against a subresource-integrity hash, and the response
 // carries a policy of its own that confines the page to that one origin.
 func TestScalarScriptIsPinnedAndConfined(t *testing.T) {
-	h, err := Docs("https://drop.example.com")
+	h, err := Docs("https://drop.example.com", InstanceRepr{})
 	require.NoError(t, err)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com/docs", nil))
@@ -103,7 +112,7 @@ func TestScalarScriptIsPinnedAndConfined(t *testing.T) {
 // two error paths of the discovery handler answer problem+json like every other route. A bare status
 // assertion is what lets net/http's plain-text body survive, hence the fields.
 func TestDocsErrorsAreProblemJSON(t *testing.T) {
-	h, err := Docs("https://drop.example.com")
+	h, err := Docs("https://drop.example.com", InstanceRepr{})
 	require.NoError(t, err)
 	do := func(method, path string) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
@@ -167,7 +176,62 @@ func TestSkillFileMatchesAgentsGuide(t *testing.T) {
 	end := strings.Index(rest, "\n---\n")
 	require.Greater(t, end, 0, "frontmatter is closed")
 	front := rest[:end]
-	require.Contains(t, front, "name: dropshelf")
-	require.Contains(t, front, "description: ")
+	require.Equal(t, "name: dropshelf\ndescription: "+SkillDescription, front,
+		"the frontmatter is exactly name and description, because the MCP server composes the served copy from SkillDescription")
 	require.Equal(t, strings.TrimSpace(string(served)), strings.TrimSpace(rest[end+len("\n---\n"):]))
+}
+
+// The platform guide's repository copy and its embedded twin are one text (identity spec 7.1), and
+// the markers the rendering replaces are there exactly once.
+func TestPlatformGuideMatchesTheSkillReference(t *testing.T) {
+	served, err := os.ReadFile("docs/platform.md")
+	require.NoError(t, err)
+	repo, err := os.ReadFile("../../skills/dropshelf/references/platform.md")
+	require.NoError(t, err)
+	require.Equal(t, string(repo), string(served))
+	require.Equal(t, 1, strings.Count(string(served), "<!-- instance -->"))
+	require.Equal(t, 1, strings.Count(string(served), "<!-- /instance -->"))
+}
+
+func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
+	on := InstanceRepr{Platform: PlatformRepr{DB: PlatformDBRepr{Enabled: true, Limits: &PlatformDBLimitsRepr{
+		MaxDocBytes: 64 << 10, MaxDocsPerDrop: 20000, MaxDocsPerMemberPerDrop: 5000, MaxBytesPerDrop: 64 << 20, WritesPerMinutePerMember: 300, MaxImportBytes: 16 << 20}}}}
+	got := string(RenderPlatformGuide(on))
+	require.Contains(t, got, "This instance enables the drop database. Limits: a document is at most 64 KB, a drop holds at most 20000 documents and each member at most 5000 of them, a drop holds at most 64 MB in all, and a member may make at most 300 writes per minute.")
+	require.Contains(t, got, "An import through the API is at most 16 MB.")
+	require.NotContains(t, got, "<!-- instance -->")
+	require.NotContains(t, got, "<!-- /instance -->")
+	require.NotContains(t, got, "Check `platform.db.enabled`")
+	off := string(RenderPlatformGuide(InstanceRepr{}))
+	require.Contains(t, off, "This instance does not enable the drop database: skip the sections")
+	require.Contains(t, off, "`me` and `users` work regardless.")
+	require.NotContains(t, off, "<!--")
+	// Everything around the paragraph is untouched.
+	require.Contains(t, off, "## Who the visitor is")
+	require.Contains(t, off, "$DROPSHELF_URL/docs/agents.md")
+
+	on.Platform.Files = PlatformFilesRepr{Enabled: true, Limits: &PlatformFilesLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}}
+	got = string(RenderPlatformGuide(on))
+	require.Contains(t, got, "This instance enables file uploads. Limits: a file is at most 25 MB and a drop holds at most 500 MB of files, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most 30 file uploads or deletes per minute.")
+	require.Contains(t, got, "This instance enables the drop database.", "one paragraph carries both")
+	require.Contains(t, off, "This instance does not enable file uploads: skip the section \"Accept files\".")
+	require.Equal(t, 1, strings.Count(string(PlatformGuide()), "<!-- instance -->"))
+
+	require.Contains(t, off, "This instance does not enable connectors: skip the section \"Read company data\".")
+	on.Platform.Connectors = PlatformConnectorsRepr{Enabled: true}
+	got = string(RenderPlatformGuide(on))
+	require.Contains(t, got, "This instance enables connectors: `list_sources` names the sources you may use.")
+	require.Contains(t, got, "## Read company data")
+}
+
+// TestEveryDiscoveryPathIsServed keeps DiscoveryPaths, which the server mounts and the naming guard
+// reads, the same list as the files the handler serves.
+func TestEveryDiscoveryPathIsServed(t *testing.T) {
+	h, err := Docs("https://drop.example.com", InstanceRepr{})
+	require.NoError(t, err)
+	for _, p := range DiscoveryPaths {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com"+p, nil))
+		require.Equal(t, 200, rr.Code, p)
+	}
 }

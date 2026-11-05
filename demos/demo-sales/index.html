@@ -1,0 +1,91 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signups</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; color: #1f2937; }
+  h1 { margin-bottom: .25rem; }
+  .muted { color: #6b7280; font-size: .875rem; }
+  svg { width: 100%; height: 220px; display: block; margin: 1rem 0; }
+  svg rect { fill: #0d9488; }
+  svg text { font-size: 10px; fill: #6b7280; }
+  table { border-collapse: collapse; margin-top: 1rem; }
+  th, td { text-align: left; padding: .25rem 1.5rem .25rem 0; border-bottom: 1px solid #e5e7eb; }
+  td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .error { background: #fef6e7; border: 1px solid #f5d08a; padding: .75rem 1rem; border-radius: .5rem; }
+</style>
+<h1>Signups</h1>
+<p class="muted">A demo drop reading company data: two named queries on the demo warehouse, which an admin
+connected as a source. <span id="fetched"></span></p>
+<p id="error" class="error" hidden></p>
+<h2>By day</h2>
+<svg id="chart" role="img" aria-label="Signups per day"></svg>
+<h2>By channel</h2>
+<table>
+  <thead><tr><th>Channel</th><th>Signups</th></tr></thead>
+  <tbody id="channels"></tbody>
+</table>
+<script type="module">
+  import dropshelf from '/_dropshelf/dropshelf.js'
+  const sales = dropshelf.connect('demo-warehouse')
+  const svgNS = 'http://www.w3.org/2000/svg'
+
+  function show(err) {
+    const box = document.getElementById('error')
+    // A query waiting for an admin, denied or blocked is a 403 whose detail says which; the page
+    // shows it as it is rather than an empty chart.
+    box.textContent = err.status === 403 ? 'This data is waiting for approval. ' + (err.detail ?? '') : 'The data could not be loaded. ' + (err.detail ?? err.message)
+    box.hidden = false
+  }
+
+  function chart(rows) {
+    const svg = document.getElementById('chart')
+    const max = Math.max(1, ...rows.map((r) => Number(r.signups)))
+    const w = 100 / Math.max(rows.length, 1)
+    rows.forEach((r, i) => {
+      const h = (Number(r.signups) / max) * 190
+      const bar = document.createElementNS(svgNS, 'rect')
+      bar.setAttribute('x', `${i * w + w * 0.1}%`)
+      bar.setAttribute('width', `${w * 0.8}%`)
+      bar.setAttribute('y', String(200 - h))
+      bar.setAttribute('height', String(h))
+      const tip = document.createElementNS(svgNS, 'title')
+      tip.textContent = `${r.day}: ${r.signups}`
+      bar.append(tip)
+      svg.append(bar)
+    })
+    if (rows.length > 0) {
+      for (const [r, anchor, x] of [[rows[0], 'start', '0'], [rows[rows.length - 1], 'end', '100%']]) {
+        const label = document.createElementNS(svgNS, 'text')
+        label.setAttribute('x', x)
+        label.setAttribute('y', '215')
+        label.setAttribute('text-anchor', anchor)
+        label.textContent = r.day
+        svg.append(label)
+      }
+    }
+  }
+
+  function table(rows) {
+    const body = document.getElementById('channels')
+    for (const r of rows) {
+      const tr = document.createElement('tr')
+      const name = document.createElement('td')
+      name.textContent = r.channel
+      const n = document.createElement('td')
+      n.className = 'n'
+      n.textContent = String(r.signups)
+      tr.append(name, n)
+      body.append(tr)
+    }
+  }
+
+  try {
+    const [byDay, byChannel] = await Promise.all([sales.run('signups_by_day'), sales.run('signups_by_channel')])
+    chart(byDay.objects())
+    table(byChannel.objects())
+    document.getElementById('fetched').textContent = `Read ${new Date(byDay.fetchedAt).toLocaleString()}.`
+  } catch (err) {
+    show(err)
+  }
+</script>

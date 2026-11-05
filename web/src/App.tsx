@@ -1,15 +1,26 @@
-import type { ReactNode } from 'react'
-import { Link, Outlet, Route, Routes } from 'react-router'
+import { useMemo, type ReactNode } from 'react'
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 import { ApiError } from './api/client'
-import { useInstance, useMe } from './api/queries'
-import Banner from './components/Banner'
-import Header from './components/Header'
-import Home from './pages/Home'
+import { useAllBookmarks, useHomeCount, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
+import NotFound from './components/NotFound'
+import ConnectButton from './components/connect/ConnectButton'
+import { DeployProvider } from './deploy/DeployProvider'
+import Shell, { SidebarProvider } from './components/shell/Shell'
+import { PAGES, type PageKey } from './components/shell/pages'
+import Button from './components/ui/Button'
+import { ToastProvider } from './components/ui/Toast'
+import { TooltipProvider } from './components/ui/Tooltip'
+import { isExpiring } from './lib/expiry'
+import { usageOf } from './lib/usage'
+import AdminConnectors from './pages/AdminConnectors'
+import AdminSettings from './pages/AdminSettings'
+import AdminDrops from './pages/AdminDrops'
+import AdminUsers from './pages/AdminUsers'
+import Dashboard from './pages/Dashboard'
+import PageRoute from './pages/PageRoute'
 import Profile from './pages/Profile'
 import SignedOut from './pages/SignedOut'
-import Site from './pages/Site'
 import Tokens from './pages/Tokens'
-import Update from './pages/Update'
 
 /**
  * whyNot turns a failed request into one sentence for the reader. A problem document's detail is
@@ -37,17 +48,54 @@ function signedOut(error: Error | null): boolean {
 function Failure({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
   return (
     <main className="mx-auto max-w-md px-4 py-24 text-center">
-      <p role="alert" className="text-red">{children}</p>
-      <button type="button" onClick={onRetry} className="mt-6 rounded-md bg-brand px-4 py-2 text-white">
+      <p role="alert" className="text-danger">
+        {children}
+      </p>
+      <Button onClick={onRetry} className="mt-6">
         Try again
-      </button>
+      </Button>
     </main>
   )
 }
 
-function Shell() {
+/**
+ * crumbsFor names the page in the header's breadcrumb. Inside the viewer that is the page it opened
+ * over, which the card put in the location state (PageRoute reads the same), or Home on a direct load.
+ */
+function crumbsFor(location: { pathname: string; state: unknown }): string[] {
+  const { pathname } = location
+  const page = (Object.keys(PAGES) as PageKey[]).find((k) => PAGES[k].path === pathname)
+  if (page) return [PAGES[page].title]
+  if (pathname.startsWith('/drops/')) {
+    const from = (location.state as { page?: PageKey } | null)?.page
+    return [PAGES[from && from in PAGES ? from : 'home'].title, decodeURIComponent(pathname.split('/')[2] ?? '')]
+  }
+  if (pathname === '/tokens') return ['Tokens']
+  if (pathname === '/connect') return ['Connect an agent']
+  if (pathname.startsWith('/users/')) return ['Profile']
+  if (pathname.startsWith('/admin')) return ['Admin']
+  return ['DropShelf']
+}
+
+function AppShell() {
   const me = useMe()
   const instance = useInstance()
+  const location = useLocation()
+  // The whole listings every page reads: the reader's own drops feed Your drops, Expiring soon and
+  // the usage card; shared and bookmarks feed their pages and the counts. One read each, shared
+  // through the query cache with the pages.
+  const own = useOwnDrops(me.isSuccess)
+  const shared = useSharedDrops(me.isSuccess)
+  const marks = useAllBookmarks(me.isSuccess)
+  // Home is paged, so its count is the server's total, read on its own with a page of one.
+  const homeTotal = useHomeCount(me.isSuccess).data ?? undefined
+  const counts = useMemo(() => {
+    const now = new Date()
+    const expiring = own.data?.filter((d) => isExpiring(d, now)).length
+    return { home: homeTotal, yours: own.data?.length, expiring, shared: shared.data?.length, bookmarks: marks.data?.length }
+  }, [homeTotal, own.data, shared.data, marks.data])
+  const usage = useMemo(() => (me.data && instance.data ? usageOf(own.data ?? [], me.data) : null), [own.data, instance.data, me.data])
+
   // One handler for both failures, so a page where neither request landed recovers in one click.
   const retry = () => {
     if (me.isError) void me.refetch()
@@ -55,45 +103,70 @@ function Shell() {
   }
   if (signedOut(me.error) || signedOut(instance.error)) return <SignedOut />
   if (me.isError) return <Failure onRetry={retry}>{whyNot(me.error)}</Failure>
-  // The instance answer is where the retention presets, the custom-days ceiling, whether pinning is
+  // The instance answer is where the retention presets, the custom-days ceiling, whether forever is
   // offered, the upload limits and the token lifetimes come from. A shell rendered without it would
   // put those forms up with missing bounds, and the reader would meet this failure as a form that
   // refuses a valid value rather than as something to act on, so it is an error here instead.
   if (instance.isError) {
     return <Failure onRetry={retry}>The instance settings could not be loaded. {whyNot(instance.error)}</Failure>
   }
-  if (me.isPending || instance.isPending) {
-    return <p role="status" className="p-8 text-muted">Loading</p>
+  if (me.isPending || instance.isPending || !usage) {
+    return (
+      <p role="status" className="p-8 text-muted-foreground">
+        Loading
+      </p>
+    )
   }
+  // /connect is the Connect dialog over Home, so existing links to the page keep working.
+  const connect = location.pathname === '/connect'
   return (
-    <div className="min-h-full">
-      <Header user={me.data} authProvider={instance.data.authProvider} />
-      {instance.data.authProvider === 'none' && <Banner />}
-      <main className="mx-auto max-w-5xl px-4 py-6">
-        <Outlet />
-      </main>
-    </div>
+    <DeployProvider instance={instance.data} me={me.data}>
+      <Shell
+        me={me.data}
+        instance={instance.data}
+        counts={counts}
+        usage={usage}
+        crumbs={crumbsFor(location)}
+        headerRight={<ConnectButton instance={instance.data} open={connect ? true : undefined} />}
+      >
+        <Outlet context={{ me: me.data, instance: instance.data }} />
+      </Shell>
+    </DeployProvider>
   )
+}
+
+/** UpdateRedirect sends the old update address to the drop, where a new version is uploaded from Versions. */
+function UpdateRedirect() {
+  const { slug = '' } = useParams()
+  return <Navigate to={`/drops/${encodeURIComponent(slug)}#versions`} replace />
 }
 
 export default function App() {
   return (
-    <Routes>
-      <Route element={<Shell />}>
-        <Route index element={<Home />} />
-        <Route path="tokens" element={<Tokens />} />
-        <Route path="sites/:slug" element={<Site />} />
-        <Route path="sites/:slug/update" element={<Update />} />
-        <Route path="users/:id" element={<Profile />} />
-        <Route
-          path="*"
-          element={
-            <p className="text-muted">
-              Nothing here. <Link to="/" className="text-brand underline">Back to your sites</Link>
-            </p>
-          }
-        />
-      </Route>
-    </Routes>
+    <TooltipProvider>
+      <ToastProvider>
+        <SidebarProvider>
+          <Routes>
+            <Route element={<AppShell />}>
+              <Route index element={<PageRoute />} />
+              <Route path="yours" element={<PageRoute />} />
+              <Route path="expiring" element={<PageRoute />} />
+              <Route path="shared" element={<PageRoute />} />
+              <Route path="bookmarks" element={<PageRoute />} />
+              <Route path="tokens" element={<Tokens />} />
+              <Route path="connect" element={<Dashboard page="home" />} />
+              <Route path="drops/:slug" element={<PageRoute />} />
+              <Route path="drops/:slug/update" element={<UpdateRedirect />} />
+              <Route path="users/:id" element={<Profile />} />
+              <Route path="admin/users" element={<AdminUsers />} />
+              <Route path="admin/drops" element={<AdminDrops />} />
+              <Route path="admin/settings" element={<AdminSettings />} />
+              <Route path="admin/connectors/*" element={<AdminConnectors />} />
+              <Route path="*" element={<NotFound />} />
+            </Route>
+          </Routes>
+        </SidebarProvider>
+      </ToastProvider>
+    </TooltipProvider>
   )
 }

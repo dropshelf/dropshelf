@@ -1,5 +1,4 @@
-# Values files for the render gate and the kind install are repository tooling, not chart content.
-render-values/
+# The kind install's values and fixture are repository tooling, not chart content.
 ci/
 .DS_Store
 *.swp

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
@@ -26,13 +27,25 @@ import (
 // challenge must not be told this was one. It mirrors auth.Require's guard on the control plane.
 var errNoPrincipal = errors.New("serve: visitor authenticator returned no principal and no error")
 
-// VisitorAuth authenticates a site visitor; Challenge answers when Authenticate fails. Authenticate
+// VisitorAuth authenticates a drop visitor; Challenge answers when Authenticate fails. Authenticate
 // must return a principal or an error, never neither. It may write a renewed cookie to w and must
-// write nothing else.
+// write nothing else. StreamCheck re-decides, on an open stream's heartbeat, the credential of the
+// request that opened it (design section 8.6, step 1).
 type VisitorAuth interface {
 	Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error)
 	Challenge(w http.ResponseWriter, r *http.Request)
+	StreamCheck(ctx context.Context, r *http.Request, now time.Time) StreamVerdict
 }
+
+// StreamVerdict is what a heartbeat's check decides about an open stream.
+type StreamVerdict int
+
+const (
+	StreamKeep        StreamVerdict = iota // write the heartbeat
+	StreamRenew                            // close without reset: the reconnect renews the cookie
+	StreamRefuse                           // write reset, close
+	StreamUnavailable                      // close without reset: the store did not answer
+)
 
 // OpenVisitor adapts an always-succeeding Authenticator. Challenge is never reached but answers 401 for safety.
 type OpenVisitor struct{ Auth auth.Authenticator }
@@ -41,17 +54,23 @@ func (o OpenVisitor) Authenticate(_ http.ResponseWriter, r *http.Request) (*auth
 	return o.Auth.Authenticate(r)
 }
 
-// Challenge answers as a page rather than a browser error string, like every other answer a site
+// StreamCheck keeps every stream: the one local user of auth.provider none has no credential to
+// lapse. The drop's own checks still run on every heartbeat.
+func (o OpenVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+	return StreamKeep
+}
+
+// Challenge answers as a page rather than a browser error string, like every other answer a drop
 // host gives: whoever met it would be a person who followed a link. It offers no dashboard link and
 // no login URL, because OpenVisitor is built only for auth.provider none, which has neither: it is
 // handed an authenticator and nothing else.
 func (o OpenVisitor) Challenge(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	RenderError(w, ErrorData{Status: http.StatusUnauthorized, Title: "Sign-in required",
-		Detail: "This site is private, and this server has no sign-in page to send you to."})
+		Detail: "This drop is private, and this server has no sign-in page to send you to."})
 }
 
-// Config is what the site host is told about itself. MaxObjectBytes is the threshold above which an
+// Config is what the drop host is told about itself. MaxObjectBytes is the threshold above which an
 // object streams from the bucket on every request rather than being cached; the cache's own bound is
 // the cache's, set where it is built.
 type Config struct {
@@ -59,51 +78,51 @@ type Config struct {
 	MaxObjectBytes int64
 }
 
-// SiteReader is the store access a site host needs beyond its slug cache: one site's row, read by
-// id, and that site's newest deploy. Both answers come from the store and neither is cached, because
+// DropReader is the store access a drop host needs beyond its slug cache: one drop's row, read by
+// id, and that drop's newest deploy. Both answers come from the store and neither is cached, because
 // the only branch that reads them is the branch where a cached row is what put the truth out of
-// reach. See siteAtOneMoment for the rule they are read under.
+// reach. See dropAtOneMoment for the rule they are read under.
 //
-// Site answers for a soft-deleted row rather than hiding it, since a site deleted since this replica
+// Drop answers for a soft-deleted row rather than hiding it, since a drop deleted since this replica
 // cached its row is an answer and not an absence, and returns store.ErrNotFound only when the row is
-// gone. NewestDeploy returns store.ErrNotFound when the site has no deploy at all. Neither may
+// gone. NewestDeploy returns store.ErrNotFound when the drop has no deploy at all. Neither may
 // return a nil value with a nil error.
-type SiteReader interface {
-	Site(ctx context.Context, siteID string) (*store.Site, error)
-	NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error)
-	// DeployByVersion reads one of this site's deploys by its number within the site, for the check a
-	// version's own host makes. store.ErrNotFound when that site has no such version. The lookup is
-	// scoped to the site rather than filtered afterwards, so a version of another site cannot be
-	// reached through this site's name at all: a version number means nothing outside its site.
-	DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error)
+type DropReader interface {
+	Drop(ctx context.Context, dropID string) (*store.Drop, error)
+	NewestDeploy(ctx context.Context, dropID string) (*store.Deploy, error)
+	// DeployByVersion reads one of this drop's deploys by its number within the drop, for the check a
+	// version's own host makes. store.ErrNotFound when that drop has no such version. The lookup is
+	// scoped to the drop rather than filtered afterwards, so a version of another drop cannot be
+	// reached through this drop's name at all: a version number means nothing outside its drop.
+	DeployByVersion(ctx context.Context, dropID string, version int) (*store.Deploy, error)
 }
 
-// StoreSiteReader is the one implementation of SiteReader, over the metadata store. internal/server
+// StoreDropReader is the one implementation of DropReader, over the metadata store. internal/server
 // wires it and this package's own tests use it, so there is no second copy of the newest-deploy
 // selection able to drift away from the one that decides which page a visitor sees.
-type StoreSiteReader struct {
-	sites   store.SiteRepo
+type StoreDropReader struct {
+	drops   store.DropRepo
 	deploys store.DeployRepo
 }
 
-// NewStoreSiteReader is the only way to build one, so no two callers can wire two behaviours.
-func NewStoreSiteReader(st store.Store) StoreSiteReader {
-	return StoreSiteReader{sites: st.Sites(), deploys: st.Deploys()}
+// NewStoreDropReader is the only way to build one, so no two callers can wire two behaviours.
+func NewStoreDropReader(st store.Store) StoreDropReader {
+	return StoreDropReader{drops: st.Drops(), deploys: st.Deploys()}
 }
 
-// Site reads the row by primary key. Sites().Get answers for a soft-deleted row, which the lookup
+// Drop reads the row by primary key. Drops().Get answers for a soft-deleted row, which the lookup
 // behind the slug cache does too, so the two see the same lifecycle states.
-func (s StoreSiteReader) Site(ctx context.Context, siteID string) (*store.Site, error) {
-	return s.sites.Get(ctx, siteID)
+func (s StoreDropReader) Drop(ctx context.Context, dropID string) (*store.Drop, error) {
+	return s.drops.Get(ctx, dropID)
 }
 
-// NewestDeploy answers with the site's newest deploy. ListBySite is ordered newest first over the
-// deploys_site_version(site_id, version) index and carries no LIMIT, so this reads and decodes
-// every deploy of the site and keeps the first. That is affordable because of what a site is on
-// this branch, one or two deploys, and not because of the query: a site with a long redeploy
+// NewestDeploy answers with the drop's newest deploy. ListByDrop is ordered newest first over the
+// deploys_drop_version(drop_id, version) index and carries no LIMIT, so this reads and decodes
+// every deploy of the drop and keeps the first. That is affordable because of what a drop is on
+// this branch, one or two deploys, and not because of the query: a drop with a long redeploy
 // history would want a newest-only lookup in the store rather than this loop over all of it.
-func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
-	deps, err := s.deploys.ListBySite(ctx, siteID)
+func (s StoreDropReader) NewestDeploy(ctx context.Context, dropID string) (*store.Deploy, error) {
+	deps, err := s.deploys.ListByDrop(ctx, dropID)
 	if err != nil {
 		return nil, err
 	}
@@ -113,20 +132,21 @@ func (s StoreSiteReader) NewestDeploy(ctx context.Context, siteID string) (*stor
 	return &deps[0], nil
 }
 
-// DeployByVersion reads one of a site's deploys by its number within that site, which is what a
+// DeployByVersion reads one of a drop's deploys by its number within that drop, which is what a
 // version's own host is checked against. It is never cached: the check has to see a purge or a
 // status change the moment it lands, and it runs only on requests to a version's own host, which is
 // owner traffic.
-func (s StoreSiteReader) DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error) {
-	return s.deploys.DeployByVersion(ctx, siteID, version)
+func (s StoreDropReader) DeployByVersion(ctx context.Context, dropID string, version int) (*store.Deploy, error) {
+	return s.deploys.DeployByVersion(ctx, dropID, version)
 }
 
-// Handler serves site hosts.
+// Handler serves drop hosts.
 type Handler struct {
 	cfg       Config
-	sites     *SlugCache
+	framing   string // the Content-Security-Policy every answer carries, from frameAncestors
+	drops     *SlugCache
 	manifests *ManifestCache
-	rows      SiteReader
+	rows      DropReader
 	access    Access
 	cache     *diskcache.Cache
 	blob      blob.Store
@@ -134,33 +154,79 @@ type Handler struct {
 	now       func() time.Time
 	metrics   *obs.Metrics
 	log       *slog.Logger
+	// platform serves the routes under PlatformPrefix; nil serves none of them but the script's 404.
+	platform *Platform
+
+	// fresh memoises the uncached drop rows the stream checks read, for freshTTL, so a tick's worth
+	// of streams of one drop share one read.
+	freshMu  sync.Mutex
+	fresh    map[string]freshEntry
+	freshTTL time.Duration
 }
 
-// New builds the site host. Every argument is required, rows included: without it the holding page
-// would be back to guessing which state a site with nothing serving is in. The cache is built by the
+// New builds the drop host. Every argument is required, rows included: without it the holding page
+// would be back to guessing which state a drop with nothing serving is in. The cache is built by the
 // caller because its directory is a deployment concern, and because a cache that cannot be created is
 // a startup failure the caller has to report.
-func New(cfg Config, sites *SlugCache, manifests *ManifestCache, rows SiteReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger) *Handler {
-	return &Handler{cfg: cfg, sites: sites, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log}
+func New(cfg Config, drops *SlugCache, manifests *ManifestCache, rows DropReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger, plat *Platform) *Handler {
+	h := &Handler{cfg: cfg, framing: frameAncestors(cfg.DashboardURL), drops: drops, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log, platform: plat, freshTTL: time.Second}
+	if plat != nil {
+		plat.Blob = b
+		// Files obey the threshold site objects do: a large one streams from the bucket every time.
+		plat.OpenFile = func(ctx context.Context, key string, size int64, sha string) (io.ReadSeekCloser, error) {
+			if size > cfg.MaxObjectBytes {
+				return nil, diskcache.ErrCache
+			}
+			return h.cachedFile(ctx, key, deploy.FileEntry{Size: size, SHA256: sha})
+		}
+	}
+	return h
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	// First, so no answer goes out without it; an answer with a policy of its own (a visitor's
+	// uploaded file) replaces it with one at least as strict.
+	w.Header().Set("Content-Security-Policy", h.framing)
+	// The script is the one drop-host path served without a credential: it is fetched by a page that
+	// already has one, and a 401 there would only hide the login.
+	if r.URL.Path == ScriptPath {
+		if h.platform == nil {
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+			return
+		}
+		h.platform.serveScript(w, r)
+		return
+	}
+	// The pin script is the same: no credential, and served with the platform APIs off too, since the
+	// viewer's pins do not depend on them (design 2026-10-24 section 6.1).
+	if r.URL.Path == PinsPath {
+		h.servePinsScript(w, r)
+		return
+	}
+	platformPath := strings.HasPrefix(r.URL.Path, PlatformPrefix)
+	if platformPath {
+		// Every platform answer is uncacheable, the refusals written before dispatch included: a 404
+		// for a private or deleted drop must not outlive a grant or a restore. The avatar route
+		// replaces it with its own year-long private cache.
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+	}
+	if !platformPath && r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		w.Header().Set("Referrer-Policy", referrerPolicy)
 		RenderError(w, ErrorData{Status: http.StatusMethodNotAllowed, Title: "Method not allowed",
-			Detail: "This site answers GET and HEAD requests only.", DashboardURL: h.cfg.DashboardURL})
+			Detail: "This drop answers GET and HEAD requests only.", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	// Step 1: authenticate before anything reveals whether the slug exists. Only a refused credential
 	// is answered with the challenge. Anything else is the authenticator failing to reach its store,
 	// and sending an already signed-in visitor to the identity provider over a database blip is a
-	// round trip that ends back here; a site host says 503 for its other dependency failures and says
+	// round trip that ends back here; a drop host says 503 for its other dependency failures and says
 	// it here too.
 	p, err := h.visitor.Authenticate(w, r)
 	if err == nil && p == nil {
 		// A nil principal with a nil error breaks the contract above. Treating it as authenticated
-		// would serve the site to nobody, so it takes the failure path rather than the challenge.
+		// would serve the drop to nobody, so it takes the failure path rather than the challenge.
 		err = errNoPrincipal
 	}
 	if err != nil {
@@ -172,7 +238,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// buries the failures an operator has to act on. Every VisitorAuth is covered by putting it
 			// here, including the bearer path underneath CookieVisitor.
 			h.log.Log(r.Context(), auth.LogLevelFor(err), "visitor authentication failed", "host", r.Host, "error", err)
-			h.unavailable(w)
+			h.unavailableFor(w, r, platformPath)
+			return
+		}
+		// A script cannot follow a login redirect or read a page, so a platform path that is not a
+		// navigation is answered with a problem (design section 5.1); a navigation still gets the
+		// visitor's own challenge, the login redirect.
+		if platformPath && !isNavigation(r) {
+			WriteProblem(w, r, http.StatusUnauthorized, "Sign-in required", "Open the drop in a browser tab to sign in, then retry")
 			return
 		}
 		h.visitor.Challenge(w, r)
@@ -181,80 +254,93 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	slug := SlugFromContext(r.Context())
 	now := h.now()
 
-	// Step 2: resolve the site.
-	site, err := h.sites.Get(r.Context(), slug)
+	// Step 2: resolve the drop.
+	drop, err := h.drops.Get(r.Context(), slug)
 	if errors.Is(err, store.ErrNotFound) {
+		if platformPath {
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+			return
+		}
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
 	if err != nil {
-		h.log.Error("site lookup failed", "slug", slug, "error", err)
-		h.unavailable(w)
+		h.log.Error("drop lookup failed", "slug", slug, "error", err)
+		h.unavailableFor(w, r, platformPath)
 		return
 	}
 
-	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the site is refused by
+	// Visibility (design 2026-09-14 section 5.4). A visitor who may not see the drop is refused by
 	// refuseView, which names the owner to a member and tells a principal with no user id what an
 	// unknown name is told, so nothing about which names exist can leak that way (D22). This runs on
 	// the cached row, which a visibility change invalidates through OnChange; grants are never cached.
 	//
 	// It sits ahead of answerFromRow rather than behind it, which is where the brief put it: the
-	// pages that branch writes are about a site that exists, they name a deletion and the day it
+	// pages that branch writes are about a drop that exists, they name a deletion and the day it
 	// happened, and giving one of them to a stranger would say a private name is taken. Everything
 	// below it, the holding page, the manifest, the object cache and every header drawn from the
-	// deploy, is out of reach for the same reason. Nothing above it reads the site: the authenticator
+	// deploy, is out of reach for the same reason. Nothing above it reads the drop: the authenticator
 	// runs on the request alone and the slug lookup answers the same 404 for an unknown name.
-	visible, err := h.access.CanView(r.Context(), p.UserID, site)
+	visible, err := h.access.CanView(r.Context(), p.UserID, drop)
 	if err != nil {
-		h.log.Error("site access could not be decided", "slug", slug, "user", p.UserID, "error", err)
-		h.unavailable(w)
+		h.log.Error("drop access could not be decided", "slug", slug, "user", p.UserID, "error", err)
+		h.unavailableFor(w, r, platformPath)
 		return
 	}
 	if !visible {
-		h.refuseView(r.Context(), w, slug, p.UserID, site)
+		if platformPath {
+			// The static branch's answer as a problem: a private name is not confirmed to exist.
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+			return
+		}
+		h.refuseView(r.Context(), w, slug, p.UserID, drop)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, PlatformPrefix) {
+		h.servePlatform(w, r, p, slug, drop, now)
 		return
 	}
 
-	if h.answerFromRow(w, slug, site, now) {
+	if h.answerFromRow(w, slug, drop, now) {
 		return
 	}
 
 	// The deploy this request serves is the live one unless the host names a version, which only a
-	// version's own address does. A site's own address carries nothing that could say otherwise, so
-	// it serves what is live and nothing a manager did earlier can change that. The preview is
-	// decided before the nothing-serving branch so that a draft on a site that has never published
+	// version's own address does. A drop's own address carries nothing that could say otherwise, so
+	// it serves what is live and nothing an editor did earlier can change that. The preview is
+	// decided before the nothing-serving branch so that a draft on a drop that has never published
 	// can still be looked at.
 	//
-	// It does not weaken either visibility check. Only a manager previews, and CanManage is a subset
-	// of CanView: internal/access.CanView answers yes to a manager before it looks at anything else,
-	// so nobody sees through a version's host what they would be refused without it. The row the
-	// manager is judged on is the cached one, which is the row ServeHTTP's own check used; the
+	// It does not weaken either visibility check. Only an editor (owner, editor grant, admin) previews,
+	// and CanEdit implies CanView (internal/access pins it on every visibility), so nobody sees through
+	// a version's host what they would be refused without it. The row the editor is judged on is the
+	// cached one, which is the row ServeHTTP's own check used; the
 	// deploy the host names is re-read from the store on every request, so a purge or a foreign
 	// deploy is caught at once. When a preview is running the nothing-serving branch is skipped and
-	// with it the re-read row's own check, which is sound for the same reason: managing a site does
-	// not depend on the fields that branch re-reads, and nothing but a manager gets past
+	// with it the re-read row's own check, which is sound for the same reason: editing a drop does
+	// not depend on the fields that branch re-reads, and nothing but an editor gets past
 	// hostPreview.
-	deployID, goOn := h.hostPreview(w, r, p.UserID, slug, site)
+	deployID, goOn := h.hostPreview(w, r, p.UserID, slug, drop)
 	if !goOn {
 		return
 	}
 	previewing := deployID != ""
 	if !previewing {
-		if site.CurrentDeployID == nil {
+		if drop.CurrentDeployID == nil {
 			// The one state a row does not settle on its own. nothingServing establishes it from two
 			// observations of its own and answers, or hands back the row it read when that row is further
 			// along than the cached one. What comes back has a deploy serving and is neither deleted nor
 			// expired, which is why the steps below can read it the way they read any other live row.
-			site = h.nothingServing(w, r, slug, site.ID, p.UserID, now)
-			if site == nil {
+			drop = h.nothingServing(w, r, slug, drop.ID, p.UserID, now)
+			if drop == nil {
 				return
 			}
 		}
-		deployID = *site.CurrentDeployID
+		deployID = *drop.CurrentDeployID
 	}
 
 	// Step 3: manifest.
-	m, err := h.manifests.Get(r.Context(), site.ID, deployID)
+	m, err := h.manifests.Get(r.Context(), drop.ID, deployID)
 	if err != nil {
 		h.log.Error("manifest fetch failed", "slug", slug, "deploy", deployID, "error", err)
 		h.unavailable(w)
@@ -273,7 +359,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			loc += "?" + r.URL.RawQuery
 		}
 		w.Header().Set("Cache-Control", "private, no-cache")
-		// http.Redirect writes a short HTML body of its own, so the redirect is a site-host response
+		// http.Redirect writes a short HTML body of its own, so the redirect is a drop-host response
 		// like any other and carries the same ban on sniffing.
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		// A redirect is drawn from the previewed manifest like any other answer, so it carries the
@@ -286,7 +372,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if res.Path == "" {
-		// The page says only that this site has no such path, so there is no version-specific content
+		// The page says only that this drop has no such path, so there is no version-specific content
 		// on it and RenderNotFound's private, no-cache is what it keeps. The preview header is still
 		// set, because which paths exist is the previewed version's answer and not the live one's.
 		if previewing {
@@ -297,7 +383,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Steps 5 and 6: headers, preconditions, body.
-	key := deploy.ObjectKey(site.ID, deployID, res.Path)
+	key := deploy.ObjectKey(drop.ID, deployID, res.Path)
 	etag := `"` + res.Entry.SHA256 + `"`
 	hdr := w.Header()
 	// Setting the type from the manifest is what keeps ServeContent from sniffing, and a sniff would
@@ -320,11 +406,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveCustom404(w, r, key, res.Entry)
 		return
 	}
+	// A page may be answered with the pin script added, so every page says which header decides it,
+	// and a framed one is answered by servePinned (design 2026-10-24 section 6.1).
+	if isHTML(res.Entry.ContentType) {
+		hdr.Add("Vary", "Sec-Fetch-Dest")
+		if wantsPins(r, previewing, h.cfg.DashboardURL) && h.servePinned(w, r, key, res.Entry, etag) {
+			return
+		}
+	}
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	modTime := site.UpdatedAt
+	modTime := drop.UpdatedAt
 	if res.Entry.Size <= h.cfg.MaxObjectBytes {
 		f, err := h.cachedFile(r.Context(), key, res.Entry)
 		if err == nil {
@@ -347,18 +441,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, "", modTime, rd)
 }
 
-// referrerPolicy is sent on every site-host response that has a body of its own.
+// referrerPolicy is sent on every drop-host response that has a body of its own.
 const referrerPolicy = "strict-origin-when-cross-origin"
 
 // notFoundPage and publishingPage render the branded pages with the one header pages.go does not set.
-// The policy belongs to the site host rather than to the templates, so it is applied here and
+// The policy belongs to the drop host rather than to the templates, so it is applied here and
 // pages.go stays a renderer that any caller can use.
 func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	RenderNotFound(w, http.StatusNotFound, d)
 }
 
-// refuseView writes the page a visitor who may not view the site is owed, and it is the only place
+// refuseView writes the page a visitor who may not view the drop is owed, and it is the only place
 // that decides which one, so the two checks that call it cannot drift apart.
 //
 // A principal carrying no user id is told exactly what an unknown name is told, byte for byte, which
@@ -368,24 +462,26 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 // can still arrive here is an authenticator that admits a principal with no id, which internal/access
 // calls nobody, and nobody must not be able to learn from this page that a name is taken.
 //
-// A signed-in visitor is told that the site exists, that they may not open it, and who owns it. That
+// A signed-in visitor is told that the drop exists, that they may not open it, and who owns it. That
 // is not a leak of anything they could not already establish: every API route sits behind
 // auth.Require, the availability check included, so a member can already learn from the dashboard
-// that a private site's name is taken (design 2026-09-14, 5.1 and D22). What it buys is the way out
+// that a private drop's name is taken (design 2026-09-14, 5.1 and D22). What it buys is the way out
 // of the dead end, a name to ask. The owner's name alone goes on the page: an address is a fact
-// about a person rather than about the site, and an id is of no use to a reader.
+// about a person rather than about the drop, and an id is of no use to a reader.
 //
 // A store that cannot answer for the owner is not allowed to cost the visitor their answer. The page
-// is rendered without a name, which still says the site exists and is restricted, and the failure is
+// is rendered without a name, which still says the drop exists and is restricted, and the failure is
 // logged where an operator will see it.
-func (h *Handler) refuseView(ctx context.Context, w http.ResponseWriter, slug, userID string, site *store.Site) {
-	if userID == "" {
+func (h *Handler) refuseView(ctx context.Context, w http.ResponseWriter, slug, userID string, drop *store.Drop) {
+	// A private drop is answered as unknown to everyone it refuses: there is no owner to ask, since
+	// asking cannot help while it is private (design 2026-10-18 section 4).
+	if userID == "" || drop.Visibility == store.VisibilityPrivate {
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
-	owner, err := h.access.OwnerName(ctx, site)
+	owner, err := h.access.OwnerName(ctx, drop)
 	if err != nil {
-		h.log.Error("site owner could not be read", "slug", slug, "site", site.ID, "error", err)
+		h.log.Error("drop owner could not be read", "slug", slug, "drop", drop.ID, "error", err)
 		owner = ""
 	}
 	h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "restricted", Owner: owner, DashboardURL: h.cfg.DashboardURL})
@@ -397,72 +493,72 @@ func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
 }
 
 // expired reports whether the row's retention window has closed as of now.
-func expired(site *store.Site, now time.Time) bool {
-	return site.ExpiresAt != nil && !now.Before(*site.ExpiresAt)
+func expired(drop *store.Drop, now time.Time) bool {
+	return drop.ExpiresAt != nil && !now.Before(*drop.ExpiresAt)
 }
 
-// rowSettles reports whether a site row decides a request without the deploys being consulted: it is
+// rowSettles reports whether a drop row decides a request without the deploys being consulted: it is
 // soft-deleted or expired, which answerFromRow writes, or it has a deploy serving, which is served.
 // A live row with nothing serving is the only row that needs a second observation, and it is what
 // sends a request into nothingServing.
-func rowSettles(site *store.Site, now time.Time) bool {
-	return site.DeletedAt != nil || expired(site, now) || site.CurrentDeployID != nil
+func rowSettles(drop *store.Drop, now time.Time) bool {
+	return drop.DeletedAt != nil || expired(drop, now) || drop.CurrentDeployID != nil
 }
 
-// answerFromRow writes the answer a site row gives on its own and reports whether it gave one. A
+// answerFromRow writes the answer a drop row gives on its own and reports whether it gave one. A
 // soft-deleted row and an expired one each say everything a visitor is owed, and neither claim
 // depends on anything outside the row.
 //
 // Both rows a request can be decided by go through it: the one the slug cache answered with, and the
 // one nothingServing re-read from the store. A row is judged by its own state that way, never by
 // another row's, which is the same rule the pairing below is built on.
-func (h *Handler) answerFromRow(w http.ResponseWriter, slug string, site *store.Site, now time.Time) bool {
+func (h *Handler) answerFromRow(w http.ResponseWriter, slug string, drop *store.Drop, now time.Time) bool {
 	switch {
-	case site.DeletedAt != nil:
-		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: reasonOf(site.DeletedReason),
-			When: site.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+	case drop.DeletedAt != nil:
+		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: reasonOf(drop.DeletedReason),
+			When: drop.DeletedAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
 		return true
-	case expired(site, now):
+	case expired(drop, now):
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "expired",
-			When: site.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
+			When: drop.ExpiresAt.Format(time.RFC1123), DashboardURL: h.cfg.DashboardURL})
 		return true
 	}
 	return false
 }
 
-// siteMoment is the pair of observations every answer below is drawn from: one site's row and that
-// site's newest deploy, read so that both were true at the same moment. newest is nil when the site
+// dropMoment is the pair of observations every answer below is drawn from: one drop's row and that
+// drop's newest deploy, read so that both were true at the same moment. newest is nil when the drop
 // has no deploy at all, which is an answer rather than a failure.
-type siteMoment struct {
-	row    *store.Site
+type dropMoment struct {
+	row    *store.Drop
 	newest *store.Deploy
 }
 
-// siteAtOneMoment reads that pair, and it is the whole rule this branch exists to keep:
+// dropAtOneMoment reads that pair, and it is the whole rule this branch exists to keep:
 //
-//	an answer about a site may only combine observations that were true at the same moment.
+//	an answer about a drop may only combine observations that were true at the same moment.
 //
-// Two observations decide what a visitor of a site with nothing serving is owed, and the row a
+// Two observations decide what a visitor of a drop with nothing serving is owed, and the row a
 // request arrives here with is not one of them: it comes from the slug cache and may be up to that
 // cache's TTL behind the store. Pair that row with a deploy read now and the pair describes a
 // moment that never existed. A first deploy goes live on another replica, a redeploy fails behind
 // it, and this replica pairs a stale "nothing is serving" with a fresh "the newest deploy failed" and
-// tells the visitor of a live site that nothing was ever published, on a page that carries no
+// tells the visitor of a live drop that nothing was ever published, on a page that carries no
 // refresh and so never corrects itself.
 //
 // So both observations are re-read here, past the cache, and the order of the two reads is what
 // makes them agree. It is not interchangeable:
 //
 //   - The newest deploy is read first and the row second, which is sound because
-//     sites.current_deploy_id goes from null to a deploy id once and is never written back to null
+//     drops.current_deploy_id goes from null to a deploy id once and is never written back to null
 //     while the row lives. What holds that up is the store's API rather than the deploy path's own
-//     care: store.SiteRepo.SetCurrentDeploy is the only method that writes the column, it names that
+//     care: store.DropRepo.SetCurrentDeploy is the only method that writes the column, it names that
 //     column and updated_at and carries nothing else, and its one caller is the swap in
 //     internal/deploy, which two paths reach: the flip at the end of an upload, and the publish of a
 //     kept version. Both pass the id of a deploy they have just made live, so the column moves from
-//     one version's id to another's, an older version's included, and never back to null. A site has
+//     one version's id to another's, an older version's included, and never back to null. A drop has
 //     at most one pending deploy at a time, so one flip is serialised against the next. Every other write to a
-//     site row is field-scoped too and does not carry the column: retention goes through
+//     drop row is field-scoped too and does not carry the column: retention goes through
 //     SetRetention, and the lifecycle columns belong to SoftDelete, SoftDeleteUnpublished,
 //     ClaimExpired and ClaimForPurge. So a row that says nothing is serving when it is read said the
 //     same at every earlier moment, the deploy read above included. Read the other way round the
@@ -470,50 +566,50 @@ type siteMoment struct {
 //     between the two reads, which is exactly the race above.
 //
 //     This was not always true, and the earlier version of this comment claimed it from the deploy
-//     path alone. The retention change in internal/api read a site row, decoded a request body off
+//     path alone. The retention change in internal/api read a drop row, decoded a request body off
 //     the network and wrote the row back whole, so a flip inside that window was reverted and the
-//     column did go back to null on a published site. The flip itself then wrote the row whole from
+//     column did go back to null on a published drop. The flip itself then wrote the row whole from
 //     a copy it re-read inside its own transaction, which on Postgres takes no row lock, so it
 //     reverted a concurrent retention change the same way. Both are why every writer of the column
 //     is a statement that names it, which is what this names in turn.
 //
-//   - The row is read by site id rather than by slug. A purged slug can be taken by a new site, and a
-//     row fetched by name would then answer for a different site than the deploy did.
+//   - The row is read by drop id rather than by slug. A purged slug can be taken by a new drop, and a
+//     row fetched by name would then answer for a different drop than the deploy did.
 //
-// store.ErrNotFound can only come from the row read: NewestDeploy's is the site with no deploy, which
+// store.ErrNotFound can only come from the row read: NewestDeploy's is the drop with no deploy, which
 // is reported as a nil newest instead. The cost is two indexed row reads on a path that serves no
-// files, which is why neither needs a cache of its own. A request for a site that is live reaches it
+// files, which is why neither needs a cache of its own. A request for a drop that is live reaches it
 // only while this replica holds a row from before the flip, and such a request drops that row, so the
 // pair is read once per stale entry rather than once per request.
-func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMoment, error) {
-	newest, err := h.rows.NewestDeploy(ctx, siteID)
+func (h *Handler) dropAtOneMoment(ctx context.Context, dropID string) (dropMoment, error) {
+	newest, err := h.rows.NewestDeploy(ctx, dropID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		newest = nil
 	case err != nil:
-		return siteMoment{}, fmt.Errorf("newest deploy of site %s: %w", siteID, err)
+		return dropMoment{}, fmt.Errorf("newest deploy of drop %s: %w", dropID, err)
 	case newest == nil:
-		// A nil deploy with a nil error breaks SiteReader's contract: a site with no deploy is
+		// A nil deploy with a nil error breaks DropReader's contract: a drop with no deploy is
 		// store.ErrNotFound. Reading a status off the nil would panic and assuming one is what this
 		// branch exists to stop, so it is a failure the caller logs as the fault it is. It mirrors
 		// errNoPrincipal's guard on the authenticator.
-		return siteMoment{}, fmt.Errorf("newest deploy of site %s: reader answered with no deploy and no error", siteID)
+		return dropMoment{}, fmt.Errorf("newest deploy of drop %s: reader answered with no deploy and no error", dropID)
 	}
-	row, err := h.rows.Site(ctx, siteID)
+	row, err := h.rows.Drop(ctx, dropID)
 	if err != nil {
-		return siteMoment{}, fmt.Errorf("row of site %s: %w", siteID, err)
+		return dropMoment{}, fmt.Errorf("row of drop %s: %w", dropID, err)
 	}
 	if row == nil {
-		return siteMoment{}, fmt.Errorf("row of site %s: reader answered with no site and no error", siteID)
+		return dropMoment{}, fmt.Errorf("row of drop %s: reader answered with no drop and no error", dropID)
 	}
-	return siteMoment{row: row, newest: newest}, nil
+	return dropMoment{row: row, newest: newest}, nil
 }
 
-// nothingServing answers a site whose cached row has no deploy serving. The row alone cannot tell a
+// nothingServing answers a drop whose cached row has no deploy serving. The row alone cannot tell a
 // first deploy that is running from one that failed: both leave exactly this row, and they owe a
-// visitor opposite answers, since one is worth waiting for and the other never resolves. The site's
+// visitor opposite answers, since one is worth waiting for and the other never resolves. The drop's
 // newest deploy is what separates them, so it is read here rather than assumed, under the rule on
-// siteAtOneMoment.
+// dropAtOneMoment.
 //
 // It returns nil when it has written the answer, and a row when that row still has to be served: the
 // re-read found a deploy serving, so the cached row was simply behind. Whatever it returns, no answer
@@ -522,26 +618,26 @@ func (h *Handler) siteAtOneMoment(ctx context.Context, siteID string) (siteMomen
 // Which is exactly why the visitor is judged again here, against the row this function read. The
 // check in ServeHTTP ran on the cached row, and a cached row is only invalidated on the replica that
 // handled the write: another replica can hold a row that says public with nothing serving while the
-// store holds the same site made private with a deploy live. Serving what comes back from here on the
+// store holds the same drop made private with a deploy live. Serving what comes back from here on the
 // strength of the cached row's visibility would hand someone with no access the content, and the
 // answers written below would tell them when it was deleted or that a deploy is coming. So the
 // re-read row is asked about before anything is drawn from it, and a denial goes through refuseView,
 // the one helper the first check uses too, so the two write the same page for the same visitor.
-func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, siteID, userID string, now time.Time) *store.Site {
-	m, err := h.siteAtOneMoment(r.Context(), siteID)
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, dropID, userID string, now time.Time) *store.Drop {
+	m, err := h.dropAtOneMoment(r.Context(), dropID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		// The row itself is gone: the site was purged between the lookup that filled this replica's
+		// The row itself is gone: the drop was purged between the lookup that filled this replica's
 		// cache and now. The reaper's PurgeGrace is twice the slug cache's TTL so that this does not
 		// happen, so it is logged, and the visitor is told what is true of the name now.
-		h.log.Warn("site row is gone while its slug is still cached", "slug", slug, "site", siteID)
-		h.sites.Invalidate(slug)
+		h.log.Warn("drop row is gone while its slug is still cached", "slug", slug, "drop", dropID)
+		h.drops.Invalidate(slug)
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return nil
 	case err != nil:
 		// The store did not answer, which is a dependency failure like any other on this host and gets
-		// the same 503 rather than a page that guesses at the site's state.
-		h.log.Error("site state could not be established", "slug", slug, "site", siteID, "error", err)
+		// the same 503 rather than a page that guesses at the drop's state.
+		h.log.Error("drop state could not be established", "slug", slug, "drop", dropID, "error", err)
 		h.unavailable(w)
 		return nil
 	}
@@ -550,7 +646,7 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 	// and before the deploy is read for the holding pages: each of those says the name is taken.
 	visible, err := h.access.CanView(r.Context(), userID, m.row)
 	if err != nil {
-		h.log.Error("site access could not be decided", "slug", slug, "user", userID, "error", err)
+		h.log.Error("drop access could not be decided", "slug", slug, "user", userID, "error", err)
 		h.unavailable(w)
 		return nil
 	}
@@ -558,19 +654,19 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// The cached row is behind the store on the one field this turned on, so it is dropped: the
 		// next request for this name is decided by the row that is current, in ServeHTTP's own check,
 		// rather than repeating this pair of reads until the entry lapses.
-		h.sites.Invalidate(slug)
+		h.drops.Invalidate(slug)
 		// The refusal is written by the same helper the first check uses, on the row this function
-		// read. Two refusals of one visitor for one site must read the same, or which row a request
+		// read. Two refusals of one visitor for one drop must read the same, or which row a request
 		// happened to be decided by would show through as a different page.
 		h.refuseView(r.Context(), w, slug, userID, m.row)
 		return nil
 	}
 	if rowSettles(m.row, now) {
-		// The cached row was behind: this one has a deploy serving, or the site has been deleted or has
+		// The cached row was behind: this one has a deploy serving, or the drop has been deleted or has
 		// expired since. The stale entry is dropped, so the next request for this slug resolves with
 		// the row that is current rather than repeating this pair of reads, and the answer is this
 		// row's own.
-		h.sites.Invalidate(slug)
+		h.drops.Invalidate(slug)
 		if h.answerFromRow(w, slug, m.row, now) {
 			return nil
 		}
@@ -580,10 +676,10 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 	// one moment and the deploy can be judged.
 	switch {
 	case m.newest == nil:
-		// No deploy row at all. The deploy path cannot produce this, since a site and its first deploy
+		// No deploy row at all. The deploy path cannot produce this, since a drop and its first deploy
 		// are written in one transaction, so it is named rather than explained away, and logged for
 		// whoever has to explain it: the page carries no refresh, so this is a line per visit.
-		h.log.Warn("site has no deploy on record and nothing serving", "slug", slug, "site", siteID)
+		h.log.Warn("drop has no deploy on record and nothing serving", "slug", slug, "drop", dropID)
 		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
 	case m.newest.Status == store.DeployPending, m.newest.Status == store.DeployLive:
 		// Pending is a deploy in flight, which is what this state almost always is. Live with nothing
@@ -607,27 +703,37 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, s
 		// superseded by a newer one, so a superseded deploy being the newest is a contradiction. The
 		// page says the server cannot tell, which is the truth, rather than guessing at which side of
 		// the contradiction to believe.
-		h.log.Warn("site has no deploy serving and its newest deploy explains neither", "slug", slug,
-			"site", siteID, "deploy", m.newest.ID, "status", m.newest.Status)
+		h.log.Warn("drop has no deploy serving and its newest deploy explains neither", "slug", slug,
+			"drop", dropID, "deploy", m.newest.ID, "status", m.newest.Status)
 		h.publishingPage(w, PublishingData{Slug: slug, State: UnknownDeploy})
 	}
 	return nil
 }
 
-// unavailable is every 503 a site host gives: the authenticator, the store or the bucket did not
+// unavailable is every 503 a drop host gives: the authenticator, the store or the bucket did not
 // answer. Retry-After is short because these are transient by nature and the browser is a person
 // waiting. Each caller logs the cause, and none of it reaches the page: a driver's error names what
 // this server is made of and tells a visitor nothing they can act on.
+// unavailableFor is unavailable on a static path and its problem on a platform path.
+func (h *Handler) unavailableFor(w http.ResponseWriter, r *http.Request, platformPath bool) {
+	if !platformPath {
+		h.unavailable(w)
+		return
+	}
+	w.Header().Set("Retry-After", "5")
+	WriteProblem(w, r, http.StatusServiceUnavailable, "Temporarily unavailable", "The drop could not be read right now. Try again in a moment.")
+}
+
 func (h *Handler) unavailable(w http.ResponseWriter) {
 	w.Header().Set("Referrer-Policy", referrerPolicy)
 	w.Header().Set("Retry-After", "5")
 	RenderError(w, ErrorData{Status: http.StatusServiceUnavailable, Title: "Temporarily unavailable",
-		Detail: "The site could not be read right now. Try again in a moment.", DashboardURL: h.cfg.DashboardURL})
+		Detail: "The drop could not be read right now. Try again in a moment.", DashboardURL: h.cfg.DashboardURL})
 }
 
 // reasonOf turns a soft-deleted row's reason into the page's. failed_first_deploy is its own answer
 // rather than a deletion: the row is removed by the deploy service or the janitor after a first
-// deploy failed, nobody deleted the site, and telling a visitor it was deleted on that timestamp
+// deploy failed, nobody deleted the drop, and telling a visitor it was deleted on that timestamp
 // reports an act no one performed.
 func reasonOf(deletedReason string) string {
 	switch deletedReason {
@@ -758,4 +864,153 @@ func (h *Handler) cacheMiss() {
 	if h.metrics != nil {
 		h.metrics.CacheMiss("object")
 	}
+}
+
+// servePlatform is the branch every /_dropshelf/ path takes once the visitor is authenticated and
+// may view the drop (design section 5.1). It answers problems where the static branch answers
+// pages: a deleted or expired drop is a 404 with the reason in detail, and on a version host a
+// non-editor, or a version that does not exist, is a 404 too, since a script cannot read a page.
+func (h *Handler) servePlatform(w http.ResponseWriter, r *http.Request, p *auth.Principal, slug string, drop *store.Drop, now time.Time) {
+	if h.platform == nil {
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+		return
+	}
+	switch {
+	case drop.DeletedAt != nil:
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "This drop was "+reasonOf(drop.DeletedReason)+" on "+drop.DeletedAt.Format(time.RFC1123)+".")
+		return
+	case expired(drop, now):
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "This drop expired on "+drop.ExpiresAt.Format(time.RFC1123)+".")
+		return
+	}
+	// Whether the visitor may edit decides two things only: a version host, and a change to another
+	// member's document. Every other request is answered without asking, so reads and creates cost
+	// no grants query and keep working through a grants-table outage.
+	version := PreviewVersionFromContext(r.Context())
+	editor := false
+	if version > 0 || r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+		var err error
+		if editor, err = h.access.CanEdit(r.Context(), p.UserID, drop); err != nil {
+			h.log.Error("platform edit access could not be decided", "slug", slug, "user", p.UserID, "error", err)
+			h.platform.storeFailure(w, r, err)
+			return
+		}
+	}
+	preview := false
+	deployID := ""
+	if drop.CurrentDeployID != nil {
+		deployID = *drop.CurrentDeployID
+	}
+	if version > 0 {
+		if !editor {
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+			return
+		}
+		dep, ok, err := h.previewable(r.Context(), drop, version)
+		if err != nil {
+			h.log.Error("preview deploy could not be read", "slug", slug, "version", version, "error", err)
+			h.platform.storeFailure(w, r, err)
+			return
+		}
+		if !ok {
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
+			return
+		}
+		preview = true
+		deployID = dep.ID
+	}
+	userID := p.UserID
+	pr := platformRequest{drop: drop, principal: *p, editor: editor, preview: preview, deployID: deployID}
+	pr.check = func(ctx context.Context) StreamVerdict {
+		now := h.now()
+		if v := h.visitor.StreamCheck(ctx, r, now); v != StreamKeep {
+			return v
+		}
+		row, err := h.freshDrop(ctx, drop.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			return StreamRefuse
+		}
+		if err != nil {
+			return StreamUnavailable
+		}
+		if row.DeletedAt != nil || expired(row, now) {
+			return StreamRefuse
+		}
+		ok, err := h.access.CanView(ctx, userID, row)
+		if err != nil {
+			return StreamUnavailable
+		}
+		if !ok {
+			return StreamRefuse
+		}
+		if version > 0 {
+			editor, err := h.access.CanEdit(ctx, userID, row)
+			if err != nil {
+				return StreamUnavailable
+			}
+			if !editor {
+				return StreamRefuse
+			}
+			_, ok, err := h.previewable(ctx, row, version)
+			if err != nil {
+				return StreamUnavailable
+			}
+			if !ok {
+				return StreamRefuse
+			}
+		}
+		return StreamKeep
+	}
+	h.platform.serve(w, r, pr)
+}
+
+// freshDrop reads a drop's row past the slug cache, once per freshTTL (a second) per drop: the heartbeat check
+// of every stream of a drop runs it, and a tick's worth of streams share one read.
+func (h *Handler) freshDrop(ctx context.Context, dropID string) (*store.Drop, error) {
+	now := h.now()
+	h.freshMu.Lock()
+	if e, ok := h.fresh[dropID]; ok && now.Sub(e.at) < h.freshTTL {
+		h.freshMu.Unlock()
+		return e.drop, e.err
+	}
+	h.freshMu.Unlock()
+	drop, err := h.rows.Drop(ctx, dropID)
+	if err == nil && drop == nil {
+		err = errors.New("serve: drop reader answered with no drop and no error")
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, err // not memoised: an outage is retried on the next tick
+	}
+	h.freshMu.Lock()
+	if h.fresh == nil {
+		h.fresh = map[string]freshEntry{}
+	}
+	h.fresh[dropID] = freshEntry{drop: drop, err: err, at: now}
+	h.freshMu.Unlock()
+	return drop, err
+}
+
+type freshEntry struct {
+	drop *store.Drop
+	err  error
+	at   time.Time
+}
+
+// frameAncestors is the policy every drop host answer carries: the drop may frame itself, and the
+// dashboard may frame it, which is how the viewer shows a drop. Every drop shares a site
+// with every other drop and with the dashboard, so the visitor cookie reaches a frame from any of
+// them, and without this a member's drop could frame a restricted drop with the reader's access and
+// lay a page over it. The dashboard's host is allowed on any port: a development dashboard served on
+// another port of the same host frames drops too, and whoever runs a port on that host runs the
+// dashboard. With no dashboard address, only the drop itself.
+func frameAncestors(dashboard string) string {
+	u, err := url.Parse(dashboard)
+	if dashboard == "" || err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "frame-ancestors 'self'"
+	}
+	host := u.Hostname()
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]" // an IPv6 literal, which Hostname returns without its brackets
+	}
+	return "frame-ancestors 'self' " + u.Scheme + "://" + host + ":*"
 }

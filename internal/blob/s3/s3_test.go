@@ -113,11 +113,11 @@ func TestHealthRefusesAnEndpointThatIsNotTheBuckets(t *testing.T) {
 func TestPrefixIsTransparent(t *testing.T) {
 	s := open(t).(*Store)
 	ctx := context.Background()
-	require.NoError(t, s.Put(ctx, "sites/a/b/x.txt", strings.NewReader("hi"), 2, blob.PutOptions{ContentType: "text/plain"}))
+	require.NoError(t, s.Put(ctx, "drops/a/b/x.txt", strings.NewReader("hi"), 2, blob.PutOptions{ContentType: "text/plain"}))
 	var keys []string
-	require.NoError(t, s.List(ctx, "sites/a/", func(i blob.Info) error { keys = append(keys, i.Key); return nil }))
-	require.Equal(t, []string{"sites/a/b/x.txt"}, keys)
-	require.Equal(t, s.prefix+"sites/a/b/x.txt", s.full("sites/a/b/x.txt"))
+	require.NoError(t, s.List(ctx, "drops/a/", func(i blob.Info) error { keys = append(keys, i.Key); return nil }))
+	require.Equal(t, []string{"drops/a/b/x.txt"}, keys)
+	require.Equal(t, s.prefix+"drops/a/b/x.txt", s.full("drops/a/b/x.txt"))
 }
 
 // nonSeekable hides r's Seek method, if it has one, so Put takes its buffering path.

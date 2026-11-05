@@ -13,6 +13,34 @@ import (
 //go:embed migrations/*.sql
 var migrationFS embed.FS
 
+// migration is one embedded file and the version its name begins with.
+type migration struct {
+	version int
+	name    string
+}
+
+// migrations lists the embedded files in the order they apply, which is the order of their names.
+func migrations() ([]migration, error) {
+	entries, err := migrationFS.ReadDir("migrations")
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	sort.Strings(names)
+	out := make([]migration, 0, len(names))
+	for _, name := range names {
+		version, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
+		if err != nil {
+			return nil, fmt.Errorf("postgres: migration %s: bad version prefix", name)
+		}
+		out = append(out, migration{version: version, name: name})
+	}
+	return out, nil
+}
+
 // advisoryLockKey is an arbitrary constant every replica agrees on, so they all queue on the same
 // lock. It is taken with pg_advisory_xact_lock, which Postgres releases when the transaction ends.
 const advisoryLockKey int64 = 7401563
@@ -51,20 +79,12 @@ func (d *DB) Migrate(ctx context.Context) error {
 	if _, err := tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL)`); err != nil {
 		return fmt.Errorf("postgres: migrations table: %w", err)
 	}
-	entries, err := migrationFS.ReadDir("migrations")
+	files, err := migrations()
 	if err != nil {
 		return err
 	}
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		version, err := strconv.Atoi(strings.SplitN(name, "_", 2)[0])
-		if err != nil {
-			return fmt.Errorf("postgres: migration %s: bad version prefix", name)
-		}
+	for _, m := range files {
+		version, name := m.version, m.name
 		var exists int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = $1`, version).Scan(&exists); err != nil {
 			return err
@@ -87,4 +107,29 @@ func (d *DB) Migrate(ctx context.Context) error {
 		return fmt.Errorf("postgres: commit: %w", err)
 	}
 	return nil
+}
+
+// SchemaVersion reads schema_migrations without creating it, so it can be asked of a schema that
+// was never migrated, and takes no advisory lock. to_regclass resolves the name through search_path
+// the way Migrate's unqualified statements do, and answers NULL rather than failing when the table
+// is not there.
+func (d *DB) SchemaVersion(ctx context.Context) (applied, known int, err error) {
+	files, err := migrations()
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(files) > 0 {
+		known = files[len(files)-1].version
+	}
+	var exists bool
+	if err := d.q.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists); err != nil {
+		return 0, 0, fmt.Errorf("postgres: schema version: %w", err)
+	}
+	if !exists {
+		return 0, known, nil
+	}
+	if err := d.q.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&applied); err != nil {
+		return 0, 0, fmt.Errorf("postgres: schema version: %w", err)
+	}
+	return applied, known, nil
 }

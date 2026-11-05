@@ -10,7 +10,7 @@ vi.mock('../lib/zip', () => ({ zipFiles: vi.fn() }))
 
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { Site } from '../api/types'
+import type { Drop } from '../api/types'
 import { summarize } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 import { useDeployFlow } from './useDeployFlow'
@@ -19,7 +19,7 @@ let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
 
 const files = summarize([{ path: 'index.html', file: new File(['x'], 'index.html') }])
-const site: Site = { slug: 'lunch', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false }, retention: '7d', expiresAt: null, currentDeploy: null, createdAt: '', updatedAt: '' }
+const drop: Drop = { name: null, description: null, slug: 'lunch', type: 'site', url: 'https://lunch.drop.example.com', owner: { id: 'A', email: 'a', name: 'A' }, visibility: 'public', role: 'owner' as const, social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 }, retention: '7d', expiresAt: null, currentDeploy: null, waitingVersion: null, createdAt: '', updatedAt: '' }
 
 /** FakeXHR is the production client's own view of XMLHttpRequest and nothing more. */
 class FakeXHR {
@@ -44,12 +44,12 @@ class FakeXHR {
   }
 }
 
-/** lookup is what the stubbed fetch answers for GET /api/v1/sites/lunch. */
+/** lookup is what the stubbed fetch answers for GET /api/v1/drops/lunch. */
 let lookup: () => Promise<Response>
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  lookup = () => Promise.resolve(new Response(JSON.stringify(site)))
+  lookup = () => Promise.resolve(new Response(JSON.stringify(drop)))
   vi.mocked(zipFiles).mockResolvedValue(new Blob(['zip'], { type: 'application/zip' }))
   FakeXHR.last = null
   vi.stubGlobal('XMLHttpRequest', FakeXHR)
@@ -61,7 +61,7 @@ beforeEach(() => {
       // could look like it worked.
       if (init?.signal?.aborted) return Promise.reject(new DOMException('The operation was aborted.', 'AbortError'))
       const path = String(input).split('?')[0]
-      if (path === '/api/v1/sites/lunch') return lookup()
+      if (path === '/api/v1/drops/lunch') return lookup()
       return Promise.resolve(new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }))
     }),
   )
@@ -95,7 +95,7 @@ test('a real cancel after the archive was sent is reported rather than lost with
   expect(FakeXHR.last!.aborted).toBe(true)
   // And the question the cancel raised was actually asked, of a server that could still answer.
   await waitFor(() => expect(result.current.phase).toMatchObject({ lookup: { state: 'present' } }))
-  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain('/api/v1/sites/lunch')
+  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).toContain('/api/v1/drops/lunch')
 })
 
 // The ordinary cancel keeps its meaning, from the same client and the same button: with bytes still
@@ -105,7 +105,7 @@ test('a real cancel with bytes still to send returns to idle and asks nothing', 
   act(() => FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 40, total: 100 }))
   act(() => result.current.cancel())
   await waitFor(() => expect(result.current.phase.name).toBe('idle'))
-  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).not.toContain('/api/v1/sites/lunch')
+  expect(vi.mocked(fetch).mock.calls.map((c) => String(c[0]))).not.toContain('/api/v1/drops/lunch')
 })
 
 test('a 202 whose body is not a deploy is an acceptance, not a type error', async () => {
@@ -121,10 +121,10 @@ test('a 202 whose body is not a deploy is an acceptance, not a type error', asyn
 })
 
 // The same defect one answer later. The lookup read the owner off whatever came back, so a 200 that
-// is not a site landed in the failed arm with a type error as the reason the reader is shown for a
+// is not a drop landed in the failed arm with a type error as the reason the reader is shown for a
 // name that could not be checked: an honest state under a sentence about the wrong thing. The state
 // is unchanged and the reason now says what happened.
-test('a 200 that is not a site is a lookup this page could not read, not a type error', async () => {
+test('a 200 that is not a drop is a lookup this page could not read, not a type error', async () => {
   lookup = () => Promise.resolve(new Response(JSON.stringify({ ok: true })))
   const { result } = await started('lunch')
   act(() => FakeXHR.last!.upload.onload!())
@@ -132,6 +132,6 @@ test('a 200 that is not a site is a lookup this page could not read, not a type 
   await waitFor(() => expect(result.current.phase).toMatchObject({ name: 'unconfirmed', lookup: { state: 'failed' } }))
   const phase = result.current.phase
   if (phase.name !== 'unconfirmed' || phase.lookup.state !== 'failed') throw new Error('the lookup did not fail')
-  expect(phase.lookup.reason).toBe('The server answered with something this page could not read as a site.')
+  expect(phase.lookup.reason).toBe('The server answered with something this page could not read as a drop.')
   expect(phase.lookup.reason).not.toMatch(/undefined|Cannot read propert/i)
 })

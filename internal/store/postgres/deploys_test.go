@@ -15,17 +15,17 @@ import (
 
 func ptr[T any](v T) *T { return &v }
 
-// seedUserAndSite creates the two rows a deploy references, through the store, so the fixture goes
+// seedUserAndDrop creates the two rows a deploy references, through the store, so the fixture goes
 // through the same writes production does rather than through SQL of its own.
-func seedUserAndSite(t *testing.T, s store.Store) (*store.User, *store.Site) {
+func seedUserAndDrop(t *testing.T, s store.Store) (*store.User, *store.Drop) {
 	t.Helper()
 	ctx := context.Background()
 	now := time.Now().UTC()
 	u := &store.User{ID: "U-1", Email: "two-indexes@example.com", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, s.Users().Create(ctx, u))
-	site := &store.Site{ID: "S-1", Slug: "two-indexes", OwnerID: u.ID, CreatedAt: now, UpdatedAt: now}
-	require.NoError(t, s.Sites().Create(ctx, site))
-	return u, site
+	drop := &store.Drop{Type: store.TypeSite, ID: "S-1", Slug: "two-indexes", OwnerID: u.ID, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, s.Drops().Create(ctx, drop))
+	return u, drop
 }
 
 // The two indexes must not collapse into one error. Both halves use errors the database really
@@ -36,13 +36,13 @@ func TestCreateTellsTheTwoUniqueIndexesApart(t *testing.T) {
 	// open(t) is declared in this package and returns store.Store; the concrete type is *DB, whose
 	// unexported db field is reachable from inside the package.
 	st := open(t)
-	// open(t) in this package does not register cleanup, unlike storetest's openStore, so the pool
+	// open(t) in this package does not register cleanup, unlike the conformance suite's openStore, so the pool
 	// would stay open for the rest of the package's tests.
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	d := st.(*DB)
-	u, site := seedUserAndSite(t, st)
+	u, drop := seedUserAndDrop(t, st)
 
-	first := &store.Deploy{ID: "D-1", SiteID: site.ID, Status: store.DeployPending, Source: "api",
+	first := &store.Deploy{ID: "D-1", DropID: drop.ID, Status: store.DeployPending, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC(), LeaseUntil: ptr(time.Now().UTC().Add(time.Minute))}
 	require.NoError(t, st.Deploys().Create(ctx, first))
 	require.Equal(t, 1, first.Version)
@@ -55,13 +55,13 @@ func TestCreateTellsTheTwoUniqueIndexesApart(t *testing.T) {
 	// A real version collision, captured raw from the database and put through the same translation
 	// Create uses. Raw SQL because Create assigns the number itself, so only a direct insert can
 	// name one that is already taken.
-	_, raw := d.db.ExecContext(ctx, `INSERT INTO deploys (id, site_id, status, file_count, total_bytes,
+	_, raw := d.db.ExecContext(ctx, `INSERT INTO deploys (id, drop_id, status, file_count, total_bytes,
 		source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version)
 		VALUES ('D-3', $1, 'failed', 0, 0, 'api', $2, NULL, $3, NULL, NULL, NULL, NULL, 1)`,
-		site.ID, u.ID, ms(time.Now().UTC()))
+		drop.ID, u.ID, ms(time.Now().UTC()))
 	require.Error(t, raw)
 
-	got := createDeployErr(raw, site.ID)
+	got := createDeployErr(raw, drop.ID)
 	require.ErrorContains(t, got, "deploy version conflict", "the raw insert has to be the version index firing, or this test proves nothing")
 	require.Error(t, got)
 	require.NotErrorIs(t, got, store.ErrConflict,
@@ -97,17 +97,17 @@ func TestCreateTellsTheTwoUniqueIndexesApart(t *testing.T) {
 // Both attempts are made to collide, on purpose and deterministically: the version under test is not
 // whether a race is retried, which TestCreateRetriesTheVersionItLost already runs, but which error a
 // failing retry produces. The insert names version 1, which the deploy above already holds, so it
-// can only ever fail on deploys_site_version.
+// can only ever fail on deploys_drop_version.
 func TestRetryKeepsTheOriginalConflictInsideATransaction(t *testing.T) {
 	ctx := context.Background()
 	st := open(t)
 	t.Cleanup(func() { require.NoError(t, st.Close()) })
 	d := st.(*DB)
-	u, site := seedUserAndSite(t, st)
+	u, drop := seedUserAndDrop(t, st)
 
 	// Failed rather than pending, so deploys_one_pending is free and the version index is the only
 	// one the attempts below can trip.
-	first := &store.Deploy{ID: "D-1", SiteID: site.ID, Status: store.DeployFailed, Source: "api",
+	first := &store.Deploy{ID: "D-1", DropID: drop.ID, Status: store.DeployFailed, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC()}
 	require.NoError(t, st.Deploys().Create(ctx, first))
 	require.Equal(t, 1, first.Version)
@@ -119,10 +119,10 @@ func TestRetryKeepsTheOriginalConflictInsideATransaction(t *testing.T) {
 	attempts := 0
 	takeVersionOne := func() error {
 		attempts++
-		_, err := tx.ExecContext(ctx, `INSERT INTO deploys (id, site_id, status, file_count, total_bytes,
+		_, err := tx.ExecContext(ctx, `INSERT INTO deploys (id, drop_id, status, file_count, total_bytes,
 			source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version)
 			VALUES ($1, $2, 'failed', 0, 0, 'api', $3, NULL, $4, NULL, NULL, NULL, NULL, 1)`,
-			fmt.Sprintf("D-retry-%d", attempts), site.ID, u.ID, ms(time.Now().UTC()))
+			fmt.Sprintf("D-retry-%d", attempts), drop.ID, u.ID, ms(time.Now().UTC()))
 		return err
 	}
 
@@ -133,14 +133,14 @@ func TestRetryKeepsTheOriginalConflictInsideATransaction(t *testing.T) {
 	require.ErrorAs(t, err, &pg)
 	require.Equal(t, "23505", pg.Code,
 		"the retry has to report the violation it hit, not 25P02 from a transaction the first attempt aborted")
-	require.Equal(t, "deploys_site_version", pg.ConstraintName)
+	require.Equal(t, "deploys_drop_version", pg.ConstraintName)
 	require.True(t, isVersionConflict(err), "which is what keeps the translation working at all")
-	require.ErrorContains(t, createDeployErr(err, site.ID), "deploy version conflict")
+	require.ErrorContains(t, createDeployErr(err, drop.ID), "deploy version conflict")
 
 	// The rollback to the savepoint is also what leaves the transaction able to do anything after the
 	// second failure. An aborted one refuses this read.
 	var n int
-	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE site_id = $1`, site.ID).Scan(&n))
+	require.NoError(t, tx.QueryRowContext(ctx, `SELECT count(*) FROM deploys WHERE drop_id = $1`, drop.ID).Scan(&n))
 	require.Equal(t, 1, n, "and neither failed attempt left a row behind")
 }
 
@@ -162,9 +162,9 @@ func TestCreateRetriesTheVersionItLost(t *testing.T) {
 	d := st.(*DB)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	u, site := seedUserAndSite(t, st)
+	u, drop := seedUserAndDrop(t, st)
 
-	first := &store.Deploy{ID: "D-1", SiteID: site.ID, Status: store.DeployFailed, Source: "api",
+	first := &store.Deploy{ID: "D-1", DropID: drop.ID, Status: store.DeployFailed, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC()}
 	require.NoError(t, st.Deploys().Create(ctx, first))
 	require.Equal(t, 1, first.Version)
@@ -175,14 +175,14 @@ func TestCreateRetriesTheVersionItLost(t *testing.T) {
 	defer func() { _ = tx.Rollback() }() // a no-op once the commit below has run
 	var winner int
 	require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&winner))
-	_, err = tx.ExecContext(ctx, `INSERT INTO deploys (id, site_id, status, file_count, total_bytes,
+	_, err = tx.ExecContext(ctx, `INSERT INTO deploys (id, drop_id, status, file_count, total_bytes,
 		source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version)
 		VALUES ('D-2', $1, 'failed', 0, 0, 'api', $2, NULL, $3, NULL, NULL, NULL, NULL, 2)`,
-		site.ID, u.ID, ms(time.Now().UTC()))
+		drop.ID, u.ID, ms(time.Now().UTC()))
 	require.NoError(t, err)
 
 	// The loser reads MAX = 1, picks 2, and stops on the winner's index entry.
-	loser := &store.Deploy{ID: "D-3", SiteID: site.ID, Status: store.DeployPending, Source: "api",
+	loser := &store.Deploy{ID: "D-3", DropID: drop.ID, Status: store.DeployPending, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC(), LeaseUntil: ptr(time.Now().UTC().Add(time.Minute))}
 	done := make(chan error, 1)
 	go func() { done <- st.Deploys().Create(ctx, loser) }()
@@ -227,11 +227,11 @@ func TestCreateRetriesTheVersionItLostInsideATransaction(t *testing.T) {
 	d := st.(*DB)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	u, site := seedUserAndSite(t, st)
+	u, drop := seedUserAndDrop(t, st)
 
 	// Failed rather than pending, so deploys_one_pending stays free and the loser below reaches the
 	// version race instead of being refused before it.
-	first := &store.Deploy{ID: "D-1", SiteID: site.ID, Status: store.DeployFailed, Source: "api",
+	first := &store.Deploy{ID: "D-1", DropID: drop.ID, Status: store.DeployFailed, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC()}
 	require.NoError(t, st.Deploys().Create(ctx, first))
 	require.Equal(t, 1, first.Version)
@@ -242,15 +242,15 @@ func TestCreateRetriesTheVersionItLostInsideATransaction(t *testing.T) {
 	defer func() { _ = tx.Rollback() }() // a no-op once the commit below has run
 	var winner int
 	require.NoError(t, tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&winner))
-	_, err = tx.ExecContext(ctx, `INSERT INTO deploys (id, site_id, status, file_count, total_bytes,
+	_, err = tx.ExecContext(ctx, `INSERT INTO deploys (id, drop_id, status, file_count, total_bytes,
 		source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version)
 		VALUES ('D-2', $1, 'failed', 0, 0, 'api', $2, NULL, $3, NULL, NULL, NULL, NULL, 2)`,
-		site.ID, u.ID, ms(time.Now().UTC()))
+		drop.ID, u.ID, ms(time.Now().UTC()))
 	require.NoError(t, err)
 
 	// The loser reads MAX = 1, picks 2, and stops on the winner's index entry, all inside its own
 	// transaction.
-	loser := &store.Deploy{ID: "D-3", SiteID: site.ID, Status: store.DeployPending, Source: "api",
+	loser := &store.Deploy{ID: "D-3", DropID: drop.ID, Status: store.DeployPending, Source: "api",
 		CreatedBy: u.ID, CreatedAt: time.Now().UTC(), LeaseUntil: ptr(time.Now().UTC().Add(time.Minute))}
 	done := make(chan error, 1)
 	go func() {

@@ -1,4 +1,0 @@
-# The postgres shape is the chart's default. This file exists so the render gate names its shapes
-# the way the overlays do, and so a default that drifts from the shape is caught here.
-persistence:
-  enabled: false

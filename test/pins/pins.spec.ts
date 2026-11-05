@@ -1,0 +1,437 @@
+import { test, expect, type Frame, type Page } from '@playwright/test'
+
+// The pin script (internal/serve/pins_assets/pins.js) against the stand-in dashboard in dash/ and the
+// drop fixtures in drop/, served by server.mjs (design 2026-10-24 sections 6 and 14). Pages load with
+// ?od-test=1, which opens the script's shadow root so a test can measure pins where they are drawn.
+
+declare global {
+  interface Window {
+    // The stand-in dashboard's recorder, dash/index.html.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    dash: any
+  }
+}
+
+const DROP = 'http://127.0.0.1:7112'
+
+type Spec = { id: string; number?: number; resolved?: boolean; selector: string; tag: string; text: string; point?: { x: number; y: number } }
+const spec = (s: Spec) => ({ number: 1, resolved: false, ...s })
+
+function withTest(path: string) {
+  const [p, hash] = path.split('#')
+  return p + (p.includes('?') ? '&' : '?') + 'od-test=1' + (hash === undefined ? '' : '#' + hash)
+}
+
+async function open(page: Page, path: string): Promise<Frame> {
+  if (!page.url().startsWith('http://localhost:7111')) await page.goto('/')
+  await page.evaluate((p) => window.dash.open(p), withTest(path))
+  await expect.poll(() => page.evaluate(() => window.dash.ready), { timeout: 3_000 }).not.toBeNull()
+  return page.frames().find((f) => f.url().startsWith(DROP))!
+}
+
+const pins = (page: Page, list: Spec[]) => page.evaluate((l) => window.dash.pins(l), list.map(spec))
+const located = (page: Page) => page.evaluate(() => window.dash.located as { id: string; found: boolean; visible: boolean }[] | null)
+
+/** The page coordinates of an element inside the frame's centre, for a click the page cannot see coming. */
+async function centre(page: Page, frame: Frame, selector: string) {
+  const box = (await frame.locator(selector).first().boundingBox())!
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+/**
+ * How far each pin is from where it belongs, after two animation frames: a marker sits inside its
+ * element's top right corner, 4px in from the right edge and 4px below the top.
+ */
+function drift(frame: Frame, selectors: Record<string, string>) {
+  return frame.evaluate(async (sels) => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    let worst = 0
+    for (const [id, sel] of Object.entries(sels)) {
+      const d = host.shadowRoot!.querySelector(`.pin[data-id="${id}"]`)
+      if (!d) return Infinity
+      const e = document.querySelector(sel)!.getBoundingClientRect()
+      const p = d.getBoundingClientRect()
+      worst = Math.max(worst, Math.abs(p.right - (e.right - 4)), Math.abs(p.top - (e.top + 4)))
+    }
+    return worst
+  }, selectors)
+}
+
+test('handshake answers within 2 seconds with the page key', async ({ page }) => {
+  await open(page, '/')
+  const ready = await page.evaluate(() => window.dash.ready)
+  expect(ready.path).toBe('/')
+  expect(ready.width).toBe(900)
+  expect(ready.height).toBeGreaterThan(1800)
+  expect(await page.evaluate(() => window.dash.readyMs)).toBeLessThan(2_000)
+})
+
+test('page keys', async ({ page }) => {
+  await open(page, '/index.html')
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/')
+  const frame = await open(page, '/spa#/a')
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/spa#/a')
+  await frame.locator('#to-b').click()
+  await expect.poll(() => page.evaluate(() => window.dash.navigated)).toContain('/spa#/b')
+  await frame.locator('#push').click()
+  await expect.poll(() => page.evaluate(() => window.dash.navigated)).toContain('/spa/other')
+})
+
+test('a page key keeps a name that only ends in index.html, and a dashboard address with a path still answers', async ({ page }) => {
+  await open(page, '/reindex.html')
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/reindex.html')
+  await open(page, '/pathy')
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/pathy')
+})
+
+test('a page key that would be over 1024 bytes leaves out its route', async ({ page }) => {
+  await open(page, '/spa#/' + 'x'.repeat(1100))
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/spa')
+})
+
+test('pins and the outline never widen the page', async ({ page }) => {
+  const frame = await open(page, '/')
+  const before = await frame.evaluate(() => document.documentElement.scrollWidth)
+  // The last pin's spot is the bottom right corner of the page, where a marker hanging from it would
+  // reach past the page: it is held inside instead.
+  await pins(page, [
+    { id: 'main', selector: 'body > main', tag: 'main', text: '' },
+    { id: 'title', selector: '#title', tag: 'b', text: 'Sales dashboard' },
+    { id: 'corner', selector: 'body > main', tag: 'main', text: '', point: { x: 1, y: 1 } },
+  ])
+  await expect.poll(async () => (await located(page))?.map((r) => r.visible)).toEqual([true, true, true])
+  const height = await frame.evaluate(() => document.documentElement.scrollHeight)
+  await page.evaluate(() => window.dash.mode(true))
+  const box = (await frame.locator('main').boundingBox())!
+  await page.mouse.move(box.x + box.width - 3, box.y + 3)
+  await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  expect(await frame.evaluate(() => document.documentElement.scrollWidth)).toBe(before)
+  expect(await frame.evaluate(() => document.documentElement.scrollHeight)).toBe(height)
+})
+
+test('over text a caret sits between the characters, and a pick there hangs the pin from the foot of the line', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => window.dash.mode(true))
+  const shadow = () => frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const c = host.shadowRoot!.querySelector('.caret') as HTMLElement
+    const r = c.getBoundingClientRect()
+    return { shown: getComputedStyle(c).display !== 'none', x: r.left + r.width / 2, top: r.top, bottom: r.bottom }
+  })
+  // Into the word "campaign": the caret falls on a boundary between two of its letters, on its line.
+  const f = (await page.locator('#f').boundingBox())!
+  const word = await frame.evaluate(() => {
+    const t = document.querySelector('.legend')!.firstChild as Text
+    const i = t.data.indexOf('campaign')
+    const range = document.createRange()
+    const edges: number[] = []
+    for (let k = i; k <= i + 8; k++) {
+      range.setStart(t, k)
+      range.setEnd(t, k)
+      edges.push(range.getBoundingClientRect().left)
+    }
+    const line = document.querySelector('.legend')!.getClientRects()[0]
+    return { edges, top: line.top, bottom: line.bottom, x: (edges[3] + edges[4]) / 2 + 1 }
+  })
+  await page.mouse.move(f.x + word.x, f.y + (word.top + word.bottom) / 2)
+  await expect.poll(async () => (await shadow()).shown).toBe(true)
+  const c = await shadow()
+  expect(Math.min(...word.edges.map((e) => Math.abs(e - c.x)))).toBeLessThan(1.5)
+  // Away from any text, below the chart's labels, there is no caret.
+  const bar = await centre(page, frame, '.bar >> nth=3')
+  await page.mouse.move(bar.x, bar.y)
+  await expect.poll(async () => (await shadow()).shown).toBe(false)
+
+  await page.mouse.move(f.x + word.x, f.y + (word.top + word.bottom) / 2)
+  await expect.poll(async () => (await shadow()).shown).toBe(true)
+  const at = await shadow()
+  await page.mouse.click(f.x + word.x, f.y + (word.top + word.bottom) / 2)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  expect((await shadow()).shown).toBe(false)
+  const tip = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const r = host.shadowRoot!.querySelector('.draft')!.getBoundingClientRect()
+    return { x: r.left, y: r.top }
+  })
+  expect(Math.abs(tip.x - at.x)).toBeLessThan(1.5)
+  expect(Math.abs(tip.y - at.bottom)).toBeLessThan(1.5)
+})
+
+test('a pin with a point has its tip on that spot of its element, at any width', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [{ id: 'mar', selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar', point: { x: 0.25, y: 0.75 } }])
+  await expect.poll(async () => (await located(page))?.[0]?.visible).toBe(true)
+  const off = () => frame.evaluate(async () => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const p = host.shadowRoot!.querySelector('.pin')!.getBoundingClientRect()
+    const e = document.querySelector('#chart > div:nth-of-type(3)')!.getBoundingClientRect()
+    return Math.max(Math.abs(p.left - (e.left + 0.25 * e.width)), Math.abs(p.top - (e.top + 0.75 * e.height)))
+  })
+  expect(await off()).toBeLessThan(1)
+  await page.evaluate(() => (document.querySelector('#f') as HTMLIFrameElement).style.width = '600px')
+  await expect.poll(off).toBeLessThan(1)
+})
+
+test('the outline jumps to the first element hovered and glides to the next', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => window.dash.mode(true))
+  const gap = (sel: string) => frame.evaluate(async (q) => {
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const o = host.shadowRoot!.querySelector('.outline')!.getBoundingClientRect()
+    const e = document.querySelector(q)!.getBoundingClientRect()
+    return Math.abs(o.left - e.left) + Math.abs(o.top - e.top)
+  }, sel)
+  // Two elements in the page's flow: between a sticky element and one in the flow the outline jumps.
+  const jan = await centre(page, frame, '.bar >> nth=0')
+  await page.mouse.move(jan.x, jan.y)
+  expect(await gap('#chart > div:nth-of-type(1)')).toBeLessThan(1)
+  const legend = await centre(page, frame, '.legend')
+  await page.mouse.move(legend.x, legend.y)
+  expect(await gap('.legend')).toBeGreaterThan(1)
+  await expect.poll(() => gap('.legend')).toBeLessThan(1)
+
+  // On a sticky header the outline follows the element every frame, so it does not glide there:
+  // from the title to Q3 it is in place at once.
+  const title = await centre(page, frame, '#title')
+  await page.mouse.move(title.x, title.y)
+  expect(await gap('#title')).toBeLessThan(1)
+  const q3 = await centre(page, frame, 'header > span')
+  await page.mouse.move(q3.x, q3.y)
+  expect(await gap('header > span')).toBeLessThan(1)
+})
+
+test('a pick on an element with a very long id still gives a selector the server takes', async ({ page }) => {
+  const frame = await open(page, '/long')
+  await page.evaluate(() => window.dash.mode(true))
+  const p = await centre(page, frame, 'p')
+  await page.mouse.click(p.x, p.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  const { selector } = (await page.evaluate(() => window.dash.picked))[0].anchor
+  expect(selector).toBe('body > main > p')
+})
+
+test('a pin whose element leaves the page is reported as not found', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [{ id: 'deep', selector: '#deep', tag: 'p', text: 'Footnote far down the page' }])
+  await expect.poll(async () => (await located(page))?.[0]?.found).toBe(true)
+  await frame.evaluate(() => document.getElementById('deep')!.remove())
+  await expect.poll(async () => (await located(page))?.[0]?.found).toBe(false)
+})
+
+test('picking returns a short selector and the text, and the click does not reach the page', async ({ page }) => {
+  const frame = await open(page, '/')
+  await page.evaluate(() => window.dash.mode(true))
+  const bar = await centre(page, frame, '.bar >> nth=2')
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(1)
+  const { anchor, at } = (await page.evaluate(() => window.dash.picked))[0]
+  expect(anchor).toMatchObject({ path: '/', selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar', width: 900 })
+  expect(anchor.box.x).toBeGreaterThan(0)
+  expect(anchor.box.x + anchor.box.w).toBeLessThanOrEqual(1)
+  expect(anchor.box.y).toBeGreaterThan(0)
+  const f = (await page.locator('#f').boundingBox())!
+  expect(Math.abs(at.left - (bar.x - f.x))).toBeLessThan(2)
+  expect(Math.abs(at.top - (bar.y - f.y))).toBeLessThan(2)
+  // The click landed in the middle of the bar, below its text, and the draft pin's tip, its top left
+  // corner, is there.
+  expect(anchor.point.x).toBeCloseTo(0.5, 1)
+  expect(anchor.point.y).toBeCloseTo(0.5, 1)
+  const tip = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const r = host.shadowRoot!.querySelector('.draft')!.getBoundingClientRect()
+    return { x: r.left, y: r.top }
+  })
+  expect(Math.abs(tip.x - (bar.x - f.x))).toBeLessThan(2)
+  expect(Math.abs(tip.y - (bar.y - f.y))).toBeLessThan(2)
+  expect(await frame.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
+
+  // A pick ends picking (design 2026-10-24 section 16): the picked element stays selected, in green
+  // with a draft pin, and the next click reaches the page instead of picking again.
+  const selection = (sel: string) => frame.evaluate((q) => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const o = host.shadowRoot!.querySelector('.outline') as HTMLElement
+    const d = host.shadowRoot!.querySelector('.draft') as HTMLElement | null
+    const r = o.getBoundingClientRect()
+    const e = document.querySelector(q)!.getBoundingClientRect()
+    return { shown: getComputedStyle(o).display !== 'none', green: o.classList.contains('sel'), draft: !!d && getComputedStyle(d).display !== 'none', off: Math.abs(r.top - e.top) + Math.abs(r.right - e.right) }
+  }, sel)
+  expect(await selection('.bar:nth-of-type(3)')).toEqual({ shown: true, green: true, draft: true, off: 0 })
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('1')
+  expect(await page.evaluate(() => window.dash.picked.length)).toBe(1)
+  // A change to the thread's pins keeps the selection.
+  await pins(page, [])
+  await frame.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))))
+  expect((await selection('.bar:nth-of-type(3)')).shown).toBe(true)
+
+  // od:mode on picks anew, and drops the old selection.
+  await page.evaluate(() => window.dash.mode(true))
+  await expect.poll(async () => (await selection('.bar:nth-of-type(3)')).green).toBe(false)
+  const legend = await centre(page, frame, '.legend')
+  await page.mouse.click(legend.x, legend.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(2)
+  expect((await page.evaluate(() => window.dash.picked))[1].anchor).toMatchObject({ selector: 'body > main > p', tag: 'p', text: 'Sales and campaign months' })
+  expect(await selection('.legend')).toEqual({ shown: true, green: true, draft: true, off: 0 })
+
+  // od:mode off drops the selection.
+  await page.evaluate(() => window.dash.mode(false))
+  await expect.poll(async () => (await selection('.legend')).shown).toBe(false)
+  await page.mouse.click(bar.x, bar.y)
+  await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('2')
+})
+
+const v1Pins: Spec[] = [
+  { id: 'bar', selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' },
+  { id: 'kpi', selector: 'body > main > div:nth-of-type(3)', tag: 'div', text: 'Churn 212' },
+  { id: 'legend', selector: 'body > main > p', tag: 'p', text: 'Sales and campaign months' },
+  { id: 'title', selector: '#title', tag: 'b', text: 'Sales dashboard' },
+  { id: 'deep', selector: '#deep', tag: 'p', text: 'Footnote far down the page' },
+  // A stale selector, but its text is on exactly one visible element of its tag.
+  { id: 'moved', selector: 'body > main > p:nth-of-type(9)', tag: 'p', text: 'Sales and campaign months' },
+  // The script's own host is never a match.
+  { id: 'ours', selector: 'dropshelf-pins', tag: 'dropshelf-pins', text: '' },
+]
+
+test('after a deploy the moved elements are found and the replaced one is not', async ({ page }) => {
+  const found = async () => Object.fromEntries((await located(page))!.map((r) => [r.id, r.found]))
+  await open(page, '/')
+  await pins(page, v1Pins)
+  await expect.poll(found).toEqual({ bar: true, kpi: true, legend: true, title: true, deep: true, moved: true, ours: false })
+  await open(page, '/?v=2')
+  await pins(page, v1Pins)
+  await expect.poll(found).toEqual({ bar: true, kpi: false, legend: true, title: true, deep: true, moved: true, ours: false })
+})
+
+test('pins stay on their element after scroll, resize and a DOM insertion, and a click on one is reported', async ({ page }) => {
+  const frame = await open(page, '/')
+  const sels = { bar: '#chart > div:nth-of-type(3)', legend: 'body > main > p', deep: '#deep' }
+  await pins(page, v1Pins.filter((p) => p.id in sels))
+  await expect.poll(() => drift(frame, sels)).toBeLessThanOrEqual(1)
+
+  const tip = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const r = host.shadowRoot!.querySelector('.pin[data-id="bar"]')!.getBoundingClientRect()
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+  })
+  const f = (await page.locator('#f').boundingBox())!
+  await page.mouse.click(f.x + tip.x, f.y + tip.y)
+  await expect.poll(() => page.evaluate(() => window.dash.clicked)).toEqual(['bar'])
+
+  await frame.evaluate(() => scrollBy(0, 300))
+  await expect.poll(() => drift(frame, sels)).toBeLessThanOrEqual(1)
+  await page.evaluate(() => window.dash.width(600))
+  await expect.poll(() => drift(frame, sels)).toBeLessThanOrEqual(1)
+  await frame.evaluate(() => {
+    const d = document.createElement('div')
+    d.style.height = '120px'
+    d.textContent = 'inserted'
+    document.querySelector('main')!.prepend(d)
+  })
+  await expect.poll(() => drift(frame, sels)).toBeLessThanOrEqual(1)
+})
+
+test('a pin on a sticky header stays with the header', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, v1Pins.filter((p) => p.id === 'title'))
+  await expect.poll(() => drift(frame, { title: '#title' })).toBeLessThanOrEqual(1)
+  for (const y of [200, 400, 600]) {
+    await frame.evaluate((dy) => scrollTo(0, dy), y)
+    await expect.poll(() => drift(frame, { title: '#title' })).toBeLessThanOrEqual(1)
+  }
+})
+
+test('focus scrolls to a pin and rings it, and a resolved pin shows a check', async ({ page }) => {
+  const frame = await open(page, '/')
+  await pins(page, [{ id: 'deep', selector: '#deep', tag: 'p', text: 'Footnote far down the page' }, { id: 'bar', resolved: true, selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' }])
+  await page.evaluate(() => window.dash.focus('deep'))
+  await expect.poll(() => frame.evaluate(() => scrollY)).toBeGreaterThan(500)
+  const look = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const pin = (id: string) => host.shadowRoot!.querySelector(`.pin[data-id="${id}"]`)!
+    return { ringed: pin('deep').classList.contains('act'), check: pin('bar').textContent, grey: pin('bar').classList.contains('done') }
+  })
+  expect(look).toEqual({ ringed: true, check: '✓', grey: true })
+})
+
+test('M and Esc reach the dashboard, and not from a field', async ({ page }) => {
+  const frame = await open(page, '/form')
+  await frame.locator('#para').click()
+  await page.keyboard.press('m')
+  await page.keyboard.press('Escape')
+  await frame.locator('#field').click()
+  await page.keyboard.press('m')
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => window.dash.keys)).toEqual(['m', 'Escape'])
+})
+
+test('messages from another origin or another window are ignored', async ({ page }) => {
+  const frame = await open(page, '/forged')
+  // The stranger's frame and the page itself have both posted od:mode and od:pins by now.
+  await frame.locator('#stranger').waitFor()
+  await page.waitForTimeout(500)
+  const target = await centre(page, frame, '#target')
+  await page.mouse.click(target.x, target.y)
+  await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('yes')
+  expect(await page.evaluate(() => window.dash.picked)).toEqual([])
+  const ids = await page.evaluate(() => window.dash.all.filter((m: { type: string }) => m.type === 'od:located').flatMap((m: { results: { id: string }[] }) => m.results.map((r) => r.id)))
+  expect(ids).toEqual([])
+})
+
+test("the drop's own dropshelf-pins element is not ours", async ({ page }) => {
+  const frame = await open(page, '/own-element')
+  const names = await frame.evaluate(() => ({
+    ours: [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!.localName,
+    theirs: document.getElementById('theirs')!.shadowRoot!.textContent,
+  }))
+  expect(names.ours).toMatch(/^dropshelf-pins-[a-z0-9]+$/)
+  expect(names.theirs).toBe("the page's own")
+
+  await pins(page, [{ id: 't', selector: '#target', tag: 'p', text: 'A paragraph to pin' }, { id: 'theirs', selector: '#theirs', tag: 'dropshelf-pins', text: '' }])
+  await expect.poll(async () => (await located(page))?.map((r) => [r.id, r.found])).toEqual([['t', true], ['theirs', true]])
+  // The pin is drawn above the page's own full-page layer at z-index 99999.
+  const onTop = await frame.evaluate(() => {
+    const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
+    const r = host.shadowRoot!.querySelector('.pin[data-id="t"]')!.getBoundingClientRect()
+    return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === host
+  })
+  expect(onTop).toBe(true)
+  // Picking goes past the script's own host to whatever the page has on top.
+  await page.evaluate(() => window.dash.mode(true))
+  const target = await centre(page, frame, '#target')
+  await page.mouse.click(target.x, target.y)
+  await expect.poll(() => page.evaluate(() => window.dash.picked.map((p: { anchor: { selector: string } }) => p.anchor.selector))).toEqual(['#cover'])
+})
+
+test("a meta CSP of script-src 'none' does not stop the script", async ({ page }) => {
+  await open(page, '/strict-none')
+  expect((await page.evaluate(() => window.dash.ready)).path).toBe('/strict-none')
+})
+
+test('a pin on a header made fixed by a class keeps up with it', async ({ page }) => {
+  const frame = await open(page, '/stuck')
+  await pins(page, [{ id: 'title', selector: '#title', tag: 'b', text: 'Sales dashboard' }])
+  await expect.poll(() => drift(frame, { title: '#title' })).toBeLessThanOrEqual(1)
+  // The first scroll adds the class; the second only scrolls, with the header now fixed.
+  for (const y of [600, 1200]) {
+    await frame.evaluate((dy) => scrollTo(0, dy), y)
+    await expect.poll(() => drift(frame, { title: '#title' })).toBeLessThanOrEqual(1)
+  }
+})
+
+test('a dashboard on another port of the same host still answers', async ({ page }) => {
+  await page.goto('http://localhost:7114/')
+  await page.evaluate(() => window.dash.open('/form?od-test=1'))
+  await expect.poll(() => page.evaluate(() => window.dash.ready), { timeout: 3_000 }).not.toBeNull()
+})
+
+test('a pin inside an inner scroll container follows it', async ({ page }) => {
+  const frame = await open(page, '/scroller')
+  await pins(page, [{ id: 'three', selector: '#three', tag: 'p', text: 'Three' }])
+  await expect.poll(() => drift(frame, { three: '#three' })).toBeLessThanOrEqual(1)
+  await frame.evaluate(() => { document.getElementById('box')!.scrollTop = 80 })
+  await expect.poll(() => drift(frame, { three: '#three' })).toBeLessThanOrEqual(1)
+})

@@ -1,0 +1,9 @@
+{
+  "GlobalStats": {"partitionsTotal": 1, "partitionsAssigned": 1, "bytesAssigned": 1024},
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["DAILY_SIGNUPS.CHANNEL", "SUM(DAILY_SIGNUPS.SIGNUPS)"]},
+    {"id": 1, "parentOperators": [0], "operation": "Aggregate", "expressions": ["aggExprs: [SUM(DAILY_SIGNUPS.SIGNUPS)]", "groupKeys: [DAILY_SIGNUPS.CHANNEL]"]},
+    {"id": 2, "parentOperators": [1], "operation": "TableScan", "objects": ["ANALYTICS.MARKETING.DAILY_SIGNUPS"], "expressions": ["CHANNEL", "SIGNUPS"], "partitionsAssigned": 1, "partitionsTotal": 1, "bytesAssigned": 1024},
+    {"id": 3, "parentOperators": [0], "operation": "TableScan", "objects": ["ANALYTICS.MARKETING.DAILY_SIGNUPS"], "expressions": ["DAY"]}
+  ]]
+}

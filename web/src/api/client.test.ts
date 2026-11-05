@@ -34,7 +34,7 @@ describe('api', () => {
   test('a bodyless POST still declares application/json, which is the CSRF rule', async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)
-    await api('/api/v1/sites/lunch/deploys/D/publish', { method: 'POST' })
+    await api('/api/v1/drops/lunch/deploys/D/publish', { method: 'POST' })
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
     expect(init.method).toBe('POST')
     expect(init.body).toBeUndefined()
@@ -47,12 +47,12 @@ describe('api', () => {
   })
 
   test('problem+json becomes ApiError with the detail', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live site uses this name.' }), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live drop uses this name.' }), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })))
     const err = await api('/api/v1/x').catch((e: unknown) => e)
     expect(err).toBeInstanceOf(ApiError)
     expect((err as ApiError).status).toBe(409)
-    expect((err as ApiError).problem.detail).toBe('Another live site uses this name.')
-    expect((err as ApiError).message).toBe('Slug taken: Another live site uses this name.')
+    expect((err as ApiError).problem.detail).toBe('Another live drop uses this name.')
+    expect((err as ApiError).message).toBe('Slug taken: Another live drop uses this name.')
   })
 
   test('a non-JSON error still becomes ApiError', async () => {
@@ -106,25 +106,25 @@ describe('upload', () => {
   test('reports progress and resolves on 202', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const progress: number[] = []
-    const p = upload({ path: '/api/v1/sites?slug=x', body: new Blob(['zip']), onProgress: (sent, total) => progress.push(sent / total) })
+    const p = upload({ path: '/api/v1/drops?slug=x', body: new Blob(['zip']), onProgress: (sent, total) => progress.push(sent / total) })
     const xhr = FakeXHR.last!
     expect(xhr.method).toBe('POST')
-    expect(xhr.url).toBe('/api/v1/sites?slug=x')
+    expect(xhr.url).toBe('/api/v1/drops?slug=x')
     expect(xhr.headers['Content-Type']).toBe('application/zip')
     expect(xhr.sent).toBe(true)
     xhr.upload.onprogress!({ lengthComputable: true, loaded: 50, total: 100 })
     xhr.status = 202
-    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, site: { slug: 'x' } })
+    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, drop: { slug: 'x' } })
     xhr.onload!()
     const out = await p
     expect(out.deploy.id).toBe('D')
-    expect(out.site.slug).toBe('x')
+    expect(out.drop.slug).toBe('x')
     expect(progress).toEqual([0.5])
   })
 
   test('a problem answer rejects with ApiError', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']) })
     const xhr = FakeXHR.last!
     xhr.status = 413
     xhr.responseText = JSON.stringify({ title: 'Zip too large', status: 413, detail: 'The limit is 100 bytes.' })
@@ -136,10 +136,10 @@ describe('upload', () => {
   })
 
   // A 202 is an acceptance whatever its body says, so an answer that cannot be parsed is not a
-  // failure: the deploy exists, and only the id and the site that came with it are lost.
+  // failure: the deploy exists, and only the id and the drop that came with it are lost.
   test('an accepted answer that is not JSON is an acceptance with no detail, not an error', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']) })
     const xhr = FakeXHR.last!
     xhr.status = 202
     xhr.responseText = '<html>accepted</html>'
@@ -158,12 +158,12 @@ describe('upload', () => {
   test.each([
     ['an empty object', '{}'],
     ['a proxy answering for itself', '{"status":"accepted"}'],
-    ['an acceptance with no site', '{"deploy":{"id":"D","status":"pending"}}'],
-    ['a deploy with no id', '{"deploy":{"status":"pending"},"site":{"slug":"x"}}'],
-    ['a deploy with no status', '{"deploy":{"id":"D"},"site":{"slug":"x"}}'],
+    ['an acceptance with no drop', '{"deploy":{"id":"D","status":"pending"}}'],
+    ['a deploy with no id', '{"deploy":{"status":"pending"},"drop":{"slug":"x"}}'],
+    ['a deploy with no status', '{"deploy":{"id":"D"},"drop":{"slug":"x"}}'],
   ])('an accepted answer that is JSON but not a deploy is an acceptance with no detail: %s', async (_case, body) => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']) })
     const xhr = FakeXHR.last!
     xhr.status = 202
     xhr.responseText = body
@@ -177,12 +177,12 @@ describe('upload', () => {
   // The check is what the flow steers by and not every field the server sends, so an acceptance that
   // carries a deploy to follow is followed even if something the cards only print is missing:
   // discarding it would leave a live deploy nobody can watch.
-  test('an accepted answer with a deploy to follow resolves even without the site address', async () => {
+  test('an accepted answer with a deploy to follow resolves even without the drop address', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']) })
     const xhr = FakeXHR.last!
     xhr.status = 202
-    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, site: { slug: 'x' } })
+    xhr.responseText = JSON.stringify({ deploy: { id: 'D', status: 'pending' }, drop: { slug: 'x' } })
     xhr.onload!()
     expect((await p).deploy.id).toBe('D')
   })
@@ -192,7 +192,7 @@ describe('upload', () => {
   // reach the server, which is a claim about the server this side cannot make.
   test('a lost connection is unresolved rather than a failure', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']) })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']) })
     FakeXHR.last!.onerror!()
     const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
     expect(err).toBeInstanceOf(UploadUnresolved)
@@ -204,7 +204,7 @@ describe('upload', () => {
   test('abort part way through the body is a cancellation and aborts the request', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const ctl = new AbortController()
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']), signal: ctl.signal })
     FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 40, total: 100 })
     ctl.abort()
     const err = (await p.catch((e: unknown) => e)) as DOMException
@@ -220,7 +220,7 @@ describe('upload', () => {
   test('abort after the whole body was sent is unresolved, not a cancellation', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const ctl = new AbortController()
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']), signal: ctl.signal })
     FakeXHR.last!.upload.onload!()
     ctl.abort()
     const err = (await p.catch((e: unknown) => e)) as UploadUnresolved
@@ -235,7 +235,7 @@ describe('upload', () => {
   test('a final progress event counts as the body having been sent', async () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const ctl = new AbortController()
-    const p = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal })
+    const p = upload({ path: '/api/v1/drops', body: new Blob(['zip']), signal: ctl.signal })
     FakeXHR.last!.upload.onprogress!({ lengthComputable: true, loaded: 100, total: 100 })
     ctl.abort()
     expect((await p.catch((e: unknown) => e))).toBeInstanceOf(UploadUnresolved)
@@ -246,7 +246,7 @@ describe('upload', () => {
     FakeXHR.last = null
     const ctl = new AbortController()
     ctl.abort()
-    const settled = upload({ path: '/api/v1/sites', body: new Blob(['zip']), signal: ctl.signal }).catch((e: unknown) => e)
+    const settled = upload({ path: '/api/v1/drops', body: new Blob(['zip']), signal: ctl.signal }).catch((e: unknown) => e)
     // Asserted before the await, so a client that sends anyway fails here instead of timing out on a
     // promise that an abort event will never settle.
     expect(FakeXHR.last).toBeNull()

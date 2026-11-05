@@ -1,0 +1,76 @@
+{{- include "dropshelf.guards" . -}}
+{{- if .Values.demo.install }}
+{{- /*
+A post-install hook, and only that: it runs once the release's own objects exist, so unlike the
+migrate hook it mounts the release's ConfigMap and runs as the chart's ServiceAccount, which is
+what reaches the bucket. Never post-upgrade: a demo an admin deleted stays deleted. A failed Job
+stays for kubectl logs and is replaced on the next install.
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dropshelf-demo
+  namespace: {{ .Release.Namespace | quote }}
+  labels:
+    {{- include "dropshelf.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 1
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      # Not dropshelf.selectorLabels: the name differs on purpose, as on the migrate pod, so the
+      # Deployment, the Service and the PodDisruptionBudget never count this pod as a server pod.
+      labels:
+        app.kubernetes.io/name: dropshelf-demo
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+        app.kubernetes.io/component: demo
+        {{- /* The Job reaches the bucket through the ServiceAccount, so it needs the same pod labels
+               a workload identity looks for, AKS's azure.workload.identity/use among them. */}}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      restartPolicy: Never
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: dropshelf
+      {{- end }}
+      securityContext:
+        {{- include "dropshelf.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: demo
+          image: {{ include "dropshelf.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy | quote }}
+          args: ["demo", "install"]
+          env:
+            - name: DROPSHELF_CONFIG
+              value: /etc/dropshelf/config.yaml
+            {{- with .Values.demo.warehouseURL }}
+            - name: DROPSHELF_DEMO_WAREHOUSE_URL
+              value: {{ . | quote }}
+            {{- end }}
+          {{- with .Values.secrets.existingSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
+          securityContext:
+            {{- include "dropshelf.containerSecurityContext" . | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dropshelf
+              readOnly: true
+            - name: spool
+              mountPath: /tmp/dropshelf
+      volumes:
+        - name: config
+          configMap:
+            name: dropshelf-config
+        - name: spool
+          # server.spoolDir, where the Deployment mounts its own spool. The demos are small.
+          emptyDir:
+            sizeLimit: 256Mi
+{{- end }}

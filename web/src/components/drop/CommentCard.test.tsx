@@ -1,0 +1,158 @@
+import { screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import CommentCard from './CommentCard'
+import { renderApp } from '../../test/render'
+import type { Comment, Drop, User } from '../../api/types'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const arman: User = { id: 'A', email: 'arman@example.com', name: 'Arman', admin: false, bio: '', avatarUrl: null }
+const kari: User = { id: 'K', email: 'kari@example.com', name: 'Kari', admin: false, bio: '', avatarUrl: null }
+const vic: User = { id: 'V', email: 'vic@example.com', name: 'Vic', admin: false, bio: '', avatarUrl: null }
+const drop = (role: Drop['role']): Drop => ({
+  name: null, description: null, slug: 'sales', type: 'site', url: 'https://sales.drop.example.com',
+  owner: { id: 'A', email: 'arman@example.com', name: 'Arman' }, visibility: 'public', role,
+  social: { likes: 0, comments: 1, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 1 },
+  retention: '7d', expiresAt: null, currentDeploy: null, waitingVersion: null, createdAt: '', updatedAt: '',
+})
+const open: Comment = {
+  id: 'C1', author: { id: 'K', email: 'kari@example.com', name: 'Kari' }, body: 'Can March use the same blue as the other months?',
+  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [],
+  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, pinNumber: null, changeRequest: false, mentions: [] }],
+}
+const resolved: Comment = { ...open, resolved: { by: { id: 'A', email: 'arman@example.com', name: 'Arman' }, at: new Date().toISOString(), version: 6 } }
+
+function server() {
+  const calls: { url: string; method: string }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    calls.push({ url, method: init?.method ?? 'GET' })
+    return new Response(JSON.stringify(init?.method === 'DELETE' ? open : resolved))
+  }))
+  return calls
+}
+
+const noop = () => {}
+
+test('the author resolves their own comment with the check', async () => {
+  const calls = server()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={kari} highlight={false} onReply={noop} />)
+  await userEvent.click(screen.getByRole('button', { name: "Resolve Kari's comment" }))
+  await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/drops/sales/comments/C1/resolved', method: 'PUT' }))
+})
+
+test('a resolved comment folds to one line, opens on a click and folds again', async () => {
+  server()
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(screen.getByText('Resolved by Arman')).toBeInTheDocument()
+  expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: Kari/ }))
+  expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Fold' }))
+  expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
+})
+
+test('the owner reopens a resolved comment with the same check', async () => {
+  const calls = server()
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  await userEvent.click(screen.getByRole('button', { name: "Reopen Kari's comment" }))
+  await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/drops/sales/comments/C1/resolved', method: 'DELETE' }))
+})
+
+test('a reader who may not resolve sees no check on an open comment and a plain mark on a resolved one', () => {
+  server()
+  const { unmount } = renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  expect(screen.queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument()
+  unmount()
+  renderApp(<CommentCard comment={resolved} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  expect(screen.queryByRole('button', { name: /Reopen/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'Resolved' })).toBeInTheDocument()
+})
+
+test('a reply written through an agent says which one', () => {
+  server()
+  renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(screen.getByText('via Claude Code')).toBeInTheDocument()
+})
+
+test('a highlighted comment is scrolled into view, ringed, and opened if it was folded', () => {
+  server()
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  expect(scroll).toHaveBeenCalled()
+  expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
+  expect(screen.getByText(open.body).closest('li')).toHaveAttribute('data-highlight', 'true')
+})
+
+test('a highlighted comment takes the focus on its check, or on Reply for a reader who may not resolve', () => {
+  server()
+  Element.prototype.scrollIntoView = vi.fn()
+  const { unmount } = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  expect(screen.getByRole('button', { name: "Resolve Kari's comment" })).toHaveFocus()
+  unmount()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={true} onReply={noop} />)
+  expect(screen.getByRole('button', { name: 'Reply to Kari' })).toHaveFocus()
+})
+
+test('a highlighted resolved comment can be folded', async () => {
+  server()
+  Element.prototype.scrollIntoView = vi.fn()
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Fold' }))
+  expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
+})
+
+// Resolving folds a comment however the reader arrived at it, from a notification included.
+test('a comment opened from a notification folds when it is resolved', () => {
+  server()
+  Element.prototype.scrollIntoView = vi.fn()
+  const { rerender } = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
+  rerender(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  expect(screen.getByRole('button', { name: /^Open resolved comment: Kari/ })).toBeInTheDocument()
+  expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).toBeInTheDocument()
+})
+
+const anchor = { path: '/', selector: '#march', tag: 'p', text: 'March', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 }
+const pinned: Comment = { ...open, anchor, pinNumber: 3 }
+
+test('a pinned comment has a chip that shows its pin on the page', async () => {
+  server()
+  const onShow = vi.fn()
+  renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: false, onShow }} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Show pin 3 on the page' }))
+  expect(onShow).toHaveBeenCalledTimes(1)
+  expect(screen.queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
+})
+
+test('a pin whose spot is gone says so, with nothing to click', () => {
+  server()
+  renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: true }} />)
+  expect(screen.getByText('Its spot is no longer on the page.')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Show pin 3 on the page' })).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'Pin 3' })).toBeInTheDocument()
+})
+
+test('a pin that cannot be shown here is a plain mark, with no gone line', () => {
+  server()
+  renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: false }} />)
+  expect(screen.getByRole('img', { name: 'Pin 3' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Show pin 3 on the page' })).not.toBeInTheDocument()
+  expect(screen.queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
+})
+
+// Only a change request is work (design 2026-10-24 section 15): it carries a tag and the check, and a
+// comment has neither, not even for the drop's owner.
+test('a change request shows its tag and the check, and a comment has neither', () => {
+  server()
+  const view = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(screen.getByText('Change request')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: "Resolve Kari's comment" })).toBeInTheDocument()
+  view.unmount()
+  renderApp(<CommentCard comment={{ ...open, changeRequest: false }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(screen.queryByText('Change request')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument()
+})

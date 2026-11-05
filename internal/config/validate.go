@@ -64,29 +64,6 @@ func withinDir(dir, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-// sqliteFilePath returns the file the sqlite driver would open, or "" when the URL names no file at
-// all: another scheme, an in-memory database, or a value url.Parse rejects. It parses rather than
-// trims for the same reason internal/server.ensureDBDir does, which is the other reader of this
-// value: a relative URL such as file:.dropshelf-dev/o.db carries its path in Opaque while an absolute
-// one carries it in Path.
-func sqliteFilePath(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "file" {
-		return ""
-	}
-	p := u.Path
-	if u.Opaque != "" {
-		p = u.Opaque
-		if unescaped, err := url.PathUnescape(p); err == nil {
-			p = unescaped
-		}
-	}
-	if p == "" || strings.HasPrefix(p, ":memory:") || u.Query().Get("mode") == "memory" {
-		return ""
-	}
-	return p
-}
-
 // Validate checks the configuration and reports every problem at once.
 func Validate(c *Config) error {
 	var ve ValidationErrors
@@ -145,20 +122,25 @@ func Validate(c *Config) error {
 		// window where a request whose body finishes spooling after it has lapsed, but still inside
 		// the listener budget, is launched and cancelled the moment it starts. The client already
 		// holds its 202, so it sees the deploy fail with "server shutting down", and for a first
-		// deploy the site is soft-deleted with it. Equal budgets are fine: no request can outlive the
+		// deploy the drop is soft-deleted with it. Equal budgets are fine: no request can outlive the
 		// listener drain and still be inside the deploy one.
 		ve.add("server.timeouts.shutdown %s must be at least server.timeouts.default %s: in-flight deploys drain on the shutdown budget and the listeners drain on the default one, so a deploy admitted late in the drain would be launched and cancelled at once",
 			c.Server.Timeouts.Shutdown, c.Server.Timeouts.Default)
 	}
 
-	if !oneOf(c.Database.Driver, "sqlite", "postgres") {
-		ve.add("database.driver must be sqlite or postgres, got %q", c.Database.Driver)
+	// SQLite was a driver until the design of 2026-09-29 removed it. A configuration that still names
+	// it, by driver or by a file: URL under any driver, is told so by name rather than left to a
+	// driver that cannot parse a file path.
+	if c.Database.Driver == "sqlite" || strings.HasPrefix(strings.ToLower(c.Database.URL), "file:") {
+		ve.add("database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md")
+	} else if c.Database.Driver != "postgres" {
+		ve.add("database.driver must be postgres, got %q", c.Database.Driver)
 	}
 	if c.Database.URL == "" {
-		ve.add("database.url is required")
+		ve.add("database.url is required, for example postgres://user:pass@host/db?sslmode=require")
 	} else if u, err := url.Parse(c.Database.URL); err != nil || u.Scheme == "" {
 		// The value is deliberately not echoed, a keyword DSN carries the password in the clear.
-		ve.add("database.url must be a URL with a scheme, such as file:/data/dropshelf.db or postgres://host/db; keyword DSNs are not supported")
+		ve.add("database.url must be a URL with a scheme, such as postgres://host/db; keyword DSNs are not supported")
 	}
 
 	switch c.Storage.Driver {
@@ -173,23 +155,28 @@ func Validate(c *Config) error {
 		if c.Storage.FS.Root == "" {
 			ve.add("storage.fs.root is required when storage.driver is fs")
 		}
+	case "gcs":
+		if c.Storage.GCS.Bucket == "" {
+			ve.add("storage.gcs.bucket is required when storage.driver is gcs")
+		}
+	case "azure":
+		if c.Storage.Azure.Container == "" {
+			ve.add("storage.azure.container is required when storage.driver is azure")
+		}
+		// The endpoint is the full service URL, which names the account, as a connection string does.
+		if c.Storage.Azure.Account == "" && c.Storage.Azure.ConnectionString == "" && c.Storage.Azure.Endpoint == "" {
+			ve.add("storage.azure.account is required when storage.driver is azure and neither storage.azure.connectionString nor storage.azure.endpoint is set")
+		}
 	default:
-		ve.add("storage.driver must be s3 or fs, got %q", c.Storage.Driver)
+		ve.add("storage.driver must be fs, s3, gcs or azure, got %q", c.Storage.Driver)
 	}
 
-	// internal/server empties server.spoolDir at every startup, deliberately: a spool file belongs to
-	// a deploy the replica that made it cannot finish. Anything inside that directory which has to
-	// survive a restart is therefore deleted before the first request, and nothing downstream notices,
-	// /readyz answers "ready" and the dashboard serves with the database file already unlinked under
-	// the running process. Only the two local drivers keep anything on this filesystem; postgres and
-	// s3 are unaffected. The reverse nesting, a spool directory inside the blob root, is harmless,
-	// because clearing it removes only the spool's own contents.
+	// storage.fs.root may not sit inside server.spoolDir. The spool is emptied at every startup, so a
+	// blob root inside it would be deleted before the first request while the server still reports
+	// itself ready. Only the fs driver keeps anything on this filesystem; postgres and s3 are
+	// unaffected. The reverse nesting, a spool directory inside the blob root, is harmless, because
+	// clearing it removes only the spool's own contents.
 	if spool, ok := absPath(c.Server.SpoolDir); ok {
-		if c.Database.Driver == "sqlite" {
-			if db, ok := absPath(sqliteFilePath(c.Database.URL)); ok && withinDir(spool, db) {
-				ve.add("database.url names the file %s, which is inside server.spoolDir %s: the spool directory is emptied at every startup, so the database would be deleted before the first request while the server still reports itself ready. Put the database file outside the spool directory, or give server.spoolDir a directory of its own", db, spool)
-			}
-		}
 		if c.Storage.Driver == "fs" {
 			if root, ok := absPath(c.Storage.FS.Root); ok && withinDir(spool, root) {
 				ve.add("storage.fs.root %s is inside server.spoolDir %s: the spool directory is emptied at every startup, so every deployed file would be deleted before the first request while the server still reports itself ready. Put storage.fs.root outside the spool directory, or give server.spoolDir a directory of its own", root, spool)
@@ -207,6 +194,9 @@ func Validate(c *Config) error {
 		}
 		if c.Auth.OIDC.ClientSecret == "" {
 			ve.add("auth.oidc.clientSecret is required")
+		}
+		if !c.Auth.OIDC.RequireVerifiedEmail {
+			ve.add("auth.oidc.requireVerifiedEmail false is no longer supported: a login whose address is unverified is always refused; for a provider that sends no email_verified claim, set auth.oidc.assumeEmailVerified instead")
 		}
 		if len(c.Auth.Session.Secrets) == 0 {
 			ve.add("auth.session.secrets requires at least one secret when auth.provider is oidc")
@@ -241,6 +231,11 @@ func Validate(c *Config) error {
 	if c.Deploy.KeepHistory < 0 {
 		ve.add("deploy.keepHistory must be 0 or more")
 	}
+	// The file and the environment cannot produce a negative size, since Bytes refuses one; this
+	// guards a Config built in code, where the quota check would read a negative limit as full.
+	if c.Limits.MaxLiveBytesPerUser < 0 {
+		ve.add("limits.maxLiveBytesPerUser must not be negative")
+	}
 
 	// A cap of zero or less would refuse every comment, since the API admits a body of one byte to
 	// the cap and nothing outside it.
@@ -256,6 +251,64 @@ func Validate(c *Config) error {
 	}
 	if c.Profiles.MaxBioBytes <= 0 {
 		ve.add("profiles.maxBioBytes must be positive")
+	}
+
+	validateConnectors(&c.Connectors, &ve)
+
+	// The drop database's limits (site database design, section 11). Checked switched off too, so an operator who
+	// turns the feature on meets a configuration that was validated on every start before.
+	db := c.Platform.DB
+	for name, v := range map[string]int{
+		"maxCollectionsPerDrop": db.MaxCollectionsPerDrop, "maxDocsPerDrop": db.MaxDocsPerDrop,
+		"maxDocsPerMemberPerDrop": db.MaxDocsPerMemberPerDrop, "writesPerMinutePerMember": db.WritesPerMinutePerMember,
+		"maxSubscribersPerDrop": db.MaxSubscribersPerDrop, "maxSubscribersPerMember": db.MaxSubscribersPerMember,
+		"maxSubscribers": db.MaxSubscribers,
+	} {
+		if v <= 0 {
+			ve.add("platform.db.%s must be positive", name)
+		}
+	}
+	if db.MaxDocBytes <= 0 || db.MaxDocBytes > Bytes(1<<20) {
+		ve.add("platform.db.maxDocBytes must be between 1 byte and 1MB, got %s", db.MaxDocBytes)
+	}
+	if db.MaxBytesPerDrop <= 0 {
+		ve.add("platform.db.maxBytesPerDrop must be positive")
+	}
+	if db.MaxImportBytes <= 0 {
+		ve.add("platform.db.maxImportBytes must be positive")
+	}
+	files := c.Platform.Files
+	if files.MaxFileBytes < 1 {
+		ve.add("platform.files.maxFileBytes must be at least 1 byte")
+	}
+	if files.MaxBytesPerDrop < 1 {
+		ve.add("platform.files.maxBytesPerDrop must be at least 1 byte")
+	}
+	if files.MaxFileBytes > files.MaxBytesPerDrop {
+		ve.add("platform.files.maxFileBytes must not exceed platform.files.maxBytesPerDrop, got %s and %s", files.MaxFileBytes, files.MaxBytesPerDrop)
+	}
+	if files.WritesPerMinutePerMember < 1 {
+		ve.add("platform.files.writesPerMinutePerMember must be at least 1")
+	}
+	if files.Enabled && c.Server.Timeouts.Upload.D() <= 0 {
+		// It is the one deadline on a file's body: without it a trickled body holds its reservation
+		// for as long as the connection lives.
+		ve.add("server.timeouts.upload must be positive when platform.files.enabled is true")
+	}
+	if db.ReplayBufferBytes <= 0 {
+		ve.add("platform.db.replayBufferBytes must be positive")
+	}
+	if hb := db.Heartbeat.D(); hb < 5*time.Second || hb > 5*time.Minute {
+		ve.add("platform.db.heartbeat must be between 5s and 5m, got %s", db.Heartbeat)
+	}
+	if db.SubscriberQueue < 16 {
+		ve.add("platform.db.subscriberQueue must be at least 16")
+	}
+	if int64(db.SubscriberQueue)*int64(db.MaxDocBytes) > 64<<20 {
+		ve.add("platform.db.subscriberQueue times platform.db.maxDocBytes must not exceed 64MB: that product bounds one slow tab's memory")
+	}
+	if db.MaxDocsPerMemberPerDrop > db.MaxDocsPerDrop {
+		ve.add("platform.db.maxDocsPerMemberPerDrop must not exceed platform.db.maxDocsPerDrop")
 	}
 
 	if !wholeDays(c.Retention.MaxCustom.D()) {
@@ -282,6 +335,9 @@ func Validate(c *Config) error {
 	if c.Tokens.DefaultTTL.D() > c.Tokens.MaxTTL.D() {
 		ve.add("tokens.defaultTTL exceeds tokens.maxTTL")
 	}
+	if c.Auth.Provider == "oidc" && c.Auth.OAuth.Enabled {
+		validateOAuth(&c.Auth.OAuth, c.Tokens.MaxTTL.D(), &ve)
+	}
 
 	if c.Cache.Dir == "" {
 		ve.add("cache.dir is required: the object cache lives on disk, and the directory has to be a writable mount of its own")
@@ -296,19 +352,10 @@ func Validate(c *Config) error {
 	// cache.dir is emptied at every startup like the spool, and it is meant to be a volume of its own:
 	// a cache sharing the spool's volume competes with uploads for the spool's size limit, which a
 	// dedicated volume exists to prevent, and a cache under the fs blob root would be walked and
-	// listed as objects. So it may not overlap the spool or the blob root in either direction. The
-	// SQLite rule is one-directional on purpose: the cache clears only its own objects/ and tmp/
-	// subdirectories, so a database file beside them, or one whose directory is an ancestor of the
-	// cache, is never touched, and /data/dropshelf.db next to /data/cache is the natural single-host
-	// layout. Only a file inside cache.dir is refused.
+	// listed as objects. So it may not overlap the spool or the blob root in either direction.
 	if cache, ok := absPath(c.Cache.Dir); ok {
 		if spool, ok := absPath(c.Server.SpoolDir); ok && (withinDir(spool, cache) || withinDir(cache, spool)) {
 			ve.add("cache.dir %s and server.spoolDir %s overlap: both directories are emptied at every startup and each needs a volume of its own, so that an upload can never fill the cache's disk or the reverse. Give cache.dir a directory outside the spool directory", cache, spool)
-		}
-		if c.Database.Driver == "sqlite" {
-			if db, ok := absPath(sqliteFilePath(c.Database.URL)); ok && withinDir(cache, db) {
-				ve.add("database.url names the file %s, which is inside cache.dir %s: the cache directory is emptied at every startup, so the database would be deleted before the first request. Put the database file outside the cache directory", db, cache)
-			}
 		}
 		if c.Storage.Driver == "fs" {
 			if root, ok := absPath(c.Storage.FS.Root); ok && (withinDir(cache, root) || withinDir(root, cache)) {
@@ -350,8 +397,20 @@ func (c *Config) Redacted() *Config {
 	r.Auth.Admins.Claim.Values = append([]string(nil), c.Auth.Admins.Claim.Values...)
 	r.Retention.Presets = append([]Duration(nil), c.Retention.Presets...)
 	r.Slugs.Reserved = append([]string(nil), c.Slugs.Reserved...)
+	r.Auth.OAuth.Clients = make([]OAuthClient, len(c.Auth.OAuth.Clients))
+	for i, cl := range c.Auth.OAuth.Clients {
+		cl.RedirectURIs = append([]string(nil), cl.RedirectURIs...)
+		r.Auth.OAuth.Clients[i] = cl
+	}
 	if c.Auth.OIDC.ClientSecret != "" {
 		r.Auth.OIDC.ClientSecret = redacted
+	}
+	if c.Storage.Azure.ConnectionString != "" {
+		r.Storage.Azure.ConnectionString = redacted
+	}
+	r.Connectors.Secrets = make([]string, len(c.Connectors.Secrets))
+	for i := range r.Connectors.Secrets {
+		r.Connectors.Secrets[i] = redacted
 	}
 	r.Auth.Session.Secrets = make([]string, len(c.Auth.Session.Secrets))
 	for i := range r.Auth.Session.Secrets {
@@ -382,4 +441,41 @@ func (c *Config) Redacted() *Config {
 		}
 	}
 	return &r
+}
+
+// validateConnectors checks connectors (design 2026-10-26 section 5). The limits are checked with the
+// switch off too, so turning connectors on never meets a configuration no start ever checked.
+func validateConnectors(c *ConnectorsConfig, ve *ValidationErrors) {
+	if c.Enabled && len(c.Secrets) == 0 {
+		ve.add("connectors.secrets needs at least one secret when connectors.enabled is true")
+	}
+	for i, s := range c.Secrets {
+		if len(s) < connectorMinSecretBytes {
+			ve.add("connectors.secrets[%d] is shorter than %d bytes", i, connectorMinSecretBytes)
+		}
+	}
+	if c.CacheBytes <= 0 {
+		ve.add("connectors.cacheBytes must be positive")
+	}
+	if c.RunsPerMinutePerDrop <= 0 {
+		ve.add("connectors.runsPerMinutePerDrop must be positive")
+	}
+	d := c.Defaults
+	if d.MaxRows <= 0 || d.MaxRows > ConnectorMaxRowsCeiling {
+		ve.add("connectors.defaults.maxRows must be between 1 and %d, got %d", ConnectorMaxRowsCeiling, d.MaxRows)
+	}
+	if d.MaxBytes <= 0 || d.MaxBytes > ConnectorMaxBytesCeiling {
+		ve.add("connectors.defaults.maxBytes must be between 1 byte and %s, got %s", ConnectorMaxBytesCeiling, d.MaxBytes)
+	}
+	if d.Timeout <= 0 || d.Timeout > ConnectorTimeoutCeiling {
+		ve.add("connectors.defaults.timeout must be between 1s and %s, got %s", ConnectorTimeoutCeiling, d.Timeout)
+	}
+	if d.MaxConcurrent <= 0 || d.MaxConcurrent > ConnectorMaxConcurrentCeiling {
+		ve.add("connectors.defaults.maxConcurrent must be between 1 and %d, got %d", ConnectorMaxConcurrentCeiling, d.MaxConcurrent)
+	}
+	if d.Cache <= 0 || d.MinCache <= 0 {
+		ve.add("connectors.defaults.cache and connectors.defaults.minCache must be positive")
+	} else if d.MinCache > d.Cache {
+		ve.add("connectors.defaults.minCache (%s) must not exceed connectors.defaults.cache (%s)", d.MinCache, d.Cache)
+	}
 }

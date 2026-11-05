@@ -160,8 +160,8 @@ func TestResolveOnlyReturnsManifestPaths(t *testing.T) {
 		"/a/b/c/../../../../../..",
 		"//////",
 		"/docs",
-		"/sites/other/index.html",
-		"/../other-site/index.html",
+		"/drops/other/index.html",
+		"/../other-drop/index.html",
 		"/\x00",
 	} {
 		got := Resolve(m, url, "")
@@ -194,7 +194,7 @@ func TestResolveOrdersTheNonDirectoryBranches(t *testing.T) {
 	require.Equal(t, Resolution{Redirect: "/c/"}, Resolve(m, "/c", ""))
 }
 
-// TestResolveCustom404 pins that a site's own 404.html comes back as a body to serve with status
+// TestResolveCustom404 pins that a drop's own 404.html comes back as a body to serve with status
 // 404, never as a redirect, and that only a file by that exact name counts.
 func TestResolveCustom404(t *testing.T) {
 	m := manifest("index.html", "404.html")

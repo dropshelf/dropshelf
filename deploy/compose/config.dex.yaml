@@ -29,6 +29,7 @@ auth:
     issuer: http://auth.drop.localhost:5556/dex
     clientId: dropshelf
     requireVerifiedEmail: true
+    scopes: [openid, profile, email]
   admins:
     emails: [admin@example.com]
   session:
@@ -36,3 +37,21 @@ auth:
 log:
   level: info
   format: text
+# The development stacks run with the drop database on, so the Q&A demo and the browser suite
+# work, and this dex stack turns file uploads on too for the browser suite; the chart leaves
+# both off.
+platform:
+  db:
+    enabled: true
+  files:
+    enabled: true
+
+# Connectors on, for the connectors browser suite and the demo sales drop. The sealing secret is
+# DROPSHELF_CONNECTORS_SECRETS in docker-compose.yaml, a published dev-only value.
+connectors:
+  enabled: true
+
+# Private drops (design 2026-10-18 section 4). On here: these configs run one replica, so no older
+# binary reads a private row during an upgrade (docs/deployment.md section 8).
+visibility:
+  allowPrivate: true

@@ -77,7 +77,7 @@ func TestSameOrigin(t *testing.T) {
 
 	do := func(method string, hdr map[string]string) int {
 		reason = ""
-		req := httptest.NewRequest(method, "https://drop.example.com/api/v1/sites", nil)
+		req := httptest.NewRequest(method, "https://drop.example.com/api/v1/drops", nil)
 		for k, v := range hdr {
 			req.Header.Set(k, v)
 		}
@@ -92,6 +92,7 @@ func TestSameOrigin(t *testing.T) {
 	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://evil.drop.example.com", "Content-Type": "application/json"}), "sibling subdomain is rejected")
 	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/json"}))
 	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/zip"}))
+	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/x-ndjson"}), "an import body, which no form can send")
 	require.Equal(t, 200, do("POST", map[string]string{"Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8"}))
 	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/x-www-form-urlencoded"}), "form posts are rejected")
 	require.Equal(t, "content-type", reason)
@@ -161,7 +162,7 @@ func TestSameOriginEmptyPublicOriginRejects(t *testing.T) {
 	onFail := func(w http.ResponseWriter, r *http.Request, why string) { reason = why; w.WriteHeader(403) }
 	h := SameOrigin("", onFail)(okHandler())
 	rr := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/api/v1/sites", nil)
+	req := httptest.NewRequest("POST", "/api/v1/drops", nil)
 	req.Header.Set("Content-Type", "application/json")
 	h.ServeHTTP(rr, req)
 	require.Equal(t, 403, rr.Code)

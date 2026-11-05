@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/blob"
@@ -21,9 +22,10 @@ import (
 )
 
 const (
-	// defaultBatch bounds one step of one tick. The claim queries bind this straight into LIMIT and
-	// SQLite reads a negative LIMIT as unlimited, so the value can never be computed or configured
-	// down to zero: a zero batch would hand a single tick every expired row in the table.
+	// defaultBatch bounds one step of one tick. The claim queries bind this straight into LIMIT, and
+	// a LIMIT of zero returns no rows, so a tick with a zero batch would never progress; the value
+	// can therefore never be computed or configured down to zero, and a negative one is a Postgres
+	// error rather than "unlimited".
 	defaultBatch = 100
 	// defaultLeaseTTL is the 5 minutes of spec section 9.4. It is how long a failed step waits
 	// before anyone retries it, so it is deliberately longer than a step takes.
@@ -39,21 +41,35 @@ type Reaper struct {
 	Blob        blob.Store
 	Interval    time.Duration
 	GracePeriod time.Duration
-	// PurgeGrace is how long a soft-deleted site waits before its objects and rows are purged. It
-	// covers the other replicas' slug cache TTL, so a site that has just expired is a 404 everywhere
+	// PurgeGrace is how long a soft-deleted drop waits before its objects and rows are purged. It
+	// covers the other replicas' slug cache TTL, so a drop that has just expired is a 404 everywhere
 	// before its objects are gone, rather than a 503 on the replicas still holding its row. Zero means
 	// no grace, and like GracePeriod it is the wiring's job to set it.
 	PurgeGrace time.Duration
-	// KeepHistory is how many finished, non-live versions each site keeps besides the live one
+	// KeepHistory is how many finished, non-live versions each drop keeps besides the live one
 	// (design 2026-09-14 section 6.5). Zero keeps none: every superseded or ready deploy goes once
 	// the grace period has passed, a draft the author has not published included.
 	KeepHistory int
-	LeaseTTL    time.Duration
-	Batch       int
-	Now         func() time.Time
-	Log         *slog.Logger
-	Metrics     *obs.Metrics
-	OnChange    func(slug string)
+	// UploadTimeout is server.timeouts.upload, the longest a file upload's body may take. A pending
+	// file is swept only once it is older than that plus a margin, and never before an hour.
+	UploadTimeout time.Duration
+	LeaseTTL      time.Duration
+	Batch         int
+	Now           func() time.Time
+	Log           *slog.Logger
+	Metrics       *obs.Metrics
+	// OnServingChange, when set, is told after a version of a drop is purged, so the queries it
+	// served are re-checked under the version that serves them now (grants addendum 5).
+	OnServingChange func(dropID string)
+	OnChange        func(slug string)
+
+	lastRun atomic.Int64 // UnixNano of the last tick's clock; zero before the first
+}
+
+// staleFileAge is how old a pending file must be before it is swept: an hour, or the upload timeout
+// and five minutes when that is longer, so a body still arriving keeps its reservation.
+func (r *Reaper) staleFileAge() time.Duration {
+	return max(time.Hour, r.UploadTimeout+5*time.Minute)
 }
 
 func (r *Reaper) batch() int {
@@ -104,7 +120,8 @@ func (r *Reaper) Run(ctx context.Context) {
 	}
 }
 
-// RunOnce executes expire, purge, janitor and superseded cleanup. Each step's errors are collected
+// RunOnce executes expire, purge, janitor, superseded cleanup, and the OAuth sign-in and upload ticket
+// sweeps. Each step's errors are collected
 // and the next step runs anyway: the steps are independent, and a blob store that fails one purge
 // must not stop the row work the others do.
 func (r *Reaper) RunOnce(ctx context.Context) error {
@@ -113,7 +130,7 @@ func (r *Reaper) RunOnce(ctx context.Context) error {
 	for _, step := range []struct {
 		name string
 		fn   func(context.Context, time.Time) error
-	}{{"expire", r.expire}, {"purge", r.purge}, {"janitor", r.janitor}, {"superseded", r.superseded}} {
+	}{{"expire", r.expire}, {"purge", r.purge}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"files", r.stalePendingFiles}, {"notifications", r.readNotifications}} {
 		if err := step.fn(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.name, err))
 			if r.Metrics != nil {
@@ -121,13 +138,25 @@ func (r *Reaper) RunOnce(ctx context.Context) error {
 			}
 		}
 	}
+	// Outside the metrics guard: the Settings screen reads it on an instance without metrics too.
+	r.lastRun.Store(now.UnixNano())
 	if r.Metrics != nil {
 		r.Metrics.ReaperRan(now)
-		if n, err := r.Store.Sites().CountLive(ctx); err == nil {
-			r.Metrics.SetSitesLive(n)
+		if byType, err := r.Store.Drops().CountLiveByType(ctx); err == nil {
+			r.Metrics.SetDropsLive(byType)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// LastRun is when the last tick ran, by the clock it ran on, or the zero time before the first.
+// The admin Settings screen reads it; the metric of the same fact is for Prometheus. It is this
+// replica's tick, not the instance's: another replica's reaper keeps its own.
+func (r *Reaper) LastRun() time.Time {
+	if n := r.lastRun.Load(); n != 0 {
+		return time.Unix(0, n).UTC()
+	}
+	return time.Time{}
 }
 
 func (r *Reaper) processed(step string, n int) {
@@ -143,67 +172,138 @@ func (r *Reaper) changed(slug string) {
 }
 
 // expire is step 1. The claim is the whole write, so no lease is needed: the same statement that
-// selects an expired site marks it deleted, and a second replica's claim cannot see it again.
+// selects an expired drop marks it deleted, and a second replica's claim cannot see it again.
 func (r *Reaper) expire(ctx context.Context, now time.Time) error {
-	sites, err := r.Store.Sites().ClaimExpired(ctx, now, r.batch())
+	drops, err := r.Store.Drops().ClaimExpired(ctx, now, r.batch())
 	if err != nil {
 		return err
 	}
-	for _, s := range sites {
-		r.log().Info("site expired", "slug", s.Slug, "site", s.ID, "expires_at", s.ExpiresAt)
+	for _, s := range drops {
+		obs.LogEvent(r.log(), obs.Event{Name: "drop.expire", ActorKind: obs.ActorSystem, Source: obs.SourceReaper,
+			TargetKind: "drop", Target: s.Slug, Details: map[string]any{"dropId": s.ID, "type": s.Type, "expiresAt": s.ExpiresAt}})
 		r.changed(s.Slug)
 	}
-	r.processed("expire", len(sites))
+	r.processed("expire", len(drops))
 	return nil
 }
 
-// purge is step 2. Objects first, then the deploy rows, then the site row. A failure anywhere leaves
-// the rows and the lease, so the next sweep after the lease lapses retries from the top; deleting a
-// prefix is safe on nothing and safe twice, so a retry costs a listing and nothing else.
-func (r *Reaper) purge(ctx context.Context, now time.Time) error {
-	sites, err := r.Store.Sites().ClaimForPurge(ctx, now.Add(-r.PurgeGrace), now, now.Add(r.leaseTTL()), r.batch())
+// oauthGrants is the last step: OAuth sign-ins past their idle or absolute expiry, with the access
+// tokens they hold (design 2026-10-03 section 5.9). Nothing else would ever delete a sign-in whose
+// client stopped refreshing, because only a refresh notices one has expired.
+func (r *Reaper) oauthGrants(ctx context.Context, now time.Time) error {
+	n, err := r.Store.OAuthGrants().DeleteExpired(ctx, now, r.batch())
+	if err != nil {
+		return err
+	}
+	r.processed("oauth", n)
+	return nil
+}
+
+// readNotificationsKept is how long a read notification stays before the reaper removes it; an
+// unread one stays until it is read (design 2026-10-24 section 4.3).
+const readNotificationsKept = 30 * 24 * time.Hour
+
+// readNotifications removes notifications read more than readNotificationsKept ago.
+func (r *Reaper) readNotifications(ctx context.Context, now time.Time) error {
+	n, err := r.Store.Notifications().DeleteReadBefore(ctx, now.Add(-readNotificationsKept), r.batch())
+	if err != nil {
+		return err
+	}
+	r.processed("notifications", n)
+	return nil
+}
+
+// uploadTickets drops expired tickets, spent or not. A spent ticket is nothing but a hash, and its use
+// is already in the event log as the draft it uploaded; it is kept until it expires only so that an
+// upload still in flight can hand it back.
+func (r *Reaper) uploadTickets(ctx context.Context, now time.Time) error {
+	n, err := r.Store.UploadTickets().DeleteExpired(ctx, now, r.batch())
+	if err != nil {
+		return err
+	}
+	r.processed("uploads", n)
+	return nil
+}
+
+// stalePendingFiles sweeps reservations whose upload never finished: a replica that died between the
+// reservation and the ready flag leaves a pending row holding bytes (design 2026-10-04 section 16.1).
+// The row and its bytes go first, with ReleasePending, and the object only once that worked: an upload
+// that finishes just as it is swept either marked its row ready first, so the release finds nothing
+// and the file is kept, or finds its row gone and abandons. A failed object delete leaves an object no
+// row points at, which the drop's purge removes.
+func (r *Reaper) stalePendingFiles(ctx context.Context, now time.Time) error {
+	stale, err := r.Store.Files().ListStalePending(ctx, now.Add(-r.staleFileAge()), r.batch())
 	if err != nil {
 		return err
 	}
 	var errs []error
 	done := 0
-	for _, s := range sites {
+	for _, f := range stale {
+		err := r.Store.Files().ReleasePending(ctx, f.DropID, f.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("file %s/%s row: %w", f.DropID, f.ID, err))
+			continue
+		}
+		done++
+		if err := r.Blob.Delete(ctx, []string{deploy.FileKey(f.DropID, f.ID)}); err != nil {
+			errs = append(errs, fmt.Errorf("file %s/%s object: %w", f.DropID, f.ID, err))
+		}
+	}
+	r.processed("files_pending", done)
+	return errors.Join(errs...)
+}
+
+// purge is step 2. Objects first, then the deploy rows, then the drop row. A failure anywhere leaves
+// the rows and the lease, so the next sweep after the lease lapses retries from the top; deleting a
+// prefix is safe on nothing and safe twice, so a retry costs a listing and nothing else.
+func (r *Reaper) purge(ctx context.Context, now time.Time) error {
+	drops, err := r.Store.Drops().ClaimForPurge(ctx, now.Add(-r.PurgeGrace), now, now.Add(r.leaseTTL()), r.batch())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	done := 0
+	for _, s := range drops {
 		inFlight, err := hasDeployInFlight(ctx, r.Store, s.ID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("site %s deploys: %w", s.Slug, err))
+			errs = append(errs, fmt.Errorf("drop %s deploys: %w", s.Slug, err))
 			continue
 		}
 		if inFlight {
 			// Deleting the prefix now would take objects an upload is still writing and fail that
-			// deploy in a confusing way. The lease keeps the site out of the way until it lapses,
+			// deploy in a confusing way. The lease keeps the drop out of the way until it lapses,
 			// by which time the deploy has landed or the janitor has failed it.
-			r.log().Info("purge deferred, the site still has a deploy in flight", "slug", s.Slug, "site", s.ID)
+			r.log().Info("purge deferred, the drop still has a deploy in flight", "slug", s.Slug, "drop", s.ID)
 			continue
 		}
-		if err := deploy.DeleteSiteObjects(ctx, r.Blob, s.ID); err != nil {
-			errs = append(errs, fmt.Errorf("site %s objects: %w", s.Slug, err))
+		if err := deploy.DeleteDropObjects(ctx, r.Blob, s.ID); err != nil {
+			errs = append(errs, fmt.Errorf("drop %s objects: %w", s.Slug, err))
 			continue
 		}
 		deleted, err := r.deleteRows(ctx, s.ID)
 		if err != nil {
-			errs = append(errs, fmt.Errorf("site %s rows: %w", s.Slug, err))
+			errs = append(errs, fmt.Errorf("drop %s rows: %w", s.Slug, err))
 			continue
 		}
 		if !deleted {
-			r.log().Warn("a deploy started while this site was being purged, its rows stay for the next pass",
-				"slug", s.Slug, "site", s.ID)
+			r.log().Warn("a deploy started while this drop was being purged, its rows stay for the next pass",
+				"slug", s.Slug, "drop", s.ID)
 			continue
 		}
 		done++
-		r.log().Info("site purged", "slug", s.Slug, "site", s.ID, "reason", s.DeletedReason)
+		obs.LogEvent(r.log(), obs.Event{Name: "drop.purge", ActorKind: obs.ActorSystem, Source: obs.SourceReaper,
+			TargetKind: "drop", Target: s.Slug, Details: map[string]any{"dropId": s.ID, "type": s.Type, "reason": s.DeletedReason}})
 	}
 	r.processed("purge", done)
 	return errors.Join(errs...)
 }
 
-// hasDeployInFlight reports whether the site still holds a pending deploy.
-func hasDeployInFlight(ctx context.Context, st store.Store, siteID string) (bool, error) {
-	deps, err := st.Deploys().ListBySite(ctx, siteID)
+// hasDeployInFlight reports whether the drop still holds a pending deploy.
+func hasDeployInFlight(ctx context.Context, st store.Store, dropID string) (bool, error) {
+	deps, err := st.Deploys().ListByDrop(ctx, dropID)
 	if err != nil {
 		return false, err
 	}
@@ -215,33 +315,55 @@ func hasDeployInFlight(ctx context.Context, st store.Store, siteID string) (bool
 	return false, nil
 }
 
-// deleteRows removes the deploy rows before the site row, because deploys.site_id is a foreign key
-// and the other order fails while any deploy row remains. A missing site row means another replica
+// deleteRows removes the deploy rows before the drop row, because deploys.drop_id is a foreign key
+// and the other order fails while any deploy row remains. A missing drop row means another replica
 // that took the same lapsed lease finished first, which is the outcome this wanted anyway.
 //
 // The check for a deploy in flight is repeated here, inside the transaction, because the one before
-// the objects were deleted is a moment old: a request that read the site while it was still live can
+// the objects were deleted is a moment old: a request that read the drop while it was still live can
 // insert a pending deploy in between. Deleting the rows under that upload would leave every object it
 // writes from here on with no row to claim it, which no later pass could ever find. Keeping the rows
-// instead costs one more sweep: the deploy fails against a site it can see is deleted, and the next
+// instead costs one more sweep: the deploy fails against a drop it can see is deleted, and the next
 // pass after the lease lapses purges the prefix again.
-func (r *Reaper) deleteRows(ctx context.Context, siteID string) (bool, error) {
+func (r *Reaper) deleteRows(ctx context.Context, dropID string) (bool, error) {
 	deleted := false
 	err := r.Store.Tx(ctx, func(tx store.Store) error {
-		inFlight, err := hasDeployInFlight(ctx, tx, siteID)
+		inFlight, err := hasDeployInFlight(ctx, tx, dropID)
 		if err != nil || inFlight {
 			return err
 		}
-		if err := tx.Grants().DeleteBySite(ctx, siteID); err != nil {
+		if err := tx.Grants().DeleteByDrop(ctx, dropID); err != nil {
 			return err
 		}
-		if err := tx.Social().DeleteBySite(ctx, siteID); err != nil {
+		if err := tx.Notifications().DeleteByDrop(ctx, dropID); err != nil {
 			return err
 		}
-		if err := tx.Deploys().DeleteBySite(ctx, siteID); err != nil {
+		if err := tx.Social().DeleteByDrop(ctx, dropID); err != nil {
 			return err
 		}
-		if err := tx.Sites().HardDelete(ctx, siteID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		// The drop's documents and usage row (site database design, section 12): explicit, ahead of the
+		// drop row, so a purge that fails here is retried like any other; the foreign keys' cascade is
+		// the safety net behind it.
+		if err := tx.Docs().DeleteByDrop(ctx, dropID); err != nil {
+			return err
+		}
+		// The drop's files, their usage row and its stored limits (design 2026-10-04 section 19), the
+		// same way. Their objects went with the drop prefix above.
+		if err := tx.Files().DeleteByDrop(ctx, dropID); err != nil {
+			return err
+		}
+		if err := tx.DropLimits().DeleteByDrop(ctx, dropID); err != nil {
+			return err
+		}
+		// The drop's query approvals and run counters (connectors design 2026-10-26 section 13); its
+		// versions' queries go with the deploy rows below.
+		if err := tx.Connectors().DeleteByDrop(ctx, dropID); err != nil {
+			return err
+		}
+		if err := tx.Deploys().DeleteByDrop(ctx, dropID); err != nil {
+			return err
+		}
+		if err := tx.Drops().HardDelete(ctx, dropID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		deleted = true
@@ -268,7 +390,7 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 			continue
 		}
 		done++
-		r.log().Warn("abandoned deploy failed by the janitor", "deploy", d.ID, "site", d.SiteID)
+		r.log().Warn("abandoned deploy failed by the janitor", "deploy", d.ID, "drop", d.DropID)
 		if slug != "" {
 			r.changed(slug)
 		}
@@ -283,30 +405,30 @@ func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 	return errors.Join(errs...)
 }
 
-// failAbandoned marks one claimed deploy failed and, when its site has never had a live deploy,
-// soft-deletes the site so its slug is free at once.
+// failAbandoned marks one claimed deploy failed and, when its drop has never had a live deploy,
+// soft-deletes the drop so its slug is free at once.
 //
 // Neither write is a decision made from the read above it. Both are conditional statements, and the
 // reason is the same for each: this transaction's reads take no row lock on Postgres, whose
 // transactions are READ COMMITTED, so the run that owns the deploy can commit its flip after either
 // read and before the write it feeds. ClaimLapsedPending does not close that window, it only moves
-// lease_until and leaves the row pending. Writing the claimed copy back would turn a deploy that had
-// gone live into a failed one, and the purge pass in the same tick claims a failed deploy with
-// purged_at null and empties the very prefix the site's current_deploy_id points at. An earlier
-// version of this comment rested on the store opening transactions BEGIN IMMEDIATE, which is
-// SQLite's guarantee alone and is exactly how this survived two reviews.
+// lease_until and leaves the row pending. Writing the claimed copy back would turn a deploy that
+// had gone live into a failed one, and the purge pass in the same tick claims a failed deploy with
+// purged_at null and empties the very prefix the drop's current_deploy_id points at. An earlier
+// version of this comment rested on a guarantee the store no longer has, that every transaction
+// took a write lock at BEGIN, which is exactly how this survived two reviews.
 //
 // The two writes are in that order for a second reason as well: every writer that touches both rows
-// takes the deploy row before the site row, here, in the flip and in the whole-site purge below.
+// takes the deploy row before the drop row, here, in the flip and in the whole-drop purge below.
 // Two of them in the other order would deadlock, and Postgres would have to break it.
 //
-// It reports the slug to invalidate, empty when no site was deleted, and whether the deploy was
+// It reports the slug to invalidate, empty when no drop was deleted, and whether the deploy was
 // failed by this call.
 func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (slug string, failed bool, err error) {
 	err = r.Store.Tx(ctx, func(tx store.Store) error {
 		d, err := tx.Deploys().Get(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil // a site purge took the row between the claim and here
+			return nil // a drop purge took the row between the claim and here
 		}
 		if err != nil {
 			return err
@@ -326,28 +448,28 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 		}
 		if !fired {
 			// The run finished after that read: its flip has taken the deploy out of pending and the
-			// site may already be serving it. Nothing is written and nothing is deleted, which
+			// drop may already be serving it. Nothing is written and nothing is deleted, which
 			// leaves this deploy to whoever owns it now.
 			return nil
 		}
 		failed = true
-		site, err := tx.Sites().Get(ctx, d.SiteID)
+		drop, err := tx.Drops().Get(ctx, d.DropID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		// The read above is for the slug to invalidate. Whether the site may be freed is the
+		// The read above is for the slug to invalidate. Whether the drop may be freed is the
 		// statement's own condition, evaluated where it is written: a flip committing between this
-		// read and this write would otherwise have the site soft-deleted behind a deploy that had
-		// just published it, and the whole-site purge then empties it.
-		deleted, err := tx.Sites().SoftDeleteUnpublished(ctx, site.ID, store.ReasonFailedFirstDeploy, now)
+		// read and this write would otherwise have the drop soft-deleted behind a deploy that had
+		// just published it, and the whole-drop purge then empties it.
+		deleted, err := tx.Drops().SoftDeleteUnpublished(ctx, drop.ID, store.ReasonFailedFirstDeploy, now)
 		if err != nil {
 			return err
 		}
 		if deleted {
-			slug = site.Slug
+			slug = drop.Slug
 		}
 		return nil
 	})
@@ -359,7 +481,7 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 
 // superseded is step 4, and since versions exist it is the versions step: the objects of superseded
 // and ready deploys go once the grace period has passed and only beyond the newest KeepHistory of
-// them per site, ranked by creation. The step keeps its name so the metric label stays stable.
+// them per drop, ranked by creation. The step keeps its name so the metric label stays stable.
 func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	cutoff := now.Add(-r.GracePeriod)
 	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded, store.DeployReady},
@@ -370,13 +492,14 @@ func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	return errors.Join(r.purgeDeploys(ctx, now, deps, "superseded")...)
 }
 
-// purgeDeploys deletes the objects of claimed deploys and records purged_at. The row write follows
-// the objects, so an interrupted pass leaves purged_at null and the next sweep repeats a delete that
-// is safe twice.
+// purgeDeploys deletes the objects of claimed deploys and records purged_at. purging_at is stamped
+// before the first delete and purged_at after the last, so an interrupted pass leaves a row that is
+// already unpublishable (purging_at) and still unfinished (purged_at null): the next sweep claims it
+// again and repeats a delete that is safe twice.
 //
 // The statuses it is called with are failed, superseded and ready, and none of the three is what a
-// site serves at the moment of the claim, which the live status guards. A ready or superseded deploy
-// beyond keepHistory is one the author has moved past: the newest KeepHistory versions per site are
+// drop serves at the moment of the claim, which the live status guards. A ready or superseded deploy
+// beyond keepHistory is one the author has moved past: the newest KeepHistory versions per drop are
 // never claimed, so what reaches here is history nobody kept.
 //
 // What makes the prefix safe to empty is the claim and not the status. Failed is terminal and
@@ -389,8 +512,8 @@ func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 // leases up to a batch of rows for one TTL, and the pass then works through them against a blob
 // store that may be slow: a batch whose deletes outrun the TTL leaves the rows at the end of it
 // carrying a lease that has lapsed, and a lapsed lease is exactly what Publish is allowed to write
-// live through. A manager publishing such a version then gets a 200 while this pass empties its
-// prefix, markPurged refuses the row for being live, and the site answers 503 on every path with a
+// live through. An editor publishing such a version then gets a 200 while this pass empties its
+// prefix, markPurged refuses the row for being live, and the drop answers 503 on every path with a
 // row that still says live and is not marked purged. The renewal is what closes that: it is
 // conditional on the lease still being live, so a pass that has outrun it is told so and leaves the
 // deploy for the next tick instead of deleting objects it no longer holds the claim to. The window
@@ -412,10 +535,23 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 			// Nothing is lost: the row keeps purged_at null, so the next tick claims it again. A row
 			// another replica took after the lapse is being purged by that replica instead.
 			r.log().Warn("the purge pass outran its lease on this deploy, leaving it for the next tick",
-				"deploy", d.ID, "site", d.SiteID, "step", step)
+				"deploy", d.ID, "drop", d.DropID, "step", step)
 			continue
 		}
-		if err := deploy.DeleteDeployObjects(ctx, r.Blob, d.SiteID, d.ID); err != nil {
+		// The stamp goes on before the first delete, so from here on nothing publishes this version
+		// whatever happens to the lease: a pass that dies mid-delete leaves a row the next tick
+		// claims again and finishes, and that no publish can make live in between.
+		marking, err := r.Store.Deploys().MarkPurging(ctx, d.ID, at)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("deploy %s purging: %w", d.ID, err))
+			continue
+		}
+		if !marking {
+			r.log().Warn("a deploy claimed for purging moved before its objects were touched, leaving it",
+				"deploy", d.ID, "drop", d.DropID, "step", step)
+			continue
+		}
+		if err := deploy.DeleteDeployObjects(ctx, r.Blob, d.DropID, d.ID); err != nil {
 			errs = append(errs, fmt.Errorf("deploy %s objects: %w", d.ID, err))
 			continue
 		}
@@ -426,6 +562,9 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 		}
 		if marked {
 			done++
+			if r.OnServingChange != nil {
+				r.OnServingChange(d.DropID)
+			}
 		}
 	}
 	r.processed(step, done)
@@ -443,7 +582,7 @@ func (r *Reaper) purgeDeploys(ctx context.Context, now time.Time, deps []store.D
 // A row that is live is refused outright rather than stamped, and it is refused before the write
 // rather than left to the condition, because the condition would happily fire: the status this read
 // returned is the status it would write from. purged_at on a live deploy is the one state nothing
-// downstream has an answer for, since it says the objects behind the prefix a site is serving are
+// downstream has an answer for, since it says the objects behind the prefix a drop is serving are
 // gone. It should be unreachable now that Publish refuses a leased target in the statement that
 // writes, which is what makes this a backstop worth its four lines rather than a path anything is
 // expected to take, and it says so in the log if it is ever reached.
@@ -452,7 +591,7 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 	err := r.Store.Tx(ctx, func(tx store.Store) error {
 		d, err := tx.Deploys().Get(ctx, id)
 		if errors.Is(err, store.ErrNotFound) {
-			return nil // a site purge took the row while its objects were being deleted
+			return nil // a drop purge took the row while its objects were being deleted
 		}
 		if err != nil {
 			return err
@@ -462,7 +601,7 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 		}
 		if d.Status == store.DeployLive {
 			r.log().Error("a deploy claimed for purging is live, leaving its row alone",
-				"deploy", id, "site", d.SiteID)
+				"deploy", id, "drop", d.DropID)
 			return nil
 		}
 		was := d.Status
@@ -471,6 +610,13 @@ func (r *Reaper) markPurged(ctx context.Context, now time.Time, id string) (bool
 		fired, err := tx.Deploys().Transition(ctx, d, was)
 		if err != nil {
 			return err
+		}
+		// A purged version can never be published again, so its queries hold no source any more
+		// (connectors design 2026-10-26 section 8.5).
+		if fired {
+			if err := tx.Connectors().DeleteDeployQueries(ctx, id); err != nil {
+				return err
+			}
 		}
 		marked = fired
 		return nil

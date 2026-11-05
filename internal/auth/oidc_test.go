@@ -71,6 +71,33 @@ func TestOIDCMissingEmailVerifiedCountsAsUnverified(t *testing.T) {
 	require.False(t, id.EmailVerified)
 }
 
+// assumeEmailVerified is for a directory that controls every address it admits and does not say
+// so. It fills in an absent claim and never overrides one that is there.
+func TestOIDCAssumeEmailVerifiedFillsInOnlyAnAbsentClaim(t *testing.T) {
+	for name, tc := range map[string]struct {
+		claims map[string]any
+		want   bool
+	}{
+		"absent":        {map[string]any{"email": "x@example.com"}, true},
+		"stated false":  {map[string]any{"email": "x@example.com", "email_verified": false}, false},
+		"stated true":   {map[string]any{"email": "x@example.com", "email_verified": true}, true},
+		"not a boolean": {map[string]any{"email": "x@example.com", "email_verified": "true"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			iss := authtest.New(t)
+			iss.Claims = tc.claims
+			ctx := oidc.ClientContext(context.Background(), iss.Client())
+			cfg := iss.Config()
+			cfg.AssumeEmailVerified = true
+			p, err := NewOIDC(ctx, cfg, "https://drop.example.com/auth/callback")
+			require.NoError(t, err)
+			id, err := completeLogin(t, iss, p, ctx)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, id.EmailVerified)
+		})
+	}
+}
+
 func TestOIDCRejectsStateAndNonceMismatch(t *testing.T) {
 	iss := authtest.New(t)
 	ctx := oidc.ClientContext(context.Background(), iss.Client())
@@ -252,5 +279,45 @@ func TestNoneProviderCompletesImmediately(t *testing.T) {
 	require.Equal(t, LocalSubject, id.Subject)
 	require.Equal(t, LocalEmail, id.Email)
 	require.True(t, id.EmailVerified)
+	require.NotNil(t, id.Groups, "Identity.Groups is empty, never nil")
 	require.Empty(t, p.LogoutURL("x"))
+}
+
+// A registered claims mapper reads more of the ID token after the standard claims; ClaimStrings
+// reads a claim that is a list or a single string. With no mapper beyond the standard one, Groups is
+// empty, never nil.
+func TestAClaimsMapperReadsMoreOfTheToken(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mapped bool
+		claims map[string]any
+		want   []string
+	}{
+		"a list":              {true, map[string]any{"crews": []any{"sales", "marketing"}}, []string{"sales", "marketing"}},
+		"a string":            {true, map[string]any{"crews": "sales"}, []string{"sales"}},
+		"absent":              {true, map[string]any{}, []string{}},
+		"no mapper":           {false, map[string]any{"crews": []any{"sales"}}, []string{}},
+		"non-strings skipped": {true, map[string]any{"crews": []any{"sales", 7}}, []string{"sales"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			saved := claimsMappers
+			t.Cleanup(func() { claimsMappers = saved })
+			if tc.mapped {
+				RegisterClaims(func(claims map[string]any, id *Identity) { id.Groups = ClaimStrings(claims, "crews") })
+			}
+			iss := authtest.New(t)
+			iss.Claims = map[string]any{"email": "x@example.com", "email_verified": true, "name": "X"}
+			for k, v := range tc.claims {
+				iss.Claims[k] = v
+			}
+			ctx := oidc.ClientContext(context.Background(), iss.Client())
+			p, err := NewOIDC(ctx, iss.Config(), "https://drop.example.com/auth/callback")
+			require.NoError(t, err)
+			id, err := completeLogin(t, iss, p, ctx)
+			require.NoError(t, err)
+			require.Equal(t, "x@example.com", id.Email, "the standard claims are read first")
+			require.Equal(t, "X", id.Name)
+			require.NotNil(t, id.Groups)
+			require.Equal(t, tc.want, id.Groups)
+		})
+	}
 }

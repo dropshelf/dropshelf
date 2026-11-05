@@ -31,7 +31,7 @@ func labelsOf(t *testing.T, m *Metrics) map[string][]string {
 func TestMetricsNamesAndLabels(t *testing.T) {
 	m := NewMetrics(nil)
 
-	h := m.HTTP("site", func(r *http.Request) string { return "site" })(http.HandlerFunc(
+	h := m.HTTP("drop", func(r *http.Request) string { return "drop" })(http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/missing", nil))
@@ -44,31 +44,61 @@ func TestMetricsNamesAndLabels(t *testing.T) {
 	m.SetCacheSize("manifest", 1024, 7)
 	m.DeployStarted()
 	m.DeployFinished("live", "web", 2*time.Second)
-	m.SetSitesLive(3)
+	m.SetDropsLive(map[string]int{"site": 3})
 	m.ReaperProcessed("expire", 2)
 	m.ReaperError()
 	m.ReaperRan(time.Unix(1757030400, 0))
+	m.PlatformSubscribers(2)
+	m.PlatformEvent("change")
+	m.PlatformReplayBytes(512)
+	m.PlatformEviction()
+	m.PlatformOverflow()
+	m.PlatformListenerUp(true)
+	m.PlatformReconnect()
+	m.PlatformLag(20 * time.Millisecond)
+	m.PlatformNotifyQueue(0.01)
+	m.PlatformWrite("create", "ok")
+	m.PlatformRefusal(507)
+	m.ConnectorRun("sales", "ok", 120*time.Millisecond)
+	m.ConnectorCacheHit("sales")
+	m.ConnectorInFlight("sales", 1)
 
 	got := labelsOf(t, m)
 	want := map[string][]string{
-		"dropshelf_blob_op_duration_seconds":      {"op"},
-		"dropshelf_blob_op_errors_total":          {"op"},
-		"dropshelf_blob_ops_total":                {"op"},
-		"dropshelf_build_info":                    {"commit", "version"},
-		"dropshelf_cache_bytes":                   {"cache"},
-		"dropshelf_cache_errors_total":            {"cache", "op"},
-		"dropshelf_cache_hits_total":              {"cache"},
-		"dropshelf_cache_misses_total":            {"cache"},
-		"dropshelf_cache_objects":                 {"cache"},
-		"dropshelf_deploy_duration_seconds":       nil,
-		"dropshelf_deploys_in_flight":             nil,
-		"dropshelf_deploys_total":                 {"source", "status"},
-		"dropshelf_http_request_duration_seconds": {"host_class", "route"},
-		"dropshelf_http_requests_total":           {"code", "host_class", "method"},
-		"dropshelf_reaper_errors_total":           nil,
-		"dropshelf_reaper_last_run_timestamp":     nil,
-		"dropshelf_reaper_processed_total":        {"step"},
-		"dropshelf_sites_live":                    nil,
+		"dropshelf_blob_op_duration_seconds":           {"op"},
+		"dropshelf_blob_op_errors_total":               {"op"},
+		"dropshelf_blob_ops_total":                     {"op"},
+		"dropshelf_build_info":                         {"commit", "version"},
+		"dropshelf_cache_bytes":                        {"cache"},
+		"dropshelf_cache_errors_total":                 {"cache", "op"},
+		"dropshelf_cache_hits_total":                   {"cache"},
+		"dropshelf_cache_misses_total":                 {"cache"},
+		"dropshelf_cache_objects":                      {"cache"},
+		"dropshelf_deploy_duration_seconds":            nil,
+		"dropshelf_deploys_in_flight":                  nil,
+		"dropshelf_deploys_total":                      {"source", "status"},
+		"dropshelf_http_request_duration_seconds":      {"host_class", "route"},
+		"dropshelf_http_requests_total":                {"code", "host_class", "method"},
+		"dropshelf_platform_db_refusals_total":         {"status"},
+		"dropshelf_platform_db_writes_total":           {"op", "result"},
+		"dropshelf_platform_file_bytes_total":          nil,
+		"dropshelf_platform_event_lag_seconds":         nil,
+		"dropshelf_platform_events_total":              {"type"},
+		"dropshelf_platform_listener_reconnects_total": nil,
+		"dropshelf_platform_listener_up":               nil,
+		"dropshelf_platform_notify_queue_usage":        nil,
+		"dropshelf_platform_replay_bytes":              nil,
+		"dropshelf_platform_replay_evictions_total":    nil,
+		"dropshelf_platform_subscriber_overflow_total": nil,
+		"dropshelf_platform_subscribers":               nil,
+		"dropshelf_reaper_errors_total":                nil,
+		"dropshelf_reaper_last_run_timestamp":          nil,
+		"dropshelf_reaper_processed_total":             {"step"},
+		"dropshelf_drops_live":                         {"type"},
+		"dropshelf_connector_runs_total":               {"result", "source"},
+		"dropshelf_connector_run_duration_seconds":     {"source"},
+		"dropshelf_connector_cache_hits_total":         {"source"},
+		"dropshelf_connector_runs_in_flight":           {"source"},
 	}
 	require.Equal(t, want, got)
 }
@@ -94,12 +124,12 @@ func TestMetricsHTTPRecordsCodeAndRoute(t *testing.T) {
 	mw := m.HTTP("control", func(r *http.Request) string { return r.Pattern })
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /api/v1/sites/{slug}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	mux.Handle("GET /api/v1/drops/{slug}", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	h := mw(mux)
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/sites/foo", nil))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/sites/bar", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/drops/foo", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/v1/drops/bar", nil))
 
-	odd := httptest.NewRequest("GET", "/api/v1/sites/foo", nil)
+	odd := httptest.NewRequest("GET", "/api/v1/drops/foo", nil)
 	odd.Method = "FROBNICATE"
 	h.ServeHTTP(httptest.NewRecorder(), odd)
 
@@ -109,9 +139,9 @@ func TestMetricsHTTPRecordsCodeAndRoute(t *testing.T) {
 		"an arbitrary method token is folded into one label value")
 	require.NotContains(t, body, "FROBNICATE")
 	require.Contains(t, body,
-		`dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/sites/{slug}"} 2`,
+		`dropshelf_http_request_duration_seconds_count{host_class="control",route="GET /api/v1/drops/{slug}"} 2`,
 		"the route label is the pattern, never the raw path")
-	require.NotContains(t, body, "/api/v1/sites/foo")
+	require.NotContains(t, body, "/api/v1/drops/foo")
 }
 
 func scrape(t *testing.T, m *Metrics) string {
@@ -120,4 +150,30 @@ func scrape(t *testing.T, m *Metrics) string {
 	m.Handler().ServeHTTP(rr, httptest.NewRequest("GET", "/metrics", nil))
 	require.Equal(t, 200, rr.Code)
 	return rr.Body.String()
+}
+
+func TestDropsLiveHasASeriesPerTypeEvenAtZero(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := NewMetrics(reg)
+	live := func() map[string]float64 {
+		t.Helper()
+		families, err := reg.Gather()
+		require.NoError(t, err)
+		out := map[string]float64{}
+		for _, f := range families {
+			if f.GetName() != "dropshelf_drops_live" {
+				continue
+			}
+			for _, metric := range f.GetMetric() {
+				out[metric.GetLabel()[0].GetValue()] = metric.GetGauge().GetValue()
+			}
+		}
+		return out
+	}
+	m.SetDropsLive(map[string]int{"site": 0})
+	require.Equal(t, map[string]float64{"site": 0}, live(), "the zero is a present series, not an absent one")
+	m.SetDropsLive(map[string]int{"site": 3})
+	require.Equal(t, map[string]float64{"site": 3}, live())
+	m.SetDropsLive(map[string]int{"site": 1})
+	require.Equal(t, map[string]float64{"site": 1}, live(), "a count replaces the last one, it does not add to it")
 }

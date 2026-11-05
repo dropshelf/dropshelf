@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { detailOf } from '../api/client'
 import { useCreateToken, useInstance, useRevokeToken, useTokens } from '../api/queries'
 import type { Instance, NewToken, Token } from '../api/types'
@@ -109,14 +110,19 @@ export default function Tokens() {
       <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
         Personal access tokens
       </h1>
-      <p className="text-sm text-muted">
+      <p className="text-sm text-muted-foreground">
         A token lets a script or an agent deploy as you. Send it as <code className="font-mono">Authorization: Bearer</code>. Tokens always expire and can be revoked here.
+        To use dropshelf from Claude Code or Codex, see{' '}
+        <Link to="/connect" className="text-brand underline">
+          Connect an agent
+        </Link>
+        : they sign in without a token, and each app you sign in from is listed here too.
       </p>
 
       {/* The form's bounds are the instance's, so it is not put up before they arrive. Rendering it
           against a guessed default would offer a lifetime this instance may cap without a word. */}
       {rules && (
-        <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded-xl border border-gray-200 bg-white p-4">
+        <form onSubmit={submit} className="flex flex-wrap items-end gap-3 rounded-card border bg-card p-4">
           <div className="text-sm">
             <label htmlFor={nameId} className="block font-medium">
               Name
@@ -130,7 +136,7 @@ export default function Tokens() {
               onChange={(e) => setName(e.target.value)}
               maxLength={64}
               required
-              className="mt-1 w-56 rounded border border-gray-300 px-2 py-1"
+              className="mt-1 w-56 rounded-sm border border-input bg-card px-2 py-1"
               placeholder="ci, laptop, claude"
             />
           </div>
@@ -138,7 +144,7 @@ export default function Tokens() {
             <label htmlFor={expiryId} className="block font-medium">
               Expires in
             </label>
-            <select id={expiryId} value={selected} onChange={(e) => setExpiresIn(e.target.value)} className="mt-1 rounded border border-gray-300 px-2 py-1">
+            <select id={expiryId} value={selected} onChange={(e) => setExpiresIn(e.target.value)} className="mt-1 rounded-sm border border-input bg-card px-2 py-1">
               {options.map((c) => (
                 <option key={c} value={c}>
                   {lifetimeLabel(c)}
@@ -150,7 +156,7 @@ export default function Tokens() {
             Create token
           </Button>
           {create.isError && (
-            <p role="alert" className="w-full text-sm text-red">
+            <p role="alert" className="w-full text-sm text-danger">
               {detailOf(create.error)}
             </p>
           )}
@@ -162,44 +168,44 @@ export default function Tokens() {
           once is a plaintext that will not be shown again. */}
       <div aria-live="polite">
         {fresh && (
-          <div className="space-y-2 rounded-xl border border-green-200 bg-green-50 p-4">
+          <div className="space-y-2 rounded-card border border-success-line bg-success-soft p-4">
             <p className="text-sm font-medium">Your new token, shown once. Copy it now.</p>
             <div className="flex flex-wrap items-center gap-2">
-              <code className="break-all rounded bg-white px-2 py-1 font-mono text-sm">{fresh.token}</code>
+              <code className="break-all rounded bg-card px-2 py-1 font-mono text-sm">{fresh.token}</code>
               <CopyButton text={fresh.token} label="Copy token" />
-              <Button variant="secondary" onClick={() => setFresh(null)}>
+              <Button variant="outline" onClick={() => setFresh(null)}>
                 Done
               </Button>
             </div>
             {/* The expiry the server granted, which is not always the one that was asked for: a
                 longer expiresIn is capped silently, and this answer is the authority on what the
                 reader actually got. */}
-            <p className="text-sm text-muted">{`Expires ${dateFormat.format(new Date(fresh.expiresAt))}`}</p>
+            <p className="text-sm text-muted-foreground">{`Expires ${dateFormat.format(new Date(fresh.expiresAt))}`}</p>
           </div>
         )}
       </div>
 
       {tokens.isPending && (
-        <p role="status" className="text-sm text-muted">
+        <p role="status" className="text-sm text-muted-foreground">
           Loading tokens
         </p>
       )}
       {/* The read has retries off, so the reason is on screen at once and asking again is the
           reader's own move rather than something they wait behind. */}
       {tokens.isError && (
-        <div className="space-y-2 rounded-xl border border-red-200 bg-red-50 p-4">
-          <p role="alert" className="text-sm text-red">
+        <div className="space-y-2 rounded-card border border-danger-line bg-danger-soft p-4">
+          <p role="alert" className="text-sm text-danger">
             The tokens could not be loaded. {detailOf(tokens.error)}
           </p>
-          <Button variant="secondary" onClick={() => void tokens.refetch()}>
+          <Button variant="outline" onClick={() => void tokens.refetch()}>
             Try again
           </Button>
         </div>
       )}
       {tokens.data && tokens.data.items.length > 0 && (
-        <div className="overflow-x-auto rounded-xl border border-gray-200 bg-white">
+        <div className="overflow-x-auto rounded-card border bg-card">
           <table className="w-full text-left">
-            <thead className="text-xs uppercase text-muted">
+            <thead className="text-xs uppercase text-muted-foreground">
               <tr>
                 <th scope="col" className="px-3 py-2 font-medium">Name</th>
                 <th scope="col" className={th}>Token</th>
@@ -213,27 +219,38 @@ export default function Tokens() {
             </thead>
             <tbody>
               {tokens.data.items.map((t) => (
-                <tr key={t.id} className="border-t border-gray-100">
+                <tr key={t.id} className="border-t">
                   <td className="px-3 py-2 text-sm font-medium">{t.name}</td>
                   {/* The prefix with the scheme in front of it, which is how the token appears in a
                       log or a CI variable: eight characters is enough to recognise one and not
-                      enough to use it. */}
-                  <td className={`${cell} font-mono text-muted`}>odp_{t.prefix}</td>
-                  <td className={`${cell} text-muted`}>{dateFormat.format(new Date(t.createdAt))}</td>
-                  <td className={`${cell} text-muted`}>{t.lastUsedAt ? relative(now, new Date(t.lastUsedAt)) : 'Never used'}</td>
+                      enough to use it. A sign-in from an MCP client has no prefix worth showing,
+                      because its access token is replaced every hour. */}
+                  {t.oauth ? (
+                    <td className={`${cell} text-muted-foreground`}>Signed in from the app</td>
+                  ) : (
+                    <td className={`${cell} font-mono text-muted-foreground`}>odp_{t.prefix}</td>
+                  )}
+                  <td className={`${cell} text-muted-foreground`}>{dateFormat.format(new Date(t.createdAt))}</td>
+                  <td className={`${cell} text-muted-foreground`}>{t.lastUsedAt ? relative(now, new Date(t.lastUsedAt)) : 'Never used'}</td>
                   {/* A token has no retention policy, only the lifetime the server gave it, and
                       expiryOf reads the half-period rule out of the retention it is given. An empty
                       one leaves spec 18's two absolute thresholds, 48 hours and 24 hours, which are
                       the ones that mean anything about a credential. */}
+                  {/* A sign-in renews its own hour-long token, so the date that means anything is
+                      when renewing stops, not when the current token runs out. */}
                   <td className={cell}>
-                    <ExpiryMark expiry={expiryOf({ expiresAt: t.expiresAt, retention: '' }, now)} />
+                    {t.oauth ? (
+                      <span className="text-muted-foreground">{`Renews until ${dateFormat.format(new Date(t.oauth.renewsUntil))}`}</span>
+                    ) : (
+                      <ExpiryMark expiry={expiryOf({ expiresAt: t.expiresAt, retention: '' }, now)} />
+                    )}
                   </td>
                   <td className="whitespace-nowrap py-2 pr-3 text-right">
                     {/* Every row action names its object, so a screen reader is not read a column of
                         identical Revokes. It says "Revoke token ci" where the confirming button in
                         the dialog says "Revoke ci": two buttons under one name, with the dialog
                         open, is a confirmation nothing tells apart from the thing it confirms. */}
-                    <Button variant="secondary" aria-label={`Revoke token ${t.name}`} onClick={() => setRevoking(t)}>
+                    <Button variant="outline" aria-label={`Revoke token ${t.name}`} onClick={() => setRevoking(t)}>
                       Revoke
                     </Button>
                   </td>
@@ -244,7 +261,7 @@ export default function Tokens() {
         </div>
       )}
       {tokens.data && tokens.data.items.length === 0 && (
-        <p className="rounded-xl border border-dashed border-gray-300 p-6 text-sm text-muted">
+        <p className="rounded-card border border-dashed border-input p-6 text-sm text-muted-foreground">
           No tokens yet. Create one above to deploy from a script, from CI or from an agent.
         </p>
       )}
@@ -255,16 +272,20 @@ export default function Tokens() {
           if (!o) closeRevoke()
         }}
         title={`Revoke ${revoking?.name ?? ''}`}
-        description="Anything using this token stops working at once. This cannot be undone."
+        description={
+          revoking?.oauth
+            ? `${revoking.oauth.client} is signed out at once and has to sign in again to use dropshelf.`
+            : 'Anything using this token stops working at once. This cannot be undone.'
+        }
         fallbackFocus={heading}
       >
         {revoke.isError && (
-          <p role="alert" className="text-sm text-red">
+          <p role="alert" className="text-sm text-danger">
             {detailOf(revoke.error)}
           </p>
         )}
         <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={closeRevoke}>
+          <Button variant="outline" onClick={closeRevoke}>
             Cancel
           </Button>
           <Button variant="danger" disabled={revoke.isPending} onClick={() => revoking && revoke.mutate(revoking.id, { onSuccess: () => closeRevoke() })}>

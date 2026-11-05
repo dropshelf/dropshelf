@@ -131,7 +131,7 @@ func TestLRUByteAccounting(t *testing.T) {
 	})
 }
 
-// TestLRUConcurrentAccessStaysBounded runs the cache the way the site handler does, from many
+// TestLRUConcurrentAccessStaysBounded runs the cache the way the drop handler does, from many
 // goroutines at once, and checks the bound and the accounting afterwards. Run under -race.
 func TestLRUConcurrentAccessStaysBounded(t *testing.T) {
 	const maxBytes = 1024

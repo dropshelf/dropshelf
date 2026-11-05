@@ -49,7 +49,7 @@ func NewManifestCache(b blob.Store, maxBytes int64, m *obs.Metrics) *ManifestCac
 
 // Get returns the deploy's manifest, loading it from the object store once for all concurrent
 // callers. The returned manifest is shared by every caller and must be treated as read only.
-func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*deploy.Manifest, error) {
+func (c *ManifestCache) Get(ctx context.Context, dropID, deployID string) (*deploy.Manifest, error) {
 	if v, ok := c.manifests.Get(deployID); ok {
 		c.hit("manifest")
 		return v.m, nil
@@ -70,7 +70,7 @@ func (c *ManifestCache) Get(ctx context.Context, siteID, deployID string) (*depl
 		fctx, cancel := flightContext(ctx)
 		defer cancel()
 		start := time.Now()
-		obj, err := c.blob.Get(fctx, deploy.ManifestKey(siteID, deployID), blob.GetOptions{})
+		obj, err := c.blob.Get(fctx, deploy.ManifestKey(dropID, deployID), blob.GetOptions{})
 		if c.metrics != nil {
 			c.metrics.ObserveBlob("get", time.Since(start), err)
 		}
@@ -129,34 +129,34 @@ const slugCacheMax = 10000
 type SlugCache struct {
 	ttl     time.Duration
 	now     func() time.Time
-	lookup  func(ctx context.Context, slug string) (*store.Site, error)
+	lookup  func(ctx context.Context, slug string) (*store.Drop, error)
 	entries *lru.LRU[slugEntry]
 }
 
 type slugEntry struct {
-	site *store.Site
+	drop *store.Drop
 	err  error
 	at   time.Time
 }
 
-func NewSlugCache(lookup func(ctx context.Context, slug string) (*store.Site, error), ttl time.Duration, now func() time.Time) *SlugCache {
+func NewSlugCache(lookup func(ctx context.Context, slug string) (*store.Drop, error), ttl time.Duration, now func() time.Time) *SlugCache {
 	return &SlugCache{ttl: ttl, now: now, lookup: lookup,
 		entries: lru.New(slugCacheMax, func(slugEntry) int64 { return 1 })}
 }
 
-func (c *SlugCache) Get(ctx context.Context, slug string) (*store.Site, error) {
+func (c *SlugCache) Get(ctx context.Context, slug string) (*store.Drop, error) {
 	now := c.now()
 	if e, ok := c.entries.Get(slug); ok && now.Sub(e.at) < c.ttl {
-		return e.site, e.err
+		return e.drop, e.err
 	}
-	site, err := c.lookup(ctx, slug)
+	drop, err := c.lookup(ctx, slug)
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	// An entry found expired above is replaced here rather than deleted there: the lookup that
 	// refreshes it is the only reason to have looked.
-	c.entries.Add(slug, slugEntry{site: site, err: err, at: now})
-	return site, err
+	c.entries.Add(slug, slugEntry{drop: drop, err: err, at: now})
+	return drop, err
 }
 
 func (c *SlugCache) Invalidate(slug string) { c.entries.Remove(slug) }

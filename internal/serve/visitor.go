@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +11,12 @@ import (
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
-	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// CookieVisitor is spec 9.2 step 1. The visitor cookie is trusted until it is past half its TTL, when
-// the user row is re-read and the cookie re-issued or cleared, so disabling a user cuts sites off
-// within half the TTL. A bearer token is accepted too, for scripts and agents.
+// CookieVisitor is spec 9.2 step 1. The visitor cookie is checked against the user row on every
+// request, through the 30-second cache StoreAccess keeps, so a sign-out or a disable cuts drops off
+// within that window (site database design, section 3.2); past half the cookie's TTL the row is read
+// fresh and the cookie re-issued. A bearer token is accepted too, for scripts and agents.
 //
 // It has no logger. An operational failure here is reported by returning it: Handler.ServeHTTP, the
 // one caller, logs it at auth.LogLevelFor's level before answering 503, and a line here as well
@@ -24,7 +25,7 @@ import (
 type CookieVisitor struct {
 	Codec         *auth.Codec
 	Bearer        auth.Authenticator
-	Users         store.UserRepo
+	Users         UserGate
 	TTL           time.Duration
 	PublicBaseURL string
 	Now           func() time.Time
@@ -42,22 +43,30 @@ func (v *CookieVisitor) Authenticate(w http.ResponseWriter, r *http.Request) (*a
 	if now.Unix() >= c.ExpiresAt {
 		return nil, auth.ErrUnauthenticated
 	}
-	if c.NeedsRenewal(now, v.TTL) {
-		u, err := v.Users.Get(r.Context(), c.UserID)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			// The store did not answer, which says nothing about this visitor. Clearing the cookie here
-			// would sign every visitor out over a database blip or a cancelled request, so the
-			// credential is left alone and the next request past half the TTL tries again. The request
-			// in hand is still refused, and the failure is reported as itself rather than as a revoked
-			// visitor: the caller distinguishes the two, logs this one and answers 503.
-			return nil, fmt.Errorf("serve: read visitor user %s: %w", c.UserID, err)
-		}
-		if err != nil || u.DisabledAt != nil {
-			// Genuinely gone or disabled: the definitive answer, so the cookie goes too.
-			v.Codec.Clear(w, auth.CookieVisitor)
-			return nil, auth.ErrUnauthenticated
-		}
-		fresh := auth.SessionClaims{UserID: u.ID, IssuedAt: now.Unix(), ExpiresAt: now.Add(v.TTL).Unix()}
+	// A cookie due for renewal is checked against the row as it is now rather than as cached: the
+	// renewal stamps a fresh IssuedAt, and one minted off a row that has not yet seen a sign-out would
+	// fall after it and outlive it. That is one uncached read per member per half TTL.
+	renew := c.NeedsRenewal(now, v.TTL)
+	read := v.Users.UserState
+	if renew {
+		read = v.Users.FreshUserState
+	}
+	st, err := read(r.Context(), c.UserID)
+	if err != nil {
+		// The store did not answer, which says nothing about this visitor. Clearing the cookie here
+		// would sign every visitor out over a database blip or a cancelled request, so the credential
+		// is left alone and the next request tries again. The request in hand is still refused, and
+		// the failure is reported as itself rather than as a revoked visitor: the caller distinguishes
+		// the two, logs this one and answers 503.
+		return nil, fmt.Errorf("serve: read visitor user %s: %w", c.UserID, err)
+	}
+	if st.Missing || st.Disabled || auth.SignedOut(c.IssuedAt, st.SessionsValidAfter) {
+		// Genuinely gone, disabled or signed out: the definitive answer, so the cookie goes too.
+		v.Codec.Clear(w, auth.CookieVisitor)
+		return nil, auth.ErrUnauthenticated
+	}
+	if renew {
+		fresh := auth.SessionClaims{UserID: c.UserID, IssuedAt: now.Unix(), ExpiresAt: now.Add(v.TTL).Unix()}
 		// A seal that fails leaves the old cookie in place and the request authenticated: the row was
 		// read and the user is good. The next request is still past half the TTL and tries again.
 		if sealed, err := v.Codec.Seal(auth.CookieVisitor, fresh); err == nil {
@@ -79,10 +88,10 @@ func isNavigation(r *http.Request) bool {
 
 // Challenge sends a navigation to the login page with the full URL to come back to, and answers a
 // subresource with 401 and a short JSON body naming the login URL. The body is not problem+json: this
-// is a site host, and a script that meets it wants a login URL it can act on.
+// is a drop host, and a script that meets it wants a login URL it can act on.
 func (v *CookieVisitor) Challenge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	// Both branches write a body of their own from a site host's origin, so both carry the same ban on
+	// Both branches write a body of their own from a drop host's origin, so both carry the same ban on
 	// sniffing as every other body handler.go serves.
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	login := v.PublicBaseURL + "/auth/login"
@@ -98,4 +107,38 @@ func (v *CookieVisitor) Challenge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusUnauthorized)
 	_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized", "login": login})
+}
+
+// StreamCheck re-decides an open stream's credential on a heartbeat (design section 8.6, step 1),
+// from the request that opened it: a token through its repository, a cookie against its expiry, the
+// user row and the sign-out rule, the same auth.SignedOut Authenticate applies. A cookie past half
+// its TTL is StreamRenew: the stream cannot set a cookie, so it closes without a reset and the
+// reconnect renews. The row is the cached one, which is the thirty-second bound the design states.
+func (v *CookieVisitor) StreamCheck(ctx context.Context, r *http.Request, now time.Time) StreamVerdict {
+	if auth.HasBearer(r) {
+		_, err := v.Bearer.Authenticate(r.WithContext(ctx))
+		switch {
+		case err == nil:
+			return StreamKeep
+		case errors.Is(err, auth.ErrUnauthenticated):
+			return StreamRefuse
+		default:
+			return StreamUnavailable
+		}
+	}
+	var c auth.SessionClaims
+	if v.Codec.Read(r, auth.CookieVisitor, &c) != nil || now.Unix() >= c.ExpiresAt {
+		return StreamRefuse
+	}
+	st, err := v.Users.UserState(ctx, c.UserID)
+	if err != nil {
+		return StreamUnavailable
+	}
+	if st.Missing || st.Disabled || auth.SignedOut(c.IssuedAt, st.SessionsValidAfter) {
+		return StreamRefuse
+	}
+	if c.NeedsRenewal(now, v.TTL) {
+		return StreamRenew
+	}
+	return StreamKeep
 }

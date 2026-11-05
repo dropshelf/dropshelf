@@ -12,12 +12,24 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/dropshelf/dropshelf/internal/connector"
 )
 
 type Limits struct {
 	MaxFiles      int
 	MaxFileBytes  int64
 	MaxTotalBytes int64
+	// QuotaBytes bounds the running uncompressed total for this upload alone: the owner's remaining
+	// storage quota at admission. Zero means no quota bound. It is checked beside MaxTotalBytes and
+	// answers with its own message, because "the instance's limit" and "your quota" are different
+	// things to fix.
+	//
+	// It is a defensive belt rather than the check that refuses: the declared total was already
+	// held to this budget before the 202, and inflate stops every entry at its declared size, so the
+	// running total cannot pass the declared one. It stays so that the bound holds even if either of
+	// those ever changes.
+	QuotaBytes int64
 }
 
 // ValidationError is a user-facing rejection. It maps to HTTP 422.
@@ -39,6 +51,10 @@ type Inspection struct {
 	Entries       []Entry
 	TotalDeclared int64
 	StrippedRoot  string
+	// QueriesIndex is the zip.File index of _dropshelf/queries.yaml, the one path under the reserved
+	// prefix a deploy may carry, or -1. It is never an Entry: it is read, never stored or served
+	// (connectors design 2026-10-26 section 8.1).
+	QueriesIndex int
 }
 
 // reservedName is ReservedPrefix without its trailing slash. A file sitting on that exact name
@@ -111,7 +127,7 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 		if err := checkPath(name); err != nil {
 			return nil, err
 		}
-		if usesReservedName(name) {
+		if usesReservedName(name) && name != connector.QueriesPath {
 			return nil, invalid("entry %q: the %s prefix is reserved", name, ReservedPrefix)
 		}
 		if f.Flags&0x1 != 0 {
@@ -158,16 +174,25 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 			break
 		}
 	}
-	if !strip {
+	// The reserved folder is never a site's root: a zip of nothing but _dropshelf/queries.yaml has no
+	// site in it, and the file must never become one of its pages.
+	if !strip || root == reservedName {
 		root = ""
 	}
 
-	insp := &Inspection{StrippedRoot: root}
+	insp := &Inspection{StrippedRoot: root, QueriesIndex: -1}
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		p := f.name
 		if root != "" {
 			p = strings.TrimPrefix(p, root+"/")
+		}
+		if p == connector.QueriesPath {
+			if insp.QueriesIndex >= 0 {
+				return nil, invalid("path %q appears twice in the zip", p)
+			}
+			insp.QueriesIndex = f.idx
+			continue
 		}
 		if usesReservedName(p) {
 			return nil, invalid("entry %q: the %s prefix is reserved", f.name, ReservedPrefix)
@@ -190,6 +215,10 @@ func Inspect(zr *zip.Reader, limits Limits) (*Inspection, error) {
 		}
 		insp.TotalDeclared += f.size
 		insp.Entries = append(insp.Entries, Entry{Path: p, DeclaredSize: f.size, Index: f.idx})
+	}
+
+	if len(insp.Entries) == 0 {
+		return nil, invalid("zip contains no files besides %s", connector.QueriesPath)
 	}
 
 	// No folder tree holds both "a" and "a/b", so an archive whose paths do is crafted or corrupt. The
@@ -234,7 +263,7 @@ type zipEnd struct {
 // file. The bound is a multiple of MaxFiles and not MaxFiles itself because this check bounds
 // zip.NewReader's allocation, it does not enforce the file limit: Inspect does that, on the entries
 // that survive filtering. A central directory carries a record for every folder and every __MACOSX/
-// companion as well as every file, and Finder writes both, so a legitimate site of 2500 files
+// companion as well as every file, and Finder writes both, so a legitimate drop of 2500 files
 // reaches roughly 5000 records and would be refused at the 5000 default, half the advertised limit.
 // That false positive lands on ordinary users rather than attackers, which makes it worse than the
 // allocation it would prevent. Four times the limit clears directory entries and __MACOSX cruft with

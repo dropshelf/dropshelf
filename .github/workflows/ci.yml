@@ -1,10 +1,10 @@
 name: ci
 
-# Spec 16's gate on every pull request and every push to main: the linter, the hermetic Go suite,
-# the two driver suites against real Postgres and MinIO, the dashboard's lint and unit tests, an
-# image build that is never pushed, the browser suite against the dex stack, govulncheck, the
-# OpenAPI drift check, the Kustomize and chart render, the chart lint, and the chart installed on a
-# kind cluster.
+# Spec 16's gate on every pull request and every push to main: the linter, the Go suite against the
+# Compose backends, the two driver suites against real Postgres and MinIO, the dashboard's lint and
+# unit tests, an image build that is never pushed, the browser suite against the dex stack,
+# govulncheck, the OpenAPI drift check, the chart lint and render check, and the chart
+# installed on a kind cluster.
 #
 # Every step is a make target, and they are the targets a developer runs. Nothing here reimplements a
 # build, a test command or a stack, so a failure names something a person can reproduce with one
@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       # go.mod's toolchain directive is the single source of truth for the Go version, and no workflow
       # here names one: what setup-go installs from the file is that directive rather than the go
-      # directive, which it prefers, so every job and the vulncheck job resolve go1.26.8 from it.
+      # directive, which it prefers, so every job and the vulncheck job resolve go1.26.10 from it.
       # The Dockerfile is the one other place a Go version is spelled, on its build stage, and it is
       # held equal to this one by internal/toolchaincheck rather than derived from it, so raising one
       # without the other fails make test below instead of shipping a binary built on a toolchain
@@ -45,14 +45,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # make k8s-render runs cmd/k8srendercheck, which renders both overlays with kubectl's built-in
-      # kustomize and both chart shapes with helm, and asserts the spec 13.2 values in what came out.
-      # The Go toolchain above covers the rest of that target, so kubectl and helm are the only
-      # things this job has to add.
-      - uses: azure/setup-kubectl@v5
-        with:
-          version: v1.37.0
-      # make k8s-render also renders charts/dropshelf with helm, and make chart-lint lints it.
+      # make chart-lint lints charts/dropshelf and asserts what its defaults render.
       - uses: azure/setup-helm@v4
         with:
           version: v4.3.0
@@ -60,33 +53,71 @@ jobs:
       # this job and a laptop report the same findings rather than whichever findings each host's
       # binary happens to have.
       - run: make lint
-      # Hermetic, and kept that way: no Docker, no network, no browser, and none of the backend
-      # variables set, so both driver suites skip in this step. make integration-strict below is
-      # where they run for real, and it fails if they skip there.
-      - run: make test
-      # CGO_ENABLED=0 is its own check. make lint and make test both compile with cgo available, so a
-      # dependency that needs cgo would pass both of them and then break the image, where the binary
-      # is built with cgo off so that SQLite stays pure Go.
-      - run: make build
       # Postgres and MinIO come from the committed Compose file rather than from a services: block,
       # so CI and a laptop exercise one definition of the backend. It brings up no app service and
       # builds no image, and the stack's own bootstrap creates the dropshelf-test bucket the S3 suite
       # writes to, which a services: block could not do: MinIO needs a command to start at all, and
-      # nothing there creates a bucket.
+      # nothing there creates a bucket. It runs before make test because every store-backed test
+      # runs on this Postgres, on a schema of its own.
       - run: make compose-backends
-      # Runs the same suites make test-integration runs, the two driver conformance ones and the
-      # lifecycle interleaving tests, then reads the log back and fails if a skip was unaccounted for
-      # or if either driver's conformance suite did not pass by name. A skipped test is a passing
-      # test, so without that assertion a runner whose MinIO never arrived would report success
-      # having checked nothing. The accounting is in the target: a test reproducing a defect nobody
-      # has fixed yet reports through a marked skip, and every other skip still fails this step.
+      # Needs the Compose backends above and nothing else: no browser, and none of the S3 variables
+      # set, so the S3 suite skips in this step and make integration-strict below is where it runs
+      # for real and fails if it skips there.
+      - run: make test
+      # CGO_ENABLED=0 is its own check. make lint and make test both compile with cgo available, so a
+      # dependency that needs cgo would pass both of them and then break the image, where the binary
+      # is built with cgo off.
+      - run: make build
+      # Runs the same suites make test-integration runs, the Postgres and S3 conformance ones and the
+      # lifecycle interleaving tests, then reads the log back and fails if anything skipped or if
+      # either conformance suite did not pass by name. A skipped test is a passing test, so without
+      # that assertion a runner whose MinIO never arrived would report success having checked nothing.
       - run: make integration-strict
       - if: always()
         run: make compose-down
       # Regenerates api/openapi.yaml from the route table and fails if the checked-in copy moved.
       - run: make openapi-check
-      - run: make k8s-render
       - run: make chart-lint
+
+  # The GCS and Azure blob drivers against their emulators (design 2026-10-04 section 13.3). A job of
+  # its own, so the go job's backends stay MinIO and Postgres only, and the emulators come from their
+  # own Compose file, which no app stack uses.
+  blob-clouds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make integration-clouds
+      - if: always()
+        run: docker compose -f deploy/compose/blobtest.yaml down -v
+
+  # The Snowflake connector against a real account, only where the repository holds its secrets: a
+  # fork or a repository without them skips the job rather than failing it.
+  snowflake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DROPSHELF_TEST_SNOWFLAKE_ACCOUNT: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_ACCOUNT }}
+      DROPSHELF_TEST_SNOWFLAKE_USER: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_USER }}
+      DROPSHELF_TEST_SNOWFLAKE_ROLE: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_ROLE }}
+      DROPSHELF_TEST_SNOWFLAKE_SETUP_ROLE: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_SETUP_ROLE }}
+      DROPSHELF_TEST_SNOWFLAKE_WAREHOUSE: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_WAREHOUSE }}
+      DROPSHELF_TEST_SNOWFLAKE_DATABASE: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_DATABASE }}
+      DROPSHELF_TEST_SNOWFLAKE_PRIVATE_KEY: ${{ secrets.DROPSHELF_TEST_SNOWFLAKE_PRIVATE_KEY }}
+    steps:
+      - if: env.DROPSHELF_TEST_SNOWFLAKE_ACCOUNT != ''
+        uses: actions/checkout@v7
+      - if: env.DROPSHELF_TEST_SNOWFLAKE_ACCOUNT != ''
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - if: env.DROPSHELF_TEST_SNOWFLAKE_ACCOUNT != ''
+        run: make integration-snowflake
 
   # The dashboard. Node 26 is web/package.json's engines pin, which web/.npmrc turns from a warning
   # into an npm ci failure, and it is the line the Dockerfile's web stage builds with, so this job,
@@ -102,6 +133,10 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: make web-deps
+      # Regenerates web/src/api/schema.d.ts from the checked-in api/openapi.yaml and fails if the
+      # committed copy moved. The go job's openapi-check holds the document to the route table, so
+      # together the two hold the dashboard's types to the server.
+      - run: make web-api-types-check
       # The target decides what the linter is (oxlint with the accessibility plugin, then tsc under
       # strict), so this workflow never names one and cannot disagree with the repository.
       - run: make web-lint
@@ -135,11 +170,11 @@ jobs:
       # and that the ldflags arrived: an image built without the build args reports "dev (none)".
       - run: docker run --rm "$IMAGE:dev" version
 
-  # The chart installed for real, on a kind cluster, with the values under charts/dropshelf/ci: the
-  # sqlite shape on the cluster's default StorageClass, the fs blob driver, no identity provider.
-  # It proves the claim mounts writable under fsGroup, the read-only root filesystem holds, the
-  # probes answer and helm test gets a 200 from /readyz. The image is the one this checkout builds,
-  # loaded into the cluster and never pulled.
+  # The chart installed for real, on a kind cluster, with the values under charts/dropshelf/ci: one
+  # replica against the Postgres fixture make chart-install applies, the fs blob driver beside the
+  # spool, migrations as the hook Job, no identity provider. It proves the read-only root
+  # filesystem holds, the probes answer, the Job migrates and helm test gets a 200 from /readyz. The
+  # image is the one this checkout builds, loaded into the cluster and never pulled.
   #
   # The image is built under the chart's default repository rather than the owner's, because that
   # is the repository the kind values leave the chart naming, and ci is the tag they ask for. make
@@ -233,7 +268,7 @@ jobs:
   # is what go.mod resolved to then, carries 24 standard-library vulnerabilities reachable from this
   # code, and this job saw none of them. The arrangement now is one patched toolchain named once, in
   # go.mod's toolchain directive, which setup-go prefers over the go directive when it reads
-  # go-version-file: go.mod. So this job, the jobs above and the Dockerfile all build with go1.26.8,
+  # go-version-file: go.mod. So this job, the jobs above and the Dockerfile all build with go1.26.10,
   # and internal/toolchaincheck fails make test if any of the three moves alone.
   #
   # What this means for a red gate: a standard-library finding here is now a real one about the

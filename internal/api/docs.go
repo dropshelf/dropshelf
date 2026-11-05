@@ -3,10 +3,11 @@ package api
 import (
 	"bytes"
 	"embed"
+	"fmt"
 	"net/http"
 )
 
-//go:embed docs/agents.md docs/scalar.html docs/llms.txt
+//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md
 var docsFS embed.FS
 
 // The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the
@@ -60,10 +61,102 @@ const docsCSP = "default-src 'none'; script-src " + scalarOrigin + "; style-src 
 	"font-src https://fonts.scalar.com data:; img-src 'self' data:; connect-src 'self'; " +
 	"base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
+// AgentsGuide is the agents guide GET /docs/agents.md serves, for the MCP server's
+// dropshelf://docs/agents resource.
+func AgentsGuide() []byte {
+	b, err := docsFS.ReadFile("docs/agents.md")
+	if err != nil {
+		// The go:embed directive above names the file, so the build fails before this can.
+		panic(err)
+	}
+	return b
+}
+
+// SkillDescription is the description in the frontmatter of skills/dropshelf/SKILL.md, held here
+// because the binary embeds the guide without its frontmatter and the MCP server composes the
+// served skill file from this constant plus the guide. TestSkillFileMatchesAgentsGuide holds the
+// repository file to exactly this.
+const SkillDescription = "Publish a static site or a build output folder as a drop on the organisation's dropshelf instance with one HTTP call, then poll, redeploy, change retention or delete it. Use when asked to publish, share or host a static site, a report, a prototype or a build output internally, or to build a site that knows who its visitor is or stores and syncs data."
+
+// PlatformGuide is the embedded platform guide, unrendered: the twin of
+// skills/dropshelf/references/platform.md, which TestPlatformGuideMatchesTheSkillReference holds
+// equal to it. Serve RenderPlatformGuide, never this.
+func PlatformGuide() []byte {
+	b, err := docsFS.ReadFile("docs/platform.md")
+	if err != nil {
+		// The go:embed directive above names the file, so the build fails before this can.
+		panic(err)
+	}
+	return b
+}
+
+const guideMarkerOpen, guideMarkerClose = "<!-- instance -->", "<!-- /instance -->"
+
+// RenderPlatformGuide replaces the guide's marked paragraph with this instance's answer (identity
+// spec 7.1): the repository copy tells an agent to check the switch, the served copy tells it the
+// switch and the limits. The inputs are configuration, never a user's, so the wiring calls this once
+// and every surface (this route, and the MCP resource, tool and skill of the identity plan) serves
+// the result.
+func RenderPlatformGuide(inst InstanceRepr) []byte {
+	b := PlatformGuide()
+	start := bytes.Index(b, []byte(guideMarkerOpen))
+	end := bytes.Index(b, []byte(guideMarkerClose))
+	if start < 0 || end < start {
+		panic("platform guide: the instance markers are missing") // TestPlatformGuideMatchesTheSkillReference pins them
+	}
+	end += len(guideMarkerClose)
+	var para string
+	if inst.Platform.DB.Enabled && inst.Platform.DB.Limits != nil {
+		l := inst.Platform.DB.Limits
+		para = fmt.Sprintf("This instance enables the drop database. Limits: a document is at most %s, a drop holds at most %d documents and each member at most %d of them, a drop holds at most %s in all, and a member may make at most %d writes per minute. The other limits are the operator's.",
+			humanBytes(l.MaxDocBytes), l.MaxDocsPerDrop, l.MaxDocsPerMemberPerDrop, humanBytes(l.MaxBytesPerDrop), l.WritesPerMinutePerMember)
+		if l.MaxImportBytes > 0 {
+			para += fmt.Sprintf(" An import through the API is at most %s.", humanBytes(l.MaxImportBytes))
+		}
+	} else {
+		para = "This instance does not enable the drop database: skip the sections \"Store data in a drop\" and \"Keep tabs in sync\". `me` and `users` work regardless."
+	}
+	// Files join the same paragraph, so the markers still enclose one.
+	if inst.Platform.Files.Enabled && inst.Platform.Files.Limits != nil {
+		l := inst.Platform.Files.Limits
+		para += fmt.Sprintf(" This instance enables file uploads. Limits: a file is at most %s and a drop holds at most %s of files, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most %d file uploads or deletes per minute.",
+			humanBytes(l.MaxFileBytes), humanBytes(l.MaxBytesPerDrop), l.WritesPerMinutePerMember)
+	} else {
+		para += " This instance does not enable file uploads: skip the section \"Accept files\"."
+	}
+	if inst.Platform.Connectors.Enabled {
+		para += " This instance enables connectors: `list_sources` names the sources you may use."
+	} else {
+		para += " This instance does not enable connectors: skip the section \"Read company data\"."
+	}
+	out := make([]byte, 0, len(b)+len(para))
+	out = append(out, b[:start]...)
+	out = append(out, para...)
+	return append(out, b[end:]...)
+}
+
+// humanBytes prints a limit the way the configuration reference writes it: whole MB or KB when the
+// value is one, bytes otherwise.
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<20 && n%(1<<20) == 0:
+		return fmt.Sprintf("%d MB", n>>20)
+	case n >= 1<<10 && n%(1<<10) == 0:
+		return fmt.Sprintf("%d KB", n>>10)
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// DiscoveryPaths are the public routes Docs serves beside the API. The server mounts exactly these,
+// and the naming guard reads them, because they are public names that the OpenAPI document does
+// not list.
+var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/openapi.json", "/llms.txt"}
+
 // Docs serves the public discovery routes of spec 10.1: GET /docs (Scalar), GET /docs/agents.md,
-// GET /openapi.json and GET /llms.txt. None needs a credential; the caller mounts it outside auth.
-// The bodies are fixed at construction, so a request costs a header write and a copy.
-func Docs(publicBaseURL string) (http.Handler, error) {
+// GET /docs/platform.md (the platform guide rendered for this instance), GET /openapi.json and
+// GET /llms.txt. None needs a credential; the caller mounts it outside auth. The bodies are fixed at
+// construction, so a request costs a header write and a copy.
+func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 	spec, err := OpenAPIJSON(publicBaseURL)
 	if err != nil {
 		return nil, err
@@ -89,17 +182,18 @@ func Docs(publicBaseURL string) (http.Handler, error) {
 	scalar = bytes.ReplaceAll(scalar, []byte("{{scalarIntegrity}}"), []byte(scalarIntegrity))
 
 	files := map[string]docFile{
-		"/docs":           {contentType: "text/html; charset=utf-8", body: scalar, csp: docsCSP},
-		"/docs/agents.md": {contentType: "text/markdown; charset=utf-8", body: agents},
-		"/openapi.json":   {contentType: "application/json", body: spec},
-		"/llms.txt":       {contentType: "text/plain; charset=utf-8", body: llms},
+		"/docs":             {contentType: "text/html; charset=utf-8", body: scalar, csp: docsCSP},
+		"/docs/agents.md":   {contentType: "text/markdown; charset=utf-8", body: agents},
+		"/docs/platform.md": {contentType: "text/markdown; charset=utf-8", body: RenderPlatformGuide(inst)},
+		"/openapi.json":     {contentType: "application/json", body: spec},
+		"/llms.txt":         {contentType: "text/plain; charset=utf-8", body: llms},
 	}
 	// The four paths are matched here rather than by a ServeMux because ServeMux answers an unmatched
 	// path or method in plain text, and spec section 10 allows no error body but problem+json.
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[r.URL.Path]
 		if !ok {
-			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /openapi.json and /llms.txt.")
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /openapi.json and /llms.txt.")
 			return
 		}
 		// GET and HEAD only, which is what the ServeMux patterns used to allow: net/http treats a HEAD

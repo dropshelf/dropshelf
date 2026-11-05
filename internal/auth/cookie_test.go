@@ -169,7 +169,7 @@ func TestSetClearAndFlags(t *testing.T) {
 	require.Equal(t, http.SameSiteLaxMode, s.SameSite)
 	require.Equal(t, 3600, s.MaxAge)
 	v := byName["__Secure-dropshelf_visitor"]
-	require.Equal(t, "drop.example.com", v.Domain, "the visitor cookie spans the site hosts")
+	require.Equal(t, "drop.example.com", v.Domain, "the visitor cookie spans the drop hosts")
 
 	rr = httptest.NewRecorder()
 	c.Clear(rr, CookieSession)
@@ -184,7 +184,7 @@ func TestSetClearAndFlags(t *testing.T) {
 	require.False(t, rr.Result().Cookies()[0].Secure, "http development drops Secure")
 }
 
-// A site host can plant a cookie with the session cookie's name (over http, where there is no __Host-
+// A drop host can plant a cookie with the session cookie's name (over http, where there is no __Host-
 // protection). Read tries every candidate, so the planted one cannot cause a login loop.
 func TestReadTriesEveryCookieOfTheName(t *testing.T) {
 	c, err := NewCodec(secrets, false, "drop.localhost")

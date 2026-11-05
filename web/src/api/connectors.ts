@@ -1,0 +1,149 @@
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { api } from './client'
+import type { CatalogRelation, ConnectorSource, ConnectorSourceInput, ConnectorTest, DropQuery, Impact, Page, QueryApproval, QueryFilters, SourceSaved } from './types'
+
+const enc = encodeURIComponent
+
+/**
+ * The connector reads share the 'admin' prefix with the rest of the admin panel, and 'connectors'
+ * under it, so a grant save, which changes the sources' counts, the grants and the queries' states
+ * at once, can refresh the whole page with one key.
+ */
+export const connectorKeys = {
+  all: ['admin', 'connectors'] as const,
+  sources: ['admin', 'connectors', 'sources'] as const,
+  source: (id: string) => ['admin', 'connectors', 'source', id] as const,
+  catalog: (id: string) => ['admin', 'connectors', 'catalog', id] as const,
+  queries: (f: QueryFilters) => ['admin', 'connectors', 'queries', f] as const,
+  dropQueries: (slug: string) => ['dropQueries', slug] as const,
+}
+
+/** useSources is every source with its usage. retry is off: the page shows a failure with Try again. */
+export function useSources(enabled = true) {
+  return useQuery({
+    queryKey: connectorKeys.sources,
+    enabled,
+    retry: false,
+    queryFn: () => api<{ sources: ConnectorSource[] }>('/api/v1/admin/connectors').then((r) => r.sources),
+  })
+}
+
+/** useCatalog is what a source's role can read, for a grant's scope tree. */
+export function useCatalog(id: string | undefined) {
+  return useQuery({
+    queryKey: connectorKeys.catalog(id ?? ''),
+    enabled: !!id,
+    retry: false,
+    queryFn: () => api<{ relations: CatalogRelation[] }>(`/api/v1/admin/connectors/${enc(id ?? '')}/catalog`).then((r) => r.relations),
+  })
+}
+
+/** useCreateSource adds a source. */
+export function useCreateSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: ConnectorSourceInput) => api<ConnectorSource>('/api/v1/admin/connectors', { method: 'POST', body }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/**
+ * useUpdateSource changes a source: its connection and limits from the source overlay, or its whole
+ * grant list (with grantsVersion, and moves) from the grant overlay. The answer carries the impact of
+ * a grant change. Every connector read is refreshed after it, since a grant save re-checks queries.
+ */
+export function useUpdateSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: ConnectorSourceInput }) => api<SourceSaved>(`/api/v1/admin/connectors/${enc(id)}`, { method: 'PATCH', body }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/** grantsDryRun asks what saving grants would do, and saves nothing. */
+export function grantsDryRun(id: string, body: Pick<ConnectorSourceInput, 'grants'>, signal?: AbortSignal) {
+  return api<{ impact: Impact }>(`/api/v1/admin/connectors/${enc(id)}?dryRun=true`, { method: 'PATCH', body, signal }).then((r) => r.impact)
+}
+
+/** useDeleteSource deletes a source no kept version reads. */
+export function useDeleteSource() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<void>(`/api/v1/admin/connectors/${enc(id)}`, { method: 'DELETE' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/**
+ * useTestFields is Test connection on the fields as typed: a new source's, or an added one's laid over
+ * it (source), whose stored credential is used when none is typed. It stores nothing.
+ */
+export function useTestFields() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ source, body }: { source?: string; body: ConnectorSourceInput }) =>
+      api<ConnectorTest>(`/api/v1/admin/connectors/test${source ? `?source=${enc(source)}` : ''}`, { method: 'POST', body }),
+    // A test of a saved source reads its catalog afresh on the server, so the tree reads it again.
+    onSuccess: (_r, { source }) => (source ? qc.invalidateQueries({ queryKey: connectorKeys.catalog(source) }) : undefined),
+  })
+}
+
+/** useRecheck is Check again: the source's queries re-checked against its grants now. */
+export function useRecheck() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<{ impact: Impact; recheckError?: string }>(`/api/v1/admin/connectors/${enc(id)}/recheck`, { method: 'POST', body: {} }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/** useQueryApprovals pages the Queries tab, filtered. A new filter keeps the last answer on screen. */
+export function useQueryApprovals(f: QueryFilters, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: connectorKeys.queries(f),
+    enabled,
+    retry: false,
+    placeholderData: keepPreviousData,
+    initialPageParam: '',
+    getNextPageParam: (last: Page<QueryApproval>) => last.nextCursor || undefined,
+    queryFn: ({ pageParam }) => {
+      const p = new URLSearchParams()
+      for (const [k, v] of Object.entries(f)) if (v) p.set(k, v)
+      if (pageParam) p.set('cursor', pageParam)
+      const qs = p.toString()
+      return api<Page<QueryApproval>>(`/api/v1/admin/queries${qs ? `?${qs}` : ''}`)
+    },
+  })
+}
+
+type QueryKey = { drop: string; source: string; hash: string }
+const queryPath = (q: QueryKey) => `/api/v1/admin/queries/${enc(q.drop)}/${enc(q.source)}/${enc(q.hash)}`
+
+/** useDecideQuery approves a query, or denies it with an optional reason. */
+export function useDecideQuery() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ q, approve, reason }: { q: QueryKey; approve: boolean; reason?: string }) =>
+      api<void>(`${queryPath(q)}/${approve ? 'approve' : 'deny'}`, { method: 'POST', body: approve ? {} : { reason: reason ?? '' } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/** useQueryNote saves the admins' note on a query, apart from its decision. */
+export function useQueryNote() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ q, note }: { q: QueryKey; note: string }) => api<{ note: string }>(`${queryPath(q)}/note`, { method: 'PUT', body: { note } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: connectorKeys.all }),
+  })
+}
+
+/** useDropQueries is a drop's live queries for its Data section. */
+export function useDropQueries(slug: string, enabled = true) {
+  return useQuery({
+    queryKey: connectorKeys.dropQueries(slug),
+    enabled,
+    retry: false,
+    queryFn: () => api<{ queries: DropQuery[] }>(`/api/v1/drops/${enc(slug)}/queries`).then((r) => r.queries),
+  })
+}

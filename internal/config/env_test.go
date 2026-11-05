@@ -53,7 +53,7 @@ func TestApplyEnvReportsBadValues(t *testing.T) {
 }
 
 func TestEnvWinsOverFile(t *testing.T) {
-	yaml := "server:\n  baseDomain: file.example.com\n  publicBaseURL: https://file.example.com\nstorage: { driver: fs }\nauth: { provider: none }\n"
+	yaml := "server:\n  baseDomain: file.example.com\n  publicBaseURL: https://file.example.com\ndatabase: { url: \"postgres://dropshelf@localhost/dropshelf\" }\nstorage: { driver: fs }\nauth: { provider: none }\n"
 	// Both keys move together: validation ties publicBaseURL's host to baseDomain.
 	c, err := Parse([]byte(yaml), envMap(map[string]string{
 		"DROPSHELF_SERVER_BASE_DOMAIN":     "env.example.com",

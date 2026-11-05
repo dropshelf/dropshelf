@@ -65,8 +65,7 @@ spec:
           {{- end }}
           securityContext:
             {{- include "dropshelf.containerSecurityContext" . | nindent 12 }}
-          # No /data mount: dropshelf.guards refuses job mode on the sqlite shape, so this Job only
-          # ever migrates a postgres database, which it reaches over the network.
+          # No volume beyond the config: the Job migrates a postgres database it reaches over the network.
           volumeMounts:
             - name: config
               mountPath: /etc/dropshelf

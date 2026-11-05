@@ -16,18 +16,30 @@ import (
 	"golang.org/x/crypto/hkdf"
 )
 
-// CookieKind identifies which of the three cookies a value belongs to. It is bound into every sealed
+// CookieKind identifies which of the three cookies, or which sealed OAuth value, a value belongs to. It is bound into every sealed
 // value as associated data, so a cookie minted for one kind can never open as another.
 type CookieKind string
 
 const (
 	// CookieSession is the control-plane session cookie, __Host- prefixed so no sibling host can set it.
 	CookieSession CookieKind = "session"
-	// CookieVisitor is the site-host cookie, __Secure- prefixed and scoped to the base domain so it
+	// CookieVisitor is the drop-host cookie, __Secure- prefixed and scoped to the base domain so it
 	// reaches every <slug>.<baseDomain>.
 	CookieVisitor CookieKind = "visitor"
 	// CookieAuthState is the short-lived login state carried between /auth/login and /auth/callback.
 	CookieAuthState CookieKind = "auth"
+
+	// The OAuth server (design 2026-10-03) seals three values that are never cookies with the same
+	// codec, each under a kind of its own so that none of them opens as another or as a cookie: the
+	// consent form's validated request, the authorization code, and a grant's current refresh token.
+	SealOAuthRequest CookieKind = "oauth-request"
+	SealOAuthCode    CookieKind = "oauth-code"
+	SealOAuthRefresh CookieKind = "oauth-refresh"
+
+	// SealConnectorSecret is a connector source's credential at rest (connectors design 2026-10-26
+	// section 6.3). It is sealed with connectors.secrets, a codec of its own, and the kind keeps it
+	// from ever opening as a cookie even if the same secret were configured for both.
+	SealConnectorSecret CookieKind = "connector-secret"
 )
 
 // ErrBadCookie is the only error Open and Read report for a value that does not verify. Every failure
@@ -105,7 +117,7 @@ func NewCodec(secrets []string, secure bool, baseDomain string) (*Codec, error) 
 }
 
 // CookieName is the naming rule for all three cookies, in one place. The __Host- prefix makes browsers
-// refuse the cookie unless it is Secure, has Path=/ and no Domain, which is exactly what keeps a site
+// refuse the cookie unless it is Secure, has Path=/ and no Domain, which is exactly what keeps a drop
 // subdomain from planting it. Over plain http (local development) browsers refuse prefixed cookies, so
 // the prefixes are dropped. secure is publicBaseURL's scheme being https, the same flag NewCodec takes.
 //
@@ -186,7 +198,7 @@ func (c *Codec) cookie(kind CookieKind, value string, maxAge int) *http.Cookie {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   maxAge,
 	}
-	// Only the visitor cookie gets a Domain: it has to reach every site host. The other two are
+	// Only the visitor cookie gets a Domain: it has to reach every drop host. The other two are
 	// __Host- prefixed, which forbids one.
 	if kind == CookieVisitor {
 		ck.Domain = c.domain
@@ -206,7 +218,7 @@ func (c *Codec) Clear(w http.ResponseWriter, kind CookieKind) {
 }
 
 // Read opens the first cookie of kind's name that verifies. Browsers may send several cookies with one
-// name (a site host can plant one on the shared domain), so every candidate is tried rather than the
+// name (a drop host can plant one on the shared domain), so every candidate is tried rather than the
 // first trusted: a planted duplicate cannot cause a login loop.
 func (c *Codec) Read(r *http.Request, kind CookieKind, v any) error {
 	for _, ck := range r.CookiesNamed(c.Name(kind)) {

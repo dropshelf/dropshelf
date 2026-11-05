@@ -44,7 +44,7 @@ func getWith(t *testing.T, h http.Handler, path string, header map[string]string
 // The Go suite runs with or without a web build, so it asserts the contract, not the content.
 func TestHandlerServesIndexAndFallsBack(t *testing.T) {
 	h := Handler(testProblem)
-	for _, p := range []string{"/", "/tokens", "/sites/lunch/update", "/deep/link"} {
+	for _, p := range []string{"/", "/tokens", "/drops/lunch/update", "/deep/link"} {
 		rr := get(t, h, p)
 		require.Equal(t, 200, rr.Code, p)
 		require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), p)
@@ -117,7 +117,7 @@ func TestHandlerWithABuild(t *testing.T) {
 	require.Equal(t, "no-cache", rr.Header().Get("Cache-Control"))
 
 	// A client route gets the real index, not the placeholder.
-	rr = get(t, h, "/sites/lunch")
+	rr = get(t, h, "/drops/lunch")
 	require.Equal(t, 200, rr.Code)
 	require.Contains(t, rr.Body.String(), `id="root"`)
 	require.Equal(t, "private, no-store", rr.Header().Get("Cache-Control"))
@@ -174,7 +174,7 @@ func TestRangeFailureIsAProblemDocument(t *testing.T) {
 		{"shell unsatisfiable", shell, "/", "bytes=99999-", "bytes */" + placeholderLen(), "failed to overlap"},
 		{"shell malformed", shell, "/", "furlongs=1-2", "", "invalid range"},
 		{"shell client route", shell, "/tokens", "bytes=99999-", "bytes */" + placeholderLen(), "failed to overlap"},
-		{"asset unsatisfiable", built, "/assets/index-abc123.js", "bytes=99999-", "bytes */24", "failed to overlap"},
+		{"asset unsatisfiable", built, "/assets/index-abc123.js", "bytes=99999-", "bytes */25", "failed to overlap"},
 		{"asset malformed", built, "/assets/index-abc123.js", "bytes=4-2", "", "invalid range"},
 		{"root file malformed", built, "/favicon.ico", "furlongs=1-2", "", "invalid range"},
 	} {
@@ -222,7 +222,7 @@ func TestSuccessfulRangeAndConditionalAreUntouched(t *testing.T) {
 	rr = getWith(t, h, "/assets/index-abc123.js", map[string]string{"Range": "bytes=0-6"})
 	require.Equal(t, http.StatusPartialContent, rr.Code)
 	require.Equal(t, assetBody[0:7], rr.Body.String())
-	require.Equal(t, "bytes 0-6/24", rr.Header().Get("Content-Range"))
+	require.Equal(t, "bytes 0-6/25", rr.Header().Get("Content-Range"))
 	require.Equal(t, "7", rr.Header().Get("Content-Length"))
 	require.Equal(t, assetCache, rr.Header().Get("Cache-Control"), "a 206 keeps the immutable directive")
 

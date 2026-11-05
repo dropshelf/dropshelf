@@ -1,26 +1,44 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api, problemOf } from './client'
-import type { Comment, Instance, NewToken, Page, Profile, Site, SitePatch, SlugAvailability, Token, User, Version, Viewer } from './types'
+import type { AdminDropFilters, AdminUser, Anchor, Comment, Owner, Drop, DropDB, DropFilesPage, DropPatch, Instance, Me, NewToken, NotificationPage, Page, Person, Profile, Role, Settings, SlugAvailability, Token, User, Version, Visibility } from './types'
 
 export const keys = {
   me: ['me'] as const,
+  // Their own root, so a profile save (which invalidates me) does not refetch the bell.
+  notifications: ['notifications'] as const,
+  unread: ['notifications', 'unread'] as const,
+  notificationList: ['notifications', 'list'] as const,
   instance: ['instance'] as const,
-  sites: (all: boolean, q: string) => ['sites', all, q] as const,
-  site: (slug: string) => ['site', slug] as const,
+  drops: (all: boolean, q: string, shared = false) => ['drops', all, q, shared] as const,
+  drop: (slug: string) => ['drop', slug] as const,
+  dropDB: (slug: string) => ['dropDB', slug] as const,
+  dropFiles: (slug: string) => ['dropFiles', slug] as const,
   tokens: ['tokens'] as const,
   slug: (slug: string) => ['slug', slug] as const,
   versions: (slug: string) => ['versions', slug] as const,
-  viewers: (slug: string) => ['viewers', slug] as const,
+  people: (slug: string) => ['people', slug] as const,
   comments: (slug: string) => ['comments', slug] as const,
+  mentionable: (slug: string, q: string) => ['mentionable', slug, q] as const,
   bookmarks: ['bookmarks'] as const,
+  // The whole listings the dashboard pages read, under the prefixes every mutation already
+  // invalidates: a write to any drop refreshes them with the paged listings.
+  ownDrops: ['drops', 'own'] as const,
+  homeCount: ['drops', 'home-count'] as const,
+  sharedDrops: ['drops', 'shared'] as const,
+  allBookmarks: ['bookmarks', 'all'] as const,
   user: (id: string) => ['user', id] as const,
-  userSites: (id: string, q: string) => ['userSites', id, q] as const,
+  userDrops: (id: string, q: string) => ['userDrops', id, q] as const,
+  // The admin panel's three reads share the 'admin' prefix, so a write that changes what an admin
+  // sees can invalidate the whole panel's listings with one key where that is the honest answer.
+  adminUsers: ['admin', 'users'] as const,
+  adminDrops: (f: AdminDropFilters) => ['admin', 'drops', f] as const,
+  settings: ['admin', 'settings'] as const,
 }
 
 const enc = encodeURIComponent
 
 export function useMe() {
-  return useQuery({ queryKey: keys.me, queryFn: () => api<User>('/api/v1/me'), retry: false, staleTime: 30_000 })
+  return useQuery({ queryKey: keys.me, queryFn: () => api<Me>('/api/v1/me'), retry: false, staleTime: 30_000 })
 }
 
 /**
@@ -35,29 +53,32 @@ export function useInstance() {
 }
 
 /**
- * useSites pages the list the home screen is mostly made of. retry is off, for the reason its
+ * useDrops pages the list the home screen is mostly made of. retry is off, for the reason its
  * neighbours above have one: while a retry is pending the query stays pending, so three attempts
- * behind the default growing delay are about seven seconds of "Loading sites" and no reason on
+ * behind the default growing delay are about seven seconds of "Loading drops" and no reason on
  * screen. The answers this actually fails with are a 401, which is a lost session that no number of
  * retries recovers, a 400 for a cursor the store did not issue, and a 503 from the store, and the
  * list puts all three in front of the reader with a Try again rather than making them wait.
  *
- * enabled is how the list asks this and nothing else. SitesList shows one of three listings and the
+ * enabled is how the list asks this and nothing else. DropsList shows one of three listings and the
  * three hooks are all called, because a hook cannot be called conditionally, so the two that are not
  * the chosen one are switched off here rather than left to fire a request whose answer is discarded.
  */
-export function useSites(all: boolean, q: string, enabled = true) {
+export function useDrops(all: boolean, q: string, enabled = true, shared = false) {
   return useInfiniteQuery({
-    queryKey: keys.sites(all, q),
+    queryKey: keys.drops(all, q, shared),
     retry: false,
     enabled,
+    // A new q keeps the last answer on screen until its own arrives, so typing never empties the page.
+    placeholderData: keepPreviousData,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams()
       if (all) params.set('all', 'true')
+      if (shared) params.set('shared', 'true')
       if (q) params.set('q', q)
       if (pageParam) params.set('cursor', pageParam)
       const qs = params.toString()
-      return api<Page<Site>>('/api/v1/sites' + (qs ? `?${qs}` : ''))
+      return api<Page<Drop>>('/api/v1/drops' + (qs ? `?${qs}` : ''))
     },
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
@@ -65,13 +86,88 @@ export function useSites(all: boolean, q: string, enabled = true) {
 }
 
 /**
- * useSite reads one site by name, which is what the update screen is gated on. retry is off for the
+ * useDrop reads one drop by name, which is what the update screen is gated on. retry is off for the
  * same reason again, and one more of its own: the likeliest failure here is a 404, for a name that
- * was never a site or for one that has just been deleted, and repeating that request three times
+ * was never a drop or for one that has just been deleted, and repeating that request three times
  * only delays the sentence that says so.
  */
-export function useSite(slug: string) {
-  return useQuery({ queryKey: keys.site(slug), queryFn: () => api<Site>(`/api/v1/sites/${enc(slug)}`), retry: false })
+export function useDrop(slug: string) {
+  return useQuery({ queryKey: keys.drop(slug), queryFn: () => api<Drop>(`/api/v1/drops/${enc(slug)}`), retry: false })
+}
+
+/**
+ * whole reads a cursor-paged listing to its end, 200 at a time, which is the most the server gives
+ * in one page. The dashboard shows a member's own drops, the drops shared with them and their
+ * bookmarks whole: it sorts and filters them in the browser, and the sidebar counts them, and a
+ * member has at most the per-user limit of drops, so this is one request in the common case.
+ */
+async function whole(path: string, params: Record<string, string> = {}): Promise<Drop[]> {
+  const items: Drop[] = []
+  let cursor = ''
+  for (;;) {
+    const qs = new URLSearchParams({ limit: '200', ...params })
+    if (cursor) qs.set('cursor', cursor)
+    const page = await api<Page<Drop>>(`${path}?${qs}`)
+    items.push(...page.items)
+    if (!page.nextCursor) return items
+    cursor = page.nextCursor
+  }
+}
+
+/**
+ * useHomeCount is how many drops the reader may see, Home's count in Browse and beside its heading:
+ * the first page's total, read with a page of one, so counting Home never loads Home. Under the
+ * 'drops' key, so whatever changes a listing refreshes it too. null when the server gives no total.
+ */
+export function useHomeCount(enabled = true) {
+  return useQuery({
+    queryKey: keys.homeCount,
+    queryFn: async () => (await api<Page<Drop>>('/api/v1/drops?all=true&limit=1')).total ?? null,
+    retry: false,
+    enabled,
+  })
+}
+
+/** useOwnDrops is every drop the reader owns, which Your drops, Expiring soon and the usage card read. */
+export function useOwnDrops(enabled = true) {
+  return useQuery({ queryKey: keys.ownDrops, queryFn: () => whole('/api/v1/drops'), retry: false, enabled })
+}
+
+/** useSharedDrops is every drop shared with the reader as a viewer or an editor. */
+export function useSharedDrops(enabled = true) {
+  return useQuery({ queryKey: keys.sharedDrops, queryFn: () => whole('/api/v1/drops', { shared: 'true' }), retry: false, enabled })
+}
+
+/** useAllBookmarks is every drop the reader bookmarked. It takes no id: the route reads the member off the session. */
+export function useAllBookmarks(enabled = true) {
+  return useQuery({ queryKey: keys.allBookmarks, queryFn: () => whole('/api/v1/me/bookmarks'), retry: false, enabled })
+}
+
+/**
+ * useBulkDrops is the selection bar's three actions over several drops: one request per drop, in
+ * order, stopping at the first refusal with its sentence, because the API has no batch route and a
+ * refusal in the middle is worth knowing about by name. Every listing is invalidated afterwards
+ * whether or not every drop was reached, so what the reader sees is what the server has.
+ */
+export function useBulkDrops() {
+  const qc = useQueryClient()
+  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: ['drops'] }), qc.invalidateQueries({ queryKey: ['drop'] }), qc.invalidateQueries({ queryKey: ['admin'] })])
+  const each = async (slugs: string[], one: (slug: string) => Promise<unknown>) => {
+    for (const slug of slugs) await one(slug)
+  }
+  const extend = useMutation({
+    mutationFn: ({ slugs, retention }: { slugs: string[]; retention: string }) => each(slugs, (slug) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { retention } })),
+    onSettled: refresh,
+  })
+  const setVisibility = useMutation({
+    mutationFn: ({ slugs, visibility }: { slugs: string[]; visibility: Visibility }) => each(slugs, (slug) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { visibility } })),
+    onSettled: refresh,
+  })
+  const remove = useMutation({
+    mutationFn: ({ slugs }: { slugs: string[] }) => each(slugs, (slug) => api<void>(`/api/v1/drops/${enc(slug)}`, { method: 'DELETE' })),
+    onSettled: refresh,
+  })
+  return { extend, setVisibility, remove }
 }
 
 /**
@@ -113,13 +209,13 @@ export function useTokens() {
 }
 
 /**
- * useUpdateRetention changes one site's retention. The answer is the updated site, and both caches
- * that hold it are invalidated rather than written: the lists, and the site detail, which is keyed
- * differently and would otherwise go on showing the old retention and expiry under an open detail
- * screen. Invalidating rather than calling setQueryData with the answer costs one read and buys two
+ * useUpdateRetention changes one drop's retention. The answer is the updated drop, and every cache
+ * that holds it is invalidated rather than written: the lists, the admin panel's listing, which an
+ * admin changes retention from as well, and the drop detail, which is keyed differently and would
+ * otherwise go on showing the old retention and expiry under an open detail screen. Invalidating rather than calling setQueryData with the answer costs one read and buys two
  * things: the server stays the single source of truth for the expiry it derived from the policy, and
  * a detail read that was already in flight when the PATCH answered cannot land afterwards and put
- * the pre-update site back, because the invalidation supersedes it.
+ * the pre-update drop back, because the invalidation supersedes it.
  *
  * onSuccess awaits both, which is deliberate and is behaviour the dialog above it depends on: the
  * mutation stays pending through the refetch, so the dialog is still up with Save disabled until the
@@ -129,123 +225,147 @@ export function useTokens() {
 export function useUpdateRetention(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (retention: string) => api<Site>(`/api/v1/sites/${enc(slug)}`, { method: 'PATCH', body: { retention } }),
-    onSuccess: async () => {
-      await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(slug) })])
-    },
-  })
-}
-
-/**
- * useUpdateSite changes any subset of a site's retention, name and visibility with one PATCH. On a
- * rename every entry keyed by the old name is removed rather than invalidated, because a refetch of
- * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
- * for the reasons useUpdateRetention gives.
- *
- * The detail is not the only one of those entries, which is what makes this a removal of five keys
- * and not one: the versions, the viewers and the comments are keyed by name too, so a cache that
- * kept them would hand the old name's history, invitations and thread to whoever opened
- * /sites/<old name> next, and after a rename that address is free for a different site entirely.
- * The two availability answers go for the matching reason: the old name has just become free and
- * the new one has just been taken, so both cached answers now say the opposite of the truth to the
- * next name field that asks.
- */
-export function useUpdateSite(slug: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (patch: SitePatch) => api<Site>(`/api/v1/sites/${enc(slug)}`, { method: 'PATCH', body: patch }),
-    onSuccess: async (site) => {
-      if (site.slug !== slug) {
-        qc.removeQueries({ queryKey: keys.site(slug) })
-        qc.removeQueries({ queryKey: keys.versions(slug) })
-        qc.removeQueries({ queryKey: keys.viewers(slug) })
-        qc.removeQueries({ queryKey: keys.comments(slug) })
-        qc.removeQueries({ queryKey: keys.slug(slug) })
-        qc.removeQueries({ queryKey: keys.slug(site.slug) })
-      }
-      await Promise.all([qc.invalidateQueries({ queryKey: ['sites'] }), qc.invalidateQueries({ queryKey: keys.site(site.slug) })])
-    },
-  })
-}
-
-/**
- * useSiteVersions reads every deploy of one site, newest first. retry is off for the reason its
- * neighbours have one: the likeliest failure is a 404 for a site that has gone, and repeating it
- * only delays the sentence that says so.
- */
-export function useSiteVersions(slug: string) {
-  return useQuery({ queryKey: keys.versions(slug), queryFn: () => api<Page<Version>>(`/api/v1/sites/${enc(slug)}/deploys`), retry: false })
-}
-
-/**
- * usePublishVersion makes one version live. The site detail and the versions list both change: the
- * site now serves a different deploy, and in the history the live mark has moved and the version it
- * moved from is superseded. There is no body, and the request still declares application/json,
- * which api does for every method that is not a read; see the note on it in client.ts.
- */
-export function usePublishVersion(slug: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (deployId: string) => api<Site>(`/api/v1/sites/${enc(slug)}/deploys/${enc(deployId)}/publish`, { method: 'POST' }),
+    mutationFn: (retention: string) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { retention } }),
     onSuccess: async () => {
       await Promise.all([
-        qc.invalidateQueries({ queryKey: keys.site(slug) }),
-        qc.invalidateQueries({ queryKey: keys.versions(slug) }),
-        qc.invalidateQueries({ queryKey: ['sites'] }),
+        qc.invalidateQueries({ queryKey: ['drops'] }),
+        qc.invalidateQueries({ queryKey: keys.drop(slug) }),
+        qc.invalidateQueries({ queryKey: ['admin', 'drops'] }),
       ])
     },
   })
 }
 
 /**
- * useViewers reads who may see a restricted site. enabled is the caller's, because the list is only
- * asked for when the site is restricted and the reader manages it: the route answers 403 to anyone
- * else, and asking anyway would put a refusal on screen under a site the reader can read perfectly
- * well.
+ * useUpdateDrop changes any subset of a drop's retention, name and visibility with one PATCH. On a
+ * rename every entry keyed by the old name is removed rather than invalidated, because a refetch of
+ * any of them answers 404, and the caller navigates to the new name. Everything else is invalidated,
+ * for the reasons useUpdateRetention gives.
+ *
+ * The detail is not the only one of those entries, which is what makes this a removal of five keys
+ * and not one: the versions, the people and the comments are keyed by name too, so a cache that
+ * kept them would hand the old name's history, invitations and thread to whoever opened
+ * /drops/<old name> next, and after a rename that address is free for a different drop entirely.
+ * The two availability answers go for the matching reason: the old name has just become free and
+ * the new one has just been taken, so both cached answers now say the opposite of the truth to the
+ * next name field that asks.
  */
-export function useViewers(slug: string, enabled: boolean) {
-  return useQuery({ queryKey: keys.viewers(slug), queryFn: () => api<Page<Viewer>>(`/api/v1/sites/${enc(slug)}/viewers`), retry: false, enabled })
-}
-
-export function useAddViewer(slug: string) {
+export function useUpdateDrop(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (email: string) => api<Viewer>(`/api/v1/sites/${enc(slug)}/viewers`, { method: 'POST', body: { email } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.viewers(slug) }),
-  })
-}
-
-export function useRemoveViewer(slug: string) {
-  const qc = useQueryClient()
-  return useMutation({
-    mutationFn: (email: string) => api<void>(`/api/v1/sites/${enc(slug)}/viewers/${enc(email)}`, { method: 'DELETE' }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: keys.viewers(slug) }),
+    mutationFn: (patch: DropPatch) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: patch }),
+    onSuccess: async (drop) => {
+      if (drop.slug !== slug) {
+        qc.removeQueries({ queryKey: keys.drop(slug) })
+        qc.removeQueries({ queryKey: keys.versions(slug) })
+        qc.removeQueries({ queryKey: keys.people(slug) })
+        qc.removeQueries({ queryKey: keys.comments(slug) })
+        qc.removeQueries({ queryKey: keys.slug(slug) })
+        qc.removeQueries({ queryKey: keys.slug(drop.slug) })
+      }
+      await Promise.all([qc.invalidateQueries({ queryKey: ['drops'] }), qc.invalidateQueries({ queryKey: keys.drop(drop.slug) })])
+    },
   })
 }
 
 /**
- * useDeleteSite deletes one site. The lists are invalidated, and the site's own detail entry is
- * removed rather than invalidated: a refetch of a name that is gone answers 404, so there is nothing
- * to refresh it with. Update reads exactly that entry, which is how a site deleted from the list
- * would otherwise still have a page behind it, rendered from a cache nothing was going to correct.
- * The thread goes with it for the same reason a rename drops it: the name can be taken again, and a
- * kept entry would show the deleted site's comments under whatever is deployed there next.
+ * useDropVersions reads every deploy of one drop, newest first. retry is off for the reason its
+ * neighbours have one: the likeliest failure is a 404 for a drop that has gone, and repeating it
+ * only delays the sentence that says so.
  */
-export function useDeleteSite(slug: string) {
+export function useDropVersions(slug: string) {
+  return useQuery({ queryKey: keys.versions(slug), queryFn: () => api<Page<Version>>(`/api/v1/drops/${enc(slug)}/deploys`), retry: false })
+}
+
+/**
+ * usePublishVersion makes one version live. The drop detail and the versions list both change: the
+ * drop now serves a different deploy, and in the history the live mark has moved and the version it
+ * moved from is superseded. There is no body, and the request still declares application/json,
+ * which api does for every method that is not a read; see the note on it in client.ts.
+ */
+/**
+ * invalidateListings refreshes every listing a drop's card or row appears in: the drop listings
+ * (Home, the reader's own, shared, Home's count) and the bookmarks, where the reader's own drops wear
+ * the same badges. A publish or an upload changes what those say.
+ */
+export function invalidateListings(qc: QueryClient) {
+  return Promise.all([qc.invalidateQueries({ queryKey: ['drops'] }), qc.invalidateQueries({ queryKey: ['bookmarks'] })])
+}
+
+export function usePublishVersion(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: () => api<void>(`/api/v1/sites/${enc(slug)}`, { method: 'DELETE' }),
+    mutationFn: (deployId: string) => api<Drop>(`/api/v1/drops/${enc(slug)}/deploys/${enc(deployId)}/publish`, { method: 'POST' }),
     onSuccess: async () => {
-      qc.removeQueries({ queryKey: keys.site(slug) })
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: keys.drop(slug) }),
+        qc.invalidateQueries({ queryKey: keys.versions(slug) }),
+        invalidateListings(qc),
+      ])
+    },
+  })
+}
+
+/**
+ * usePeople reads who a drop is shared with, each with a role. enabled is the caller's, because only
+ * the owner and admins may read it: the route answers 403 to anyone else, and asking anyway would put
+ * a refusal on screen under a drop the reader can read perfectly well.
+ */
+export function usePeople(slug: string, enabled: boolean) {
+  return useQuery({ queryKey: keys.people(slug), queryFn: () => api<Page<Person>>(`/api/v1/drops/${enc(slug)}/people`), retry: false, enabled })
+}
+
+/**
+ * useAddPerson adds an address or changes its role: the route is one idempotent upsert. A role left
+ * out keeps an existing person's role and makes a new one a viewer.
+ */
+export function useAddPerson(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { email: string; role?: Role }) => api<Person>(`/api/v1/drops/${enc(slug)}/people`, { method: 'POST', body: v }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.people(slug) }),
+  })
+}
+
+export function useRemovePerson(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (email: string) => api<void>(`/api/v1/drops/${enc(slug)}/people/${enc(email)}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.people(slug) }),
+  })
+}
+
+/**
+ * useDeleteDrop deletes one drop. The lists are invalidated, and the drop's own detail entry is
+ * removed rather than invalidated: a refetch of a name that is gone answers 404, so there is nothing
+ * to refresh it with. Update reads exactly that entry, which is how a drop deleted from the list
+ * would otherwise still have a page behind it, rendered from a cache nothing was going to correct.
+ * The thread goes with it for the same reason a rename drops it: the name can be taken again, and a
+ * kept entry would show the deleted drop's comments under whatever is deployed there next.
+ *
+ * The admin panel is invalidated whole: its drops listing held the row, and its users listing counts
+ * the owner's live drops and bytes, both of which a delete lowers.
+ */
+export function useDeleteDrop(slug: string, opts: { onDeleted?: () => void } = {}) {
+  const qc = useQueryClient()
+  const { onDeleted } = opts
+  return useMutation({
+    mutationFn: () => api<void>(`/api/v1/drops/${enc(slug)}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      // Whoever shows the drop leaves it first (the viewer closes): removing the drop from the cache
+      // unmounts what reads it, a callback passed to mutate with it, and the viewer would stay on the
+      // address to say there is no such drop.
+      onDeleted?.()
+      qc.removeQueries({ queryKey: keys.drop(slug) })
       qc.removeQueries({ queryKey: keys.comments(slug) })
-      await qc.invalidateQueries({ queryKey: ['sites'] })
+      await Promise.all([qc.invalidateQueries({ queryKey: ['drops'] }), qc.invalidateQueries({ queryKey: ['admin'] })])
     },
   })
 }
 
 /**
  * A reaction is one PUT or DELETE answered with a 204 and nothing else, so every cache that shows the
- * site is invalidated rather than patched: the count is the server's to say, since two people can
+ * drop is invalidated rather than patched: the count is the server's to say, since two people can
  * like at once and an optimistic guess would show a number nobody else's screen agrees with.
  *
  * Neither request carries a body, and neither needs one: the routes take no body, and the CSRF rule
@@ -253,62 +373,62 @@ export function useDeleteSite(slug: string) {
  * for a PUT whether or not there is anything to send. Sending {} instead would satisfy that rule and
  * misdescribe the request.
  *
- * The keys are every listing a site can appear in, and the count has to agree across all of them: the
- * home list, the site's own page, a member's profile listing and the caller's own bookmarks, which is
- * a listing of whole site representations and so carries a like count of its own.
+ * The keys are every listing a drop can appear in, and the count has to agree across all of them: the
+ * home list, the drop's own page, a member's profile listing and the caller's own bookmarks, which is
+ * a listing of whole drop representations and so carries a like count of its own.
  */
 /**
- * siteCaches is every cache entry that holds a whole site representation, and so every entry whose
- * copy of this site is wrong the moment a reaction or a comment lands on it: the home list, the
- * site's own page, the caller's bookmarks, and a member's profile listing. The bookmarks belong here
- * even for a like, because that route answers with site representations and each of them carries a
+ * dropCaches is every cache entry that holds a whole drop representation, and so every entry whose
+ * copy of this drop is wrong the moment a reaction or a comment lands on it: the home list, the
+ * drop's own page, the caller's bookmarks, and a member's profile listing. The bookmarks belong here
+ * even for a like, because that route answers with drop representations and each of them carries a
  * like count.
  *
  * It is one function rather than four lines copied into four hooks, because the failure a missing key
- * causes is silent: a row and a page showing different numbers for the same site, with nothing on
+ * causes is silent: a row and a page showing different numbers for the same drop, with nothing on
  * screen to say which is stale.
  */
-function siteCaches(qc: QueryClient, slug: string) {
+function dropCaches(qc: QueryClient, slug: string) {
   return [
-    qc.invalidateQueries({ queryKey: ['sites'] }),
-    qc.invalidateQueries({ queryKey: keys.site(slug) }),
+    qc.invalidateQueries({ queryKey: ['drops'] }),
+    qc.invalidateQueries({ queryKey: keys.drop(slug) }),
     qc.invalidateQueries({ queryKey: keys.bookmarks }),
-    qc.invalidateQueries({ queryKey: ['userSites'] }),
+    qc.invalidateQueries({ queryKey: ['userDrops'] }),
   ]
 }
 
 export function useSetLike(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/like`, { method: on ? 'PUT' : 'DELETE' }),
-    onSuccess: () => Promise.all(siteCaches(qc, slug)),
+    mutationFn: (on: boolean) => api<void>(`/api/v1/drops/${enc(slug)}/like`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () => Promise.all(dropCaches(qc, slug)),
   })
 }
 
 /**
  * useSetBookmark invalidates the same four keys. A bookmark is private to the member who made it and
  * appears in nobody else's answer, so nothing shared moves here; what moves is bookmarkedByMe on
- * every listing that carries this site, and the caller's own bookmarks listing, which the site has
+ * every listing that carries this drop, and the caller's own bookmarks listing, which the drop has
  * just joined or left.
  */
 export function useSetBookmark(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (on: boolean) => api<void>(`/api/v1/sites/${enc(slug)}/bookmark`, { method: on ? 'PUT' : 'DELETE' }),
-    onSuccess: () => Promise.all(siteCaches(qc, slug)),
+    mutationFn: (on: boolean) => api<void>(`/api/v1/drops/${enc(slug)}/bookmark`, { method: on ? 'PUT' : 'DELETE' }),
+    onSuccess: () => Promise.all(dropCaches(qc, slug)),
   })
 }
 
 /**
- * useComments pages one site's thread, oldest first. retry is off for the reason its neighbours have
- * one: the likeliest failure is a 404 for a site that has gone or was never visible, and repeating it
+ * useComments pages one drop's thread, oldest first. retry is off for the reason its neighbours have
+ * one: the likeliest failure is a 404 for a drop that has gone or was never visible, and repeating it
  * three times behind a growing delay only postpones the sentence that says so.
  */
 export function useComments(slug: string) {
   return useInfiniteQuery({
     queryKey: keys.comments(slug),
     retry: false,
-    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/sites/${enc(slug)}/comments` + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/drops/${enc(slug)}/comments` + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   })
@@ -316,23 +436,92 @@ export function useComments(slug: string) {
 
 /**
  * useAddComment posts one comment. The thread is invalidated, and so is every cache that holds the
- * site: the comment count lives on the site representation, so a list holding this site now has a
+ * drop: the comment count lives on the drop representation, so a list holding this drop now has a
  * number in it that is one short. Nothing renders that number yet, and the invalidation is here
  * anyway, because a cache left knowingly wrong is a bug waiting for its first reader.
  */
 export function useAddComment(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (body: string) => api<Comment>(`/api/v1/sites/${enc(slug)}/comments`, { method: 'POST', body: { body } }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
+    // A reply names the top-level comment it answers; a comment names nothing.
+    // A pinned comment carries the anchor the pin script wrote (design 2026-10-24 section 5.2).
+    // A change request asks for a fix rather than conversation (design 2026-10-24 section 15).
+    // Mentions are the ids of the people the comment tags (design 2026-10-24 section 17).
+    mutationFn: ({ body, parentId, anchor, changeRequest, mentions }: { body: string; parentId?: string; anchor?: Anchor; changeRequest?: boolean; mentions?: string[] }) =>
+      api<Comment>(`/api/v1/drops/${enc(slug)}/comments`, {
+        method: 'POST',
+        body: { body, ...(parentId ? { parentId } : {}), ...(anchor ? { anchor } : {}), ...(changeRequest ? { changeRequest } : {}), ...(mentions?.length ? { mentions } : {}) },
+      }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...dropCaches(qc, slug)]),
+  })
+}
+
+/**
+ * useMentionable is the @ list for a comment box: the people who can open the drop whose name or
+ * email holds q (design 2026-10-24 section 17). It asks only while the list is open, and keeps the
+ * last answer on screen while the next one loads, so the list does not flicker as you type.
+ */
+export function useMentionable(slug: string, q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.mentionable(slug, q),
+    queryFn: () => api<{ items: Owner[] }>(`/api/v1/drops/${enc(slug)}/mentionable?q=${encodeURIComponent(q)}`),
+    select: (p) => p.items,
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * useUnreadCount is the bell's number, the whole unread count the notifications page carries beside
+ * a one-item page. It polls every minute and on window focus by itself (the client turns window
+ * refetching off by default), and only the bell reads it, so the shell's me never refetches on a
+ * timer.
+ */
+export function useUnreadCount() {
+  return useQuery({
+    queryKey: keys.unread,
+    queryFn: () => api<NotificationPage>('/api/v1/me/notifications?limit=1'),
+    select: (p) => p.unread,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
+}
+
+/** useNotifications is the bell's list, read only while it is open. */
+export function useNotifications(enabled: boolean) {
+  return useQuery({ queryKey: keys.notificationList, queryFn: () => api<NotificationPage>('/api/v1/me/notifications?limit=20'), enabled, retry: false })
+}
+
+/** useMarkNotificationsRead marks some read by id, or all of them. */
+export function useMarkNotificationsRead() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (v: { ids: string[] } | { all: true }) => api<void>('/api/v1/me/notifications/read', { method: 'POST', body: v }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.notifications }),
+  })
+}
+
+/**
+ * useResolveComment resolves a top-level comment, or reopens it when resolved is false (design
+ * 2026-10-24 section 4.1). The thread and every cache holding the drop are invalidated, because the
+ * unresolved count lives on the drop representation.
+ */
+export function useResolveComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
+      api<Comment>(`/api/v1/drops/${enc(slug)}/comments/${enc(id)}/resolved`, { method: resolved ? 'PUT' : 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...dropCaches(qc, slug)]),
   })
 }
 
 export function useDeleteComment(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api<void>(`/api/v1/sites/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
-    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...siteCaches(qc, slug)]),
+    mutationFn: (id: string) => api<void>(`/api/v1/drops/${enc(slug)}/comments/${enc(id)}`, { method: 'DELETE' }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...dropCaches(qc, slug)]),
   })
 }
 
@@ -346,15 +535,15 @@ export function useUser(id: string) {
 }
 
 /**
- * useUserSites pages one member's sites as the caller may see them, with the same q filter the list
- * has. The visibility is the server's: /api/v1/users/{id}/sites filters by who is asking, so this is
- * a different route from /api/v1/sites rather than the same answer narrowed here. Filtering a
- * member's own listing in the browser would mean the browser had been handed sites it may not see,
+ * useUserDrops pages one member's drops as the caller may see them, with the same q filter the list
+ * has. The visibility is the server's: /api/v1/users/{id}/drops filters by who is asking, so this is
+ * a different route from /api/v1/drops rather than the same answer narrowed here. Filtering a
+ * member's own listing in the browser would mean the browser had been handed drops it may not see,
  * and no amount of client code can un-send that.
  */
-export function useUserSites(id: string, q: string, enabled = true) {
+export function useUserDrops(id: string, q: string, enabled = true) {
   return useInfiniteQuery({
-    queryKey: keys.userSites(id, q),
+    queryKey: keys.userDrops(id, q),
     retry: false,
     enabled,
     queryFn: ({ pageParam }) => {
@@ -362,7 +551,7 @@ export function useUserSites(id: string, q: string, enabled = true) {
       if (q) params.set('q', q)
       if (pageParam) params.set('cursor', pageParam)
       const qs = params.toString()
-      return api<Page<Site>>(`/api/v1/users/${enc(id)}/sites` + (qs ? `?${qs}` : ''))
+      return api<Page<Drop>>(`/api/v1/users/${enc(id)}/drops` + (qs ? `?${qs}` : ''))
     },
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
@@ -381,7 +570,7 @@ export function useBookmarks(enabled = true) {
     queryKey: keys.bookmarks,
     retry: false,
     enabled,
-    queryFn: ({ pageParam }) => api<Page<Site>>('/api/v1/me/bookmarks' + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    queryFn: ({ pageParam }) => api<Page<Drop>>('/api/v1/me/bookmarks' + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   })
@@ -459,10 +648,146 @@ export function useRevokeToken() {
   })
 }
 
+/**
+ * useSetUserDisabled is the disable the drops screen and the admin users screen both reach through
+ * DisableUserDialog. The users listing is invalidated beside the drop lists, because it is the one
+ * screen that shows whether a member is disabled, and the dialog closes onto it.
+ */
 export function useSetUserDisabled() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, disabled }: { id: string; disabled: boolean }) => api<unknown>(`/api/v1/admin/users/${enc(id)}`, { method: 'PATCH', body: { disabled } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sites'] }),
+    onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: ['drops'] }), qc.invalidateQueries({ queryKey: keys.adminUsers })]),
   })
 }
+
+/**
+ * useAdminUsers reads every member with what they hold. The route answers the
+ * whole list rather than a page, so there is no cursor here. retry is off for the reason its
+ * neighbours have one: the answers this fails with are a 403 and a 503, and the page puts both on
+ * screen with a Try again rather than making the reader wait behind three attempts.
+ *
+ * enabled is for the drops screen, which reads the listing only to turn a typed owner address into
+ * an id, and so only once one has been typed.
+ */
+export function useAdminUsers(enabled = true) {
+  return useQuery({ queryKey: keys.adminUsers, queryFn: () => api<Page<AdminUser>>('/api/v1/admin/users'), retry: false, enabled })
+}
+
+/**
+ * useAdminDrops pages every live drop with the admin panel's filters. An empty filter is left out of
+ * the query rather than sent blank, because the server reads a blank expiring or larger as a value it
+ * cannot parse. enabled is the caller's, for a filter the page cannot turn into a request yet: an
+ * owner address that matches no member has no id to send, and listing everyone's drops in its place
+ * would answer a question nobody asked.
+ */
+export function useAdminDrops(filters: AdminDropFilters, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: keys.adminDrops(filters),
+    retry: false,
+    enabled,
+    queryFn: ({ pageParam }) => {
+      const params = new URLSearchParams()
+      for (const [k, v] of Object.entries(filters)) if (v) params.set(k, v)
+      if (pageParam) params.set('cursor', pageParam)
+      const qs = params.toString()
+      return api<Page<Drop>>('/api/v1/admin/drops' + (qs ? `?${qs}` : ''))
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.nextCursor ?? undefined,
+  })
+}
+
+/** useSettings reads what this instance runs with, as the replica that answers sees it. */
+export function useSettings() {
+  return useQuery({ queryKey: keys.settings, queryFn: () => api<Settings>('/api/v1/admin/settings'), retry: false })
+}
+
+/**
+ * useUpdateAdminUser re-enables a member. Disabling goes through useSetUserDisabled instead, from the
+ * dialog that confirms it. The drop lists are invalidated beside the users listing because a
+ * re-enabled owner's drops are the same rows under a member who can now act on them.
+ */
+export function useUpdateAdminUser() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: { disabled: boolean } }) =>
+      api<AdminUser>(`/api/v1/admin/users/${enc(id)}`, { method: 'PATCH', body }),
+    onSettled: () => Promise.all([qc.invalidateQueries({ queryKey: keys.adminUsers }), qc.invalidateQueries({ queryKey: ['drops'] })]),
+  })
+}
+
+/**
+ * useTransferDrop gives one drop to the member with an address. Every cache that names the drop's
+ * owner is now wrong: the admin and member drop lists, the drop's own page, both members' profile
+ * listings, and the users listing, whose live drops and bytes have moved from one row to another.
+ */
+export function useTransferDrop() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ slug, email }: { slug: string; email: string }) => api<Drop>(`/api/v1/admin/drops/${enc(slug)}/transfer`, { method: 'POST', body: { email } }),
+    onSuccess: (drop) =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin'] }),
+        qc.invalidateQueries({ queryKey: ['drops'] }),
+        qc.invalidateQueries({ queryKey: keys.drop(drop.slug) }),
+        qc.invalidateQueries({ queryKey: ['userDrops'] }),
+      ]),
+  })
+}
+
+/**
+ * useTransferAll moves every live drop one member owns to another, which is offboarding. It
+ * invalidates what useTransferDrop does, for every drop at once. The answer is the slugs moved.
+ *
+ * The invalidation is on settled, not on success: the route moves one drop at a time and a failure
+ * partway answers with the error after the drops before it have already moved, so a refusal is no
+ * evidence that nothing changed. onSettled leaves the error on the mutation for the dialog to show,
+ * and the listings behind it are re-read either way.
+ */
+export function useTransferAll() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, to }: { id: string; to: string }) => api<{ moved: string[] }>(`/api/v1/admin/users/${enc(id)}/transfer`, { method: 'POST', body: { to } }),
+    onSettled: () =>
+      Promise.all([
+        qc.invalidateQueries({ queryKey: ['admin'] }),
+        qc.invalidateQueries({ queryKey: ['drops'] }),
+        qc.invalidateQueries({ queryKey: ['drop'] }),
+        qc.invalidateQueries({ queryKey: ['userDrops'] }),
+      ]),
+  })
+}
+
+export function useDropDB(slug: string, enabled: boolean) {
+  return useQuery({ queryKey: keys.dropDB(slug), queryFn: () => api<DropDB>(`/api/v1/drops/${enc(slug)}/db`), enabled, retry: false })
+}
+
+export function useWipeCollection(slug: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (collection: string) => api<null>(`/api/v1/drops/${enc(slug)}/db/${enc(collection)}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.dropDB(slug) }),
+  })
+}
+
+/** useDropFiles pages through a drop's uploaded files, newest first, with the drop's usage on every page. */
+export function useDropFiles(slug: string) {
+  return useInfiniteQuery({
+    queryKey: keys.dropFiles(slug),
+    retry: false,
+    queryFn: ({ pageParam }) => api<DropFilesPage>(`/api/v1/drops/${enc(slug)}/files` + (pageParam ? `?after=${enc(pageParam)}` : '')),
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next ?? undefined,
+  })
+}
+
+export function useDeleteDropFile(slug: string) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api<null>(`/api/v1/drops/${enc(slug)}/files/${enc(id)}`, { method: 'DELETE' }),
+    // Settled rather than succeeded: a 404 is a file someone else deleted first, and the list drops it too.
+    onSettled: () => client.invalidateQueries({ queryKey: keys.dropFiles(slug) }),
+  })
+}
+

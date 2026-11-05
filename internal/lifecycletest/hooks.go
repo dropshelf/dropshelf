@@ -61,38 +61,50 @@ type Hooks struct {
 	// AfterDeployClaimLapsedPending fires once the janitor's claim has returned. The claim only moves
 	// lease_until, so the run that owns the deploy can still commit its flip after it.
 	AfterDeployClaimLapsedPending func()
-	// AfterDeployListBySite fires once a site's deploys have been listed, which is the purge's check
+	// AfterDeployListByDrop fires once a drop's deploys have been listed, which is the purge's check
 	// for a deploy in flight.
-	AfterDeployListBySite func()
+	AfterDeployListByDrop func()
 
-	// BeforeSiteCreate fires before a site row is inserted, carrying the row about to be written. It
+	// BeforeDropCreate fires before a drop row is inserted, carrying the row about to be written. It
 	// is where a test can take the slug out from under a generated one, which is a collision and not
 	// a race: the insert that follows fails for the reason a real collision fails.
-	BeforeSiteCreate func(s *store.Site)
-	// AfterSiteGet fires once a site row has been read by id, carrying the row the read returned and
+	BeforeDropCreate func(s *store.Drop)
+	// AfterDropGet fires once a drop row has been read by id, carrying the row the read returned and
 	// nil when it failed. It is the flip's re-read, and the gap between it and the pointer write the
 	// flip makes afterwards is where a concurrent retention change lands.
-	AfterSiteGet func(s *store.Site)
-	// BeforeSiteUpdate fires before a site row is written whole, carrying the row about to be
-	// written. No production code makes that write any more: the flip, which was its one caller,
-	// publishes through the field-scoped writes instead. It is still here because the store still
-	// has the method and a test may still drive it, and because a caller that reached for it again is
-	// worth being able to observe.
-	BeforeSiteUpdate func(s *store.Site)
-	// BeforeSiteSetCurrentDeploy fires before the flip's field-scoped pointer write, carrying the two
-	// ids it is about to write. It is the far end of the gap AfterSiteGet is the near end of, so a
+	AfterDropGet func(s *store.Drop)
+	// BeforeDropSetCurrentDeploy fires before the flip's field-scoped pointer write, carrying the two
+	// ids it is about to write. It is the far end of the gap AfterDropGet is the near end of, so a
 	// fix that replaces the flip's re-read still leaves this firing inside the gap, and it fires
 	// before the statement rather than after, so the row lock that statement takes is not yet held:
 	// whatever a callback drives here can still commit.
-	BeforeSiteSetCurrentDeploy func(id, deployID string)
-	// AfterSiteGetBySlug fires once a site row has been read by slug. It is the read a control-plane
+	BeforeDropSetCurrentDeploy func(id, deployID string)
+	// AfterDropGetBySlug fires once a drop row has been read by slug. It is the read a control-plane
 	// handler obtains the row it then writes from, and it is outside any transaction.
-	AfterSiteGetBySlug func()
-	// AfterSiteCountLiveByOwner fires once an owner's live sites have been counted. The count is what
-	// the site limit is decided from, and a plain COUNT excludes nothing under READ COMMITTED.
-	AfterSiteCountLiveByOwner func()
-	// AfterSiteClaimForPurge fires once the purge's claim has returned.
-	AfterSiteClaimForPurge func()
+	AfterDropGetBySlug func()
+	// AfterDropCountLiveByOwner fires once an owner's live drops have been counted. The count is what
+	// the drop limit is decided from, and a plain COUNT excludes nothing under READ COMMITTED.
+	AfterDropCountLiveByOwner func()
+	// AfterDropSumUsedBytesByOwner fires once an owner's used bytes have been summed, which is the
+	// figure the storage quota is decided from. A flip that commits after it is an upload moving from
+	// reserved to live inside the check.
+	AfterDropSumUsedBytesByOwner func()
+	// AfterDropSumLiveBytesByOwner fires once an owner's live bytes have been summed. The quota check
+	// does not read them on their own; a check that did, and then read the reservations, would have
+	// a flip committing here counted in neither.
+	AfterDropSumLiveBytesByOwner func()
+	// AfterDropClaimForPurge fires once the purge's claim has returned.
+	AfterDropClaimForPurge func()
+
+	// AfterUserList fires once every user has been listed, which is the last-enabled-admin rule's
+	// count in internal/admin. The gap between it and the disable that follows is where another
+	// admin's disable would commit if nothing serialised the two.
+	AfterUserList func()
+
+	// AfterQuotaGet fires once a member's stored limits have been read: the near end of a partial
+	// change that writes back the fields it leaves out from this read, so another change committing
+	// after it would be undone.
+	AfterQuotaGet func()
 }
 
 // Wrap returns st with h's hooks planted in it. Everything not hooked, Tx included, delegates
@@ -106,15 +118,12 @@ func Wrap(st store.Store, h Hooks) store.Store {
 // stale, whatever the row actually says, inside transactions and out. Everything else, the writes
 // included, is st.
 //
-// It is for one thing, and it is the half of a read-write gap that SQLite will not let a test drive.
-// A conditional write is the far end of such a gap, and what has to reach it is a read that returned
-// a status the row no longer holds. On Postgres that happens by itself, because a READ COMMITTED
-// re-read takes no row lock, and a test there should drive it with two real transactions and a Gap
-// rather than reach for this. On SQLite it cannot happen at all: transactions are BEGIN IMMEDIATE,
-// so nothing commits inside another transaction's. Posing the read is what lets the hermetic suite
-// still hold the write to its condition, which matters because the write is the same statement on
-// both drivers and a fix that removed its guard would otherwise be caught only where a backend is
-// configured.
+// It is for one thing: posing the near end of a read-write gap. A conditional write is the far end
+// of such a gap, and what has to reach it is a read that returned a status the row no longer holds.
+// On Postgres that happens by itself, because a READ COMMITTED re-read takes no row lock, and a
+// test should drive it with two real transactions and a Gap where it can. Posing the read is what
+// lets a test hold the write to its condition without staging the interleaving, which matters
+// because a fix that removed the write's guard would otherwise be caught only by the staged test.
 //
 // What it does not establish is that the interleaving is reachable. That claim belongs to a test
 // against the driver where it is.
@@ -164,11 +173,25 @@ type hookStore struct {
 	fire bool
 }
 
-func (s *hookStore) Sites() store.SiteRepo {
+func (s *hookStore) Drops() store.DropRepo {
 	if !s.fire {
-		return s.Store.Sites()
+		return s.Store.Drops()
 	}
-	return &hookSites{SiteRepo: s.Store.Sites(), h: s.h}
+	return &hookDrops{DropRepo: s.Store.Drops(), h: s.h}
+}
+
+func (s *hookStore) Users() store.UserRepo {
+	if !s.fire {
+		return s.Store.Users()
+	}
+	return &hookUsers{UserRepo: s.Store.Users(), h: s.h}
+}
+
+func (s *hookStore) Quotas() store.QuotaRepo {
+	if !s.fire {
+		return s.Store.Quotas()
+	}
+	return &hookQuotas{QuotaRepo: s.Store.Quotas(), h: s.h}
 }
 
 func (s *hookStore) Deploys() store.DeployRepo {
@@ -200,60 +223,95 @@ func (s *hookStore) Savepoint(ctx context.Context, fn func(tx store.Store) error
 	})
 }
 
-type hookSites struct {
-	store.SiteRepo
+type hookDrops struct {
+	store.DropRepo
 	h Hooks
 }
 
-func (r *hookSites) Create(ctx context.Context, s *store.Site) error {
-	if r.h.BeforeSiteCreate != nil {
-		r.h.BeforeSiteCreate(s)
+func (r *hookDrops) Create(ctx context.Context, s *store.Drop) error {
+	if r.h.BeforeDropCreate != nil {
+		r.h.BeforeDropCreate(s)
 	}
-	return r.SiteRepo.Create(ctx, s)
+	return r.DropRepo.Create(ctx, s)
 }
 
-func (r *hookSites) Get(ctx context.Context, id string) (*store.Site, error) {
-	out, err := r.SiteRepo.Get(ctx, id)
-	if r.h.AfterSiteGet != nil {
-		r.h.AfterSiteGet(out)
-	}
-	return out, err
-}
-
-func (r *hookSites) GetBySlug(ctx context.Context, slug string) (*store.Site, error) {
-	out, err := r.SiteRepo.GetBySlug(ctx, slug)
-	if r.h.AfterSiteGetBySlug != nil {
-		r.h.AfterSiteGetBySlug()
+func (r *hookDrops) Get(ctx context.Context, id string) (*store.Drop, error) {
+	out, err := r.DropRepo.Get(ctx, id)
+	if r.h.AfterDropGet != nil {
+		r.h.AfterDropGet(out)
 	}
 	return out, err
 }
 
-func (r *hookSites) Update(ctx context.Context, s *store.Site) error {
-	if r.h.BeforeSiteUpdate != nil {
-		r.h.BeforeSiteUpdate(s)
+func (r *hookDrops) GetBySlug(ctx context.Context, slug string) (*store.Drop, error) {
+	out, err := r.DropRepo.GetBySlug(ctx, slug)
+	if r.h.AfterDropGetBySlug != nil {
+		r.h.AfterDropGetBySlug()
 	}
-	return r.SiteRepo.Update(ctx, s)
+	return out, err
 }
 
-func (r *hookSites) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
-	if r.h.BeforeSiteSetCurrentDeploy != nil {
-		r.h.BeforeSiteSetCurrentDeploy(id, deployID)
+func (r *hookDrops) SetCurrentDeploy(ctx context.Context, id, deployID string, expectPrev *string, at time.Time) (bool, error) {
+	if r.h.BeforeDropSetCurrentDeploy != nil {
+		r.h.BeforeDropSetCurrentDeploy(id, deployID)
 	}
-	return r.SiteRepo.SetCurrentDeploy(ctx, id, deployID, expectPrev, at)
+	return r.DropRepo.SetCurrentDeploy(ctx, id, deployID, expectPrev, at)
 }
 
-func (r *hookSites) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
-	n, err := r.SiteRepo.CountLiveByOwner(ctx, ownerID)
-	if r.h.AfterSiteCountLiveByOwner != nil {
-		r.h.AfterSiteCountLiveByOwner()
+func (r *hookDrops) CountLiveByOwner(ctx context.Context, ownerID string) (int, error) {
+	n, err := r.DropRepo.CountLiveByOwner(ctx, ownerID)
+	if r.h.AfterDropCountLiveByOwner != nil {
+		r.h.AfterDropCountLiveByOwner()
 	}
 	return n, err
 }
 
-func (r *hookSites) ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]store.Site, error) {
-	out, err := r.SiteRepo.ClaimForPurge(ctx, deletedBefore, now, leaseUntil, limit)
-	if r.h.AfterSiteClaimForPurge != nil {
-		r.h.AfterSiteClaimForPurge()
+func (r *hookDrops) SumUsedBytesByOwner(ctx context.Context, ownerID, excludeDropID string) (int64, error) {
+	n, err := r.DropRepo.SumUsedBytesByOwner(ctx, ownerID, excludeDropID)
+	if r.h.AfterDropSumUsedBytesByOwner != nil {
+		r.h.AfterDropSumUsedBytesByOwner()
+	}
+	return n, err
+}
+
+func (r *hookDrops) SumLiveBytesByOwner(ctx context.Context, ownerID, excludeDropID string) (int64, error) {
+	n, err := r.DropRepo.SumLiveBytesByOwner(ctx, ownerID, excludeDropID)
+	if r.h.AfterDropSumLiveBytesByOwner != nil {
+		r.h.AfterDropSumLiveBytesByOwner()
+	}
+	return n, err
+}
+
+func (r *hookDrops) ClaimForPurge(ctx context.Context, deletedBefore, now, leaseUntil time.Time, limit int) ([]store.Drop, error) {
+	out, err := r.DropRepo.ClaimForPurge(ctx, deletedBefore, now, leaseUntil, limit)
+	if r.h.AfterDropClaimForPurge != nil {
+		r.h.AfterDropClaimForPurge()
+	}
+	return out, err
+}
+
+type hookUsers struct {
+	store.UserRepo
+	h Hooks
+}
+
+func (r *hookUsers) List(ctx context.Context) ([]store.User, error) {
+	out, err := r.UserRepo.List(ctx)
+	if r.h.AfterUserList != nil {
+		r.h.AfterUserList()
+	}
+	return out, err
+}
+
+type hookQuotas struct {
+	store.QuotaRepo
+	h Hooks
+}
+
+func (r *hookQuotas) Get(ctx context.Context, userID string) (*store.Quota, error) {
+	out, err := r.QuotaRepo.Get(ctx, userID)
+	if r.h.AfterQuotaGet != nil {
+		r.h.AfterQuotaGet()
 	}
 	return out, err
 }
@@ -303,10 +361,10 @@ func (r *hookDeploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil ti
 	return out, err
 }
 
-func (r *hookDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	out, err := r.DeployRepo.ListBySite(ctx, siteID)
-	if r.h.AfterDeployListBySite != nil {
-		r.h.AfterDeployListBySite()
+func (r *hookDeploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
+	out, err := r.DeployRepo.ListByDrop(ctx, dropID)
+	if r.h.AfterDeployListByDrop != nil {
+		r.h.AfterDeployListByDrop()
 	}
 	return out, err
 }

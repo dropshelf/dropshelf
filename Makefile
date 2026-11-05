@@ -91,6 +91,9 @@ E2E_WITH_DEPS := $(if $(filter Linux,$(shell uname -s)),--with-deps,)
 # scripts/smoke.sh does with curl --resolve.
 K6_IMAGE     ?= grafana/k6:latest
 K6_HOST_MODE ?= linux
+# Which cached-hit limits serve.js holds the stack to: spec (spec 15's own, the default) or runner
+# (the nightly's, sized for GitHub's two-CPU runner). test/load/serve.js says why there are two.
+LOAD_PROFILE ?= spec
 K6_BASE_URL    ?= http://drop.localhost:$(DROPSHELF_HOST_PORT)
 K6_METRICS_URL ?= http://drop.localhost:$(DROPSHELF_METRICS_HOST_PORT)/metrics
 ifeq ($(K6_HOST_MODE),linux)
@@ -98,29 +101,41 @@ K6_NET := --network host --add-host drop.localhost:127.0.0.1 --add-host auth.dro
 else
 K6_NET := --add-host drop.localhost:host-gateway --add-host auth.drop.localhost:host-gateway
 endif
-K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) \
+K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-integration lint vulncheck run smoke openapi openapi-check k8s-render chart-lint chart-install \
+.PHONY: build test test-gcs test-azure integration-clouds integration-snowflake test-integration lint vulncheck run demo smoke openapi openapi-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push \
-        web web-deps web-test web-lint dev \
+        web web-deps web-test web-lint web-api-types web-api-types-check dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
-        integration-local integration-strict e2e e2e-deps load
+        integration-local integration-strict e2e e2e-deps load pins-test
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
 
-test:
-	$(GO) test ./... -race -count=1
+# The Compose stack's Postgres, which every store-backed test runs on, each on a schema of its own
+# (internal/lifecycletest). It is defaulted here so a laptop with the stack up needs nothing else;
+# without the stack the first such test fails and names make compose-backends. An operator with a
+# Postgres of their own sets DROPSHELF_TEST_POSTGRES_URL in the environment, which wins.
+TEST_POSTGRES_URL := postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable
 
-# Runs the driver conformance suites and the lifecycle interleaving tests against real backends. Set
-# DROPSHELF_TEST_POSTGRES_URL and the DROPSHELF_TEST_S3_* variables (see internal/store/postgres and
-# internal/blob/s3) before calling; without them the tests for that driver skip.
+# make test uses Go's test cache, here and in CI: a package whose code and inputs are unchanged since its
+# last passing run is reported as cached rather than run again, so a run after a small change reruns only
+# what it touched and leaves the database and the laptop mostly alone. go clean -testcache forces a full
+# run. The race detector stays on: the server is concurrent throughout (caches, singleflight, streams,
+# the deploy workers), and a data race is a bug no other check catches.
+test:
+	DROPSHELF_TEST_POSTGRES_URL="$${DROPSHELF_TEST_POSTGRES_URL:-$(TEST_POSTGRES_URL)}" $(GO) test ./... -race
+
+# Runs the driver conformance suites and the lifecycle interleaving tests against real backends. The
+# S3 suite skips without the DROPSHELF_TEST_S3_* variables (see internal/blob/s3); the Postgres
+# suite and the interleaving tests fail without DROPSHELF_TEST_POSTGRES_URL, the way every
+# store-backed test does since internal/lifecycletest stopped skipping.
 #
 # The package list is a variable because integration-strict below runs the same packages, and two
 # lists that could disagree would make the strict variant check a suite the plain one does not.
-INTEGRATION_PKGS := ./internal/store/postgres/ ./internal/blob/s3/
+INTEGRATION_PKGS := ./internal/store/postgres/ ./internal/blob/s3/ ./internal/connector/ ./internal/connector/postgres/
 
 # The packages holding the lifecycle interleaving tests, which live beside the code each finding is
 # in rather than in a suite of their own. They are a second variable because they are a different
@@ -128,10 +143,8 @@ INTEGRATION_PKGS := ./internal/store/postgres/ ./internal/blob/s3/
 # CI does not run is a suite that rots.
 #
 # internal/deploy also holds one interleaving test that needs no backend, so that one runs under make
-# test as well. What -v adds here is the only way any of them says what it found: a test that
-# reproduces a defect nobody has fixed yet reports through a skip, and go test says nothing at all
-# about a skipped test without it. See internal/lifecycletest.KnownFailing.
-LIFECYCLE_PKGS := ./internal/deploy/ ./internal/reaper/
+# test as well. internal/admin is here for its last-enabled-admin interleaving test.
+LIFECYCLE_PKGS := ./internal/deploy/ ./internal/reaper/ ./internal/admin/
 
 test-integration:
 	$(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v
@@ -154,7 +167,7 @@ lint:
 # library CVEs and no finding about this code at all. That is not a false positive, it is a reason to
 # update Go.
 #
-# Which toolchain that is, here and in CI, is go.mod's toolchain directive: go1.26.8, the same one
+# Which toolchain that is, here and in CI, is go.mod's toolchain directive: go1.26.10, the same one
 # the Dockerfile builds the shipped binary with. So this target scans what ships. A standard-library
 # finding is then a real one, and the fix is to raise that directive and the Dockerfile's base image
 # together; internal/toolchaincheck fails make test if only one of them moves. Overriding the
@@ -165,7 +178,8 @@ vulncheck:
 
 # Regenerates the checked-in document from the route table. A test fails when the two disagree.
 openapi:
-	$(GO) run ./cmd/dropshelf openapi > api/openapi.yaml
+	$(GO) run ./internal/api/openapigen > api/openapi.yaml
+	@echo "api/openapi.yaml regenerated; run make web-api-types to carry it into the dashboard's types."
 
 # The drift gate: regenerate, then fail if the checked-in copy moved. A test already fails when the
 # document and the route table disagree, so this catches the other half, a generator change nobody
@@ -173,29 +187,21 @@ openapi:
 openapi-check: openapi
 	git diff --exit-code -- api/openapi.yaml
 
-# Renders both Kustomize overlays and asserts the spec 13.2 values in the rendered Deployment.
-# Rendering alone would pass on a Deployment with no security context and no probes at all, and CI
-# runs this target as the only check these manifests get.
-#
-# cmd/k8srendercheck asserts typed values at YAML paths, not substrings of the rendered text: a
-# search for 65532 is satisfied by runAsUser: 655320 and a search for the two probe paths is
-# satisfied by two probes pointing at each other's path, which is how the greps this replaced
-# accepted four materially wrong Deployments. internal/k8scheck holds the assertions and its tests
-# hold the negative cases, so make test checks that this gate still bites. kubectl renders the
-# overlays with its built-in kustomize, so there is no separate binary to install.
-k8s-render:
-	$(GO) run ./cmd/k8srendercheck
-
 # helm lint is the chart's syntax and schema check. The values it renders with are the defaults, so
-# a default that does not render fails here; the asserted values are make k8s-render's business.
+# a default that does not render fails here. charts/render_test.go then asserts the spec 13.2 values
+# in what those defaults render (security context, probes, ports, resources, the two emptyDirs, the
+# metrics annotations and the ingress port), as typed fields rather than substrings of the text. It
+# is behind the chart build tag because it needs helm, which make test does not.
 # --quiet prints warnings and errors only, which drops the one standing INFO line, that Chart.yaml
 # has no icon: the project has none to name.
 #
 # scripts/chart-refusals.sh is the other half: the settings the chart refuses, a floating or empty
-# image tag, each contradiction dropshelf.guards names and each ingress-shim annotation, each rendered
-# once, and a render that succeeds, or fails with some other message, fails this target.
+# image tag, each value dropshelf.guards names and each ingress-shim annotation, each rendered once,
+# and a render that succeeds, or fails with some other message, fails this target. It also checks
+# that no PodDisruptionBudget renders on a one-replica floor, where it would block every drain.
 chart-lint:
 	helm lint --quiet charts/dropshelf
+	$(GO) test -tags chart ./charts/ -count=1
 	./scripts/chart-refusals.sh
 
 # The kind cluster make chart-install installs into. CI's helm/kind-action creates it under this
@@ -204,7 +210,8 @@ KIND_CLUSTER ?= dropshelf
 
 # chart-install installs the chart for real, once per charts/dropshelf/ci/*-values.yaml file, runs
 # helm test against each release and uninstalls it. ct install creates a namespace per install and
-# deletes it afterwards, so nothing is left on the cluster and no namespace is named here.
+# deletes it afterwards, so no release is left on the cluster. The Postgres fixture below is the one
+# thing that stays, in the namespace its own file names, and applying it again changes nothing.
 #
 # It needs a kind cluster named $(KIND_CLUSTER) as kubectl's current context, and the image make image
 # IMAGE=ghcr.io/dropshelf/dropshelf VERSION=ci builds. The kind values ask for the tag ci with
@@ -219,8 +226,13 @@ KIND_CLUSTER ?= dropshelf
 # chart-testing release archive into ~/.ct, or points CT_CHART_YAML_SCHEMA and CT_LINT_CONF at
 # them, and installs yamllint and yamale with pip; without them ct lint stops before ct install
 # runs. The laptop check that needs none of this is make chart-lint.
+#
+# The Postgres fixture in charts/dropshelf/ci/postgres.yaml is applied and waited for first, so the
+# migration Job, which has one retry, meets a database that answers.
 chart-install:
 	kind load docker-image $(IMAGE):ci --name $(KIND_CLUSTER)
+	kubectl apply -f charts/dropshelf/ci/postgres.yaml
+	kubectl -n dropshelf-ci-postgres rollout status deployment/postgres --timeout=120s
 	ct lint --config charts/dropshelf/ci/ct.yaml --all
 	ct install --config charts/dropshelf/ci/ct.yaml --all
 
@@ -278,8 +290,15 @@ chart-verify:
 	  echo "chart-verify FAILED: the image.repository of $(CHART_REF) is not $(IMAGE)" >&2; exit 1; }
 	@echo "chart-verify OK: $(CHART_REF) $(CHART_VERSION) names $(IMAGE):$(VERSION)"
 
+# run and dev start the server on deploy/dev/config.yaml, whose database is the Compose stack's
+# Postgres: make compose-backends first. smoke does the same on a schema of its own.
 run: build
 	./bin/dropshelf serve --config deploy/dev/config.yaml
+
+# demo installs the demo sites into the make run loop's instance, once. A stack that has them is a
+# no-op; dropshelf demo install --again adds a demo an admin removed.
+demo: build
+	./bin/dropshelf demo install --config deploy/dev/config.yaml
 
 smoke: build
 	./scripts/smoke.sh
@@ -313,12 +332,14 @@ image-push:
 compose-up: image
 	$(COMPOSE) up -d --wait
 	$(COMPOSE_WAIT) dropshelf
+	$(COMPOSE) run --rm --no-deps dropshelf demo install
 
 # The same stack with OIDC through Dex. A profile on the command line replaces the .env value rather
 # than adding to it, which is what keeps both app services from wanting the same port.
 compose-dex: image
 	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
+	COMPOSE_PROFILES=dex $(COMPOSE) run --rm --no-deps dropshelf-dex demo install
 
 # Recreates the app container and nothing else. This is the recovery for the tmpfs restart trap the
 # runbook's section 6 describes: Docker remounts the spool tmpfs mode 755 on start where it was 1777
@@ -349,6 +370,31 @@ compose-backends:
 	$(COMPOSE) up -d --wait minio postgres
 	$(COMPOSE) run --rm minio-init
 
+# The blob emulators for the GCS and Azure conformance suites. A file of their own, so the app stacks,
+# the dex one included, stay exactly as they are (design 2026-10-04 section 13.3).
+BLOBTEST := docker compose -f deploy/compose/blobtest.yaml
+
+# wait-http polls a URL until an HTTP answer comes back, any status, for at most 30 seconds. The
+# emulators have no healthcheck, so up -d returns as soon as the container starts, and a port Docker
+# has published accepts a connection before the emulator behind it listens: only a real HTTP status
+# says it is serving.
+wait-http = for i in $$(seq 60); do [ "$$(curl -s -o /dev/null -w '%{http_code}' $(1))" != 000 ] && exit 0; sleep 0.5; done; echo "nothing answered at $(1)" >&2; exit 1
+
+test-gcs:
+	$(BLOBTEST) up -d fake-gcs
+	@$(call wait-http,http://127.0.0.1:4443/storage/v1/b)
+	DROPSHELF_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 DROPSHELF_TEST_GCS_BUCKET=dropshelf-test \
+		$(GO) test ./internal/blob/gcs/ -count=1 -v
+
+# Azurite's well-known development account; it is public and grants nothing outside the emulator.
+AZURITE_CONN := DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://127.0.0.1:10000/devstoreaccount1;
+
+test-azure:
+	$(BLOBTEST) up -d azurite
+	@$(call wait-http,http://127.0.0.1:10000/devstoreaccount1)
+	DROPSHELF_TEST_AZURE_CONNECTION_STRING='$(AZURITE_CONN)' DROPSHELF_TEST_AZURE_CONTAINER=dropshelf-test \
+		$(GO) test ./internal/blob/azure/ -count=1 -v
+
 # Both profiles, so one target tears down whichever stack is up, volumes included.
 #
 # This target deletes data: -v removes the Postgres and MinIO volumes, so every site, every user row
@@ -378,7 +424,7 @@ compose-wait:
 # used by both targets below, because a CI run and a local run reaching different backends would
 # make each other's results meaningless.
 INTEGRATION_ENV := \
-	DROPSHELF_TEST_POSTGRES_URL='postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?sslmode=disable' \
+	DROPSHELF_TEST_POSTGRES_URL='$(TEST_POSTGRES_URL)' \
 	DROPSHELF_TEST_S3_ENDPOINT=http://127.0.0.1:9000 DROPSHELF_TEST_S3_BUCKET=dropshelf-test \
 	AWS_ACCESS_KEY_ID=dropshelf AWS_SECRET_ACCESS_KEY=dropshelf-secret AWS_REGION=us-east-1
 
@@ -386,19 +432,12 @@ INTEGRATION_ENV := \
 integration-local:
 	$(INTEGRATION_ENV) $(MAKE) test-integration
 
-# integration-strict is what CI runs, and it distrusts a green result. Every suite here skips when
-# its backend variables are unset, and a skipped test is a passing test, so a job whose Postgres or
-# MinIO never arrived, or whose bucket was never created, would report success having checked
-# nothing. So the log is read back: no skip may be unaccounted for, and both drivers' conformance
-# suites must have passed by name. TestConformance is the entry point of storetest and of blobtest
-# alike, once per package, which is why two is the number.
-#
-# The skip check counts rather than forbidding, because one kind of skip is expected. A lifecycle
-# interleaving test that reproduces a defect nobody has fixed yet reports through a skip carrying
-# the marker internal/lifecycletest.KnownFailing writes, exactly once per test, which is what tells
-# it apart from a backend that was never configured. So the two counts have to match: an unmarked
-# skip is still a failure here, and a defect the next dispatch fixes takes its marked skip away with
-# it, which leaves both counts at zero and this check saying the same thing.
+# integration-strict is what CI runs, and it distrusts a green result. The S3 suite skips when its
+# backend variables are unset, and a skipped test is a passing test, so a job whose MinIO never
+# arrived, or whose bucket was never created, would report success having checked nothing. So the
+# log is read back: no test may have skipped, and the Postgres and S3 conformance suites must have
+# passed by name. TestConformance is the entry point of each, once per package, which is why two is
+# the number.
 #
 # The status goes through a file because the run is piped into tee, so a person watching CI sees the
 # output as it happens rather than after; pipefail would do instead, and is not in POSIX sh.
@@ -408,24 +447,54 @@ integration-strict:
 	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
 	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
 	skipped=$$(grep -c -- '--- SKIP' "$$log" || true); \
-	known=$$(grep -c 'KNOWN FAILING' "$$log" || true); \
-	if [ "$$skipped" != "$$known" ]; then \
-		echo "integration FAILED: $$skipped tests skipped and $$known of them are recorded known failures, so a backend was not configured or not reachable" >&2; \
+	if [ "$$skipped" != 0 ]; then \
+		echo "integration FAILED: $$skipped tests skipped, so a backend was not configured or not reachable" >&2; \
 		exit 1; \
 	fi; \
 	ran=$$(grep -c '^--- PASS: TestConformance ' "$$log" || true); \
 	if [ "$$ran" != 2 ]; then \
-		echo "integration FAILED: expected both driver conformance suites to pass, saw $$ran" >&2; \
+		echo "integration FAILED: expected the Postgres and S3 conformance suites to pass, saw $$ran" >&2; \
 		exit 1; \
 	fi; \
-	echo "integration OK: the Postgres and S3 conformance suites both ran, and the only skips were $$known recorded known failures"
+	echo "integration OK: the Postgres and S3 conformance suites both ran, and nothing skipped"
+
+# integration-clouds is integration-strict's counterpart for the GCS and Azure drivers (design
+# 2026-10-04 section 13.3). Both suites skip without their emulator, and a skipped suite is a passing
+# one, so the log is read back: no skip at all, and both TestConformance entries passed by name. The
+# emulators come from their own Compose file, so the app stacks are untouched.
+integration-clouds:
+	@$(BLOBTEST) up -d fake-gcs azurite
+	@$(call wait-http,http://127.0.0.1:4443/storage/v1/b)
+	@$(call wait-http,http://127.0.0.1:10000/devstoreaccount1)
+	@log=$$(mktemp) status=$$(mktemp); \
+	trap 'rm -f "$$log" "$$status"' EXIT INT TERM; \
+	{ DROPSHELF_TEST_GCS_ENDPOINT=http://127.0.0.1:4443 DROPSHELF_TEST_GCS_BUCKET=dropshelf-test \
+	  DROPSHELF_TEST_AZURE_CONNECTION_STRING='$(AZURITE_CONN)' DROPSHELF_TEST_AZURE_CONTAINER=dropshelf-test \
+	  $(GO) test ./internal/blob/gcs/ ./internal/blob/azure/ -race -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
+	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
+	if grep -q -- '--- SKIP' "$$log"; then echo "integration-clouds FAILED: a suite skipped, so an emulator was not reachable" >&2; exit 1; fi; \
+	ran=$$(grep -c '^--- PASS: TestConformance ' "$$log" || true); \
+	if [ "$$ran" != 2 ]; then echo "integration-clouds FAILED: expected the GCS and Azure conformance suites to pass, saw $$ran" >&2; exit 1; fi; \
+	echo "integration-clouds OK: the GCS and Azure conformance suites both ran"
+
+# integration-snowflake runs the connector conformance suite against a real Snowflake account
+# (connectors design 2026-10-26 section 17). It needs DROPSHELF_TEST_SNOWFLAKE_ACCOUNT, _USER, _ROLE,
+# _WAREHOUSE, _DATABASE and _PRIVATE_KEY (a PEM or a path to one), and _SETUP_ROLE to create the
+# fixture; the suite skips without them, and a skip fails this target as it does integration-clouds.
+integration-snowflake:
+	@log=$$(mktemp) status=$$(mktemp); \
+	trap 'rm -f "$$log" "$$status"' EXIT INT TERM; \
+	{ $(GO) test ./internal/connector/snowflake/ -run TestConformance -race -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
+	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
+	if grep -q -- '--- SKIP: TestConformance' "$$log"; then echo "integration-snowflake FAILED: the suite skipped, so an DROPSHELF_TEST_SNOWFLAKE_ variable is missing" >&2; exit 1; fi; \
+	echo "integration-snowflake OK: the Snowflake conformance suite ran"
 
 # Installs the browser suite's dependencies from its lockfile, and the browsers themselves.
 e2e-deps:
 	cd $(E2E_DIR) && npm ci && npx playwright install $(E2E_WITH_DEPS) $(E2E_BROWSERS)
 
 # Runs the browser suite against a stack that is already up, on the local host ports; it is not run
-# from make test, which stays hermetic.
+# from make test, which needs only the Compose Postgres.
 #
 # The profile is checked rather than assumed. Every sign-in case needs real OIDC and the default
 # stack is auth.provider none, where there is no sign-in screen at all, and the two profiles publish
@@ -450,8 +519,8 @@ test/load/fixture-50mb.zip:
 	node test/load/gen-fixture.mjs
 
 # load is spec 15's acceptance gate, and it fails on any threshold the specification states. It runs
-# against a stack that is already up, like make e2e, and it is not part of make test, which stays
-# hermetic.
+# against a stack that is already up, like make e2e, and it is not part of make test, which needs
+# only the Compose Postgres.
 #
 # The dex profile is checked rather than assumed, for the reason make e2e gives, and one more of its
 # own: spec 15 measures with a visitor cookie on the path, so the auth branch is part of what is
@@ -485,7 +554,27 @@ web-test:
 web-lint:
 	cd $(WEB) && npm run lint
 
-# dev runs the Go server on 8080 and Vite on 5173; open http://drop.localhost:5173. Vite proxies the
+# The dashboard's API types. openapi-typescript turns api/openapi.yaml into web/src/api/schema.d.ts,
+# and web/src/api/types.ts names its shapes as aliases of that file, so a response the server changes
+# is a type error in the dashboard rather than a transcription somebody forgot. Run it after make
+# openapi. The file is checked in because the Dockerfile's web stage has no Go to produce the document.
+# web/package.json's overrides entry is deliberate: openapi-typescript 7 declares a TypeScript 5 peer,
+# and it is overridden to this project's TypeScript 6, which generates the same file. Removing the
+# override makes npm install refuse the dependency with a peer conflict.
+web-api-types:
+	cd $(WEB) && npm run api-types
+
+# The drift gate for the file above, the dashboard's half of openapi-check: that one keeps the
+# document honest to the route table, this one keeps the types honest to the document.
+web-api-types-check: web-api-types
+	git diff --exit-code -- $(WEB)/src/api/schema.d.ts
+
+# dev runs the Go server on 8080 against the Compose Postgres (make compose-backends first) and Vite on 5173; open http://drop.localhost:5173. Vite proxies the
 # API to the Go server, so both hot reload and real responses are available. Stop with Ctrl-C.
 dev: build
 	@trap 'kill 0' EXIT; ./bin/dropshelf serve --config deploy/dev/config.yaml & cd $(WEB) && npm run dev
+
+# The pin script's browser tests (internal/serve/pins_assets/pins.js), in Chromium, Firefox and WebKit
+# against a stand-in dashboard and drop host on local ports (test/pins/server.mjs). They need no stack.
+pins-test:
+	cd test/pins && npm ci && npx playwright test

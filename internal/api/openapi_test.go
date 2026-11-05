@@ -72,8 +72,7 @@ func TestOpenAPIJSONAndYAMLAgree(t *testing.T) {
 // The checked-in copy is what people read on GitHub and what the CLI in v1 will be generated from,
 // so it has to match the code that serves /openapi.json.
 func TestCheckedInOpenAPIIsCurrent(t *testing.T) {
-	want, err := OpenAPIYAML("https://drop.example.com")
-	require.NoError(t, err)
+	want := checkedInDocument
 	got, err := os.ReadFile("../../api/openapi.yaml")
 	require.NoError(t, err, "api/openapi.yaml is missing; run make openapi")
 	require.Equal(t, string(want), string(got), "api/openapi.yaml is stale; run make openapi")
@@ -124,7 +123,7 @@ func TestOpenAPIDescribesTheAuthenticationOutage(t *testing.T) {
 	doc, err := OpenAPI("https://drop.example.com")
 	require.NoError(t, err)
 	paths := doc["paths"].(map[string]any)
-	uploads := map[string]bool{"createSite": true, "redeploySite": true}
+	uploads := map[string]bool{"createDrop": true, "redeployDrop": true}
 	for _, rt := range (&handlers{}).routes() {
 		op := paths[rt.path].(map[string]any)[strings.ToLower(rt.method)].(map[string]any)
 		unavailable, ok := op["responses"].(map[string]any)["503"].(map[string]any)
@@ -161,6 +160,55 @@ func TestOpenAPIRefusesADocumentThatDisagreesWithTheRoutes(t *testing.T) {
 	require.ErrorContains(t, err, "getNope")
 
 	_, err = buildOpenAPI("https://drop.example.com", nil,
-		map[string]operation{"getMe": {summary: "Current user"}, "getSite": {summary: "Site"}})
-	require.ErrorContains(t, err, "getMe, getSite")
+		map[string]operation{"getMe": {summary: "Current user"}, "getDrop": {summary: "Drop"}})
+	require.ErrorContains(t, err, "getDrop, getMe")
+}
+
+func TestResolvedSchemaInlinesReferences(t *testing.T) {
+	s := ResolvedSchema("Drop")
+	owner := s["properties"].(map[string]any)["owner"].(map[string]any)
+	_, hasRef := owner["$ref"]
+	require.False(t, hasRef)
+	require.Equal(t, "object", owner["type"])
+	require.Panics(t, func() { ResolvedSchema("Nope") })
+
+	b, err := json.Marshal(s)
+	require.NoError(t, err)
+	require.NotContains(t, string(b), "$ref", "no reference is left at any depth")
+
+	// Drop.currentDeploy is a Deploy, and Deploy.drop is a Drop again. The inlined Deploy under a
+	// Drop drops that property, which the API never fills on a drop's own current deploy.
+	cur := s["properties"].(map[string]any)["currentDeploy"].(map[string]any)
+	var dep map[string]any
+	for _, alt := range cur["oneOf"].([]any) {
+		if alt.(map[string]any)["type"] == "object" {
+			dep = alt.(map[string]any)
+		}
+	}
+	require.NotNil(t, dep, "currentDeploy's Deploy branch is inlined")
+	props := dep["properties"].(map[string]any)
+	require.Contains(t, props, "version")
+	require.NotContains(t, props, "drop")
+
+	// A Deploy on its own keeps its drop, and there the cycle breaks the other way round: the
+	// inlined Drop drops currentDeploy, the property whose schema names the Deploy again.
+	d := ResolvedSchema("Deploy")
+	drop := d["properties"].(map[string]any)["drop"].(map[string]any)
+	require.Equal(t, "object", drop["type"])
+	require.Contains(t, drop["properties"], "owner")
+	require.NotContains(t, drop["properties"], "currentDeploy")
+	require.NotContains(t, drop["required"], "currentDeploy", "a dropped property is not required either")
+}
+
+// TestTheDropTypeInAnswersIsAPlainString pins the response field as a string; the accepted values are
+// declared on the request parameters (design 2026-10-02 section 4.4).
+func TestTheDropTypeInAnswersIsAPlainString(t *testing.T) {
+	b, err := OpenAPIYAML("https://drop.example.com")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(b, &doc))
+	drop := doc["components"].(map[string]any)["schemas"].(map[string]any)["Drop"].(map[string]any)
+	typ := drop["properties"].(map[string]any)["type"].(map[string]any)
+	require.Equal(t, "string", typ["type"])
+	require.NotContains(t, typ, "enum", "the enum belongs to the request parameters")
 }

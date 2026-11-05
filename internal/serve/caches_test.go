@@ -182,14 +182,14 @@ func TestManifestCacheFetchesOnceWhenAFlightArrivesLate(t *testing.T) {
 	})
 }
 
-// putManifest writes a manifest for siteID/deployID and returns its encoded length.
-func putManifest(t *testing.T, s blob.Store, siteID, deployID string) int64 {
+// putManifest writes a manifest for dropID/deployID and returns its encoded length.
+func putManifest(t *testing.T, s blob.Store, dropID, deployID string) int64 {
 	t.Helper()
 	m := deploy.Manifest{Version: 1, DeployID: deployID, FileCount: 1, TotalBytes: 1,
 		Files: map[string]deploy.FileEntry{"index.html": {Size: 1, SHA256: "x", ContentType: "text/html"}}}
 	body, err := json.Marshal(m)
 	require.NoError(t, err)
-	require.NoError(t, s.Put(context.Background(), deploy.ManifestKey(siteID, deployID),
+	require.NoError(t, s.Put(context.Background(), deploy.ManifestKey(dropID, deployID),
 		strings.NewReader(string(body)), int64(len(body)), blob.PutOptions{ContentType: "application/json"}))
 	return int64(len(body))
 }
@@ -276,12 +276,12 @@ func TestManifestCacheReportsMetrics(t *testing.T) {
 func TestSlugCacheTTLAndNegatives(t *testing.T) {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	var calls int32
-	lookup := func(ctx context.Context, slug string) (*store.Site, error) {
+	lookup := func(ctx context.Context, slug string) (*store.Drop, error) {
 		atomic.AddInt32(&calls, 1)
 		if slug == "nope" {
 			return nil, store.ErrNotFound
 		}
-		return &store.Site{ID: "S", Slug: slug}, nil
+		return &store.Drop{Type: store.TypeSite, ID: "S", Slug: slug}, nil
 	}
 	c := NewSlugCache(lookup, 5*time.Second, func() time.Time { return now })
 	s, err := c.Get(context.Background(), "a")
@@ -305,28 +305,28 @@ func TestSlugCacheTTLAndNegatives(t *testing.T) {
 	require.Equal(t, int32(4), calls, "invalidate forces a lookup")
 
 	boom := errors.New("db down")
-	c2 := NewSlugCache(func(context.Context, string) (*store.Site, error) { return nil, boom }, time.Second, func() time.Time { return now })
+	c2 := NewSlugCache(func(context.Context, string) (*store.Drop, error) { return nil, boom }, time.Second, func() time.Time { return now })
 	_, err = c2.Get(context.Background(), "x")
 	require.ErrorIs(t, err, boom)
 	c2Calls := 0
-	c3 := NewSlugCache(func(context.Context, string) (*store.Site, error) { c2Calls++; return nil, boom }, time.Second, func() time.Time { return now })
+	c3 := NewSlugCache(func(context.Context, string) (*store.Drop, error) { c2Calls++; return nil, boom }, time.Second, func() time.Time { return now })
 	_, _ = c3.Get(context.Background(), "x")
 	_, _ = c3.Get(context.Background(), "x")
 	require.Equal(t, 2, c2Calls, "infrastructure errors are not cached")
 }
 
-// TestSlugCacheNegativeEntryExpires is the other half of negative caching: a site created just after
+// TestSlugCacheNegativeEntryExpires is the other half of negative caching: a drop created just after
 // somebody asked for its slug must become visible when the TTL runs out, and no later.
 func TestSlugCacheNegativeEntryExpires(t *testing.T) {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	var exists atomic.Bool
 	var calls atomic.Int32
-	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
+	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Drop, error) {
 		calls.Add(1)
 		if !exists.Load() {
 			return nil, store.ErrNotFound
 		}
-		return &store.Site{ID: "S", Slug: slug}, nil
+		return &store.Drop{Type: store.TypeSite, ID: "S", Slug: slug}, nil
 	}, 5*time.Second, func() time.Time { return now })
 
 	_, err := c.Get(context.Background(), "new")
@@ -355,8 +355,8 @@ func TestSlugCacheNegativeEntryExpires(t *testing.T) {
 // whatever arrives.
 func TestSlugCacheStopsAtItsCap(t *testing.T) {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
-	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
-		return &store.Site{ID: "S" + slug, Slug: slug}, nil
+	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Drop, error) {
+		return &store.Drop{Type: store.TypeSite, ID: "S" + slug, Slug: slug}, nil
 	}, time.Hour, func() time.Time { return now })
 
 	for i := 0; i < slugCacheMax*3; i++ {
@@ -383,11 +383,11 @@ func TestSlugCacheConcurrentAccess(t *testing.T) {
 		defer mu.Unlock()
 		return now
 	}
-	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
+	c := NewSlugCache(func(ctx context.Context, slug string) (*store.Drop, error) {
 		if strings.HasPrefix(slug, "missing") {
 			return nil, store.ErrNotFound
 		}
-		return &store.Site{ID: "S" + slug, Slug: slug}, nil
+		return &store.Drop{Type: store.TypeSite, ID: "S" + slug, Slug: slug}, nil
 	}, time.Second, clock)
 
 	var wg sync.WaitGroup
@@ -396,17 +396,17 @@ func TestSlugCacheConcurrentAccess(t *testing.T) {
 		go func(g int) {
 			defer wg.Done()
 			for i := 0; i < 200; i++ {
-				slug := "site"
+				slug := "drop"
 				if i%3 == 0 {
 					slug = "missing"
 				}
-				site, err := c.Get(context.Background(), slug)
+				drop, err := c.Get(context.Background(), slug)
 				if slug == "missing" {
 					if !errors.Is(err, store.ErrNotFound) {
 						t.Errorf("missing slug: got %v", err)
 					}
-				} else if err != nil || site == nil || site.ID != "Ssite" {
-					t.Errorf("site slug: got %v, %v", site, err)
+				} else if err != nil || drop == nil || drop.ID != "Sdrop" {
+					t.Errorf("drop slug: got %v, %v", drop, err)
 				}
 				if i%7 == 0 {
 					c.Invalidate(slug)

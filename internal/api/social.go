@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -12,30 +13,32 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/dropshelf/dropshelf/internal/access"
+	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/deploy"
+	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// The reactions of spec section 8. Likes and comments are visible to everyone who can see the site;
+// The reactions of spec section 8. Likes and comments are visible to everyone who can see the drop;
 // a bookmark is private to the member who made it and appears nowhere in anyone else's answer.
 //
-// Every route here resolves the site through siteFor first, and that is load-bearing twice over. It
-// is what makes a site the caller may not see answer 404, the same as a site that never existed, and
-// it is also what keeps a write against a site id that does not exist out of the store, where the
-// foreign key would surface as a driver error rather than as an answer. A soft-deleted site is
-// refused by the same call, because GetBySlug does not return deleted rows: reacting to a site that
+// Every route here resolves the drop through dropFor first, and that is load-bearing twice over. It
+// is what makes a drop the caller may not see answer 404, the same as a drop that never existed, and
+// it is also what keeps a write against a drop id that does not exist out of the store, where the
+// foreign key would surface as a driver error rather than as an answer. A soft-deleted drop is
+// refused by the same call, because GetBySlug does not return deleted rows: reacting to a drop that
 // has been deleted is reacting to something no visitor can open, and the reaper takes the rows with
-// the site anyway.
+// the drop anyway.
 
-// reaction is the one shape the four like and bookmark routes share: resolve the site under the
+// reaction is the one shape the four like and bookmark routes share: resolve the drop under the
 // visibility rule, write idempotently, answer 204. A repeated write is not an error, so a client
 // that retries after a dropped answer sees the same 204 as the first attempt.
-func (h *handlers) reaction(w http.ResponseWriter, r *http.Request, write func(siteID, userID string, at time.Time) error) {
-	site, ok := h.siteFor(w, r)
+func (h *handlers) reaction(w http.ResponseWriter, r *http.Request, write func(dropID, userID string, at time.Time) error) {
+	drop, ok := h.dropFor(w, r)
 	if !ok {
 		return
 	}
-	if err := write(site.ID, principal(r).UserID, h.Now()); err != nil {
+	if err := write(drop.ID, principal(r).UserID, h.Now()); err != nil {
 		writeErr(w, r, err)
 		return
 	}
@@ -43,36 +46,57 @@ func (h *handlers) reaction(w http.ResponseWriter, r *http.Request, write func(s
 }
 
 func (h *handlers) like(w http.ResponseWriter, r *http.Request) {
-	h.reaction(w, r, func(siteID, userID string, at time.Time) error {
-		return h.Store.Social().Like(r.Context(), siteID, userID, at)
+	h.reaction(w, r, func(dropID, userID string, at time.Time) error {
+		return h.Store.Social().Like(r.Context(), dropID, userID, at)
 	})
 }
 
 func (h *handlers) unlike(w http.ResponseWriter, r *http.Request) {
-	h.reaction(w, r, func(siteID, userID string, _ time.Time) error {
-		return h.Store.Social().Unlike(r.Context(), siteID, userID)
+	h.reaction(w, r, func(dropID, userID string, _ time.Time) error {
+		return h.Store.Social().Unlike(r.Context(), dropID, userID)
 	})
 }
 
 func (h *handlers) bookmark(w http.ResponseWriter, r *http.Request) {
-	h.reaction(w, r, func(siteID, userID string, at time.Time) error {
-		return h.Store.Social().Bookmark(r.Context(), siteID, userID, at)
+	h.reaction(w, r, func(dropID, userID string, at time.Time) error {
+		return h.Store.Social().Bookmark(r.Context(), dropID, userID, at)
 	})
 }
 
 func (h *handlers) unbookmark(w http.ResponseWriter, r *http.Request) {
-	h.reaction(w, r, func(siteID, userID string, _ time.Time) error {
-		return h.Store.Social().Unbookmark(r.Context(), siteID, userID)
+	h.reaction(w, r, func(dropID, userID string, _ time.Time) error {
+		return h.Store.Social().Unbookmark(r.Context(), dropID, userID)
 	})
 }
 
 func (b *reprBuilder) comment(ctx context.Context, c *store.Comment) CommentRepr {
-	return CommentRepr{ID: c.ID, Author: b.owner(ctx, c.UserID), Body: c.Body, CreatedAt: c.CreatedAt}
+	out := CommentRepr{ID: c.ID, Author: b.owner(ctx, c.UserID), Body: c.Body, CreatedAt: c.CreatedAt, ParentID: c.ParentID, Replies: []CommentRepr{}, Version: c.Version,
+		Anchor: c.Anchor, PinNumber: c.PinNumber, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}}
+	for _, id := range c.Mentions {
+		out.Mentions = append(out.Mentions, b.owner(ctx, id))
+	}
+	if c.Via != "" {
+		via := c.Via
+		out.Via = &via
+	}
+	if c.ResolvedAt != nil && c.ResolvedBy != nil {
+		out.Resolved = &ResolvedRepr{By: b.owner(ctx, *c.ResolvedBy), At: *c.ResolvedAt, Version: c.ResolvedVersion}
+	}
+	return out
 }
 
-// listComments is a page of a site's comments, oldest first, for anyone who may see the site.
+// thread is a top-level comment with its replies, oldest first.
+func (b *reprBuilder) thread(ctx context.Context, t *store.CommentThread) CommentRepr {
+	out := b.comment(ctx, &t.Comment)
+	for i := range t.Replies {
+		out.Replies = append(out.Replies, b.comment(ctx, &t.Replies[i]))
+	}
+	return out
+}
+
+// listComments is a page of a drop's comments, oldest first, for anyone who may see the drop.
 func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
-	site, ok := h.siteFor(w, r)
+	drop, ok := h.dropFor(w, r)
 	if !ok {
 		return
 	}
@@ -80,7 +104,23 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, err := h.Store.Social().ListComments(r.Context(), site.ID, opts)
+	switch r.URL.Query().Get("openChangeRequests") {
+	case "", "false":
+	case "true":
+		opts.OpenChangeRequests = true
+	default:
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid openChangeRequests", "openChangeRequests is true or false.")
+		return
+	}
+	page, err := h.Store.Social().ListComments(r.Context(), drop.ID, opts)
+	// The member's agent has now read comments, so the viewer's hint stops pointing at it (design
+	// 2026-10-24 section 5.4). One cheap UPDATE per MCP listing, which writes only the first time; a
+	// failure is logged rather than failing the read.
+	if p := principal(r); err == nil && clientSource(r, p) == obs.SourceMCP {
+		if merr := h.Store.Users().MarkAgentReadComments(r.Context(), p.UserID, h.Now()); merr != nil {
+			h.logger().Error("the agent read marker could not be written", "user", p.UserID, "error", merr)
+		}
+	}
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -88,7 +128,7 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 	b := h.repr(r)
 	out := PageRepr[CommentRepr]{Items: make([]CommentRepr, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for i := range page.Items {
-		out.Items = append(out.Items, b.comment(r.Context(), &page.Items[i]))
+		out.Items = append(out.Items, b.thread(r.Context(), &page.Items[i]))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -142,15 +182,26 @@ func hasDisallowedControl(s string) bool {
 // The id is a ULID because the comment cursor carries it: the store's decoder refuses an id that is
 // not 26 characters, so an id of any other shape would page once and then reject its own cursor.
 func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
-	site, ok := h.siteFor(w, r)
+	drop, ok := h.dropFor(w, r)
 	if !ok {
 		return
 	}
 	var body struct {
-		Body string `json:"body"`
+		Body     string          `json:"body"`
+		ParentID string          `json:"parentId"`
+		Anchor   json.RawMessage `json:"anchor"`
+		// ChangeRequest marks a comment that asks for a fix (design 2026-10-24 section 15).
+		ChangeRequest bool `json:"changeRequest"`
+		// Mentions are the ids of the members the comment tags (design 2026-10-24 section 17).
+		Mentions []string `json:"mentions"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, jsonTextLimit(h.MaxCommentBytes))).Decode(&body); err != nil {
-		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"body": "text"}.`)
+	// The reader is sized for the comment, an anchor and the mentions at their limits, escaped on the wire.
+	if err := json.NewDecoder(io.LimitReader(r.Body, jsonTextLimit(h.MaxCommentBytes+anchorMaxBytes+mentionsMaxBytes))).Decode(&body); err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"body": "text", "parentId": "optional, the comment this answers", "anchor": "optional, the spot on the page", "changeRequest": "optional, true for a change request", "mentions": "optional, the ids of the people tagged"}.`)
+		return
+	}
+	if len(body.Mentions) > maxMentions {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A comment mentions at most "+strconv.Itoa(maxMentions)+" people.")
 		return
 	}
 	text := strings.TrimSpace(body.Body)
@@ -164,60 +215,269 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 			"body must not contain control characters; a newline, a carriage return and a tab are the exceptions.")
 		return
 	}
-	c := &store.Comment{ID: ulid.Make().String(), SiteID: site.ID, UserID: principal(r).UserID, Body: text, CreatedAt: h.Now()}
-	if err := h.Store.Social().AddComment(r.Context(), c); err != nil {
+	if body.ChangeRequest && body.ParentID != "" {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A reply is never a change request.")
+		return
+	}
+	// A pin belongs to a top-level comment only (design 2026-10-24 section 5.3).
+	var anchor json.RawMessage
+	if len(body.Anchor) > 0 && string(body.Anchor) != "null" {
+		if body.ParentID != "" {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid anchor", "A reply cannot be pinned.")
+			return
+		}
+		a, err := validateAnchor(body.Anchor)
+		if err != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid anchor",
+				"anchor must be {path, selector, tag, text, box: {x, y, w, h}, width} within the limits the API documents.")
+			return
+		}
+		anchor = a
+	}
+	version, err := h.liveVersion(r.Context(), drop)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	mentions, err := h.mentionsFor(r.Context(), drop, body.Mentions)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	p := principal(r)
+	c := &store.Comment{ID: ulid.Make().String(), DropID: drop.ID, UserID: p.UserID, Body: text, CreatedAt: h.Now(),
+		Version: version, Via: h.viaOf(r, p), Anchor: anchor, ChangeRequest: body.ChangeRequest, Mentions: mentions}
+	// A reply answers one top-level comment of this drop, one level deep (design 2026-10-18 section
+	// 3). A parent that is missing, another drop's, or itself a reply is one 400, so the id in the
+	// body cannot reach another drop's thread through a drop the caller can see.
+	if body.ParentID != "" {
+		parent, err := h.Store.Social().GetComment(r.Context(), body.ParentID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, err)
+			return
+		}
+		if err != nil || parent.DropID != drop.ID || parent.ParentID != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid reply", "parentId must name a top-level comment on this drop.")
+			return
+		}
+		c.ParentID = &parent.ID
+	}
+	// The comment and the notifications it causes are one write (design 2026-10-24 section 11).
+	kind := store.NotifyComment
+	if c.ParentID != nil {
+		kind = store.NotifyReply
+	}
+	err = h.Store.Tx(r.Context(), func(tx store.Store) error {
+		if err := tx.Social().AddComment(r.Context(), c); err != nil {
+			return err
+		}
+		if err := h.notify(r.Context(), tx, kind, drop, c, p.UserID, c.CreatedAt); err != nil {
+			return err
+		}
+		if len(c.Mentions) == 0 {
+			return nil
+		}
+		return h.notify(r.Context(), tx, store.NotifyMention, drop, c, p.UserID, c.CreatedAt)
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrNoParent) {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid reply", "parentId must name a top-level comment on this drop.")
+			return
+		}
 		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, h.repr(r).comment(r.Context(), c))
 }
 
-// deleteComment is the author's, the site owner's or an admin's, and the deletion is a hard one: the
-// row goes. A comment that is not this site's is a 404, so the id in the path cannot reach another
-// site's thread through a site the caller can see.
+// deleteComment is the author's, or anyone's who may edit the drop (owner, editor, admin), and the deletion is a hard one: the
+// row goes. A comment that is not this drop's is a 404, so the id in the path cannot reach another
+// drop's thread through a drop the caller can see.
 func (h *handlers) deleteComment(w http.ResponseWriter, r *http.Request) {
-	site, ok := h.siteFor(w, r)
+	drop, ok := h.dropFor(w, r)
 	if !ok {
 		return
 	}
-	c, err := h.Store.Social().GetComment(r.Context(), r.PathValue("id"))
-	if err != nil {
-		writeErr(w, r, err)
-		return
-	}
-	if c.SiteID != site.ID {
-		writeErr(w, r, store.ErrNotFound)
+	c, ok := h.commentOf(w, r, drop)
+	if !ok {
 		return
 	}
 	p := principal(r)
-	if c.UserID != p.UserID && !access.CanManage(p, site) {
-		writeErr(w, r, deploy.ErrForbidden)
+	if !h.mayModerate(w, r, p, drop, c) {
 		return
 	}
 	if err := h.Store.Social().DeleteComment(r.Context(), c.ID); err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	// An author removing their own words is theirs to do and nobody's question later; a manager
+	// An author removing their own words is theirs to do and nobody's question later; an editor
 	// removing someone else's is the one a person may ask about.
 	if c.UserID != p.UserID {
-		h.event(r, "comment.delete", "comment", c.ID, map[string]any{"author": c.UserID, "site": site.Slug})
+		h.event(r, "comment.delete", "comment", c.ID, map[string]any{"author": c.UserID, "drop": drop.Slug})
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// myBookmarks lists the caller's own bookmarked sites, newest bookmark first. It is the caller's
+// liveVersion is the drop's current deploy's number, or nil when nothing is live.
+func (h *handlers) liveVersion(ctx context.Context, d *store.Drop) (*int, error) {
+	if d.CurrentDeployID == nil {
+		return nil, nil
+	}
+	dep, err := h.Store.Deploys().Get(ctx, *d.CurrentDeployID)
+	if err != nil {
+		return nil, err
+	}
+	v := dep.Version
+	return &v, nil
+}
+
+// viaOf names the agent client a write came through (design 2026-10-24 section 5.5): the OAuth
+// sign-in's client for an MCP request on an access token, "MCP" for any other MCP request, and ""
+// for everything else. A sign-in that cannot be read falls back to "MCP": the label is a courtesy,
+// and a comment is not refused over it.
+func (h *handlers) viaOf(r *http.Request, p auth.Principal) string {
+	if clientSource(r, p) != obs.SourceMCP {
+		return ""
+	}
+	if p.GrantID != "" {
+		if g, err := h.Store.OAuthGrants().Get(r.Context(), p.GrantID); err == nil && g.ClientName != "" {
+			return g.ClientName
+		}
+	}
+	return "MCP"
+}
+
+// resolveComment and reopenComment are the author's, or anyone's who may edit the drop (owner,
+// editor, admin), as deleting is (design 2026-10-24 section 4.2). Both are idempotent and answer the
+// comment with its replies. Only a change is an event, so a repeat writes no second line.
+func (h *handlers) resolveComment(w http.ResponseWriter, r *http.Request) {
+	h.setResolved(w, r, true)
+}
+
+func (h *handlers) reopenComment(w http.ResponseWriter, r *http.Request) {
+	h.setResolved(w, r, false)
+}
+
+func (h *handlers) setResolved(w http.ResponseWriter, r *http.Request, resolve bool) {
+	drop, ok := h.dropFor(w, r)
+	if !ok {
+		return
+	}
+	c, ok := h.commentOf(w, r, drop)
+	if !ok {
+		return
+	}
+	if c.ParentID != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A reply is not resolved: resolve the comment it answers.")
+		return
+	}
+	if !c.ChangeRequest {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "Only a change request is resolved; this comment is conversation.")
+		return
+	}
+	p := principal(r)
+	if !h.mayModerate(w, r, p, drop, c) {
+		return
+	}
+	var version *int
+	var err error
+	if resolve {
+		if version, err = h.liveVersion(r.Context(), drop); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+	}
+	// The change and the author's notification are one write; only a change notifies.
+	var changed bool
+	now := h.Now()
+	err = h.Store.Tx(r.Context(), func(tx store.Store) error {
+		kind := store.NotifyReopened
+		var werr error
+		if resolve {
+			kind = store.NotifyResolved
+			changed, werr = tx.Social().Resolve(r.Context(), c.ID, p.UserID, version, now)
+		} else {
+			changed, werr = tx.Social().Reopen(r.Context(), c.ID)
+		}
+		if werr != nil || !changed {
+			return werr
+		}
+		return h.notify(r.Context(), tx, kind, drop, c, p.UserID, now)
+	})
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if changed {
+		name := "comment.reopen"
+		if resolve {
+			name = "comment.resolve"
+		}
+		h.event(r, name, "comment", c.ID, map[string]any{"author": c.UserID, "drop": drop.Slug})
+	}
+	h.writeThread(w, r, c.ID)
+}
+
+// commentOf reads the path's comment, a 404 when it is missing or another drop's, so the id cannot
+// reach another drop's thread through a drop the caller can see.
+func (h *handlers) commentOf(w http.ResponseWriter, r *http.Request, drop *store.Drop) (*store.Comment, bool) {
+	c, err := h.Store.Social().GetComment(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, r, err)
+		return nil, false
+	}
+	if c.DropID != drop.ID {
+		writeErr(w, r, store.ErrNotFound)
+		return nil, false
+	}
+	return c, true
+}
+
+// mayModerate is the author, or anyone who may edit the drop; it answers the refusal itself.
+func (h *handlers) mayModerate(w http.ResponseWriter, r *http.Request, p auth.Principal, drop *store.Drop, c *store.Comment) bool {
+	if c.UserID == p.UserID {
+		return true
+	}
+	can, err := access.CanEdit(r.Context(), h.Store.Grants(), p, drop)
+	if err != nil {
+		h.logger().Error("edit access could not be decided", "slug", drop.Slug, "error", err)
+		writeErr(w, r, err)
+		return false
+	}
+	if !can {
+		writeErr(w, r, deploy.ErrForbidden)
+		return false
+	}
+	return true
+}
+
+// writeThread answers a top-level comment with its replies, as the listing renders it.
+func (h *handlers) writeThread(w http.ResponseWriter, r *http.Request, id string) {
+	c, err := h.Store.Social().GetComment(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	replies, err := h.Store.Social().ListReplies(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.repr(r).thread(r.Context(), &store.CommentThread{Comment: *c, Replies: replies}))
+}
+
+// myBookmarks lists the caller's own bookmarked drops, newest bookmark first. It is the caller's
 // alone: the user id the store filters on is the principal's, never a parameter, so there is no
 // spelling of this request that reads someone else's bookmarks. The listing is filtered to what the
-// caller may still see, so a bookmark on a site later made private drops out of it rather than
-// naming a site they can no longer open.
+// caller may still see, so a bookmark on a drop later made private drops out of it rather than
+// naming a drop they can no longer open.
 func (h *handlers) myBookmarks(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	opts, ok := pageOptions(w, r)
 	if !ok {
 		return
 	}
-	// An admin sees every site, so filtering their listing would only cost a clause.
+	// An admin sees every drop, so filtering their listing would only cost a clause.
 	if !p.Admin {
 		opts.VisibleTo = p.UserID
 	}
@@ -226,5 +486,5 @@ func (h *handlers) myBookmarks(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, PageRepr[SiteRepr]{Items: h.repr(r).sites(r.Context(), page.Items), NextCursor: page.NextCursor})
+	writeJSON(w, http.StatusOK, PageRepr[DropRepr]{Items: h.repr(r).drops(r.Context(), page.Items), NextCursor: page.NextCursor})
 }

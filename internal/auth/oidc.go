@@ -23,6 +23,8 @@ type OIDC struct {
 	oauth      oauth2.Config
 	endSession *url.URL // nil when the issuer advertises no end_session_endpoint
 	now        func() time.Time
+	// assumeVerified is auth.oidc.assumeEmailVerified: an absent email_verified claim counts as true.
+	assumeVerified bool
 }
 
 // NewOIDC discovers the issuer. It is called once at startup, so an unreachable issuer fails the
@@ -57,9 +59,10 @@ func NewOIDC(ctx context.Context, cfg config.OIDCConfig, redirectURL string) (*O
 		}
 	}
 	return &OIDC{
-		issuer:   cfg.Issuer,
-		clientID: cfg.ClientID,
-		verifier: p.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
+		issuer:         cfg.Issuer,
+		clientID:       cfg.ClientID,
+		assumeVerified: cfg.AssumeEmailVerified,
+		verifier:       p.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		oauth: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret, Endpoint: p.Endpoint(),
 			RedirectURL: redirectURL, Scopes: cfg.Scopes},
 		endSession: endSession,
@@ -95,7 +98,7 @@ func (o *OIDC) Begin(_ context.Context, returnTo string) (string, *AuthState, er
 }
 
 // Complete exchanges the code and validates the ID token, including the nonce. A missing
-// email_verified claim counts as unverified.
+// email_verified claim counts as unverified, unless auth.oidc.assumeEmailVerified is set.
 func (o *OIDC) Complete(ctx context.Context, r *http.Request, st *AuthState) (*Identity, error) {
 	q := r.URL.Query()
 	// An empty state in the cookie is never a match: without this, a callback carrying no state at all
@@ -126,14 +129,21 @@ func (o *OIDC) Complete(ctx context.Context, r *http.Request, st *AuthState) (*I
 		return nil, fmt.Errorf("auth: id token claims: %w", err)
 	}
 	verified, _ := claims["email_verified"].(bool)
-	return &Identity{
-		Subject:       o.issuer + "|" + idt.Subject,
-		Email:         stringClaim(claims, "email"),
-		EmailVerified: verified,
-		Name:          stringClaim(claims, "name"),
-		Picture:       stringClaim(claims, "picture"),
-		Claims:        claims,
-	}, nil
+	if _, stated := claims["email_verified"]; !stated && o.assumeVerified {
+		verified = true
+	}
+	id := &Identity{Subject: o.issuer + "|" + idt.Subject, EmailVerified: verified, Groups: []string{}, Claims: claims}
+	for _, m := range claimsMappers {
+		m(claims, id)
+	}
+	return id, nil
+}
+
+// standardClaims is the first claims mapper: the address, name and picture every OIDC provider sends.
+func standardClaims(claims map[string]any, id *Identity) {
+	id.Email = stringClaim(claims, "email")
+	id.Name = stringClaim(claims, "name")
+	id.Picture = stringClaim(claims, "picture")
 }
 
 func stringClaim(claims map[string]any, name string) string {

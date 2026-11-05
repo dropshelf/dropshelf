@@ -1,0 +1,7 @@
+{
+  "GlobalStats": {"partitionsTotal": 0, "partitionsAssigned": 0, "bytesAssigned": 0},
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["$1"]},
+    {"id": 1, "parentOperators": [0], "operation": "TableFunction", "expressions": ["RESULT_SCAN(LAST_QUERY_ID())"]}
+  ]]
+}

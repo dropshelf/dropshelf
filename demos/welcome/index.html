@@ -1,0 +1,40 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Welcome to dropshelf</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
+  img { width: 64px; height: 64px; border-radius: 50%; vertical-align: middle; margin-right: .5rem; }
+  code { background: #f2f2f2; padding: .1rem .3rem; }
+</style>
+<h1 id="hi">Hi</h1>
+<p>This is a demo drop your operator installed with dropshelf. It is a site, a folder of static files with one
+script: the page asked the drop host who you are, and got your name and picture back. Nothing else
+runs behind it.</p>
+<ul>
+  <li><a id="dash" href="/">Open the dashboard</a> and drop a folder of your own.</li>
+  <li><a id="agents" href="/">The agents guide</a>: how an agent deploys a drop here.</li>
+  <li><a id="platform" href="/">The platform guide</a>: how a site's page knows its visitor and stores data.</li>
+</ul>
+<p id="admin" hidden>You are an admin. Remove this demo from its drop page, or with
+<code>dropshelf rm demo-welcome --yes</code> inside the cluster.</p>
+<script type="module">
+  import dropshelf from '/_dropshelf/dropshelf.js'
+  // The dashboard is this origin with the drop's own label removed: demo-welcome.drop.example.com
+  // to drop.example.com, and the same on a version host.
+  const dash = location.protocol + '//' + location.host.replace(/^[^.]+\./, '')
+  document.getElementById('dash').href = dash + '/'
+  document.getElementById('agents').href = dash + '/docs/agents.md'
+  document.getElementById('platform').href = dash + '/docs/platform.md'
+  const me = await dropshelf.me()
+  const h = document.getElementById('hi')
+  h.textContent = `Hi ${me.name}`
+  const pic = me.avatarUrl ?? me.picture
+  if (pic) {
+    const img = document.createElement('img')
+    img.src = pic
+    img.alt = ''
+    h.prepend(img)
+  }
+  document.getElementById('admin').hidden = !me.admin
+</script>

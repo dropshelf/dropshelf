@@ -25,11 +25,12 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/blob/fs"
+	"github.com/dropshelf/dropshelf/internal/bus"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/diskcache"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/store"
-	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 )
 
 type denyVisitor struct{}
@@ -38,6 +39,9 @@ func (denyVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.Princ
 	return nil, auth.ErrUnauthenticated
 }
 func (denyVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
+func (denyVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+	return StreamRefuse
+}
 
 type fixture struct {
 	t        *testing.T
@@ -46,18 +50,24 @@ type fixture struct {
 	st       store.Store
 	blob     *countingBlob
 	now      time.Time
-	site     *store.Site
+	drop     *store.Drop
 	// live is the deploy publish made, kept because the store assigns its version number and a test
 	// that needs the address of the live version has to read that number back rather than assume it.
 	live *store.Deploy
 
 	// The pieces New was given, so a test can rebuild the handler over a different blob store.
-	sites   *SlugCache
-	rows    SiteReader
+	drops   *SlugCache
+	rows    DropReader
 	access  Access
 	visitor VisitorAuth
 	nowFn   func() time.Time
 	log     *slog.Logger
+	// plat is the platform withPlatform attached, nil for a fixture that serves no platform route;
+	// bus, draining and srv are what withRealtime and the stream helpers add to it.
+	plat     *Platform
+	bus      *bus.Bus
+	draining chan struct{}
+	srv      *httptest.Server
 }
 
 // newCache gives each handler an isolated disk cache with the production error logging policy.
@@ -76,11 +86,8 @@ func newCache(t *testing.T, log *slog.Logger) (*diskcache.Cache, string) {
 }
 
 func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
-	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { db.Close() })
+	db := lifecycletest.Postgres(t)
 	ctx := context.Background()
-	require.NoError(t, db.Migrate(ctx))
 	inner, err := fs.New(t.TempDir())
 	require.NoError(t, err)
 	b := &countingBlob{Store: inner}
@@ -98,14 +105,14 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	}
 	// The lookup the server wires in internal/server/app.go, which is the one that sees deleted rows:
 	// a fixture on GetBySlug would leave the handler's deleted branch unreachable here and pass.
-	sites := NewSlugCache(func(ctx context.Context, slug string) (*store.Site, error) {
-		return db.Sites().GetBySlugIncludingDeleted(ctx, slug)
+	drops := NewSlugCache(func(ctx context.Context, slug string) (*store.Drop, error) {
+		return db.Drops().GetBySlugIncludingDeleted(ctx, slug)
 	}, time.Second, nowFn)
 	// The reader the server wires, not a copy of it: the newest-deploy selection these answers turn on
 	// has one implementation, and this is the one that runs in production, over the real queries and
 	// the ordering they promise.
-	rows := NewStoreSiteReader(db)
-	// The access reader the server wires, for the same reason: the admin flag a site host judges a
+	rows := NewStoreDropReader(db)
+	// The access reader the server wires, for the same reason: the admin flag a drop host judges a
 	// visitor by is read from the user row here, not taken from the cookie, and a fixture that posed
 	// it any other way would be a claim about something production does not do.
 	acc := NewStoreAccess(db, nowFn)
@@ -114,8 +121,8 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	// keep a passing run's output clean.
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache, cacheDir := newCache(t, log)
-	h := New(testConfig(maxObject), sites, manifests, rows, acc, cache, b, visitor, nowFn, nil, log)
-	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, sites: sites, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
+	h := New(testConfig(maxObject), drops, manifests, rows, acc, cache, b, visitor, nowFn, nil, log, nil)
+	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, drops: drops, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
 }
 
 // testConfig is the one Config every fixture builds, so the three places that build a handler cannot
@@ -156,40 +163,40 @@ func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	cache, cacheDir := newCache(f.t, f.log)
 	f.cacheDir = cacheDir
 	f.h = New(testConfig(maxObject),
-		f.sites, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log)
+		f.drops, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log, f.plat)
 }
 
-// publish creates a live site with the given files through the real uploader.
+// publish creates a live drop with the given files through the real uploader.
 func (f *fixture) publish(t *testing.T, slug string, files map[string]string) {
 	ctx := context.Background()
 	days := 7
 	exp := f.now.Add(7 * 24 * time.Hour)
-	site := &store.Site{ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days, ExpiresAt: &exp, CreatedAt: f.now, UpdatedAt: f.now}
-	require.NoError(t, f.st.Sites().Create(ctx, site))
+	drop := &store.Drop{Type: store.TypeSite, ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days, ExpiresAt: &exp, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Drops().Create(ctx, drop))
 	depID := "D-" + slug
-	m := f.upload(t, site.ID, depID, files)
-	dep := &store.Deploy{ID: depID, SiteID: site.ID, Status: store.DeployLive, FileCount: m.FileCount, TotalBytes: m.TotalBytes, Source: "api", CreatedBy: "U", CreatedAt: f.now}
+	m := f.upload(t, drop.ID, depID, files)
+	dep := &store.Deploy{ID: depID, DropID: drop.ID, Status: store.DeployLive, FileCount: m.FileCount, TotalBytes: m.TotalBytes, Source: "api", CreatedBy: "U", CreatedAt: f.now}
 	require.NoError(t, f.st.Deploys().Create(ctx, dep))
-	f.pointAt(t, site, depID)
-	f.site, f.live = site, dep
+	f.pointAt(t, drop, depID)
+	f.drop, f.live = drop, dep
 	f.blob.gets.Store(0)
 }
 
-// pointAt writes a site's deploy pointer the way deploy.Service's flip does, through the one store
+// pointAt writes a drop's deploy pointer the way deploy.Service's flip does, through the one store
 // method that writes the column: a statement naming current_deploy_id and updated_at and carrying
 // nothing else. This is the write whose ordering against the deploy read the whole nothing-serving
 // branch rests on, so the fixture poses it the way production makes it rather than a way production
 // cannot.
-func (f *fixture) pointAt(t *testing.T, site *store.Site, depID string) {
+func (f *fixture) pointAt(t *testing.T, drop *store.Drop, depID string) {
 	t.Helper()
-	fired, err := f.st.Sites().SetCurrentDeploy(context.Background(), site.ID, depID, site.CurrentDeployID, f.now)
+	fired, err := f.st.Drops().SetCurrentDeploy(context.Background(), drop.ID, depID, drop.CurrentDeployID, f.now)
 	require.NoError(t, err)
 	require.True(t, fired, "the fixture's pointer has to be the one the row holds")
-	site.CurrentDeployID = &depID
+	drop.CurrentDeployID = &depID
 }
 
 // upload writes one deploy's objects and manifest through the real uploader and returns the manifest.
-func (f *fixture) upload(t *testing.T, siteID, depID string, files map[string]string) *deploy.Manifest {
+func (f *fixture) upload(t *testing.T, dropID, depID string, files map[string]string) *deploy.Manifest {
 	t.Helper()
 	limits := deploy.Limits{MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 1 << 20}
 	var zfiles []zfile
@@ -200,24 +207,24 @@ func (f *fixture) upload(t *testing.T, siteID, depID string, files map[string]st
 	insp, err := deploy.Inspect(zr, limits)
 	require.NoError(t, err)
 	up := &deploy.Uploader{Blob: f.blob.Store, Concurrency: 2, SpoolDir: t.TempDir()}
-	m, err := up.Upload(context.Background(), zr, insp, siteID, depID, limits)
+	m, err := up.Upload(context.Background(), zr, insp, dropID, depID, limits)
 	require.NoError(t, err)
 	return m
 }
 
-// goLive flips an existing site onto a pending deploy that has just uploaded, which is what
-// deploy.Service's commit does: the deploy row goes live and the site row points at it. It
+// goLive flips an existing drop onto a pending deploy that has just uploaded, which is what
+// deploy.Service's commit does: the deploy row goes live and the drop row points at it. It
 // deliberately leaves this replica's slug cache alone, because the flip it stands in for is one that
 // happened somewhere else.
-func (f *fixture) goLive(t *testing.T, site *store.Site, dep *store.Deploy, files map[string]string) {
+func (f *fixture) goLive(t *testing.T, drop *store.Drop, dep *store.Deploy, files map[string]string) {
 	t.Helper()
 	ctx := context.Background()
-	m := f.upload(t, site.ID, dep.ID, files)
+	m := f.upload(t, drop.ID, dep.ID, files)
 	finished := f.now
 	dep.Status, dep.FileCount, dep.TotalBytes = store.DeployLive, m.FileCount, m.TotalBytes
 	dep.FinishedAt, dep.LeaseUntil = &finished, nil
 	require.NoError(t, f.st.Deploys().Update(ctx, dep))
-	f.pointAt(t, site, dep.ID)
+	f.pointAt(t, drop, dep.ID)
 	f.blob.gets.Store(0)
 }
 
@@ -243,50 +250,54 @@ func (f *fixture) getWith(ctx context.Context, method, slug, target string) *htt
 
 func TestServeFileHeadersAndConditional(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
-	f.publish(t, "site", map[string]string{"index.html": "<h1>hi</h1>", "about.html": "about", "docs/index.html": "docs", "404.html": "custom 404", "assets/app.js": "1;"})
+	f.publish(t, "drop", map[string]string{"index.html": "<h1>hi</h1>", "about.html": "about", "docs/index.html": "docs", "404.html": "custom 404", "assets/app.js": "1;"})
 
-	rr := f.get("GET", "site", "/", nil)
+	rr := f.get("GET", "drop", "/", nil)
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, "<h1>hi</h1>", rr.Body.String())
 	require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
 	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
 	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
 	require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
-	require.Empty(t, rr.Header().Get("X-Frame-Options"), "sites may be framed")
+	require.Empty(t, rr.Header().Get("X-Frame-Options"), "drops may be framed")
 	etag := rr.Header().Get("ETag")
 	require.Regexp(t, `^"[0-9a-f]{64}"$`, etag)
 	require.Equal(t, int32(2), f.blob.gets.Load(), "one Get for the manifest, one for the object")
 
-	rr = f.get("GET", "site", "/", map[string]string{"If-None-Match": etag})
+	rr = f.get("GET", "drop", "/", map[string]string{"If-None-Match": etag})
 	require.Equal(t, 304, rr.Code)
 	require.Equal(t, int32(2), f.blob.gets.Load(), "304 needs no bucket call")
 
-	rr = f.get("GET", "site", "/index.html", nil)
+	rr = f.get("GET", "drop", "/index.html", nil)
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, int32(2), f.blob.gets.Load(), "cached object, no bucket call")
 
-	rr = f.get("GET", "site", "/about", nil)
+	rr = f.get("GET", "drop", "/about", nil)
 	require.Equal(t, "about", rr.Body.String())
-	rr = f.get("GET", "site", "/docs", nil)
+	rr = f.get("GET", "drop", "/docs", nil)
 	require.Equal(t, 302, rr.Code)
 	require.Equal(t, "/docs/", rr.Header().Get("Location"))
 	require.Equal(t, "private, no-cache", rr.Header().Get("Cache-Control"))
 	require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"), "http.Redirect writes an HTML body of its own")
-	rr = f.get("GET", "site", "/docs?x=1", nil)
+	rr = f.get("GET", "drop", "/docs?x=1", nil)
 	require.Equal(t, "/docs/?x=1", rr.Header().Get("Location"))
-	rr = f.get("GET", "site", "/docs/", nil)
+	rr = f.get("GET", "drop", "/docs/", nil)
 	require.Equal(t, "docs", rr.Body.String())
 
-	rr = f.get("GET", "site", "/missing", nil)
+	rr = f.get("GET", "drop", "/missing", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Equal(t, "custom 404", rr.Body.String())
-	rr = f.get("GET", "site", "/_dropshelf/manifest.json", nil)
+	// Every path under the reserved prefix is a platform route, so the manifest is answered as a
+	// problem, not as the file and not as the deploy's own 404 page (design 2026-09-29 section 5.1).
+	rr = f.get("GET", "drop", "/_dropshelf/manifest.json", nil)
 	require.Equal(t, 404, rr.Code)
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	require.NotContains(t, rr.Body.String(), "custom 404")
 
-	rr = f.get("HEAD", "site", "/", nil)
+	rr = f.get("HEAD", "drop", "/", nil)
 	require.Equal(t, 200, rr.Code)
 	require.Empty(t, rr.Body.String())
-	rr = f.get("POST", "site", "/", nil)
+	rr = f.get("POST", "drop", "/", nil)
 	require.Equal(t, 405, rr.Code)
 	require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"))
 	require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), "branded page, not plain text")
@@ -677,8 +688,8 @@ func TestServeDigestMismatchIsAnErrorLineAndABucketRead(t *testing.T) {
 	require.Zero(t, objects, "nothing was cached")
 }
 
-// requirePageHeaders pins the headers the branded pages share with every other site-host response.
-// The page renderers are shared code, so the site host sets the policy the templates know nothing about.
+// requirePageHeaders pins the headers the branded pages share with every other drop-host response.
+// The page renderers are shared code, so the drop host sets the policy the templates know nothing about.
 func requirePageHeaders(t *testing.T, rr *httptest.ResponseRecorder) {
 	t.Helper()
 	require.Equal(t, "text/html; charset=utf-8", rr.Header().Get("Content-Type"))
@@ -687,21 +698,21 @@ func requirePageHeaders(t *testing.T, rr *httptest.ResponseRecorder) {
 	require.Equal(t, "strict-origin-when-cross-origin", rr.Header().Get("Referrer-Policy"))
 }
 
-func TestServeSiteStates(t *testing.T) {
+func TestServeDropStates(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
 	rr := f.get("GET", "nothing", "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "No site at this address")
+	require.Contains(t, rr.Body.String(), "No drop at this address")
 	require.Contains(t, rr.Body.String(), "https://drop.example.com")
 	requirePageHeaders(t, rr)
 
 	ctx := context.Background()
 	days := 1
 	future := f.now.Add(time.Hour)
-	// A site and its first deploy are one transaction, so the pending row goes in with the site here
+	// A drop and its first deploy are one transaction, so the pending row goes in with the drop here
 	// as it does in production. It is the row that says a deploy is on its way, and the holding page
-	// is now what it says rather than what the empty site row leaves a reader to assume.
-	f.newSite(t, "pending", f.pendingDeploy("D-pending"))
+	// is now what it says rather than what the empty drop row leaves a reader to assume.
+	f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
 	rr = f.get("GET", "pending", "/", nil)
 	require.Equal(t, 503, rr.Code)
 	require.Equal(t, "2", rr.Header().Get("Retry-After"))
@@ -709,74 +720,74 @@ func TestServeSiteStates(t *testing.T) {
 
 	f.publish(t, "old", map[string]string{"index.html": "x"})
 	past := f.now.Add(-time.Minute)
-	require.NoError(t, f.st.Sites().SetRetention(ctx, f.site.ID, f.site.RetentionDays, &past, f.now))
-	f.site.ExpiresAt = &past
-	f.h.sites.Invalidate("old")
+	require.NoError(t, f.st.Drops().SetRetention(ctx, f.drop.ID, f.drop.RetentionDays, &past, f.now))
+	f.drop.ExpiresAt = &past
+	f.h.drops.Invalidate("old")
 	rr = f.get("GET", "old", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "expired")
 	requirePageHeaders(t, rr)
 
 	f.publish(t, "gone", map[string]string{"index.html": "x"})
-	require.NoError(t, f.st.Sites().SoftDelete(ctx, f.site.ID, store.ReasonDeleted, f.now))
-	f.h.sites.Invalidate("gone")
+	require.NoError(t, f.st.Drops().SoftDelete(ctx, f.drop.ID, store.ReasonDeleted, f.now))
+	f.h.drops.Invalidate("gone")
 	rr = f.get("GET", "gone", "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "This site was deleted", "a visitor who followed a link is told what happened to it")
+	require.Contains(t, rr.Body.String(), "This drop was deleted", "a visitor who followed a link is told what happened to it")
 	require.Contains(t, rr.Body.String(), f.now.Format(time.RFC1123), "and when")
 	requirePageHeaders(t, rr)
 
 	// The same name deployed again. The live row wins over the deletion it replaced, so the answer is
-	// about the new site: its first deploy is still running, which is the holding page rather than
+	// about the new drop: its first deploy is still running, which is the holding page rather than
 	// any 404.
-	reused := &store.Site{ID: "R", Slug: "gone", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
-	require.NoError(t, f.st.Sites().Create(ctx, reused))
+	reused := &store.Drop{Type: store.TypeSite, ID: "R", Slug: "gone", OwnerID: "U", RetentionDays: &days, ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
+	require.NoError(t, f.st.Drops().Create(ctx, reused))
 	reusedDeploy := f.pendingDeploy("D-reused")
-	reusedDeploy.SiteID = reused.ID
+	reusedDeploy.DropID = reused.ID
 	require.NoError(t, f.st.Deploys().Create(ctx, reusedDeploy))
-	f.h.sites.Invalidate("gone")
+	f.h.drops.Invalidate("gone")
 	rr = f.get("GET", "gone", "/", nil)
-	require.Equal(t, 503, rr.Code, "the reused slug resolves to the new site, not to the old deletion")
-	require.NotContains(t, rr.Body.String(), "This site was deleted")
+	require.Equal(t, 503, rr.Code, "the reused slug resolves to the new drop, not to the old deletion")
+	require.NotContains(t, rr.Body.String(), "This drop was deleted")
 }
 
 // A failed first deploy frees its slug at once rather than waiting for a retention window, so the
-// deploy service, and the janitor after it, soft-delete the site with reason failed_first_deploy.
-// That row is what most visitors of a site whose first deploy failed actually meet, and the page for
-// it said the site "was deleted on" that timestamp: an act nobody performed, at a time nothing was
+// deploy service, and the janitor after it, soft-delete the drop with reason failed_first_deploy.
+// That row is what most visitors of a drop whose first deploy failed actually meet, and the page for
+// it said the drop "was deleted on" that timestamp: an act nobody performed, at a time nothing was
 // published. The reason has an answer of its own now.
-func TestServeSiteWhoseFirstDeployFailedIsNotReportedAsDeleted(t *testing.T) {
+func TestServeDropWhoseFirstDeployFailedIsNotReportedAsDeleted(t *testing.T) {
 	f := newFixture(t, nil, 5<<20)
-	site := f.newSite(t, "flopped", f.failedDeploy("D-flopped"))
-	require.NoError(t, f.st.Sites().SoftDelete(context.Background(), site.ID, store.ReasonFailedFirstDeploy, f.now))
-	f.h.sites.Invalidate("flopped")
+	drop := f.newDrop(t, "flopped", f.failedDeploy("D-flopped"))
+	require.NoError(t, f.st.Drops().SoftDelete(context.Background(), drop.ID, store.ReasonFailedFirstDeploy, f.now))
+	f.h.drops.Invalidate("flopped")
 
 	rr := f.get("GET", "flopped", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	require.Contains(t, rr.Body.String(), "Nothing was published here")
 	require.Contains(t, rr.Body.String(), "failed")
-	require.NotContains(t, rr.Body.String(), "was deleted", "nobody deleted this site")
+	require.NotContains(t, rr.Body.String(), "was deleted", "nobody deleted this drop")
 	require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "and no date on the row says when anything was published")
 	requirePageHeaders(t, rr)
 }
 
-// newSite creates a live site with no deploy serving, which is the state every case below starts
-// from, and the deploys the case wants behind it. The site host resolves a slug to a row that says
+// newDrop creates a live drop with no deploy serving, which is the state every case below starts
+// from, and the deploys the case wants behind it. The drop host resolves a slug to a row that says
 // only that nothing is serving, so what a visitor is owed comes from the deploys.
-func (f *fixture) newSite(t *testing.T, slug string, deploys ...*store.Deploy) *store.Site {
+func (f *fixture) newDrop(t *testing.T, slug string, deploys ...*store.Deploy) *store.Drop {
 	t.Helper()
 	ctx := context.Background()
 	days := 1
 	future := f.now.Add(time.Hour)
-	site := &store.Site{ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days,
+	drop := &store.Drop{Type: store.TypeSite, ID: "S-" + slug, Slug: slug, OwnerID: "U", RetentionDays: &days,
 		ExpiresAt: &future, CreatedAt: f.now, UpdatedAt: f.now}
-	require.NoError(t, f.st.Sites().Create(ctx, site))
+	require.NoError(t, f.st.Drops().Create(ctx, drop))
 	for _, d := range deploys {
-		d.SiteID = site.ID
+		d.DropID = drop.ID
 		require.NoError(t, f.st.Deploys().Create(ctx, d))
 	}
-	f.h.sites.Invalidate(slug)
-	return site
+	f.h.drops.Invalidate(slug)
+	return drop
 }
 
 func (f *fixture) pendingDeploy(id string) *store.Deploy {
@@ -797,21 +808,21 @@ func (f *fixture) supersededDeploy(id string) *store.Deploy {
 		CreatedAt: f.now, FinishedAt: &at, SupersededAt: &at}
 }
 
-// TestServeSiteWithNothingServing covers the answers a site whose slug resolves but which has no
-// deploy serving yet can get. The site row cannot tell a first deploy that is running from one that
+// TestServeDropWithNothingServing covers the answers a drop whose slug resolves but which has no
+// deploy serving yet can get. The drop row cannot tell a first deploy that is running from one that
 // failed, and the two owe a visitor opposite things: the first is worth waiting for and the second
 // never resolves, so a page that refreshes itself every two seconds for as long as the tab is open
-// is exactly wrong for it. The site's newest deploy is what separates them, and the server has it.
+// is exactly wrong for it. The drop's newest deploy is what separates them, and the server has it.
 //
-// Every case here is answered from a pair of observations read at one moment, the site's newest
-// deploy and then the site's row: the last two are the ones the row re-read decides, and
+// Every case here is answered from a pair of observations read at one moment, the drop's newest
+// deploy and then the drop's row: the last two are the ones the row re-read decides, and
 // TestServeNeverPairsAStaleRowWithAFreshDeploy is the race that pair exists for.
-func TestServeSiteWithNothingServing(t *testing.T) {
+func TestServeDropWithNothingServing(t *testing.T) {
 	const refresh = `http-equiv="refresh"`
 
 	t.Run("a deploy that is still running", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "running", f.pendingDeploy("D-running"))
+		f.newDrop(t, "running", f.pendingDeploy("D-running"))
 		rr := f.get("GET", "running", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.Equal(t, "2", rr.Header().Get("Retry-After"))
@@ -820,17 +831,17 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 		requirePageHeaders(t, rr)
 	})
 
-	// A deploy that has gone live and a site row that does not point at it. The flip writes both in
-	// one transaction and store.SiteRepo keeps every other writer off the pointer, so no writer this
+	// A deploy that has gone live and a drop row that does not point at it. The flip writes both in
+	// one transaction and store.DropRepo keeps every other writer off the pointer, so no writer this
 	// server has leaves this pair behind; it was reachable until the retention change stopped writing
 	// the row back whole, which is what TestARetentionChangeNeverWritesTheDeployPointer holds shut.
 	// The page is still owed an answer for it, and it is the waiting one, because what the pair says
-	// is that a deploy of this site succeeded. The page's sentence therefore has to be true of a
+	// is that a deploy of this drop succeeded. The page's sentence therefore has to be true of a
 	// deploy that has finished as well as one that has not.
 	t.Run("a deploy that has gone live with the row not pointing at it", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
 		live := &store.Deploy{ID: "D-live", Status: store.DeployLive, Source: "web", CreatedBy: "U", CreatedAt: f.now}
-		f.newSite(t, "flipping", live)
+		f.newDrop(t, "flipping", live)
 		rr := f.get("GET", "flipping", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.Contains(t, rr.Body.String(), refresh)
@@ -841,7 +852,7 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 	// the first deploy is still uploading and goes on refreshing itself for as long as the tab is open.
 	t.Run("a first deploy that failed", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "broken", f.failedDeploy("D-broken"))
+		f.newDrop(t, "broken", f.failedDeploy("D-broken"))
 		rr := f.get("GET", "broken", "/", nil)
 		require.Equal(t, 404, rr.Code, "nothing is published at this address and nothing is on its way")
 		require.NotContains(t, rr.Body.String(), refresh, "a refresh here never resolves")
@@ -858,19 +869,19 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
 		first := f.failedDeploy("D-first")
 		first.CreatedAt = f.now.Add(-time.Minute)
-		f.newSite(t, "retried", first, f.pendingDeploy("D-second"))
+		f.newDrop(t, "retried", first, f.pendingDeploy("D-second"))
 		rr := f.get("GET", "retried", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.Contains(t, rr.Body.String(), refresh)
 	})
 
-	// A site row with no deploy behind it at all is a state the deploy path cannot produce, since the
-	// site and its first deploy are one transaction. So the page says what the server can establish,
+	// A drop row with no deploy behind it at all is a state the deploy path cannot produce, since the
+	// drop and its first deploy are one transaction. So the page says what the server can establish,
 	// which is that nothing is serving and it cannot tell whether anything will, and it does not
 	// refresh: a page that reloads itself forever on a state nobody can resolve is the defect again.
-	t.Run("a site with no deploy on record", func(t *testing.T) {
+	t.Run("a drop with no deploy on record", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "bare")
+		f.newDrop(t, "bare")
 		rr := f.get("GET", "bare", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.NotContains(t, rr.Body.String(), refresh)
@@ -880,12 +891,12 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 	})
 
 	// The branch that exists for a status nobody anticipated, anticipated. A superseded deploy is one
-	// a newer deploy replaced, so a superseded deploy being the site's newest contradicts itself:
+	// a newer deploy replaced, so a superseded deploy being the drop's newest contradicts itself:
 	// there is no state to report and no resolution to promise, and the answer is the same uncertain
 	// page, which neither refreshes nor names a retry interval a client could follow.
 	t.Run("a newest deploy whose status explains neither", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "odd", f.supersededDeploy("D-odd"))
+		f.newDrop(t, "odd", f.supersededDeploy("D-odd"))
 		rr := f.get("GET", "odd", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.NotContains(t, rr.Body.String(), refresh)
@@ -895,42 +906,42 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 		requirePageHeaders(t, rr)
 	})
 
-	// The row this branch re-reads is judged by its own state and never by the cached row's. A site
+	// The row this branch re-reads is judged by its own state and never by the cached row's. A drop
 	// deleted while this replica held a row that said a deploy was on its way gets the deletion's
-	// page, rather than a holding page that would go on refreshing itself over a site that is gone.
-	t.Run("a site deleted since the cached row was read", func(t *testing.T) {
+	// page, rather than a holding page that would go on refreshing itself over a drop that is gone.
+	t.Run("a drop deleted since the cached row was read", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		site := f.newSite(t, "dropped", f.pendingDeploy("D-dropped"))
+		drop := f.newDrop(t, "dropped", f.pendingDeploy("D-dropped"))
 		require.Equal(t, 503, f.get("GET", "dropped", "/", nil).Code)
-		require.NoError(t, f.st.Sites().SoftDelete(context.Background(), site.ID, store.ReasonDeleted, f.now))
+		require.NoError(t, f.st.Drops().SoftDelete(context.Background(), drop.ID, store.ReasonDeleted, f.now))
 
 		rr := f.get("GET", "dropped", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.Contains(t, rr.Body.String(), "This site was deleted")
+		require.Contains(t, rr.Body.String(), "This drop was deleted")
 		require.NotContains(t, rr.Body.String(), refresh)
 		requirePageHeaders(t, rr)
 	})
 
 	// And a row purged out from under a cached entry. The reaper's purge grace is twice the slug
 	// cache's TTL so that no replica is still holding the slug when the row goes, so this is the
-	// answer for a name with nothing behind it rather than a 503 about a site nobody can name.
-	t.Run("a site purged since the cached row was read", func(t *testing.T) {
+	// answer for a name with nothing behind it rather than a 503 about a drop nobody can name.
+	t.Run("a drop purged since the cached row was read", func(t *testing.T) {
 		ctx := context.Background()
 		f := newFixture(t, nil, 5<<20)
-		site := f.newSite(t, "purged", f.pendingDeploy("D-purged"))
+		drop := f.newDrop(t, "purged", f.pendingDeploy("D-purged"))
 		require.Equal(t, 503, f.get("GET", "purged", "/", nil).Code)
-		require.NoError(t, f.st.Deploys().DeleteBySite(ctx, site.ID))
-		require.NoError(t, f.st.Sites().HardDelete(ctx, site.ID))
+		require.NoError(t, f.st.Deploys().DeleteByDrop(ctx, drop.ID))
+		require.NoError(t, f.st.Drops().HardDelete(ctx, drop.ID))
 
 		rr := f.get("GET", "purged", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.Contains(t, rr.Body.String(), "No site at this address")
+		require.Contains(t, rr.Body.String(), "No drop at this address")
 		requirePageHeaders(t, rr)
 	})
 }
 
 // TestServeNeverPairsAStaleRowWithAFreshDeploy is the race the answers above are drawn into. Each
-// one of them combines two observations, the site row and the site's newest deploy, and the row this
+// one of them combines two observations, the drop row and the drop's newest deploy, and the row this
 // replica resolves a request with comes from a cache that may be up to its TTL behind the store. Pair
 // a stale row with a deploy read now and the pair describes no moment that ever existed:
 //
@@ -938,31 +949,31 @@ func TestServeSiteWithNothingServing(t *testing.T) {
 //	replica, a redeploy then fails, and the newest deploy read here says failed while the cached row
 //	still says nothing is serving.
 //
-// The answer that came out of that pair was the terminal one, "Nothing was published here", on a site
+// The answer that came out of that pair was the terminal one, "Nothing was published here", on a drop
 // that was live, on a page that carries no refresh and so never corrects itself.
 func TestServeNeverPairsAStaleRowWithAFreshDeploy(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, nil, 5<<20)
 	pending := f.pendingDeploy("D-raced-1")
-	site := f.newSite(t, "raced", pending)
+	drop := f.newDrop(t, "raced", pending)
 
 	// The first request caches the row that says nothing is serving, which is the honest answer then.
 	rr := f.get("GET", "raced", "/", nil)
 	require.Equal(t, 503, rr.Code)
 
-	// The first deploy succeeds elsewhere, so the site is live, and a redeploy fails behind it. This
+	// The first deploy succeeds elsewhere, so the drop is live, and a redeploy fails behind it. This
 	// replica's cached row is untouched by both.
-	f.goLive(t, site, pending, map[string]string{"index.html": "<h1>live</h1>"})
+	f.goLive(t, drop, pending, map[string]string{"index.html": "<h1>live</h1>"})
 	second := f.failedDeploy("D-raced-2")
-	second.SiteID = site.ID
+	second.DropID = drop.ID
 	second.CreatedAt = f.now.Add(time.Minute)
 	require.NoError(t, f.st.Deploys().Create(ctx, second))
 
-	rows := &countingRows{SiteReader: f.rows}
+	rows := &countingRows{DropReader: f.rows}
 	f.h.rows = rows
 	rr = f.get("GET", "raced", "/", nil)
 	require.NotContains(t, rr.Body.String(), "Nothing was published here",
-		"the site is live, and the failed deploy was a redeploy behind it")
+		"the drop is live, and the failed deploy was a redeploy behind it")
 	require.Equal(t, 200, rr.Code, "the row this answer was drawn from has a deploy serving")
 	require.Equal(t, "<h1>live</h1>", rr.Body.String())
 	require.Equal(t, int32(2), rows.reads.Load(), "one pair of reads: the newest deploy, then the row")
@@ -977,18 +988,18 @@ func TestServeNeverPairsAStaleRowWithAFreshDeploy(t *testing.T) {
 // countingRows counts the reads a request makes past the slug cache, which is how the test above
 // tells whether a request went through the nothing-serving branch at all.
 type countingRows struct {
-	SiteReader
+	DropReader
 	reads atomic.Int32
 }
 
-func (c *countingRows) Site(ctx context.Context, siteID string) (*store.Site, error) {
+func (c *countingRows) Drop(ctx context.Context, dropID string) (*store.Drop, error) {
 	c.reads.Add(1)
-	return c.SiteReader.Site(ctx, siteID)
+	return c.DropReader.Drop(ctx, dropID)
 }
 
-func (c *countingRows) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
+func (c *countingRows) NewestDeploy(ctx context.Context, dropID string) (*store.Deploy, error) {
 	c.reads.Add(1)
-	return c.SiteReader.NewestDeploy(ctx, siteID)
+	return c.DropReader.NewestDeploy(ctx, dropID)
 }
 
 func TestServeChallengesUnauthenticated(t *testing.T) {
@@ -1009,11 +1020,14 @@ func (b brokenVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.P
 	return nil, b.err
 }
 func (brokenVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
+func (brokenVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+	return StreamUnavailable
+}
 
 // TestServeStoreOutageIsNotAChallenge pins that a visitor whose row could not be read is not a
 // visitor who needs to sign in. Sending the browser to the identity provider over a database blip is
 // a round trip that ends back here for someone who is already signed in, and it hides the outage. A
-// site host answers 503, as it does for the two other dependency failures below.
+// drop host answers 503, as it does for the two other dependency failures below.
 func TestServeStoreOutageIsNotAChallenge(t *testing.T) {
 	f := newFixture(t, brokenVisitor{err: errors.New("serve: read visitor user U: dial tcp: connection refused")}, 5<<20)
 	f.publish(t, "auth", map[string]string{"index.html": "secret"})
@@ -1067,7 +1081,7 @@ func TestServeLogsAVisitorFailureOnceAtTheRightLevel(t *testing.T) {
 
 // TestServeRefusesAVisitorAuthThatAnswersNothing pins the VisitorAuth contract at the boundary that
 // depends on it. A nil principal with a nil error is not an authenticated visitor, and the branch
-// used to check only the error, so such an implementation would have been served the site. The
+// used to check only the error, so such an implementation would have been served the drop. The
 // control plane has the same guard, auth.Require's errNoPrincipal, added for the same reason: the
 // contract needs enforcing rather than trusting. CookieVisitor never does this today, which is
 // exactly why nothing would have caught a future implementation that did.
@@ -1080,7 +1094,7 @@ func TestServeRefusesAVisitorAuthThatAnswersNothing(t *testing.T) {
 	rr := f.get("GET", "auth", "/", map[string]string{"Sec-Fetch-Mode": "navigate"})
 	// 503 rather than brokenVisitor's 418, so Challenge was not called: no credential was refused.
 	require.Equal(t, 503, rr.Code)
-	require.NotContains(t, rr.Body.String(), "secret", "and the site is not served to nobody")
+	require.NotContains(t, rr.Body.String(), "secret", "and the drop is not served to nobody")
 	require.Empty(t, rr.Header().Get("Location"), "a broken contract is not a login redirect")
 
 	// An unknown slug takes the same answer, so the refusal is the authenticator and not the lookup.
@@ -1108,7 +1122,7 @@ func (f failingBlob) Delete(context.Context, []string) error                    
 func (f failingBlob) List(context.Context, string, func(blob.Info) error) error { return f.err }
 func (f failingBlob) Health(context.Context) error                              { return f.err }
 
-// TestServeBrandedErrorAnswers pins that a visitor never meets a bare browser error string on a site
+// TestServeBrandedErrorAnswers pins that a visitor never meets a bare browser error string on a drop
 // host. Every answer here is a person who followed a link, so every one of them is a page from
 // dropshelf with the status-specific header that makes it correct: Allow on the 405, Retry-After on
 // each 503. The five 503 paths are asserted one at a time because they are five separate branches
@@ -1125,21 +1139,21 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 		require.True(t, strings.HasSuffix(strings.TrimSpace(rr.Body.String()), "</html>"), "a whole document")
 	}
 
-	t.Run("a method the site does not answer", func(t *testing.T) {
+	t.Run("a method the drop does not answer", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.publish(t, "site", map[string]string{"index.html": "x"})
-		rr := f.get("POST", "site", "/", nil)
+		f.publish(t, "drop", map[string]string{"index.html": "x"})
+		rr := f.get("POST", "drop", "/", nil)
 		requireBrandedError(t, rr, 405, "Method not allowed")
 		require.Equal(t, "GET, HEAD", rr.Header().Get("Allow"))
 		require.Contains(t, rr.Body.String(), "https://drop.example.com", "and a way back to dropshelf")
 	})
 
-	t.Run("a site lookup that failed", func(t *testing.T) {
+	t.Run("a drop lookup that failed", func(t *testing.T) {
 		f := newFixture(t, nil, 5<<20)
-		f.h.sites = NewSlugCache(func(context.Context, string) (*store.Site, error) {
+		f.h.drops = NewSlugCache(func(context.Context, string) (*store.Drop, error) {
 			return nil, errors.New("sqlite: database is locked")
 		}, time.Second, f.nowFn)
-		rr := f.get("GET", "site", "/", nil)
+		rr := f.get("GET", "drop", "/", nil)
 		requireBrandedError(t, rr, 503, "Temporarily unavailable")
 		require.Equal(t, "5", rr.Header().Get("Retry-After"))
 	})
@@ -1175,12 +1189,12 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 	})
 
 	t.Run("a first deploy still running", func(t *testing.T) {
-		// The holding page is asserted here so the set of answers a site host can give is covered in
+		// The holding page is asserted here so the set of answers a drop host can give is covered in
 		// one place: this one keeps its own Retry-After of 2 and its own private, no-cache, because it
-		// is a page that refreshes itself. Which of the holding page's states a site gets, and the two
-		// that carry no refresh at all, are TestServeSiteWithNothingServing's.
+		// is a page that refreshes itself. Which of the holding page's states a drop gets, and the two
+		// that carry no refresh at all, are TestServeDropWithNothingServing's.
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
+		f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
 		rr := f.get("GET", "pending", "/", nil)
 		require.Equal(t, 503, rr.Code)
 		require.Equal(t, "2", rr.Header().Get("Retry-After"))
@@ -1188,12 +1202,12 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 	})
 
 	t.Run("a deploy lookup that failed", func(t *testing.T) {
-		// The store not answering is a dependency failure like the site lookup above, and it takes the
-		// same 503: a page that guessed at the site's state instead would be the defect this branch
+		// The store not answering is a dependency failure like the drop lookup above, and it takes the
+		// same 503: a page that guessed at the drop's state instead would be the defect this branch
 		// was written to remove.
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
-		f.h.rows = brokenRows{SiteReader: f.rows, newestDeploy: func(context.Context, string) (*store.Deploy, error) {
+		f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.rows = brokenRows{DropReader: f.rows, newestDeploy: func(context.Context, string) (*store.Deploy, error) {
 			return nil, errors.New("sqlite: database is locked")
 		}}
 		rr := f.get("GET", "pending", "/", nil)
@@ -1201,12 +1215,12 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 		require.Equal(t, "5", rr.Header().Get("Retry-After"))
 	})
 
-	t.Run("a site row lookup that failed", func(t *testing.T) {
+	t.Run("a drop row lookup that failed", func(t *testing.T) {
 		// The second of the two observations. Without it nothing can be paired, so there is no answer
-		// to give about the site and this is the same 503 as the first.
+		// to give about the drop and this is the same 503 as the first.
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
-		f.h.rows = brokenRows{SiteReader: f.rows, site: func(context.Context, string) (*store.Site, error) {
+		f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.rows = brokenRows{DropReader: f.rows, drop: func(context.Context, string) (*store.Drop, error) {
 			return nil, errors.New("sqlite: database is locked")
 		}}
 		rr := f.get("GET", "pending", "/", nil)
@@ -1214,47 +1228,47 @@ func TestServeBrandedErrorAnswers(t *testing.T) {
 	})
 
 	t.Run("a deploy lookup that answered with neither a deploy nor an error", func(t *testing.T) {
-		// SiteReader's contract broken. Reading a status off the nil would panic and assuming one is
+		// DropReader's contract broken. Reading a status off the nil would panic and assuming one is
 		// what this branch exists to stop, so it is a fault and not a state.
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
-		f.h.rows = brokenRows{SiteReader: f.rows, newestDeploy: func(context.Context, string) (*store.Deploy, error) { return nil, nil }}
+		f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.rows = brokenRows{DropReader: f.rows, newestDeploy: func(context.Context, string) (*store.Deploy, error) { return nil, nil }}
 		rr := f.get("GET", "pending", "/", nil)
 		requireBrandedError(t, rr, 503, "Temporarily unavailable")
 	})
 
-	t.Run("a site row lookup that answered with neither a site nor an error", func(t *testing.T) {
+	t.Run("a drop row lookup that answered with neither a drop nor an error", func(t *testing.T) {
 		// The same contract on the other read. Every field this branch judges a row by, its deletion,
 		// its expiry and the deploy it points at, would be read off the nil.
 		f := newFixture(t, nil, 5<<20)
-		f.newSite(t, "pending", f.pendingDeploy("D-pending"))
-		f.h.rows = brokenRows{SiteReader: f.rows, site: func(context.Context, string) (*store.Site, error) { return nil, nil }}
+		f.newDrop(t, "pending", f.pendingDeploy("D-pending"))
+		f.h.rows = brokenRows{DropReader: f.rows, drop: func(context.Context, string) (*store.Drop, error) { return nil, nil }}
 		rr := f.get("GET", "pending", "/", nil)
 		requireBrandedError(t, rr, 503, "Temporarily unavailable")
 	})
 }
 
-// brokenRows stands in for a SiteReader whose store did not answer, or which broke its own contract
+// brokenRows stands in for a DropReader whose store did not answer, or which broke its own contract
 // by returning a nil value with a nil error. Whichever read a case is not breaking is the real one,
 // so a case exercises one fault and nothing else.
 type brokenRows struct {
-	SiteReader
-	newestDeploy func(ctx context.Context, siteID string) (*store.Deploy, error)
-	site         func(ctx context.Context, siteID string) (*store.Site, error)
+	DropReader
+	newestDeploy func(ctx context.Context, dropID string) (*store.Deploy, error)
+	drop         func(ctx context.Context, dropID string) (*store.Drop, error)
 }
 
-func (b brokenRows) NewestDeploy(ctx context.Context, siteID string) (*store.Deploy, error) {
+func (b brokenRows) NewestDeploy(ctx context.Context, dropID string) (*store.Deploy, error) {
 	if b.newestDeploy != nil {
-		return b.newestDeploy(ctx, siteID)
+		return b.newestDeploy(ctx, dropID)
 	}
-	return b.SiteReader.NewestDeploy(ctx, siteID)
+	return b.DropReader.NewestDeploy(ctx, dropID)
 }
 
-func (b brokenRows) Site(ctx context.Context, siteID string) (*store.Site, error) {
-	if b.site != nil {
-		return b.site(ctx, siteID)
+func (b brokenRows) Drop(ctx context.Context, dropID string) (*store.Drop, error) {
+	if b.drop != nil {
+		return b.drop(ctx, dropID)
 	}
-	return b.SiteReader.Site(ctx, siteID)
+	return b.DropReader.Drop(ctx, dropID)
 }
 
 // TestOpenVisitorChallengeIsAPage covers the one answer that is not the Handler's. OpenVisitor wraps
@@ -1263,7 +1277,7 @@ func (b brokenRows) Site(ctx context.Context, siteID string) (*store.Site, error
 // OpenVisitor is handed an authenticator and nothing else.
 func TestOpenVisitorChallengeIsAPage(t *testing.T) {
 	rr := httptest.NewRecorder()
-	OpenVisitor{}.Challenge(rr, httptest.NewRequest("GET", "https://site.drop.example.com/", nil))
+	OpenVisitor{}.Challenge(rr, httptest.NewRequest("GET", "https://drop.drop.example.com/", nil))
 	require.Equal(t, 401, rr.Code)
 	require.True(t, strings.HasPrefix(rr.Header().Get("Content-Type"), "text/html"), "branded page, not plain text")
 	require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))

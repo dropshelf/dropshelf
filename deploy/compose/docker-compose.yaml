@@ -6,8 +6,12 @@
 # Every credential below is a development value that never leaves this stack, which is why .env is
 # committed beside this file.
 services:
+  # MinIO stopped publishing images: minio/minio and minio/mc are gone from Docker Hub and Quay, so
+  # a pull of either fails with "pull access denied". These are Pigsty's builds of the same upstream
+  # source, with the same entrypoint and mc bundled, pinned to a release so the stack cannot change
+  # under a branch when a new one lands.
   minio:
-    image: minio/minio:latest
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: dropshelf
@@ -27,9 +31,9 @@ services:
 
   # One-shot: creates the buckets, then exits 0. The app has no bucket-creation rights by design.
   # dropshelf is what the stack serves from and dropshelf-test is what make integration-local writes
-  # to, so a conformance run never touches deployed sites.
+  # to, so a conformance run never touches deployed drops.
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:RELEASE.2026-09-16T00-00-00Z
     depends_on:
       minio:
         condition: service_healthy
@@ -42,6 +46,8 @@ services:
         mc mb --ignore-existing local/dropshelf-test
         echo buckets ready
 
+  # The kind install test's fixture, charts/dropshelf/ci/postgres.yaml, uses this image and these
+  # credentials too; a change to one belongs in both.
   postgres:
     image: postgres:16-alpine
     environment:
@@ -54,6 +60,24 @@ services:
       - postgres:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U dropshelf"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # The fake company warehouse the connectors browser suite and the demo sales drop read: a second
+  # Postgres, seeded by warehouse-init.sql, which also creates the read-only dropshelf_reader role
+  # (password "reader", published, development only). Only the dex stack, the one with connectors on.
+  warehouse:
+    profiles: ["dex"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: warehouse
+      POSTGRES_PASSWORD: warehouse
+      POSTGRES_DB: warehouse
+    volumes:
+      - ./warehouse-init.sql:/docker-entrypoint-initdb.d/warehouse-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U warehouse -d warehouse"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -104,7 +128,7 @@ services:
 
   dex:
     profiles: ["dex"]
-    image: ghcr.io/dexidp/dex:v2.41.1
+    image: ghcr.io/dexidp/dex:v2.45.1
     # Dex does not expand environment variables in its configuration file: v2.41.1 logs the issuer
     # as the literal $VAR and then fails with "can't parse issuer URL". So the one value that has to
     # follow DROPSHELF_HOST_PORT, the registered redirect URI, is substituted here instead. Compose
@@ -149,12 +173,19 @@ services:
         condition: service_healthy
       dex:
         condition: service_healthy
+      warehouse:
+        condition: service_healthy
     environment:
       DROPSHELF_CONFIG: /config/config.yaml
       DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@postgres:5432/dropshelf?sslmode=disable
       DROPSHELF_SERVER_PUBLIC_BASE_URL: http://drop.localhost:${DROPSHELF_HOST_PORT:-8080}
       DROPSHELF_AUTH_OIDC_CLIENT_SECRET: dropshelf-dev-secret
       DROPSHELF_AUTH_SESSION_SECRETS: 0123456789abcdef0123456789abcdef-dev-only
+      DROPSHELF_CONNECTORS_SECRETS: fedcba9876543210fedcba9876543210-dev-only
+      # The demo warehouse: dropshelf demo install registers it as the source demo-warehouse, whose
+      # credential is a reference to DROPSHELF_CONNECTOR_DEMO, so the server reads it here too.
+      DROPSHELF_DEMO_WAREHOUSE_URL: postgres://dropshelf_reader@warehouse:5432/warehouse?sslmode=disable
+      DROPSHELF_CONNECTOR_DEMO: reader
       AWS_ACCESS_KEY_ID: dropshelf
       AWS_SECRET_ACCESS_KEY: dropshelf-secret
     volumes:

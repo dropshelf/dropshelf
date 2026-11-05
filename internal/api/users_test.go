@@ -73,13 +73,13 @@ func serve(t *testing.T, h http.Handler, method, path, user, contentType string,
 	return rr
 }
 
-// TestProfileAndSites covers the read half: a member's profile, the sites under it, and the rule that
+// TestProfileAndDrops covers the read half: a member's profile, the drops under it, and the rule that
 // both are answered under the visibility of whoever asked rather than of whoever is being looked at.
-func TestProfileAndSites(t *testing.T) {
+func TestProfileAndDrops(t *testing.T) {
 	f := newFixture(t)
-	f.deploySite(t, "alice", "pub")
-	f.deploySite(t, "alice", "hidden")
-	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/sites/hidden", user: "alice", body: `{"visibility":"private"}`})
+	f.deployDrop(t, "alice", "pub")
+	f.deployDrop(t, "alice", "hidden")
+	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/drops/hidden", user: "alice", body: `{"visibility":"restricted"}`})
 	require.Equal(t, 200, rr.Code)
 
 	rr, out := f.do(t, call{method: "GET", path: "/api/v1/users/ALICE", user: "bob"})
@@ -89,67 +89,67 @@ func TestProfileAndSites(t *testing.T) {
 	require.Equal(t, "", out["bio"])
 	require.Nil(t, out["avatarUrl"])
 	require.NotEmpty(t, out["createdAt"])
-	require.Equal(t, float64(1), out["siteCount"], "counts only what bob may see")
+	require.Equal(t, float64(1), out["dropCount"], "counts only what bob may see")
 
-	// The list and the count have to agree, and the site alice hid has to be absent from bob's by
-	// name: a count of one could otherwise be the private site and the public one missing.
-	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "bob"})
+	// The list and the count have to agree, and the drop alice hid has to be absent from bob's by
+	// name: a count of one could otherwise be the private drop and the public one missing.
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "bob"})
 	require.Equal(t, 200, rr.Code)
-	require.Equal(t, []string{"pub"}, slugsOf(out), "the private site is not bob's to see")
+	require.Equal(t, []string{"pub"}, slugsOf(out), "the private drop is not bob's to see")
 
-	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "alice"})
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "alice"})
 	require.Equal(t, 200, rr.Code)
 	require.ElementsMatch(t, []string{"pub", "hidden"}, slugsOf(out), "the owner sees both")
 	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE", user: "alice"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
-	require.Equal(t, float64(2), out["siteCount"])
+	require.Equal(t, float64(2), out["dropCount"])
 
-	// An admin sees every site, which is the other branch of the same filter.
-	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "admin"})
+	// An admin sees every drop, which is the other branch of the same filter.
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "admin"})
 	require.Equal(t, 200, rr.Code)
 	require.ElementsMatch(t, []string{"pub", "hidden"}, slugsOf(out))
 	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE", user: "admin"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
-	require.Equal(t, float64(2), out["siteCount"])
+	require.Equal(t, float64(2), out["dropCount"])
 
-	// A restricted site the asker has been invited to is theirs to see, which is the third arm of the
+	// A restricted drop the asker has been invited to is theirs to see, which is the third arm of the
 	// clause and the one a filter written as "public or mine" would still pass the other two cases of.
-	f.deploySite(t, "alice", "shared")
-	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/sites/shared", user: "alice", body: `{"visibility":"restricted"}`})
+	f.deployDrop(t, "alice", "shared")
+	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/drops/shared", user: "alice", body: `{"visibility":"restricted"}`})
 	require.Equal(t, 200, rr.Code)
-	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "bob"})
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "bob"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	require.Equal(t, []string{"pub"}, slugsOf(out), "restricted without a grant is not visible")
-	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/sites/shared/viewers", user: "alice", body: `{"email":"bob@example.com"}`})
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/shared/people", user: "alice", body: `{"email":"bob@example.com"}`})
 	require.Equal(t, 201, rr.Code, rr.Body.String())
-	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "bob"})
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "bob"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	require.ElementsMatch(t, []string{"pub", "shared"}, slugsOf(out), "the grant opens it")
 	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE", user: "bob"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
-	require.Equal(t, float64(2), out["siteCount"], "the count follows the list")
+	require.Equal(t, float64(2), out["dropCount"], "the count follows the list")
 
-	// A user that does not exist is a 404 and not an empty profile, and its site list is a 404 rather
-	// than an empty page, which would read as "that member has no sites".
+	// A user that does not exist is a 404 and not an empty profile, and its drop list is a 404 rather
+	// than an empty page, which would read as "that member has no drops".
 	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/NOBODY", user: "bob"})
 	require.Equal(t, 404, rr.Code)
 	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
 	require.Nil(t, out["id"])
-	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/NOBODY/sites", user: "bob"})
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/NOBODY/drops", user: "bob"})
 	require.Equal(t, 404, rr.Code)
 
 	// Both reads need a credential.
 	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE", user: "nobody"})
 	require.Equal(t, 401, rr.Code)
-	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites", user: "nobody"})
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops", user: "nobody"})
 	require.Equal(t, 401, rr.Code)
 
-	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/sites?limit=0", user: "bob"})
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/users/ALICE/drops?limit=0", user: "bob"})
 	require.Equal(t, 400, rr.Code)
 }
 
-// slugsOf reads the slugs out of a site page, so an assertion names the sites rather than counting
-// them: a count alone cannot tell the wrong site from the right one.
+// slugsOf reads the slugs out of a drop page, so an assertion names the drops rather than counting
+// them: a count alone cannot tell the wrong drop from the right one.
 func slugsOf(out map[string]any) []string {
 	items, _ := out["items"].([]any)
 	slugs := make([]string, 0, len(items))
@@ -412,14 +412,14 @@ func TestAvatarMediaTypeRule(t *testing.T) {
 	rr, out := f.do(t, call{method: "PUT", path: "/api/v1/me/avatar", user: "alice", body: svg, contentType: "image/svg+xml"})
 	require.Equal(t, 415, rr.Code, "svg is refused by the media-type rule")
 	require.Equal(t, "Unsupported media type", out["title"])
-	require.Equal(t, "Use application/json, application/zip or a PNG, JPEG or WebP image.", out["detail"],
+	require.Equal(t, "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.", out["detail"],
 		"the CSRF gate is what refused it, so the refusal is in front of the handler")
 
 	// A multipart upload stays refused: it is what an HTML form can send without a preflight, which is
 	// the whole reason the media-type rule exists.
 	rr, out = f.do(t, call{method: "PUT", path: "/api/v1/me/avatar", user: "alice", body: "--x--", contentType: "multipart/form-data; boundary=x"})
 	require.Equal(t, 415, rr.Code)
-	require.Equal(t, "Use application/json, application/zip or a PNG, JPEG or WebP image.", out["detail"])
+	require.Equal(t, "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.", out["detail"])
 
 	// A bearer token skips the CSRF gate by design, so the same bodies reach the handler. The handler
 	// refuses them itself, which is what keeps the rule from resting on the middleware alone: an

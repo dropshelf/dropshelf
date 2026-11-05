@@ -1,46 +1,46 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
-import { keys } from '../api/queries'
-import { isDeploy, isSite } from '../api/types'
-import type { Deploy, Site, User, Visibility } from '../api/types'
+import { invalidateListings, keys } from '../api/queries'
+import { isDeploy, isDrop } from '../api/types'
+import type { Deploy, Drop, User, Visibility } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 
 /**
- * SiteLookup is what asking the server about this name answered. Each state is an observation and
+ * DropLookup is what asking the server about this name answered. Each state is an observation and
  * not a verdict, because a lookup cannot establish what became of this upload in either direction,
  * and the first version of this phase read it as though it could:
  *
- * - A site of that name being there is not proof the upload was received. Any authenticated member
- *   may read any site (internal/api/sites.go, the trust model of spec section 10), so the site can
+ * - A drop of that name being there is not proof the upload was received. Any authenticated member
+ *   may read any drop (internal/api/drops.go, the trust model of spec section 10), so the drop can
  *   be somebody else's; and a lost 409 for a name that was already taken is followed by a lookup
- *   that finds exactly that site. So `present` says a site of that name answered, and no more.
+ *   that finds exactly that drop. So `present` says a drop of that name answered, and no more.
  * - A 404 is not proof the archive never arrived. internal/deploy prepares the archive before it
- *   records the site, so a lookup can land in the window between the two, and a deploy that is on
+ *   records the drop, so a lookup can land in the window between the two, and a deploy that is on
  *   its way looks exactly like one that never started. So `missing` says nothing of that name
  *   answered at the moment it was asked, and no more. Held beside a 202 that was read it does say
- *   more, because that status is written after the rows are committed: the site existed, so a 404
- *   after it is a site that has gone. That inference belongs to the pair and not to this state,
+ *   more, because that status is written after the rows are committed: the drop existed, so a 404
+ *   after it is a drop that has gone. That inference belongs to the pair and not to this state,
  *   which is why it is drawn in the card rather than here.
  *
- * `whose` is the one thing a lookup does settle, and only in one direction. A site this upload
- * created is owned by whoever is signed in, so a site owned by somebody else was not created by this
+ * `whose` is the one thing a lookup does settle, and only in one direction. A drop this upload
+ * created is owned by whoever is signed in, so a drop owned by somebody else was not created by this
  * upload, which means nothing of the reader's is published under that name. `yours` settles nothing:
- * the site can be the one this upload created or one the reader made last week, which is the one the
+ * the drop can be the one this upload created or one the reader made last week, which is the one the
  * server would have refused this upload for. `unknown` is nobody being signed in as far as this
  * browser can see, which the shell makes impossible in practice and which is reported as itself
  * rather than guessed at.
  *
  * `skipped` is the two uploads a lookup cannot speak to at all. A deploy that asked for no name has
- * none to look up, because the server generates one, so the sites list is the only place it can be
- * recognised. A redeploy has a name, and the site of that name is there whether or not the archive
+ * none to look up, because the server generates one, so the drops list is the only place it can be
+ * recognised. A redeploy has a name, and the drop of that name is there whether or not the archive
  * landed, so looking it up would answer a different question from the one being asked.
  */
-export type SiteLookup =
+export type DropLookup =
   | { state: 'skipped' }
   | { state: 'looking' }
-  | { state: 'present'; site: Site; whose: 'yours' | 'theirs' | 'unknown' }
+  | { state: 'present'; drop: Drop; whose: 'yours' | 'theirs' | 'unknown' }
   | { state: 'missing' }
   | { state: 'failed'; reason: string }
 
@@ -55,9 +55,9 @@ export type SiteLookup =
  *   archive and begin publishing before the 202 is read, so a lost answer, an unreadable 202 and a
  *   cancel after the whole archive was sent all leave the same question, and none of them is a
  *   failure or a cancellation this browser can assert. The phase carries what was asked for and what
- *   looking the site up answered, and `recheck` asks again.
+ *   looking the drop up answered, and `recheck` asks again.
  * - `unwatched` is the same thing one step later: a deploy whose 202 was read and whose polling then
- *   stopped. The id and the site are known there, which is why it is a different phase, and `resume`
+ *   stopped. The id and the drop are known there, which is why it is a different phase, and `resume`
  *   watches that same deploy again.
  */
 export type Phase =
@@ -65,12 +65,23 @@ export type Phase =
   | { name: 'zipping'; done: number; total: number }
   | { name: 'uploading'; sent: number; total: number }
   | { name: 'publishing' }
-  | { name: 'done'; deploy: Deploy; site: Site; warnings: string[] }
-  | { name: 'failed'; message: string; site?: Site }
-  | { name: 'unconfirmed'; reason: string; accepted: boolean; slug: string; redeploy: boolean; lookup: SiteLookup; warnings: string[] }
-  | { name: 'unwatched'; deploy: Deploy; site: Site; warnings: string[]; reason: string }
+  | { name: 'done'; deploy: Deploy; drop: Drop; warnings: string[] }
+  | { name: 'failed'; message: string; drop?: Drop }
+  | { name: 'unconfirmed'; reason: string; accepted: boolean; slug: string; redeploy: boolean; lookup: DropLookup; warnings: string[] }
+  | { name: 'unwatched'; deploy: Deploy; drop: Drop; warnings: string[]; reason: string }
 
-export type StartOptions = { collection: Collection; slug: string; retention: string; visibility?: Visibility; publish: boolean; redeploySlug?: string }
+export type StartOptions = {
+  collection: Collection
+  slug: string
+  retention: string
+  visibility?: Visibility
+  publish: boolean
+  redeploySlug?: string
+  /** name is sent as it is, "" included ("" is none); undefined leaves the page's title to the server. */
+  name?: string
+  /** description is a PATCH after the 202: the create's body is the zip and its query is no place for a sentence. */
+  description?: string
+}
 
 // One poll's own budget. The server bounds it by server.timeouts.longPollMax, 60s by default, and
 // answers with whatever state the deploy is in when the wait is over, so this is the length of a
@@ -152,18 +163,21 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-function newSitePath(slug: string, retention: string, visibility: Visibility | undefined, publish: boolean): string {
-  const params = new URLSearchParams()
+function newDropPath(slug: string, retention: string, visibility: Visibility | undefined, publish: boolean, name?: string): string {
+  // The dashboard deploys a dropped folder as a site; the type is required on
+  // create and fixed from then on (design 2026-10-02 section 4.4).
+  const params = new URLSearchParams({ type: 'site' })
   // Each is left out when it is the server's own default: the server generates a name, applies the
-  // instance's default retention, makes a site public and publishes the deploy, and sending a value
+  // instance's default retention, makes a drop public and publishes the deploy, and sending a value
   // that says the same thing is not the same request. publish is the one parameter that is only ever
   // sent to say no, because there is nothing to ask for when the answer is yes.
   if (slug) params.set('slug', slug)
   if (retention) params.set('retention', retention)
   if (visibility && visibility !== 'public') params.set('visibility', visibility)
+  if (name !== undefined) params.set('name', name)
   if (!publish) params.set('publish', 'false')
   const qs = params.toString()
-  return '/api/v1/sites' + (qs ? `?${qs}` : '')
+  return '/api/v1/drops' + (qs ? `?${qs}` : '')
 }
 
 /**
@@ -265,13 +279,13 @@ export function useDeployFlow() {
 
   /**
    * watch follows a deploy the server has accepted until it says what became of it. It has three
-   * endings and only a cancel leaves through the caller: the deploy is a live site, the server
+   * endings and only a cancel leaves through the caller: the deploy is a live drop, the server
    * refused it, or this browser could not read it, which is `unwatched` and says nothing about the
    * deploy. A problem document is an answer to the request and is not repeated; a transport failure,
    * a 5xx and a gateway that answered with something else are worth asking again about.
    */
   const watch = useCallback(
-    async (accepted: { deploy: Deploy; site: Site }, given: string[], signal: AbortSignal, set: (p: Phase) => void) => {
+    async (accepted: { deploy: Deploy; drop: Drop }, given: string[], signal: AbortSignal, set: (p: Phase) => void) => {
       // Copied on entry, because the superseded warning below is appended to it and resume hands
       // this the array off the phase it was rendered with, which is React state.
       const warnings = [...given]
@@ -293,8 +307,8 @@ export function useDeployFlow() {
           failures++
           if (!transient(e) || failures > POLL_RETRIES) {
             // The deploy is the server's and it is being published whether or not this browser can
-            // still watch, so the id and the site are kept and no outcome is claimed.
-            set({ name: 'unwatched', deploy, site: deploy.site ?? accepted.site, warnings, reason: messageOf(e) })
+            // still watch, so the id and the drop are kept and no outcome is claimed.
+            set({ name: 'unwatched', deploy, drop: deploy.drop ?? accepted.drop, warnings, reason: messageOf(e) })
             return
           }
           await pause(POLL_PAUSE_MS * failures, signal)
@@ -303,29 +317,31 @@ export function useDeployFlow() {
         if (deploy.status === 'pending') await pause(POLL_PAUSE_MS, signal)
       }
       // The deploy is terminal, so whatever the reader does next is looking at a changed list, and
-      // at a site whose current deploy is no longer the one the detail cache holds. The detail is
+      // at a drop whose current deploy is no longer the one the detail cache holds. The detail is
       // keyed differently from the lists, so it is invalidated by name alongside them: without it
-      // the update page goes on reading the site as it was before this deploy, which is how a
+      // the update page goes on reading the drop as it was before this deploy, which is how a
       // retried first deploy that has just gone live ends up under a sentence saying nothing is
-      // serving. The name comes off the 202, which carries the site for a new deploy and an update
+      // serving. The name comes off the 202, which carries the drop for a new deploy and an update
       // alike, so one key covers both. Both are invalidated for every terminal status, including a
-      // failure: this flow does not know what the server recorded against the site, and the cost of
+      // failure: this flow does not know what the server recorded against the drop, and the cost of
       // being wrong the other way is a page describing a deploy that is gone.
-      void qc.invalidateQueries({ queryKey: ['sites'] })
-      void qc.invalidateQueries({ queryKey: keys.site(accepted.site.slug) })
+      void invalidateListings(qc)
+      void qc.invalidateQueries({ queryKey: keys.drop(accepted.drop.slug) })
+      // The viewer's version list too: a new version is on it now, a draft or live.
+      void qc.invalidateQueries({ queryKey: keys.versions(accepted.drop.slug) })
       if (deploy.status === 'live' || deploy.status === 'ready' || deploy.status === 'superseded') {
         // ready is a deploy that finished and was not published, which is the draft the form's
         // unticked Publish now asks for. It is an outcome and not a failure, so it ends the same way
         // live does; the card is what tells the two apart, because only it knows what to offer next.
-        if (deploy.status === 'superseded') warnings.push('Another deploy of this site has already replaced this one, so the site serves the newer version.')
-        // The site on the poll's answer is the one the server built from the flip; the 202's own copy
+        if (deploy.status === 'superseded') warnings.push('Another deploy of this drop has already replaced this one, so the drop serves the newer version.')
+        // The drop on the poll's answer is the one the server built from the flip; the 202's own copy
         // is the fallback for a status that carries none.
-        set({ name: 'done', deploy, site: deploy.site ?? accepted.site, warnings })
+        set({ name: 'done', deploy, drop: deploy.drop ?? accepted.drop, warnings })
       } else {
         // failed carries the server's own sentence. Anything else is a status this dashboard does not
         // know: the loop above ends on it rather than polling for a pending it will never see again,
         // and it is reported as it stands.
-        set({ name: 'failed', message: deploy.error || `The deploy did not go live. The server reported it as ${deploy.status}.`, site: deploy.site ?? accepted.site })
+        set({ name: 'failed', message: deploy.error || `The deploy did not go live. The server reported it as ${deploy.status}.`, drop: deploy.drop ?? accepted.drop })
       }
     },
     [qc],
@@ -333,12 +349,12 @@ export function useDeployFlow() {
 
   /**
    * reconcile asks the server what it has under the name this upload asked for, and records the
-   * answer as an observation. It settles nothing on its own: SiteLookup says what each answer does
+   * answer as an observation. It settles nothing on its own: DropLookup says what each answer does
    * and does not establish, and the card is written from that rather than from a conclusion drawn
-   * here. The sites list is refreshed either way, because it is the record a deploy leaves whether
+   * here. The drops list is refreshed either way, because it is the record a deploy leaves whether
    * or not this page read the 202, and on the home screen it is on the same page as the card.
    *
-   * The one conclusion drawn here is whose the site is, from the signed-in reader the shell has
+   * The one conclusion drawn here is whose the drop is, from the signed-in reader the shell has
    * already loaded. It is read from the cache rather than requested, because every page that runs a
    * deploy renders inside a shell that blocks on that answer, so it is there; and if it is not, the
    * answer is `unknown` and the card says less rather than something it made up.
@@ -349,25 +365,28 @@ export function useDeployFlow() {
       signal: AbortSignal,
       set: (p: Phase) => void,
     ) => {
-      const phase = (lookup: SiteLookup): Phase => ({ name: 'unconfirmed', ...base, lookup })
-      void qc.invalidateQueries({ queryKey: ['sites'] })
-      // The update screen reads the site it is bound to and describes what it is serving, so that
+      const phase = (lookup: DropLookup): Phase => ({ name: 'unconfirmed', ...base, lookup })
+      void invalidateListings(qc)
+      // The update screen reads the drop it is bound to and describes what it is serving, so that
       // read is stale from here on for a redeploy: the archive may already be a deploy of it.
-      if (base.slug !== '') void qc.invalidateQueries({ queryKey: keys.site(base.slug) })
+      if (base.slug !== '') {
+        void qc.invalidateQueries({ queryKey: keys.drop(base.slug) })
+        void qc.invalidateQueries({ queryKey: keys.versions(base.slug) })
+      }
       if (base.slug === '' || base.redeploy) {
         set(phase({ state: 'skipped' }))
         return
       }
       set(phase({ state: 'looking' }))
       try {
-        const answer = await api<unknown>(`/api/v1/sites/${encodeURIComponent(base.slug)}`, { signal })
-        // A 200 whose body is not a site is not an answer about the name, so it goes to the failed
+        const answer = await api<unknown>(`/api/v1/drops/${encodeURIComponent(base.slug)}`, { signal })
+        // A 200 whose body is not a drop is not an answer about the name, so it goes to the failed
         // arm as itself. Without this the owner is read off it anyway and the reader is given a type
         // error as the reason the name could not be checked, which is a true state described by a
         // sentence about the wrong thing.
-        if (!isSite(answer)) throw new Error('The server answered with something this page could not read as a site.')
+        if (!isDrop(answer)) throw new Error('The server answered with something this page could not read as a drop.')
         const me = qc.getQueryData<User>(keys.me)
-        set(phase({ state: 'present', site: answer, whose: me ? (me.id === answer.owner.id ? 'yours' : 'theirs') : 'unknown' }))
+        set(phase({ state: 'present', drop: answer, whose: me ? (me.id === answer.owner.id ? 'yours' : 'theirs') : 'unknown' }))
       } catch (e) {
         if (isAbort(e)) throw e
         // A 404 is the server answering the question that was asked, which is what is there now, and
@@ -395,8 +414,8 @@ export function useDeployFlow() {
         }
         set({ name: 'uploading', sent: 0, total: body.size })
         const path = o.redeploySlug
-          ? `/api/v1/sites/${encodeURIComponent(o.redeploySlug)}/deploys${o.publish ? '' : '?publish=false'}`
-          : newSitePath(o.slug, o.retention, o.visibility, o.publish)
+          ? `/api/v1/drops/${encodeURIComponent(o.redeploySlug)}/deploys${o.publish ? '' : '?publish=false'}`
+          : newDropPath(o.slug, o.retention, o.visibility, o.publish, o.name)
         let accepted
         try {
           accepted = await upload({ path, body, signal: work.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })
@@ -416,13 +435,22 @@ export function useDeployFlow() {
           }
           throw e
         }
+        // The description is a second write; its failure is a warning on the outcome, never a failed
+        // deploy: the drop is online either way (design 2026-10-18 section 2).
+        if (o.description !== undefined && !o.redeploySlug) {
+          try {
+            await api<unknown>(`/api/v1/drops/${encodeURIComponent(accepted.drop.slug)}`, { method: 'PATCH', body: { description: o.description } })
+          } catch (e) {
+            warnings.push(`The description was not saved: ${messageOf(e)}`)
+          }
+        }
         await watch(accepted, warnings, work.signal, set)
       }),
     [reconcile, run, watch],
   )
 
   /**
-   * recheck asks about the site again from the card on screen. It is the way out of `unconfirmed`
+   * recheck asks about the drop again from the card on screen. It is the way out of `unconfirmed`
    * and, like `resume`, it is not a second upload: the archive was sent, and what is missing is the
    * answer.
    */
@@ -439,8 +467,8 @@ export function useDeployFlow() {
    */
   const resume = useCallback(async () => {
     if (phase.name !== 'unwatched') return
-    const { deploy, site, warnings } = phase
-    await run((life, set) => watch({ deploy, site }, warnings, life.work.signal, set))
+    const { deploy, drop, warnings } = phase
+    await run((life, set) => watch({ deploy, drop }, warnings, life.work.signal, set))
   }, [phase, run, watch])
 
   // Cancel ends the work and leaves the asking alone. Nothing offers a Cancel in a phase where a

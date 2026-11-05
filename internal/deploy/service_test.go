@@ -3,10 +3,12 @@ package deploy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -130,15 +132,15 @@ type unknownOutcome struct {
 	spendBudget bool
 	deadline    atomic.Bool // set when the write really did end on a deadline rather than some other way
 	transitions atomic.Int32
-	siteWrites  atomic.Int32
+	dropWrites  atomic.Int32
 }
 
 func (u *unknownOutcome) Deploys() store.DeployRepo {
 	return &unknownOutcomeDeploys{DeployRepo: u.Store.Deploys(), owner: u}
 }
 
-func (u *unknownOutcome) Sites() store.SiteRepo {
-	return &unknownOutcomeSites{SiteRepo: u.Store.Sites(), owner: u}
+func (u *unknownOutcome) Drops() store.DropRepo {
+	return &unknownOutcomeDrops{DropRepo: u.Store.Drops(), owner: u}
 }
 
 type unknownOutcomeDeploys struct {
@@ -167,28 +169,14 @@ func (d *unknownOutcomeDeploys) Transition(ctx context.Context, dep *store.Deplo
 	return false, d.owner.err
 }
 
-type unknownOutcomeSites struct {
-	store.SiteRepo
+type unknownOutcomeDrops struct {
+	store.DropRepo
 	owner *unknownOutcome
 }
 
-func (s *unknownOutcomeSites) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
-	s.owner.siteWrites.Add(1)
-	return s.SiteRepo.SoftDeleteUnpublished(ctx, id, reason, at)
-}
-
-// lostAck wraps a store whose transactions commit and then report an error, the shape of a commit
-// whose acknowledgement never came back. Work that actually landed is reported as a failure.
-type lostAck struct {
-	store.Store
-	err error
-}
-
-func (l *lostAck) Tx(ctx context.Context, fn func(tx store.Store) error) error {
-	if err := l.Store.Tx(ctx, fn); err != nil {
-		return err
-	}
-	return l.err
+func (s *unknownOutcomeDrops) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+	s.owner.dropWrites.Add(1)
+	return s.DropRepo.SoftDeleteUnpublished(ctx, id, reason, at)
 }
 
 type env struct {
@@ -201,12 +189,11 @@ type env struct {
 }
 
 func newEnv(t *testing.T, maxConcurrent int) *env {
-	return newEnvOn(t, lifecycletest.SQLite(t), maxConcurrent)
+	return newEnvOn(t, lifecycletest.Postgres(t), maxConcurrent)
 }
 
-// newEnvOn is newEnv over a store the caller chose. Every test in this file wants SQLite, which is
-// what make test can run; the interleaving tests in interleaving_test.go want the driver whose
-// transactions are READ COMMITTED, and they are the reason this takes the store rather than opening
+// newEnvOn is newEnv over a store the caller chose. The interleaving tests in interleaving_test.go
+// hand it a store of their own, and they are the reason this takes the store rather than opening
 // one.
 func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 	ctx := context.Background()
@@ -218,10 +205,10 @@ func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 	none, err := auth.NewNone(ctx, db, now)
 	require.NoError(t, err)
 	admin, _ := none.Authenticate(nil)
-	// The owner id is unique per environment rather than a fixed literal, because SiteRepo.LockOwner
+	// The owner id is unique per environment rather than a fixed literal, because DropRepo.LockOwner
 	// is a Postgres advisory lock and those are keyed per database, not per schema. Two packages'
 	// tests run in parallel against one backend, each on a schema of its own, so a shared owner id
-	// would have one package's site-limit transaction serialise another package's Create for as long
+	// would have one package's drop-limit transaction serialise another package's Create for as long
 	// as it held the lock. Nothing would be wrong, and every timing in the run would say something
 	// other than what it means.
 	u := &store.User{ID: ulid.Make().String(), Email: "u@example.com", Name: "U", CreatedAt: now, LastLoginAt: now}
@@ -236,10 +223,11 @@ func newEnvOn(t *testing.T, db store.Store, maxConcurrent int) *env {
 // them carries the hooks and the other is the operation whose commit lands in the gap.
 func newService(t *testing.T, db store.Store, objects blob.Store, maxConcurrent int, now func() time.Time) *Service {
 	svc := &Service{
-		Store: db, Blob: objects, Uploader: &Uploader{Blob: objects, Concurrency: 2, SpoolDir: t.TempDir()},
+		AllowPrivate: true,
+		Store:        db, Blob: objects, Uploader: &Uploader{Blob: objects, Concurrency: 2, SpoolDir: t.TempDir()},
 		Limits: lim, MaxZipBytes: 1 << 20, MaxConcurrent: maxConcurrent, LeaseTTL: 2 * time.Minute,
-		Retention: retention.Rules{Default: 7, MaxCustom: 365, AllowPinned: true},
-		Slugs:     slug.NewChecker([]string{"admin"}), MaxSitesPerUser: 2, SpoolDir: t.TempDir(),
+		Retention: retention.Rules{Default: 7, MaxCustom: 365, AllowForever: true},
+		Slugs:     slug.NewChecker([]string{"admin"}), MaxDropsPerUser: 2, SpoolDir: t.TempDir(),
 		Now: now, Log: slog.Default(),
 	}
 	svc.Init()
@@ -260,24 +248,24 @@ func zipBody(t *testing.T, files ...zfile) (io.Reader, int64) {
 
 func (e *env) create(t *testing.T, p auth.Principal, slugName, ret string, files ...zfile) (*Result, error) {
 	body, n := zipBody(t, files...)
-	return e.svc.Create(context.Background(), Request{Principal: p, Slug: slugName, Retention: ret, Body: body, ContentLength: n, Source: "api"})
+	return e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: p, Slug: slugName, Retention: ret, Body: body, ContentLength: n, Source: "api"})
 }
 
 func TestCreateHappyPath(t *testing.T) {
 	e := newEnv(t, 4)
 	res, err := e.create(t, e.user, "hello", "", zfile{name: "index.html", body: "<h1>"})
 	require.NoError(t, err)
-	require.Equal(t, "hello", res.Site.Slug)
+	require.Equal(t, "hello", res.Drop.Slug)
 	require.Equal(t, store.DeployPending, res.Deploy.Status)
 	require.NotNil(t, res.Deploy.LeaseUntil)
 	e.svc.Wait()
 
 	ctx := context.Background()
-	site, err := e.st.Sites().GetBySlug(ctx, "hello")
+	drop, err := e.st.Drops().GetBySlug(ctx, "hello")
 	require.NoError(t, err)
-	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID)
-	require.Equal(t, 7, *site.RetentionDays)
-	require.True(t, site.ExpiresAt.Equal(e.now.Add(7*24*time.Hour)))
+	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID)
+	require.Equal(t, 7, *drop.RetentionDays)
+	require.True(t, drop.ExpiresAt.Equal(e.now.Add(7*24*time.Hour)))
 
 	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
@@ -286,17 +274,17 @@ func TestCreateHappyPath(t *testing.T) {
 	require.NotNil(t, d.FinishedAt)
 	require.Nil(t, d.LeaseUntil)
 
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, d.ID))
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, d.ID))
 	require.NoError(t, err)
 }
 
 func TestCreateGeneratesSlugAndParsesRetention(t *testing.T) {
 	e := newEnv(t, 4)
-	res, err := e.create(t, e.user, "", "pinned", zfile{name: "index.html", body: "x"})
+	res, err := e.create(t, e.user, "", "forever", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
-	require.NoError(t, slug.Validate(res.Site.Slug))
-	require.Nil(t, res.Site.RetentionDays)
-	require.Nil(t, res.Site.ExpiresAt)
+	require.NoError(t, slug.Validate(res.Drop.Slug))
+	require.Nil(t, res.Drop.RetentionDays)
+	require.Nil(t, res.Drop.ExpiresAt)
 	e.svc.Wait()
 
 	_, err = e.create(t, e.user, "", "9999d", zfile{name: "index.html", body: "x"})
@@ -313,18 +301,18 @@ func TestRedeployFlipsPointerAndSupersedes(t *testing.T) {
 	require.NoError(t, err)
 	e.svc.Wait()
 	ctx := context.Background()
-	site, _ := e.st.Sites().GetBySlug(ctx, "re")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "re")
 
 	later := e.now.Add(48 * time.Hour)
 	e.svc.Now = func() time.Time { return later }
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
-	site, _ = e.st.Sites().GetBySlug(ctx, "re")
-	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
-	require.True(t, site.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "clock resets under the same policy")
+	drop, _ = e.st.Drops().GetBySlug(ctx, "re")
+	require.Equal(t, second.Deploy.ID, *drop.CurrentDeployID)
+	require.True(t, drop.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "clock resets under the same policy")
 	old, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.Equal(t, store.DeploySuperseded, old.Status)
 	require.NotNil(t, old.SupersededAt)
@@ -332,34 +320,34 @@ func TestRedeployFlipsPointerAndSupersedes(t *testing.T) {
 
 	other := auth.Principal{UserID: "someone-else", Kind: auth.KindSession}
 	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
-	_, err = e.svc.Redeploy(ctx, site, Request{Principal: other, Body: body, ContentLength: n})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: other, Body: body, ContentLength: n})
 	require.ErrorIs(t, err, ErrForbidden)
 	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
-	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.admin, Body: body, ContentLength: n})
 	require.NoError(t, err, "admins may redeploy anything")
 	e.svc.Wait()
 }
 
-// TestRedeployRefusesADeletedSite pins the pre-flight that closes the other half of the purge race.
-// The caller hands in a site row it read a moment ago, and the site host resolves through a five
-// second slug cache, so a site deleted inside that window would otherwise be accepted: the redeploy
+// TestRedeployRefusesADeletedDrop pins the pre-flight that closes the other half of the purge race.
+// The caller hands in a drop row it read a moment ago, and the drop host resolves through a five
+// second slug cache, so a drop deleted inside that window would otherwise be accepted: the redeploy
 // would answer 202, write objects under a prefix the reaper is already clearing, and leave them with
 // no row to claim them by. The row is re-read here rather than trusted.
-func TestRedeployRefusesADeletedSite(t *testing.T) {
+func TestRedeployRefusesADeletedDrop(t *testing.T) {
 	e := newEnv(t, 4)
 	first, err := e.create(t, e.user, "doomed", "", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
 	ctx := context.Background()
 	// stale is the copy a caller holds; it says nothing about the delete that lands next.
-	stale, err := e.st.Sites().GetBySlug(ctx, "doomed")
+	stale, err := e.st.Drops().GetBySlug(ctx, "doomed")
 	require.NoError(t, err)
 	require.Nil(t, stale.DeletedAt)
-	require.NoError(t, e.st.Sites().SoftDelete(ctx, stale.ID, store.ReasonDeleted, e.now))
+	require.NoError(t, e.st.Drops().SoftDelete(ctx, stale.ID, store.ReasonDeleted, e.now))
 
 	keys := func() []string {
 		var out []string
-		require.NoError(t, e.blob.List(ctx, SitePrefix(stale.ID), func(i blob.Info) error {
+		require.NoError(t, e.blob.List(ctx, DropPrefix(stale.ID), func(i blob.Info) error {
 			out = append(out, i.Key)
 			return nil
 		}))
@@ -370,23 +358,23 @@ func TestRedeployRefusesADeletedSite(t *testing.T) {
 	require.NotEmpty(t, before, "the live deploy's objects are still there")
 
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	_, err = e.svc.Redeploy(ctx, stale, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
-	require.ErrorIs(t, err, ErrSiteDeleted)
+	_, err = e.svc.Redeploy(ctx, stale, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrDropDeleted)
 	require.ErrorIs(t, err, store.ErrNotFound, "the slug resolves to nothing now, so the API answers 404")
 	e.svc.Wait()
 
-	deps, err := e.st.Deploys().ListBySite(ctx, stale.ID)
+	deps, err := e.st.Deploys().ListByDrop(ctx, stale.ID)
 	require.NoError(t, err)
 	require.Len(t, deps, 1, "the rejected redeploy left no row behind")
 	require.Equal(t, first.Deploy.ID, deps[0].ID)
 	require.Equal(t, before, keys(), "and wrote no object")
 
 	// A row the reaper has already hard-deleted is the same answer, not a 500.
-	require.NoError(t, e.st.Deploys().DeleteBySite(ctx, stale.ID))
-	require.NoError(t, e.st.Sites().HardDelete(ctx, stale.ID))
+	require.NoError(t, e.st.Deploys().DeleteByDrop(ctx, stale.ID))
+	require.NoError(t, e.st.Drops().HardDelete(ctx, stale.ID))
 	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
-	_, err = e.svc.Redeploy(ctx, stale, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
-	require.ErrorIs(t, err, ErrSiteDeleted)
+	_, err = e.svc.Redeploy(ctx, stale, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrDropDeleted)
 }
 
 func TestConflictsAndLimits(t *testing.T) {
@@ -401,21 +389,21 @@ func TestConflictsAndLimits(t *testing.T) {
 	require.NoError(t, err)
 	e.svc.Wait()
 	_, err = e.create(t, e.user, "third", "", zfile{name: "index.html", body: "x"})
-	require.ErrorIs(t, err, ErrSiteLimit, "MaxSitesPerUser is 2")
+	require.ErrorIs(t, err, ErrDropLimit, "MaxDropsPerUser is 2")
 	_, err = e.create(t, e.admin, "admin-third", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err, "admins are exempt")
 	e.svc.Wait()
 
 	big := bytes.NewReader(make([]byte, 2<<20))
-	_, err = e.svc.Create(context.Background(), Request{Principal: e.admin, Slug: "big", Body: big, ContentLength: 2 << 20})
+	_, err = e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.admin, Slug: "big", Body: big, ContentLength: 2 << 20})
 	require.ErrorIs(t, err, ErrTooLarge)
-	_, err = e.svc.Create(context.Background(), Request{Principal: e.admin, Slug: "big2", Body: bytes.NewReader(make([]byte, 2<<20)), ContentLength: -1})
+	_, err = e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.admin, Slug: "big2", Body: bytes.NewReader(make([]byte, 2<<20)), ContentLength: -1})
 	require.ErrorIs(t, err, ErrTooLarge, "unknown length is caught while spooling")
 
 	_, err = e.create(t, e.admin, "bad", "", zfile{name: "../x", body: "x"})
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
-	_, err = e.st.Sites().GetBySlug(context.Background(), "bad")
+	_, err = e.st.Drops().GetBySlug(context.Background(), "bad")
 	require.ErrorIs(t, err, store.ErrNotFound, "no row left behind by a 422")
 }
 
@@ -431,9 +419,9 @@ func TestPendingAndBusy(t *testing.T) {
 	e.svc.MaxConcurrent = 2 // not re-Init'ed on purpose; the semaphore keeps size 1, so widen it by hand:
 	e.svc.sem = make(chan struct{}, 2)
 	e.svc.sem <- struct{}{}
-	site, _ := e.st.Sites().Get(context.Background(), res.Site.ID)
+	drop, _ := e.st.Drops().Get(context.Background(), res.Drop.ID)
 	body, n := zipBody(t, zfile{name: "index.html", body: "y"})
-	_, err = e.svc.Redeploy(context.Background(), site, Request{Principal: e.admin, Body: body, ContentLength: n})
+	_, err = e.svc.Redeploy(context.Background(), drop, Request{Type: store.TypeSite, Principal: e.admin, Body: body, ContentLength: n})
 	require.ErrorIs(t, err, ErrPending)
 
 	release()
@@ -450,7 +438,7 @@ func TestCreateRejectsAnOversizedDirectoryBeforeReadingTheZip(t *testing.T) {
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "expected a ValidationError so the API answers 422")
 	require.Contains(t, ve.Msg, "declares 450 records")
-	_, err = e.st.Sites().GetBySlug(context.Background(), "big")
+	_, err = e.st.Drops().GetBySlug(context.Background(), "big")
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
@@ -465,10 +453,10 @@ func TestUploadFailureCleansUp(t *testing.T) {
 	require.Equal(t, store.DeployFailed, d.Status)
 	require.Contains(t, d.Error, "bucket on fire")
 	require.NotNil(t, d.FinishedAt)
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
-	_, err = e.st.Sites().GetBySlug(ctx, "boom")
+	require.Equal(t, store.ReasonFailedFirstDeploy, drop.DeletedReason)
+	_, err = e.st.Drops().GetBySlug(ctx, "boom")
 	require.ErrorIs(t, err, store.ErrNotFound, "slug is free again")
 }
 
@@ -477,7 +465,7 @@ func TestDeleteDuringDeployFailsTheDeploy(t *testing.T) {
 	release := e.blob.Hold("")
 	res, err := e.create(t, e.admin, "race", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
-	require.NoError(t, e.st.Sites().SoftDelete(context.Background(), res.Site.ID, store.ReasonDeleted, e.now))
+	require.NoError(t, e.st.Drops().SoftDelete(context.Background(), res.Drop.ID, store.ReasonDeleted, e.now))
 	release()
 	e.svc.Wait()
 	d, _ := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
@@ -486,7 +474,7 @@ func TestDeleteDuringDeployFailsTheDeploy(t *testing.T) {
 }
 
 // A pending deploy whose lease lapses is the reaper's to fail. If this process wakes up afterwards it
-// must not repoint the site at a deploy whose objects are already being removed.
+// must not repoint the drop at a deploy whose objects are already being removed.
 func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 	e := newEnv(t, 4)
 	release := e.blob.Hold("")
@@ -506,9 +494,9 @@ func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 	release()
 	e.svc.Wait()
 
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.Nil(t, site.CurrentDeployID, "a deploy that lost its lease never becomes visible")
+	require.Nil(t, drop.CurrentDeployID, "a deploy that lost its lease never becomes visible")
 	d, err = e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployFailed, d.Status)
@@ -521,10 +509,10 @@ func TestFlipSkippedWhenTheDeployLostItsLease(t *testing.T) {
 //
 // The janitor fails and purges the deploy after the flip has re-read it, so the flip holds a copy
 // that says pending while the row says failed. On Postgres that is what a READ COMMITTED re-read
-// gets by itself; here the read is posed, because SQLite's BEGIN IMMEDIATE will not let anything
-// commit inside the flip's transaction. lifecycletest.StaleDeploy says what that does and does not
-// establish. The write is production's own statement against the real row, and it is the only thing
-// left that can stop a site being pointed at a prefix the purge pass has emptied.
+// gets by itself; here the read is posed, so the test holds the write to its condition without
+// staging the interleaving. lifecycletest.StaleDeploy says what that does and does not establish.
+// The write is production's own statement against the real row, and it is the only thing left that
+// can stop a drop being pointed at a prefix the purge pass has emptied.
 func TestFlipSkippedWhenTheDeployLostItsLeaseAfterTheReRead(t *testing.T) {
 	e := newEnv(t, 4)
 	release := e.blob.Hold("")
@@ -549,10 +537,10 @@ func TestFlipSkippedWhenTheDeployLostItsLeaseAfterTheReRead(t *testing.T) {
 	release()
 	e.svc.Wait()
 
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.Nil(t, site.CurrentDeployID,
-		"the flip wrote live over a deploy the janitor had failed, and pointed the site at a prefix being emptied")
+	require.Nil(t, drop.CurrentDeployID,
+		"the flip wrote live over a deploy the janitor had failed, and pointed the drop at a prefix being emptied")
 	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployFailed, d.Status, "and the cause the janitor recorded stands")
@@ -560,28 +548,28 @@ func TestFlipSkippedWhenTheDeployLostItsLeaseAfterTheReRead(t *testing.T) {
 }
 
 // Cleanup after a failed redeploy stays inside that deploy's own prefix: the live deploy keeps both
-// its objects and the site pointer.
+// its objects and the drop pointer.
 func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {
 	e := newEnv(t, 4)
 	first, err := e.create(t, e.admin, "keep", "", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
 	ctx := context.Background()
-	site, err := e.st.Sites().GetBySlug(ctx, "keep")
+	drop, err := e.st.Drops().GetBySlug(ctx, "keep")
 	require.NoError(t, err)
 
 	e.blob.Fail(errors.New("bucket on fire"), "")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
-	site, err = e.st.Sites().GetBySlug(ctx, "keep")
-	require.NoError(t, err, "a failed redeploy never deletes the site")
-	require.Equal(t, first.Deploy.ID, *site.CurrentDeployID)
-	_, err = e.blob.Head(ctx, ObjectKey(site.ID, first.Deploy.ID, "index.html"))
+	drop, err = e.st.Drops().GetBySlug(ctx, "keep")
+	require.NoError(t, err, "a failed redeploy never deletes the drop")
+	require.Equal(t, first.Deploy.ID, *drop.CurrentDeployID)
+	_, err = e.blob.Head(ctx, ObjectKey(drop.ID, first.Deploy.ID, "index.html"))
 	require.NoError(t, err, "cleanup stays inside the failed deploy's prefix")
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, first.Deploy.ID))
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, first.Deploy.ID))
 	require.NoError(t, err)
 
 	live, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
@@ -594,7 +582,7 @@ func TestFailedRedeployLeavesTheLiveDeployAlone(t *testing.T) {
 }
 
 // A flip that commits and then reports an error leaves a live deploy behind a failing run. The
-// cleanup path re-reads the row before it touches anything, so the site keeps both its pointer and
+// cleanup path re-reads the row before it touches anything, so the drop keeps both its pointer and
 // the objects that pointer names.
 func TestFailureLeavesADeployThatWentLiveAlone(t *testing.T) {
 	e := newEnv(t, 4)
@@ -602,24 +590,30 @@ func TestFailureLeavesADeployThatWentLiveAlone(t *testing.T) {
 	require.NoError(t, err)
 	e.svc.Wait()
 	ctx := context.Background()
-	site, err := e.st.Sites().GetBySlug(ctx, "acked")
+	drop, err := e.st.Drops().GetBySlug(ctx, "acked")
 	require.NoError(t, err)
 
-	e.svc.Store = &lostAck{Store: e.st, err: errors.New("commit ack lost")}
+	// Armed once the pending row is written, so the flip's commit is the one whose acknowledgement is
+	// lost rather than the redeploy's own insert, which goes through a transaction too.
+	ack := &flipAck{Store: e.st, err: errors.New("commit ack lost")}
+	e.svc.Store = ack
+	release := e.blob.Hold("")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.admin, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
+	ack.armed.Store(true)
+	release()
 	e.svc.Wait()
 
 	d, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, d.Status, "the flip did commit, so the row is not the run's to overwrite")
-	site, err = e.st.Sites().GetBySlug(ctx, "acked")
+	drop, err = e.st.Drops().GetBySlug(ctx, "acked")
 	require.NoError(t, err)
-	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
-	_, err = e.blob.Head(ctx, ObjectKey(site.ID, second.Deploy.ID, "index.html"))
-	require.NoError(t, err, "the objects the site points at are never cleaned up")
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, second.Deploy.ID))
+	require.Equal(t, second.Deploy.ID, *drop.CurrentDeployID)
+	_, err = e.blob.Head(ctx, ObjectKey(drop.ID, second.Deploy.ID, "index.html"))
+	require.NoError(t, err, "the objects the drop points at are never cleaned up")
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, second.Deploy.ID))
 	require.NoError(t, err)
 
 	superseded, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
@@ -628,7 +622,7 @@ func TestFailureLeavesADeployThatWentLiveAlone(t *testing.T) {
 }
 
 // A run whose renewals keep failing has lost its lease, and a lapsed lease is the janitor's to claim.
-// The run must stop and fail rather than upload on and flip the site onto a deploy it no longer owns.
+// The run must stop and fail rather than upload on and flip the drop onto a deploy it no longer owns.
 func TestRunAbandonsWhenItCannotRenewItsLease(t *testing.T) {
 	e := newEnv(t, 4)
 	ls := &leaseStore{Store: e.st, fail: errors.New("db unreachable")}
@@ -650,10 +644,10 @@ func TestRunAbandonsWhenItCannotRenewItsLease(t *testing.T) {
 	require.Contains(t, d.Error, "lease expired", "the recorded cause is the lease, not what the upload happened to report")
 	require.Nil(t, d.LeaseUntil)
 
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.Nil(t, site.CurrentDeployID, "a run that lost its lease never flips the site")
-	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
+	require.Nil(t, drop.CurrentDeployID, "a run that lost its lease never flips the drop")
+	require.Equal(t, store.ReasonFailedFirstDeploy, drop.DeletedReason)
 }
 
 // The lease is what tells the janitor this deploy is still somebody's work, so an upload that outlives
@@ -697,16 +691,16 @@ func TestFailedDeployRemovesTheObjectsItAlreadyUploaded(t *testing.T) {
 	require.Equal(t, store.DeployFailed, d.Status)
 	require.Contains(t, d.Error, "write manifest", "the entries themselves were uploaded")
 
-	_, err = e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
+	_, err = e.blob.Head(ctx, ObjectKey(res.Drop.ID, res.Deploy.ID, "index.html"))
 	require.ErrorIs(t, err, blob.ErrNotFound, "an object no manifest describes is not left behind")
 	var n int
-	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Drop.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 0, n, "the failed deploy's prefix is empty")
 }
 
 // A cleanup only ever runs on a deploy this replica still owns, and the row is what says so. When the
 // row cannot be read the ownership is a guess, and the one shape that puts a live deploy on this path
-// is a commit whose acknowledgement was lost, so guessing wrong empties the prefix a site is serving.
+// is a commit whose acknowledgement was lost, so guessing wrong empties the prefix a drop is serving.
 // Nothing is touched: the row keeps its lease, the janitor claims it once that lapses, and its purge
 // pass removes the objects.
 func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
@@ -715,14 +709,17 @@ func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
 	e.blob.Fail(errors.New("bucket on fire"), "manifest.json")
 	unreadable := &unreadableDeploys{Store: e.st, err: errors.New("store unreachable")}
 	e.svc.Store = unreadable
+	// Reads fail from before Create: the deploy runs on in the background once Create returns, and
+	// switching them off only then raced its failure path, which on a busy runner read the row first
+	// and cleaned up. Create itself reads no deploy row, so it is not affected.
+	unreadable.on.Store(true)
 
 	res, err := e.create(t, e.admin, "unreadable", "", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
-	unreadable.on.Store(true)
 	e.svc.Wait()
 
 	ctx := context.Background()
-	_, err = e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
+	_, err = e.blob.Head(ctx, ObjectKey(res.Drop.ID, res.Deploy.ID, "index.html"))
 	require.NoError(t, err, "objects are not deleted on a guess about who owns them")
 
 	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
@@ -730,17 +727,16 @@ func TestFailureTouchesNothingWhenTheDeployRowCannotBeRead(t *testing.T) {
 	require.Equal(t, store.DeployPending, d.Status, "the row is left exactly as the janitor expects to find it")
 	require.NotNil(t, d.LeaseUntil, "the lease is what the janitor waits out")
 
-	site, err := e.st.Sites().GetBySlug(ctx, "unreadable")
-	require.NoError(t, err, "the site is not soft-deleted either; failAbandoned does that when it claims the deploy")
-	require.Nil(t, site.DeletedAt)
+	drop, err := e.st.Drops().GetBySlug(ctx, "unreadable")
+	require.NoError(t, err, "the drop is not soft-deleted either; failAbandoned does that when it claims the deploy")
+	require.Nil(t, drop.DeletedAt)
 }
 
 // aLiveDeployReadAsPending is the arrangement both of the unknown-outcome tests below need. The
-// deploy is really live, the site really points at it and its objects are really in the store, which
+// deploy is really live, the drop really points at it and its objects are really in the store, which
 // is the state a flip whose commit landed late leaves behind; the handler's read of that row answers
-// pending, which is what it saw before that commit. Posing that read is the half of the gap SQLite
-// will not let a test drive, since BEGIN IMMEDIATE means nothing commits inside another
-// transaction's, and lifecycletest.StaleDeploy says what it does and does not establish. Everything
+// pending, which is what it saw before that commit. That read is posed rather than staged, and
+// lifecycletest.StaleDeploy says what that does and does not establish. Everything
 // else is real, the write the handler makes included.
 func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, store.Store) {
 	t.Helper()
@@ -751,18 +747,18 @@ func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, s
 	ctx := context.Background()
 	live, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
-	require.Equal(t, store.DeployLive, live.Status, "the flip committed, which is what makes these objects a site's content")
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	require.Equal(t, store.DeployLive, live.Status, "the flip committed, which is what makes these objects a drop's content")
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.NotNil(t, site.CurrentDeployID)
-	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID, "and the site is serving them")
+	require.NotNil(t, drop.CurrentDeployID)
+	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID, "and the drop is serving them")
 
 	lease := e.now.Add(2 * time.Minute)
-	stale := &store.Deploy{ID: res.Deploy.ID, SiteID: res.Site.ID, Status: store.DeployPending, LeaseUntil: &lease}
+	stale := &store.Deploy{ID: res.Deploy.ID, DropID: res.Drop.ID, Status: store.DeployPending, LeaseUntil: &lease}
 	return res, lifecycletest.StaleDeploy(e.st, stale)
 }
 
-// requireNothingWasCleanedUp is the invariant of both: the objects the site is serving are all still
+// requireNothingWasCleanedUp is the invariant of both: the objects the drop is serving are all still
 // there, the slug was not freed, and the rows say what they said.
 //
 // It does not count the slug write, because the two tests do not reach that arm the same way and the
@@ -770,19 +766,19 @@ func aLiveDeployReadAsPending(t *testing.T, e *env, slugName string) (*Result, s
 func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := e.blob.Head(ctx, ObjectKey(res.Site.ID, res.Deploy.ID, "index.html"))
-	require.NoError(t, err, "an outcome nobody knows does not empty the prefix a site is serving")
-	_, err = e.blob.Head(ctx, ManifestKey(res.Site.ID, res.Deploy.ID))
+	_, err := e.blob.Head(ctx, ObjectKey(res.Drop.ID, res.Deploy.ID, "index.html"))
+	require.NoError(t, err, "an outcome nobody knows does not empty the prefix a drop is serving")
+	_, err = e.blob.Head(ctx, ManifestKey(res.Drop.ID, res.Deploy.ID))
 	require.NoError(t, err)
 	var n int
-	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Drop.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 2, n, "the deploy's objects are all still there")
 
-	after, err := e.st.Sites().Get(ctx, res.Site.ID)
+	after, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
 	require.Nil(t, after.DeletedAt)
 	require.NotNil(t, after.CurrentDeployID)
-	require.Equal(t, res.Deploy.ID, *after.CurrentDeployID, "the site still serves what it served")
+	require.Equal(t, res.Deploy.ID, *after.CurrentDeployID, "the drop still serves what it served")
 	again, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, again.Status, "and the live row is left for what it is")
@@ -792,8 +788,8 @@ func requireNothingWasCleanedUp(t *testing.T, e *env, res *Result) {
 // statement may have committed with its response lost. The handler used to log that and carry on
 // into the cleanup, which is the destructive branch, and the store trouble that broke the write is
 // the same trouble that can time out this run's flip while the server commits it anyway. So the row
-// this handler read as pending can be live with the site pointing at it by the time the cleanup
-// runs, and the prefix it would empty is the one that site is serving. Nothing is touched instead,
+// this handler read as pending can be live with the drop pointing at it by the time the cleanup
+// runs, and the prefix it would empty is the one that drop is serving. Nothing is touched instead,
 // and recovery is the janitor's, whose own write is conditional on the status it read.
 func TestFailureDeletesNothingWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
 	e := newEnv(t, 4)
@@ -801,11 +797,11 @@ func TestFailureDeletesNothingWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
 	unknown := &unknownOutcome{Store: posed, err: errors.New("store unreachable")}
 	e.svc.Store = unknown
 
-	e.svc.fail(context.Background(), res.Site.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
+	e.svc.fail(context.Background(), res.Drop.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
 
 	require.Equal(t, int32(1), unknown.transitions.Load(),
 		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
-	require.Equal(t, int32(1), unknown.siteWrites.Load(),
+	require.Equal(t, int32(1), unknown.dropWrites.Load(),
 		"an unknown outcome does not gate the slug write, because the two statements cannot both apply: what refuses it here is the condition in the statement, and a first deploy that really did fail gets its slug back")
 	requireNothingWasCleanedUp(t, e, res)
 }
@@ -820,42 +816,42 @@ func TestFailureDeletesNothingWhenAWriteThatDidNotFireCannotBeReRead(t *testing.
 	unknown := &unknownOutcome{Store: posed, blindAfter: errors.New("store unreachable")}
 	e.svc.Store = unknown
 
-	e.svc.fail(context.Background(), res.Site.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
+	e.svc.fail(context.Background(), res.Drop.ID, res.Deploy.ID, true, errors.New("upload: bucket on fire"))
 
 	require.Equal(t, int32(1), unknown.transitions.Load(), "the handler has to have reached the conditional write")
-	require.Equal(t, int32(0), unknown.siteWrites.Load(),
+	require.Equal(t, int32(0), unknown.dropWrites.Load(),
 		"and this one stops an arm earlier than the test above: a re-read that cannot be made answers published, which is the guard on the slug write as much as on the objects")
 	requireNothingWasCleanedUp(t, e, res)
 }
 
-// aPinnedFirstDeployWhoseFailureCannotBeRecorded is the other side of aLiveDeployReadAsPending, and
+// aForeverFirstDeployWhoseFailureCannotBeRecorded is the other side of aLiveDeployReadAsPending, and
 // the two together are the whole of the uncertain arm: there the deploy really had published and
 // nothing may be touched, here it really had not and the name is the handler's to free.
 //
-// Everything is real. The site is a first deploy under a pinned policy, which is the case where
+// Everything is real. The drop is a first deploy under a forever policy, which is the case where
 // nothing else would ever free the name: expires_at is null, ClaimExpired selects on it, and the
 // deploy row's own recovery removes objects rather than names. Only the manifest write fails, so the
 // entry is genuinely in the store when the failure path starts and there is something a cleanup
 // could wrongly have removed. The store double sits over the real store from before the run, so the
-// deploy row, the site row and the slug write are all the production statements.
-func aPinnedFirstDeployWhoseFailureCannotBeRecorded(t *testing.T, e *env, unknown *unknownOutcome, slugName string) *Result {
+// deploy row, the drop row and the slug write are all the production statements.
+func aForeverFirstDeployWhoseFailureCannotBeRecorded(t *testing.T, e *env, unknown *unknownOutcome, slugName string) *Result {
 	t.Helper()
 	e.blob.Fail(errors.New("bucket on fire"), "manifest.json")
 	e.svc.Store = unknown
 
-	res, err := e.create(t, e.user, slugName, "pinned", zfile{name: "index.html", body: "v1"})
+	res, err := e.create(t, e.user, slugName, "forever", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
-	require.Nil(t, res.Site.CurrentDeployID, "nothing has published this name")
-	require.Nil(t, res.Site.ExpiresAt, "and pinned retention is what leaves the failure path as its only recovery")
+	require.Nil(t, res.Drop.CurrentDeployID, "nothing has published this name")
+	require.Nil(t, res.Drop.ExpiresAt, "and forever retention is what leaves the failure path as its only recovery")
 	e.svc.Wait()
 
 	require.Equal(t, int32(1), unknown.transitions.Load(),
 		"the handler has to have reached the conditional write; if a fix replaced that write, move this double to the one it makes instead")
-	require.Equal(t, int32(1), unknown.siteWrites.Load(), "and then the slug write, which an unknown outcome does not gate")
+	require.Equal(t, int32(1), unknown.dropWrites.Load(), "and then the slug write, which an unknown outcome does not gate")
 	return res
 }
 
-// requireTheNameWasFreed is the invariant of both tests below: the site is soft-deleted with the
+// requireTheNameWasFreed is the invariant of both tests below: the drop is soft-deleted with the
 // first-deploy reason and its slug resolves to nothing, while the deploy row and the objects are
 // left exactly as the janitor expects to find them. Freeing the name and cleaning up are separate
 // decisions made from separate facts, and this asserts both halves so that a change which conflated
@@ -863,45 +859,45 @@ func aPinnedFirstDeployWhoseFailureCannotBeRecorded(t *testing.T, e *env, unknow
 func requireTheNameWasFreed(t *testing.T, e *env, res *Result, slugName string) {
 	t.Helper()
 	ctx := context.Background()
-	_, err := e.st.Sites().GetBySlug(ctx, slugName)
+	_, err := e.st.Drops().GetBySlug(ctx, slugName)
 	require.ErrorIs(t, err, store.ErrNotFound, "the name a first deploy never published is free again")
-	site, err := e.st.Sites().Get(ctx, res.Site.ID)
+	drop, err := e.st.Drops().Get(ctx, res.Drop.ID)
 	require.NoError(t, err)
-	require.NotNil(t, site.DeletedAt, "and the row says who freed it")
-	require.Equal(t, store.ReasonFailedFirstDeploy, site.DeletedReason)
-	require.Nil(t, site.CurrentDeployID)
+	require.NotNil(t, drop.DeletedAt, "and the row says who freed it")
+	require.Equal(t, store.ReasonFailedFirstDeploy, drop.DeletedReason)
+	require.Nil(t, drop.CurrentDeployID)
 
 	d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployPending, d.Status, "the deploy row is left exactly as the janitor expects to find it")
 	require.NotNil(t, d.LeaseUntil, "the lease is what the janitor waits out")
 	var n int
-	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Drop.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 1, n, "an unknown outcome removes no objects: the janitor's purge pass does that")
 }
 
 // The recovery itself, driven end to end on a deploy that really did fail. The two tests above prove
 // what the uncertain arm does not touch, and one more proves the write is reached, but the thing the
-// whole finding was about is this: a first deploy on a pinned site whose failure could not be
-// recorded still gives its name back, because the site row's condition is what decides that and not
+// whole finding was about is this: a first deploy on a drop kept forever whose failure could not be
+// recorded still gives its name back, because the drop row's condition is what decides that and not
 // the deploy's status. Nothing else would give it back. The name would sit there until its owner
-// deleted the site by hand, over a deploy that never published a byte.
-func TestFailureFreesThePinnedNameWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
+// deleted the drop by hand, over a deploy that never published a byte.
+func TestFailureFreesTheForeverNameWhenTheTransitionOutcomeIsUnknown(t *testing.T) {
 	e := newEnv(t, 4)
 	unknown := &unknownOutcome{Store: e.st, err: errors.New("store unreachable")}
-	res := aPinnedFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "orphan")
+	res := aForeverFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "orphan")
 	requireTheNameWasFreed(t, e, res, "orphan")
 
 	// Free in the sense that matters: somebody can take it. GetBySlug answering ErrNotFound is the
 	// same contract Create's availability check reads, and this is that check making the answer count.
 	e.svc.Store = e.st
 	e.blob.Fail(nil, "")
-	again, err := e.create(t, e.user, "orphan", "pinned", zfile{name: "index.html", body: "v2"})
+	again, err := e.create(t, e.user, "orphan", "forever", zfile{name: "index.html", body: "v2"})
 	require.NoError(t, err, "the name the failed deploy held is available again")
 	e.svc.Wait()
-	live, err := e.st.Sites().GetBySlug(context.Background(), "orphan")
+	live, err := e.st.Drops().GetBySlug(context.Background(), "orphan")
 	require.NoError(t, err)
-	require.Equal(t, again.Site.ID, live.ID, "and it is the new site that holds it")
+	require.Equal(t, again.Drop.ID, live.ID, "and it is the new drop that holds it")
 	require.NotNil(t, live.CurrentDeployID, "which published in the ordinary way")
 }
 
@@ -917,10 +913,10 @@ func TestFailureFreesThePinnedNameWhenTheTransitionOutcomeIsUnknown(t *testing.T
 // it would mean a seam in production that nothing but this test would ever set. The wait is bounded
 // by that budget rather than by a sleep, and a handler that opened no budget for the transition at
 // all would hang here instead of passing.
-func TestFailureFreesThePinnedNameWhenTheTransitionSpendsTheWholeRowBudget(t *testing.T) {
+func TestFailureFreesTheForeverNameWhenTheTransitionSpendsTheWholeRowBudget(t *testing.T) {
 	e := newEnv(t, 4)
 	unknown := &unknownOutcome{Store: e.st, spendBudget: true}
-	res := aPinnedFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "timedout")
+	res := aForeverFirstDeployWhoseFailureCannotBeRecorded(t, e, unknown, "timedout")
 
 	require.True(t, unknown.deadline.Load(),
 		"the transition ended on its deadline, which is what makes this the timed-out shape rather than a prompt error")
@@ -938,21 +934,21 @@ func TestFailureLeavesAnAlreadyFailedDeployRowAlone(t *testing.T) {
 
 	ctx := context.Background()
 	purged := e.now.Add(-time.Minute)
-	first := &store.Deploy{ID: res.Deploy.ID, SiteID: res.Site.ID, Status: store.DeployFailed,
+	first := &store.Deploy{ID: res.Deploy.ID, DropID: res.Drop.ID, Status: store.DeployFailed,
 		Error: "deploy: lease expired while the deploy was running", FinishedAt: &purged, PurgedAt: &purged}
 	claimed := &janitorFirst{Store: e.st, row: first}
 	e.svc.Store = claimed
 
-	e.svc.fail(ctx, res.Site.ID, res.Deploy.ID, false, errors.New("upload: bucket on fire"))
+	e.svc.fail(ctx, res.Drop.ID, res.Deploy.ID, false, errors.New("upload: bucket on fire"))
 	require.Equal(t, int32(0), claimed.updates.Load(), "the janitor's row is not rewritten")
 
 	// The object cleanup still runs: a purge that never got to this prefix is the case that needs it.
 	var n int
-	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+	require.NoError(t, e.blob.List(ctx, DeployPrefix(res.Drop.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 0, n)
 }
 
-// A deploy still uploading at shutdown is cancelled and recorded as failed, its site soft-deleted when
+// A deploy still uploading at shutdown is cancelled and recorded as failed, its drop soft-deleted when
 // it was the first deploy, and its objects removed. Nothing is left for the janitor to discover later.
 //
 // The hold is on the manifest rather than on every Put, so both entries reach the store before the
@@ -965,7 +961,7 @@ func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	require.NoError(t, err)
 	uploaded := func() int {
 		n := 0
-		require.NoError(t, e.blob.List(context.Background(), DeployPrefix(res.Site.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
+		require.NoError(t, e.blob.List(context.Background(), DeployPrefix(res.Drop.ID, res.Deploy.ID), func(blob.Info) error { n++; return nil }))
 		return n
 	}
 	require.Eventually(t, func() bool { return uploaded() == 2 }, 5*time.Second, 2*time.Millisecond,
@@ -981,7 +977,7 @@ func TestShutdownCancelsRunningDeploys(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.DeployFailed, d.Status)
 	require.Contains(t, d.Error, "shutting down")
-	_, err = e.st.Sites().GetBySlug(context.Background(), "slow")
+	_, err = e.st.Drops().GetBySlug(context.Background(), "slow")
 	require.ErrorIs(t, err, store.ErrNotFound, "a failed first deploy frees its slug")
 	require.Zero(t, uploaded(), "the objects a cancelled deploy had already uploaded are removed")
 	release()
@@ -1032,7 +1028,7 @@ func TestCreateIsRefusedWhileTheDrainIsCompleting(t *testing.T) {
 
 	_, err = e.create(t, e.user, "refused", "", zfile{name: "index.html", body: "x"})
 	require.ErrorIs(t, err, ErrDraining, "a deploy registering while the drain completes must be refused")
-	_, err = e.st.Sites().GetBySlug(context.Background(), "refused")
+	_, err = e.st.Drops().GetBySlug(context.Background(), "refused")
 	require.ErrorIs(t, err, store.ErrNotFound, "and it leaves no row behind")
 
 	release()
@@ -1054,7 +1050,7 @@ func TestCreateAndRedeployAreRefusedOnceTheDrainIsOver(t *testing.T) {
 	require.NoError(t, err)
 	e.svc.Wait()
 	ctx := context.Background()
-	site, err := e.st.Sites().GetBySlug(ctx, "existing")
+	drop, err := e.st.Drops().GetBySlug(ctx, "existing")
 	require.NoError(t, err)
 
 	e.svc.Shutdown(ctx) // nothing is in flight, so this returns as soon as it has closed admission
@@ -1062,9 +1058,9 @@ func TestCreateAndRedeployAreRefusedOnceTheDrainIsOver(t *testing.T) {
 	_, err = e.create(t, e.user, "late", "", zfile{name: "index.html", body: "x"})
 	require.ErrorIs(t, err, ErrDraining)
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.ErrorIs(t, err, ErrDraining)
-	deps, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	deps, err := e.st.Deploys().ListByDrop(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Len(t, deps, 1, "a refused deploy writes no row")
 }
@@ -1106,14 +1102,12 @@ func TestTrackCancelsARunThatRegistersAfterTheSweep(t *testing.T) {
 
 // --- Task 9: drafts and Publish ---------------------------------------------------------------
 
-// stalePublishList wraps a store whose ListBySite answers with one deploy's status set to something
-// the stored row no longer holds. That is the row another writer moved between Publish's read of the
-// version list and the conditional write swap makes from it, and SQLite will not produce it on its
-// own: its transactions are BEGIN IMMEDIATE, so nothing commits inside another transaction's. Posing
-// the read is what lets the hermetic suite hold that write to its condition, which matters because
-// the statement is the same on both drivers. lifecycletest.StaleDeploy poses a Get for the same
-// reason and says the rest; Publish reads its candidates through ListBySite, which is why this is
-// here rather than there.
+// stalePublishList wraps a store whose ListByDrop answers with one deploy's status set to something
+// the stored row no longer holds. That is the row another writer moved between Publish's read of
+// the version list and the conditional write swap makes from it. Posing the read is what lets a
+// test hold that write to its condition without staging the interleaving. lifecycletest.StaleDeploy
+// poses a Get for the same reason and says the rest; Publish reads its candidates through
+// ListByDrop, which is why this is here rather than there.
 //
 // The pose reaches inside transactions, because that is where Publish reads.
 type stalePublishList struct {
@@ -1143,8 +1137,8 @@ type stalePublishDeploys struct {
 	owner *stalePublishList
 }
 
-func (d *stalePublishDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	rows, err := d.DeployRepo.ListBySite(ctx, siteID)
+func (d *stalePublishDeploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
+	rows, err := d.DeployRepo.ListByDrop(ctx, dropID)
 	if err != nil {
 		return nil, err
 	}
@@ -1156,31 +1150,31 @@ func (d *stalePublishDeploys) ListBySite(ctx context.Context, siteID string) ([]
 	return rows, nil
 }
 
-// siteState is the whole of what a publish may move: the pointer and the expiry window. A refusal
+// dropState is the whole of what a publish may move: the pointer and the expiry window. A refusal
 // has to leave both exactly as it found them, and comparing the pair is how each refusal below says
 // so rather than each one spelling out two assertions of its own.
-type siteState struct {
+type dropState struct {
 	current   string
 	expiresAt *time.Time
 	deleted   bool
 }
 
-func snapshotSite(t *testing.T, e *env, id string) siteState {
+func snapshotDrop(t *testing.T, e *env, id string) dropState {
 	t.Helper()
-	s, err := e.st.Sites().Get(context.Background(), id)
+	s, err := e.st.Drops().Get(context.Background(), id)
 	require.NoError(t, err)
-	st := siteState{expiresAt: s.ExpiresAt, deleted: s.DeletedAt != nil}
+	st := dropState{expiresAt: s.ExpiresAt, deleted: s.DeletedAt != nil}
 	if s.CurrentDeployID != nil {
 		st.current = *s.CurrentDeployID
 	}
 	return st
 }
 
-// deployStates is every deploy of a site by id, so a refusal can be shown to have written no status
+// deployStates is every deploy of a drop by id, so a refusal can be shown to have written no status
 // and no superseded_at either, not merely to have left the pointer alone.
-func deployStates(t *testing.T, e *env, siteID string) map[string]store.Deploy {
+func deployStates(t *testing.T, e *env, dropID string) map[string]store.Deploy {
 	t.Helper()
-	rows, err := e.st.Deploys().ListBySite(context.Background(), siteID)
+	rows, err := e.st.Deploys().ListByDrop(context.Background(), dropID)
 	require.NoError(t, err)
 	out := map[string]store.Deploy{}
 	for _, d := range rows {
@@ -1189,11 +1183,11 @@ func deployStates(t *testing.T, e *env, siteID string) map[string]store.Deploy {
 	return out
 }
 
-func TestDraftUploadLeavesTheSiteUnpublished(t *testing.T) {
+func TestDraftUploadLeavesTheDropUnpublished(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
-	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "drafty", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	res, err := e.svc.Create(ctx, Request{Type: store.TypeSite, Principal: e.user, Slug: "drafty", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	e.svc.Wait()
 
@@ -1203,20 +1197,20 @@ func TestDraftUploadLeavesTheSiteUnpublished(t *testing.T) {
 	require.NotNil(t, dep.FinishedAt)
 	require.Equal(t, 1, dep.FileCount, "the row carries what was uploaded")
 	require.Nil(t, dep.LeaseUntil)
-	site, err := e.st.Sites().GetBySlug(ctx, "drafty")
+	drop, err := e.st.Drops().GetBySlug(ctx, "drafty")
 	require.NoError(t, err)
-	require.Nil(t, site.CurrentDeployID, "nothing is live")
-	require.True(t, site.ExpiresAt.Equal(e.now.Add(30*24*time.Hour)), "the expiry set at creation stands; a draft does not reset it")
-	require.Nil(t, site.DeletedAt, "a draft is a success, not a failed first deploy")
+	require.Nil(t, drop.CurrentDeployID, "nothing is live")
+	require.True(t, drop.ExpiresAt.Equal(e.now.Add(30*24*time.Hour)), "the expiry set at creation stands; a draft does not reset it")
+	require.Nil(t, drop.DeletedAt, "a draft is a success, not a failed first deploy")
 
 	// The objects are there to be published later, which is what makes the row's file count mean
 	// something: a draft uploads exactly as a publishing deploy does and only the flip differs.
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, dep.ID))
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, dep.ID))
 	require.NoError(t, err)
 }
 
 // TestDraftRedeployLeavesTheLiveVersionAlone is the other half of the first deploy case: here the
-// pointer is not null, so a draft that touched the site row would be visible as a moved pointer, a
+// pointer is not null, so a draft that touched the drop row would be visible as a moved pointer, a
 // superseded live version or a reset clock rather than as a pointer that went from null to null.
 func TestDraftRedeployLeavesTheLiveVersionAlone(t *testing.T) {
 	e := newEnv(t, 4)
@@ -1224,17 +1218,17 @@ func TestDraftRedeployLeavesTheLiveVersionAlone(t *testing.T) {
 	first, err := e.create(t, e.user, "sideline", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "sideline")
-	before := snapshotSite(t, e, site.ID)
+	drop, _ := e.st.Drops().GetBySlug(ctx, "sideline")
+	before := snapshotDrop(t, e, drop.ID)
 
 	later := e.now.Add(48 * time.Hour)
 	e.svc.Now = func() time.Time { return later }
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	draft, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	draft, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	e.svc.Wait()
 
-	require.Equal(t, before, snapshotSite(t, e, site.ID), "a draft touches no column of the site row")
+	require.Equal(t, before, snapshotDrop(t, e, drop.ID), "a draft touches no column of the drop row")
 	live, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.Equal(t, store.DeployLive, live.Status, "the live version stays live")
 	require.Nil(t, live.SupersededAt)
@@ -1249,9 +1243,9 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	first, err := e.create(t, e.user, "swap", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "swap")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "swap")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
@@ -1259,11 +1253,11 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	e.svc.Now = func() time.Time { return later }
 	var changed []string
 	e.svc.OnChange = func(s string) { changed = append(changed, s) }
-	require.NoError(t, e.svc.Publish(ctx, site, first.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
 
-	site, _ = e.st.Sites().GetBySlug(ctx, "swap")
-	require.Equal(t, first.Deploy.ID, *site.CurrentDeployID, "the pointer moved back to v1")
-	require.True(t, site.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "publishing resets the clock like any deploy")
+	drop, _ = e.st.Drops().GetBySlug(ctx, "swap")
+	require.Equal(t, first.Deploy.ID, *drop.CurrentDeployID, "the pointer moved back to v1")
+	require.True(t, drop.ExpiresAt.Equal(later.Add(30*24*time.Hour)), "publishing resets the clock like any deploy")
 	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.Equal(t, store.DeployLive, v1.Status)
 	require.Nil(t, v1.SupersededAt, "a version that is live again is not dated as superseded")
@@ -1274,9 +1268,9 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	require.Equal(t, []string{"swap"}, changed, "the slug cache is told")
 
 	// And forward again: a superseded version newer than the live one publishes the same way.
-	require.NoError(t, e.svc.Publish(ctx, site, second.Deploy.ID))
-	site, _ = e.st.Sites().GetBySlug(ctx, "swap")
-	require.Equal(t, second.Deploy.ID, *site.CurrentDeployID)
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID))
+	drop, _ = e.st.Drops().GetBySlug(ctx, "swap")
+	require.Equal(t, second.Deploy.ID, *drop.CurrentDeployID)
 	v1, _ = e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.Equal(t, store.DeploySuperseded, v1.Status, "the version it moved off is superseded in turn")
 	v2, _ = e.st.Deploys().Get(ctx, second.Deploy.ID)
@@ -1284,17 +1278,17 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	require.Nil(t, v2.SupersededAt, "the date came off with the status")
 }
 
-func TestPublishADraftOnANeverPublishedSite(t *testing.T) {
+func TestPublishADraftOnANeverPublishedDrop(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
-	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "first-draft", Retention: "7d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	res, err := e.svc.Create(ctx, Request{Type: store.TypeSite, Principal: e.user, Slug: "first-draft", Retention: "7d", Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "first-draft")
-	require.NoError(t, e.svc.Publish(ctx, site, res.Deploy.ID))
-	site, _ = e.st.Sites().GetBySlug(ctx, "first-draft")
-	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID, "the pointer goes from null to an id, once")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "first-draft")
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	drop, _ = e.st.Drops().GetBySlug(ctx, "first-draft")
+	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID, "the pointer goes from null to an id, once")
 	dep, _ := e.st.Deploys().Get(ctx, res.Deploy.ID)
 	require.Equal(t, store.DeployLive, dep.Status)
 }
@@ -1305,13 +1299,13 @@ func TestPublishRefusals(t *testing.T) {
 	first, err := e.create(t, e.user, "refuse", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "refuse")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "refuse")
 
-	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrAlreadyLive)
-	require.ErrorIs(t, e.svc.Publish(ctx, site, "01J000000000000000000000NO"), store.ErrNotFound)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrAlreadyLive)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, "01J000000000000000000000NO"), store.ErrNotFound)
 
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 	// A purged version cannot come back.
@@ -1319,31 +1313,31 @@ func TestPublishRefusals(t *testing.T) {
 	purged := e.now
 	v1.PurgedAt = &purged
 	require.NoError(t, e.st.Deploys().Update(ctx, v1))
-	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrVersionGone)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
 
 	// A failed deploy is not a version.
-	failed := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployFailed, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now}
+	failed := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployFailed, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now}
 	require.NoError(t, e.st.Deploys().Create(ctx, failed))
-	require.ErrorIs(t, e.svc.Publish(ctx, site, failed.ID), ErrNotAVersion)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, failed.ID), ErrNotAVersion)
 
-	// Another site's deploy is not this site's.
+	// Another drop's deploy is not this drop's.
 	_, err = e.create(t, e.user, "elsewhere", "30d", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	other, _ := e.st.Sites().GetBySlug(ctx, "elsewhere")
-	require.ErrorIs(t, e.svc.Publish(ctx, other, second.Deploy.ID), store.ErrNotFound)
+	other, _ := e.st.Drops().GetBySlug(ctx, "elsewhere")
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, other, second.Deploy.ID), store.ErrNotFound)
 
 	// A pending deploy blocks publishing, as it blocks delete.
 	lease := e.now.Add(time.Minute)
-	pending := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployPending, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now, LeaseUntil: &lease}
+	pending := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployPending, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now, LeaseUntil: &lease}
 	require.NoError(t, e.st.Deploys().Create(ctx, pending))
-	require.ErrorIs(t, e.svc.Publish(ctx, site, second.Deploy.ID), ErrPending)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID), ErrPending)
 }
 
 // TestEachPublishRefusalIsItsOwnErrorAndWritesNothing is the assertion TestPublishRefusals does not
 // make. That test proves each refusal is reachable and names the sentinel; this one proves the
 // sentinels are five different facts rather than one error five names point at, and that a refusal
-// leaves the site row and every deploy row exactly as it found them. A refusal that swapped first
+// leaves the drop row and every deploy row exactly as it found them. A refusal that swapped first
 // and then reported would pass the test above and fail this one.
 func TestEachPublishRefusalIsItsOwnErrorAndWritesNothing(t *testing.T) {
 	e := newEnv(t, 4)
@@ -1351,21 +1345,21 @@ func TestEachPublishRefusalIsItsOwnErrorAndWritesNothing(t *testing.T) {
 	live, err := e.create(t, e.user, "nowrite", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "nowrite")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "nowrite")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	draft, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	draft, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	e.svc.Wait()
 
 	// A purged draft, which is a different history from a version that was live and then superseded
 	// and then purged: this one was never live, so nothing but the purge stands between it and a
 	// publish. Both have to be refused.
-	purgedDraft := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployReady, Source: "api",
+	purgedDraft := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployReady, Source: "api",
 		CreatedBy: e.user.UserID, CreatedAt: e.now}
 	require.NoError(t, e.st.Deploys().Create(ctx, purgedDraft))
 	purgedDraft.PurgedAt = &e.now
 	require.NoError(t, e.st.Deploys().Update(ctx, purgedDraft))
-	failed := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeployFailed, Source: "api",
+	failed := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployFailed, Source: "api",
 		CreatedBy: e.user.UserID, CreatedAt: e.now}
 	require.NoError(t, e.st.Deploys().Create(ctx, failed))
 
@@ -1388,23 +1382,23 @@ func TestEachPublishRefusalIsItsOwnErrorAndWritesNothing(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			beforeSite := snapshotSite(t, e, site.ID)
-			beforeDeploys := deployStates(t, e, site.ID)
-			err := e.svc.Publish(ctx, site, tc.target)
+			beforeDrop := snapshotDrop(t, e, drop.ID)
+			beforeDeploys := deployStates(t, e, drop.ID)
+			err := e.svc.Publish(ctx, e.user, drop, tc.target)
 			require.ErrorIs(t, err, tc.want)
 			for _, other := range tc.others {
 				require.NotErrorIs(t, err, other, "the refusals are separate facts, not one error under five names")
 			}
-			require.Equal(t, beforeSite, snapshotSite(t, e, site.ID), "a refused publish moves no pointer and resets no clock")
-			require.Equal(t, beforeDeploys, deployStates(t, e, site.ID), "a refused publish writes no deploy row")
+			require.Equal(t, beforeDrop, snapshotDrop(t, e, drop.ID), "a refused publish moves no pointer and resets no clock")
+			require.Equal(t, beforeDeploys, deployStates(t, e, drop.ID), "a refused publish writes no deploy row")
 		})
 	}
 	e.svc.Store = moved
 }
 
 // TestConcurrentPublishesLeaveExactlyOneLiveVersion is the race the transaction has to make
-// harmless. Two publishes go at one site at the same moment, each naming a different kept version,
-// and whatever order they land in the site must end on exactly one live deploy with the pointer on
+// harmless. Two publishes go at one drop at the same moment, each naming a different kept version,
+// and whatever order they land in the drop must end on exactly one live deploy with the pointer on
 // it. Two live rows, or a pointer back to null, is the failure this is here for.
 //
 // It asserts the outcome rather than the winner, because either one winning is correct and which one
@@ -1417,14 +1411,14 @@ func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
 	first, err := e.create(t, e.user, "racy", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "racy")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "racy")
 	for _, v := range []string{"v2", "v3"} {
 		body, n := zipBody(t, zfile{name: "index.html", body: v})
-		_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+		_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 		require.NoError(t, err)
 		e.svc.Wait()
 	}
-	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	rows, err := e.st.Deploys().ListByDrop(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Len(t, rows, 3)
 
@@ -1438,7 +1432,7 @@ func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
 		go func(i int, id string) {
 			defer wg.Done()
 			<-start
-			errs[i] = e.svc.Publish(ctx, site, id)
+			errs[i] = e.svc.Publish(ctx, e.user, drop, id)
 		}(i, id)
 	}
 	close(start)
@@ -1451,10 +1445,10 @@ func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
 		require.True(t, errors.Is(err, ErrMoved) || errors.Is(err, ErrAlreadyLive),
 			"publish %d failed for an unarranged reason: %v", i, err)
 	}
-	after, err := e.st.Sites().Get(ctx, site.ID)
+	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.NotNil(t, after.CurrentDeployID, "the pointer never goes back to null")
-	rows, err = e.st.Deploys().ListBySite(ctx, site.ID)
+	rows, err = e.st.Deploys().ListByDrop(ctx, drop.ID)
 	require.NoError(t, err)
 	var liveIDs []string
 	for _, d := range rows {
@@ -1462,28 +1456,28 @@ func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
 			liveIDs = append(liveIDs, d.ID)
 		}
 	}
-	require.Len(t, liveIDs, 1, "exactly one deploy per site may be live")
+	require.Len(t, liveIDs, 1, "exactly one deploy per drop may be live")
 	require.Equal(t, liveIDs[0], *after.CurrentDeployID, "the pointer names the live one")
 }
 
-// TestPublishRefusesADeletedSite pins the re-read inside the transaction. The caller's copy of the
+// TestPublishRefusesADeletedDrop pins the re-read inside the transaction. The caller's copy of the
 // row says nothing about a delete that landed after it read one, exactly as Redeploy's does.
-func TestPublishRefusesADeletedSite(t *testing.T) {
+func TestPublishRefusesADeletedDrop(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	res, err := e.create(t, e.user, "gone", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "gone")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "gone")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	require.NoError(t, e.st.Sites().SoftDelete(ctx, site.ID, "user", e.now))
+	require.NoError(t, e.st.Drops().SoftDelete(ctx, drop.ID, "user", e.now))
 
-	err = e.svc.Publish(ctx, site, res.Deploy.ID)
-	require.ErrorIs(t, err, ErrSiteDeleted)
-	require.ErrorIs(t, err, store.ErrNotFound, "a deleted site answers as an unknown one")
+	err = e.svc.Publish(ctx, e.user, drop, res.Deploy.ID)
+	require.ErrorIs(t, err, ErrDropDeleted)
+	require.ErrorIs(t, err, store.ErrNotFound, "a deleted drop answers as an unknown one")
 }
 
 // TestADraftThatFinishedIsNotCleanedUpAsAFailure is the ready status arriving on the failure path.
@@ -1503,7 +1497,7 @@ func TestADraftThatFinishedIsNotCleanedUpAsAFailure(t *testing.T) {
 
 	release := e.blob.Hold("")
 	body, n := zipBody(t, zfile{name: "index.html", body: "draft"})
-	res, err := e.svc.Create(ctx, Request{Principal: e.user, Slug: "lostack", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
+	res, err := e.svc.Create(ctx, Request{Type: store.TypeSite, Principal: e.user, Slug: "lostack", Retention: "30d", Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	// Armed once the pending row is written, so the flip's commit is the one whose acknowledgement
 	// is lost rather than Create's own insert.
@@ -1515,19 +1509,19 @@ func TestADraftThatFinishedIsNotCleanedUpAsAFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.DeployReady, dep.Status, "the flip committed; the row is not written back to failed")
 	require.Empty(t, dep.Error)
-	site, err := e.st.Sites().GetBySlug(ctx, "lostack")
+	drop, err := e.st.Drops().GetBySlug(ctx, "lostack")
 	require.NoError(t, err)
-	require.Nil(t, site.DeletedAt, "a site holding a draft is not an unpublished one to free")
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, res.Deploy.ID))
+	require.Nil(t, drop.DeletedAt, "a drop holding a draft is not an unpublished one to free")
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, res.Deploy.ID))
 	require.NoError(t, err, "the draft's objects are what a later Publish serves; nothing here may remove them")
 
 	// And the version really is publishable afterwards, which is the whole of what was at risk. The
 	// posed store goes first: every transaction on it reports an error whatever it committed, which
 	// would say nothing about this publish.
 	e.svc.Store = e.st
-	require.NoError(t, e.svc.Publish(ctx, site, res.Deploy.ID))
-	site, _ = e.st.Sites().GetBySlug(ctx, "lostack")
-	require.Equal(t, res.Deploy.ID, *site.CurrentDeployID)
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	drop, _ = e.st.Drops().GetBySlug(ctx, "lostack")
+	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID)
 }
 
 // TestDraftAndPublishingDeploysAreCountedApart pins the outcome the run reports to metrics. A draft
@@ -1542,10 +1536,10 @@ func TestDraftAndPublishingDeploysAreCountedApart(t *testing.T) {
 	_, err := e.create(t, e.user, "counted", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, err := e.st.Sites().GetBySlug(ctx, "counted")
+	drop, err := e.st.Drops().GetBySlug(ctx, "counted")
 	require.NoError(t, err)
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	_, err = e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
 	require.NoError(t, err)
 	e.svc.Wait()
 
@@ -1571,7 +1565,7 @@ func TestDraftAndPublishingDeploysAreCountedApart(t *testing.T) {
 // purge stamp it writes at the end. ClaimUnpurged leases the row and leaves its status alone, so a
 // version claimed for purging still reads as superseded or ready, and purged_at, which is the only
 // thing ErrVersionGone had to go on, is written after the objects are already deleted. Publishing in
-// that window pointed a site at an empty prefix and reported success.
+// that window pointed a drop at an empty prefix and reported success.
 //
 // The lease is claimed here the way the reaper claims it, through the store, because internal/reaper
 // imports this package and cannot be imported back.
@@ -1581,9 +1575,9 @@ func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
 	first, err := e.create(t, e.user, "claimed", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "claimed")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "claimed")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
@@ -1594,43 +1588,82 @@ func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, claimed, 1, "the reaper has to have claimed v1 for this to be about anything")
 	require.Equal(t, first.Deploy.ID, claimed[0].ID)
-	// And the pass gets as far as emptying the prefix before it stamps the row.
-	require.NoError(t, DeleteDeployObjects(ctx, e.blob, site.ID, first.Deploy.ID))
+	// A claim with no purge started yet is refused on the lease alone.
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+
+	// And the pass gets as far as emptying the prefix before it stamps purged_at, having stamped
+	// purging_at first, as internal/reaper's purgeDeploys does.
+	marked, err := e.st.Deploys().MarkPurging(ctx, first.Deploy.ID, later)
+	require.NoError(t, err)
+	require.True(t, marked)
+	require.NoError(t, DeleteDeployObjects(ctx, e.blob, drop.ID, first.Deploy.ID))
 	held, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeploySuperseded, held.Status, "the claim moves the lease and not the status")
 	require.Nil(t, held.PurgedAt, "and the stamp comes after the objects, which is the whole window")
+	require.NotNil(t, held.PurgingAt)
 
-	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrVersionGone)
-	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
 	v1, _ := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.Equal(t, store.DeploySuperseded, v1.Status, "and the claimed row was not written at all")
 	require.NotNil(t, v1.LeaseUntil, "the reaper's lease included")
 
-	// A lease that has lapsed is a claim nobody finished, and the version is publishable again.
+	// The pass dies there. Its lease lapses, and the version, half or wholly emptied, still refuses:
+	// purging_at outlives the lease, in Publish's read and in the statement that writes.
 	lapsed := later.Add(10 * time.Minute)
 	e.svc.Now = func() time.Time { return lapsed }
-	require.NoError(t, e.svc.Publish(ctx, site, first.Deploy.ID))
-	after, _ = e.st.Sites().Get(ctx, site.ID)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrMoved,
+		"a read that missed the stamp is refused by the write")
+	e.svc.Store = e.st
+	after, _ = e.st.Drops().Get(ctx, drop.ID)
+	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer never moved")
+}
+
+// TestALapsedClaimWithNoPurgeStartedIsPublishable is the other side: a claim whose pass never got as
+// far as stamping purging_at deleted nothing, so once its lease lapses the version is a kept version
+// like any other.
+func TestALapsedClaimWithNoPurgeStartedIsPublishable(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	first, err := e.create(t, e.user, "lapsed", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, _ := e.st.Drops().GetBySlug(ctx, "lapsed")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	later := e.now.Add(48 * time.Hour)
+	claimed, err := e.st.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded},
+		later, later, later.Add(5*time.Minute), 0, 10)
+	require.NoError(t, err)
+	require.Len(t, claimed, 1)
+
+	e.svc.Now = func() time.Time { return later.Add(10 * time.Minute) }
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
+	after, _ := e.st.Drops().Get(ctx, drop.ID)
 	require.Equal(t, first.Deploy.ID, *after.CurrentDeployID)
 }
 
 // TestPublishRefusalOfAClaimedVersionCannotBeRaced is the same refusal at the other end. The read
 // above cannot see a claim that commits after it, so the statement that writes carries the condition
-// too. The claim is posed rather than committed mid-transaction, because SQLite will not let
-// anything commit inside another transaction's; the Postgres half, where the claim really does land
-// in the gap, is TestAPublishRacingTheReapersClaim in interleaving_test.go.
+// too. The claim is posed rather than committed mid-transaction; the staged half, where the claim
+// really does land in the gap, is TestAPublishRacingTheReapersClaim in interleaving_test.go.
 func TestPublishRefusalOfAClaimedVersionCannotBeRaced(t *testing.T) {
 	e := newEnv(t, 4)
 	ctx := context.Background()
 	first, err := e.create(t, e.user, "raceclaim", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "raceclaim")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "raceclaim")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
@@ -1644,11 +1677,11 @@ func TestPublishRefusalOfAClaimedVersionCannotBeRaced(t *testing.T) {
 	// The list Publish decides from, posed to answer as it did before the claim: unleased, and the
 	// status the row still holds. Only the statement can refuse this one.
 	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
-	require.ErrorIs(t, e.svc.Publish(ctx, site, first.Deploy.ID), ErrMoved)
-	after, err := e.st.Sites().Get(ctx, site.ID)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrMoved)
+	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
-	rows, err := e.st.Deploys().ListBySite(ctx, site.ID)
+	rows, err := e.st.Deploys().ListByDrop(ctx, drop.ID)
 	require.NoError(t, err)
 	for _, d := range rows {
 		if d.ID == first.Deploy.ID {
@@ -1692,66 +1725,68 @@ type staleLeaseDeploys struct {
 	owner *staleLease
 }
 
-func (d *staleLeaseDeploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	rows, err := d.DeployRepo.ListBySite(ctx, siteID)
+func (d *staleLeaseDeploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
+	rows, err := d.DeployRepo.ListByDrop(ctx, dropID)
 	if err != nil {
 		return nil, err
 	}
 	for i := range rows {
 		if rows[i].ID == d.owner.id {
 			rows[i].LeaseUntil = nil
+			rows[i].PurgingAt = nil
 		}
 	}
 	return rows, nil
 }
 
-// staleSitePointer wraps a store whose first site read inside a transaction answers with a pointer
-// the row no longer holds. That is a flip's own site read once a publish has committed between it
+// staleDropPointer wraps a store whose first drop read inside a transaction answers with a pointer
+// the row no longer holds. That is a flip's own drop read once a publish has committed between it
 // and the deploy list that follows, and only the first read is posed, so the one swap makes after
 // its pointer write still reads the real row.
 //
-// Posing it is what makes the case hermetic, and the interleaving it stands in for is driven for
-// real in TestAFlipRecoversFromAPublishThatCommittedInsideIt, against the driver where a read takes
-// no row lock. So this test states the expectation and that one establishes it is reachable, which
-// is the division lifecycletest.StaleDeploy describes for a posed deploy read. Keeping both is
-// worth it here because the driven one needs a backend and this one does not, and the rule they
-// share is the one that decides whether a user's upload survives somebody else publishing first.
-type staleSitePointer struct {
+// Posing it is what makes the case deterministic, and the interleaving it stands in for is driven
+// for real in TestAFlipRecoversFromAPublishThatCommittedInsideIt, with a READ COMMITTED re-read
+// that takes no row lock. So this test states the expectation and that one establishes it is
+// reachable, which is the division lifecycletest.StaleDeploy describes for a posed deploy read.
+// Keeping both is worth it here because this one is deterministic and the driven one rests on a
+// Gap's timing, and the rule they share is the one that decides whether a user's upload survives
+// somebody else publishing first.
+type staleDropPointer struct {
 	store.Store
 	pointer *string
 	posed   *atomic.Int32
 	inTx    bool
 }
 
-// Sites poses only inside a transaction, because that is where the flip's read is. Redeploy's
+// Drops poses only inside a transaction, because that is where the flip's read is. Redeploy's
 // pre-flight reads the row outside one, and posing that would refuse the deploy for a different
 // reason and prove nothing.
-func (s *staleSitePointer) Sites() store.SiteRepo {
+func (s *staleDropPointer) Drops() store.DropRepo {
 	if !s.inTx {
-		return s.Store.Sites()
+		return s.Store.Drops()
 	}
-	return &staleSitePointerSites{SiteRepo: s.Store.Sites(), owner: s}
+	return &staleDropPointerDrops{DropRepo: s.Store.Drops(), owner: s}
 }
 
-func (s *staleSitePointer) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+func (s *staleDropPointer) Tx(ctx context.Context, fn func(tx store.Store) error) error {
 	return s.Store.Tx(ctx, func(tx store.Store) error {
-		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+		return fn(&staleDropPointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
 	})
 }
 
-func (s *staleSitePointer) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+func (s *staleDropPointer) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
 	return s.Store.Savepoint(ctx, func(tx store.Store) error {
-		return fn(&staleSitePointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
+		return fn(&staleDropPointer{Store: tx, pointer: s.pointer, posed: s.posed, inTx: true})
 	})
 }
 
-type staleSitePointerSites struct {
-	store.SiteRepo
-	owner *staleSitePointer
+type staleDropPointerDrops struct {
+	store.DropRepo
+	owner *staleDropPointer
 }
 
-func (r *staleSitePointerSites) Get(ctx context.Context, id string) (*store.Site, error) {
-	got, err := r.SiteRepo.Get(ctx, id)
+func (r *staleDropPointerDrops) Get(ctx context.Context, id string) (*store.Drop, error) {
+	got, err := r.DropRepo.Get(ctx, id)
 	// Only the first in-transaction read is posed: swap makes another after its pointer write, to
 	// recompute the retention window, and that one has to see the real row.
 	if err != nil || r.owner.posed.Add(1) != 1 {
@@ -1763,10 +1798,10 @@ func (r *staleSitePointerSites) Get(ctx context.Context, id string) (*store.Site
 }
 
 // TestAFlipWithAStalePointerStillPublishes is the regression the pointer condition must not cause,
-// stated hermetically. swap takes what it expects the pointer to be from its own deploy list and not
-// from the site row its caller read, because those two reads are not the same moment: a flip reads
-// the site row, then the deploy rows, and a publish committing in between leaves it holding a
-// pointer that names a deploy which is superseded now. That publish is driven for real in
+// stated with a posed read. swap takes what it expects the pointer to be from its own deploy list
+// and not from the drop row its caller read, because those two reads are not the same moment: a
+// flip reads the drop row, then the deploy rows, and a publish committing in between leaves it
+// holding a pointer that names a deploy which is superseded now. That publish is driven for real in
 // TestAFlipRecoversFromAPublishThatCommittedInsideIt.
 //
 // For a publish, being refused there is a retry. For a flip it is a failed upload, because run
@@ -1780,30 +1815,30 @@ func TestAFlipWithAStalePointerStillPublishes(t *testing.T) {
 	first, err := e.create(t, e.user, "stalepointer", "30d", zfile{name: "index.html", body: "v1"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	site, _ := e.st.Sites().GetBySlug(ctx, "stalepointer")
+	drop, _ := e.st.Drops().GetBySlug(ctx, "stalepointer")
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
-	second, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
 
-	// The flip's site read says the site still points at v1, which is what it would have said had it
+	// The flip's drop read says the drop still points at v1, which is what it would have said had it
 	// been made before the publication that moved the pointer to v2.
 	var posed atomic.Int32
-	e.svc.Store = &staleSitePointer{Store: e.st, pointer: &first.Deploy.ID, posed: &posed}
+	e.svc.Store = &staleDropPointer{Store: e.st, pointer: &first.Deploy.ID, posed: &posed}
 	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
-	third, err := e.svc.Redeploy(ctx, site, Request{Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	third, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	require.GreaterOrEqual(t, posed.Load(), int32(1), "the flip's site read has to have been posed for this to be about anything")
+	require.GreaterOrEqual(t, posed.Load(), int32(1), "the flip's drop read has to have been posed for this to be about anything")
 
 	done, err := e.st.Deploys().Get(ctx, third.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeployLive, done.Status, "an upload does not fail because somebody else published first")
 	require.Empty(t, done.Error)
-	_, err = e.blob.Head(ctx, ManifestKey(site.ID, third.Deploy.ID))
+	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, third.Deploy.ID))
 	require.NoError(t, err, "and nothing deleted the objects it had just written")
 
-	after, err := e.st.Sites().Get(ctx, site.ID)
+	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Equal(t, third.Deploy.ID, *after.CurrentDeployID)
 	v2, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
@@ -1813,4 +1848,548 @@ func TestAFlipWithAStalePointerStillPublishes(t *testing.T) {
 	v1, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
 	require.NoError(t, err)
 	require.Equal(t, store.DeploySuperseded, v1.Status)
+}
+
+// storeDrivers is the one driver every test in this file runs on. It stays a table so a second
+// driver, if there is ever one, is one more row rather than a rewrite of every test.
+var storeDrivers = []struct {
+	name string
+	open func(*testing.T) store.Store
+}{
+	{"postgres", lifecycletest.Postgres},
+}
+
+// member creates a second member in e's store, with an id unique to the environment for the reason
+// newEnvOn gives its own.
+func member(t *testing.T, e *env, email string) auth.Principal {
+	t.Helper()
+	u := &store.User{ID: ulid.Make().String(), Email: email, Name: email, CreatedAt: e.now, LastLoginAt: e.now}
+	require.NoError(t, e.st.Users().Create(context.Background(), u))
+	return auth.Principal{UserID: u.ID, Email: u.Email, Kind: auth.KindSession}
+}
+
+func (e *env) redeploy(t *testing.T, p auth.Principal, drop *store.Drop, draft bool, files ...zfile) (*Result, error) {
+	body, n := zipBody(t, files...)
+	return e.svc.Redeploy(context.Background(), drop, Request{Type: store.TypeSite, Principal: p, Body: body, ContentLength: n, Source: "api", Draft: draft})
+}
+
+func (e *env) draft(t *testing.T, p auth.Principal, slugName string, files ...zfile) (*Result, error) {
+	body, n := zipBody(t, files...)
+	return e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: p, Slug: slugName, Retention: "7d", Body: body, ContentLength: n, Source: "api", Draft: true})
+}
+
+// requireQuotaRefusal asserts err is the storage quota's refusal and carries the two numbers the 403
+// names.
+func requireQuotaRefusal(t *testing.T, err error, limit, used int64) {
+	t.Helper()
+	require.ErrorIs(t, err, ErrByteQuota)
+	var qe *QuotaError
+	require.ErrorAs(t, err, &qe)
+	require.Equal(t, &QuotaError{Limit: limit, Used: used}, qe)
+}
+
+func TestByteQuotaRefusesADeclaredTotalOverTheBudget(t *testing.T) {
+	for _, drv := range storeDrivers {
+		t.Run(drv.name, func(t *testing.T) {
+			e := newEnvOn(t, drv.open(t), 4)
+			ctx := context.Background()
+			e.svc.MaxLiveBytesPerUser = 300
+			e.svc.MaxDropsPerUser = 0
+			// 200 bytes live, then a second drop declaring 150 more: 350 > 300.
+			_, err := e.create(t, e.user, "first", "7d", zfile{name: "index.html", body: strings.Repeat("a", 200)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			_, err = e.create(t, e.user, "second", "7d", zfile{name: "index.html", body: strings.Repeat("b", 150)})
+			requireQuotaRefusal(t, err, 300, 200)
+			_, err = e.st.Drops().GetBySlug(ctx, "second")
+			require.ErrorIs(t, err, store.ErrNotFound, "a refused upload leaves no row behind")
+
+			// Exactly the rest of the quota fits.
+			_, err = e.create(t, e.user, "second", "7d", zfile{name: "index.html", body: strings.Repeat("b", 100)})
+			require.NoError(t, err)
+			e.svc.Wait()
+
+			// A redeploy of the first drop to 200 bytes is within budget, because its own 200 no
+			// longer count; to 201 it is not.
+			drop, err := e.st.Drops().GetBySlug(ctx, "first")
+			require.NoError(t, err)
+			_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: strings.Repeat("c", 201)})
+			requireQuotaRefusal(t, err, 300, 100)
+			res, err := e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: strings.Repeat("c", 200)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			d, err := e.st.Deploys().Get(ctx, res.Deploy.ID)
+			require.NoError(t, err)
+			require.Equal(t, store.DeployLive, d.Status)
+
+			// A full quota refuses before the body is read, and an admin is exempt.
+			_, err = e.create(t, e.user, "third", "7d", zfile{name: "index.html", body: "x"})
+			requireQuotaRefusal(t, err, 300, 300)
+			_, err = e.create(t, e.admin, "admins", "7d", zfile{name: "index.html", body: strings.Repeat("d", 500)})
+			require.NoError(t, err, "admins are exempt")
+			e.svc.Wait()
+		})
+	}
+}
+
+func TestByteQuotaReservesAnUploadInFlight(t *testing.T) {
+	for _, drv := range storeDrivers {
+		t.Run(drv.name, func(t *testing.T) {
+			e := newEnvOn(t, drv.open(t), 4)
+			ctx := context.Background()
+			e.svc.MaxLiveBytesPerUser = 300
+			release := e.blob.Hold("")
+			held, err := e.create(t, e.user, "held", "7d", zfile{name: "index.html", body: strings.Repeat("a", 200)})
+			require.NoError(t, err)
+			require.NoError(t, e.blob.Arrived(ctx))
+			dep, err := e.st.Deploys().Get(ctx, held.Deploy.ID)
+			require.NoError(t, err)
+			require.Equal(t, int64(200), dep.ReservedBytes, "a publishing upload reserves its declared total")
+
+			// The upload is not live yet, and its 200 bytes are held against the quota all the same.
+			_, err = e.create(t, e.user, "second", "7d", zfile{name: "index.html", body: strings.Repeat("b", 150)})
+			requireQuotaRefusal(t, err, 300, 200)
+
+			release()
+			e.svc.Wait()
+			// Once it is live the same bytes count once, as the current deploy's.
+			_, err = e.create(t, e.user, "second", "7d", zfile{name: "index.html", body: strings.Repeat("b", 101)})
+			requireQuotaRefusal(t, err, 300, 200)
+			_, err = e.create(t, e.user, "second", "7d", zfile{name: "index.html", body: strings.Repeat("b", 100)})
+			require.NoError(t, err)
+			e.svc.Wait()
+		})
+	}
+}
+
+// Drafts make nothing live, so an upload of one is never charged and reserves nothing; publishing
+// one, or rolling back to a kept version, is what makes bytes live, and that is checked instead.
+func TestByteQuotaChargesAPublishAndNotADraft(t *testing.T) {
+	for _, drv := range storeDrivers {
+		t.Run(drv.name, func(t *testing.T) {
+			e := newEnvOn(t, drv.open(t), 4)
+			ctx := context.Background()
+			e.svc.MaxLiveBytesPerUser = 300
+			e.svc.MaxDropsPerUser = 0
+			// "roll" has a kept version of 250 behind a live one of 50; "other" holds 200 live.
+			big, err := e.create(t, e.user, "roll", "7d", zfile{name: "index.html", body: strings.Repeat("a", 250)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			drop, err := e.st.Drops().GetBySlug(ctx, "roll")
+			require.NoError(t, err)
+			_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: strings.Repeat("b", 50)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			_, err = e.create(t, e.user, "other", "7d", zfile{name: "index.html", body: strings.Repeat("c", 200)})
+			require.NoError(t, err)
+			e.svc.Wait()
+
+			// Rolling back makes 250 live beside the other drop's 200: 450 > 300. The live 50 it
+			// replaces does not count.
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, big.Deploy.ID), 300, 200)
+			require.NoError(t, e.svc.Publish(ctx, e.admin, drop, big.Deploy.ID), "admins are exempt")
+
+			// A draft of 280 bytes is admitted with 250 + 200 already live, and holds nothing.
+			draft, err := e.redeploy(t, e.user, drop, true, zfile{name: "index.html", body: strings.Repeat("d", 280)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			dep, err := e.st.Deploys().Get(ctx, draft.Deploy.ID)
+			require.NoError(t, err)
+			require.Equal(t, store.DeployReady, dep.Status)
+			require.Zero(t, dep.ReservedBytes, "a draft reserves nothing")
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, draft.Deploy.ID), 300, 200)
+
+			// A new drop's first draft is admitted by the same rule, with the quota already past, and
+			// its publish is refused.
+			nd, err := e.draft(t, e.user, "fresh", zfile{name: "index.html", body: strings.Repeat("e", 100)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			fresh, err := e.st.Drops().GetBySlug(ctx, "fresh")
+			require.NoError(t, err)
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, fresh, nd.Deploy.ID), 300, 450)
+			fresh, err = e.st.Drops().Get(ctx, fresh.ID)
+			require.NoError(t, err)
+			require.Nil(t, fresh.CurrentDeployID, "a refused publish moves nothing")
+		})
+	}
+}
+
+func TestAMembersOwnLimitsWin(t *testing.T) {
+	for _, drv := range storeDrivers {
+		t.Run(drv.name, func(t *testing.T) {
+			e := newEnvOn(t, drv.open(t), 4)
+			ctx := context.Background()
+			e.svc.MaxLiveBytesPerUser = 100
+			e.svc.MaxDropsPerUser = 1
+			big, three := int64(10_000), 3
+			require.NoError(t, e.st.Quotas().Set(ctx, &store.Quota{UserID: e.user.UserID, MaxDrops: &three, MaxLiveBytes: &big}))
+			_, err := e.create(t, e.user, "roomy", "7d", zfile{name: "index.html", body: strings.Repeat("a", 500)})
+			require.NoError(t, err, "the member's own 10000 bytes outrank the instance's 100")
+			e.svc.Wait()
+			_, err = e.create(t, e.user, "two", "7d", zfile{name: "index.html", body: "x"})
+			require.NoError(t, err, "the member's own 3 drops outrank the instance's 1")
+			e.svc.Wait()
+
+			// A member with no limits of their own gets the instance's quota, and an own limit of zero is unlimited.
+			bob := member(t, e, "bob@example.com")
+			_, err = e.create(t, bob, "bobs", "7d", zfile{name: "index.html", body: strings.Repeat("b", 500)})
+			requireQuotaRefusal(t, err, 100, 0)
+			zero := int64(0)
+			require.NoError(t, e.st.Quotas().Set(ctx, &store.Quota{UserID: bob.UserID, MaxLiveBytes: &zero}))
+			_, err = e.create(t, bob, "bobs", "7d", zfile{name: "index.html", body: strings.Repeat("b", 500)})
+			require.NoError(t, err)
+			e.svc.Wait()
+		})
+	}
+}
+
+func TestDeleteRefusesAPendingDeployAndFreesTheSlug(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	release := e.blob.Hold("")
+	res, err := e.create(t, e.user, "gone", "7d", zfile{name: "index.html", body: "x"})
+	require.NoError(t, err)
+	require.NoError(t, e.blob.Arrived(ctx))
+	var changed []string
+	e.svc.OnChange = func(s string) { changed = append(changed, s) }
+	require.ErrorIs(t, e.svc.Delete(ctx, res.Drop), ErrPending, "the first deploy is still running")
+	require.Empty(t, changed, "a refused delete changes nothing")
+	release()
+	e.svc.Wait()
+
+	changed = nil
+	require.NoError(t, e.svc.Delete(ctx, res.Drop))
+	require.Equal(t, []string{"gone"}, changed)
+	_, err = e.st.Drops().GetBySlug(ctx, "gone")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	row, err := e.st.Drops().Get(ctx, res.Drop.ID)
+	require.NoError(t, err)
+	require.NotNil(t, row.DeletedAt, "a soft delete: the row stays for the reaper to purge")
+	require.Equal(t, store.ReasonDeleted, row.DeletedReason)
+
+	// The slug is free at once.
+	_, err = e.create(t, e.user, "gone", "7d", zfile{name: "index.html", body: "y"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.ErrorIs(t, e.svc.Delete(ctx, res.Drop), store.ErrNotFound, "a drop already deleted is not deleted twice")
+}
+
+// createTyped is a create whose type the test chooses, empty included.
+func (e *env) createTyped(t *testing.T, typ, slugName string) (*Result, error) {
+	body, n := zipBody(t, zfile{name: "index.html", body: "<h1>"})
+	return e.svc.Create(context.Background(), Request{Principal: e.user, Type: typ, Slug: slugName, Body: body, ContentLength: n, Source: "api"})
+}
+
+// redeployTyped is a redeploy that names a type, as a client copying its create call would.
+func (e *env) redeployTyped(t *testing.T, d *store.Drop, typ string) (*Result, error) {
+	body, n := zipBody(t, zfile{name: "index.html", body: "<h2>"})
+	return e.svc.Redeploy(context.Background(), d, Request{Principal: e.user, Type: typ, Body: body, ContentLength: n, Source: "api"})
+}
+
+func TestCreateRequiresAKnownType(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.createTyped(t, "", "untyped")
+	require.ErrorIs(t, err, ErrUnknownType)
+	_, err = e.createTyped(t, "bogus", "unknown")
+	require.ErrorIs(t, err, ErrUnknownType)
+	_, err = e.st.Drops().GetBySlug(context.Background(), "untyped")
+	require.ErrorIs(t, err, store.ErrNotFound, "a refused type writes nothing")
+}
+
+func TestCreateStoresTheType(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.createTyped(t, store.TypeSite, "typed")
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.Equal(t, store.TypeSite, res.Drop.Type)
+	got, err := e.st.Drops().GetBySlug(context.Background(), "typed")
+	require.NoError(t, err)
+	require.Equal(t, store.TypeSite, got.Type)
+}
+
+func TestRedeployRefusesADifferentType(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.createTyped(t, store.TypeSite, "fixed")
+	require.NoError(t, err)
+	e.svc.Wait()
+
+	_, err = e.redeployTyped(t, res.Drop, "bogus")
+	require.ErrorIs(t, err, ErrUnknownType, "a type the instance does not know is unknown, not a change")
+
+	// With a type registered for this test, naming it is a change of type, refused before anything
+	// is written.
+	saved := store.Types
+	store.Types = []string{store.TypeSite, "testonly"}
+	t.Cleanup(func() { store.Types = saved })
+	_, err = e.redeployTyped(t, res.Drop, "testonly")
+	require.ErrorIs(t, err, ErrTypeMismatch)
+	store.Types = saved
+
+	_, err = e.redeployTyped(t, res.Drop, store.TypeSite)
+	require.NoError(t, err, "the drop's own type is accepted and changes nothing")
+	e.svc.Wait()
+
+	_, err = e.redeployTyped(t, res.Drop, "")
+	require.NoError(t, err, "a redeploy needs no type")
+	e.svc.Wait()
+}
+
+// TestAnEditorsDeployIsChargedToTheOwner: an editor deploys into the owner's drop, so the owner's
+// storage quota decides, never the editor's own (design 2026-10-04 section 8).
+func TestAnEditorsDeployIsChargedToTheOwner(t *testing.T) {
+	for _, drv := range storeDrivers {
+		t.Run(drv.name, func(t *testing.T) {
+			e := newEnvOn(t, drv.open(t), 4)
+			ctx := context.Background()
+			e.svc.MaxLiveBytesPerUser = 0
+			ownerCap := int64(300)
+			require.NoError(t, e.st.Quotas().Set(ctx, &store.Quota{UserID: e.user.UserID, MaxLiveBytes: &ownerCap}))
+			_, err := e.create(t, e.user, "shared", "7d", zfile{name: "index.html", body: strings.Repeat("a", 200)})
+			require.NoError(t, err)
+			e.svc.Wait()
+
+			ed := member(t, e, "editor@example.com")
+			drop, err := e.st.Drops().GetBySlug(ctx, "shared")
+			require.NoError(t, err)
+			require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{DropID: drop.ID, Email: ed.Email, Role: store.RoleEditor, AddedBy: e.user.UserID, AddedAt: e.now}))
+			// The editor's own quota is tiny: if it were the one consulted, every upload below would fail.
+			tiny := int64(10)
+			require.NoError(t, e.st.Quotas().Set(ctx, &store.Quota{UserID: ed.UserID, MaxLiveBytes: &tiny}))
+
+			_, err = e.redeploy(t, ed, drop, false, zfile{name: "index.html", body: strings.Repeat("b", 301)})
+			requireQuotaRefusal(t, err, 300, 0)
+			_, err = e.redeploy(t, ed, drop, false, zfile{name: "index.html", body: strings.Repeat("b", 300)})
+			require.NoError(t, err, "within the owner's quota, whatever the editor's own is")
+			e.svc.Wait()
+
+			// A publish by the editor is checked against the owner's quota too: a 301-byte draft is kept,
+			// and making it live is refused; a 300-byte one goes live.
+			big, err := e.redeploy(t, ed, drop, true, zfile{name: "index.html", body: strings.Repeat("c", 301)})
+			require.NoError(t, err, "a draft is never charged")
+			e.svc.Wait()
+			requireQuotaRefusal(t, e.svc.Publish(ctx, ed, drop, big.Deploy.ID), 300, 0)
+			fits, err := e.redeploy(t, ed, drop, true, zfile{name: "index.html", body: strings.Repeat("d", 300)})
+			require.NoError(t, err)
+			e.svc.Wait()
+			require.NoError(t, e.svc.Publish(ctx, ed, drop, fits.Deploy.ID), "the owner's quota, not the editor's")
+
+			viewer := member(t, e, "viewer@example.com")
+			require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{DropID: drop.ID, Email: viewer.Email, AddedBy: e.user.UserID, AddedAt: e.now}))
+			_, err = e.redeploy(t, viewer, drop, false, zfile{name: "index.html", body: "x"})
+			require.ErrorIs(t, err, ErrForbidden, "a viewer does not deploy")
+		})
+	}
+}
+
+// TestPrivateIsAVisibility: private is the third value (design 2026-10-18 section 4), and a word
+// that is none of the three is refused with the sentence naming all three.
+func TestPrivateIsAVisibility(t *testing.T) {
+	e := newEnv(t, 4)
+	body, n := zipBody(t, zfile{name: "index.html", body: "x"})
+	res, err := e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.user, Slug: "own-eyes", Visibility: "private", Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	require.Equal(t, store.VisibilityPrivate, res.Drop.Visibility)
+	e.svc.Wait()
+	require.NoError(t, CheckVisibility(store.VisibilityRestricted))
+	require.NoError(t, CheckVisibility(store.VisibilityPublic))
+	require.NoError(t, CheckVisibility(store.VisibilityPrivate))
+	require.ErrorIs(t, CheckVisibility("friends"), ErrInvalidVisibility)
+	require.Contains(t, CheckVisibility("friends").Error(), "public, restricted or private")
+}
+
+const pageWithMeta = `<!doctype html><html><head><title>Lunch vote</title><meta name="description" content="Where we eat on Friday"></head><body></body></html>`
+
+func (e *env) createNamed(t *testing.T, slugName string, name *string, files ...zfile) (*Result, error) {
+	body, n := zipBody(t, files...)
+	return e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.user, Slug: slugName, Name: name, Body: body, ContentLength: n, Source: "api"})
+}
+
+// The page's title and description name a drop that nobody has named (design 2026-10-18 section 2).
+func TestCreateFillsNameAndDescriptionFromThePage(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.user, "meta", "", zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "meta")
+	require.NoError(t, err)
+	require.Equal(t, "Lunch vote", *drop.Name)
+	require.Equal(t, "Where we eat on Friday", *drop.Description)
+	m := e.manifest(t, drop.ID, res.Deploy.ID)
+	require.Equal(t, "Lunch vote", m.Title)
+	require.Equal(t, "Where we eat on Friday", m.Description)
+}
+
+func TestCreateWithNameKeepsItOverThePage(t *testing.T) {
+	e := newEnv(t, 4)
+	name := "Team lunch"
+	_, err := e.createNamed(t, "named", &name, zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "named")
+	require.NoError(t, err)
+	require.Equal(t, "Team lunch", *drop.Name)
+	require.Equal(t, "Where we eat on Friday", *drop.Description, "the description still comes from the page")
+}
+
+func TestCreateWithEmptyNameMeansNone(t *testing.T) {
+	e := newEnv(t, 4)
+	none := ""
+	_, err := e.createNamed(t, "none", &none, zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "none")
+	require.NoError(t, err)
+	require.Equal(t, "", *drop.Name)
+	_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err = e.st.Drops().GetBySlug(context.Background(), "none")
+	require.NoError(t, err)
+	require.Equal(t, "", *drop.Name, "none stays none across versions")
+}
+
+func TestRedeployFillsOnlyWhatIsEmpty(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.create(t, e.user, "later", "", zfile{name: "index.html", body: "<h1>no title</h1>"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "later")
+	require.NoError(t, err)
+	require.Nil(t, drop.Name)
+	_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err = e.st.Drops().GetBySlug(context.Background(), "later")
+	require.NoError(t, err)
+	require.Equal(t, "Lunch vote", *drop.Name)
+	_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: "<title>Changed</title>"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err = e.st.Drops().GetBySlug(context.Background(), "later")
+	require.NoError(t, err)
+	require.Equal(t, "Lunch vote", *drop.Name, "a later version never overwrites")
+}
+
+func TestADraftDoesNotFillTheName(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.draft(t, e.user, "draft-name", zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "draft-name")
+	require.NoError(t, err)
+	require.Nil(t, drop.Name, "a version that is not live names nothing")
+}
+
+func TestAPageWithoutAnIndexLeavesTheNameNull(t *testing.T) {
+	e := newEnv(t, 4)
+	_, err := e.create(t, e.user, "noindex", "", zfile{name: "about.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "noindex")
+	require.NoError(t, err)
+	require.Nil(t, drop.Name)
+	require.Nil(t, drop.Description)
+}
+
+// manifest reads a deploy's manifest back from blob storage.
+func (e *env) manifest(t *testing.T, dropID, deployID string) *Manifest {
+	t.Helper()
+	o, err := e.blob.Get(context.Background(), ManifestKey(dropID, deployID), blob.GetOptions{})
+	require.NoError(t, err)
+	defer func() { _ = o.Body.Close() }()
+	var m Manifest
+	require.NoError(t, json.NewDecoder(o.Body).Decode(&m))
+	return &m
+}
+
+// A version made live by Publish names the drop as a flip would: the dashboard uploads every new
+// version as a draft, so this is the path a drop that exists today gets its name on.
+func TestPublishFillsTheNameFromTheVersionPage(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.draft(t, e.user, "draft-named", zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	ctx := context.Background()
+	drop, err := e.st.Drops().GetBySlug(ctx, "draft-named")
+	require.NoError(t, err)
+	require.Nil(t, drop.Name, "a draft names nothing")
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	drop, err = e.st.Drops().GetBySlug(ctx, "draft-named")
+	require.NoError(t, err)
+	require.Equal(t, "Lunch vote", *drop.Name)
+	require.Equal(t, "Where we eat on Friday", *drop.Description)
+}
+
+// failingFill is a store whose name fill always fails, inside transactions too.
+type failingFill struct{ store.Store }
+
+func (s *failingFill) Drops() store.DropRepo { return &failingFillDrops{DropRepo: s.Store.Drops()} }
+func (s *failingFill) Tx(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Tx(ctx, func(tx store.Store) error { return fn(&failingFill{Store: tx}) })
+}
+func (s *failingFill) Savepoint(ctx context.Context, fn func(tx store.Store) error) error {
+	return s.Store.Savepoint(ctx, func(tx store.Store) error { return fn(&failingFill{Store: tx}) })
+}
+
+type failingFillDrops struct{ store.DropRepo }
+
+func (d *failingFillDrops) FillNameDescription(context.Context, string, string, string, time.Time) error {
+	return errors.New("posed: the fill failed")
+}
+
+// A name is not worth a go-live: a fill that fails leaves the version live and the name unset,
+// on a flip as on a Publish (design 2026-10-18 section 2).
+func TestAFailedNameFillDoesNotFailTheGoLive(t *testing.T) {
+	e := newEnv(t, 4)
+	e.svc.Store = &failingFill{Store: e.st}
+	res, err := e.create(t, e.user, "fill-fails", "", zfile{name: "index.html", body: pageWithMeta})
+	require.NoError(t, err)
+	e.svc.Wait()
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployLive, d.Status, "the version went live")
+	drop, err := e.st.Drops().GetBySlug(context.Background(), "fill-fails")
+	require.NoError(t, err)
+	require.Nil(t, drop.Name)
+}
+
+// Private is read everywhere from this release but written only once an operator turns it on, so
+// a replica still on the release before, which reads private as restricted, never meets a private
+// row during a rolling upgrade (docs/deployment.md, the N-1 rule).
+func TestPrivateIsRefusedUntilItIsTurnedOn(t *testing.T) {
+	e := newEnv(t, 4)
+	e.svc.AllowPrivate = false
+	body, n := zipBody(t, zfile{name: "index.html", body: "x"})
+	_, err := e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.user, Slug: "not-yet", Visibility: "private", Body: body, ContentLength: n, Source: "api"})
+	require.ErrorIs(t, err, ErrInvalidVisibility)
+	require.ErrorIs(t, err, ErrPrivateOff)
+	require.Contains(t, err.Error(), "visibility.allowPrivate")
+	require.NoError(t, e.svc.CheckVisibility(store.VisibilityRestricted))
+	e.svc.AllowPrivate = true
+	require.NoError(t, e.svc.CheckVisibility(store.VisibilityPrivate))
+}
+
+// A version that starts serving is told, so its queries are re-checked (grants addendum 5): a
+// deploy going live or ready, and a publish.
+func TestAServingChangeIsTold(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	var told []string
+	e.svc.OnServingChange = func(dropID string) { told = append(told, dropID) }
+	first, err := e.create(t, e.user, "told", "30d", zfile{name: "index.html", body: "v1"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, _ := e.st.Drops().GetBySlug(ctx, "told")
+	require.Equal(t, []string{drop.ID}, told, "a deploy going live")
+	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.Len(t, told, 2, "a draft serves its queries on preview too (review of G3-G4)")
+	body, n = zipBody(t, zfile{name: "index.html", body: "v3"})
+	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
+	require.Equal(t, []string{drop.ID, drop.ID, drop.ID, drop.ID}, told, "and a publish")
 }

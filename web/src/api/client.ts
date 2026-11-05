@@ -32,7 +32,7 @@ function problemFrom(text: string, status: number, statusText: string): Problem 
   try {
     const p = JSON.parse(text) as Partial<Problem>
     if (typeof p.title === 'string') {
-      return { type: p.type ?? 'about:blank', title: p.title, status: p.status ?? status, detail: p.detail, instance: p.instance }
+      return { type: p.type ?? 'about:blank', title: p.title, status: p.status ?? status, detail: p.detail, instance: p.instance, ...(Array.isArray(p.drops) ? { drops: p.drops } : {}) }
     }
   } catch {
     // not JSON: a proxy or gateway answered
@@ -58,7 +58,7 @@ export type JsonInit = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; b
  *
  * The other half of that rule is the media type, and it belongs to the method rather than to the
  * body. internal/auth/middleware.go refuses a POST, PUT or PATCH from a session whose Content-Type is
- * not application/json or application/zip, and it does so whether or not there is anything to send,
+ * not application/json, application/zip, application/x-ndjson or an image type, and it does so whether or not there is anything to send,
  * so declaring it only when there is a body answers a bodyless POST with a 415. Publishing a version
  * is exactly such a request: the deploy is named in the path and there is nothing to put in a body.
  * Sending an empty JSON object instead would satisfy the rule and misdescribe the request, so the
@@ -93,7 +93,7 @@ export type UploadOptions = { path: string; body: Blob; onProgress?: (sent: numb
  *
  * `accepted` separates the one case that is not in doubt. A 202 whose body could not be read is an
  * explicit acceptance: the server writes that status only after the rows are committed, so the deploy
- * exists and is being published, and what was lost is only the id and the site that came with it.
+ * exists and is being published, and what was lost is only the id and the drop that came with it.
  * Everything else, a transport failure and a cancel after the body was fully sent, leaves even that
  * open.
  *

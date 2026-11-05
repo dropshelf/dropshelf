@@ -44,13 +44,13 @@ func Run(t *testing.T, open Opener) {
 
 	t.Run("PutGetHead", func(t *testing.T) {
 		s := open(t)
-		put(t, s, "sites/a/b/index.html", "<h1>hi</h1>", "text/html; charset=utf-8")
-		o, err := s.Get(ctx, "sites/a/b/index.html", blob.GetOptions{})
+		put(t, s, "drops/a/b/index.html", "<h1>hi</h1>", "text/html; charset=utf-8")
+		o, err := s.Get(ctx, "drops/a/b/index.html", blob.GetOptions{})
 		require.NoError(t, err)
 		require.Equal(t, "<h1>hi</h1>", readAll(t, o))
 		require.Equal(t, int64(11), o.Size)
 		require.Equal(t, "text/html; charset=utf-8", o.ContentType)
-		h, err := s.Head(ctx, "sites/a/b/index.html")
+		h, err := s.Head(ctx, "drops/a/b/index.html")
 		require.NoError(t, err)
 		require.Equal(t, int64(11), h.Size)
 		require.Equal(t, "text/html; charset=utf-8", h.ContentType)
@@ -117,33 +117,33 @@ func Run(t *testing.T, open Opener) {
 		s := open(t)
 		var keys []string
 		for i := 0; i < 1200; i++ {
-			k := fmt.Sprintf("sites/s1/d1/f%04d.txt", i)
+			k := fmt.Sprintf("drops/s1/d1/f%04d.txt", i)
 			keys = append(keys, k)
 			put(t, s, k, "x", "text/plain")
 		}
-		put(t, s, "sites/s1/d2/other.txt", "y", "text/plain")
-		put(t, s, "sites/s2/d1/f.txt", "z", "text/plain")
+		put(t, s, "drops/s1/d2/other.txt", "y", "text/plain")
+		put(t, s, "drops/s2/d1/f.txt", "z", "text/plain")
 
 		var listed []string
-		require.NoError(t, s.List(ctx, "sites/s1/d1/", func(i blob.Info) error {
+		require.NoError(t, s.List(ctx, "drops/s1/d1/", func(i blob.Info) error {
 			listed = append(listed, i.Key)
 			return nil
 		}))
 		require.Len(t, listed, 1200)
-		require.Contains(t, listed, "sites/s1/d1/f0000.txt")
+		require.Contains(t, listed, "drops/s1/d1/f0000.txt")
 
 		under := 0
-		require.NoError(t, s.List(ctx, "sites/s1/", func(blob.Info) error { under++; return nil }))
+		require.NoError(t, s.List(ctx, "drops/s1/", func(blob.Info) error { under++; return nil }))
 		require.Equal(t, 1201, under)
 
 		stop := errors.New("stop")
-		require.ErrorIs(t, s.List(ctx, "sites/", func(blob.Info) error { return stop }), stop, "callback errors propagate")
+		require.ErrorIs(t, s.List(ctx, "drops/", func(blob.Info) error { return stop }), stop, "callback errors propagate")
 
 		require.NoError(t, s.Delete(ctx, keys), "1200 keys in one call, drivers batch internally")
 		var left int
-		require.NoError(t, s.List(ctx, "sites/s1/d1/", func(blob.Info) error { left++; return nil }))
+		require.NoError(t, s.List(ctx, "drops/s1/d1/", func(blob.Info) error { left++; return nil }))
 		require.Equal(t, 0, left)
-		_, err := s.Head(ctx, "sites/s1/d2/other.txt")
+		_, err := s.Head(ctx, "drops/s1/d2/other.txt")
 		require.NoError(t, err, "sibling prefix untouched")
 	})
 

@@ -25,7 +25,7 @@ func logOr(l *slog.Logger) *slog.Logger {
 // is usually a client that went away mid-request. Reporting each of those at error level buries the
 // failures an operator has to act on, so cancellation is debug and everything else is an error.
 //
-// It is exported because the site host's visitor authenticator, in internal/serve, makes the same
+// It is exported because the drop host's visitor authenticator, in internal/serve, makes the same
 // call on the same kind of failure and the two must not drift.
 func LogLevelFor(err error) slog.Level {
 	if errors.Is(err, context.Canceled) {
@@ -49,6 +49,9 @@ type Principal struct {
 	Name   string
 	Admin  bool
 	Kind   Kind
+	// GrantID is the OAuth sign-in an access token belongs to, and empty for a personal token or a
+	// session. A comment written through it names that sign-in's client (design 2026-10-24 5.5).
+	GrantID string
 }
 
 type ctxKey struct{}

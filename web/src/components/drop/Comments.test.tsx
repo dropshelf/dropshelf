@@ -1,0 +1,560 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import Comments from './Comments'
+import { useDrops } from '../../api/queries'
+import { renderApp } from '../../test/render'
+import type { Comment, Drop, User } from '../../api/types'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const me: User = { id: 'B', email: 'bob@example.com', name: 'Bob', admin: false, bio: '', avatarUrl: null }
+const drop: Drop = {
+  name: null,
+  description: null,
+  slug: 'lunch',
+  type: 'site',
+  url: 'https://lunch.drop.example.com',
+  owner: { id: 'A', email: 'ada@example.com', name: 'Ada' },
+  // The caller's role: the default reader here is a member with no grant.
+  visibility: 'public', role: null,
+  social: { likes: 0, comments: 2, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 },
+  retention: '7d',
+  expiresAt: null,
+  currentDeploy: null,
+  waitingVersion: null,
+  createdAt: '',
+  updatedAt: '',
+}
+const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [] }
+const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [] }
+
+type Call = { url: string; method: string; body: unknown }
+
+// The people the drop's @ list offers.
+const people = [
+  { id: 'K', email: 'kari@example.com', name: 'Kari Nordmann' },
+  { id: 'O', email: 'ola@example.com', name: 'Ola' },
+]
+
+/**
+ * server is the thread as the API holds it, so a post and a delete are visible in what the next read
+ * answers rather than only in what the component did with its own state. maxCommentBytes is a
+ * parameter because the cap is the instance's, and the byte test needs one small enough to cross with
+ * a word.
+ */
+function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined } = {}) {
+  const calls: Call[] = []
+  let items = opts.items ?? [mine, theirs]
+  const offered = opts.people ?? people
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: init?.body })
+      if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: opts.maxCommentBytes ?? 4096 } }))
+      // The home list carries whole drop representations, and the comment count is one of their
+      // fields, so it answers with however many comments the thread holds at the time it is asked.
+      if (url.split('?')[0] === '/api/v1/drops') {
+        return new Response(JSON.stringify({ items: [{ ...drop, social: { ...drop.social, comments: items.length } }] }))
+      }
+      if (url.startsWith('/api/v1/drops/lunch/mentionable')) {
+        const q = new URL(url, 'http://x').searchParams.get('q')!.toLowerCase()
+        await opts.hold?.(q)
+        return new Response(JSON.stringify({ items: offered.filter((o) => o.name.toLowerCase().includes(q) || o.email.includes(q)).slice(0, 8) }))
+      }
+      if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
+        const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
+        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
+        // The server pages by top-level comment and nests replies under their parent.
+        items = sent.parentId ? items.map((p) => (p.id === sent.parentId ? { ...p, replies: [...p.replies, c] } : p)) : [...items, c]
+        return new Response(JSON.stringify(c), { status: 201 })
+      }
+      if (url === '/api/v1/drops/lunch/comments') return new Response(JSON.stringify({ items }))
+      if (url.endsWith('/resolved')) {
+        const id = url.split('/')[6]
+        const by = { id: me.id, email: me.email, name: me.name }
+        items = items.map((c) => (c.id === id ? { ...c, resolved: method === 'PUT' ? { by, at: new Date().toISOString(), version: null } : null } : c))
+        return new Response(JSON.stringify(items.find((c) => c.id === id)))
+      }
+      if (url.startsWith('/api/v1/drops/lunch/comments/') && method === 'DELETE') {
+        items = items.filter((c) => !url.endsWith(c.id))
+        return new Response(null, { status: 204 })
+      }
+      return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
+    }),
+  )
+  return calls
+}
+
+const writes = (calls: Call[]) => calls.filter((c) => c.method !== 'GET')
+
+/**
+ * Listed mounts the thread next to the home list, which is the other cache that holds this drop's
+ * comment count. Nothing on the list renders that number yet, so this probe prints it: the claim is
+ * about the cache the hooks keep, and the cache is what exists now.
+ */
+function Listed({ me: reader }: { me: User }) {
+  const list = useDrops(false, '')
+  const first = list.data?.pages.flatMap((p) => p.items)[0]
+  return (
+    <>
+      <Comments drop={drop} me={reader} />
+      <p>list {first === undefined ? 'unread' : String(first.social.comments)}</p>
+    </>
+  )
+}
+const box = () => screen.getByRole('textbox', { name: /add a comment/i })
+const post = () => screen.getByRole('button', { name: 'Post' })
+
+test('a member who may delete nothing but their own is offered exactly that', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  expect(await screen.findByText('Theirs')).toBeInTheDocument()
+  expect(screen.getByText('Mine')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Delete comment by bob@example.com' })).toBeInTheDocument()
+  // The server would answer 403 for this one, so the button is not there to be pressed.
+  expect(screen.queryByRole('button', { name: 'Delete comment by zed@example.com' })).not.toBeInTheDocument()
+})
+
+test("the drop's owner is offered the delete on somebody else's comment", async () => {
+  server()
+  renderApp(<Comments drop={{ ...drop, role: 'owner' }} me={{ ...me, id: 'A', email: 'ada@example.com' }} />)
+  await screen.findByText('Theirs')
+  expect(screen.getByRole('button', { name: 'Delete comment by zed@example.com' })).toBeInTheDocument()
+})
+
+test("an editor is offered the delete on somebody else's comment", async () => {
+  server()
+  renderApp(<Comments drop={{ ...drop, role: 'editor' }} me={me} />)
+  await screen.findByText('Theirs')
+  expect(screen.getByRole('button', { name: 'Delete comment by zed@example.com' })).toBeInTheDocument()
+})
+
+test("an admin is offered the delete on somebody else's comment", async () => {
+  server()
+  renderApp(<Comments drop={drop} me={{ ...me, id: 'Q', email: 'quinn@example.com', admin: true }} />)
+  await screen.findByText('Theirs')
+  expect(screen.getByRole('button', { name: 'Delete comment by zed@example.com' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Delete comment by bob@example.com' })).toBeInTheDocument()
+})
+
+test('posting sends the trimmed body and the thread that follows is the server\'s', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+
+  await userEvent.type(box(), '  Hello there  ')
+  await userEvent.click(post())
+
+  await vi.waitFor(() => expect(writes(calls)).toHaveLength(1))
+  // The server trims before it stores, so the dashboard sends what the server would have kept.
+  expect(writes(calls)[0]).toEqual({ url: '/api/v1/drops/lunch/comments', method: 'POST', body: '{"body":"Hello there"}' })
+  // On screen because the invalidated read answered with it, not because the form put it there.
+  expect(await screen.findByText('Hello there')).toBeInTheDocument()
+  // And the box is empty again, so a second Post cannot repeat the first.
+  await vi.waitFor(() => expect(box()).toHaveValue(''))
+})
+
+test('deleting names the comment in the path and the comment goes', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Mine')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Delete comment by bob@example.com' }))
+
+  await vi.waitFor(() => expect(writes(calls)).toHaveLength(1))
+  expect(writes(calls)[0]).toEqual({ url: '/api/v1/drops/lunch/comments/C1', method: 'DELETE', body: undefined })
+  await vi.waitFor(() => expect(screen.queryByText('Mine')).not.toBeInTheDocument())
+  expect(screen.getByText('Theirs')).toBeInTheDocument()
+})
+
+test('a comment posted or deleted moves the count in the list cache too', async () => {
+  server()
+  renderApp(<Listed me={me} />)
+  await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
+  await screen.findByText('Mine')
+
+  await userEvent.type(box(), 'Three')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(screen.getByText('list 3')).toBeInTheDocument())
+
+  // Two of the three are Bob's by now, so this is the first of them, which is the one he wrote first.
+  await userEvent.click(screen.getAllByRole('button', { name: 'Delete comment by bob@example.com' })[0])
+  await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
+})
+
+test('the cap counts bytes the way the server counts them, not characters', async () => {
+  // Five bytes, which is four characters of Norwegian: the first takes two.
+  const calls = server({ maxCommentBytes: 5, items: [] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Nobody has commented yet.')
+
+  // No running byte count under the box (design 2026-10-24 section 3.1): it appears only over the cap.
+  expect(screen.queryByText(/of 5 bytes/)).not.toBeInTheDocument()
+  await userEvent.type(box(), 'ærlig')
+  // Five characters, six bytes. A form that counted characters would call this exactly at the cap
+  // and let it go, and the server would then refuse it.
+  await vi.waitFor(() => expect(post()).toBeDisabled())
+  expect(screen.getByRole('alert')).toHaveTextContent('Too long, at most 5 bytes')
+
+  await userEvent.type(box(), '{backspace}')
+  await vi.waitFor(() => expect(post()).toBeEnabled())
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+
+  // Nothing was sent while it was over the cap: the only write is the one that follows.
+  expect(writes(calls)).toHaveLength(0)
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(writes(calls)).toHaveLength(1))
+  expect(writes(calls)[0].body).toBe('{"body":"ærli"}')
+})
+
+const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: false, mentions: [] }] }
+
+// Threads (design 2026-10-18 section 3): a reply sits under its comment, Reply opens a box there and
+// posts with the parent id, and a reply itself offers no Reply.
+test('replies sit under their comment and Reply posts with the parent id', async () => {
+  const calls = server({ items: [mine, withReply] })
+  renderApp(<Comments drop={drop} me={me} />)
+  const theirsItem = (await screen.findByText('Theirs')).closest('li')!
+  const replies = within(theirsItem).getByRole('list', { name: 'Replies' })
+  expect(within(replies).getByText('A reply')).toBeInTheDocument()
+  expect(within(replies).queryByRole('button', { name: /^Reply to/ })).not.toBeInTheDocument()
+
+  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
+  const replyBox = within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' })
+  expect(replyBox).toHaveFocus()
+  await userEvent.type(replyBox, 'Me too')
+  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Post reply' }))
+  await vi.waitFor(() => expect(writes(calls)).toHaveLength(1))
+  expect(writes(calls)[0]).toEqual({ url: '/api/v1/drops/lunch/comments', method: 'POST', body: '{"body":"Me too","parentId":"C2"}' })
+  expect(await within(replies).findByText('Me too')).toBeInTheDocument()
+  await vi.waitFor(() => expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument())
+})
+
+test('Escape and Cancel close the reply box without posting', async () => {
+  const calls = server({ items: [mine, theirs] })
+  renderApp(<Comments drop={drop} me={me} />)
+  const theirsItem = (await screen.findByText('Theirs')).closest('li')!
+  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
+  await userEvent.type(within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' }), 'never{Escape}')
+  expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument()
+  expect(within(theirsItem).getByRole('button', { name: 'Reply to Zed' })).toHaveFocus()
+  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
+  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Cancel' }))
+  expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument()
+  expect(writes(calls)).toHaveLength(0)
+})
+
+test('the heading counts comments and says nothing about how many are unresolved', async () => {
+  server()
+  renderApp(<Comments drop={{ ...drop, social: { ...drop.social, comments: 6, openChangeRequests: 4 } }} me={me} />)
+  expect(screen.getByRole('heading', { name: /Comments · 6/ })).toBeInTheDocument()
+  expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
+})
+
+test('nothing unresolved, no count', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
+})
+
+test('a highlighted comment is scrolled into view and ringed', async () => {
+  server()
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  renderApp(<Comments drop={drop} me={me} highlight="C2" />)
+  await screen.findByText('Theirs')
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalled())
+  expect(screen.getByText('Theirs').closest('li')).toHaveAttribute('data-highlight', 'true')
+  expect(screen.getByText('Mine').closest('li')).toHaveAttribute('data-highlight', 'false')
+})
+
+// The check keeps the keyboard's place: resolving folds the comment, and the same button, now
+// Reopen, still has the focus (review of Tasks 1-8, Important 1).
+test('resolving with the keyboard keeps the focus on the check', async () => {
+  server({ items: [mine] })
+  renderApp(<Comments drop={drop} me={me} />)
+  const check = await screen.findByRole('button', { name: "Resolve Bob's comment" })
+  expect(check).not.toHaveAttribute('aria-pressed')
+  check.focus()
+  await userEvent.keyboard('{Enter}')
+  const reopen = await screen.findByRole('button', { name: "Reopen Bob's comment" })
+  expect(reopen).toHaveFocus()
+  expect(screen.getByText('Resolved by Bob')).toBeInTheDocument()
+})
+
+test('a comment reopened and resolved again folds again', async () => {
+  server({ items: [mine] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: "Resolve Bob's comment" }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open resolved comment: Bob/ }))
+  await userEvent.click(screen.getByRole('button', { name: "Reopen Bob's comment" }))
+  await userEvent.click(await screen.findByRole('button', { name: "Resolve Bob's comment" }))
+  expect(await screen.findByRole('button', { name: /^Open resolved comment: Bob/ })).toBeInTheDocument()
+})
+
+// A comment opened from a notification may be on a later page of the thread: the thread reads on
+// until it finds it, and says so when it is gone.
+test('a highlighted comment on a later page is fetched and highlighted', async () => {
+  const late: Comment = { ...theirs, id: 'C9', body: 'On page two' }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: 4096 } }))
+    if (url.includes('cursor=p2')) return new Response(JSON.stringify({ items: [late] }))
+    if (url.startsWith('/api/v1/drops/lunch/comments')) return new Response(JSON.stringify({ items: [mine], nextCursor: 'p2' }))
+    return new Response('{}', { status: 404 })
+  }))
+  Element.prototype.scrollIntoView = vi.fn()
+  renderApp(<Comments drop={drop} me={me} highlight="C9" />)
+  const card = (await screen.findByText('On page two')).closest('li')
+  expect(card).toHaveAttribute('data-highlight', 'true')
+})
+
+test('a highlighted comment that is gone says so', async () => {
+  server({ items: [mine] })
+  renderApp(<Comments drop={drop} me={me} highlight="GONE" />)
+  expect(await screen.findByText('That comment is no longer here.')).toBeInTheDocument()
+})
+
+const at = (path: string, selector: string) => ({ path, selector, tag: 'p', text: 'A', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 })
+const zed = { id: 'Z', email: 'zed@example.com', name: 'Zed' }
+const here: Comment = { ...theirs, id: 'C1', body: 'Here', pinNumber: 1, anchor: at('/', '#a') }
+const elsewhere: Comment = { ...theirs, id: 'C2', body: 'Elsewhere', pinNumber: 2, anchor: at('/about', '#b') }
+const done: Comment = { ...theirs, id: 'C3', body: 'Done', pinNumber: 3, anchor: at('/', '#c'), resolved: { by: zed, at: new Date().toISOString(), version: null } }
+const plain: Comment = { ...mine, id: 'C4', body: 'No pin' }
+
+function threadPins(path: string, located = new Map<string, { found: boolean; visible: boolean }>()) {
+  return { path, located, setPins: vi.fn(), focus: vi.fn(), moveTo: vi.fn(), unreachable: new Set<string>() }
+}
+const spec = (c: Comment, resolved = false) => ({ id: c.id, number: c.pinNumber, resolved, selector: c.anchor!.selector, tag: 'p', text: 'A' })
+
+test("only this page's pins are sent, and resolved ones only while open", async () => {
+  server({ items: [here, elsewhere, done, plain] })
+  const pins = threadPins('/')
+  renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  await screen.findByText('Here')
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here)]))
+  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: Zed/ }))
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(done, true)]))
+})
+
+test('the chip of a pin on another page moves the frame and then focuses it', async () => {
+  server({ items: [here, elsewhere] })
+  const pins = threadPins('/')
+  const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Show pin 2 on the page' }))
+  expect(pins.moveTo).toHaveBeenCalledWith('/about')
+  expect(pins.focus).not.toHaveBeenCalled()
+  view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
+  await vi.waitFor(() => expect(pins.focus).toHaveBeenCalledWith('C2'))
+  await userEvent.click(screen.getByRole('button', { name: 'Show pin 2 on the page' }))
+  expect(pins.focus).toHaveBeenCalledTimes(2)
+  expect(pins.moveTo).toHaveBeenCalledTimes(1)
+})
+
+test('after a deploy, a pin whose element is gone says so', async () => {
+  server({ items: [here, elsewhere] })
+  const pins = threadPins('/', new Map([['C1', { found: false, visible: false }]]))
+  renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  const card = (await screen.findByText('Here')).closest('li')!
+  expect(within(card).getByText('Its spot is no longer on the page.')).toBeInTheDocument()
+  expect(within(card).queryByRole('button', { name: 'Show pin 1 on the page' })).not.toBeInTheDocument()
+  // A pin on another page is not judged by this page's answers.
+  expect(within(screen.getByText('Elsewhere').closest('li')!).queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
+})
+
+test('without the frame, pinned comments keep a plain mark and nothing is sent', async () => {
+  server({ items: [here] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Here')
+  expect(screen.getByRole('img', { name: 'Pin 1' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Show pin 1 on the page' })).not.toBeInTheDocument()
+})
+
+test('a chip whose page the frame never reached does not focus that pin later', async () => {
+  server({ items: [here, elsewhere] })
+  const pins = threadPins('/')
+  const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Show pin 2 on the page' }))
+  view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/contact' }} />)
+  view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
+  await new Promise((r) => setTimeout(r, 20))
+  expect(pins.focus).not.toHaveBeenCalled()
+})
+
+test('a resolved pin is drawn only while its comment is open, highlighted or not', async () => {
+  server({ items: [here, done] })
+  const pins = threadPins('/')
+  renderApp(<Comments drop={drop} me={me} pins={pins} highlight="C3" />)
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(done, true)]))
+  await userEvent.click(await screen.findByRole('button', { name: 'Fold' }))
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here)]))
+})
+
+// While the frame loads the other page, the bridge is unknown and the thread gets no pins at all.
+test('the chip focuses its pin after the frame was between pages', async () => {
+  server({ items: [here, elsewhere] })
+  const pins = threadPins('/')
+  const view = renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Show pin 2 on the page' }))
+  view.rerender(<Comments drop={drop} me={me} />)
+  view.rerender(<Comments drop={drop} me={me} pins={{ ...pins, path: '/about' }} />)
+  await vi.waitFor(() => expect(pins.focus).toHaveBeenCalledWith('C2'))
+})
+
+// A drop's pins are all drawn, not only those of the comments on the thread's first page.
+test('pins of comments past the first page are drawn without Load more', async () => {
+  const later: Comment = { ...here, id: 'C9', body: 'Later', pinNumber: 9, anchor: at('/', '#later') }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: 4096 } }))
+    if (url === '/api/v1/drops/lunch/comments') return new Response(JSON.stringify({ items: [here], nextCursor: 'c2' }))
+    if (url === '/api/v1/drops/lunch/comments?cursor=c2') return new Response(JSON.stringify({ items: [later] }))
+    return new Response('{}', { status: 404 })
+  }))
+  const pins = threadPins('/')
+  renderApp(<Comments drop={drop} me={me} pins={pins} />)
+  await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(later)]))
+})
+
+test('Request a change makes the next comment a change request, and is off again after posting', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  const toggle = screen.getByRole('button', { name: 'Request a change' })
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await userEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await userEvent.type(box(), 'Make March blue')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(writes(calls).map((c) => JSON.parse(c.body as string))).toEqual([{ body: 'Make March blue', changeRequest: true }]))
+  await vi.waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'))
+  await userEvent.type(box(), 'Nice')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(writes(calls).map((c) => JSON.parse(c.body as string))[1]).toEqual({ body: 'Nice' }))
+})
+
+// Mentions (design 2026-10-24 section 17).
+const sentBody = (calls: Call[]) => JSON.parse(writes(calls).at(-1)!.body as string)
+
+test('@ opens the people who can be tagged, Enter picks one, and Post sends who was tagged', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await userEvent.type(box(), 'Thanks @ka')
+  const list = await screen.findByRole('listbox', { name: 'People to mention' })
+  expect(within(list).getAllByRole('option').map((o) => o.textContent)).toEqual(['Kari Nordmannkari@example.com'])
+  expect(box()).toHaveAttribute('aria-controls', list.id)
+  await userEvent.keyboard('{Enter}')
+  expect(box()).toHaveValue('Thanks @Kari Nordmann ')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  await userEvent.type(box(), 'look')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: 'Thanks @Kari Nordmann look', mentions: ['K'] }))
+  // The posted comment shows the name picked out, with the email in its tooltip.
+  const name = await screen.findByText('@Kari Nordmann')
+  expect(name).toHaveClass('text-emph')
+})
+
+test('the arrows move through the list, a click picks, and an @ inside a word opens nothing', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await userEvent.type(box(), 'mail@')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  await userEvent.clear(box())
+  await userEvent.type(box(), '@')
+  const list = await screen.findByRole('listbox')
+  await userEvent.keyboard('{ArrowDown}')
+  expect(within(list).getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true')
+  await userEvent.keyboard('{ArrowDown}')
+  expect(within(list).getAllByRole('option')[0]).toHaveAttribute('aria-selected', 'true')
+  await userEvent.click(within(list).getByText('Ola'))
+  expect(box()).toHaveValue('@Ola ')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: '@Ola', mentions: ['O'] }))
+})
+
+test('a name deleted before posting is not tagged', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await userEvent.type(box(), '@ol')
+  await screen.findByRole('listbox')
+  await userEvent.keyboard('{Enter}')
+  await userEvent.clear(box())
+  await userEvent.type(box(), 'never mind')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: 'never mind' }))
+})
+
+test('Esc in a reply box closes the @ list first and keeps the reply box', async () => {
+  const calls = server()
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Reply to Zed' }))
+  const reply = screen.getByRole('textbox', { name: 'Reply to Zed' })
+  await userEvent.type(reply, '@ka')
+  await screen.findByRole('listbox')
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Reply to Zed' })).toBeInTheDocument()
+  await userEvent.clear(reply)
+  await userEvent.type(reply, '@ka')
+  await screen.findByRole('listbox')
+  await userEvent.keyboard('{Tab}')
+  await userEvent.click(screen.getByRole('button', { name: 'Post reply' }))
+  await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: '@Kari Nordmann', parentId: 'C2', mentions: ['K'] }))
+})
+
+test('deleting a name that starts another picked name stops tagging that person', async () => {
+  const calls = server({ people: [{ id: 'O', email: 'ola@example.com', name: 'Ola' }, { id: 'N', email: 'olan@example.com', name: 'Ola Nordmann' }] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await userEvent.type(box(), '@ola')
+  await userEvent.click(within(await screen.findByRole('listbox')).getByText('Ola Nordmann'))
+  await userEvent.type(box(), '@ola')
+  await userEvent.click(within(await screen.findByRole('listbox')).getByText('Ola'))
+  expect(box()).toHaveValue('@Ola Nordmann @Ola ')
+  // Ola's own @Ola goes; the one inside @Ola Nordmann is not hers.
+  await userEvent.clear(box())
+  await userEvent.type(box(), '@Ola Nordmann hi')
+  await userEvent.click(post())
+  await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: '@Ola Nordmann hi', mentions: ['N'] }))
+})
+
+test('with ten people tagged the list no longer opens', async () => {
+  const ten = Array.from({ length: 11 }, (_, i) => ({ id: `P${i}`, email: `p${i}@example.com`, name: `Person${String.fromCharCode(65 + i)}` }))
+  server({ people: ten })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  for (let i = 0; i < 10; i++) {
+    await userEvent.type(box(), `@person${String.fromCharCode(97 + i)}`)
+    await within(await screen.findByRole('listbox')).findByText(`Person${String.fromCharCode(65 + i)}`)
+    await userEvent.keyboard('{Enter}')
+  }
+  await userEvent.type(box(), '@person')
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  // Ten typed picks take longer than the default five seconds when the machine is busy.
+}, 20_000)
+
+test('Enter while the list still shows the answer for what was typed before picks nobody', async () => {
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  server({ hold: (q) => (q === 'ol' ? held : undefined) })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await userEvent.type(box(), '@o')
+  await screen.findByRole('listbox')
+  await userEvent.type(box(), 'l')
+  // The answer for "ol" is held: the list still shows the one for "o".
+  await userEvent.keyboard('{Enter}')
+  expect(box()).toHaveValue('@ol')
+  release()
+  await vi.waitFor(() => expect(within(screen.getByRole('listbox')).getAllByRole('option')).toHaveLength(1))
+  await userEvent.keyboard('{Enter}')
+  expect(box()).toHaveValue('@Ola ')
+})
+

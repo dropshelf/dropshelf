@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { baseURL } from './lib/urls'
 
 // Chromium and Firefox always run. WebKit is opt-in (spec 16): on older macOS it needs a hosts entry
-// for the *.localhost site names this suite drives, so including it by default would fail runs for a
+// for the *.localhost drop names this suite drives, so including it by default would fail runs for a
 // reason that has nothing to do with the server.
 const projects = [
   { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
@@ -15,7 +15,7 @@ export default defineConfig({
   timeout: 90_000,
   expect: { timeout: 15_000 },
   // One worker and no parallelism: every test signs in as one of two fixed identities and the admin
-  // views everyone's sites, so concurrent runs would see each other's rows.
+  // views everyone's drops, so concurrent runs would see each other's rows.
   fullyParallel: false,
   workers: 1,
   // Zero everywhere, continuous integration included. A retry is the mechanism by which a flake

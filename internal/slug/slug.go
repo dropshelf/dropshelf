@@ -1,4 +1,4 @@
-// Package slug validates and generates site names (spec section 9.5).
+// Package slug validates and generates drop names (spec section 9.5).
 package slug
 
 import (

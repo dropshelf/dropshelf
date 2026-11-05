@@ -1,0 +1,8 @@
+{
+  "GlobalStats": {"partitionsTotal": 2, "partitionsAssigned": 2, "bytesAssigned": 2048},
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["number of rows inserted", "number of rows updated"]},
+    {"id": 1, "parentOperators": [0], "operation": "Merge", "objects": ["ANALYTICS.SALES.REGION_OWNERS"]},
+    {"id": 2, "parentOperators": [1], "operation": "TableScan", "objects": ["ANALYTICS.SALES.REGION_OWNERS"], "expressions": ["REGION", "EMAIL"]}
+  ]]
+}

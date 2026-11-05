@@ -1,0 +1,8 @@
+{
+  "GlobalStats": {"partitionsTotal": 1, "partitionsAssigned": 1, "bytesAssigned": 1024},
+  "Operations": [[
+    {"id": 0, "operation": "Result", "expressions": ["number of rows inserted"]},
+    {"id": 1, "parentOperators": [0], "operation": "Insert", "objects": ["ANALYTICS.MARKETING.DAILY_SIGNUPS"]},
+    {"id": 2, "parentOperators": [1], "operation": "TableScan", "objects": ["ANALYTICS.MARKETING.DAILY_SIGNUPS"], "expressions": ["DAY", "CHANNEL", "SIGNUPS"]}
+  ]]
+}

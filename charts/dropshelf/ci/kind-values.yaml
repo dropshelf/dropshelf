@@ -1,19 +1,21 @@
-# What ct install renders on a bare kind cluster: the sqlite shape with the fs blob driver on the
-# same claim and no identity provider, so nothing outside the chart has to exist. It exercises the
-# claim, the fsGroup rule, the probes, the read-only root filesystem, the two emptyDirs and the
-# Service, which is what an install test is for; the postgres shape is covered by the render gate.
-persistence:
-  enabled: true
-  size: 1Gi
+# What ct install renders on a bare kind cluster: one replica against the Postgres fixture that
+# make chart-install applies from ci/postgres.yaml, migrations as the hook Job, the fs blob driver
+# beside the spool on the spool emptyDir, and no identity provider, so nothing outside the chart and
+# that fixture has to exist. It exercises the probes, the read-only root filesystem, the two
+# emptyDirs, the migration Job and the Service, which is what an install test is for.
+replicaCount: 1
 image:
   # Built by CI from the same checkout and loaded into kind; never pulled.
   tag: ci
   pullPolicy: Never
 ingress:
   enabled: false
-# No Secret exists on a bare cluster, and none is needed: the sqlite url, the fs driver and
-# auth.provider none read nothing from one. Empty renders no envFrom, because a container whose
-# envFrom names a missing Secret never starts.
+migrations:
+  mode: job
+# No Secret exists on a bare cluster, and none is needed: the database URL below carries the
+# fixture's development credentials, and the fs driver and auth.provider none read nothing from
+# one. Empty renders no envFrom, because a container whose envFrom names a missing Secret never
+# starts.
 secrets:
   existingSecret: ""
 config:
@@ -21,13 +23,16 @@ config:
     baseDomain: drop.localhost
     publicBaseURL: http://drop.localhost
     trustedProxies: []
+    # The spool and the blob root are siblings on the spool emptyDir, which validation allows: it
+    # refuses a root inside the spool directory, not beside it.
+    spoolDir: /tmp/dropshelf/spool
   database:
-    driver: sqlite
-    url: file:/data/dropshelf.db
+    driver: postgres
+    url: postgres://dropshelf:dropshelf@postgres.dropshelf-ci-postgres.svc.cluster.local:5432/dropshelf?sslmode=disable
   storage:
     driver: fs
     fs:
-      root: /data/blobs
+      root: /tmp/dropshelf/blobs
   cache:
     maxBytes: 100MB
   auth:

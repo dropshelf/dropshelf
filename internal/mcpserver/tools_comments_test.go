@@ -1,0 +1,101 @@
+package mcpserver
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func commentsOf(t *testing.T, res map[string]any) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, it := range res["items"].([]any) {
+		out = append(out, it.(map[string]any))
+	}
+	return out
+}
+
+// TestCommentToolsRoundTrip is the agent's side of the review loop (design 2026-10-24 section 7):
+// list the unresolved comments, reply, resolve with nothing but the comment's id, and reopen.
+func TestCommentToolsRoundTrip(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"make March blue","changeRequest":true}`), "application/json", 201)
+	// Praise is conversation, not work, so the default listing leaves it out (design 2026-10-24 section 15).
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"love the colours"}`), "application/json", 201)
+	alice := h.session(t, "alice")
+
+	res := call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "1 open change request on board", text(res))
+	items := commentsOf(t, res.StructuredContent.(map[string]any))
+	require.Len(t, items, 1)
+	id := items[0]["id"].(string)
+	require.Equal(t, "make March blue", items[0]["body"])
+
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": id, "body": "Fixed in v2: March is blue."})
+	require.False(t, res.IsError, text(res))
+	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": id})
+	require.False(t, res.IsError, text(res))
+	require.NotNil(t, res.StructuredContent.(map[string]any)["resolved"], "resolving with only the id resolves")
+
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	require.Empty(t, commentsOf(t, res.StructuredContent.(map[string]any)))
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board", "all": true})
+	require.Equal(t, "2 comments on board", text(res), "all of them: the change request and the praise")
+	items = commentsOf(t, res.StructuredContent.(map[string]any))
+	require.Len(t, items, 2)
+	require.Equal(t, "ALICE", items[0]["resolved"].(map[string]any)["by"].(map[string]any)["id"])
+	reply := items[0]["replies"].([]any)[0].(map[string]any)
+	require.Equal(t, "MCP", reply["via"], "the harness's bearer principals carry no grant")
+
+	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": id, "reopen": true})
+	require.False(t, res.IsError, text(res))
+	require.Nil(t, res.StructuredContent.(map[string]any)["resolved"])
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	require.Len(t, commentsOf(t, res.StructuredContent.(map[string]any)), 1)
+}
+
+func TestResolveCommentNeedsTheRight(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	h.apiCall(t, "alice", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"a note","changeRequest":true}`), "application/json", 201)
+	bob := h.session(t, "bob")
+	res := call(t, bob, "list_comments", map[string]any{"slug": "board"})
+	id := commentsOf(t, res.StructuredContent.(map[string]any))[0]["id"].(string)
+	res = call(t, bob, "resolve_comment", map[string]any{"slug": "board", "comment_id": id})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "Forbidden")
+	require.Equal(t, float64(403), res.StructuredContent.(map[string]any)["status"])
+}
+
+func TestDeployAndGetMentionUnresolved(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	alice := h.session(t, "alice")
+	res := call(t, alice, "get_drop", map[string]any{"slug": "board"})
+	require.NotContains(t, text(res), "change request")
+
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"one","changeRequest":true}`), "application/json", 201)
+	res = call(t, alice, "get_drop", map[string]any{"slug": "board"})
+	require.True(t, strings.HasSuffix(text(res), " 1 open change request on this drop; list_comments reads them."), text(res))
+
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"two","changeRequest":true}`), "application/json", 201)
+	res = call(t, alice, "deploy_site", map[string]any{"slug": "board", "files": []map[string]any{{"path": "index.html", "content": "b"}}})
+	require.False(t, res.IsError, text(res))
+	require.True(t, strings.HasSuffix(text(res), " 2 open change requests on this drop; list_comments reads them."), text(res))
+}
+
+// A page of comments that is not the last says so, so "2 unresolved comments" is not read as the
+// drop's whole count.
+func TestListCommentsSaysWhenThereIsMore(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	for _, b := range []string{"one", "two", "three"} {
+		h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"`+b+`","changeRequest":true}`), "application/json", 201)
+	}
+	res := call(t, h.session(t, "alice"), "list_comments", map[string]any{"slug": "board", "limit": 2})
+	require.False(t, res.IsError, text(res))
+	require.True(t, strings.HasPrefix(text(res), "2 open change requests on this page of board; more with cursor "), text(res))
+}

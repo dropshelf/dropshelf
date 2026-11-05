@@ -1,0 +1,252 @@
+import { Copy } from 'lucide-react'
+import { useId, useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import type { Instance } from '../../api/types'
+import { useToast } from '../../hooks/useToast'
+import { cn } from '../ui/cn'
+import CopyButton from '../ui/CopyButton'
+import Dialog from '../ui/Dialog'
+
+type ClientKey = 'claude' | 'codex-app' | 'codex-cli' | 'other'
+
+const clients: { key: ClientKey; label: string; mono: string }[] = [
+  { key: 'claude', label: 'Claude Code', mono: 'CC' },
+  { key: 'codex-app', label: 'Codex app', mono: 'Cx' },
+  { key: 'codex-cli', label: 'Codex CLI', mono: '>_' },
+  { key: 'other', label: 'Other clients', mono: '…' },
+]
+
+/** Command is one line to paste into a terminal, with a copy button that names what it copies. */
+function Command({ text, label }: { text: string; label: string }) {
+  return (
+    <div className="flex flex-wrap items-start gap-2">
+      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-code px-3 py-2 font-mono text-xs leading-5 text-code-fg">
+        <code>{text}</code>
+      </pre>
+      <CopyButton text={text} label={label} />
+    </div>
+  )
+}
+
+function Step({ n, children }: { n: number; children: ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+        {n}
+      </span>
+      <div className="min-w-0 flex-1 space-y-2 text-sm">{children}</div>
+    </li>
+  )
+}
+
+const code = 'rounded-sm bg-muted px-1 font-mono text-xs'
+
+/**
+ * Panel is one client's instructions, rendered from what this instance says about itself. With OAuth
+ * the member pastes the URL and signs in when a browser opens; without it they need a token, so the
+ * same steps carry the header instead (design 2026-10-03 section 5.13).
+ */
+function Panel({ client, mcp }: { client: ClientKey; mcp: Instance['mcp'] }) {
+  const url = mcp.url
+  const tokensLink = (
+    <Link to="/tokens" className="font-semibold text-brand underline underline-offset-[3px]">
+      Tokens
+    </Link>
+  )
+  const needToken = !mcp.oauth && (
+    <Step n={1}>
+      <p>Create a token on the {tokensLink} page and copy it. This instance does not offer sign-in for MCP clients, so the client sends the token instead.</p>
+    </Step>
+  )
+
+  switch (client) {
+    case 'claude':
+      return mcp.oauth ? (
+        <ol className="space-y-4">
+          <Step n={1}>
+            <p>Add dropshelf to Claude Code. <code className={code}>-s user</code> makes it available in every project, not only the folder you run this in.</p>
+            <Command text={`claude mcp add --transport http -s user dropshelf ${url}`} label="Copy the add command" />
+          </Step>
+          <Step n={2}>
+            <p>Sign in. A browser opens on dropshelf; approve, and you are done. Inside a Claude Code session, <code className={code}>/mcp</code> does the same.</p>
+            <Command text="claude mcp login dropshelf" label="Copy the login command" />
+          </Step>
+          <Step n={3}>
+            <p>Ask Claude to deploy something, for example: “Deploy this folder as a drop called lunch-votes.” The Code tab of the Claude desktop app uses the same setup.</p>
+          </Step>
+        </ol>
+      ) : (
+        <ol className="space-y-4">
+          {needToken}
+          <Step n={2}>
+            <p>Add dropshelf to Claude Code with the token in place of <code className={code}>YOUR_TOKEN</code>.</p>
+            <Command text={`claude mcp add --transport http -s user dropshelf ${url} --header "Authorization: Bearer YOUR_TOKEN"`} label="Copy the add command" />
+          </Step>
+        </ol>
+      )
+    case 'codex-app':
+      return (
+        <ol className="space-y-4">
+          {needToken}
+          <Step n={mcp.oauth ? 1 : 2}>
+            <p>
+              In the Codex app, open <strong>Settings</strong>, then <strong>MCP servers</strong>, then <strong>Add server</strong>. Name it <code className={code}>dropshelf</code> and choose <strong>Streamable HTTP</strong>.
+            </p>
+            <Command text={url} label="Copy the URL" />
+          </Step>
+          {mcp.oauth ? (
+            <Step n={2}>
+              <p>
+                Choose <strong>Authenticate</strong>. A browser opens on dropshelf; approve, and you are done.
+              </p>
+            </Step>
+          ) : (
+            <Step n={3}>
+              <p>
+                Set <strong>Bearer token environment variable</strong> to <code className={code}>DROPSHELF_TOKEN</code>, and set that variable to your token where Codex runs.
+              </p>
+            </Step>
+          )}
+        </ol>
+      )
+    case 'codex-cli':
+      return mcp.oauth ? (
+        <ol className="space-y-4">
+          <Step n={1}>
+            <p>Add dropshelf to Codex.</p>
+            <Command text={`codex mcp add dropshelf --url ${url}`} label="Copy the add command" />
+          </Step>
+          <Step n={2}>
+            <p>Sign in. A browser opens on dropshelf; approve, and you are done.</p>
+            <Command text="codex mcp login dropshelf" label="Copy the login command" />
+          </Step>
+        </ol>
+      ) : (
+        <ol className="space-y-4">
+          {needToken}
+          <Step n={2}>
+            <p>
+              Add dropshelf to Codex. It reads the token from <code className={code}>DROPSHELF_TOKEN</code>, so set that in your shell.
+            </p>
+            <Command text={`codex mcp add dropshelf --url ${url} --bearer-token-env-var DROPSHELF_TOKEN`} label="Copy the add command" />
+          </Step>
+        </ol>
+      )
+    case 'other':
+      return (
+        <div className="space-y-3 text-sm">
+          <p>Any MCP client that speaks Streamable HTTP can connect to this address:</p>
+          <Command text={url} label="Copy the URL" />
+          <p>
+            {mcp.oauth
+              ? 'Clients that support OAuth sign-in can use it if an admin has allowed them. Every client can instead send a personal access token as '
+              : 'Send a personal access token as '}
+            <code className={code}>Authorization: Bearer</code>; create one on the {tokensLink} page. Scripts and CI should always use a token.
+          </p>
+        </div>
+      )
+  }
+}
+
+/** WhenItStops is the one thing a member needs later: what each client looks like when its sign-in ends. */
+function WhenItStops({ client, oauth }: { client: ClientKey; oauth: boolean }) {
+  if (!oauth || client === 'other') return null
+  const text =
+    client === 'claude'
+      ? 'If dropshelf stops working, open /mcp in Claude Code: it shows “Needs authentication”, and choosing it signs you in again.'
+      : client === 'codex-app'
+        ? 'If dropshelf’s tools disappear from Codex, choose Authenticate again in the MCP server settings. Codex does not ask on its own.'
+        : 'If dropshelf’s tools disappear from Codex, run codex mcp login dropshelf again. Codex does not ask on its own.'
+  return <p className="rounded-md border bg-subtle p-3 text-sm text-muted-foreground">{text}</p>
+}
+
+/**
+ * ConnectDialog is "Connect an agent" behind the AI ring: every command a member needs to use
+ * dropshelf from Claude Code or Codex, with this instance's address already in it, so a first
+ * connection is a paste and a click. The words and steps are the MCP OAuth design's (2026-10-03
+ * section 5.13); the layout is the prototype's: the clients as a vertical tablist on the left, the
+ * numbered steps on the right, the MCP address in the footer.
+ */
+export default function ConnectDialog({ open, onOpenChange, instance }: { open: boolean; onOpenChange: (o: boolean) => void; instance: Instance }) {
+  const [client, setClient] = useState<ClientKey>('claude')
+  const id = useId()
+  const toast = useToast()
+  const mcp = instance.mcp
+
+  async function copyAddress() {
+    try {
+      await navigator.clipboard.writeText(mcp.url)
+      toast.show('Address copied')
+    } catch {
+      toast.show('Copy did not work')
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={onOpenChange}
+      size="xl"
+      title="Connect an agent to DropShelf"
+      description="Use dropshelf from Claude Code or Codex: they can list, deploy, publish and share your drops for you."
+      footer={
+        <div
+          className="flex w-full flex-wrap items-center gap-3 text-xs text-muted-foreground"
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement).closest('a[href^="/"]')) onOpenChange(false)
+          }}
+        >
+          <button type="button" aria-label="Copy the MCP address" onClick={() => void copyAddress()} className="inline-flex items-center gap-1.5 rounded-sm font-mono hover:text-foreground focus-ring">
+            {mcp.url}
+            <Copy aria-hidden="true" className="size-3.5" />
+          </button>
+          <span>· Streamable HTTP{mcp.oauth ? ' · OAuth sign-in' : ' · bearer token'}</span>
+          {mcp.oauth && (
+            <span className="ml-auto">
+              Every app you sign in from is listed under{' '}
+              <Link to="/tokens" className="font-semibold text-brand underline underline-offset-[3px]">
+                Tokens
+              </Link>
+              , where you can sign it out.
+            </span>
+          )}
+        </div>
+      }
+    >
+      {/* A link out of the dialog (Tokens) closes it, so the page is not left under a modal. */}
+      <div
+        className="-mx-6 -mt-2 -mb-6 grid min-h-0 md:grid-cols-[240px_minmax(0,1fr)]"
+        onClickCapture={(e) => {
+          if ((e.target as HTMLElement).closest('a[href^="/"]')) onOpenChange(false)
+        }}
+      >
+        <div role="tablist" aria-label="Your agent" aria-orientation="vertical" className="border-b p-3 md:border-r md:border-b-0">
+          {clients.map((c) => (
+            <button
+              key={c.key}
+              type="button"
+              role="tab"
+              id={`${id}-${c.key}`}
+              aria-selected={client === c.key}
+              aria-controls={`${id}-panel`}
+              onClick={() => setClient(c.key)}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                client === c.key && 'bg-accent-soft text-brand-strong hover:bg-accent-soft',
+              )}
+            >
+              <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md border bg-card font-mono text-micro font-bold text-muted-foreground">
+                {c.mono}
+              </span>
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${client}`} className="space-y-4 p-6">
+          <Panel client={client} mcp={mcp} />
+          <WhenItStops client={client} oauth={mcp.oauth} />
+        </div>
+      </div>
+    </Dialog>
+  )
+}

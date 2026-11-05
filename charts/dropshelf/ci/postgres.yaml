@@ -1,0 +1,63 @@
+# The database the kind install test runs against. make chart-install applies this before ct install
+# and waits for it; ct ignores it, because chart-testing only reads ci/*-values.yaml. It is a fixture
+# of the test, the way the Compose stack is a fixture of make test, and renders nothing into an
+# operator's install: v1 section 3.2 refused a postgresql subchart and this is not one.
+#
+# A fixed namespace, because ct install creates a random namespace per install and a Secret applied
+# ahead of it could not be reached from there; the chart's kind values therefore carry a literal
+# URL naming this Service by its namespace-qualified name. The image and the credentials are the
+# Compose stack's (deploy/compose/docker-compose.yaml); a change to one belongs in both.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: dropshelf-ci-postgres
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: dropshelf-ci-postgres
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_USER
+              value: dropshelf
+            - name: POSTGRES_PASSWORD
+              value: dropshelf
+            - name: POSTGRES_DB
+              value: dropshelf
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "dropshelf"]
+            periodSeconds: 2
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: dropshelf-ci-postgres
+spec:
+  selector:
+    app: postgres
+  ports:
+    - port: 5432
+      targetPort: 5432

@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -305,4 +306,61 @@ func TestTokenAuthDistinguishesAnOutageFromARejection(t *testing.T) {
 	a.Store = swapUsers{Store: st, users: failingUsers{UserRepo: st.Users(), err: store.ErrNotFound}}
 	_, err = a.Authenticate(r)
 	require.ErrorIs(t, err, ErrUnauthenticated, "a missing user is a credential failure")
+}
+
+// TestTheUsageThrottleForgetsTokensItNoLongerThrottles is the map behind touch staying bounded. An
+// OAuth access token is replaced every hour (design 2026-10-03), so a map that only grew would gain
+// an entry per signed-in client per hour for the life of the process.
+func TestTheUsageThrottleForgetsTokensItNoLongerThrottles(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: T0, LastLoginAt: T0}))
+	now := T0
+	a := &TokenAuth{Store: st, Now: func() time.Time { return now }, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	use := func(id string) {
+		plain, hash, prefix, err := NewToken()
+		require.NoError(t, err)
+		require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: id, UserID: "U", Name: id, TokenHash: hash, Prefix: prefix, ExpiresAt: T0.Add(48 * time.Hour), CreatedAt: T0}))
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+plain)
+		_, err = a.Authenticate(r)
+		require.NoError(t, err)
+	}
+	for i := range 5 {
+		use(fmt.Sprintf("early-%d", i))
+	}
+	require.Len(t, a.touched, 5)
+
+	now = now.Add(touchInterval)
+	use("later")
+	require.Len(t, a.touched, 1, "entries a minute old throttle nothing and are dropped when a new token arrives")
+	require.Contains(t, a.touched, "later")
+}
+
+// TestAnOAuthTokenCarriesItsGrant pins the principal's GrantID: an OAuth access token names the
+// sign-in it belongs to, so a comment written through it can say which agent client wrote it
+// (design 2026-10-24 section 5.5), and a personal token names none.
+func TestAnOAuthTokenCarriesItsGrant(t *testing.T) {
+	st := openStore(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "U", Email: "u@example.com", CreatedAt: T0, LastLoginAt: T0}))
+	oplain, ohash, oprefix, err := NewToken()
+	require.NoError(t, err)
+	g := &store.OAuthGrant{ID: "G1", UserID: "U", ClientID: "https://client.example/meta", ClientName: "Claude Code",
+		RefreshHash: "r1", RefreshSealed: "s1", IdleExpiresAt: T0.Add(24 * time.Hour), ExpiresAt: T0.Add(48 * time.Hour), CreatedAt: T0}
+	require.NoError(t, st.OAuthGrants().Create(ctx, g, &store.Token{ID: "T1", UserID: "U", Name: "Claude Code", TokenHash: ohash, Prefix: oprefix, ExpiresAt: T0.Add(time.Hour), CreatedAt: T0}))
+	pplain, phash, pprefix, err := NewToken()
+	require.NoError(t, err)
+	require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: "T2", UserID: "U", Name: "ci", TokenHash: phash, Prefix: pprefix, ExpiresAt: T0.Add(time.Hour), CreatedAt: T0}))
+
+	a := &TokenAuth{Store: st, Now: func() time.Time { return T0 }}
+	auth := func(plain string) *Principal {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("Authorization", "Bearer "+plain)
+		p, err := a.Authenticate(r)
+		require.NoError(t, err)
+		return p
+	}
+	require.Equal(t, "G1", auth(oplain).GrantID)
+	require.Equal(t, "", auth(pplain).GrantID)
 }

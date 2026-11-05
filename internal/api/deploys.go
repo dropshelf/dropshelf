@@ -46,27 +46,27 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 		terminal := d.Status != store.DeployPending
 		if terminal || time.Now().After(deadline) {
 			repr := deployRepr(d)
-			// The site is read for every status, not only the two that render it, because this route
-			// is the second way to read a site: a deploy id names a site, so a deploy of a site the
-			// caller may not see has to be as unknown as the site itself. The whole answer is
-			// withheld rather than only the site field, since the deploy's own status and error text
-			// are that site's too. A site row that is gone leaves nothing to withhold and nothing to
-			// render, which is why not-found passes through to a deploy without a site.
-			site, err := h.Store.Sites().Get(r.Context(), d.SiteID)
+			// The drop is read for every status, not only the two that render it, because this route
+			// is the second way to read a drop: a deploy id names a drop, so a deploy of a drop the
+			// caller may not see has to be as unknown as the drop itself. The whole answer is
+			// withheld rather than only the drop field, since the deploy's own status and error text
+			// are that drop's too. A drop row that is gone leaves nothing to withhold and nothing to
+			// render, which is why not-found passes through to a deploy without a drop.
+			drop, err := h.Store.Drops().Get(r.Context(), d.DropID)
 			switch {
 			case err == nil:
-				if !h.viewable(w, r, site) {
+				if !h.viewable(w, r, drop) {
 					return
 				}
 				// Ready is here with the other two because a finished draft is what a client publishes
-				// next, and the publish route is addressed by the site's slug: a draft that carried no
-				// site would leave a client holding a deploy id and no name to send it to.
+				// next, and the publish route is addressed by the drop's slug: a draft that carried no
+				// drop would leave a client holding a deploy id and no name to send it to.
 				if d.Status == store.DeployLive || d.Status == store.DeploySuperseded || d.Status == store.DeployReady {
-					s := h.repr(r).site(r.Context(), site)
-					repr.Site = &s
+					s := h.repr(r).drop(r.Context(), drop)
+					repr.Drop = &s
 				}
 			case !errors.Is(err, store.ErrNotFound):
-				// A store that cannot answer is a fault, not "this deploy has no site". Omitting the
+				// A store that cannot answer is a fault, not "this deploy has no drop". Omitting the
 				// field under a 200 would tell the CLI a deploy went live with nowhere to visit.
 				writeErr(w, r, err)
 				return
@@ -83,10 +83,10 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 			// inside the listener's drain window; the client polls again against the next replica.
 			// A nil channel never fires, so wiring that leaves it unset polls as before. The
 			// visibility gate applies here too, so a drain cannot become the one way to read a
-			// deploy of a site the caller may not see.
-			switch site, err := h.Store.Sites().Get(r.Context(), d.SiteID); {
+			// deploy of a drop the caller may not see.
+			switch drop, err := h.Store.Drops().Get(r.Context(), d.DropID); {
 			case err == nil:
-				if !h.viewable(w, r, site) {
+				if !h.viewable(w, r, drop) {
 					return
 				}
 			case !errors.Is(err, store.ErrNotFound):

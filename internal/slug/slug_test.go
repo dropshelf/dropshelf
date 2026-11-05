@@ -12,7 +12,7 @@ import (
 // TestSlugMaxLenReservesTheVersionBudget pins the limit to the arithmetic it comes from. A preview
 // address is v<n>--<slug> in one DNS label: 8 for the version (v plus up to 7 digits), 2 for the
 // separator, 53 for the slug, 63 in total. If this constant moves without the reservation moving
-// with it, long-named sites silently lose their preview address, which is the defect the version
+// with it, long-named drops silently lose their preview address, which is the defect the version
 // number exists to remove.
 func TestSlugMaxLenReservesTheVersionBudget(t *testing.T) {
 	require.Equal(t, 53, MaxLen)

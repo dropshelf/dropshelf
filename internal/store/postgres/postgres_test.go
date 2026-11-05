@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/store"
-	"github.com/dropshelf/dropshelf/internal/store/storetest"
 )
 
 // newSchema returns a store on a schema of its own with nothing applied to it, so every subtest
@@ -59,7 +59,7 @@ func migrationCount(t *testing.T) int {
 	return len(entries)
 }
 
-func TestConformance(t *testing.T) { storetest.Run(t, open) }
+func TestConformance(t *testing.T) { runConformance(t, open) }
 
 func TestMigrateIsIdempotentAndSerialised(t *testing.T) {
 	s := open(t)
@@ -77,6 +77,34 @@ func TestMigrateIsIdempotentAndSerialised(t *testing.T) {
 	var n int
 	require.NoError(t, s.(*DB).db.QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&n))
 	require.Equal(t, migrationCount(t), n)
+}
+
+// SchemaVersion is what the operator toolbox reads before it runs a verb, so it has to answer for a
+// schema with nothing in it without creating the migrations table, and see a database that is one
+// migration behind the binary.
+func TestSchemaVersionReadsWithoutWriting(t *testing.T) {
+	ctx := context.Background()
+	db := newSchema(t)
+	defer db.Close()
+
+	applied, known, err := db.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Zero(t, applied, "nothing is applied to a schema that was never migrated")
+	require.Equal(t, migrationCount(t), known, "the migrations are numbered from 1 without gaps")
+	var exists bool
+	require.NoError(t, db.db.QueryRowContext(ctx, `SELECT to_regclass('schema_migrations') IS NOT NULL`).Scan(&exists))
+	require.False(t, exists, "reading the version does not create the migrations table")
+
+	require.NoError(t, db.Migrate(ctx))
+	applied, _, err = db.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, known, applied)
+
+	_, err = db.db.ExecContext(ctx, `DELETE FROM schema_migrations WHERE version = $1`, known)
+	require.NoError(t, err)
+	applied, _, err = db.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, known-1, applied, "a database behind the binary reports the last migration it has")
 }
 
 // TestConcurrentMigratorsRaceFromAnEmptySchema is the race pg_advisory_xact_lock exists for: several
@@ -119,70 +147,15 @@ func TestConcurrentMigratorsRaceFromAnEmptySchema(t *testing.T) {
 	require.Equal(t, migrationCount(t), rows, "each migration recorded exactly once")
 	require.Equal(t, rows, versions)
 
-	// And the schema the race left behind is the right one: a table from the first migration and the
-	// unique index from the last one both have to be there and working.
-	u := &store.User{ID: ulid.Make().String(), Email: "concurrent@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	// And the schema the race left behind is the right one: the users table and its case-insensitive
+	// unique index both have to be there and working.
+	u := &store.User{ID: ulid.Make().String(), Email: "concurrent@example.com", CreatedAt: T, LastLoginAt: T}
 	require.NoError(t, db.Users().Create(ctx, u))
 	got, err := db.Users().GetByEmail(ctx, "CONCURRENT@Example.com")
 	require.NoError(t, err)
 	require.Equal(t, u.ID, got.ID)
-	dup := &store.User{ID: ulid.Make().String(), Email: "Concurrent@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	dup := &store.User{ID: ulid.Make().String(), Email: "Concurrent@example.com", CreatedAt: T, LastLoginAt: T}
 	require.ErrorIs(t, db.Users().Create(ctx, dup), store.ErrConflict, "the lowercased unique index landed")
-}
-
-// TestTheEmailIndexMigrationRefusesExistingDuplicates is the sqlite driver's test of the same name,
-// against the driver where it matters more: a users table already holding two addresses that differ
-// only in case. Postgres will not build a unique index over that, so the migration fails, and
-// because Migrate runs every migration inside one transaction the whole run rolls back. Nothing is
-// dropped and no two accounts are merged behind the operator's back.
-//
-// The migrations are applied by hand because Migrate has no way to stop part way, and stopping part
-// way is exactly the state this has to reproduce.
-func TestTheEmailIndexMigrationRefusesExistingDuplicates(t *testing.T) {
-	db := newSchema(t)
-	defer db.Close()
-	ctx := context.Background()
-
-	// Everything except the lowercased index, in version order (ReadDir sorts by name).
-	entries, err := migrationFS.ReadDir("migrations")
-	require.NoError(t, err)
-	var index string
-	for _, e := range entries {
-		body, err := migrationFS.ReadFile("migrations/" + e.Name())
-		require.NoError(t, err)
-		if strings.Contains(e.Name(), "users_email_ci") {
-			index = string(body)
-			continue
-		}
-		_, err = db.db.ExecContext(ctx, string(body))
-		require.NoError(t, err, e.Name())
-	}
-	require.NotEmpty(t, index, "the migration this test is about has to exist")
-
-	for _, email := range []string{"a@example.com", "A@Example.com"} {
-		// The column list is spelled out rather than taken from userCols: this test is about the
-		// email index alone, and every column a later migration adds to users would otherwise have
-		// to be given a value here.
-		_, err := db.db.ExecContext(ctx, `INSERT INTO users (id, email, name, picture, is_admin, disabled_at, created_at, last_login_at) VALUES ($1, $2, '', '', FALSE, NULL, $3, $4)`,
-			email, email, ms(storetest.T), ms(storetest.T))
-		require.NoError(t, err, "byte-exact uniqueness admits both of these, which is the defect")
-	}
-
-	_, err = db.db.ExecContext(ctx, index)
-	require.Error(t, err, "the migration has to refuse a table it cannot make unique")
-	require.ErrorContains(t, err, "users_email_lower")
-
-	// Both rows survive: which address stays is the operator's decision, not the migration's.
-	var n int
-	require.NoError(t, db.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&n))
-	require.Equal(t, 2, n)
-}
-
-func TestBackupPointsAtPgDump(t *testing.T) {
-	s := open(t)
-	defer s.Close()
-	err := s.(*DB).Backup(context.Background(), t.TempDir()+"/x")
-	require.ErrorContains(t, err, "pg_dump")
 }
 
 // TestTwoReapersCannotBothClaimOneVersion is the argument ClaimUnpurged's comment makes, run rather
@@ -211,14 +184,14 @@ func TestTwoReapersCannotBothClaimOneVersion(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	now := storetest.T.Add(time.Hour)
-	u := &store.User{ID: ulid.Make().String(), Email: "race@example.com", CreatedAt: storetest.T, LastLoginAt: storetest.T}
+	now := T.Add(time.Hour)
+	u := &store.User{ID: ulid.Make().String(), Email: "race@example.com", CreatedAt: T, LastLoginAt: T}
 	require.NoError(t, s.Users().Create(ctx, u))
-	site := &store.Site{ID: ulid.Make().String(), Slug: "race", OwnerID: u.ID, CreatedAt: storetest.T, UpdatedAt: storetest.T}
-	require.NoError(t, s.Sites().Create(ctx, site))
+	drop := &store.Drop{Type: store.TypeSite, ID: ulid.Make().String(), Slug: "race", OwnerID: u.ID, CreatedAt: T, UpdatedAt: T}
+	require.NoError(t, s.Drops().Create(ctx, drop))
 	ended := now.Add(-time.Hour)
-	d := &store.Deploy{ID: ulid.Make().String(), SiteID: site.ID, Status: store.DeploySuperseded, Source: "api",
-		CreatedBy: u.ID, CreatedAt: storetest.T, FinishedAt: &ended, SupersededAt: &ended}
+	d := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeploySuperseded, Source: "api",
+		CreatedBy: u.ID, CreatedAt: T, FinishedAt: &ended, SupersededAt: &ended}
 	require.NoError(t, s.Deploys().Create(ctx, d))
 
 	versions := []store.DeployStatus{store.DeployReady, store.DeploySuperseded}
@@ -283,4 +256,73 @@ func TestTwoReapersCannotBothClaimOneVersion(t *testing.T) {
 	late, err := s.Deploys().ClaimUnpurged(ctx, versions, now, now, now.Add(30*time.Minute), 0, 10)
 	require.NoError(t, err)
 	require.Empty(t, late, "a committed lease is as good as a held lock")
+}
+
+// The cursor is client-supplied, so both halves are checked: a decodable but nonsense cursor must
+// still be ErrInvalidCursor, which the API layer turns into 400 rather than a 500.
+func TestDecodeCursorChecksBothHalves(t *testing.T) {
+	const id = "01J9ZQ0000000000000000000A" // 26 characters, like a ULID
+	good := encodeCursor(T, id)
+	gotAt, gotID, ok, err := decodeCursor(good)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.True(t, gotAt.Equal(ms(T)))
+	require.Equal(t, id, gotID)
+
+	_, _, ok, err = decodeCursor("")
+	require.NoError(t, err, "an empty cursor starts at the newest row")
+	require.False(t, ok)
+
+	stamp := T.UTC().Format(cursorLayout)
+	for name, bad := range map[string]string{
+		"not base64":    "not-base64!!",
+		"no separator":  base64.RawURLEncoding.EncodeToString([]byte(stamp + id)),
+		"unparsed time": base64.RawURLEncoding.EncodeToString([]byte("2026-13-45T99:99:99.000Z|" + id)),
+		"short id":      encodeCursor(T, "tooshort"),
+		"long id":       encodeCursor(T, id+"X"),
+	} {
+		_, _, _, err := decodeCursor(bad)
+		require.ErrorIs(t, err, store.ErrInvalidCursor, name)
+	}
+}
+
+// A panicking callback must roll back on the way out, so its connection goes back to the pool. An
+// unrolled-back transaction holds a connection, and once sixteen have leaked the pool is exhausted.
+// Twenty panics is more than the pool holds.
+func TestTxPanicRollsBackAndKeepsTheStoreUsable(t *testing.T) {
+	s := open(t)
+	defer s.Close()
+	// Bounded so a leak fails the test instead of blocking on a checked-out connection forever.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	for range 20 {
+		func() {
+			defer func() {
+				require.Equal(t, "boom", recover(), "the panic reaches the caller unchanged")
+			}()
+			_ = s.Tx(ctx, func(store.Store) error { panic("boom") })
+		}()
+	}
+
+	require.NoError(t, s.Ping(ctx), "the store still works after the panics")
+	u := &store.User{ID: ulid.Make().String(), Email: "panic@example.com", CreatedAt: T, LastLoginAt: T}
+	require.NoError(t, s.Users().Create(ctx, u), "and still accepts writes")
+}
+
+// Foreign keys mean the purge path has to delete a drop's deploys before the drop itself.
+// DeleteByDrop is what makes that ordering possible, and it is not an error when nothing is left.
+func TestHardDeleteNeedsTheDeploysGoneFirst(t *testing.T) {
+	s := open(t)
+	defer s.Close()
+	ctx := context.Background()
+	u, drop := seedUserAndDrop(t, s)
+	d := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployLive, Source: "api", CreatedBy: u.ID, CreatedAt: T}
+	require.NoError(t, s.Deploys().Create(ctx, d))
+
+	require.Error(t, s.Drops().HardDelete(ctx, drop.ID), "the deploy rows still reference the drop")
+
+	require.NoError(t, s.Deploys().DeleteByDrop(ctx, drop.ID))
+	require.NoError(t, s.Drops().HardDelete(ctx, drop.ID))
+	require.NoError(t, s.Deploys().DeleteByDrop(ctx, drop.ID), "deleting nothing is not an error")
 }

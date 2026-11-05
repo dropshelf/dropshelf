@@ -1,11 +1,11 @@
 // Shared login, deploy and metric helpers for spec 15's acceptance gate. Both scripts obtain their
-// credentials once in setup(): serve.js needs the visitor cookie, because a site host is behind the
+// credentials once in setup(): serve.js needs the visitor cookie, because a drop host is behind the
 // auth branch and the gate is meant to measure that branch, and deploy.js needs a bearer token,
 // because a deploy is what an agent does.
 //
 // Addressing is the one thing here that is not obvious. Every request is dialled at BASE, the
-// control plane's address, and a request meant for a site carries the site's own name in the Host
-// header instead of in the URL. Site names cannot be resolved from inside a container at all: they
+// control plane's address, and a request meant for a drop carries the drop's own name in the Host
+// header instead of in the URL. Drop names cannot be resolved from inside a container at all: they
 // are *.localhost, which is a rule browsers apply and no system resolver implements, and the
 // scenarios build them from a timestamp, so no hosts entry could name them even if a resolver did
 // play along. The server classifies a request by its Host header, port stripped
@@ -22,7 +22,7 @@ import { check } from 'k6'
 export const BASE = (__ENV.BASE_URL || 'http://drop.localhost:8080').replace(/\/+$/, '')
 export const METRICS = __ENV.METRICS_URL || 'http://drop.localhost:9090/metrics'
 
-// CONTROL_HOST is BASE's host with its port, which is the suffix every site name is built on.
+// CONTROL_HOST is BASE's host with its port, which is the suffix every drop name is built on.
 export const CONTROL_HOST = BASE.replace(/^https?:\/\//, '')
 
 // Plan 2's cookie names carry the __Host- and __Secure- prefixes over https and drop them over plain
@@ -31,15 +31,15 @@ const secure = BASE.startsWith('https://')
 export const SESSION_COOKIE = secure ? '__Host-dropshelf_session' : 'dropshelf_session'
 export const VISITOR_COOKIE = secure ? '__Secure-dropshelf_visitor' : 'dropshelf_visitor'
 
-/** siteHost is the name a site with this slug serves under, port included, as a browser would send it. */
-export function siteHost(slug) {
+/** dropHost is the name a drop with this slug serves under, port included, as a browser would send it. */
+export function dropHost(slug) {
   return `${slug}.${CONTROL_HOST}`
 }
 
 /**
  * loginThroughDex performs the browser's redirect chain with k6's cookie jar: /auth/login, Dex's
  * form, back to /auth/callback. Returns the two cookie values. k6 follows redirects by default and
- * its jar keeps cookies per host, so the visitor cookie for the control plane is what site hosts
+ * its jar keeps cookies per host, so the visitor cookie for the control plane is what drop hosts
  * need. The chain leaves the control plane for Dex's issuer host, which is why make load maps that
  * name in the container's hosts file as well.
  */
@@ -73,11 +73,11 @@ export function createToken(session, name) {
 // accumulate one metric tag per request.
 
 export function deployZip(token, slug, zipBytes, retention) {
-  const q = slug ? `?slug=${slug}&retention=${retention}` : `?retention=${retention}`
-  const res = http.post(`${BASE}/api/v1/sites${q}`, zipBytes, {
+  const q = slug ? `?type=site&slug=${slug}&retention=${retention}` : `?type=site&retention=${retention}`
+  const res = http.post(`${BASE}/api/v1/drops${q}`, zipBytes, {
     headers: { 'Content-Type': 'application/zip', Authorization: `Bearer ${token}` },
     timeout: '120s',
-    tags: { name: 'POST /api/v1/sites' },
+    tags: { name: 'POST /api/v1/drops' },
   })
   check(res, { 'deploy accepted': (r) => r.status === 202 })
   if (res.status !== 202) throw new Error(`deploy of ${slug} was refused: ${res.status} ${body(res)}`)
@@ -136,21 +136,21 @@ export function waitLive(token, deployID, maxSeconds) {
   return 'timeout'
 }
 
-export function deleteSite(token, slug) {
+export function deleteDrop(token, slug) {
   // A bodyless unsafe request sends no Content-Type: the server's CSRF middleware checks that header
   // for POST, PUT and PATCH only, and RFC 9110 ties it to content.
-  return http.del(`${BASE}/api/v1/sites/${slug}`, null, {
+  return http.del(`${BASE}/api/v1/drops/${slug}`, null, {
     headers: { Authorization: `Bearer ${token}` },
-    tags: { name: 'DELETE /api/v1/sites/:slug' },
+    tags: { name: 'DELETE /api/v1/drops/:slug' },
   })
 }
 
 /**
- * siteGet asks a site host for a path with a visitor cookie. host is the site's own name and travels
+ * dropGet asks a drop host for a path with a visitor cookie. host is the drop's own name and travels
  * in the Host header; the request itself is dialled at BASE. name is the metric tag, so that a
  * scenario walking 2,000 paths still reports as one.
  */
-export function siteGet(host, path, visitor, name) {
+export function dropGet(host, path, visitor, name) {
   return http.get(`${BASE}${path}`, {
     headers: { Host: host, Cookie: `${VISITOR_COOKIE}=${visitor}` },
     tags: { name: name || path },

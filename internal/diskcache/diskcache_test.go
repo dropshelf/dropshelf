@@ -68,12 +68,12 @@ func TestFillThenHit(t *testing.T) {
 	src := &source{body: "hello, cache"}
 	ctx := context.Background()
 
-	r, hit, err := c.Open(ctx, "sites/S/D/index.html", int64(len(src.body)), digest(src.body), src.fetch)
+	r, hit, err := c.Open(ctx, "drops/S/D/index.html", int64(len(src.body)), digest(src.body), src.fetch)
 	require.NoError(t, err)
 	require.False(t, hit)
 	require.Equal(t, src.body, readAll(t, r))
 
-	r, hit, err = c.Open(ctx, "sites/S/D/index.html", int64(len(src.body)), digest(src.body), src.fetch)
+	r, hit, err = c.Open(ctx, "drops/S/D/index.html", int64(len(src.body)), digest(src.body), src.fetch)
 	require.NoError(t, err)
 	require.True(t, hit)
 	require.Equal(t, src.body, readAll(t, r))

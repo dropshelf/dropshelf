@@ -2,6 +2,8 @@
 .superpowers/
 .DS_Store
 bin/
+# go build ./cmd/dropshelf at the root writes the binary here; make build writes it under bin/.
+/dropshelf
 *.db
 *.db-wal
 *.db-shm
@@ -22,3 +24,7 @@ test/load/fixture-*.zip
 # history. The code cites a design by its date and section, and the commits carry what was decided.
 docs/plans/
 docs/design/
+docs/decisions/
+test/pins/node_modules/
+test/pins/test-results/
+test/pins/playwright-report/

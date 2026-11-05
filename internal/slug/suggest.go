@@ -27,7 +27,7 @@ const perDraw = 4
 
 // Suggest answers a taken name with up to three free alternatives, each the name with a small
 // random number on the end and nothing else (design 2026-09-14 section 7.1). Words are deliberately
-// never added: a name is the one thing about a site a visitor reads before opening it, and
+// never added: a name is the one thing about a drop a visitor reads before opening it, and
 // lunch-votes-otter says something the reader did not mean. A base that already ends in digits keeps
 // them and gets a further number. exists is asked once about every candidate, and its error is the
 // caller's to handle: the availability answer is the point, the suggestions are a courtesy.

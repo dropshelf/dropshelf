@@ -1,35 +1,37 @@
 import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
-import { deleteSiteIfPresent } from '../lib/sites'
-import { baseURL, siteURL } from '../lib/urls'
+import { createDrop, deleteDropIfPresent } from '../lib/drops'
+import { baseURL, dropURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
 const slug = `e2e-${runId}-evil`
-const url = siteURL(slug)
+const url = dropURL(slug)
 const tokensAPI = `${baseURL}/api/v1/tokens`
 
-// A page served from a site host that tries to act on the control plane: a form aimed at the
+// A page served from a drop host that tries to act on the control plane: a form aimed at the
 // dashboard's own origin, submitted by a script on the page, which is the shape a real CSRF attempt
 // takes. Its action carries the control plane's own port, so this follows a stack moved off 8080.
 const attacker = `<!doctype html><title>evil</title>
 <form id="f" method="post" action="${tokensAPI}"><input name="name" value="stolen"></form>
 <script>window.attack = () => document.getElementById('f').submit()</script>`
 
-test.describe.serial('a site cannot act on the control plane', () => {
+test.describe.serial('a drop cannot act on the control plane', () => {
+  // The drop through the API: this file's subject is what a drop can do to the control plane, and
+  // deploy.spec.ts drives the dashboard's deploy flow.
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage()
-    await login(page, 'admin@example.com')
-    await page.getByTestId('file-input').setInputFiles({ name: 'site.zip', mimeType: 'application/zip', buffer: zipDir(fixtureDir, { 'evil.html': attacker }) })
-    await page.getByRole('textbox', { name: 'Site name' }).fill(slug)
-    await page.getByRole('button', { name: 'Deploy' }).click()
-    await expect(page.getByRole('link', { name: 'Open in a new tab' })).toBeVisible({ timeout: 60_000 })
-    await page.close()
+    try {
+      await login(page, 'admin@example.com')
+      await createDrop(page.request, slug, zipDir(fixtureDir, { 'evil.html': attacker }))
+    } finally {
+      await page.close()
+    }
   })
 
   // The same teardown the deploy file uses, and for the same reason: the deploy above can fail after
-  // the site exists, and then there is a site to remove and no test left to remove it.
+  // the drop exists, and then there is a drop to remove and no test left to remove it.
   test.afterAll(async ({ browser }) => {
-    await deleteSiteIfPresent(browser, slug)
+    await deleteDropIfPresent(browser, slug)
   })
 
   test('a cross-origin form POST is rejected before it does anything', async ({ page }) => {
@@ -66,7 +68,7 @@ test.describe.serial('a site cannot act on the control plane', () => {
     await dashboard.close()
   })
 
-  test('a cookie planted from a sibling subdomain does not break the session or the site', async ({ page }) => {
+  test('a cookie planted from a sibling subdomain does not break the session or the drop', async ({ page }) => {
     await login(page, 'admin@example.com')
     await page.goto(`${url}/`)
     await page.evaluate(() => {
@@ -91,7 +93,7 @@ test.describe.serial('a site cannot act on the control plane', () => {
     const visitor = jar.filter((c) => c.name === 'dropshelf_visitor')
     expect(visitor).toHaveLength(1)
     expect(visitor[0].value).not.toBe('planted-garbage')
-    // A URL the browser has not been to rather than a reload: site responses are private, no-cache,
+    // A URL the browser has not been to rather than a reload: drop responses are private, no-cache,
     // so a reload is a conditional request, and the answer to one is 200 in Chromium and 304 in
     // Firefox. Neither says anything about the cookie. This is the same document with a query the
     // server ignores, so it cannot come from the cache and 200 is the only answer that is not a

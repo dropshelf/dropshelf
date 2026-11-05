@@ -50,7 +50,7 @@ spec:
                 # Named, never numbered, so no route here can reach the metrics listener.
                 port:
                   name: http
-    # One label, which is what sites need. A version's preview address v7--blog.<baseDomain> is one
+    # One label, which is what drops need. A version's preview address v7--blog.<baseDomain> is one
     # label by construction, so this rule and the wildcard certificate already cover it.
     - host: {{ printf "*.%s" .Values.config.server.baseDomain | quote }}
       http:

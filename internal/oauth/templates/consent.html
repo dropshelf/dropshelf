@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Allow {{.ClientName}} to use dropshelf?</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 4rem auto; padding: 0 1rem; color: #1f2328; }
+  h1 { font-size: 1.4rem; }
+  .who { color: #59636e; }
+  ul { padding-left: 1.2rem; }
+  .warn { background: #fff4e5; border: 1px solid #f0c674; padding: .6rem .9rem; border-radius: .5rem; font-size: .95rem; }
+  .actions { display: flex; gap: .75rem; margin-top: 1.5rem; }
+  button { font: inherit; padding: .5rem 1.1rem; border-radius: .4rem; border: 1px solid #d0d7de; background: #f6f8fa; cursor: pointer; }
+  button.approve { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  a { color: #0969da; }
+</style>
+</head>
+<body>
+<h1>Allow <strong>{{.ClientName}}</strong> to use dropshelf as you?</h1>
+<p class="who">{{.ClientName}} ({{.ClientHost}}) is asking to act as <strong>{{.Email}}</strong>.</p>
+<p>It will be able to:</p>
+<ul>
+  <li>list, deploy, publish, share and delete your drops</li>
+  <li>open the private drops you can see</li>
+</ul>
+<p class="warn">
+  {{if .Loopback}}The approval goes to an app on this computer ({{.RedirectHost}}).{{else}}The approval goes to {{.RedirectHost}}.{{end}}
+  Only approve a sign-in you just started yourself.
+</p>
+<p>It stays signed in while you use it, and you can revoke it any time on the <a href="{{.DashboardURL}}tokens">Tokens</a> page.</p>
+<form method="post" action="/oauth/authorize">
+  <input type="hidden" name="request" value="{{.Request}}">
+  <div class="actions">
+    <button type="submit" name="decision" value="approve" class="approve">Approve</button>
+    <button type="submit" name="decision" value="deny">Cancel</button>
+  </div>
+</form>
+</body>
+</html>

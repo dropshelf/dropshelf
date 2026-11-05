@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>A drop with an dropshelf-pins of its own</title>
+<style>body{margin:0;font:14px system-ui}#cover{position:fixed;inset:0;z-index:99999;background:rgba(255,0,0,.05);pointer-events:auto}</style></head>
+<body>
+<p id="target" style="margin:40px;width:200px">A paragraph to pin</p>
+<dropshelf-pins id="theirs"></dropshelf-pins>
+<div id="cover"></div>
+<script>
+// The page defines the element name the pin script prefers, with a shadow root of its own.
+customElements.define('dropshelf-pins', class extends HTMLElement {
+  constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = '<span>the page\'s own</span>' }
+})
+</script>
+</body></html>

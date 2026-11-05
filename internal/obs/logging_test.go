@@ -67,7 +67,7 @@ func TestRecoverWritesProblemJSON(t *testing.T) {
 	})))
 
 	rr := httptest.NewRecorder()
-	h.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/sites", nil))
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/api/v1/drops", nil))
 	require.Equal(t, 500, rr.Code)
 	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
 	require.Empty(t, rr.Header().Get("Content-Length"), "a stale length from the panicking handler would truncate the body")
@@ -76,7 +76,7 @@ func TestRecoverWritesProblemJSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &p))
 	require.Equal(t, "about:blank", p["type"])
 	require.Equal(t, float64(500), p["status"])
-	require.Equal(t, "/api/v1/sites", p["instance"])
+	require.Equal(t, "/api/v1/drops", p["instance"])
 	require.NotContains(t, rr.Body.String(), "boom", "the panic value never reaches the client")
 
 	var rec map[string]any

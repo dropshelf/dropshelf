@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-{{/* The refresh is on the deploying page alone. A site whose deploy failed, or one whose state this
+{{/* The refresh is on the deploying page alone. A drop whose deploy failed, or one whose state this
      server could not establish, would reload itself every two seconds for as long as the tab is
      open on a state no reload resolves. */}}
 {{if .Waiting}}<meta http-equiv="refresh" content="2">{{end}}
@@ -21,7 +21,7 @@
   <h1>Publishing <code>{{.Slug}}</code></h1>
   {{/* True of a deploy that is still running and of one that has succeeded with nothing serving it
        yet. Neither is a claim about an upload that may already be over. */}}
-  <p>This site has a deploy that is not serving yet. This page refreshes itself every two seconds.</p>
+  <p>This drop has a deploy that is not serving yet. This page refreshes itself every two seconds.</p>
 {{else}}
   <h1>Nothing is serving <code>{{.Slug}}</code></h1>
   <p>This server could not tell whether a deploy is on its way, so this page does not refresh itself. Reload it to look again.</p>

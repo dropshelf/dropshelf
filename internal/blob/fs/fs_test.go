@@ -49,11 +49,11 @@ func TestHostileKeysCannotEscapeTheRoot(t *testing.T) {
 		{"absolute nested", "/etc/passwd"},
 		{"climb", "../outside.txt"},
 		{"climb twice", "../../outside.txt"},
-		{"climb from a segment", "sites/../../outside.txt"},
+		{"climb from a segment", "drops/../../outside.txt"},
 		{"dot segment", "./outside.txt"},
-		{"dot segment nested", "sites/./a"},
-		{"empty segment", "sites//a"},
-		{"trailing slash", "sites/a/"},
+		{"dot segment nested", "drops/./a"},
+		{"empty segment", "drops//a"},
+		{"trailing slash", "drops/a/"},
 		{"too long", strings.Repeat("x", blob.MaxKeyBytes+1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestListPrefixCannotEscapeTheRoot(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(base, "outside.txt"), []byte("secret"), 0o600))
 	s, err := New(filepath.Join(base, "store"))
 	require.NoError(t, err)
-	require.NoError(t, s.Put(context.Background(), "sites/s1/a.txt", strings.NewReader("x"), 1, blob.PutOptions{}))
+	require.NoError(t, s.Put(context.Background(), "drops/s1/a.txt", strings.NewReader("x"), 1, blob.PutOptions{}))
 
 	for _, tc := range []struct {
 		prefix  string
@@ -89,10 +89,10 @@ func TestListPrefixCannotEscapeTheRoot(t *testing.T) {
 	}{
 		{"../", true},
 		{"../../", true},
-		{"sites/../../", true},
+		{"drops/../../", true},
 		{"..", false},          // no directory part, so it walks the root and matches nothing
 		{"/", false},           // likewise, no key starts with /
-		{"sites/nope/", false}, // a prefix whose directory does not exist is empty, not an error
+		{"drops/nope/", false}, // a prefix whose directory does not exist is empty, not an error
 	} {
 		t.Run(fmt.Sprintf("%q", tc.prefix), func(t *testing.T) {
 			err := s.List(context.Background(), tc.prefix, func(i blob.Info) error {
@@ -112,9 +112,9 @@ func TestListPrefixCannotEscapeTheRoot(t *testing.T) {
 func TestOnlyObjectsAreFound(t *testing.T) {
 	s, _ := newStore(t)
 	ctx := context.Background()
-	require.NoError(t, s.Put(ctx, "sites/s1/d1/index.html", strings.NewReader("hi"), 2, blob.PutOptions{ContentType: "text/html"}))
+	require.NoError(t, s.Put(ctx, "drops/s1/d1/index.html", strings.NewReader("hi"), 2, blob.PutOptions{ContentType: "text/html"}))
 
-	for _, key := range []string{"sites/s1/d1", "sites/s1/d1/index.html/nested"} {
+	for _, key := range []string{"drops/s1/d1", "drops/s1/d1/index.html/nested"} {
 		t.Run(key, func(t *testing.T) {
 			_, err := s.Head(ctx, key)
 			require.ErrorIs(t, err, blob.ErrNotFound)
@@ -127,10 +127,10 @@ func TestOnlyObjectsAreFound(t *testing.T) {
 func TestOnDiskLayout(t *testing.T) {
 	s, root := newStore(t)
 	ctx := context.Background()
-	require.NoError(t, s.Put(ctx, "sites/s1/d1/a.txt", strings.NewReader("body"), 4, blob.PutOptions{ContentType: "text/plain"}))
+	require.NoError(t, s.Put(ctx, "drops/s1/d1/a.txt", strings.NewReader("body"), 4, blob.PutOptions{ContentType: "text/plain"}))
 
-	bytesPath := filepath.Join(root, "objects", "sites", "s1", "d1", "a.txt")
-	metaPath := filepath.Join(root, "meta", "sites", "s1", "d1", "a.txt")
+	bytesPath := filepath.Join(root, "objects", "drops", "s1", "d1", "a.txt")
+	metaPath := filepath.Join(root, "meta", "drops", "s1", "d1", "a.txt")
 	b, err := os.ReadFile(bytesPath)
 	require.NoError(t, err)
 	require.Equal(t, "body", string(b))
@@ -138,7 +138,7 @@ func TestOnDiskLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "text/plain", string(m))
 
-	require.NoError(t, s.Delete(ctx, []string{"sites/s1/d1/a.txt"}))
+	require.NoError(t, s.Delete(ctx, []string{"drops/s1/d1/a.txt"}))
 	require.NoFileExists(t, bytesPath)
 	require.NoFileExists(t, metaPath, "deleting an object deletes its metadata too")
 	requireNoTempFiles(t, root)

@@ -3,21 +3,17 @@ package auth
 import (
 	"context"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/dropshelf/dropshelf/internal/store/sqlite"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 )
 
 func TestNoneCreatesLocalAdminOnce(t *testing.T) {
-	db, err := sqlite.Open("file:" + filepath.Join(t.TempDir(), "t.db"))
-	require.NoError(t, err)
-	defer db.Close()
+	db := lifecycletest.Postgres(t)
 	ctx := context.Background()
-	require.NoError(t, db.Migrate(ctx))
 	now := time.Now()
 
 	n1, err := NewNone(ctx, db, now)

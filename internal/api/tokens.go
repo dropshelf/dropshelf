@@ -25,6 +25,16 @@ type TokenRepr struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
+	// OAuth is set on a token an MCP client got by signing in (design 2026-10-03). The entry stands for
+	// the sign-in rather than for one access token: createdAt is when the member approved it, and the
+	// client renews expiresAt by itself until renewsUntil. Revoking it ends the sign-in.
+	OAuth *TokenOAuthRepr `json:"oauth,omitempty"`
+}
+
+// TokenOAuthRepr is what the Tokens page says about a sign-in from an MCP client.
+type TokenOAuthRepr struct {
+	Client      string    `json:"client"`
+	RenewsUntil time.Time `json:"renewsUntil"`
 }
 
 // NewTokenRepr is the one response that carries the plaintext.
@@ -34,7 +44,12 @@ type NewTokenRepr struct {
 }
 
 func tokenRepr(t *store.Token) TokenRepr {
-	return TokenRepr{ID: t.ID, Name: t.Name, Prefix: t.Prefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, ExpiresAt: t.ExpiresAt}
+	r := TokenRepr{ID: t.ID, Name: t.Name, Prefix: t.Prefix, CreatedAt: t.CreatedAt, LastUsedAt: t.LastUsedAt, ExpiresAt: t.ExpiresAt}
+	if t.Grant != nil {
+		r.CreatedAt = t.Grant.CreatedAt
+		r.OAuth = &TokenOAuthRepr{Client: t.Name, RenewsUntil: t.Grant.ExpiresAt}
+	}
+	return r
 }
 
 // requireSession refuses token management to a bearer token. A stolen token must not be able to mint

@@ -8,8 +8,7 @@
 # server.spoolDir is left at its default, /tmp/dropshelf, which the compose file mounts as a tmpfs.
 # The server empties that directory at every startup, so nothing that has to survive a restart may
 # live inside it. Postgres and S3 keep nothing on this filesystem, so this stack is not at risk;
-# a single-host variant on sqlite and the fs driver has to keep its data directories beside the
-# spool, not under it.
+# a single-host variant on the fs driver has to keep its blob root beside the spool, not under it.
 server:
   baseDomain: drop.localhost
   publicBaseURL: http://drop.localhost:8080
@@ -32,3 +31,13 @@ auth:
 log:
   level: info
   format: text
+# The development stacks run with the drop database on, so the Q&A demo and the browser suite
+# work; the chart leaves it off.
+platform:
+  db:
+    enabled: true
+
+# Private drops (design 2026-10-18 section 4). On here: these configs run one replica, so no older
+# binary reads a private row during an upgrade (docs/deployment.md section 8).
+visibility:
+  allowPrivate: true

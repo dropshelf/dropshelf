@@ -15,14 +15,19 @@ const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString()
 
 const instance: Instance = {
   version: 't',
+  types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',
-  retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowPinned: true },
-  limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxSitesPerUser: 0 },
+  retention: { default: '7d', presets: ['7d'], maxCustom: '365d', allowForever: true },
+  limits: { maxZipBytes: 1, maxFiles: 1, maxFileBytes: 1, maxTotalBytes: 1, maxDropsPerUser: 0, maxLiveBytesPerUser: 0 },
   tokens: { defaultTTL: '90d', maxTTL: '180d' },
   deploy: { keepHistory: 5 },
+  visibility: { allowPrivate: true },
   social: { maxCommentBytes: 4096 },
   profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
+  platform: { connectors: { enabled: false }, db: { enabled: false }, files: { enabled: false } },
+  mcp: { url: 'https://drop.example.com/mcp', oauth: true },
+  features: ['connectors'],
 }
 const existing: Token = { id: 'T1', name: 'ci', prefix: 'abcdefgh', createdAt: inDays(-7), lastUsedAt: null, expiresAt: inDays(60) }
 const created = { id: 'T2', name: 'laptop', prefix: 'zzzzzzzz', createdAt: inDays(0), lastUsedAt: null, expiresAt: inDays(30), token: 'odp_zzzzzzzzSECRET' }
@@ -198,4 +203,20 @@ test('a refused revoke is shown inline and does not follow the dialog', async ()
   refuse = false
   await userEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
   await vi.waitFor(() => expect(screen.queryByRole('row', { name: /laptop/ })).not.toBeInTheDocument())
+})
+
+test('a sign-in from an MCP client is one entry that renews, and revoking it signs the app out', async () => {
+  const signIn: Token = {
+    id: 'T9', name: 'Claude Code', prefix: 'rotating', createdAt: inDays(-3), lastUsedAt: inDays(0), expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    oauth: { client: 'Claude Code', renewsUntil: inDays(362) },
+  }
+  server({ tokens: [signIn, existing] })
+  renderApp(<Tokens />)
+  const row = await screen.findByRole('row', { name: /Claude Code/ })
+  expect(within(row).getByText('Signed in from the app')).toBeInTheDocument()
+  expect(within(row).queryByText('odp_rotating')).not.toBeInTheDocument()
+  expect(within(row).getByText(`Renews until ${dateFormat.format(new Date(signIn.oauth!.renewsUntil))}`)).toBeInTheDocument()
+
+  await userEvent.click(within(row).getByRole('button', { name: 'Revoke token Claude Code' }))
+  expect(await screen.findByText('Claude Code is signed out at once and has to sign in again to use dropshelf.')).toBeInTheDocument()
 })

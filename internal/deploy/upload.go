@@ -124,7 +124,7 @@ func (s *sniffWriter) Write(p []byte) (int, error) {
 // Upload processes every entry and writes the manifest last, so a manifest only ever describes a
 // complete deploy. A failure part way through leaves the objects already uploaded behind; removing
 // them is the caller's job, through DeleteDeployObjects.
-func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection, siteID, deployID string, limits Limits) (*Manifest, error) {
+func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection, dropID, deployID string, limits Limits) (*Manifest, error) {
 	m := &Manifest{Version: 1, DeployID: deployID, Files: make(map[string]FileEntry, len(insp.Entries))}
 	var mu sync.Mutex
 	var total int64
@@ -142,7 +142,7 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 			if err := gctx.Err(); err != nil {
 				return err
 			}
-			fe, n, err := u.one(gctx, zr.File[e.Index], e, siteID, deployID, limits)
+			fe, n, err := u.one(gctx, zr.File[e.Index], e, dropID, deployID, limits)
 			if err != nil {
 				return err
 			}
@@ -151,6 +151,9 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 			total += n
 			if total > limits.MaxTotalBytes {
 				return invalid("uncompressed total exceeded the limit of %d bytes during upload", limits.MaxTotalBytes)
+			}
+			if limits.QuotaBytes > 0 && total > limits.QuotaBytes {
+				return invalid("uncompressed total exceeded your storage quota with %d bytes left during upload", limits.QuotaBytes)
 			}
 			m.Files[e.Path] = fe
 			return nil
@@ -163,12 +166,14 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 	m.TotalBytes = total
 	if _, ok := m.Files["index.html"]; !ok {
 		m.Warnings = append(m.Warnings, "No index.html at the site root")
+	} else {
+		m.Title, m.Description = pageMetaOf(zr, insp)
 	}
 	body, err := json.Marshal(m)
 	if err != nil {
 		return nil, err
 	}
-	if err := u.put(ctx, ManifestKey(siteID, deployID), bytes.NewReader(body), int64(len(body)), "application/json"); err != nil {
+	if err := u.put(ctx, ManifestKey(dropID, deployID), bytes.NewReader(body), int64(len(body)), "application/json"); err != nil {
 		return nil, fmt.Errorf("write manifest: %w", err)
 	}
 	return m, nil
@@ -176,7 +181,7 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 
 // one inflates a single entry to a spool file, then uploads that file. The spool is what lets the
 // store be handed an exact size it can verify: the bytes are counted before the first one is sent.
-func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, siteID, deployID string, limits Limits) (FileEntry, int64, error) {
+func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, dropID, deployID string, limits Limits) (FileEntry, int64, error) {
 	rc, err := zf.Open()
 	if err != nil {
 		return FileEntry{}, 0, fmt.Errorf("open %s: %w", e.Path, err)
@@ -214,7 +219,7 @@ func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, siteID, deplo
 		return FileEntry{}, 0, err
 	}
 	ct := ContentTypeFor(e.Path, sniff)
-	if err := u.put(ctx, ObjectKey(siteID, deployID, e.Path), spool, n, ct); err != nil {
+	if err := u.put(ctx, ObjectKey(dropID, deployID, e.Path), spool, n, ct); err != nil {
 		return FileEntry{}, 0, fmt.Errorf("upload %s: %w", e.Path, err)
 	}
 	return FileEntry{Size: n, SHA256: sum, ContentType: ct}, n, nil
@@ -230,13 +235,13 @@ func (u *Uploader) put(ctx context.Context, key string, r io.Reader, size int64,
 }
 
 // DeleteDeployObjects removes everything under one deploy prefix in 1000-key batches.
-func DeleteDeployObjects(ctx context.Context, b blob.Store, siteID, deployID string) error {
-	return deletePrefix(ctx, b, DeployPrefix(siteID, deployID))
+func DeleteDeployObjects(ctx context.Context, b blob.Store, dropID, deployID string) error {
+	return deletePrefix(ctx, b, DeployPrefix(dropID, deployID))
 }
 
-// DeleteSiteObjects removes everything under a site prefix.
-func DeleteSiteObjects(ctx context.Context, b blob.Store, siteID string) error {
-	return deletePrefix(ctx, b, SitePrefix(siteID))
+// DeleteDropObjects removes everything under a drop prefix.
+func DeleteDropObjects(ctx context.Context, b blob.Store, dropID string) error {
+	return deletePrefix(ctx, b, DropPrefix(dropID))
 }
 
 func deletePrefix(ctx context.Context, b blob.Store, prefix string) error {
@@ -260,4 +265,22 @@ func deletePrefix(ctx context.Context, b blob.Store, prefix string) error {
 		return err
 	}
 	return flush()
+}
+
+// pageMetaOf opens the root index.html a second time, after it has been uploaded, and reads what it
+// says about itself. A page that cannot be opened says nothing: the version is already stored, and
+// a name is not worth failing it over.
+func pageMetaOf(zr *zip.Reader, insp *Inspection) (title, description string) {
+	for _, e := range insp.Entries {
+		if e.Path != "index.html" {
+			continue
+		}
+		rc, err := zr.File[e.Index].Open()
+		if err != nil {
+			return "", ""
+		}
+		defer func() { _ = rc.Close() }()
+		return PageMeta(rc)
+	}
+	return "", ""
 }

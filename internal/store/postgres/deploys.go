@@ -13,21 +13,28 @@ import (
 
 type deploys struct{ q querier }
 
-const deployCols = "id, site_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, version"
+// reserved_bytes is in the column list, so Create writes it and every read returns it, and not in
+// the SET list of the writes below, so no later write can change what a pending row reserves.
+//
+// purging_at is read with the rest and inserted with none of it: MarkPurging is its only writer.
+const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, version"
+
+const deployCols = deployInsertCols + ", purging_at"
 
 func scanDeploy(r scanner) (*store.Deploy, error) {
 	var d store.Deploy
 	var status string
 	var errText sql.NullString
-	var finished, superseded, purged, lease sql.NullTime
-	if err := r.Scan(&d.ID, &d.SiteID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
-		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.Version); err != nil {
+	var finished, superseded, purged, lease, purging sql.NullTime
+	if err := r.Scan(&d.ID, &d.DropID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
+		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Version, &purging); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Status = store.DeployStatus(status)
 	d.Error = errText.String
 	d.CreatedAt = d.CreatedAt.UTC()
 	d.FinishedAt, d.SupersededAt, d.PurgedAt, d.LeaseUntil = timePtr(finished), timePtr(superseded), timePtr(purged), timePtr(lease)
+	d.PurgingAt = timePtr(purging)
 	return &d, nil
 }
 
@@ -48,10 +55,11 @@ func scanDeploys(rows *sql.Rows) ([]store.Deploy, error) {
 
 func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 	// The version is assigned in the insert, rather than by the caller. A separate SELECT MAX would
-	// be a second statement under a second snapshot, and Redeploy calls this outside any
-	// transaction. On sqlite the statement runs under the write lock, so the number is correct; on
-	// Postgres this driver's statements are READ COMMITTED, so two overlapping inserts can read the
-	// same MAX and the loser is refused by deploys_site_version.
+	// be a second statement under a second snapshot, and nothing makes the caller hold a lock that
+	// serialises two inserts for one drop: Create and Redeploy insert under the owner lock, but an
+	// admin's upload takes none, and the store cannot know which it is serving. This driver's
+	// statements are READ COMMITTED, so two overlapping inserts can read the same MAX and the loser
+	// is refused by deploys_drop_version.
 	//
 	// A conflict here is a lost race, so it is retried once with a fresh snapshot: the retry is a
 	// new statement, its MAX includes the row it lost to, and it takes the number after it. Nothing
@@ -59,20 +67,20 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 	err := retryOnVersionConflict(ctx, r.q, func() error { return r.insert(ctx, d) })
 	// Both unique indexes on this table can fire here and they mean opposite things, so the
 	// translation lives in one tested function rather than inline.
-	return createDeployErr(err, d.SiteID)
+	return createDeployErr(err, d.DropID)
 }
 
 // insert is one attempt at Create's insert. It is a method of its own so the retry above re-runs
 // the whole statement, subquery included, rather than reusing a number read under the snapshot that
 // has just been beaten.
 func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
-	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE site_id = $14))
+	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployInsertCols+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
+		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $15))
 		RETURNING version`,
-		d.ID, d.SiteID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
+		d.ID, d.DropID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
 		ms(d.CreatedAt), msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil),
-		d.SiteID).Scan(&d.Version)
+		d.ReservedBytes, d.DropID).Scan(&d.Version)
 }
 
 // retryOnVersionConflict runs attempt, and runs it a second time if the first lost the version
@@ -135,11 +143,11 @@ func attemptOnce(ctx context.Context, q querier, attempt func() error) (usable b
 
 // createDeployErr translates an insert failure. The deploys table has two unique indexes and they
 // mean opposite things: deploys_one_pending is a state the author can act on, "wait for the deploy
-// that is running", and deploys_site_version is a broken invariant that has to reach a log instead
+// that is running", and deploys_drop_version is a broken invariant that has to reach a log instead
 // of being dressed up as that state.
-func createDeployErr(err error, siteID string) error {
+func createDeployErr(err error, dropID string) error {
 	if isVersionConflict(err) {
-		return fmt.Errorf("postgres: deploy version conflict for site %s: %w", siteID, err)
+		return fmt.Errorf("postgres: deploy version conflict for drop %s: %w", dropID, err)
 	}
 	if isUnique(err) {
 		return store.ErrConflict
@@ -151,15 +159,19 @@ func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = $1`, id))
 }
 
-func (r *deploys) DeployByVersion(ctx context.Context, siteID string, version int) (*store.Deploy, error) {
-	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = $1 AND version = $2`, siteID, version)
+func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version int) (*store.Deploy, error) {
+	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND version = $2`, dropID, version)
 	return scanDeploy(row)
 }
 
 // deploySet and deployArgs are the mutable columns and their values, shared by the whole-row write
 // and the conditional one so the two can never come to write different columns.
+//
+// purged_at only ever goes from null to a time. A caller holding a copy read before the purge
+// finished carries a null there, and writing it back would say the objects are still present when
+// they are gone, so the stored stamp wins over a null.
 const deploySet = `status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
-	finished_at = $6, superseded_at = $7, purged_at = $8, lease_until = $9`
+	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9`
 
 func deployArgs(d *store.Deploy) []any {
 	return []any{string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
@@ -197,13 +209,27 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 // stored row must hold no lease that is still live at now. store.DeployRepo says why the lease is
 // the only thing that says a finished version is being purged, and why this is a method of its own
 // rather than a condition on Transition.
+//
+// A row whose purge has started or finished is refused as well, lease or none: its objects are going
+// or gone, and a lease that lapsed mid-purge must not make it publishable.
 func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
-		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until < $12)`,
+		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until < $12)
+			AND purging_at IS NULL AND purged_at IS NULL`,
 		append(deployArgs(d), string(from), ms(now))...)
 	if isUnique(err) {
 		return false, store.ErrConflict
 	}
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
+func (r *deploys) MarkPurging(ctx context.Context, id string, now time.Time) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET purging_at = COALESCE(purging_at, $1)
+		WHERE id = $2 AND status NOT IN ('live', 'pending') AND purged_at IS NULL
+			AND lease_until IS NOT NULL AND lease_until >= $1`, ms(now), id)
 	if err != nil {
 		return false, err
 	}
@@ -230,11 +256,11 @@ func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time
 	return affected(res)
 }
 
-// ListBySite orders by version rather than by created_at: created_at is taken before the insert, so
+// ListByDrop orders by version rather than by created_at: created_at is taken before the insert, so
 // two redeploys that stall between timestamp and commit can land in the opposite order to their
 // timestamps. The version is strictly monotonic and is what the reader is looking at.
-func (r *deploys) ListBySite(ctx context.Context, siteID string) ([]store.Deploy, error) {
-	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE site_id = $1 ORDER BY version DESC`, siteID)
+func (r *deploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 ORDER BY version DESC`, dropID)
 	if err != nil {
 		return nil, err
 	}
@@ -252,7 +278,7 @@ func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.T
 	return scanDeploys(rows)
 }
 
-// ClaimUnpurged ranks each site's candidates by creation, newest first, and claims only those beyond
+// ClaimUnpurged ranks each drop's candidates by creation, newest first, and claims only those beyond
 // keep, past the cutoff and unleased.
 //
 // The rank cannot be locked where it is computed: FOR UPDATE over a query carrying a window function
@@ -294,7 +320,7 @@ func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStat
 			SELECT id FROM deploys WHERE id IN (
 				SELECT id FROM (
 					SELECT id, COALESCE(superseded_at, finished_at, created_at) AS ended,
-						ROW_NUMBER() OVER (PARTITION BY site_id ORDER BY created_at DESC, id DESC) AS rank
+						ROW_NUMBER() OVER (PARTITION BY drop_id ORDER BY created_at DESC, id DESC) AS rank
 					FROM deploys WHERE status IN (%s) AND purged_at IS NULL
 				) c WHERE rank > $%d AND ended <= $%d
 			) AND (lease_until IS NULL OR lease_until < $%d)
@@ -308,7 +334,37 @@ func (r *deploys) ClaimUnpurged(ctx context.Context, statuses []store.DeployStat
 	return scanDeploys(rows)
 }
 
-func (r *deploys) DeleteBySite(ctx context.Context, siteID string) error {
-	_, err := r.q.ExecContext(ctx, `DELETE FROM deploys WHERE site_id = $1`, siteID)
+func (r *deploys) DeleteByDrop(ctx context.Context, dropID string) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM deploys WHERE drop_id = $1`, dropID)
 	return err
+}
+
+// Waiting reads every listed drop's waiting version in one statement: DISTINCT ON keeps the newest
+// qualifying row per drop, and the live version is read through the drop's pointer, so a draft older
+// than what is live does not qualify.
+func (r *deploys) Waiting(ctx context.Context, dropIDs []string) (map[string]store.WaitingVersion, error) {
+	out := map[string]store.WaitingVersion{}
+	if len(dropIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT DISTINCT ON (d.drop_id) d.drop_id, d.id, d.version
+		FROM deploys d
+		JOIN drops dr ON dr.id = d.drop_id
+		LEFT JOIN deploys cur ON cur.id = dr.current_deploy_id
+		WHERE d.drop_id = ANY($1) AND d.status = 'ready' AND d.purged_at IS NULL AND d.purging_at IS NULL
+			AND (cur.id IS NULL OR d.version > cur.version)
+		ORDER BY d.drop_id, d.version DESC`, dropIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var dropID string
+		var w store.WaitingVersion
+		if err := rows.Scan(&dropID, &w.ID, &w.Version); err != nil {
+			return nil, err
+		}
+		out[dropID] = w
+	}
+	return out, rows.Err()
 }

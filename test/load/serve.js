@@ -1,4 +1,4 @@
-// The serving half of spec 15's acceptance gate: cached hits, cold misses and 404s on a known site,
+// The serving half of spec 15's acceptance gate: cached hits, cold misses and 404s on a known drop,
 // with the thresholds declared here so a regression fails the run.
 //
 // The scenarios run one after another rather than together, so each measures only its own traffic.
@@ -9,18 +9,47 @@
 // requests the server answered from the disk object cache would not be a cold-miss number at all.
 //
 // Run it through make load, which needs the dex stack up (make compose-dex): the gate measures the
-// auth branch, so every site request carries a visitor cookie obtained once at the start of the run.
+// auth branch, so every drop request carries a visitor cookie obtained once at the start of the run.
 
 import { check, sleep } from 'k6'
 import exec from 'k6/execution'
+import http from 'k6/http'
 import { Counter, Trend } from 'k6/metrics'
-import { blobOpsTotal, createToken, deleteSite, deployZip, hardFail, loginThroughDex, metricSum, metricsSnapshot, siteGet, siteHost, waitLive } from './lib.js'
+import { blobOpsTotal, createToken, deleteDrop, deployZip, hardFail, loginThroughDex, metricSum, metricsSnapshot, dropGet, dropHost, waitLive } from './lib.js'
+
+// The cached-hit scenario has two profiles, chosen with LOAD_PROFILE (make load LOAD_PROFILE=...).
+//
+// spec, the default, is spec 15's own numbers, for a machine where the stack has its vCPU to itself
+// and k6 runs beside it on cores of its own: 5,000 a second, p50 under 2 ms, p99 under 10 ms. A
+// laptop meets it by a wide margin (measured 2026-10-25: p50 0.40 ms, p99 1.12 ms, 300,003
+// delivered, none dropped).
+//
+// runner is the nightly's, on GitHub's hosted runner, which has two CPUs: the stack's one and one
+// that k6, Postgres, MinIO, Dex and Docker share. There the stack serves 404s and cold misses as fast
+// as a laptop (p99 1.1 ms and 3 to 4.5 ms over a month of nightlies), but the whole machine tops out
+// near 3,400 requests a second, so spec 15's rate only ever measured k6 and the server queueing
+// behind each other: p50 around 80 ms and a third of the arrivals dropped, every night since the
+// first. This profile holds a rate under half that ceiling, with limits loose enough for a shared
+// machine and still an order of magnitude under what a slowdown in the serving path would show. It
+// guards against regressions; it does not certify spec 15, which make load on a real machine does.
+const PROFILES = {
+  spec: { cachedHitRate: 5000, cachedHitP50: 2, cachedHitP99: 10 },
+  runner: { cachedHitRate: 1500, cachedHitP50: 3, cachedHitP99: 25 },
+}
+const PROFILE_NAME = __ENV.LOAD_PROFILE || 'spec'
+const PROFILE = PROFILES[PROFILE_NAME]
+if (!PROFILE) throw new Error(`LOAD_PROFILE ${PROFILE_NAME} is not one of ${Object.keys(PROFILES).join(', ')}`)
+
+// The 404 scenario's answers are the point of it, so they are not failed requests: without this,
+// http_req_failed reported its 15,001 requests as a failure rate in every summary. A 404 anywhere
+// else is still caught, by the checks each scenario makes on its status.
+http.setResponseCallback(http.expectedStatuses({ min: 200, max: 399 }, 404))
 
 // Every number a scenario and its thresholds share is declared once here, so that the traffic and
 // the assertion made about it cannot drift apart.
 //
-// Spec 15's cached-hit arrival rate, and the window it is held for.
-const CACHED_HIT_RATE = 5000
+// The cached-hit arrival rate, and the window it is held for.
+const CACHED_HIT_RATE = PROFILE.cachedHitRate
 const CACHED_HIT_SECONDS = 60
 const CACHED_HIT_ARRIVALS = CACHED_HIT_RATE * CACHED_HIT_SECONDS
 // The fixture and the cold-miss scenario are sized together, and the path index below is derived
@@ -81,7 +110,7 @@ export const options = {
     // three. That is an artefact of the boundary and it is O(1); a server that cannot keep up loses
     // arrivals in a way k6 counts, as dropped iterations, which is what the second line asserts and
     // is where a real regression appears. Ten is five times the spread measured.
-    'http_req_duration{scenario:cached_hit}': ['p(50)<2', 'p(99)<10'],
+    'http_req_duration{scenario:cached_hit}': [`p(50)<${PROFILE.cachedHitP50}`, `p(99)<${PROFILE.cachedHitP99}`],
     'http_reqs{scenario:cached_hit}': [`count>=${CACHED_HIT_ARRIVALS - 10}`],
     'dropped_iterations{scenario:cached_hit}': ['count==0'],
     'http_req_duration{scenario:cold_miss}': ['p(99)<100'],
@@ -139,28 +168,28 @@ export function setup() {
   const accepted = deployZip(token, slug, zip, '1d')
   const status = waitLive(token, accepted.deploy.id, 120)
   if (status !== 'live') throw new Error(`fixture deploy ${status}`)
-  const host = siteHost(slug)
+  const host = dropHost(slug)
   // One request before the counter is read, so that the 404 scenario measures 404s and nothing else.
-  // A site's first request loads its manifest from the bucket, once per deploy per replica
+  // A drop's first request loads its manifest from the bucket, once per deploy per replica
   // (internal/serve.ManifestCache), and reading the counter before that would put that one get
   // inside the 404 window and fail a threshold that is about the 404 path.
-  const warm = siteGet(host, '/', visitor, '/')
+  const warm = dropGet(host, '/', visitor, '/')
   check(warm, { 'fixture serves': (r) => r.status === 200 })
-  if (warm.status !== 200) throw new Error(`fixture site ${host} answered ${warm.status}`)
+  if (warm.status !== 200) throw new Error(`fixture drop ${host} answered ${warm.status}`)
   // A second request to the same path, which the object cache answers. Its only job is to bring
   // dropshelf_cache_hits_total{cache="object"} into existence before any reading looks for it: a
   // Prometheus counter's child is created on its first observation, and a reading that finds no
   // matching series fails the run rather than returning zero, which is the point of reading it
   // strictly. On this stack the two counters already exist; on a stack started a moment ago the
   // hits child would not, and the gate would go red for a reason that is not the server's.
-  const warmAgain = siteGet(host, '/', visitor, '/')
+  const warmAgain = dropGet(host, '/', visitor, '/')
   check(warmAgain, { 'fixture serves from cache': (r) => r.status === 200 })
   const before404 = blobOpsTotal()
   return { visitor, host, slug, token, before404 }
 }
 
 export function cachedHit(data) {
-  check(siteGet(data.host, '/', data.visitor, '/'), { 'hit 200': (r) => r.status === 200 })
+  check(dropGet(data.host, '/', data.visitor, '/'), { 'hit 200': (r) => r.status === 200 })
 }
 
 export function coldMiss(data) {
@@ -189,7 +218,7 @@ export function coldMiss(data) {
     hardFail('cold-miss index inside the fixture',
       `cold-miss iteration ${i} has no untouched object left: the fixture holds ${COLD_MISS_OBJECTS}`)
   }
-  const res = siteGet(data.host, `/f/${i}.txt`, data.visitor, '/f/:n.txt')
+  const res = dropGet(data.host, `/f/${i}.txt`, data.visitor, '/f/:n.txt')
   coldMissMs.add(res.timings.duration)
   check(res, { 'miss 200': (r) => r.status === 200 })
 }
@@ -211,7 +240,7 @@ export function coldMissCache() {
 }
 
 export function notFound(data) {
-  const res = siteGet(data.host, `/missing/${__VU}-${__ITER}.html`, data.visitor, '/missing/:n.html')
+  const res = dropGet(data.host, `/missing/${__VU}-${__ITER}.html`, data.visitor, '/missing/:n.html')
   check(res, { '404': (r) => r.status === 404 })
 }
 
@@ -228,7 +257,7 @@ export function countAfter404(data) {
 }
 
 export function teardown(data) {
-  deleteSite(data.token, data.slug)
+  deleteDrop(data.token, data.slug)
 }
 
 // zipOf writes a minimal stored zip (no compression) so the script has no dependency.

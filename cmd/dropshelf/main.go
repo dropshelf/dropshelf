@@ -31,14 +31,14 @@ func main() {
 // whole output rather than a message about it, and is checked.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: dropshelf <version|migrate|serve|backup|openapi> [--config path] [args]")
+		_, _ = fmt.Fprintln(stderr, "usage: dropshelf <serve|migrate|openapi|version|demo|list|get|versions|publish|retention|visibility|transfer|rm|users|tokens|connectors> [--config path] [args]")
 		return 2
 	}
 	switch args[0] {
 	case "version":
 		_, _ = fmt.Fprintf(stdout, "dropshelf %s (%s)\n", version.Version, version.Commit)
 		return 0
-	case "migrate", "serve", "backup":
+	case "migrate", "serve":
 		fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 		fs.SetOutput(stderr)
 		path := fs.String("config", os.Getenv("DROPSHELF_CONFIG"), "path to config.yaml")
@@ -53,14 +53,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if args[0] == "migrate" {
 			return migrate(cfg, stdout, stderr)
 		}
-		if args[0] == "backup" {
-			if fs.NArg() != 1 {
-				_, _ = fmt.Fprintln(stderr, "usage: dropshelf backup [--config path] <destination>")
-				return 2
-			}
-			return backup(cfg, fs.Arg(0), stdout, stderr)
-		}
 		return serve(cfg, obs.NewLogger(cfg.Log.Level, cfg.Log.Format, stderr), stderr)
+	case "demo":
+		return demoCommand(args, stdout, stderr)
+	case "list", "get", "versions", "publish", "retention", "visibility", "transfer", "rm", "backfill-names", "users", "tokens", "connectors", "queries":
+		return toolbox(args, stdout, stderr)
 	case "openapi":
 		// The server URL is a placeholder: the served /openapi.json substitutes the instance's own.
 		b, err := api.OpenAPIYAML("https://drop.example.com")
@@ -75,6 +72,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		return 0
+	case "sites":
+		// The verbs that were under sites before the rename (design 2026-10-02 section 4.6) are not
+		// aliased; an operator following an old runbook is told where they went.
+		_, _ = fmt.Fprintln(stderr, `unknown command "sites": the drop verbs are top-level now, e.g. dropshelf list, dropshelf get <slug>, dropshelf rm <slug> --yes`)
+		return 2
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n", args[0])
 		return 2
@@ -96,46 +98,14 @@ func migrate(cfg *config.Config, stdout, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
-	// Closing a sqlite store checkpoints the WAL, so a failure here means the new schema is not yet
-	// durable in the main database file. A migration that is not durable has not been applied, and
-	// the next thing to run is a deployment that assumes it has, so this is reported rather than
-	// swallowed.
+	// A close that fails here means the pool did not shut down cleanly after the migration; the
+	// migration itself has committed, but the next thing to run is a deployment that assumes a
+	// healthy database, so this is reported rather than swallowed.
 	if err := st.Close(); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1
 	}
 	_, _ = fmt.Fprintln(stdout, "migrations applied")
-	return 0
-}
-
-// backup copies the metadata store. Only the sqlite driver can; the postgres driver answers with an
-// error that names pg_dump, which is the tool for that job.
-func backup(cfg *config.Config, path string, stdout, stderr io.Writer) int {
-	st, err := server.OpenStore(cfg)
-	if err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	// Unlike migrate, a close failure here cannot make this command's output wrong: Backup writes a
-	// complete database file of its own and has returned by the time this runs. So it is a warning on
-	// stderr and not an exit code, because the file the operator asked for is there either way.
-	defer func() {
-		if err := st.Close(); err != nil {
-			_, _ = fmt.Fprintln(stderr, "warning: closing the store:", err)
-		}
-	}()
-	b, ok := st.(interface {
-		Backup(context.Context, string) error
-	})
-	if !ok {
-		_, _ = fmt.Fprintf(stderr, "database.driver %s does not support dropshelf backup\n", cfg.Database.Driver)
-		return 1
-	}
-	if err := b.Backup(context.Background(), path); err != nil {
-		_, _ = fmt.Fprintln(stderr, err)
-		return 1
-	}
-	_, _ = fmt.Fprintf(stdout, "backup written to %s\n", path)
 	return 0
 }
 
@@ -179,9 +149,8 @@ func serve(cfg *config.Config, log *slog.Logger, stderr io.Writer) int {
 	log.Info("effective configuration", "config", fmt.Sprintf("%+v", cfg.Redacted()))
 	runErr := app.Run(ctx)
 	// Run returns after the listeners have drained and every background deploy has finished, so this
-	// is where the store is closed. Closing a sqlite store checkpoints the WAL, and a failure means
-	// the writes of the run that just ended are not yet durable in the main database file: it is
-	// logged, and when the run itself succeeded it becomes what this command exits on.
+	// is where the store is closed. A failure is logged, and when the run itself succeeded it becomes
+	// what this command exits on.
 	if err := app.Close(); err != nil {
 		log.Error("closing the store", "error", err)
 		if runErr == nil {

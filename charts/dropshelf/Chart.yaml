@@ -9,6 +9,6 @@ type: application
 version: 0.0.0
 appVersion: v0.0.0
 kubeVersion: ">=1.29.0-0"
-keywords: [static-sites, hosting, internal]
+keywords: [drops, static-sites, hosting, internal]
 sources:
   - https://github.com/dropshelf/dropshelf

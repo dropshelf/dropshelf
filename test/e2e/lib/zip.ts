@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { zipSync } from 'fflate'
 
@@ -33,3 +34,16 @@ export const runId = randomBytes(3).toString('hex')
  * CommonJS, where import.meta is a syntax error at load time.
  */
 export const fixtureDir = join(__dirname, '../../fixtures/site')
+
+/**
+ * folderOf copies a directory into a new folder of its own under the system's temporary directory,
+ * with extra files written over it, and returns the folder's path. It is the folder picker's
+ * counterpart of zipDir: a webkitdirectory input takes a directory, and the browser names every file
+ * under it by the folder's own name, site/index.html here, exactly as a person's drop would.
+ */
+export function folderOf(dir: string, extra: Record<string, string> = {}): string {
+  const root = join(mkdtempSync(join(tmpdir(), 'dropshelf-e2e-')), 'site')
+  cpSync(dir, root, { recursive: true })
+  for (const [k, v] of Object.entries(extra)) writeFileSync(join(root, k), v)
+  return root
+}

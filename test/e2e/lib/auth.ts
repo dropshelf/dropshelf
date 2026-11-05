@@ -7,7 +7,7 @@ export const password = 'password'
 
 /**
  * dexForm fills Dex's own sign-in form and submits it. Dex renders inputs named login and password
- * and one submit button, and it is reached from two places: the dashboard's Sign in link, and a site
+ * and one submit button, and it is reached from two places: the dashboard's Sign in link, and a drop
  * host that challenged an anonymous navigation.
  */
 export async function dexForm(page: Page, email: string, secret = password) {

@@ -2,12 +2,12 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,14 +15,25 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/admin"
 	"github.com/dropshelf/dropshelf/internal/api"
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/blob"
+	blobazure "github.com/dropshelf/dropshelf/internal/blob/azure"
 	blobfs "github.com/dropshelf/dropshelf/internal/blob/fs"
+	blobgcs "github.com/dropshelf/dropshelf/internal/blob/gcs"
 	blobs3 "github.com/dropshelf/dropshelf/internal/blob/s3"
+	"github.com/dropshelf/dropshelf/internal/bus"
 	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/connector"
+	// The connector drivers register themselves (connectors design 2026-10-26 section 12).
+	_ "github.com/dropshelf/dropshelf/internal/connector/postgres"
+	_ "github.com/dropshelf/dropshelf/internal/connector/snowflake"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/diskcache"
+	"github.com/dropshelf/dropshelf/internal/limits"
+	"github.com/dropshelf/dropshelf/internal/mcpserver"
+	"github.com/dropshelf/dropshelf/internal/oauth"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/reaper"
 	"github.com/dropshelf/dropshelf/internal/retention"
@@ -30,9 +41,9 @@ import (
 	"github.com/dropshelf/dropshelf/internal/slug"
 	"github.com/dropshelf/dropshelf/internal/store"
 	"github.com/dropshelf/dropshelf/internal/store/postgres"
-	"github.com/dropshelf/dropshelf/internal/store/sqlite"
 	"github.com/dropshelf/dropshelf/internal/version"
 	"github.com/dropshelf/dropshelf/internal/web"
+	"gopkg.in/yaml.v3"
 )
 
 const (
@@ -72,66 +83,83 @@ type App struct {
 	handler http.Handler
 	health  *obs.Health
 	// draining is closed by Run at the start of the drain. Handlers watch it to answer a long poll
-	// early rather than holding a connection open into the listener's drain window.
+	// early rather than holding a connection open into the listener's drain window, and the drop
+	// database's streams close on it.
 	draining chan struct{}
+	// bus is the drop database's realtime fan-out, nil when the feature is off; notify samples the
+	// store's notification queue into the metrics every heartbeat while it runs.
+	bus       *bus.Bus
+	notify    func(context.Context) (float64, error)
+	heartbeat time.Duration
+	// connectors is the connectors runtime, nil when connectors are off: its invalidation listener
+	// and stats flush run beside the reaper.
+	connectors *connector.Runtime
+	// admin is the API's admin service, kept so Close can wait for its scope re-checks: one runs only
+	// on the replica that took the change, so one cut short by a restart is never finished.
+	admin    *admin.Service
+	connURL  string
+	connChan string
 	// addr holds the address the main listener bound, which is what a configured port of 0 resolves
 	// to. Run stores it as net/http hands over the listener.
 	addr atomic.Value
 }
 
-// OpenStore returns the configured metadata store. Exported for the migrate subcommand.
+// OpenStore returns the configured metadata store. Open pings, so an unreachable database fails
+// here rather than on the first request. Exported for the migrate subcommand and the toolbox.
 func OpenStore(cfg *config.Config) (store.Store, error) {
-	switch cfg.Database.Driver {
-	case "sqlite":
-		// sqlite.Open does not create the directory its URL points into, so a fresh clone or a fresh
-		// volume fails on the first open. Making it here rather than in the Makefile's run target is
-		// what gives the same behaviour to anyone who starts the binary.
-		if err := ensureDBDir(cfg.Database.URL); err != nil {
+	return postgres.Open(cfg.Database.URL)
+}
+
+// ConnectorChecker is the deploy service's query checker over a runtime (connectors design
+// 2026-10-26 section 8.3): the server's, and the demo installer's when connectors are on.
+func ConnectorChecker(st store.Store, rt *connector.Runtime) *connector.Checker {
+	return &connector.Checker{Store: st, Runtime: rt, Groups: func(ctx context.Context, userID string) ([]string, error) {
+		u, err := st.Users().Get(ctx, userID)
+		if err != nil {
 			return nil, err
 		}
-		return sqlite.Open(cfg.Database.URL)
-	case "postgres":
-		// Open pings, so an unreachable database fails here rather than on the first request.
-		return postgres.Open(cfg.Database.URL)
-	default:
-		return nil, fmt.Errorf("unknown database.driver %q", cfg.Database.Driver)
-	}
+		return u.Groups, nil
+	}}
 }
 
-// ensureDBDir creates the parent directory of a file: database URL. Anything else is left alone: a
-// URL with another scheme, an in-memory database, and a bare filename with no directory of its own.
-// The URL is parsed rather than trimmed, because a relative one such as file:.dropshelf-dev/o.db
-// carries its path in Opaque while an absolute one carries it in Path.
-func ensureDBDir(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "file" {
-		return nil
+// NewDeployService builds the deploy service the way the server runs it: the instance's limits,
+// retention rules and reserved names, the uploader on the same blob store the service cleans up
+// with, and Init called. The server and dropshelf demo install both build theirs here, so a demo
+// deploy meets exactly the rules a member's does. onChange may be nil for a process with no slug
+// cache; the store and the blob store are the caller's, opened through OpenStore and OpenBlob.
+func NewDeployService(cfg *config.Config, st store.Store, bl blob.Store, now func() time.Time, log *slog.Logger, metrics *obs.Metrics, onChange func(slug string)) *deploy.Service {
+	// The uploader writes objects through the same blob store the service cleans up with. Two
+	// stores here would leave a failed deploy's objects behind, deleted from somewhere they never
+	// were.
+	svc := &deploy.Service{
+		Store:           st,
+		Blob:            bl,
+		Uploader:        &deploy.Uploader{Blob: bl, Concurrency: cfg.Deploy.UploadConcurrency, SpoolDir: cfg.Server.SpoolDir, Metrics: metrics},
+		Limits:          deploy.Limits{MaxFiles: cfg.Deploy.MaxFiles, MaxFileBytes: int64(cfg.Deploy.MaxFileBytes), MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes)},
+		MaxZipBytes:     int64(cfg.Deploy.MaxZipBytes),
+		MaxConcurrent:   cfg.Deploy.MaxConcurrentDeploys,
+		LeaseTTL:        cfg.Deploy.LeaseTTL.D(),
+		RunTimeout:      cfg.Server.Timeouts.Upload.D(),
+		Retention:       retention.RulesFrom(cfg.Retention),
+		Slugs:           slug.NewChecker(cfg.Slugs.Reserved),
+		MaxDropsPerUser: cfg.Limits.MaxDropsPerUser,
+		AllowPrivate:    cfg.Visibility.AllowPrivate,
+		// MaxLiveBytesPerUser is the storage quota beside the drop cap, 0 meaning unlimited.
+		MaxLiveBytesPerUser: int64(cfg.Limits.MaxLiveBytesPerUser),
+		SpoolDir:            cfg.Server.SpoolDir,
+		Now:                 now,
+		Log:                 log,
+		Metrics:             metrics,
+		OnChange:            onChange,
 	}
-	p := u.Path
-	if u.Opaque != "" {
-		p = u.Opaque
-		if unescaped, err := url.PathUnescape(p); err == nil {
-			p = unescaped
-		}
-	}
-	// ":memory:" and mode=memory name a database with no file behind it at all.
-	if p == "" || strings.HasPrefix(p, ":memory:") || u.Query().Get("mode") == "memory" {
-		return nil
-	}
-	dir := filepath.Dir(p)
-	if dir == "." || dir == string(filepath.Separator) {
-		return nil
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("database dir: %w", err)
-	}
-	return nil
+	svc.Init()
+	return svc
 }
 
-// openBlob builds the configured object store. ctx is the SDK's configuration context for the s3
-// driver, which resolves region and credentials but contacts no bucket, so a wrong bucket name is
-// found by the readiness probe rather than here.
-func openBlob(ctx context.Context, cfg *config.Config) (blob.Store, error) {
+// OpenBlob builds the one configured object store (design 2026-10-04 section 13.1). ctx is the SDK's
+// configuration context, which resolves credentials but contacts no bucket or container for any
+// driver, so a wrong name is found by the readiness probe rather than here.
+func OpenBlob(ctx context.Context, cfg *config.Config) (blob.Store, error) {
 	switch cfg.Storage.Driver {
 	case "fs":
 		return blobfs.New(cfg.Storage.FS.Root)
@@ -139,6 +167,13 @@ func openBlob(ctx context.Context, cfg *config.Config) (blob.Store, error) {
 		s3 := cfg.Storage.S3
 		return blobs3.New(ctx, blobs3.Config{Bucket: s3.Bucket, Region: s3.Region, Endpoint: s3.Endpoint,
 			Prefix: s3.Prefix, ForcePathStyle: s3.ForcePathStyle, Checksums: s3.Checksums})
+	case "gcs":
+		g := cfg.Storage.GCS
+		return blobgcs.New(ctx, blobgcs.Config{Bucket: g.Bucket, Prefix: g.Prefix, Endpoint: g.Endpoint})
+	case "azure":
+		a := cfg.Storage.Azure
+		return blobazure.New(ctx, blobazure.Config{Account: a.Account, Container: a.Container, Prefix: a.Prefix,
+			Endpoint: a.Endpoint, ConnectionString: a.ConnectionString})
 	default:
 		return nil, fmt.Errorf("unknown storage.driver %q", cfg.Storage.Driver)
 	}
@@ -151,13 +186,13 @@ func publicBaseURL(cfg *config.Config) string {
 }
 
 // authWiring is what the auth.provider switch decides. Exactly three things differ between the two
-// modes: who a control-plane request is, who a site visitor is, and whether cookies exist at all.
+// modes: who a control-plane request is, who a drop visitor is, and whether cookies exist at all.
 // Everything downstream sees the same interfaces, so no mode flag is threaded through the wiring.
 type authWiring struct {
 	// control authenticates the control plane: a bearer token when one is presented, otherwise the
 	// session cookie in oidc mode or the local admin in none mode.
 	control auth.Authenticator
-	// visitor authenticates a site host and answers the challenge when it refuses.
+	// visitor authenticates a drop host and answers the challenge when it refuses.
 	visitor serve.VisitorAuth
 	// login serves /auth/login, /auth/callback and /auth/logout in both modes; in none mode the
 	// provider needs no round trip and no cookie is issued.
@@ -167,17 +202,25 @@ type authWiring struct {
 	// invalidates.
 	sessions *auth.SessionAuth
 	// onUserChange is nil in none mode: with no session cache there is nothing to invalidate. Both
-	// paths that write a user row are handed it, the admin endpoint and the login.
+	// paths that write a user row are handed it, the admin endpoint and the login. It drops the row
+	// from the session cache and from the drop host's StoreAccess alike.
 	onUserChange func(userID string)
+	// bearer is the token authenticator alone, for /mcp: a browser session never opens the MCP
+	// transport.
+	bearer auth.Authenticator
+	// oauth is the authorization server MCP clients sign in through (design 2026-10-03), or nil: in
+	// none mode, which has no session secrets to seal its codes with, and when auth.oauth.enabled is
+	// false. Its access tokens are bearer tokens, so /mcp needs nothing new to accept them.
+	oauth *oauth.Server
 }
 
 // buildAuth constructs everything the configured auth.provider needs. It returns an error rather
 // than degrading: a replica that starts without the identity provider it was configured with would
 // serve an open dashboard, so an issuer that cannot be discovered has to fail the process.
-func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base string, now func() time.Time, log *slog.Logger) (*authWiring, error) {
+func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, access *serve.StoreAccess, base string, now func() time.Time, log *slog.Logger, metrics *obs.Metrics) (*authWiring, error) {
 	authLog := log.With("component", "auth")
 	// A bearer token authenticates both host classes in both modes: a script or an agent presents one
-	// to the control plane and to a private site alike.
+	// to the control plane and to a private drop alike.
 	tokens := &auth.TokenAuth{Store: st, Now: now, Log: authLog}
 
 	var (
@@ -185,13 +228,14 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base str
 		provider auth.Provider
 		codec    *auth.Codec
 	)
+	w.bearer = tokens
 	switch cfg.Auth.Provider {
 	case "none":
 		none, err := auth.NewNone(ctx, st, now())
 		if err != nil {
 			return nil, err
 		}
-		log.Warn("auth.provider is none: every request is the local admin; the dashboard and every site are open")
+		log.Warn("auth.provider is none: every request is the local admin; the dashboard and every drop are open")
 		provider = auth.NoneProvider{}
 		w.control = auth.BearerFirst{Bearer: tokens, Fallback: none}
 		w.visitor = serve.OpenVisitor{Auth: none}
@@ -209,10 +253,23 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base str
 			return nil, fmt.Errorf("oidc: %w", err)
 		}
 		provider = p
-		w.sessions = &auth.SessionAuth{Codec: codec, Store: st, TTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog}
+		// The session check reads user rows through the drop host's cache, so one Invalidate refuses
+		// the session and a visitor cookie at once on this replica after a logout or a disable.
+		w.sessions = &auth.SessionAuth{Codec: codec, Store: st, TTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog, Users: access.Cache()}
 		w.onUserChange = w.sessions.Invalidate
 		w.control = auth.BearerFirst{Bearer: tokens, Fallback: w.sessions}
-		w.visitor = &serve.CookieVisitor{Codec: codec, Bearer: tokens, Users: st.Users(),
+		if o := cfg.Auth.OAuth; o.Enabled {
+			oauthLog := log.With("component", "oauth")
+			srv, err := oauth.New(oauth.Config{PublicBaseURL: base, Store: st, Codec: codec, Sessions: w.sessions,
+				Clients:        oauth.NewClients(o.Clients, nil, now, oauthLog, metrics),
+				AccessTokenTTL: o.AccessTokenTTL.D(), IdleTTL: o.IdleTTL.D(), MaxTTL: cfg.Tokens.MaxTTL.D(),
+				Now: now, Log: oauthLog, Metrics: metrics})
+			if err != nil {
+				return nil, fmt.Errorf("oauth: %w", err)
+			}
+			w.oauth = srv
+		}
+		w.visitor = &serve.CookieVisitor{Codec: codec, Bearer: tokens, Users: access,
 			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now}
 		if cfg.IsDev() {
 			log.Warn("publicBaseURL is http: cookies are sent without Secure and without the __Host-/__Secure- prefixes")
@@ -224,9 +281,8 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, base str
 	// is_admin, so without it a demotion this replica itself wrote at the user's own login would sit
 	// behind a stale cached row for the rest of the 30 second window.
 	w.login = &auth.Login{Provider: provider, Codec: codec, Store: st, Admins: cfg.Auth.Admins,
-		AllowedEmailDomains: cfg.Auth.OIDC.AllowedEmailDomains, RequireVerifiedEmail: cfg.Auth.OIDC.RequireVerifiedEmail,
-		PublicBaseURL: base, BaseDomain: cfg.Server.BaseDomain, SessionTTL: cfg.Auth.Session.TTL.D(),
-		Now: now, Log: authLog, OnUserChange: w.onUserChange}
+		AllowedEmailDomains: cfg.Auth.OIDC.AllowedEmailDomains, PublicBaseURL: base, BaseDomain: cfg.Server.BaseDomain,
+		SessionTTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog, OnUserChange: w.onUserChange}
 	return &w, nil
 }
 
@@ -242,7 +298,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 			return nil, fmt.Errorf("migrate: %w", err)
 		}
 	}
-	bl, err := openBlob(ctx, cfg)
+	bl, err := OpenBlob(ctx, cfg)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -258,14 +314,24 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 
 	now := time.Now
+	// One cache serves both the visitor check and the visibility decisions, so a member's row is one
+	// read per window on a replica, not two.
+	access := serve.NewStoreAccess(st, now)
 	base := publicBaseURL(cfg)
-	authn, err := buildAuth(ctx, cfg, st, base, now, log)
+	metrics := obs.NewMetrics(nil)
+	authn, err := buildAuth(ctx, cfg, st, access, base, now, log, metrics)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
 	}
 
-	metrics := obs.NewMetrics(nil)
+	// Every drop type has a series from startup, at zero, so a scrape before the reaper's first count
+	// or while that count fails reads zero and not no data; the reaper replaces these values.
+	zeros := make(map[string]int, len(store.Types))
+	for _, t := range store.Types {
+		zeros[t] = 0
+	}
+	metrics.SetDropsLive(zeros)
 	// The cache directory is a deployment concern. An unusable directory stops startup; failures
 	// after startup are observed here and fall through to the bucket without affecting readiness.
 	// The hook owns the log and counter even when Open recovers a missing file or an eviction fails.
@@ -293,59 +359,32 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		_ = st.Close()
 		return nil, fmt.Errorf("cache dir: %w", err)
 	}
-	checker := slug.NewChecker(cfg.Slugs.Reserved)
-	rules := retention.RulesFrom(cfg.Retention)
-	limits := deploy.Limits{
-		MaxFiles:      cfg.Deploy.MaxFiles,
-		MaxFileBytes:  int64(cfg.Deploy.MaxFileBytes),
-		MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
-	}
-
-	// The site host's lookup, which is the one that sees deleted rows: a visitor who followed a link
-	// to a site that has since been deleted is told that, rather than that the name was never used
+	// The drop host's lookup, which is the one that sees deleted rows: a visitor who followed a link
+	// to a drop that has since been deleted is told that, rather than that the name was never used
 	// (spec 5.2). The control plane keeps GetBySlug, where a deleted row is invisible and the name is
 	// free again. The visitor is authenticated before this runs, so the deletion is named only to a
-	// member, and spec 12 already lets any member read any site.
-	slugCache := serve.NewSlugCache(func(ctx context.Context, s string) (*store.Site, error) {
-		return st.Sites().GetBySlugIncludingDeleted(ctx, s)
+	// member, and spec 12 already lets any member read any drop.
+	slugCache := serve.NewSlugCache(func(ctx context.Context, s string) (*store.Drop, error) {
+		return st.Drops().GetBySlugIncludingDeleted(ctx, s)
 	}, slugCacheTTL, now)
 	manifests := serve.NewManifestCache(bl, int64(cfg.Cache.ManifestMaxBytes), metrics)
 
-	// The uploader writes objects through the same blob store the service cleans up with. Two
-	// stores here would leave a failed deploy's objects behind, deleted from somewhere they never
-	// were.
-	svc := &deploy.Service{
-		Store:           st,
-		Blob:            bl,
-		Uploader:        &deploy.Uploader{Blob: bl, Concurrency: cfg.Deploy.UploadConcurrency, SpoolDir: cfg.Server.SpoolDir, Metrics: metrics},
-		Limits:          limits,
-		MaxZipBytes:     int64(cfg.Deploy.MaxZipBytes),
-		MaxConcurrent:   cfg.Deploy.MaxConcurrentDeploys,
-		LeaseTTL:        cfg.Deploy.LeaseTTL.D(),
-		RunTimeout:      cfg.Server.Timeouts.Upload.D(),
-		Retention:       rules,
-		Slugs:           checker,
-		MaxSitesPerUser: cfg.Limits.MaxSitesPerUser,
-		SpoolDir:        cfg.Server.SpoolDir,
-		Now:             now,
-		Log:             log.With("component", "deploy"),
-		Metrics:         metrics,
-		OnChange:        slugCache.Invalidate,
-	}
-	svc.Init()
+	svc := NewDeployService(cfg, st, bl, now, log.With("component", "deploy"), metrics, slugCache.Invalidate)
+	checker, rules := svc.Slugs, svc.Retention
 
 	// GracePeriod has no zero-value guard, unlike the reaper's other fields, and a zero grace period
 	// purges a superseded deploy's objects on the first tick after the flip, underneath requests
 	// that are still serving it. OnChange is the slug cache, or an expiry or delete stays invisible
 	// on this replica until the entry's TTL lapses.
 	rp := &reaper.Reaper{
-		Store:       st,
-		Blob:        bl,
-		Interval:    cfg.Reaper.Interval.D(),
-		GracePeriod: cfg.Deploy.SupersededGracePeriod.D(),
-		KeepHistory: cfg.Deploy.KeepHistory,
+		Store:         st,
+		Blob:          bl,
+		Interval:      cfg.Reaper.Interval.D(),
+		GracePeriod:   cfg.Deploy.SupersededGracePeriod.D(),
+		KeepHistory:   cfg.Deploy.KeepHistory,
+		UploadTimeout: cfg.Server.Timeouts.Upload.D(),
 		// PurgeGrace is twice the slug cache TTL: every replica's cache entry has lapsed and is
-		// answering 404 for the site before its objects are purged, rather than 503 from whichever
+		// answering 404 for the drop before its objects are purged, rather than 503 from whichever
 		// replica still has the old entry cached.
 		PurgeGrace: 2 * slugCacheTTL,
 		LeaseTTL:   reaperLeaseTTL,
@@ -355,23 +394,111 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		OnChange:   slugCache.Invalidate,
 	}
 
-	siteHandler := serve.New(
+	plat := serve.NewPlatform(serve.PlatformConfig{
+		DBEnabled: cfg.Platform.DB.Enabled,
+		Limits: store.DocLimits{MaxCollectionsPerDrop: cfg.Platform.DB.MaxCollectionsPerDrop, MaxDocsPerDrop: cfg.Platform.DB.MaxDocsPerDrop,
+			MaxDocsPerMember: cfg.Platform.DB.MaxDocsPerMemberPerDrop, MaxBytesPerDrop: int64(cfg.Platform.DB.MaxBytesPerDrop), MaxDocBytes: int64(cfg.Platform.DB.MaxDocBytes)},
+		WritesPerMinutePerMember: cfg.Platform.DB.WritesPerMinutePerMember, PublicBaseURL: base, Version: version.Version,
+		FilesEnabled: cfg.Platform.Files.Enabled, FileWritesPerMinutePerMember: cfg.Platform.Files.WritesPerMinutePerMember,
+		Defaults: limits.Defaults{MaxFileSize: int64(cfg.Platform.Files.MaxFileBytes), MaxFileBytes: int64(cfg.Platform.Files.MaxBytesPerDrop),
+			MaxDocBytes: int64(cfg.Platform.DB.MaxBytesPerDrop)},
+		UploadTimeout: cfg.Server.Timeouts.Upload.D(), SpoolDir: cfg.Server.SpoolDir,
+	}, st, now, log.With("component", "platform"))
+	plat.Metrics = metrics
+
+	dropHandler := serve.New(
 		serve.Config{
 			DashboardURL:   cfg.Server.PublicOrigin(),
 			MaxObjectBytes: int64(cfg.Cache.MaxObjectBytes),
 		},
-		// What the site host reads past its slug cache when a slug resolves to a row with no deploy
-		// serving: the row again, by id, and the site's newest deploy, which is what tells a first
+		// What the drop host reads past its slug cache when a slug resolves to a row with no deploy
+		// serving: the row again, by id, and the drop's newest deploy, which is what tells a first
 		// deploy that is running from one that failed. The reader is the serve package's own, rather
 		// than a lookup assembled here, so the selection that decides which page a visitor sees has
 		// one implementation and its tests exercise that one.
-		// And who a site may be shown to. The visitor principal on a site host carries a user id and
+		// And who a drop may be shown to. The visitor principal on a drop host carries a user id and
 		// nothing else, so the admin flag is the store's to say rather than the cookie's, which is
 		// what this reader is for.
-		slugCache, manifests, serve.NewStoreSiteReader(st), serve.NewStoreAccess(st, now), objects, bl,
-		authn.visitor, now, metrics, log.With("component", "serve"))
+		slugCache, manifests, serve.NewStoreDropReader(st), access, objects, bl,
+		authn.visitor, now, metrics, log.With("component", "serve"), plat)
+
+	// The Settings screen's configuration is marshalled once: nothing in it changes without a
+	// restart. Redacted, because an admin's browser is not where the session secrets belong.
+	settingsYAML, err := yaml.Marshal(cfg.Redacted())
+	if err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("settings: %w", err)
+	}
+	settings := func() api.SettingsRepr {
+		s := api.SettingsRepr{Config: string(settingsYAML), Version: version.Version}
+		if last := rp.LastRun(); !last.IsZero() {
+			s.ReaperLastRun = &last
+		}
+		return s
+	}
 
 	draining := make(chan struct{})
+
+	// The drop database's realtime half (design section 8.2): one listener per replica on the
+	// store's own URL and channel, reading a notified document through the same store.
+	var realtime *bus.Bus
+	var notify func(context.Context) (float64, error)
+	if cfg.Platform.DB.Enabled {
+		pg, ok := st.(*postgres.DB)
+		if !ok {
+			return nil, fmt.Errorf("platform.db needs the Postgres store, got %T", st)
+		}
+		realtime = bus.New(bus.Config{
+			MaxSubscribersPerDrop: cfg.Platform.DB.MaxSubscribersPerDrop, MaxSubscribersPerMember: cfg.Platform.DB.MaxSubscribersPerMember,
+			MaxSubscribers: cfg.Platform.DB.MaxSubscribers, SubscriberQueue: cfg.Platform.DB.SubscriberQueue,
+			ReplayBufferBytes: int64(cfg.Platform.DB.ReplayBufferBytes), IdleEviction: 5 * time.Minute,
+		}, pg.URL(), pg.NotifyChannel(), func(ctx context.Context, drop, collection, id string) (*store.Doc, error) {
+			d, err := st.Docs().Get(ctx, drop, collection, id)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, nil
+			}
+			return d, err
+		}, platformMetrics{metrics}, log.With("component", "bus"))
+		plat.Bus = realtime
+		plat.Heartbeat = cfg.Platform.DB.Heartbeat.D()
+		plat.Draining = draining
+		notify = pg.NotifyQueueUsage
+	}
+
+	// Connectors (design 2026-10-26): one runtime per replica, its invalidations on the store's
+	// connectors channel.
+	var connectors *connector.Runtime
+	var connURL, connChan string
+	if cfg.Connectors.Enabled {
+		pg, ok := st.(*postgres.DB)
+		if !ok {
+			_ = st.Close()
+			return nil, fmt.Errorf("connectors need the Postgres store, got %T", st)
+		}
+		connectors, err = connector.NewRuntime(connector.RuntimeConfig{CacheBytes: int64(cfg.Connectors.CacheBytes),
+			RunsPerMinutePerDrop: cfg.Connectors.RunsPerMinutePerDrop, Secrets: cfg.Connectors.Secrets},
+			st.Connectors(), now, log.With("component", "connectors"), metrics)
+		if err != nil {
+			_ = st.Close()
+			return nil, err
+		}
+		connURL, connChan = pg.URL(), pg.ConnectorsChannel()
+		svc.Queries = ConnectorChecker(st, connectors)
+		plat.Connectors = connectors
+	}
+
+	trusted, err := api.ParseTrustedProxies(cfg.Server.TrustedProxies)
+	if err != nil {
+		_ = st.Close()
+		return nil, err
+	}
+	instance := api.InstanceFromConfig(cfg, version.Version)
+	adminSvc := &admin.Service{Store: st, Deploys: svc, Log: log.With("component", "admin"), Now: now,
+		Connectors: connectors, ConnectorDefaults: cfg.Connectors.Defaults, Rechecks: &admin.Rechecks{}}
+	if connectors != nil {
+		// A version that starts or stops serving re-checks what its drop's queries run under.
+		svc.OnServingChange, rp.OnServingChange = adminSvc.RecheckDrop, adminSvc.RecheckDrop
+	}
 	apiHandler := api.New(api.Deps{
 		Store:           st,
 		Deploys:         svc,
@@ -379,9 +506,10 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Blob:            bl,
 		Slugs:           checker,
 		Retention:       rules,
-		SiteURL:         cfg.Server.SiteURL,
+		DropURL:         cfg.Server.DropURL,
 		PreviewURL:      cfg.Server.PreviewURL,
 		PublicOrigin:    cfg.Server.PublicOrigin(),
+		TrustedProxies:  trusted,
 		MaxZipBytes:     int64(cfg.Deploy.MaxZipBytes),
 		LongPollMax:     cfg.Server.Timeouts.LongPollMax.D(),
 		UploadTimeout:   cfg.Server.Timeouts.Upload.D(),
@@ -394,13 +522,16 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		TokenDefaultTTL: cfg.Tokens.DefaultTTL.D(),
 		TokenMaxTTL:     cfg.Tokens.MaxTTL.D(),
 		OnUserChange:    authn.onUserChange,
-		Draining:        draining,
-		Instance:        api.InstanceFromConfig(cfg, version.Version),
+		// The admin service's OnUserChange is the one above: api.New hands it over.
+		Admin:    adminSvc,
+		Settings: settings,
+		Draining: draining,
+		Instance: instance,
 	})
 
 	// The discovery document is built once, from the same base URL the cookie codec's scheme is read
 	// from, so what it tells a client to send is what this server sets.
-	docs, err := api.Docs(base)
+	docs, err := api.Docs(base, instance)
 	if err != nil {
 		_ = st.Close()
 		return nil, err
@@ -428,15 +559,77 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// because the page itself decides what to show a signed-out visitor and the second because a 404
 	// reveals nothing.
 	authn.login.Routes(controlMux)
-	for _, p := range []string{"GET /docs", "GET /docs/agents.md", "GET /openapi.json", "GET /llms.txt"} {
-		controlMux.Handle(p, docs)
+	for _, p := range api.DiscoveryPaths {
+		controlMux.Handle("GET "+p, docs)
 	}
+	// The MCP server is a client of the API handler in the same process (design 2026-09-25
+	// section 5). It sits behind the token authenticator alone: a session is a browser, and the
+	// transport is for agents holding a token, whether a member made it in the dashboard or an MCP
+	// client got it from the OAuth server (design 2026-10-03). The API handler it is handed is the
+	// unwrapped one, so an in-process call never touches cookie renewal, and the tool call's context
+	// derives from the request below, so the API's event line carries this request's id.
+	metadataURL := base + "/.well-known/oauth-protected-resource"
+	mcpLog := log.With("component", "mcp")
+	mcpFail := func(w http.ResponseWriter, r *http.Request, err error) {
+		if !errors.Is(err, auth.ErrUnauthenticated) {
+			mcpLog.Error("authentication failed", "path", r.URL.Path, "error", err)
+			api.WriteProblem(w, r, http.StatusServiceUnavailable, "Authentication temporarily unavailable", "The credential could not be checked. Retry in a moment.")
+			return
+		}
+		api.WriteMCPChallenge(w, r, authn.oauth != nil, metadataURL)
+	}
+	mcpHandler := mcpserver.New(mcpserver.Config{API: apiHandler, PublicBaseURL: base, Version: version.Version,
+		AgentsGuide: api.AgentsGuide(), PlatformGuide: api.RenderPlatformGuide(instance), Instance: instance, Log: mcpLog})
+	// A tool call can carry a whole site inline (deploy_site, up to 8 MB on the wire), so its body
+	// reads under the upload budget rather than the default one the listener applies.
+	controlMux.Handle("/mcp", BodyDeadline(cfg.Server.Timeouts.Upload.D(),
+		api.SecurityHeaders(auth.Require(authn.bearer, mcpFail)(mcpHandler))))
+	// With the OAuth server on, the protected-resource metadata (RFC 9728) names it as the resource's
+	// authorization server, and the server mounts its own metadata, authorize and token routes. With
+	// it off, neither document is served: the MCP authorization specification requires a resource's
+	// metadata to name an authorization server, and a resource that has none should not publish a
+	// document promising one. The metadata is served at the root path the WWW-Authenticate link
+	// names and at the path RFC 9728 section 3.1 derives for <base>/mcp, which Claude Code tries first.
+	if authn.oauth != nil {
+		authn.oauth.Routes(controlMux)
+		metadata, err := json.Marshal(map[string]any{
+			"resource":                 base + "/mcp",
+			"resource_name":            "dropshelf",
+			"authorization_servers":    []string{authn.oauth.Issuer()},
+			"bearer_methods_supported": []string{"header"},
+			"resource_documentation":   base + "/docs/agents.md",
+		})
+		if err != nil {
+			_ = st.Close()
+			return nil, fmt.Errorf("protected-resource metadata: %w", err)
+		}
+		serveMetadata := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "public, max-age=300")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = w.Write(metadata)
+		}
+		controlMux.HandleFunc("GET /.well-known/oauth-protected-resource", serveMetadata)
+		controlMux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", serveMetadata)
+	} else {
+		// Without these the dashboard's fallback below would answer a client probing for OAuth, or a
+		// sign-in link followed after OAuth was turned off, with the single-page app's HTML and a 200,
+		// which reads as a malformed document rather than as "no OAuth here".
+		noOAuth := func(w http.ResponseWriter, r *http.Request) {
+			api.WriteProblem(w, r, http.StatusNotFound, "Not found", "This instance does not run an OAuth server; present a personal access token.")
+		}
+		for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp", oauth.MetadataPath} {
+			controlMux.HandleFunc("GET "+p, noOAuth)
+		}
+		controlMux.HandleFunc("/oauth/", noOAuth)
+	}
+
 	// The dashboard owns every control-plane path the API, auth and discovery routes do not: it serves
 	// the single-page app for a route and problem+json for a file name it does not have. The problem
 	// writer is passed in rather than copied, so internal/web keeps no RFC 9457 writer of its own.
 	dashboard := web.Handler(api.WriteProblem)
 	// The dashboard's own document is inside the renewal wrapper: a page load is exactly the request
-	// that should keep a live tab's session alive. The site hosts renew their own inside
+	// that should keep a live tab's session alive. The drop hosts renew their own inside
 	// serve.CookieVisitor.
 	controlMux.Handle("GET /{$}", renewing(api.SecurityHeaders(dashboard)))
 	// The fallback is deliberately outside the renewal wrapper. The API router registers nothing at /,
@@ -477,16 +670,29 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// from r.Pattern, which the mux sets on the request pointer it is handed, and every r.WithContext
 	// in between makes a shallow copy the mux would write into instead.
 	controlTree := hostTree(metrics, log, "control", patternRoute, controlMux)
-	siteTree := hostTree(metrics, log, "site", constantRoute("site"), siteHandler)
+	dropTree := hostTree(metrics, log, "drop", serve.RouteLabel, dropHandler)
 	// The ops mux carries the kubelet's probes, which are not request traffic and would only add a
 	// series per probe, so it is recovered but not counted.
 	opsTree := obs.Recover(log)(ops)
 
-	handler := obs.RequestID(NewRouter(cfg.Server.BaseDomain, opsTree, controlTree, siteTree))
+	handler := obs.RequestID(NewRouter(cfg.Server.BaseDomain, opsTree, controlTree, dropTree))
 
 	return &App{cfg: cfg, log: log, store: st, metrics: metrics, deploys: svc, reaper: rp, handler: handler,
-		health: health, draining: draining}, nil
+		health: health, draining: draining, bus: realtime, notify: notify, heartbeat: cfg.Platform.DB.Heartbeat.D(),
+		connectors: connectors, admin: adminSvc, connURL: connURL, connChan: connChan}, nil
 }
+
+// platformMetrics hands the bus the platform collectors.
+type platformMetrics struct{ m *obs.Metrics }
+
+func (p platformMetrics) Subscribers(n int)   { p.m.PlatformSubscribers(n) }
+func (p platformMetrics) Event(typ string)    { p.m.PlatformEvent(typ) }
+func (p platformMetrics) ReplayBytes(n int64) { p.m.PlatformReplayBytes(n) }
+func (p platformMetrics) Eviction()           { p.m.PlatformEviction() }
+func (p platformMetrics) Overflow()           { p.m.PlatformOverflow() }
+func (p platformMetrics) ListenerUp(up bool)  { p.m.PlatformListenerUp(up) }
+func (p platformMetrics) Reconnect()          { p.m.PlatformReconnect() }
+func (p platformMetrics) Lag(d time.Duration) { p.m.PlatformLag(d) }
 
 // hostTree wraps one host class's handler. Recover is mounted inside the metrics middleware because
 // Metrics.HTTP records after next.ServeHTTP with no defer, so a panic escaping it goes uncounted.
@@ -502,12 +708,6 @@ func patternRoute(r *http.Request) string {
 		return r.Pattern
 	}
 	return "unmatched"
-}
-
-// constantRoute labels every request of a host class the same. Site hosts serve arbitrary paths, so
-// anything derived from the URL would grow a histogram per file and never shrink.
-func constantRoute(name string) func(*http.Request) string {
-	return func(*http.Request) string { return name }
 }
 
 // spoolWritable establishes that the spool directory can still take a file, which is what every
@@ -560,7 +760,7 @@ func clearDir(dir string) error {
 	return errors.Join(errs...)
 }
 
-// Handler is the main listener's handler: ops, control plane and site hosts.
+// Handler is the main listener's handler: ops, control plane and drop hosts.
 func (a *App) Handler() http.Handler { return a.handler }
 
 // MetricsHandler is the metrics listener's handler. It is never mounted on the main listener.
@@ -584,7 +784,8 @@ func (a *App) Run(ctx context.Context) error {
 	// not join them, and a handler still running can reach the store that Close is about to release.
 	var handlers inflight
 
-	main := NewHTTPServer(reqCtx, a.cfg.Server.Listen, handlers.track(a.handler), a.cfg.Server.Timeouts.ReadHeader.D(), a.cfg.Server.Timeouts.Idle.D())
+	main := NewHTTPServer(reqCtx, a.cfg.Server.Listen, handlers.track(BodyDeadline(a.cfg.Server.Timeouts.Default.D(), a.handler)),
+		a.cfg.Server.Timeouts.ReadHeader.D(), a.cfg.Server.Timeouts.Idle.D())
 	// BaseContext is handed the listener net/http is about to serve, which is the only place the
 	// bound address can be read. The context it returns is the one NewHTTPServer set; this only
 	// observes on the way past.
@@ -595,7 +796,10 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	metricsMux := http.NewServeMux()
 	metricsMux.Handle("GET /metrics", a.metrics.Handler())
-	metricsSrv := NewHTTPServer(reqCtx, a.cfg.Server.MetricsListen, metricsMux, metricsReadHeaderTimeout, metricsIdleTimeout)
+	// The metrics listener takes no bodies, but net/http still drains an unread one before it reuses
+	// the connection, so a body there is bounded the same way.
+	metricsSrv := NewHTTPServer(reqCtx, a.cfg.Server.MetricsListen, BodyDeadline(a.cfg.Server.Timeouts.Default.D(), metricsMux),
+		metricsReadHeaderTimeout, metricsIdleTimeout)
 
 	errCh := make(chan error, 2)
 	go func() { errCh <- main.ListenAndServe() }()
@@ -607,6 +811,46 @@ func (a *App) Run(ctx context.Context) error {
 		defer close(reaperDone)
 		a.reaper.Run(rctx)
 	}()
+	// The realtime listener runs beside the reaper and stops when the drain begins, which closes
+	// every stream ahead of the listener drain so browsers reconnect to a replica that is staying.
+	// A stalled listener fills the notification queue and then every write fails, so the queue's
+	// usage is sampled every heartbeat.
+	busCtx, cancelBus := context.WithCancel(ctx)
+	busDone := make(chan struct{})
+	if a.bus != nil {
+		go func() {
+			defer close(busDone)
+			_ = a.bus.Run(busCtx)
+		}()
+		go func() {
+			t := time.NewTicker(a.heartbeat)
+			defer t.Stop()
+			for {
+				select {
+				case <-t.C:
+					if f, err := a.notify(busCtx); err == nil {
+						a.metrics.PlatformNotifyQueue(f)
+					}
+				case <-busCtx.Done():
+					return
+				}
+			}
+		}()
+	} else {
+		close(busDone)
+	}
+	// The connectors runtime's listener and stats flush stop with the bus; the flush writes once more
+	// on the way out, before the store closes.
+	connDone := make(chan struct{})
+	if a.connectors != nil {
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = a.connectors.Listen(busCtx, a.connURL, a.connChan) }()
+		go func() { defer wg.Done(); a.connectors.FlushLoop(busCtx) }()
+		go func() { wg.Wait(); close(connDone) }()
+	} else {
+		close(connDone)
+	}
 	a.log.Info("dropshelf listening", "addr", a.cfg.Server.Listen, "metrics", a.cfg.Server.MetricsListen, "base_domain", a.cfg.Server.BaseDomain)
 
 	var runErr error
@@ -629,6 +873,7 @@ func (a *App) Run(ctx context.Context) error {
 	a.health.SetShuttingDown()
 	close(a.draining)
 	cancelReaper()
+	cancelBus()
 
 	// The deploy drain runs alongside the listener drain, on its own budget.
 	var drains sync.WaitGroup
@@ -683,6 +928,8 @@ func (a *App) Run(ctx context.Context) error {
 	drains.Wait()
 	a.deploys.Wait()
 	<-reaperDone
+	<-busDone
+	<-connDone
 	a.log.Info("drain complete", "forced", forced)
 	return runErr
 }
@@ -737,4 +984,20 @@ func (i *inflight) join(ctx context.Context) bool {
 }
 
 // Close releases the store. It must not be called before Run has returned.
-func (a *App) Close() error { return a.store.Close() }
+func (a *App) Close() error {
+	if a.connectors != nil {
+		// A scope re-check still planning finishes before its pools close; past the deadline it is
+		// cut short, and the queries it did not reach keep their state until the next scope change.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if !a.admin.WaitRechecksFor(ctx) {
+			a.log.Error("a scope re-check was still running at shutdown; save the source's scope again to finish it")
+		}
+		cancel()
+		// The counters of requests that finished during the drain, after FlushLoop's last flush.
+		ctx, cancel = context.WithTimeout(context.Background(), 10*time.Second)
+		a.connectors.Flush(ctx)
+		cancel()
+		a.connectors.Close()
+	}
+	return a.store.Close()
+}

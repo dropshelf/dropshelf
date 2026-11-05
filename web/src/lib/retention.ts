@@ -1,4 +1,4 @@
-// Retention is the wire vocabulary of spec 9.4: "Nd" for a number of whole days, "pinned" for a site
+// Retention is the wire vocabulary of spec 9.4: "Nd" for a number of whole days, "forever" for a drop
 // that never expires. The server validates every retention it is given against the instance rules, so
 // nothing here is a rule: this is the parsing and the arithmetic a form needs to show what it means.
 //
@@ -6,7 +6,7 @@
 // is, so the general reading of a lifetime lives here too, beside the narrow one: msOf and
 // lifetimeLabel below.
 
-export type Retention = { kind: 'days'; days: number } | { kind: 'pinned' }
+export type Retention = { kind: 'days'; days: number } | { kind: 'forever' }
 
 /** daysOf reads the number out of "30d". It is NaN for anything that does not start with digits. */
 export function daysOf(s: string): number {
@@ -14,20 +14,20 @@ export function daysOf(s: string): number {
 }
 
 export function parseRetention(s: string): Retention {
-  return s === 'pinned' ? { kind: 'pinned' } : { kind: 'days', days: daysOf(s) }
+  return s === 'forever' ? { kind: 'forever' } : { kind: 'days', days: daysOf(s) }
 }
 
 export function formatRetention(r: Retention): string {
-  return r.kind === 'pinned' ? 'pinned' : `${r.days}d`
+  return r.kind === 'forever' ? 'forever' : `${r.days}d`
 }
 
 /**
- * expiryFrom is when a site deployed at from would expire, or null when there is no date to show:
- * a pinned site has none, and neither has a half-typed custom field, whose days are NaN and would
+ * expiryFrom is when a drop deployed at from would expire, or null when there is no date to show:
+ * a drop kept forever has none, and neither has a half-typed custom field, whose days are NaN and would
  * otherwise reach the reader as "Invalid Date".
  */
 export function expiryFrom(r: Retention, from: Date): Date | null {
-  if (r.kind === 'pinned' || !Number.isFinite(r.days)) return null
+  if (r.kind === 'forever' || !Number.isFinite(r.days)) return null
   return new Date(from.getTime() + r.days * 24 * 60 * 60 * 1000)
 }
 
@@ -92,3 +92,18 @@ export function lifetimeLabel(ttl: string): string {
 // One formatter for every expiry date the dashboard prints. It has no timeZone of its own, so it
 // renders the reader's, which is the only one they can check a deadline against.
 export const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+
+// The design's words for the retention choices: a week, a month, a quarter, a year.
+const keepWords: Record<string, string> = { '1d': '1 day', '7d': '1 week', '30d': '1 month', '90d': '3 months', '365d': '1 year', forever: 'Forever' }
+
+/**
+ * keepLabel names a retention the way the drop zone's dialog and the viewer's Keep online do:
+ * "Keep for 1 week", "Forever". A whole number of days with no word of its own is "N days", and a
+ * value this dashboard cannot read is said as it came.
+ */
+export function keepLabel(v: string): string {
+  const word = keepWords[v]
+  if (word) return word
+  const d = daysOf(v)
+  return /^\d+d$/.test(v) && Number.isFinite(d) ? `${d} days` : v
+}

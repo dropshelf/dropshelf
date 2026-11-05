@@ -1,5 +1,10 @@
 import * as RD from '@radix-ui/react-dialog'
+import { X } from 'lucide-react'
 import { useRef, type ReactNode, type RefObject } from 'react'
+import { cn } from './cn'
+import ToastEcho from './ToastEcho'
+
+const sizes = { md: 'w-[28rem]', lg: 'w-[35rem]', xl: 'w-[56rem]' }
 
 /**
  * Dialog is the one modal shape: a titled panel that traps focus while it is up, closes on Escape or
@@ -13,6 +18,9 @@ import { useRef, type ReactNode, type RefObject } from 'react'
  * fallbackFocus is where the focus goes when the opener did not survive the dialog: what the caller
  * names has to be on screen in every case the dialog can end in, and only the caller knows that,
  * which is why this asks for it rather than guessing at a heading or a landmark of its own.
+ *
+ * The look is the design system's modal: --popover, radius-lg, shadow-lg, the backdrop slate-900 at
+ * 48% in both themes, and a 120ms fade.
  */
 export default function Dialog({
   open,
@@ -20,6 +28,8 @@ export default function Dialog({
   title,
   description,
   fallbackFocus,
+  size = 'md',
+  footer,
   children,
 }: {
   open: boolean
@@ -27,6 +37,8 @@ export default function Dialog({
   title: string
   description?: string
   fallbackFocus?: RefObject<HTMLElement | null>
+  size?: keyof typeof sizes
+  footer?: ReactNode
   children: ReactNode
 }) {
   // Whatever held the focus when this dialog opened, so that closing it gives the focus back. Radix
@@ -39,13 +51,28 @@ export default function Dialog({
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 bg-black/30" />
+        <RD.Overlay className="fixed inset-0 z-50 bg-slate-900/[.48] data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in" />
         <RD.Content
-          className="fixed left-1/2 top-1/2 max-h-[95vh] w-[28rem] max-w-[95vw] -translate-x-1/2 -translate-y-1/2 space-y-4 overflow-y-auto rounded-xl bg-white p-6 shadow-xl focus:outline-none"
+          aria-modal="true"
+          // A click on a toast's action is not a click outside: the toast floats over every dialog.
+          onPointerDownOutside={(e) => {
+            if ((e.target as HTMLElement | null)?.closest('[data-toast-region]')) e.preventDefault()
+          }}
+          onEscapeKeyDown={(e) => {
+            // A control that handles Escape itself (the reply box) keeps it; the modal stays.
+            if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
+          }}
+          className={cn(
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-popover text-popover-foreground shadow-lg outline-none',
+            sizes[size],
+          )}
           // The default is not prevented, so Radix goes on to move the focus into the panel, which
           // is the trap. This only records where it came from.
           onOpenAutoFocus={() => {
-            opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            // body is no opener: a menu item that has unmounted leaves the focus there, and the
+            // caller's fallback is the answer then.
+            const active = document.activeElement
+            opener.current = active instanceof HTMLElement && active !== document.body ? active : null
           }}
           onCloseAutoFocus={(event) => {
             // An opener that has gone with its row, which is what a delete leaves behind, is not
@@ -59,9 +86,18 @@ export default function Dialog({
             back.focus()
           }}
         >
-          <RD.Title className="text-lg font-semibold">{title}</RD.Title>
-          {description ? <RD.Description className="text-sm text-muted">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
-          {children}
+          <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-2">
+            <div className="min-w-0">
+              <RD.Title className="text-xl leading-7 font-semibold">{title}</RD.Title>
+              <ToastEcho />
+              {description ? <RD.Description className="mt-1 text-sm text-muted-foreground">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
+            </div>
+            <RD.Close aria-label="Close" className="-mt-1 -mr-2 grid size-9 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+              <X className="size-4" aria-hidden="true" />
+            </RD.Close>
+          </div>
+          <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-2 pb-6">{children}</div>
+          {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-subtle px-6 py-3">{footer}</div>}
         </RD.Content>
       </RD.Portal>
     </RD.Root>

@@ -1,30 +1,54 @@
 import { expect, test } from 'vitest'
-import { expiryOf, relative } from './expiry'
+import { expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
 
 const now = new Date('2026-09-07T12:00:00Z')
 const at = (h: number) => new Date(now.getTime() + h * 3600_000).toISOString()
 
-test('levels follow spec 18', () => {
-  expect(expiryOf({ expiresAt: null, retention: 'pinned' }, now)).toEqual({ level: 'pinned', text: 'Pinned' })
-  expect(expiryOf({ expiresAt: at(24 * 6), retention: '7d' }, now).level).toBe('ok')
-  expect(expiryOf({ expiresAt: at(24 * 20), retention: '30d' }, now).level).toBe('ok')
-  expect(expiryOf({ expiresAt: at(40), retention: '30d' }, now).level).toBe('amber') // under 48 hours
-  expect(expiryOf({ expiresAt: at(24 * 10), retention: '30d' }, now).level).toBe('amber') // under half the period
-  expect(expiryOf({ expiresAt: at(24 * 3), retention: '7d' }, now).level).toBe('amber')
-  expect(expiryOf({ expiresAt: at(20), retention: '30d' }, now).level).toBe('red')
+test('levels follow the design rule: 7 days capped by half the retention, danger under 24 hours', () => {
+  expect(expiryOf({ expiresAt: null, retention: 'forever' }, now)).toEqual({ level: 'forever', text: 'No expiry' })
+  expect(expiryOf({ expiresAt: null, retention: '' }, now)).toEqual({ level: 'forever', text: 'No expiry' })
+  expect(expiryOf({ expiresAt: at(24 * 6 + 23), retention: '7d' }, now).level).toBe('ok') // 6d23h of 7d: more than half left
+  expect(expiryOf({ expiresAt: at(24 * 3), retention: '7d' }, now).level).toBe('warning') // 3d of 7d
+  expect(expiryOf({ expiresAt: at(24 * 6), retention: '30d' }, now).level).toBe('warning') // 6d of 30d
+  expect(expiryOf({ expiresAt: at(24 * 8), retention: '30d' }, now).level).toBe('ok') // 8d: not under 7
+  expect(expiryOf({ expiresAt: at(13), retention: '1d' }, now).level).toBe('ok') // 13h of 24h: more than half
+  expect(expiryOf({ expiresAt: at(11), retention: '1d' }, now).level).toBe('danger') // under 24h always
+  expect(expiryOf({ expiresAt: at(20), retention: '30d' }, now).level).toBe('danger')
+  expect(expiryOf({ expiresAt: at(24 * 6), retention: '' }, now).level).toBe('warning') // unparsable: 7 days alone
+  expect(expiryOf({ expiresAt: at(24 * 8), retention: '12h0m0s' }, now).level).toBe('ok')
+  expect(expiryOf({ expiresAt: at(24 * 6.5), retention: '12h0m0s' }, now).level).toBe('warning') // not Nd: 7 days alone
+  expect(lifeFraction({ expiresAt: at(24 * 6.5), retention: '12h0m0s' }, now)).toBeNull()
   expect(expiryOf({ expiresAt: at(-1), retention: '7d' }, now)).toEqual({ level: 'expired', text: 'Expired' })
   expect(expiryOf({ expiresAt: at(3), retention: '7d' }, now).text).toBe('Expires in 3 hours')
 })
 
 // The one place the sentence departs from relative's largest-whole-unit rule. Between one and two
-// days, which is exactly the band spec 18 turns amber, "in 2 days" beside an amber mark reads as a
-// mistake in the colour rather than as the warning it is.
+// days, "in 2 days" beside a warning reads as a mistake in the colour rather than as the warning it is.
 test('the day before last is counted in hours, so the words and the colour agree', () => {
   expect(expiryOf({ expiresAt: at(40), retention: '30d' }, now).text).toBe('Expires in 40 hours')
   expect(expiryOf({ expiresAt: at(25), retention: '30d' }, now).text).toBe('Expires in 25 hours')
-  // On either side of the band relative says it, and its rounding is what the reader sees.
   expect(expiryOf({ expiresAt: at(23), retention: '30d' }, now).text).toBe('Expires in 23 hours')
   expect(expiryOf({ expiresAt: at(60), retention: '30d' }, now).text).toBe('Expires in 3 days')
+})
+
+test('timeLeft, shortAgo and lifeFraction use the design words', () => {
+  expect(timeLeft({ expiresAt: at(24 * 5 + 2), retention: '30d' }, now)).toBe('5 days left')
+  expect(timeLeft({ expiresAt: at(26), retention: '30d' }, now)).toBe('1 day left')
+  expect(timeLeft({ expiresAt: at(10), retention: '30d' }, now)).toBe('10 hours left')
+  expect(timeLeft({ expiresAt: at(1.4), retention: '30d' }, now)).toBe('1 hour left')
+  expect(timeLeft({ expiresAt: at(0.5), retention: '30d' }, now)).toBe('Less than an hour left')
+  expect(timeLeft({ expiresAt: at(-1), retention: '30d' }, now)).toBe('Expired')
+  expect(timeLeft({ expiresAt: null, retention: 'forever' }, now)).toBeNull()
+  expect(shortAgo(new Date(now.getTime() - 30_000), now)).toBe('now')
+  expect(shortAgo(new Date(now.getTime() - 5 * 60_000), now)).toBe('5 min')
+  expect(shortAgo(new Date(now.getTime() - 2 * 3600_000), now)).toBe('2 h')
+  expect(shortAgo(new Date(now.getTime() - 3 * 86400_000), now)).toBe('3 d')
+  expect(shortAgo(new Date(now.getTime() - 9 * 86400_000), now)).toBe('29 Aug')
+  expect(shortAgo(new Date(''), now)).toBe('')
+  expect(lifeFraction({ expiresAt: at(24 * 15), retention: '30d' }, now)).toBeCloseTo(0.5)
+  expect(lifeFraction({ expiresAt: at(24 * 40), retention: '30d' }, now)).toBe(1)
+  expect(lifeFraction({ expiresAt: null, retention: 'forever' }, now)).toBeNull()
+  expect(lifeFraction({ expiresAt: at(24), retention: '' }, now)).toBeNull()
 })
 
 test('relative renders hours, days and the past', () => {
@@ -38,15 +62,15 @@ test('relative renders hours, days and the past', () => {
 // can read: NaN loses every comparison, so the half-period test simply never fires. The three levels
 // below are the same ones the "Nd" cases get, which is the point.
 test('a retention this dashboard cannot parse still gets an honest level', () => {
-  expect(expiryOf({ expiresAt: at(20), retention: '6 months' }, now).level).toBe('red')
-  expect(expiryOf({ expiresAt: at(40), retention: '6 months' }, now).level).toBe('amber')
-  expect(expiryOf({ expiresAt: at(24 * 300), retention: '6 months' }, now).level).toBe('ok')
+  expect(expiryOf({ expiresAt: at(20), retention: '6 months' }, now).level).toBe('danger')
+  expect(expiryOf({ expiresAt: at(40), retention: '6 months' }, now).level).toBe('warning')
+  expect(expiryOf({ expiresAt: at(24 * 8), retention: '6 months' }, now).level).toBe('ok')
 })
 
-// A site the server has not reaped yet is expired the moment its instant passes, and the row says so
+// A drop the server has not reaped yet is expired the moment its instant passes, and the row says so
 // rather than counting a negative number of hours. The last minute before that gets its own sentence,
 // because relative's "just now" is true of the past and wrong of a deadline.
-test('the boundary between expired and red is the instant itself', () => {
+test('the boundary between expired and danger is the instant itself', () => {
   expect(expiryOf({ expiresAt: now.toISOString(), retention: '7d' }, now)).toEqual({ level: 'expired', text: 'Expired' })
-  expect(expiryOf({ expiresAt: at(0.001), retention: '7d' }, now)).toEqual({ level: 'red', text: 'Expires within a minute' })
+  expect(expiryOf({ expiresAt: at(0.001), retention: '7d' }, now)).toEqual({ level: 'danger', text: 'Expires within a minute' })
 })

@@ -97,7 +97,11 @@ func (t *TokenAuth) Authenticate(r *http.Request) (*Principal, error) {
 		return nil, ErrUnauthenticated
 	}
 	t.touch(r, tok.ID, now)
-	return &Principal{UserID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, Kind: KindToken}, nil
+	p := &Principal{UserID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, Kind: KindToken}
+	if tok.GrantID != nil {
+		p.GrantID = *tok.GrantID
+	}
+	return p, nil
 }
 
 // touch writes last_used_at when a minute has passed since this process last wrote it successfully.
@@ -112,6 +116,16 @@ func (t *TokenAuth) touch(r *http.Request, id string, now time.Time) {
 	}
 	if t.inflight == nil {
 		t.inflight = map[string]struct{}{}
+	}
+	// An OAuth access token is replaced every hour, so a map that only ever grew would gain an entry
+	// per signed-in client per hour for the life of the process. An entry older than the interval
+	// throttles nothing any more, so it is dropped whenever a new one is about to be added.
+	if _, seen := t.touched[id]; !seen {
+		for other, at := range t.touched {
+			if now.Sub(at) >= touchInterval {
+				delete(t.touched, other)
+			}
+		}
 	}
 	last, seen := t.touched[id]
 	_, busy := t.inflight[id]

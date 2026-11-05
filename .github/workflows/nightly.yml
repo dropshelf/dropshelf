@@ -1,10 +1,15 @@
 name: nightly
 
-# Spec 15's acceptance gate, nightly. It is not part of ci.yml because it measures: the thresholds
-# are stated in the k6 scripts, and they are only meaningful against a stack with one vCPU and 512 MB
-# that nothing else on the host is competing with. A shared runner under a pull request's load is not
-# that, so this runs on its own, on a schedule, where a regression shows up as a failed threshold
-# rather than as a slow pull request.
+# Spec 15's load test, nightly, as a regression guard. It is not part of ci.yml because it measures,
+# so it runs on its own, on a schedule, where a regression shows up as a failed threshold rather than
+# as a slow pull request.
+#
+# It runs the runner profile (LOAD_PROFILE=runner). Spec 15's own cached-hit numbers assume the stack
+# has a vCPU that nothing else competes with, and this runner has two CPUs in all: the stack's, and
+# one shared by k6, Postgres, MinIO, Dex and Docker. At spec 15's 5,000 requests a second the machine
+# saturated near 3,400 and the job failed every night from the first; test/load/serve.js has the
+# numbers. The runner profile holds a rate the machine can carry and limits that still catch a
+# slowdown; make load with the default profile, on a real machine, is what certifies spec 15.
 
 on:
   schedule:
@@ -39,7 +44,7 @@ jobs:
       # container shares the host's network namespace, so the stack's published ports are on its own
       # loopback and the two hostnames the login chain follows are added to its hosts file. The other
       # mode, host-gateway, is for Docker Desktop on macOS and Windows.
-      - run: make load
+      - run: make load LOAD_PROFILE=runner
       - if: failure()
         run: make compose-logs > compose.log
       - if: failure()

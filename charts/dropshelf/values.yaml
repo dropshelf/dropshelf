@@ -1,6 +1,6 @@
 # Values for the dropshelf chart. The config block is rendered verbatim into config.yaml, so the
 # reference for every key under it is docs/deployment.md section 6, not this file. Everything else
-# shapes Kubernetes objects. A value that deploy/k8s had to explain keeps its explanation here.
+# shapes Kubernetes objects, and each value that needs an explanation carries it here.
 
 image:
   repository: ghcr.io/dropshelf/dropshelf
@@ -15,7 +15,8 @@ image:
   digest: ""
   pullPolicy: IfNotPresent
 
-# Ignored when persistence.enabled is true, which forces one replica.
+# Two by default, behind a RollingUpdate; one is fine for a small install, since the database is
+# shared.
 replicaCount: 2
 
 # Rendered 1:1 into the ConfigMap as config.yaml. Every key has a derived environment variable
@@ -32,17 +33,35 @@ config:
     driver: postgres
     # From DROPSHELF_DATABASE_URL in the Secret, referenced here rather than left to the environment
     # override alone: a reference to an unset variable is a startup error that names the variable.
-    # Leaving the key out means url keeps its default, file:/data/dropshelf.db, and a Secret missing
-    # the key crash-loops with the postgres driver failing to parse a sqlite path.
+    # Leaving the key out means url is empty, and the server refuses to start with
+    # "database.url is required".
     url: ${DROPSHELF_DATABASE_URL}
     # Every replica migrates under an advisory lock, so a rollout that starts both at once is safe.
     # migrations.mode: job below overrides this to false in the rendered file.
     autoMigrate: true
   storage:
+    # s3 is the durable choice. fs is accepted for a single replica, but the chart mounts no volume
+    # for it: its root has to sit on the spool emptyDir beside server.spoolDir, and every deployed
+    # file goes with the pod.
     driver: s3
     s3:
-      bucket: dropshelf-sites
+      bucket: dropshelf
       region: eu-north-1
+    # Google Cloud Storage, with driver: gcs. Credentials come from Application Default Credentials:
+    # on GKE, bind the ServiceAccount below to a Google service account with Workload Identity
+    # (serviceAccount.annotations: iam.gke.io/gcp-service-account) that holds roles/storage.objectAdmin
+    # on the bucket. Only the chosen driver's block is read, so the s3 block above can stay.
+    # gcs:
+    #   bucket: dropshelf
+    #   prefix: ""
+    # Azure Blob Storage, with driver: azure. Credentials come from DefaultAzureCredential: on AKS, use
+    # Workload Identity (serviceAccount.annotations: azure.workload.identity/client-id, and podLabels
+    # below) with Storage Blob Data Contributor on the container. Outside Azure, put
+    # DROPSHELF_STORAGE_AZURE_CONNECTION_STRING in secrets.existingSecret instead.
+    # azure:
+    #   account: dropshelfsites
+    #   container: drops
+    #   prefix: ""
   cache:
     # Below volumes.cache.sizeLimit on purpose: the margin covers files a request still holds open
     # after eviction and fills in flight. Raise the two together.
@@ -56,6 +75,9 @@ config:
       # can carry characters YAML reads as syntax, and the environment override never passes through
       # the YAML parser. It comes from DROPSHELF_AUTH_OIDC_CLIENT_SECRET in the Secret.
       requireVerifiedEmail: true
+      # true counts an ID token with no email_verified claim as verified (Entra ID sends none by
+      # default). Only for a directory that controls every address it admits, guests included.
+      assumeEmailVerified: false
     admins:
       emails: [you@example.com]
     # session.secrets comes from DROPSHELF_AUTH_SESSION_SECRETS in the Secret, comma separated to
@@ -63,10 +85,36 @@ config:
   log:
     level: info
     format: json
+  # The platform APIs a drop's page can use on its own host, all off by default. db is the drop
+  # database with realtime sync; files lets a drop's visitors upload files. File uploads spool to
+  # server.spoolDir before they are stored, so volumes.spool below needs room for them too: up to
+  # sixteen in flight per replica, each as large as the largest file any drop may take. With
+  # ingress.className nginx, keep that size under ingress.nginx.proxyBodySize.
+  # platform:
+  #   db:
+  #     enabled: true
+  #   files:
+  #     enabled: true
+  #     maxFileBytes: 25MB
+  #     maxBytesPerDrop: 500MB
+  #     writesPerMinutePerMember: 30
+  # Connectors let a drop read company data through sources an admin connects in the admin panel.
+  # Off by default. The secrets that seal the sources' credentials come from
+  # DROPSHELF_CONNECTORS_SECRETS in the Secret, comma separated to rotate, at least 32 bytes each.
+  # The pods need network access to the databases admins connect.
+  # connectors:
+  #   enabled: true
+  #   defaults:
+  #     cache: 15m
+  #     minCache: 1m
+  #     maxRows: 10000
+  #     maxBytes: 5MB
+  #     timeout: 30s
+  #     maxConcurrent: 4
 
 secrets:
-  # The chart creates no Secret. This one is created out of band, exactly as
-  # deploy/k8s/base/secret.example.yaml shows, and every key becomes an environment variable.
+  # The chart creates no Secret. This one is created out of band, as docs/deployment.md section 3
+  # shows, and every key becomes an environment variable.
   # Rotating a value here does not roll the pods, because the chart cannot hash a Secret it does not
   # render: run kubectl rollout restart deployment/dropshelf after a rotation.
   existingSecret: dropshelf-secrets
@@ -114,21 +162,15 @@ ingress:
     # wins over certManager.enabled, which can keep its default.
     existingSecret: ""
 
-# The SQLite shape. Enabling it forces one replica and a Recreate strategy, renders no
-# PodDisruptionBudget, mounts the claim at /data, and refuses autoscaling. It goes with
-# config.database.driver: sqlite and config.database.url: file:/data/dropshelf.db, and the render
-# fails when persistence.enabled and the driver disagree. A CSI driver published with
-# fsGroupPolicy: None does not honour the pod's fsGroup, and on one of those the claim needs an init
-# container to chown /data, which this chart does not ship.
-persistence:
-  enabled: false
-  size: 5Gi
-  storageClass: ""
-
 serviceAccount:
   create: true
-  # IRSA role, GCP workload identity, and so on.
+  # The cloud identity the pods run as: eks.amazonaws.com/role-arn for IRSA,
+  # iam.gke.io/gcp-service-account for GKE Workload Identity, azure.workload.identity/client-id for
+  # AKS Workload Identity (which also needs the pod label under podLabels).
   annotations: {}
+
+# Extra labels on the pods. AKS Workload Identity needs azure.workload.identity/use: "true" here.
+podLabels: {}
 
 resources:
   requests:
@@ -176,9 +218,18 @@ metrics:
 migrations:
   # startup: every replica migrates at startup under an advisory lock, the default.
   # job: dropshelf migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
-  # database.autoMigrate: false. Job is for the postgres shape only, and the render fails with it
-  # and persistence.enabled: the hook cannot mount the ReadWriteOnce claim at /data, which does not
-  # exist yet on a first install and is still held by the running pod on an upgrade, because the
-  # hook runs before Recreate stops it. The Job's pod never starts and the hook times out, so the
-  # sqlite shape migrates at startup, where the one replica already holds the claim.
+  # database.autoMigrate: false, so schema changes stay out of the serving path.
   mode: startup
+
+demo:
+  # Installs two public demo drops, kept forever, on the first install, through a post-install hook
+  # that runs dropshelf demo install: a welcome page that greets the visitor and, when
+  # config.platform.db.enabled is true, a live all-hands Q&A board. Never on upgrade: a demo an admin
+  # deleted stays deleted. Refused with the fs storage driver, whose files would land on the Job's
+  # own pod rather than the servers'. docs/deployment.md section 3 and runbook section 12.
+  install: false
+  # A Postgres URL without its password, for the demo sales dashboard when config.connectors.enabled
+  # is true: the Job registers it as the source demo-warehouse, whose password is the
+  # DROPSHELF_CONNECTOR_DEMO variable in secrets.existingSecret, read by the Job and the servers.
+  # Empty skips that demo.
+  warehouseURL: ""

@@ -157,7 +157,7 @@ func TestDeleteDeployObjects(t *testing.T) {
 	require.Equal(t, 0, n, "files and manifest are gone")
 }
 
-func TestDeleteSiteObjectsRemovesEveryDeploy(t *testing.T) {
+func TestDeleteDropObjectsRemovesEveryDeploy(t *testing.T) {
 	u, b := newUploader(t)
 	for _, id := range []string{"D1", "D2"} {
 		zr := buildZip(t, zfile{name: "index.html", body: "x"})
@@ -165,9 +165,9 @@ func TestDeleteSiteObjectsRemovesEveryDeploy(t *testing.T) {
 		_, err := u.Upload(context.Background(), zr, insp, "S", id, lim)
 		require.NoError(t, err)
 	}
-	require.NoError(t, DeleteSiteObjects(context.Background(), b, "S"))
+	require.NoError(t, DeleteDropObjects(context.Background(), b, "S"))
 	var n int
-	require.NoError(t, b.List(context.Background(), SitePrefix("S"), func(blob.Info) error { n++; return nil }))
+	require.NoError(t, b.List(context.Background(), DropPrefix("S"), func(blob.Info) error { n++; return nil }))
 	require.Equal(t, 0, n)
 }
 
@@ -246,4 +246,35 @@ func TestUploadHonoursContextCancellation(t *testing.T) {
 	_, err = u.Upload(ctx, zr, insp, "S", "D", lim)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, context.Canceled), "got %v", err)
+}
+
+// QuotaBytes is the running total's bound for one upload, the owner's remaining storage quota at
+// admission. The service never hands it a budget smaller than the declared total, and inflate stops
+// every entry at its declared size, so through the service it cannot fire; this drives it directly,
+// with a budget under the declared total, so the belt is known to hold on its own. The message is
+// the quota's rather than the instance's limit, and no manifest is written.
+func TestUploadStopsAtTheQuotaBudget(t *testing.T) {
+	u, b := newUploader(t)
+	u.Concurrency = 1
+	zr := buildZip(t, zfile{name: "index.html", body: strings.Repeat("a", 60)}, zfile{name: "b.html", body: strings.Repeat("b", 60)})
+	insp, err := Inspect(zr, lim)
+	require.NoError(t, err)
+	require.Equal(t, int64(120), insp.TotalDeclared)
+
+	limits := lim
+	limits.QuotaBytes = 100
+	_, err = u.Upload(context.Background(), zr, insp, "S", "D", limits)
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	require.Equal(t, "uncompressed total exceeded your storage quota with 100 bytes left during upload", ve.Msg)
+	_, err = b.Head(context.Background(), ManifestKey("S", "D"))
+	require.ErrorIs(t, err, blob.ErrNotFound, "a manifest only ever describes a complete deploy")
+
+	// Zero is no bound, and a budget the total fits in is no bound either.
+	for _, budget := range []int64{0, 120} {
+		limits.QuotaBytes = budget
+		m, err := u.Upload(context.Background(), zr, insp, "S", "D", limits)
+		require.NoError(t, err)
+		require.Equal(t, int64(120), m.TotalBytes)
+	}
 }

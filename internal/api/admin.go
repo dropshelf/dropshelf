@@ -2,28 +2,91 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/dropshelf/dropshelf/internal/config"
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-type AdminUserRepr struct {
-	ID          string     `json:"id"`
-	Email       string     `json:"email"`
-	Name        string     `json:"name"`
-	Admin       bool       `json:"admin"`
-	DisabledAt  *time.Time `json:"disabledAt"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	LastLoginAt time.Time  `json:"lastLoginAt"`
+// The /admin routes are thin adapters over admin.Service (design 2026-09-25 section 6.1): they parse,
+// ask the service and answer. The rules and the event lines are the service's, so the operator
+// toolbox, which calls the same methods, cannot skip either.
+
+// OwnerStatsRepr is what a member holds now: live drops and the bytes of their current deploys.
+type OwnerStatsRepr struct {
+	Drops     int   `json:"drops"`
+	LiveBytes int64 `json:"liveBytes"`
 }
 
-// patchUser disables or re-enables a user (spec 10). Disabling is what makes a departed person's
-// sessions and tokens stop working: the session authenticator re-reads the row, and OnUserChange drops
-// its cached copy so the change is immediate on this replica.
+type AdminUserRepr struct {
+	ID          string         `json:"id"`
+	Email       string         `json:"email"`
+	Name        string         `json:"name"`
+	Admin       bool           `json:"admin"`
+	DisabledAt  *time.Time     `json:"disabledAt"`
+	CreatedAt   time.Time      `json:"createdAt"`
+	LastLoginAt time.Time      `json:"lastLoginAt"`
+	Stats       OwnerStatsRepr `json:"stats"`
+}
+
+// SettingsRepr is what the admin Settings screen shows: the effective configuration with secrets
+// redacted, the build, and the reaper's last run on the replica that answered. Nothing here needs a
+// store table.
+type SettingsRepr struct {
+	Config        string     `json:"config"`
+	Version       string     `json:"version"`
+	ReaperLastRun *time.Time `json:"reaperLastRun"`
+}
+
+func requireAdmin(w http.ResponseWriter, r *http.Request) bool {
+	if !principal(r).Admin {
+		WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Only admins may do this.")
+		return false
+	}
+	return true
+}
+
+func adminUserRepr(u *store.User, st store.OwnerStats) AdminUserRepr {
+	return AdminUserRepr{ID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, DisabledAt: u.DisabledAt,
+		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt,
+		Stats: OwnerStatsRepr{Drops: st.Drops, LiveBytes: st.LiveBytes}}
+}
+
+// listUsers is every member with what they hold. Complete, not a page: an
+// instance has as many members as an organisation, and the panel sorts and filters them itself.
+func (h *handlers) listUsers(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	users, err := h.Store.Users().List(r.Context())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	ids := make([]string, len(users))
+	for i := range users {
+		ids[i] = users[i].ID
+	}
+	stats, err := h.Store.Drops().OwnerStats(r.Context(), ids)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := PageRepr[AdminUserRepr]{Items: make([]AdminUserRepr, 0, len(users))}
+	for i := range users {
+		out.Items = append(out.Items, adminUserRepr(&users[i], stats[users[i].ID]))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// patchUser disables or re-enables a user. Disabling is what makes a departed person's sessions and
+// tokens stop working: the session authenticator re-reads the row, and the service's OnUserChange
+// drops this replica's cached copy.
 func (h *handlers) patchUser(w http.ResponseWriter, r *http.Request) {
-	p := principal(r)
-	if !p.Admin {
-		WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Only admins may change users.")
+	if !requireAdmin(w, r) {
 		return
 	}
 	var body struct {
@@ -34,47 +97,149 @@ func (h *handlers) patchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	if *body.Disabled && id == p.UserID {
-		// The last admin locking themselves out has no way back in; refuse rather than explain later.
-		WriteProblem(w, r, http.StatusBadRequest, "Cannot disable yourself", "Ask another admin to disable your account.")
-		return
+	a := h.actorOf(r)
+	var u *store.User
+	var err error
+	if *body.Disabled {
+		u, err = h.Admin.DisableUser(r.Context(), a, id)
+	} else {
+		u, err = h.Admin.EnableUser(r.Context(), a, id)
 	}
-	u, err := h.Store.Users().Get(r.Context(), id)
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	// The event is decided before the row changes: a body that asks for the state the user is
-	// already in is still written, and still answered, but is not an event.
-	event := ""
-	switch {
-	case *body.Disabled && u.DisabledAt == nil:
-		now := h.Now()
-		u.DisabledAt = &now
-		event = "user.disable"
-	case !*body.Disabled:
-		if u.DisabledAt != nil {
-			event = "user.enable"
-		}
-		u.DisabledAt = nil
-	}
-	// SetDisabled, not Update: this endpoint owns disabled_at alone. The profile fields in u are only
-	// as fresh as the Get above, and a login committing in between recomputes is_admin and the email
-	// from the identity provider; a whole-row write would carry this handler's stale copies back and
-	// undo that. It also cuts the other direction, which is the one that matters: the login's own
-	// write no longer carries a stale disabled_at, so the disable below cannot be reverted.
-	if err := h.Store.Users().SetDisabled(r.Context(), u.ID, u.DisabledAt); err != nil {
+	stats, err := h.Store.Drops().OwnerStats(r.Context(), []string{id})
+	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	// The row is committed before the cache is told. The session cache's generation guard assumes it:
-	// invalidating first would let a read already in flight seed the cache with the old row.
-	if h.OnUserChange != nil {
-		h.OnUserChange(u.ID)
+	writeJSON(w, http.StatusOK, adminUserRepr(u, stats[id]))
+}
+
+// transferAll moves every live drop one member owns to another. Offboarding is the use.
+func (h *handlers) transferAll(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
 	}
-	if event != "" {
-		h.event(r, event, "user", u.ID, map[string]any{"email": u.Email})
+	var body struct {
+		To string `json:"to"`
 	}
-	writeJSON(w, http.StatusOK, AdminUserRepr{ID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, DisabledAt: u.DisabledAt,
-		CreatedAt: u.CreatedAt, LastLoginAt: u.LastLoginAt})
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.To == "" {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"to": "<user id>"}.`)
+		return
+	}
+	moved, err := h.Admin.TransferAll(r.Context(), h.actorOf(r), r.PathValue("id"), body.To)
+	if err != nil {
+		// A transfer that stops halfway has still moved the drops before it, and each of those has
+		// its event line; the answer is the error, and rerunning finishes the job.
+		writeErr(w, r, err)
+		return
+	}
+	if moved == nil {
+		moved = []string{}
+	}
+	writeJSON(w, http.StatusOK, TransferResultRepr{Moved: moved})
+}
+
+// TransferResultRepr is the slugs a transferAllDrops moved, in the order it moved them.
+type TransferResultRepr struct {
+	Moved []string `json:"moved"`
+}
+
+// transferDrop gives one live drop to the member with an address. The address, not an id, because
+// that is what an admin knows about a colleague.
+func (h *handlers) transferDrop(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	var body struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || body.Email == "" {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"email": "colleague@example.com"}.`)
+		return
+	}
+	to, err := h.Store.Users().GetByEmail(r.Context(), body.Email)
+	if errors.Is(err, store.ErrNotFound) {
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "No member has that address.")
+		return
+	}
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	// The service tells the drop host's cache itself, so there is no h.changed here.
+	drop, err := h.Admin.TransferDrop(r.Context(), h.actorOf(r), r.PathValue("slug"), to.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h.repr(r).drop(r.Context(), drop))
+}
+
+// revokeMemberToken revokes any member's token, which deleteToken cannot: that one is scoped to the
+// caller. It is the route under the toolbox's tokens revoke, through the same service method, so a
+// leaked token can be stopped from either surface and both write the same event line.
+func (h *handlers) revokeMemberToken(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	if err := h.Admin.RevokeToken(r.Context(), h.actorOf(r), r.PathValue("id")); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listAdminDrops is every live drop with the panel's filters. Values use the configuration's
+// vocabulary: expiring=7d, larger=100MB.
+func (h *handlers) listAdminDrops(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	opts, ok := pageOptions(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	opts.Query = q.Get("q")
+	opts.Types = typesQuery(q)
+	opts.OwnerID = q.Get("owner")
+	if v := q.Get("expiring"); v != "" {
+		var d config.Duration
+		if err := d.UnmarshalText([]byte(v)); err != nil || d.D() <= 0 {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid expiring", "expiring is a duration such as 7d.")
+			return
+		}
+		cut := h.Now().Add(d.D())
+		opts.ExpiringBefore = &cut
+	}
+	if v := q.Get("larger"); v != "" {
+		var b config.Bytes
+		if err := b.UnmarshalText([]byte(v)); err != nil || b <= 0 {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid larger", "larger is a size such as 100MB.")
+			return
+		}
+		opts.MinLiveBytes = int64(b)
+	}
+	page, err := h.Store.Drops().ListAll(r.Context(), opts)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, PageRepr[DropRepr]{Items: h.repr(r).drops(r.Context(), page.Items), NextCursor: page.NextCursor})
+}
+
+// settings answers what the wiring says this replica runs with. A Deps without the callback, which
+// only a test builds, answers the empty settings rather than failing.
+func (h *handlers) settings(w http.ResponseWriter, r *http.Request) {
+	if !requireAdmin(w, r) {
+		return
+	}
+	if h.Settings == nil {
+		writeJSON(w, http.StatusOK, SettingsRepr{})
+		return
+	}
+	writeJSON(w, http.StatusOK, h.Settings())
 }

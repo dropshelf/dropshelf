@@ -1,0 +1,26 @@
+import { useState } from 'react'
+import { initialsOf } from '../../lib/people'
+import { cn } from './cn'
+
+const sizes = { 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 32: 'size-8 text-xs', 80: 'size-20 text-2xl' }
+
+/**
+ * Avatar is a member's picture: the one the caller has (an uploaded picture wins over the identity
+ * provider's, which is the caller's choice to make), else the avatar route for the member's id, which
+ * answers 404 when nothing was uploaded and so falls back to initials, else initials. alt is empty on
+ * purpose: the name is always beside the picture, and a picture that repeats it is one more thing for
+ * a screen reader to read out. The initials are an illustration and may use the palette.
+ */
+export default function Avatar({ name, email, src, userId, size = 24, className = '' }: { name: string; email: string; src?: string | null; userId?: string; size?: keyof typeof sizes; className?: string }) {
+  const [broken, setBroken] = useState<string | null>(null)
+  const url = src ?? (userId ? `/api/v1/users/${encodeURIComponent(userId)}/avatar` : null)
+  const box = cn('inline-grid shrink-0 place-items-center overflow-hidden rounded-full', sizes[size], className)
+  if (url && broken !== url) {
+    return <img src={url} alt="" onError={() => setBroken(url)} className={cn(box, 'object-cover')} />
+  }
+  return (
+    <span aria-hidden="true" className={cn(box, 'bg-teal-100 font-bold text-teal-900 dark:bg-teal-900 dark:text-teal-100')}>
+      {initialsOf(name, email)}
+    </span>
+  )
+}

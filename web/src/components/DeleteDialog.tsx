@@ -1,7 +1,7 @@
 import type { RefObject } from 'react'
 import { detailOf } from '../api/client'
-import { useDeleteSite } from '../api/queries'
-import type { Site } from '../api/types'
+import { useDeleteDrop } from '../api/queries'
+import type { Drop } from '../api/types'
 import Dialog from './ui/Dialog'
 import Button from './ui/Button'
 
@@ -13,9 +13,9 @@ import Button from './ui/Button'
  * A delete the server refuses is the one that matters: a deploy in flight answers 409, and that
  * sentence belongs in this dialog rather than in a toast the reader has to go and find.
  */
-export default function DeleteDialog({ site, onClose, fallbackFocus }: { site: Site | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
-  const del = useDeleteSite(site?.slug ?? '')
-  const host = site?.url.replace(/^https?:\/\//, '') ?? ''
+export default function DeleteDialog({ drop, onClose, fallbackFocus }: { drop: Drop | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
+  const del = useDeleteDrop(drop?.slug ?? '')
+  const host = drop?.url.replace(/^https?:\/\//, '') ?? ''
 
   function close() {
     del.reset()
@@ -24,11 +24,11 @@ export default function DeleteDialog({ site, onClose, fallbackFocus }: { site: S
 
   return (
     <Dialog
-      open={site !== null}
+      open={drop !== null}
       onOpenChange={(o) => {
         if (!o) close()
       }}
-      title={`Delete ${site?.slug ?? ''}`}
+      title={`Delete ${drop?.slug ?? ''}`}
       description="This cannot be undone."
       fallbackFocus={fallbackFocus}
     >
@@ -36,16 +36,16 @@ export default function DeleteDialog({ site, onClose, fallbackFocus }: { site: S
         <span className="font-mono">{host}</span> will stop working within a minute, and the name becomes available to anyone.
       </p>
       {del.isError && (
-        <p role="alert" className="text-sm text-red">
+        <p role="alert" className="text-sm text-danger">
           {detailOf(del.error)}
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button variant="secondary" onClick={close}>
+        <Button variant="outline" onClick={close}>
           Cancel
         </Button>
         <Button variant="danger" disabled={del.isPending} onClick={() => del.mutate(undefined, { onSuccess: () => close() })}>
-          Delete {site?.slug}
+          Delete {drop?.slug}
         </Button>
       </div>
     </Dialog>

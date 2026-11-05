@@ -1,0 +1,22 @@
+[
+  {
+    "Plan": {
+      "Node Type": "Aggregate",
+      "Strategy": "Plain",
+      "Plans": [
+        {
+          "Node Type": "ModifyTable",
+          "Operation": "Delete",
+          "Parent Relationship": "InitPlan",
+          "Subplan Name": "CTE x",
+          "Relation Name": "daily_signups",
+          "Schema": "marketing",
+          "Plans": [
+            {"Node Type": "Seq Scan", "Parent Relationship": "Outer", "Relation Name": "daily_signups", "Schema": "marketing"}
+          ]
+        },
+        {"Node Type": "CTE Scan", "Parent Relationship": "Outer", "CTE Name": "x"}
+      ]
+    }
+  }
+]

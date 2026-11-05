@@ -1,0 +1,756 @@
+import { act, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { Route, Routes } from 'react-router'
+import type { Drop as DropT, Person, User, Version } from '../../api/types'
+import PageRoute from '../../pages/PageRoute'
+import { bob, drop as mkDrop, inHours, instance, me } from '../../test/fixtures'
+import { renderApp } from '../../test/render'
+import type { PinKey, Picked } from './usePinBridge'
+
+// The pin bridge stands in for the frame: a test says whether the pin script answered, and plays
+// what the frame would send. Its functions are stable, as the real ones are.
+const bridge = vi.hoisted(() => ({
+  available: true as boolean | null,
+  modes: [] as boolean[],
+  picked: null as ((p: Picked) => void) | null,
+  key: null as ((k: PinKey) => void) | null,
+  clicked: null as ((id: string) => void) | null,
+}))
+vi.mock('./usePinBridge', () => {
+  const fns = {
+    setMode: (on: boolean) => bridge.modes.push(on),
+    setPins: () => {},
+    focus: () => {},
+    onPicked: (fn: ((p: Picked) => void) | null) => void (bridge.picked = fn),
+    onClicked: (fn: ((id: string) => void) | null) => void (bridge.clicked = fn),
+    onKey: (fn: ((k: PinKey) => void) | null) => void (bridge.key = fn),
+    onFrameLoad: () => {},
+  }
+  const located = new Map()
+  return { usePinBridge: (_f: unknown, _u: string, enabled: boolean) => ({ ...fns, available: enabled ? bridge.available : false, path: '/', located }) }
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.clear()
+  bridge.available = true
+  bridge.modes = []
+})
+
+const alice = { id: me.id, email: me.email, name: me.name }
+const liveV: Version = { id: 'D3', version: 3, status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z', createdBy: alice, purged: false, live: true, previewUrl: 'https://v3--lunch.preview.example.com' }
+const waitingV: Version = { ...liveV, id: 'D4', version: 4, status: 'ready', live: false, createdAt: '2026-09-15T10:00:00Z', previewUrl: 'https://v4--lunch.preview.example.com' }
+const oldV: Version = { ...liveV, id: 'D2', version: 2, status: 'superseded', live: false, createdAt: '2026-09-13T10:00:00Z', previewUrl: 'https://v2--lunch.preview.example.com' }
+const lunch = mkDrop('lunch', { currentDeploy: { id: 'D3', version: 3, status: 'live', fileCount: 3, totalBytes: 1500, source: 'web', createdAt: '2026-09-14T10:00:00Z' } })
+const other = mkDrop('other')
+
+type Call = { method: string; url: string; body?: Record<string, unknown> }
+
+function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; people?: Person[]; comments?: unknown[]; holdPost?: Promise<void> } = {}) {
+  const calls: Call[] = []
+  const drops = new Map((opts.drops ?? [lunch, other]).map((d) => [d.slug, d]))
+  let versions = opts.versions ?? [liveV, oldV]
+  const people = opts.people ?? []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = new URL(String(input), 'http://x')
+      const url = u.pathname
+      const method = init?.method ?? 'GET'
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined
+      calls.push({ method, url, body })
+      const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status })
+      if (url === '/api/v1/instance') return json(instance)
+      if (url === '/api/v1/me') return json(opts.user ?? me)
+      if (url === '/api/v1/drops' && !u.searchParams.get('shared')) return json({ items: [...drops.values()] })
+      if (url === '/api/v1/drops') return json({ items: [] })
+      if (url === '/api/v1/me/bookmarks') return json({ items: [] })
+      if (url === '/api/v1/slugs/dinner') return json({ available: true })
+      const m = url.match(/^\/api\/v1\/drops\/([^/]+)(\/.*)?$/)
+      if (!m) return json({ title: 'Not found', status: 404 }, 404)
+      const slug = decodeURIComponent(m[1])
+      const rest = m[2] ?? ''
+      const d = drops.get(slug)
+      if (!d) return json({ title: 'Not found', status: 404 }, 404)
+      if (rest === '/comments' && method === 'POST' && opts.holdPost) await opts.holdPost
+      if (rest === '/comments') return json({ items: opts.comments ?? [] })
+      if (rest === '/like') return new Response(null, { status: 204 })
+      if (rest === '/deploys') return json({ items: versions })
+      if (rest === '/people') return json({ items: people })
+      const publish = rest.match(/^\/deploys\/([^/]+)\/publish$/)
+      if (publish && method === 'POST') {
+        versions = versions.map((v) => (v.id === publish[1] ? { ...v, live: true, status: 'live' } : v.live ? { ...v, live: false, status: 'superseded' } : v))
+        return json(d)
+      }
+      if (rest === '' && method === 'PATCH') {
+        const next = { ...d, ...body, url: body.slug ? `https://${body.slug}.drop.example.com` : d.url }
+        drops.delete(slug)
+        drops.set(next.slug, next)
+        return json(next)
+      }
+      if (rest === '' && method === 'DELETE') {
+        drops.delete(slug)
+        return new Response(null, { status: 204 })
+      }
+      if (rest === '') return json(d)
+      return json({ title: 'Not found', status: 404 }, 404)
+    }),
+  )
+  return calls
+}
+
+function mount(route = '/drops/lunch') {
+  return renderApp(
+    <Routes>
+      <Route path="/" element={<PageRoute />} />
+      <Route path="yours" element={<PageRoute />} />
+      <Route path="drops/:slug" element={<PageRoute />} />
+    </Routes>,
+    { route },
+  )
+}
+
+const dialog = () => screen.findByRole('dialog', { name: 'lunch.drop.example.com' })
+
+test('is a modal dialog named by the address with the website framed when public', async () => {
+  server()
+  mount()
+  const d = await dialog()
+  expect(d).toHaveAttribute('aria-modal', 'true')
+  const frame = within(d).getByTitle('lunch website')
+  expect(frame).toHaveAttribute('src', 'https://lunch.drop.example.com')
+  expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups')
+  expect(within(d).getByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
+  expect(within(d).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
+  expect(within(d).getByRole('group', { name: 'Width' })).toBeInTheDocument()
+})
+
+// The drop's host sees the reader's sign-in in a frame from the dashboard (checked on
+// the local stack 2026-10-19), so restricted and private drops are framed like public ones. Only a
+// drop with nothing published has no website to show, and gets its picture and Open website instead.
+test('restricted and private drops are framed like public ones', async () => {
+  for (const visibility of ['restricted', 'private'] as const) {
+    server({ drops: [mkDrop('lunch', { visibility }), other] })
+    const view = mount()
+    const d = await dialog()
+    expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com')
+    view.unmount()
+  }
+})
+
+test('a drop with nothing published shows its picture and Open website instead of a frame', async () => {
+  server({ drops: [mkDrop('lunch', { currentDeploy: null }), other] })
+  mount()
+  const d = await dialog()
+  expect(within(d).queryByTitle('lunch website')).not.toBeInTheDocument()
+  // One in the header, one on the stage where the frame would have been.
+  expect(within(d).getAllByRole('link', { name: 'Open website' })).toHaveLength(2)
+  expect(d).toHaveTextContent('Nothing is published yet.')
+})
+
+test('Overview has the reactions, the comment count and the comments; the comment door focuses the box', async () => {
+  server()
+  mount('/drops/lunch#comments')
+  const d = await dialog()
+  expect(within(d).getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+  expect(within(d).getByRole('button', { name: 'Like lunch, 0 likes' })).toBeInTheDocument()
+  expect(within(d).getByRole('button', { name: 'Bookmark lunch' })).toBeInTheDocument()
+  expect(await within(d).findByRole('heading', { name: 'Comments · 0' })).toBeInTheDocument()
+  await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveFocus())
+})
+
+test('Settings appears for the owner and an editor, not for a viewer', async () => {
+  server()
+  const own = mount()
+  expect(within(await dialog()).getByRole('tab', { name: 'Settings' })).toBeInTheDocument()
+  own.unmount()
+  server({ drops: [mkDrop('lunch', { owner: bob, role: 'editor' }), other] })
+  const editor = mount()
+  expect(within(await dialog()).getByRole('tab', { name: 'Settings' })).toBeInTheDocument()
+  editor.unmount()
+  server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
+  mount()
+  const d = await dialog()
+  expect(within(d).queryByRole('tab', { name: 'Settings' })).not.toBeInTheDocument()
+  expect(within(d).queryByText(/is waiting|left$/)).not.toBeInTheDocument()
+})
+
+test('the needs-you card offers Make live for a waiting version and Extend under 7 days', async () => {
+  const calls = server({ drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
+  const first = mount()
+  const d = await dialog()
+  const need = await within(d).findByRole('region', { name: 'Needs you' })
+  expect(need).toHaveTextContent('v4 is waiting')
+  expect(within(need).getByRole('link', { name: 'Preview' })).toHaveAttribute('href', 'https://v4--lunch.preview.example.com')
+  await userEvent.click(within(need).getByRole('button', { name: 'Make live' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D4/publish'))).toBe(true))
+  first.unmount()
+  const more = server({ drops: [mkDrop('lunch', { expiresAt: inHours(24 * 5 + 2), currentDeploy: lunch.currentDeploy }), other] })
+  mount()
+  const d2 = await dialog()
+  const need2 = await within(d2).findByRole('region', { name: 'Needs you' })
+  expect(need2).toHaveTextContent('5 days left')
+  await userEvent.click(within(need2).getByRole('button', { name: 'Extend 1 month' }))
+  await waitFor(() => expect(more.some((c) => c.method === 'PATCH' && c.body?.retention === '30d')).toBe(true))
+  await userEvent.click(within(need2).getByRole('button', { name: 'Other lengths' }))
+  expect(within(d2).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('keys: Escape closes to the page, arrows move through the order, S opens Settings, letters in the comment box do nothing else', async () => {
+  server()
+  mount()
+  const d = await dialog()
+  await userEvent.keyboard('{ArrowRight}')
+  expect(await screen.findByRole('dialog', { name: 'other.drop.example.com' })).toBeInTheDocument()
+  await userEvent.keyboard('{ArrowLeft}')
+  await dialog()
+  await userEvent.keyboard('s')
+  expect(within(await dialog()).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  await userEvent.click(within(await dialog()).getByRole('tab', { name: 'Overview' }))
+  const box = await within(await dialog()).findByRole('textbox', { name: 'Add a comment' })
+  await userEvent.type(box, 's')
+  expect(box).toHaveValue('s')
+  expect(within(await dialog()).getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+  void d
+})
+
+test('#versions lands on Settings with the versions in view, and New version… and Make live are there', async () => {
+  const calls = server({ versions: [liveV, oldV] })
+  mount('/drops/lunch#versions')
+  const d = await dialog()
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  const versions = await within(d).findByRole('list', { name: 'Versions' })
+  expect(within(versions).getByRole('button', { name: 'Make live version v2' })).toBeInTheDocument()
+  expect(within(d).getByRole('button', { name: 'New version…' })).toBeInTheDocument()
+  await userEvent.click(within(versions).getByRole('button', { name: 'Make live version v2' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D2/publish'))).toBe(true))
+})
+
+test('Settings: Keep online saves on change, Who can see it patches the visibility, and the footer opens the sheet', async () => {
+  const calls = server()
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  await userEvent.click(await within(d).findByRole('radio', { name: '1 week' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.retention === '7d')).toBe(true))
+  await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Who can open it' }), 'restricted')
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
+  await userEvent.click(within(d).getByRole('button', { name: 'Change address or delete…' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Settings for lunch' })
+  expect(within(sheet).getByRole('textbox', { name: 'New name' })).toHaveValue('lunch')
+})
+
+test('the sheet renames and follows the new name, and deletes after asking', async () => {
+  const calls = server()
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  await userEvent.click(await within(d).findByRole('button', { name: 'Change address or delete…' }))
+  const sheet = await screen.findByRole('dialog', { name: 'Settings for lunch' })
+  const field = within(sheet).getByRole('textbox', { name: 'New name' })
+  await userEvent.clear(field)
+  await userEvent.type(field, 'dinner')
+  expect(await within(sheet).findByText('Available')).toBeInTheDocument()
+  await userEvent.click(within(sheet).getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('dialog', { name: 'dinner.drop.example.com' })).toBeInTheDocument()
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'dinner.drop.example.com' })).getByRole('tab', { name: 'Settings' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Change address or delete…' }))
+  const sheet2 = await screen.findByRole('dialog', { name: 'Settings for dinner' })
+  await userEvent.click(within(sheet2).getByRole('button', { name: 'Delete…' }))
+  expect(sheet2).toHaveTextContent('dinner.drop.example.com will stop working within a minute')
+  await userEvent.click(within(sheet2).getByRole('button', { name: 'Delete dinner' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/v1/drops/dinner')).toBe(true))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  // The viewer closes rather than staying on the deleted address to say there is no such drop.
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.queryByText(/There is no drop called dinner/)).not.toBeInTheDocument()
+})
+
+test('a name the reader may not see is the same answer as a name that is gone', async () => {
+  server()
+  mount('/drops/secret')
+  expect(await screen.findByRole('alert')).toHaveTextContent('There is no drop called secret that you can see')
+})
+
+// The page stays behind the viewer: what was searched is still searched, the arrows walk the order
+// on screen, and closing gives the focus back to the card that opened it. Your drops, where the
+// search is the browser's; Home's search is the server's, which this fake does not run.
+test('opening a card keeps the page behind it, and closing returns focus to that card', async () => {
+  server({ drops: [lunch, other, mkDrop('lunar')] })
+  mount('/yours')
+  await screen.findAllByRole('article')
+  await userEvent.keyboard('/')
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Search drops' }), 'lun')
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
+  await userEvent.click(link)
+  await dialog()
+  // The order on screen is the sorted one: by name on equal times, lunar before lunch.
+  await userEvent.keyboard('{ArrowLeft}')
+  expect(await screen.findByRole('dialog', { name: 'lunar.drop.example.com' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.getByRole('searchbox', { name: 'Search drops' })).toHaveValue('lun')
+  expect(screen.getAllByRole('article')).toHaveLength(2)
+  expect(within(screen.getByRole('article', { name: 'lunar.drop.example.com' })).getByRole('link', { name: 'lunar.drop.example.com' })).toHaveFocus()
+})
+
+// A named drop's card is labelled by its name, not its address, so the way back is found by address
+// another way: closing still lands on the card that opened the viewer.
+test('closing returns focus to a named drop’s card', async () => {
+  server({ drops: [mkDrop('lunch', { name: 'Lunch vote' }), other] })
+  mount('/yours')
+  await screen.findAllByRole('article')
+  await userEvent.click(within(screen.getByRole('article', { name: 'Lunch vote' })).getByRole('link', { name: 'Lunch vote' }))
+  await dialog()
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(within(screen.getByRole('article', { name: 'Lunch vote' })).getByRole('link', { name: 'Lunch vote' })).toHaveFocus()
+})
+
+// The Overview leads with the name over the address, then the description; the pencil opens Settings
+// at the name (design 2026-10-18 section 2). A drop without a name shows its address, and a colleague
+// sees no pencil.
+test('the Overview shows the name over the address and the pencil opens Settings at the name', async () => {
+  server({ drops: [mkDrop('lunch', { name: 'Lunch vote', description: 'Where we eat' }), other] })
+  mount()
+  const d = await dialog()
+  expect(within(d).getByRole('heading', { level: 3, name: 'Lunch vote' })).toBeInTheDocument()
+  expect(within(d).getByText('Where we eat')).toBeInTheDocument()
+  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Name' })).toHaveFocus())
+  expect(within(d).getByRole('textbox', { name: 'Name' })).toHaveValue('Lunch vote')
+})
+
+test('a drop without a name shows its address, and a colleague gets no pencil', async () => {
+  server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
+  mount()
+  const d = await dialog()
+  expect(within(d).getByRole('heading', { level: 3, name: 'lunch' })).toBeInTheDocument()
+  expect(within(d).queryByRole('button', { name: 'Edit name' })).not.toBeInTheDocument()
+  expect(within(d).queryByText(/No description yet/)).not.toBeInTheDocument()
+})
+
+// Private (design 2026-10-18 section 4): a third choice in Who can open it, the people list greyed
+// under one sentence while it is private, and the header saying Private.
+test('Who can open it offers Private, and a private drop greys its people list under the sentence', async () => {
+  const calls = server({ drops: [mkDrop('lunch', { visibility: 'private' }), other], people: [{ email: 'bob@example.com', role: 'viewer', user: bob, addedAt: '2026-10-01T00:00:00Z' }] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  expect(within(d).getByText(/Private/)).toBeInTheDocument()
+  const who = within(d).getByRole('combobox', { name: 'Who can open it' })
+  expect(who).toHaveValue('private')
+  expect(within(who).getByRole('option', { name: 'Only you' })).toBeInTheDocument()
+  expect(await within(d).findByText('Nobody on this list can open it while the drop is private.')).toBeInTheDocument()
+  expect(within(d).getByRole('list', { name: 'People' })).toHaveAttribute('data-private', 'true')
+  await userEvent.selectOptions(who, 'restricted')
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
+})
+
+// Escape in the reply box closes the box, not the viewer: the dialog's own Escape would otherwise
+// run first, on the document, and take the draft with it.
+test('Escape in a reply box closes the box and keeps the viewer', async () => {
+  const comment = { id: 'C1', author: bob, body: 'Lunch?', createdAt: '2026-10-01T00:00:00Z', parentId: null, replies: [], mentions: [], version: null, resolved: null, via: null }
+  server({ comments: [comment] })
+  mount()
+  const d = await dialog()
+  await userEvent.click(await within(d).findByRole('button', { name: 'Reply to Bob Berg' }))
+  await userEvent.type(within(d).getByRole('textbox', { name: 'Reply to Bob Berg' }), 'draft{Escape}')
+  expect(within(d).queryByRole('textbox', { name: 'Reply to Bob Berg' })).not.toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: 'lunch.drop.example.com' })).toBeInTheDocument()
+})
+
+// A refetch of the drop is not a new door: the focus stays where the reader put it.
+test('a refetch of the drop leaves the focus where the reader put it', async () => {
+  const calls = server()
+  mount('/drops/lunch#keep')
+  const d = await dialog()
+  const week = await within(d).findByRole('radio', { name: '1 week' })
+  await waitFor(() => expect(d.querySelector('[data-section="keep"]')).toHaveFocus())
+  await userEvent.click(week)
+  await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.retention === '7d')).toBe(true))
+  await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.url === '/api/v1/drops/lunch').length).toBeGreaterThan(1))
+  await new Promise((r) => setTimeout(r, 120))
+  expect(document.activeElement).toBe(within(d).getByRole('radio', { name: '1 week' }))
+})
+
+// A door works every time, also after the reader has moved between the tabs by hand.
+test('the pencil opens Settings again after the reader went back to Overview', async () => {
+  server({ drops: [mkDrop('lunch', { name: 'Lunch vote' }), other] })
+  mount()
+  const d = await dialog()
+  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  await userEvent.click(within(d).getByRole('tab', { name: 'Overview' }))
+  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('the header says the reader\'s role on a colleague\'s drop they were added to', async () => {
+  server({ drops: [mkDrop('lunch', { owner: bob, role: 'editor' }), other] })
+  const editor = mount()
+  expect((await dialog()).querySelector('header')).toHaveTextContent('Bob · Editor')
+  editor.unmount()
+  server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
+  mount()
+  expect((await dialog()).querySelector('header')).not.toHaveTextContent(/Editor|Viewer/)
+})
+
+// The pencil focuses the Name field, and focus scrolls every scrollable ancestor to show it. A panel
+// that is not positioned lets an absolutely positioned child (every sr-only label, the Versions
+// table's "Actions" among them) escape it and size the window instead, which made the window
+// scrollable and focus slid its header out of view. Each panel is the containing block of what it
+// holds, and the window clips rather than hides, so code cannot scroll it either.
+test('the panels hold their own positioned children, and the window cannot be scrolled', async () => {
+  server()
+  mount('/drops/lunch#name')
+  const d = await dialog()
+  expect(d).toHaveClass('overflow-clip')
+  expect(d).not.toHaveClass('overflow-hidden')
+  for (const panel of within(d).getAllByRole('tabpanel', { hidden: true })) expect(panel).toHaveClass('relative')
+})
+
+// #name focuses the field and brings its whole section to the top, heading included, rather than
+// the field alone, which left the "Name" heading cut off above it.
+test('#name scrolls the Name section to the top and focuses its field without scrolling again', async () => {
+  const scrolled: Element[] = []
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (this: Element) {
+    scrolled.push(this)
+  }
+  try {
+    server()
+    mount('/drops/lunch#name')
+    const d = await dialog()
+    const field = await within(d).findByRole('textbox', { name: 'Name' })
+    await waitFor(() => expect(field).toHaveFocus())
+    await waitFor(() => expect(scrolled.at(-1)).toBe(field.closest('[data-section="name"]')))
+  } finally {
+    Element.prototype.scrollIntoView = original
+  }
+})
+
+// A notification opens the viewer at its comment: the comment is highlighted and its check has the
+// focus, not the comment box at the end of the thread.
+test('#comment-<id> opens the comment, not the comment box', async () => {
+  const c1 = { id: 'C1', author: bob, body: 'Make March blue', createdAt: '2026-10-01T00:00:00Z', parentId: null, replies: [], version: null, resolved: null, via: null, changeRequest: true, mentions: [] }
+  const c2 = { ...c1, id: 'C2', body: 'Another' }
+  server({ comments: [c1, c2] })
+  mount('/drops/lunch#comment-C1')
+  const d = await dialog()
+  const card = (await within(d).findByText('Make March blue')).closest('li')!
+  await waitFor(() => expect(card).toHaveAttribute('data-highlight', 'true'))
+  await waitFor(() => expect(within(card).getByRole('button', { name: "Resolve Bob Berg's comment" })).toHaveFocus())
+})
+
+test('#comments still focuses the comment box', async () => {
+  server({ comments: [] })
+  mount('/drops/lunch#comments')
+  const d = await dialog()
+  await waitFor(() => expect(d.querySelector('[data-comment-box]')).toHaveFocus())
+})
+
+test('a malformed #comment- link opens the viewer rather than breaking the page', async () => {
+  server({ comments: [] })
+  mount('/drops/lunch#comment-%E0%A4%A')
+  expect(await dialog()).toBeInTheDocument()
+})
+
+test('#comment-<id> on a resolved comment opens it and focuses Reopen', async () => {
+  const c1 = { id: 'C1', author: bob, body: 'Make March blue', createdAt: '2026-10-01T00:00:00Z', parentId: null, replies: [], version: null, via: null, changeRequest: true, mentions: [],
+    resolved: { by: bob, at: '2026-10-02T00:00:00Z', version: 3 } }
+  server({ comments: [c1] })
+  mount('/drops/lunch#comment-C1')
+  const d = await dialog()
+  const card = (await within(d).findByText('Make March blue')).closest('li')!
+  await waitFor(() => expect(within(card).getByRole('button', { name: "Reopen Bob Berg's comment" })).toHaveFocus())
+})
+
+const march = { path: '/', selector: '#march', tag: 'p', text: 'March', box: { x: 0.1, y: 20, w: 0.5, h: 18 }, width: 900 }
+const hint = 'Click the part you mean · Esc to stop'
+const lastMode = () => bridge.modes[bridge.modes.length - 1]
+
+describe('comment on page', () => {
+  // Design 2026-10-24 section 16: the pin icon in the comment box picks a spot on the website; a pick
+  // attaches it, and the comment is written in the comment box like any other.
+  const pinIcon = (d: HTMLElement) => within(d).getByRole('button', { name: 'Pin to page' })
+
+  test('a pick made with Settings open moves the panel to Overview, where the spot waits in the box', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(within(d).getByRole('tab', { name: 'Settings' }))
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    expect(await within(d).findByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
+    expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveFocus())
+  })
+
+  test('a pick that arrives after picking stopped is not attached, and the frame is told again to stop', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    await userEvent.keyboard('m')
+    bridge.modes = []
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+    expect(within(d).getByRole('button', { name: 'Pin to page' })).toHaveAttribute('data-state', 'off')
+    expect(lastMode()).toBe(false)
+  })
+
+  test('a spot picked while the last post is still sending stays attached when that post lands', async () => {
+    let land = () => {}
+    server({ holdPost: new Promise<void>((r) => (land = r)) })
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    await userEvent.type(await within(d).findByRole('textbox', { name: 'Add a comment' }), 'First')
+    await userEvent.click(within(d).getByRole('button', { name: 'Post' }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Remove the spot' }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Pin to page' }))
+    act(() => bridge.picked?.({ anchor: { ...march, selector: '#april', text: 'April' }, at: { left: 10, top: 40 } }))
+    expect(within(d).getByText('"April"')).toBeInTheDocument()
+    await act(async () => land())
+    await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveValue(''))
+    expect(within(d).getByText('"April"')).toBeInTheDocument()
+  })
+
+  test('there is no Comment on page button in the header', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    expect(within(d).queryByRole('button', { name: 'Comment on page' })).not.toBeInTheDocument()
+  })
+
+  test('the pin icon starts picking and shows the hint, and a second click stops', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinIcon(d))
+    expect(pinIcon(d)).toHaveAttribute('data-state', 'picking')
+    expect(within(d).getByText(hint)).toBeInTheDocument()
+    expect(lastMode()).toBe(true)
+    await userEvent.click(pinIcon(d))
+    expect(pinIcon(d)).toHaveAttribute('data-state', 'off')
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    expect(lastMode()).toBe(false)
+  })
+
+  test('M toggles picking, and od:key m from the frame does too', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    expect(within(d).getByText(hint)).toBeInTheDocument()
+    act(() => bridge.key?.('m'))
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+  })
+
+  test('a pick attaches the spot: the panel opens, the box takes the focus and names the spot, and Post sends it', async () => {
+    const calls = server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('p')
+    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    const box = await within(d).findByRole('textbox', { name: 'Add a comment' })
+    await waitFor(() => expect(box).toHaveFocus())
+    // The spot takes the pin icon's place in the box's corner.
+    expect(within(d).getByText('"March"')).toBeInTheDocument()
+    expect(within(d).queryByRole('button', { name: 'Pin to page' })).not.toBeInTheDocument()
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    await userEvent.type(box, 'Make March blue')
+    await userEvent.click(within(d).getByRole('button', { name: 'Post' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')?.body).toEqual({ body: 'Make March blue', anchor: march }))
+    await waitFor(() => expect(pinIcon(d)).toHaveAttribute('data-state', 'off'))
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+  })
+
+  test('a change request with a spot posts both', async () => {
+    const calls = server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinIcon(d))
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    await userEvent.type(within(d).getByRole('textbox', { name: 'Add a comment' }), 'Too dark')
+    await userEvent.click(within(d).getByRole('button', { name: 'Request a change' }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Post' }))
+    await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')?.body).toEqual({ body: 'Too dark', anchor: march, changeRequest: true }))
+  })
+
+  test('the chip removes the spot and brings the pin icon back; M picks another spot', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinIcon(d))
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Remove the spot' }))
+    expect(pinIcon(d)).toHaveAttribute('data-state', 'off')
+    expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveFocus()
+    expect(lastMode()).toBe(false)
+    await userEvent.click(pinIcon(d))
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    act(() => bridge.key?.('m'))
+    expect(pinIcon(d)).toHaveAttribute('data-state', 'picking')
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+    expect(lastMode()).toBe(true)
+  })
+
+  test('Esc stops picking, then drops the spot, then closes the viewer, from the dashboard and from the frame', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    await userEvent.keyboard('{Escape}')
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'lunch.drop.example.com' })).toBeInTheDocument()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    act(() => bridge.key?.('Escape'))
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'lunch.drop.example.com' })).toBeInTheDocument()
+    act(() => bridge.key?.('Escape'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  })
+
+  test('the pin icon is unusable, with a tooltip saying why, when the drop cannot take comments on the page or a version is previewed', async () => {
+    bridge.available = false
+    server()
+    const first = mount()
+    const d = await dialog()
+    expect(pinIcon(d)).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.hover(pinIcon(d))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent("This drop can't take comments on the page")
+    await userEvent.click(pinIcon(d))
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    first.unmount()
+
+    bridge.available = true
+    server({ drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
+    mount()
+    const d2 = await dialog()
+    await userEvent.click(pinIcon(d2))
+    const need = await within(d2).findByRole('region', { name: 'Needs you' })
+    await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
+    expect(await within(d2).findByText('Previewing v4, which is not live.')).toBeInTheDocument()
+    expect(within(d2).queryByText(hint)).not.toBeInTheDocument()
+    expect(pinIcon(d2)).toHaveAttribute('aria-disabled', 'true')
+  })
+
+  test('picking and the spot end when the frame stops answering, and do not come back by themselves', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    expect(within(d).getByText(hint)).toBeInTheDocument()
+    bridge.available = false
+    await userEvent.keyboard('p')
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    bridge.available = true
+    await userEvent.keyboard('p')
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+  })
+
+  test('moving to another drop stops picking', async () => {
+    server()
+    mount()
+    await dialog()
+    await userEvent.keyboard('m')
+    expect(screen.getByText(hint)).toBeInTheDocument()
+    await userEvent.keyboard('{ArrowRight}')
+    const next = await screen.findByRole('dialog', { name: 'other.drop.example.com' })
+    expect(within(next).queryByText(hint)).not.toBeInTheDocument()
+    expect(lastMode()).toBe(false)
+  })
+
+  test('a pin clicked in the frame highlights its comment', async () => {
+    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: march, pinNumber: 1 }
+    server({ comments: [pinnedC] })
+    mount()
+    const d = await dialog()
+    const card = (await within(d).findByText('Make March blue')).closest('li')!
+    expect(card).toHaveAttribute('data-highlight', 'false')
+    act(() => bridge.clicked?.('C1'))
+    await waitFor(() => expect(within(d).getByText('Make March blue').closest('li')).toHaveAttribute('data-highlight', 'true'))
+  })
+
+  test('a chip for a page that never answers brings the frame back and says the spot is gone', async () => {
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    server({ comments: [away] })
+    mount()
+    const d = await dialog()
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
+    bridge.available = false
+    await userEvent.keyboard('p')
+    bridge.available = true
+    await userEvent.keyboard('p')
+    expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com')
+    expect(await within(d).findByText('Its spot is no longer on the page.')).toBeInTheDocument()
+  })
+
+  test('a page that did not answer is tried again after a new version goes live', async () => {
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    const live = { ...lunch }
+    server({ comments: [away], drops: [live, other] })
+    mount()
+    const d = await dialog()
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    bridge.available = false
+    await userEvent.keyboard('p')
+    bridge.available = true
+    await userEvent.keyboard('p')
+    expect(await within(d).findByText('Its spot is no longer on the page.')).toBeInTheDocument()
+    live.currentDeploy = { ...lunch.currentDeploy!, id: 'D5', version: 5 }
+    await userEvent.click(within(d).getByRole('button', { name: /^Like lunch/ }))
+    await waitFor(() => expect(within(d).queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument())
+    expect(within(d).getByRole('button', { name: 'Show pin 1 on the page' })).toBeInTheDocument()
+  })
+
+  test('back to live after a preview shows the front page, not a page a chip moved to', async () => {
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    server({ comments: [away], drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
+    mount()
+    const d = await dialog()
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
+    const need = await within(d).findByRole('region', { name: 'Needs you' })
+    await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Back to live' }))
+    expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com')
+  })
+
+  test('moving the frame to another page drops the attached spot', async () => {
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    server({ comments: [away] })
+    mount()
+    const d = await dialog()
+    await userEvent.keyboard('m')
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
+  })
+
+  test('a second click on the same pin brings its comment into view again', async () => {
+    const scroll = vi.fn()
+    Element.prototype.scrollIntoView = scroll
+    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], version: 3, resolved: null, via: null, anchor: march, pinNumber: 1 }
+    server({ comments: [pinnedC] })
+    mount()
+    const d = await dialog()
+    await within(d).findByText('Make March blue')
+    act(() => bridge.clicked?.('C1'))
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1))
+    act(() => bridge.clicked?.('C1'))
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2))
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })})
