@@ -77,6 +77,9 @@ jobs:
         run: make compose-down
       # Regenerates api/openapi.yaml from the route table and fails if the checked-in copy moved.
       - run: make openapi-check
+      # Regenerates api/mcp.json, the MCP tool list the documentation renders, and fails if the
+      # checked-in copy moved.
+      - run: make mcp-check
       - run: make chart-lint
 
   # The GCS and Azure blob drivers against their emulators (design 2026-10-04 section 13.3). A job of

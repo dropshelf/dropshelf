@@ -36,7 +36,11 @@ type server struct {
 // Stateless: each request carries its own token and is validated by the API on every call, so a
 // replica keeps no session table, a rollout loses nothing, and the SDK offers the 2026-07-28
 // protocol; older clients negotiate down on their own.
-func New(cfg Config) http.Handler {
+func New(cfg Config) http.Handler { return wrap(newServer(cfg)) }
+
+// newServer builds the SDK server with every tool, resource and skill registered. New serves it over
+// Streamable HTTP; Describe lists it in process.
+func newServer(cfg Config) *mcp.Server {
 	// The API's Drop schema, with its type unions spelled as anyOf, since every tool that answers a
 	// drop declares it and a client that takes one type per schema has to be able to read it.
 	s := &server{c: newClient(cfg.API, cfg.PublicBaseURL, cfg.Version, cfg.Log), cfg: cfg, drop: portable(api.ResolvedSchema("Drop"))}
@@ -62,6 +66,11 @@ func New(cfg Config) http.Handler {
 	}
 	s.resources(srv)
 	s.skills(srv)
+	return srv
+}
+
+// wrap serves srv over Streamable HTTP.
+func wrap(srv *mcp.Server) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless: true,
 		// Above deploy_site's 5 MB decoded cap plus base64 and JSON overhead, so an inline payload

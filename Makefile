@@ -104,7 +104,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-gcs test-azure integration-clouds integration-snowflake test-integration lint vulncheck run demo smoke openapi openapi-check chart-lint chart-install \
+.PHONY: build test test-gcs test-azure integration-clouds integration-snowflake test-integration lint vulncheck run demo smoke openapi openapi-check mcp mcp-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -186,6 +186,15 @@ openapi:
 # committed the output of. The diff itself is the error message.
 openapi-check: openapi
 	git diff --exit-code -- api/openapi.yaml
+
+# The MCP server's tools and resources as data, for the documentation site. mcpgen describes the
+# server with every feature switched on, so every tool is listed.
+mcp:
+	$(GO) run ./internal/mcpserver/mcpgen > api/mcp.json
+
+# The drift gate for api/mcp.json, like openapi-check: regenerate, then fail if the copy moved.
+mcp-check: mcp
+	git diff --exit-code -- api/mcp.json
 
 # helm lint is the chart's syntax and schema check. The values it renders with are the defaults, so
 # a default that does not render fails here. charts/render_test.go then asserts the spec 13.2 values

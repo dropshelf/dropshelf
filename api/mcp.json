@@ -1,0 +1,3795 @@
+{
+  "tools": [
+    {
+      "name": "add_person",
+      "description": "Share a drop with one address as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data). Adding someone already added changes their role. Answers the full list. Only the owner or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "a bare address; the person need not have signed in yet",
+            "type": "string"
+          },
+          "role": {
+            "description": "viewer or editor; omit to add a viewer, or to keep the role of someone already added",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "email"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "create_upload",
+      "description": "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into deploy_site. Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to make it live. If you cannot run a shell, use deploy_site instead.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "retention": {
+            "description": "for a new drop: whole days as Nd, or forever; the instance default when omitted",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop to create, or an existing site you may edit (as its owner, an editor or an admin) to upload a new version of",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "for a new drop: public, restricted or private; public when omitted",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "command": {
+            "description": "The shell command that uploads. Replace SITE_DIR with the folder holding the built site, index.html at its top.",
+            "type": "string"
+          },
+          "expiresAt": {
+            "description": "Ten minutes after the ticket was issued.",
+            "type": "string"
+          },
+          "header": {
+            "description": "Always X-Dropshelf-Upload.",
+            "type": "string"
+          },
+          "newDrop": {
+            "description": "Whether the upload will create the drop.",
+            "type": "boolean"
+          },
+          "next": {
+            "description": "What to do with the upload's answer.",
+            "type": "string"
+          },
+          "notApplied": {
+            "description": "retention or visibility given for an existing drop, which an upload never changes.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "slug": {
+            "description": "The drop the ticket uploads to.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The secret, sent in the header named by header. Works once, until expiresAt.",
+            "type": "string"
+          },
+          "uploadUrl": {
+            "description": "Where to POST the zip.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "header",
+          "uploadUrl",
+          "slug",
+          "newDrop",
+          "expiresAt",
+          "command",
+          "next"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "delete_documents",
+      "description": "Delete up to 1000 chosen documents of a collection by id, in one transaction. Ids already gone are reported, not refused. Pass documents with the rev each was read with to refuse ones changed since. Owner, editor or admin.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "the collection",
+            "type": "string"
+          },
+          "documents": {
+            "description": "the documents to delete with the rev each was read with, to refuse ones changed since",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "rev": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "force": {
+            "description": "delete documents even if their rev changed",
+            "type": "boolean"
+          },
+          "ids": {
+            "description": "the ids to delete; or pass documents instead",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "collection"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "requires": "platform.db"
+    },
+    {
+      "name": "delete_drop",
+      "description": "Delete a drop. The name is free at once and the files go on the next cleanup pass. Refused while a deploy is running. Only the owner or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "deploy_site",
+      "description": "Create a drop of type site, or upload a new version of one, and wait for it to be live. Give the site's files inline or as a base64 zip, at most 5 MB. With an existing drop you may edit the upload is a new version; with draft, it is uploaded without going live and the answer carries the version and its preview address. Every byte here is written into the call, so: if you can run a shell and the site is on disk, use create_upload instead, which sends a zip with curl; and when you use this tool, put the files' content straight into the call rather than writing them to disk first.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "draft": {
+            "description": "upload without publishing; the answer carries the version and its preview address",
+            "type": "boolean"
+          },
+          "files": {
+            "description": "the site's files inline; exactly one of files or zipBase64",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "content": {
+                  "type": "string"
+                },
+                "encoding": {
+                  "description": "utf8 (default) or base64",
+                  "type": "string"
+                },
+                "path": {
+                  "description": "the path inside the site, index.html at the top",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "name": {
+            "description": "the drop's name, at most 120 characters; omitted, the page's title names it. Applies to a new drop only; on an existing drop it is not applied, the answer says so, and describe_drop changes it, the description too",
+            "type": "string"
+          },
+          "retention": {
+            "description": "1d to 365d, or forever; the instance default when omitted. Applies to a new drop only; on an existing drop it is not applied, the answer says so, and set_retention changes it",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name; omitted, one is generated. An existing drop you may edit (as its owner, an editor or an admin) is redeployed",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public, restricted or private; public when omitted. Applies to a new drop only; on an existing drop it is not applied, the answer says so, and set_visibility changes it",
+            "type": "string"
+          },
+          "zipBase64": {
+            "description": "a zip of the site, base64; exactly one of files or zipBase64",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "outputSchema": {
+        "oneOf": [
+          {
+            "properties": {
+              "createdAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "currentDeploy": {
+                "description": "null until the first deploy is live.",
+                "oneOf": [
+                  {
+                    "properties": {
+                      "createdAt": {
+                        "description": "When the deploy was accepted.",
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      "error": {
+                        "description": "Why the deploy failed. Present only when status is failed.",
+                        "type": "string"
+                      },
+                      "fileCount": {
+                        "type": "integer"
+                      },
+                      "finishedAt": {
+                        "anyOf": [
+                          {
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "When it became live or failed."
+                      },
+                      "id": {
+                        "description": "ULID.",
+                        "type": "string"
+                      },
+                      "source": {
+                        "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                        "enum": [
+                          "web",
+                          "api",
+                          "mcp"
+                        ],
+                        "type": "string"
+                      },
+                      "status": {
+                        "enum": [
+                          "pending",
+                          "live",
+                          "ready",
+                          "superseded",
+                          "failed"
+                        ],
+                        "type": "string"
+                      },
+                      "totalBytes": {
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "version": {
+                        "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "status",
+                      "fileCount",
+                      "totalBytes",
+                      "source",
+                      "version",
+                      "createdAt"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "description": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "From the request or the page's meta description; null when it has none."
+              },
+              "expiresAt": {
+                "anyOf": [
+                  {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "null when the retention is forever."
+              },
+              "name": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The drop's name, from the request or the page's title; null when it has none."
+              },
+              "notApplied": {
+                "description": "inputs given for a drop that already existed, which the upload did not apply, each with the tool that changes it",
+                "items": {
+                  "properties": {
+                    "input": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "value",
+                    "tool"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "owner": {
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "email",
+                  "name"
+                ],
+                "type": "object"
+              },
+              "queries": {
+                "description": "the version's queries from _dropshelf/queries.yaml with their state; absent without the file",
+                "items": {
+                  "properties": {
+                    "boundTo": {
+                      "description": "What it runs under: the grant it was deployed with.",
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "description": "The grant's id; absent for role. A query is bound to the grant itself, and kind and value say who it is for now, or who it was for when bound if the grant has since been removed.",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "description": "One of email, everyone, role; role is an admin's deploy with no covering grant, the source's whole role.",
+                            "type": "string"
+                          },
+                          "value": {
+                            "description": "Who the grant names, such as an email; absent for a kind that names nobody, such as everyone, and for role.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "description": "The query's name in _dropshelf/queries.yaml.",
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "The connector source it reads.",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "approved runs for viewers; pending waits for an admin and runs only on preview addresses for the drop's managers; denied and blocked never run.",
+                      "enum": [
+                        "approved",
+                        "pending",
+                        "denied",
+                        "blocked"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "source",
+                    "state",
+                    "boundTo"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "retention": {
+                "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+                "type": "string"
+              },
+              "role": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+                "enum": [
+                  "owner",
+                  "editor",
+                  "viewer",
+                  null
+                ]
+              },
+              "slug": {
+                "description": "The subdomain label.",
+                "type": "string"
+              },
+              "social": {
+                "properties": {
+                  "bookmarkedByMe": {
+                    "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                    "type": "boolean"
+                  },
+                  "comments": {
+                    "description": "Everyone's comments on this drop.",
+                    "type": "integer"
+                  },
+                  "likedByMe": {
+                    "type": "boolean"
+                  },
+                  "likes": {
+                    "description": "Everyone's likes on this drop.",
+                    "type": "integer"
+                  },
+                  "openChangeRequests": {
+                    "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "likes",
+                  "comments",
+                  "likedByMe",
+                  "bookmarkedByMe",
+                  "openChangeRequests"
+                ],
+                "type": "object"
+              },
+              "type": {
+                "description": "What kind of drop it is, fixed when it was created.",
+                "type": "string"
+              },
+              "updatedAt": {
+                "format": "date-time",
+                "type": "string"
+              },
+              "url": {
+                "description": "Where the drop is served.",
+                "type": "string"
+              },
+              "visibility": {
+                "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+                "enum": [
+                  "public",
+                  "restricted",
+                  "private"
+                ],
+                "type": "string"
+              },
+              "waitingVersion": {
+                "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+                "oneOf": [
+                  {
+                    "properties": {
+                      "id": {
+                        "description": "The deploy's id, which publishes it.",
+                        "type": "string"
+                      },
+                      "version": {
+                        "description": "Its number within the drop, as in \"v5 waiting\".",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "version"
+                    ],
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "slug",
+              "type",
+              "url",
+              "owner",
+              "visibility",
+              "role",
+              "name",
+              "description",
+              "social",
+              "retention",
+              "expiresAt",
+              "currentDeploy",
+              "waitingVersion",
+              "createdAt",
+              "updatedAt"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "drop": {
+                "properties": {
+                  "createdAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "currentDeploy": {
+                    "description": "null until the first deploy is live.",
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "createdAt": {
+                            "description": "When the deploy was accepted.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "error": {
+                            "description": "Why the deploy failed. Present only when status is failed.",
+                            "type": "string"
+                          },
+                          "fileCount": {
+                            "type": "integer"
+                          },
+                          "finishedAt": {
+                            "anyOf": [
+                              {
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "When it became live or failed."
+                          },
+                          "id": {
+                            "description": "ULID.",
+                            "type": "string"
+                          },
+                          "source": {
+                            "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                            "enum": [
+                              "web",
+                              "api",
+                              "mcp"
+                            ],
+                            "type": "string"
+                          },
+                          "status": {
+                            "enum": [
+                              "pending",
+                              "live",
+                              "ready",
+                              "superseded",
+                              "failed"
+                            ],
+                            "type": "string"
+                          },
+                          "totalBytes": {
+                            "format": "int64",
+                            "type": "integer"
+                          },
+                          "version": {
+                            "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "fileCount",
+                          "totalBytes",
+                          "source",
+                          "version",
+                          "createdAt"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "From the request or the page's meta description; null when it has none."
+                  },
+                  "expiresAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "null when the retention is forever."
+                  },
+                  "name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The drop's name, from the request or the page's title; null when it has none."
+                  },
+                  "owner": {
+                    "properties": {
+                      "email": {
+                        "type": "string"
+                      },
+                      "id": {
+                        "description": "ULID.",
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "email",
+                      "name"
+                    ],
+                    "type": "object"
+                  },
+                  "retention": {
+                    "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+                    "type": "string"
+                  },
+                  "role": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+                    "enum": [
+                      "owner",
+                      "editor",
+                      "viewer",
+                      null
+                    ]
+                  },
+                  "slug": {
+                    "description": "The subdomain label.",
+                    "type": "string"
+                  },
+                  "social": {
+                    "properties": {
+                      "bookmarkedByMe": {
+                        "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                        "type": "boolean"
+                      },
+                      "comments": {
+                        "description": "Everyone's comments on this drop.",
+                        "type": "integer"
+                      },
+                      "likedByMe": {
+                        "type": "boolean"
+                      },
+                      "likes": {
+                        "description": "Everyone's likes on this drop.",
+                        "type": "integer"
+                      },
+                      "openChangeRequests": {
+                        "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "likes",
+                      "comments",
+                      "likedByMe",
+                      "bookmarkedByMe",
+                      "openChangeRequests"
+                    ],
+                    "type": "object"
+                  },
+                  "type": {
+                    "description": "What kind of drop it is, fixed when it was created.",
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "url": {
+                    "description": "Where the drop is served.",
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+                    "enum": [
+                      "public",
+                      "restricted",
+                      "private"
+                    ],
+                    "type": "string"
+                  },
+                  "waitingVersion": {
+                    "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+                    "oneOf": [
+                      {
+                        "properties": {
+                          "id": {
+                            "description": "The deploy's id, which publishes it.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "description": "Its number within the drop, as in \"v5 waiting\".",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "version"
+                        ],
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "slug",
+                  "type",
+                  "url",
+                  "owner",
+                  "visibility",
+                  "role",
+                  "name",
+                  "description",
+                  "social",
+                  "retention",
+                  "expiresAt",
+                  "currentDeploy",
+                  "waitingVersion",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "type": "object"
+              },
+              "notApplied": {
+                "description": "inputs given for a drop that already existed, which the upload did not apply, each with the tool that changes it",
+                "items": {
+                  "properties": {
+                    "input": {
+                      "type": "string"
+                    },
+                    "tool": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "input",
+                    "value",
+                    "tool"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "previewUrl": {
+                "type": "string"
+              },
+              "queries": {
+                "description": "the version's queries from _dropshelf/queries.yaml with their state; absent without the file",
+                "items": {
+                  "properties": {
+                    "boundTo": {
+                      "description": "What it runs under: the grant it was deployed with.",
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "description": "The grant's id; absent for role. A query is bound to the grant itself, and kind and value say who it is for now, or who it was for when bound if the grant has since been removed.",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "description": "One of email, everyone, role; role is an admin's deploy with no covering grant, the source's whole role.",
+                            "type": "string"
+                          },
+                          "value": {
+                            "description": "Who the grant names, such as an email; absent for a kind that names nobody, such as everyone, and for role.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "name": {
+                      "description": "The query's name in _dropshelf/queries.yaml.",
+                      "type": "string"
+                    },
+                    "source": {
+                      "description": "The connector source it reads.",
+                      "type": "string"
+                    },
+                    "state": {
+                      "description": "approved runs for viewers; pending waits for an admin and runs only on preview addresses for the drop's managers; denied and blocked never run.",
+                      "enum": [
+                        "approved",
+                        "pending",
+                        "denied",
+                        "blocked"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "source",
+                    "state",
+                    "boundTo"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "version": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "version",
+              "previewUrl",
+              "drop"
+            ],
+            "type": "object"
+          }
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "describe_drop",
+      "description": "Set a drop's name and description, the words the dashboard shows for it (the address is rename_drop's). Each is taken from the page's title and meta description until set. The owner, an editor or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "description": "at most 1000 characters, newlines allowed; an empty string clears it; omit to leave it",
+            "type": "string"
+          },
+          "name": {
+            "description": "at most 120 characters; an empty string clears it; omit to leave it",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "describe_source",
+      "description": "The tables and views your grants on a source admit, with their columns and types, so the SQL you write names real things. A table you may read only through a view is not listed: read it through the view. No rows; run_query reads some.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "the source's name, as list_sources gives it",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "requires": "connectors"
+    },
+    {
+      "name": "get_drop",
+      "description": "One drop: its address, owner, visibility, retention, expiry and current version, and for its owner and editors the live version's queries with their state.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "queries": {
+            "description": "the live version's queries from _dropshelf/queries.yaml with their state, for the drop's owner, editors and admins",
+            "items": {
+              "properties": {
+                "boundTo": {
+                  "items": {
+                    "properties": {
+                      "id": {
+                        "description": "The grant's id; absent for role. A query is bound to the grant itself, and kind and value say who it is for now, or who it was for when bound if the grant has since been removed.",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "One of email, everyone, role; role is an admin's deploy with no covering grant, the source's whole role.",
+                        "type": "string"
+                      },
+                      "value": {
+                        "description": "Who the grant names, such as an email; absent for a kind that names nobody, such as everyone, and for role.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "cache": {
+                  "description": "The query's own cache time, empty for the source's default.",
+                  "type": "string"
+                },
+                "columns": {
+                  "items": {
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "type": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "runs7d": {
+                  "properties": {
+                    "avgMs": {
+                      "type": "integer"
+                    },
+                    "cacheHits": {
+                      "type": "integer"
+                    },
+                    "errors": {
+                      "type": "integer"
+                    },
+                    "lastError": {
+                      "description": "The newest failure's words.",
+                      "type": "string"
+                    },
+                    "lastRunAt": {
+                      "anyOf": [
+                        {
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "maxMs": {
+                      "type": "integer"
+                    },
+                    "runs": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "runs",
+                    "cacheHits",
+                    "errors",
+                    "avgMs",
+                    "maxMs",
+                    "lastRunAt"
+                  ],
+                  "type": "object"
+                },
+                "source": {
+                  "type": "string"
+                },
+                "state": {
+                  "enum": [
+                    "approved",
+                    "pending",
+                    "denied",
+                    "blocked"
+                  ],
+                  "type": "string"
+                },
+                "viewerParams": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name",
+                "source",
+                "state",
+                "reason",
+                "columns",
+                "viewerParams",
+                "cache",
+                "boundTo",
+                "runs7d"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "get_platform_guide",
+      "description": "How a drop on this instance can know who its visitor is and store and sync data: the platform guide rendered with this instance's switches and limits, returned as the dropshelf://docs/platform resource. Call it before building a drop that uses /_dropshelf/ APIs.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "import_collection",
+      "description": "Merge up to 1000 documents into a collection in one transaction: each needs an id; one that exists is replaced whole, one that does not is created. Dry-run first with dryRun. A document whose rev no longer matches is a conflict and nothing is written, unless force. For more than 1000 documents call it several times, each call atomic on its own. Owner, editor or admin; an editor's new documents are theirs. get_platform_guide has the recipe for moving a collection to a new shape.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "the collection",
+            "type": "string"
+          },
+          "documents": {
+            "description": "the documents, each as list_documents answers it or new; at most 1000 and 1 MB",
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "dryRun": {
+            "description": "answer what the import would do and write nothing",
+            "type": "boolean"
+          },
+          "force": {
+            "description": "overwrite documents that changed since you read them",
+            "type": "boolean"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "collection",
+          "documents"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "requires": "platform.db"
+    },
+    {
+      "name": "list_collections",
+      "description": "A drop's collections with their document counts and bytes, and the drop's totals against its limits. Owner, editor or admin.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "requires": "platform.db"
+    },
+    {
+      "name": "list_comments",
+      "description": "A drop's comments, oldest first, each with its replies, the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "description": "include resolved comments; only unresolved ones when omitted",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "the nextCursor of the previous page, for the page after it",
+            "type": "string"
+          },
+          "limit": {
+            "description": "page size, 1 to 200; 50 when omitted",
+            "type": "integer"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "list_documents",
+      "description": "Page through a collection's documents, filtered and ordered as the drop's own list allows. Each document carries its rev; keep it, so a later import_collection or delete_documents refuses documents changed since. Owner, editor or admin.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "the collection",
+            "type": "string"
+          },
+          "cursor": {
+            "description": "the nextCursor of the previous page",
+            "type": "string"
+          },
+          "limit": {
+            "description": "1 to 200, default 50",
+            "type": "integer"
+          },
+          "order": {
+            "description": "asc or desc",
+            "type": "string"
+          },
+          "orderBy": {
+            "description": "a top-level field, rev, createdAt or updatedAt; default createdAt",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          },
+          "where": {
+            "description": "filters, each field:op:value with ops eq ne gt gte lt lte in, at most 8",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "collection"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "requires": "platform.db"
+    },
+    {
+      "name": "list_drops",
+      "description": "The caller's own drops, newest update first, one page at a time. With all, every drop (admins only). A page with more after it carries nextCursor; pass it back as cursor for the next.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "all": {
+            "description": "every drop on the instance; admins only",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "the nextCursor of the previous page, for the page after it",
+            "type": "string"
+          },
+          "limit": {
+            "description": "page size, 1 to 200; 50 when omitted",
+            "type": "integer"
+          },
+          "query": {
+            "description": "a substring of the name",
+            "type": "string"
+          },
+          "type": {
+            "description": "only drops of this type (site); all drops when omitted",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "items": {
+            "items": {
+              "properties": {
+                "createdAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "currentDeploy": {
+                  "description": "null until the first deploy is live.",
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "createdAt": {
+                          "description": "When the deploy was accepted.",
+                          "format": "date-time",
+                          "type": "string"
+                        },
+                        "error": {
+                          "description": "Why the deploy failed. Present only when status is failed.",
+                          "type": "string"
+                        },
+                        "fileCount": {
+                          "type": "integer"
+                        },
+                        "finishedAt": {
+                          "anyOf": [
+                            {
+                              "format": "date-time",
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When it became live or failed."
+                        },
+                        "id": {
+                          "description": "ULID.",
+                          "type": "string"
+                        },
+                        "source": {
+                          "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                          "enum": [
+                            "web",
+                            "api",
+                            "mcp"
+                          ],
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "pending",
+                            "live",
+                            "ready",
+                            "superseded",
+                            "failed"
+                          ],
+                          "type": "string"
+                        },
+                        "totalBytes": {
+                          "format": "int64",
+                          "type": "integer"
+                        },
+                        "version": {
+                          "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "fileCount",
+                        "totalBytes",
+                        "source",
+                        "version",
+                        "createdAt"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "From the request or the page's meta description; null when it has none."
+                },
+                "expiresAt": {
+                  "anyOf": [
+                    {
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "null when the retention is forever."
+                },
+                "name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The drop's name, from the request or the page's title; null when it has none."
+                },
+                "owner": {
+                  "properties": {
+                    "email": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "description": "ULID.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "email",
+                    "name"
+                  ],
+                  "type": "object"
+                },
+                "retention": {
+                  "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+                  "type": "string"
+                },
+                "role": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+                  "enum": [
+                    "owner",
+                    "editor",
+                    "viewer",
+                    null
+                  ]
+                },
+                "slug": {
+                  "description": "The subdomain label.",
+                  "type": "string"
+                },
+                "social": {
+                  "properties": {
+                    "bookmarkedByMe": {
+                      "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                      "type": "boolean"
+                    },
+                    "comments": {
+                      "description": "Everyone's comments on this drop.",
+                      "type": "integer"
+                    },
+                    "likedByMe": {
+                      "type": "boolean"
+                    },
+                    "likes": {
+                      "description": "Everyone's likes on this drop.",
+                      "type": "integer"
+                    },
+                    "openChangeRequests": {
+                      "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "likes",
+                    "comments",
+                    "likedByMe",
+                    "bookmarkedByMe",
+                    "openChangeRequests"
+                  ],
+                  "type": "object"
+                },
+                "type": {
+                  "description": "What kind of drop it is, fixed when it was created.",
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "url": {
+                  "description": "Where the drop is served.",
+                  "type": "string"
+                },
+                "visibility": {
+                  "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+                  "enum": [
+                    "public",
+                    "restricted",
+                    "private"
+                  ],
+                  "type": "string"
+                },
+                "waitingVersion": {
+                  "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "id": {
+                          "description": "The deploy's id, which publishes it.",
+                          "type": "string"
+                        },
+                        "version": {
+                          "description": "Its number within the drop, as in \"v5 waiting\".",
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "slug",
+                "type",
+                "url",
+                "owner",
+                "visibility",
+                "role",
+                "name",
+                "description",
+                "social",
+                "retention",
+                "expiresAt",
+                "currentDeploy",
+                "waitingVersion",
+                "createdAt",
+                "updatedAt"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "list_people",
+      "description": "The people a drop is shared with, each a viewer or an editor. Owner and admins only.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "list_sources",
+      "description": "The company data sources you may read from a drop: each with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (open serves a drop's queries at once) and visibility (restricted: only restricted or private drops may run queries under that grant). Call describe_source for its tables.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "sources": {
+            "items": {
+              "properties": {
+                "driver": {
+                  "type": "string"
+                },
+                "grants": {
+                  "description": "The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names.",
+                  "items": {
+                    "properties": {
+                      "all": {
+                        "description": "Everything the source's role can read, tables granted later included.",
+                        "type": "boolean"
+                      },
+                      "id": {
+                        "description": "The grant's own id. Send it back to edit the grant, who it is for included: its queries stay bound to it. A grant sent without an id keeps the id of the source's grant for the same grantee, or is new.",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "One of email, everyone.",
+                        "type": "string"
+                      },
+                      "note": {
+                        "description": "The admin's own words on why the grant is there, at most 500 characters. Never shown to members.",
+                        "type": "string"
+                      },
+                      "policy": {
+                        "description": "What a query run under this grant does: open serves a drop's queries at once. Open when left out.",
+                        "type": "string"
+                      },
+                      "scope": {
+                        "items": {
+                          "properties": {
+                            "database": {
+                              "description": "Snowflake only.",
+                              "type": "string"
+                            },
+                            "schema": {
+                              "description": "A schema; alone, everything in it.",
+                              "type": "string"
+                            },
+                            "table": {
+                              "description": "One table or view in the schema.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "schema"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "value": {
+                        "description": "Who the grant names, such as an email, or empty for a kind that names nobody, such as everyone.",
+                        "type": "string"
+                      },
+                      "visibility": {
+                        "description": "restricted: only restricted or private drops may run queries under it. Any when left out.",
+                        "enum": [
+                          "any",
+                          "restricted"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "value",
+                      "all"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "scope": {
+                  "properties": {
+                    "all": {
+                      "type": "boolean"
+                    },
+                    "scope": {
+                      "items": {
+                        "properties": {
+                          "database": {
+                            "description": "Snowflake only.",
+                            "type": "string"
+                          },
+                          "schema": {
+                            "description": "A schema; alone, everything in it.",
+                            "type": "string"
+                          },
+                          "table": {
+                            "description": "One table or view in the schema.",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "schema"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "all"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "name",
+                "kind",
+                "driver",
+                "scope",
+                "grants"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "sources"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "requires": "connectors"
+    },
+    {
+      "name": "list_versions",
+      "description": "Every version of a drop, newest first, with its status, whether it is live, and its preview address when it can be looked at.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "publish_version",
+      "description": "Make a kept version the live one, older or newer than the current, such as the draft an upload ticket made. The drop's address serves it at once. A version still being uploaded is waited for first. The owner, an editor or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          },
+          "version": {
+            "description": "the version number from list_versions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "version"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "remove_person",
+      "description": "Withdraw one address from a drop. Answers the remaining list. Only the owner or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "description": "a bare address; the person need not have signed in yet",
+            "type": "string"
+          },
+          "role": {
+            "description": "viewer or editor; omit to add a viewer, or to keep the role of someone already added",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "email"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "rename_drop",
+      "description": "Rename a drop. The old address stops answering at once. A taken name is refused with free alternatives. The owner, an editor or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "newSlug": {
+            "description": "the new name; 1 to 53 lowercase letters, digits and hyphens",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's current name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "newSlug"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "reply_to_comment",
+      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a comment asked for, say what changed, then resolve_comment it.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "the reply, plain text; say what changed and in which version",
+            "type": "string"
+          },
+          "comment_id": {
+            "description": "the top-level comment to answer, as list_comments names it",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "comment_id",
+          "body"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "resolve_comment",
+      "description": "Mark a change request resolved, or reopen it with reopen; other comments are conversation and are not resolved. Its author is told and can reopen it. The owner, an editor, an admin or the comment's author may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "comment_id": {
+            "description": "the top-level comment, as list_comments names it",
+            "type": "string"
+          },
+          "reopen": {
+            "description": "reopen a resolved comment instead of resolving it",
+            "type": "boolean"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "comment_id"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "run_query",
+      "description": "Run one SELECT on a source you may use, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows. For writing a drop's queries: try the SQL here, then put it in _dropshelf/queries.yaml. Viewer parameters (:viewer_email and the like) are your own.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "values for the :name placeholders, as strings",
+            "type": "object"
+          },
+          "source": {
+            "description": "the source's name, as list_sources gives it",
+            "type": "string"
+          },
+          "sql": {
+            "description": "one SELECT in the source's dialect; :name placeholders take values from params",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "sql"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "columns": {
+            "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "type"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "fetchedAt": {
+            "description": "When it was read.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "rows": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "object"
+                  },
+                  {
+                    "type": "array"
+                  }
+                ],
+                "description": "a cell: text, a number, true or false, null, or a json column's value"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "columns",
+          "rows",
+          "fetchedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "requires": "connectors"
+    },
+    {
+      "name": "set_retention",
+      "description": "Change how long a drop lives. The clock restarts from now. The owner, an editor or an admin may do this; an editor may not make it end sooner.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "retention": {
+            "description": "1d to 365d, or forever",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "retention"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "set_visibility",
+      "description": "Who may open the drop: every member (public), the owner, admins and the people added to it (restricted), or the owner and admins alone (private). Only the owner or an admin may do this.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public, restricted, or private (the owner and admins alone)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "outputSchema": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "currentDeploy": {
+            "description": "null until the first deploy is live.",
+            "oneOf": [
+              {
+                "properties": {
+                  "createdAt": {
+                    "description": "When the deploy was accepted.",
+                    "format": "date-time",
+                    "type": "string"
+                  },
+                  "error": {
+                    "description": "Why the deploy failed. Present only when status is failed.",
+                    "type": "string"
+                  },
+                  "fileCount": {
+                    "type": "integer"
+                  },
+                  "finishedAt": {
+                    "anyOf": [
+                      {
+                        "format": "date-time",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "When it became live or failed."
+                  },
+                  "id": {
+                    "description": "ULID.",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.",
+                    "enum": [
+                      "web",
+                      "api",
+                      "mcp"
+                    ],
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "live",
+                      "ready",
+                      "superseded",
+                      "failed"
+                    ],
+                    "type": "string"
+                  },
+                  "totalBytes": {
+                    "format": "int64",
+                    "type": "integer"
+                  },
+                  "version": {
+                    "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes.",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "status",
+                  "fileCount",
+                  "totalBytes",
+                  "source",
+                  "version",
+                  "createdAt"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the request or the page's meta description; null when it has none."
+          },
+          "expiresAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null when the retention is forever."
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The drop's name, from the request or the page's title; null when it has none."
+          },
+          "owner": {
+            "properties": {
+              "email": {
+                "type": "string"
+              },
+              "id": {
+                "description": "ULID.",
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "email",
+              "name"
+            ],
+            "type": "object"
+          },
+          "retention": {
+            "description": "Always whole days as Nd, or forever. Retention is stored and computed in whole days, so no finer value can appear here.",
+            "type": "string"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's role on this drop; null for a member who sees a public drop with no grant. An admin's is what their ownership or grant gives them.",
+            "enum": [
+              "owner",
+              "editor",
+              "viewer",
+              null
+            ]
+          },
+          "slug": {
+            "description": "The subdomain label.",
+            "type": "string"
+          },
+          "social": {
+            "properties": {
+              "bookmarkedByMe": {
+                "description": "The caller's own bookmark. Nobody else's answer reports it.",
+                "type": "boolean"
+              },
+              "comments": {
+                "description": "Everyone's comments on this drop.",
+                "type": "integer"
+              },
+              "likedByMe": {
+                "type": "boolean"
+              },
+              "likes": {
+                "description": "Everyone's likes on this drop.",
+                "type": "integer"
+              },
+              "openChangeRequests": {
+                "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count.",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "likes",
+              "comments",
+              "likedByMe",
+              "bookmarkedByMe",
+              "openChangeRequests"
+            ],
+            "type": "object"
+          },
+          "type": {
+            "description": "What kind of drop it is, fixed when it was created.",
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "url": {
+            "description": "Where the drop is served.",
+            "type": "string"
+          },
+          "visibility": {
+            "description": "public: every member. restricted: the owner, admins and the people added. private: the owner and admins alone; the people added keep their rows and no access meanwhile.",
+            "enum": [
+              "public",
+              "restricted",
+              "private"
+            ],
+            "type": "string"
+          },
+          "waitingVersion": {
+            "description": "The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits.",
+            "oneOf": [
+              {
+                "properties": {
+                  "id": {
+                    "description": "The deploy's id, which publishes it.",
+                    "type": "string"
+                  },
+                  "version": {
+                    "description": "Its number within the drop, as in \"v5 waiting\".",
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "version"
+                ],
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "slug",
+          "type",
+          "url",
+          "owner",
+          "visibility",
+          "role",
+          "name",
+          "description",
+          "social",
+          "retention",
+          "expiresAt",
+          "currentDeploy",
+          "waitingVersion",
+          "createdAt",
+          "updatedAt"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "wipe_collection",
+      "description": "Delete every document of a collection. Read it first with list_documents if it may be needed again. Owner, editor or admin. An editor should not wipe to restore a collection of per-member documents (each under its member's id): an editor's import refuses those ids, so the collection would stay empty.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "the collection",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "collection"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "requires": "platform.db"
+    }
+  ],
+  "resources": [
+    {
+      "uri": "dropshelf://docs/agents",
+      "name": "agents guide",
+      "mimeType": "text/markdown",
+      "description": "How to deploy, redeploy, publish, share and delete drops on this instance."
+    },
+    {
+      "uri": "dropshelf://docs/platform",
+      "name": "platform guide",
+      "mimeType": "text/markdown",
+      "description": "How a drop on this instance can know who its visitor is and store and sync data, with this instance's switches and limits."
+    },
+    {
+      "uri": "dropshelf://instance",
+      "name": "instance",
+      "mimeType": "application/json",
+      "description": "The instance's rules: retention presets, upload and storage limits, how many versions a drop keeps, and which platform APIs drops may use."
+    },
+    {
+      "uri": "skill://dropshelf/SKILL.md",
+      "name": "skill://dropshelf/SKILL.md",
+      "mimeType": "text/markdown",
+      "description": "A file of the dropshelf skill, as skills/list lists it."
+    },
+    {
+      "uri": "skill://dropshelf/references/platform.md",
+      "name": "skill://dropshelf/references/platform.md",
+      "mimeType": "text/markdown",
+      "description": "A file of the dropshelf skill, as skills/list lists it."
+    }
+  ],
+  "resourceTemplates": [
+    {
+      "uriTemplate": "dropshelf://drops/{slug}",
+      "name": "drop",
+      "mimeType": "application/json",
+      "description": "One drop's metadata, as get_drop answers it."
+    }
+  ]
+}
