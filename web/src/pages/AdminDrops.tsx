@@ -243,6 +243,7 @@ function TransferDropDialog({ drop, onClose, fallbackFocus }: { drop: Drop | nul
       onSubmit={(email) => drop && transfer.mutate({ slug: drop.slug, email }, { onSuccess: () => close() })}
       onClose={close}
       fallbackFocus={fallbackFocus}
+      exclude={drop ? [drop.owner.email] : []}
     />
   )
 }

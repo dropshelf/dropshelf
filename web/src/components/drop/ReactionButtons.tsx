@@ -4,6 +4,7 @@ import { useSetBookmark, useSetLike } from '../../api/queries'
 import type { Drop } from '../../api/types'
 import { useToast } from '../../hooks/useToast'
 import { formatCount } from '../../lib/format'
+import type { CommentDot } from '../drops/commentDot'
 import { cn } from '../ui/cn'
 
 // One class for the card's stat buttons: 30px high, 16px icons, the count in 13px semibold with
@@ -27,9 +28,10 @@ const pill = 'inline-flex h-8 items-center gap-1.5 rounded-full border border-in
  * button in its old state with nothing to say the request did not land.
  *
  * On the card the comment count sits between them and is the caller's: it is a door into the viewer
- * and not a reaction, so `comments` renders it here only to keep the three in one row.
+ * and not a reaction, so `comments` renders it here only to keep the three in one row. dot is the
+ * bell's dot on the icon's corner: amber for unresolved change requests, the like purple for unread comments.
  */
-export default function ReactionButtons({ drop, variant = 'pill', onComments }: { drop: Drop; variant?: 'card' | 'pill'; onComments?: () => void }) {
+export default function ReactionButtons({ drop, variant = 'pill', onComments, dot = null }: { drop: Drop; variant?: 'card' | 'pill'; onComments?: () => void; dot?: CommentDot }) {
   const like = useSetLike(drop.slug)
   const mark = useSetBookmark(drop.slug)
   const toast = useToast()
@@ -50,8 +52,17 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments }: 
         <span aria-hidden="true">{variant === 'pill' ? `${s.likedByMe ? 'Liked' : 'Like'} ${s.likes}` : s.likes}</span>
       </button>
       {onComments && (
-        <button type="button" aria-label={`${formatCount(s.comments, 'comment')} on ${drop.slug}`} onClick={onComments} className={cls}>
-          <CommentIcon />
+        <button
+          type="button"
+          aria-label={`${formatCount(s.comments, 'comment')} on ${drop.slug}${dot === 'request' ? `, ${formatCount(s.openChangeRequests, 'unresolved change request')}` : dot === 'new' ? ', new comments' : ''}`}
+          onClick={onComments}
+          className={cls}
+        >
+          {/* The dot sits on the icon's top right corner, not on the count. */}
+          <span className="relative inline-flex">
+            <CommentIcon />
+            {dot && <span aria-hidden="true" data-dot={dot} className={cn('absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-card', dot === 'request' ? 'bg-warning-strong' : 'bg-like')} />}
+          </span>
           <span aria-hidden="true">{variant === 'pill' ? `Comments ${s.comments}` : s.comments}</span>
         </button>
       )}
@@ -72,7 +83,7 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments }: 
 
 function CommentIcon() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </svg>
   )

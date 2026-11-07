@@ -8,6 +8,7 @@ export const keys = {
   notifications: ['notifications'] as const,
   unread: ['notifications', 'unread'] as const,
   notificationList: ['notifications', 'list'] as const,
+  unreadComments: ['notifications', 'unread-comments'] as const,
   instance: ['instance'] as const,
   drops: (all: boolean, q: string, shared = false) => ['drops', all, q, shared] as const,
   drop: (slug: string) => ['drop', slug] as const,
@@ -470,6 +471,27 @@ export function useUnreadCount() {
     select: (p) => p.unread,
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
+    retry: false,
+  })
+}
+
+// The notification kinds that are a comment someone wrote: a new one, a reply, a mention.
+const commentKinds = new Set(['comment', 'reply', 'mention'])
+
+/**
+ * useUnreadComments is the reader's unread comment lines, which put a dot on a drop's comment count
+ * (design system 1.23.0). It reads the newest hundred lines only while the bell has anything unread,
+ * on the bell's own cadence, and under the notifications key, so marking lines read anywhere clears
+ * the dots too.
+ */
+export function useUnreadComments() {
+  const unread = useUnreadCount().data ?? 0
+  return useQuery({
+    queryKey: keys.unreadComments,
+    queryFn: () => api<NotificationPage>('/api/v1/me/notifications?limit=100'),
+    select: (p) => p.items.filter((n) => !n.read && commentKinds.has(n.kind)),
+    enabled: unread > 0,
+    refetchInterval: 60_000,
     retry: false,
   })
 }

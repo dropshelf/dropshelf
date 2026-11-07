@@ -4,14 +4,14 @@ import { timeBadge } from '../../lib/expiry'
 import Badge from '../ui/Badge'
 import { cn } from '../ui/cn'
 
-/** TimeBadge is "5 days left" as a button that opens Keep online, top right of the picture. */
+/** TimeBadge is the hourglass and "5d" as a button that opens Keep online, top right of the picture; its name is the words, "5 days left". */
 export function TimeBadge({ drop, onClick, className }: { drop: Drop; onClick?: () => void; className?: string }) {
   const t = timeBadge(drop)
   if (!t) return null
   return (
-    <button type="button" onClick={onClick} className={cn('rounded-full focus-ring', className)}>
+    <button type="button" aria-label={t.text} title={t.text} onClick={onClick} className={cn('rounded-full focus-ring', className)}>
       <Badge tone={t.tone} icon={<Hourglass aria-hidden="true" />}>
-        {t.text}
+        {t.short}
       </Badge>
     </button>
   )

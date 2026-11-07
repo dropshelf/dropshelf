@@ -50,7 +50,7 @@ test('Expiring soon has an Expires column instead of Updated and no Likes', () =
   mount({ drops: [soon], page: 'expiring' })
   const table = screen.getByRole('table')
   expect(headerNames()).toEqual(['Select all shown', 'Name', 'Expires', 'Status', 'Actions'])
-  expect(within(table).getByRole('row', { name: /soon/ })).toHaveTextContent('5 days left')
+  expect(within(within(table).getByRole('row', { name: /soon/ })).getByRole('button', { name: '5 days left' })).toHaveTextContent(/^5d$/)
 })
 
 test('headers sort and reverse, with aria-sort', async () => {
@@ -151,11 +151,13 @@ test('the Expires column says Forever for a drop kept forever', () => {
   expect(screen.getByRole('row', { name: /archive\.drop/ })).toHaveTextContent('Forever')
 })
 
-test('the row says how many comments are unresolved on a drop the reader can edit', () => {
+test('the row puts an amber dot on the comment count while change requests are open', () => {
   const busy = { ...lunch, social: { ...lunch.social, openChangeRequests: 2 } }
   mount({ drops: [busy] })
   const row = screen.getByRole('row', { name: /lunch\.drop\.example\.com/ })
-  expect(within(row).getByRole('button', { name: '2 unresolved change requests on lunch' })).toHaveTextContent('2 unresolved')
+  const comments = within(row).getByRole('button', { name: new RegExp(`comments on lunch, 2 unresolved change requests$`) })
+  expect(comments.querySelector('[data-dot]')).toHaveAttribute('data-dot', 'request')
+  expect(row).not.toHaveTextContent(/unresolved/)
 })
 
 test('the settings button shows for an editor and an admin on a colleague\'s drop, not for a viewer', () => {

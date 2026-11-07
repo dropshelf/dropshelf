@@ -257,12 +257,12 @@ export default function QueryOverlay({
                 }}
               />
               <p className="text-xs text-muted-foreground">The drop's owner and editors see this.</p>
-              <div className="flex gap-2">
-                <Button variant="danger" loading={decide.isPending} disabled={[...reason.trim()].length > 500} onClick={() => void act(false)}>
-                  Deny query
-                </Button>
+              <div className="flex justify-end gap-2">
                 <Button variant="outline" onClick={() => setDenying(false)}>
                   Cancel
+                </Button>
+                <Button variant="danger" loading={decide.isPending} disabled={[...reason.trim()].length > 500} onClick={() => void act(false)}>
+                  Deny query
                 </Button>
               </div>
             </div>

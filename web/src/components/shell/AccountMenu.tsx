@@ -61,6 +61,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
               <span className="truncate text-xs text-muted-foreground">{me.email}</span>
             </div>
           </div>
+          {/* Grouped by what each is about: you, then the instance (admins), then the app's preference and help, then Sign out alone. */}
           <Menu.Item asChild>
             <Link to={`/users/${encodeURIComponent(me.id)}`}>
               <UserIcon aria-hidden="true" className="size-4" />
@@ -73,18 +74,18 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
               Tokens
             </Link>
           </Menu.Item>
-          <Menu.Item onSelect={() => setLimits(true)}>
-            <Info aria-hidden="true" className="size-4" />
-            What can I drop?
-          </Menu.Item>
           {me.admin && (
-            <Menu.Item asChild>
-              <Link to="/admin/users">
-                <Shield aria-hidden="true" className="size-4" />
-                Admin
-              </Link>
-            </Menu.Item>
+            <>
+              <Menu.Separator />
+              <Menu.Item asChild>
+                <Link to="/admin/users">
+                  <Shield aria-hidden="true" className="size-4" />
+                  Admin
+                </Link>
+              </Menu.Item>
+            </>
           )}
+          <Menu.Separator />
           <Menu.Sub>
             <Menu.SubTrigger>
               <ThemeIcon aria-hidden="true" className="size-4" />
@@ -101,6 +102,10 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
               </Menu.RadioGroup>
             </Menu.SubContent>
           </Menu.Sub>
+          <Menu.Item onSelect={() => setLimits(true)}>
+            <Info aria-hidden="true" className="size-4" />
+            What can I drop?
+          </Menu.Item>
           {canSignOut && (
             <>
               <Menu.Separator />

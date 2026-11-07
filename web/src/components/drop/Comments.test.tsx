@@ -43,7 +43,7 @@ const people = [
  * parameter because the cap is the instance's, and the byte test needs one small enough to cross with
  * a word.
  */
-function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined } = {}) {
+function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean } = {}) {
   const calls: Call[] = []
   let items = opts.items ?? [mine, theirs]
   const offered = opts.people ?? people
@@ -71,6 +71,13 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
         items = sent.parentId ? items.map((p) => (p.id === sent.parentId ? { ...p, replies: [...p.replies, c] } : p)) : [...items, c]
         return new Response(JSON.stringify(c), { status: 201 })
       }
+      // The reader's unread lines: one comment on lunch and one on another drop.
+      if (url.startsWith('/api/v1/me/notifications?')) {
+        const line = (id: string, slug: string) => ({ id, kind: 'comment', drop: { slug, name: null }, commentId: 'C2', actor: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, count: 1, excerpt: 'Theirs', createdAt: new Date().toISOString(), read: false, threadIsMine: false })
+        if (!opts.unread) return new Response(JSON.stringify({ items: [], unread: 0 }))
+        return new Response(JSON.stringify({ items: url.endsWith('limit=1') ? [] : [line('N1', 'lunch'), line('N2', 'other')], unread: 2 }))
+      }
+      if (url === '/api/v1/me/notifications/read') return new Response(null, { status: 204 })
       if (url === '/api/v1/drops/lunch/comments') return new Response(JSON.stringify({ items }))
       if (url.endsWith('/resolved')) {
         const id = url.split('/')[6]
@@ -558,3 +565,14 @@ test('Enter while the list still shows the answer for what was typed before pick
   expect(box()).toHaveValue('@Ola ')
 })
 
+
+// Showing the thread reads it: the unread comment lines on this drop are marked read, which clears
+// the blue dot on its comment count; lines on other drops stay unread.
+test('showing the thread marks this drop\'s unread comment lines read, and only those', async () => {
+  const calls = server({ unread: true })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Theirs')
+  await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/v1/me/notifications/read')).toHaveLength(1))
+  const sent = calls.find((c) => c.url === '/api/v1/me/notifications/read')!
+  expect(JSON.parse(sent.body as string)).toEqual({ ids: ['N1'] })
+})

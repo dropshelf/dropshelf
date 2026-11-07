@@ -89,12 +89,12 @@ export default function RenameForm({ drop, instance, onRenamed }: { drop: Drop; 
           <p>
             <b className="font-mono font-semibold">{drop.slug}.{instance.baseDomain}</b> stops working at once, and anyone can take that name. Links to it break.
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button ref={confirm} type="submit" size="sm" loading={update.isPending}>
-              Change to {slug}
-            </Button>
+          <div className="flex flex-wrap justify-end gap-2">
             <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
               Cancel
+            </Button>
+            <Button ref={confirm} type="submit" size="sm" loading={update.isPending}>
+              Change to {slug}
             </Button>
           </div>
         </div>

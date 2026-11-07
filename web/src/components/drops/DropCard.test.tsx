@@ -40,11 +40,12 @@ test('badges say the state in words', () => {
   expect(screen.getByText('Not published')).toBeInTheDocument()
   expect(screen.queryByText(/left$/)).not.toBeInTheDocument()
   unmount()
+  // The time badge is the hourglass and a short form, "5d" or "10h", named in words.
   const two = renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
-  expect(screen.getByText('5 days left')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '5 days left' })).toHaveTextContent(/^5d$/)
   two.unmount()
   const three = renderApp(<DropCard drop={drop('y', { expiresAt: inHours(10.5) })} me={me} page="yours" onOpen={() => {}} />)
-  expect(screen.getByText('10 hours left')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '10 hours left' })).toHaveTextContent(/^10h$/)
   three.unmount()
   const four = renderApp(<DropCard drop={drop('z')} me={me} page="yours" state={{ kind: 'waiting', version: 5 }} onOpen={() => {}} />)
   expect(screen.getByText('v5 waiting')).toBeInTheDocument()
@@ -238,12 +239,32 @@ test('the card’s picture drifts on hover', () => {
   expect(screen.getByRole('article').querySelector('.drop-picture-shape')?.getAttribute('class')).toMatch(/group-hover\/card:/)
 })
 
-test('a drop the reader can edit shows how many comments are unresolved, and a click opens them', async () => {
+// Open change requests put an amber dot on the comment count, which says them in its name; a click opens the comments.
+test('a drop the reader can edit has an amber dot on its comments while change requests are open, and a click opens them', async () => {
   const onOpen = vi.fn()
   const busy = drop('busy', { social: { likes: 0, comments: 3, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 2 } })
   mount(<DropCard drop={busy} me={me} page="yours" onOpen={onOpen} />)
-  await userEvent.click(screen.getByRole('button', { name: '2 unresolved change requests on busy' }))
+  const comments = screen.getByRole('button', { name: '3 comments on busy, 2 unresolved change requests' })
+  expect(comments.querySelector('[data-dot]')).toHaveAttribute('data-dot', 'request')
+  expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
+  await userEvent.click(comments)
   expect(onOpen).toHaveBeenCalledWith('comments')
+})
+
+// Unread comment lines in the reader's notifications put a blue dot on that drop's comment count.
+test('unread comments on a drop put a blue dot on its comment count', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const line = { id: 'N1', kind: 'comment', drop: { slug: 'lunch', name: null }, commentId: 'C1', actor: { id: 'B', email: 'b@example.com', name: 'Bob' }, count: 1, excerpt: 'Nice', createdAt: new Date().toISOString(), read: false, threadIsMine: false }
+      if (url.includes('/api/v1/me/notifications')) return new Response(JSON.stringify({ items: url.endsWith('limit=1') ? [] : [line], unread: 1 }))
+      return new Response(null, { status: 204 })
+    }),
+  )
+  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  const comments = await screen.findByRole('button', { name: '2 comments on lunch, new comments' })
+  expect(comments.querySelector('[data-dot]')).toHaveAttribute('data-dot', 'new')
 })
 
 test('a reader who cannot edit sees no unresolved count, and none shows at zero', () => {
@@ -283,5 +304,5 @@ test('the settings gear shows for an editor and an admin on a colleague\'s drop,
 test('one open change request is named in the singular', () => {
   const one = drop('one', { social: { likes: 0, comments: 2, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 1 } })
   mount(<DropCard drop={one} me={me} page="yours" onOpen={() => {}} />)
-  expect(screen.getByRole('button', { name: '1 unresolved change request on one' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '2 comments on one, 1 unresolved change request' })).toBeInTheDocument()
 })

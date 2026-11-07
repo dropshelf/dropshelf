@@ -80,9 +80,9 @@ export default function ViewerHeader({
           </Badge>
         </button>
       ) : time ? (
-        <button type="button" onClick={() => onGo('keep')} className="hidden rounded-full focus-ring md:inline-flex">
+        <button type="button" aria-label={time.text} title={time.text} onClick={() => onGo('keep')} className="hidden rounded-full focus-ring md:inline-flex">
           <Badge tone={time.tone} icon={<Hourglass aria-hidden="true" />}>
-            {time.text}
+            {time.short}
           </Badge>
         </button>
       ) : null}

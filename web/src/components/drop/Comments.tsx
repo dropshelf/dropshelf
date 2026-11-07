@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
-import { useAddComment, useComments, useInstance } from '../../api/queries'
+import { useAddComment, useComments, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
 import { byteLength } from '../../lib/format'
 import { MapPin, X } from 'lucide-react'
@@ -91,6 +91,22 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   }, [focusBox, attachedKey])
   const comments = useComments(drop.slug)
   const instance = useInstance()
+  // Showing the thread reads it: the reader's unread comment lines on this drop are marked read, which
+  // takes the purple dot off its comment count and the lines off the bell's unread number. Each id is
+  // sent once, however often the list refreshes.
+  const unreadHere = useUnreadComments().data?.filter((n) => n.drop.slug === drop.slug)
+  const markRead = useMarkNotificationsRead()
+  const sent = useRef(new Set<string>())
+  const toMark = (unreadHere ?? []).map((n) => n.id).filter((i) => !sent.current.has(i))
+  const markKey = toMark.join(',')
+  useEffect(() => {
+    if (!markKey) return
+    const ids = markKey.split(',')
+    ids.forEach((i) => sent.current.add(i))
+    markRead.mutate({ ids })
+    // markRead is a new object each render; the ids are what change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [markKey])
   const add = useAddComment(drop.slug)
   const [body, setBody] = useState('')
   const mentions = useMentions(drop.slug, box, body, setBody)
@@ -280,7 +296,10 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
         </div>
         {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
         {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
-        <Button type="submit" disabled={add.isPending || text === '' || tooLong}>Post</Button>
+        {/* Post ends the box, under its right edge, where writing ends (design system 1.22.0). */}
+        <div className="flex max-w-xl justify-end">
+          <Button type="submit" disabled={add.isPending || text === '' || tooLong}>Post</Button>
+        </div>
       </form>
     </section>
   )
@@ -333,9 +352,9 @@ function ReplyBox({ slug, parent, who, max, onClose }: { slug: string; parent: C
       </div>
       {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
       {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={add.isPending || text === '' || tooLong}>Post reply</Button>
+      <div className="flex max-w-xl justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={add.isPending || text === '' || tooLong}>Post reply</Button>
       </div>
     </form>
   )

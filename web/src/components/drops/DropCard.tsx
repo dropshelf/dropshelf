@@ -16,7 +16,7 @@ import OwnerChip from '../ui/OwnerChip'
 import Tooltip from '../ui/Tooltip'
 import StateBadge from './StateBadge'
 import { LifeBar, TimeBadge } from './TimeBadge'
-import UnresolvedChip from './UnresolvedChip'
+import { useCommentDot } from './commentDot'
 import type { CardState, OpenWhere } from './state'
 
 const quick = 'relative z-10 grid size-[26px] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground active:bg-pressed focus-ring [&>svg]:size-4'
@@ -61,6 +61,7 @@ export default function DropCard({
   const deploy = useDeploy()
   const host = hostOf(drop)
   const mine = drop.owner.id === me.id
+  const dot = useCommentDot(drop)
   const updated = new Date(drop.updatedAt)
   const suffix = host.slice(drop.slug.length)
 
@@ -129,7 +130,7 @@ export default function DropCard({
           </Link>
         </h2>
         <div className="-mx-2 mt-auto flex items-center gap-0.5 pt-1.5">
-          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} />
+          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} />
           <span className="ml-auto flex min-w-0 items-center gap-0.5">
             {drop.visibility === 'restricted' && (
               <span role="img" aria-label="Restricted" title="Restricted" className="relative z-10 inline-flex px-1 text-muted-foreground">
@@ -193,7 +194,6 @@ export default function DropCard({
               ))}
           </div>
           <div className="flex shrink-0 gap-1">
-            <UnresolvedChip drop={drop} onOpen={() => onOpen('comments')} className="pointer-events-auto" />
             {mine && <TimeBadge drop={drop} onClick={() => onOpen('keep')} className="pointer-events-auto" />}
           </div>
         </div>

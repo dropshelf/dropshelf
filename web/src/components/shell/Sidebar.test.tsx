@@ -167,3 +167,14 @@ test('a mouse resting on the collapsed rail leaves it collapsed', async () => {
   expect(within(aside).queryByText('Home', { selector: 'span:not(.sr-only)' })).toBeNull()
   expect(within(aside).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
+
+// The account menu is grouped by what each item is about: you (Profile, Tokens), the instance
+// (Admin), the app (Theme, What can I drop?), then Sign out alone, with a line between groups.
+test('the account menu runs Profile, Tokens, Admin, Theme, What can I drop?, Sign out, in groups', async () => {
+  mount('/', admin)
+  await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+  const menu = await screen.findByRole('menu')
+  const items = within(menu).getAllByRole('menuitem').map((i) => i.textContent?.trim())
+  expect(items).toEqual(['Profile', 'Tokens', 'Admin', 'Theme', 'What can I drop?', 'Sign out'])
+  expect(within(menu).getAllByRole('separator')).toHaveLength(3)
+})

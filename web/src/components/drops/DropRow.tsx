@@ -22,7 +22,7 @@ import Tooltip from '../ui/Tooltip'
 import { type Column } from './columns'
 import { stateWords, type CardState, type OpenWhere } from './state'
 import StateBadge from './StateBadge'
-import UnresolvedChip from './UnresolvedChip'
+import { useCommentDot } from './commentDot'
 
 const quick = 'relative z-10 grid size-[26px] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground active:bg-pressed focus-ring [&>svg]:size-4'
 
@@ -63,6 +63,7 @@ export default function DropRow({
   const deploy = useDeploy()
   const host = hostOf(drop)
   const mine = drop.owner.id === me.id
+  const dot = useCommentDot(drop)
   const updated = new Date(drop.updatedAt)
   const live = drop.currentDeploy
   const words = mine ? stateWords(drop, state) : null
@@ -116,9 +117,9 @@ export default function DropRow({
   } else if (time) {
     status = (
       <span className="flex flex-col gap-1">
-        <button type="button" aria-label={time.text} onClick={() => onOpen('keep')} className="self-start rounded-full focus-ring">
+        <button type="button" aria-label={time.text} title={time.text} onClick={() => onOpen('keep')} className="self-start rounded-full focus-ring">
           <Badge tone={time.tone} icon={<Hourglass aria-hidden="true" />}>
-            {time.text}
+            {time.short}
           </Badge>
         </button>
         <span aria-hidden="true" className={cn('h-1 w-[72px] overflow-hidden rounded-full', time.tone === 'warning' ? 'bg-warning-soft' : 'bg-danger-soft')}>
@@ -194,7 +195,6 @@ export default function DropRow({
             </Link>
           )}
           {page !== 'yours' && page !== 'expiring' && grantWord(drop, me) && <span>· {grantWord(drop, me)}</span>}
-          <UnresolvedChip drop={drop} onOpen={() => onOpen('comments')} className="relative z-10" />
           {/* On a phone the time joins line 2, since its column is gone. */}
           <span className="hidden @max-[720px]:inline-flex">· {when}</span>
         </span>
@@ -210,7 +210,7 @@ export default function DropRow({
     likes: (
       <td className="w-[104px] px-1 py-2 whitespace-nowrap">
         <span className="flex items-center gap-0.5">
-          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} />
+          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} />
         </span>
       </td>
     ),

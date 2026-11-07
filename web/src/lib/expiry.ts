@@ -116,13 +116,27 @@ export function lifeFraction(drop: { expiresAt: string | null; retention: string
  * timeBadge is the card's time badge and life bar: only when the drop is at warning or danger under
  * the rule above, never on a drop that is not published (its badge says so instead) or kept forever.
  */
-export function timeBadge(drop: { expiresAt: string | null; retention: string; currentDeploy: unknown | null }, now: Date = new Date()): { text: string; tone: 'warning' | 'danger'; fraction: number } | null {
+export function timeBadge(drop: { expiresAt: string | null; retention: string; currentDeploy: unknown | null }, now: Date = new Date()): { text: string; short: string; tone: 'warning' | 'danger'; fraction: number } | null {
   if (drop.currentDeploy === null) return null
   const level = expiryOf(drop, now).level
   if (level !== 'warning' && level !== 'danger' && level !== 'expired') return null
   const text = timeLeft(drop, now)
   if (text === null) return null
-  return { text, tone: level === 'warning' ? 'warning' : 'danger', fraction: lifeFraction(drop, now) ?? 0 }
+  return { text, short: shortLeft(drop, now) ?? text, tone: level === 'warning' ? 'warning' : 'danger', fraction: lifeFraction(drop, now) ?? 0 }
+}
+
+/**
+ * shortLeft is the badge's few characters beside the hourglass, with timeLeft's words as its name:
+ * "5d" from a day up, "10h" under it, "<1h" in the last hour, and "Expired". The badge shows from a
+ * week left (past half the period), so days and hours are all it needs.
+ */
+export function shortLeft(drop: { expiresAt: string | null; retention: string }, now: Date = new Date()): string | null {
+  if (drop.expiresAt === null || drop.retention === 'forever') return null
+  const left = new Date(drop.expiresAt).getTime() - now.getTime()
+  if (left <= 0) return 'Expired'
+  if (left >= DAY) return `${Math.floor(left / DAY)}d`
+  if (left >= HOUR) return `${Math.floor(left / HOUR)}h`
+  return '<1h'
 }
 
 /** isExpiring is the Expiring soon page's test and its count: at warning or danger, or past due and not yet reaped. */

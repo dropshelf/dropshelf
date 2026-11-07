@@ -35,6 +35,7 @@ const bob: AdminUser = {
   lastLoginAt: '2026-09-01T00:00:00Z',
   stats: { drops: 1, liveBytes: 2048 },
 }
+const carol: AdminUser = { ...bob, id: 'CAROL', email: 'carol@example.com', name: 'Carol Berg', stats: { drops: 0, liveBytes: 0 } }
 const soon = new Date(Date.now() + 3 * 86_400_000 + 3_600_000).toISOString()
 const lunch: Drop = {
   name: null,
@@ -63,7 +64,7 @@ function server() {
       const method = init?.method ?? 'GET'
       if (url === '/api/v1/instance') return new Response(JSON.stringify(instance))
       if (url === '/api/v1/me') return new Response(JSON.stringify(me))
-      if (url === '/api/v1/admin/users') return new Response(JSON.stringify({ items: [bob] }))
+      if (url === '/api/v1/admin/users') return new Response(JSON.stringify({ items: [bob, carol] }))
       if (url.startsWith('/api/v1/admin/drops') && method === 'GET') {
         lists.push(url)
         return new Response(JSON.stringify({ items: [lunch] }))
@@ -130,6 +131,27 @@ test('transfer posts the address of the new owner for that one drop', async () =
   await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
   await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/drops/lunch/transfer', body: { email: 'carol@example.com' } }]))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+// The new owner's field suggests members by name or address as it is typed, leaving out the drop's
+// owner; the arrows and Enter pick one, which fills in the address.
+test('transfer suggests members as the address is typed, without the current owner', async () => {
+  const { transfers } = server()
+  render()
+  const row = await screen.findByRole('row', { name: /lunch/ })
+  await userEvent.click(within(row).getByRole('button', { name: 'Transfer lunch' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Transfer lunch' })
+  const field = within(dialog).getByRole('combobox', { name: 'Email of the new owner' })
+  await userEvent.type(field, 'b')
+  // "b" is in Bob's name and in Carol Berg's, but Bob owns the drop.
+  const options = await within(dialog).findAllByRole('option')
+  expect(options.map((o) => o.textContent)).toEqual(['Carol Bergcarol@example.com'])
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  expect(field).toHaveValue('carol@example.com')
+  expect(within(dialog).queryByRole('option')).not.toBeInTheDocument()
+  expect(dialog).toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
+  await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/drops/lunch/transfer', body: { email: 'carol@example.com' } }]))
 })
 
 test('retention and delete are offered on every row, through the dialogs the drops list uses', async () => {

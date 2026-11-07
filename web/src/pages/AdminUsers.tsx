@@ -201,6 +201,7 @@ function TransferAllDialog({
       onSubmit={submit}
       onClose={close}
       fallbackFocus={fallbackFocus}
+      exclude={from ? [from.email] : []}
     />
   )
 }

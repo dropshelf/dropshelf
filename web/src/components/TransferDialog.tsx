@@ -1,6 +1,8 @@
 import { useId, useState, type RefObject } from 'react'
-import Dialog from './ui/Dialog'
+import { useAdminUsers } from '../api/queries'
 import Button from './ui/Button'
+import Dialog from './ui/Dialog'
+import PersonPicker from './ui/PersonPicker'
 
 /**
  * TransferDialog asks for the member something is being given to. Both admin transfers name the
@@ -10,6 +12,9 @@ import Button from './ui/Button'
  * error is the caller's sentence, from the server or from its own lookup of the address, and the
  * field is kept as typed when there is one, so a mistyped address is corrected rather than retyped.
  * open is a key the caller changes per subject: a new subject starts from an empty field.
+ *
+ * The field suggests members as the address is typed (PersonPicker), from the admin's list of
+ * members; exclude leaves out who already owns what is moved.
  */
 export default function TransferDialog({
   open,
@@ -20,6 +25,7 @@ export default function TransferDialog({
   onSubmit,
   onClose,
   fallbackFocus,
+  exclude = [],
 }: {
   open: string | null
   title: string
@@ -29,7 +35,9 @@ export default function TransferDialog({
   onSubmit: (email: string) => void
   onClose: () => void
   fallbackFocus?: RefObject<HTMLElement | null>
+  exclude?: string[]
 }) {
+  const users = useAdminUsers(open !== null)
   const [email, setEmail] = useState('')
   const [openFor, setOpenFor] = useState<string | null>(null)
   const id = useId()
@@ -61,14 +69,15 @@ export default function TransferDialog({
           <label htmlFor={id} className="block font-medium">
             Email of the new owner
           </label>
-          <input
+          <PersonPicker
             id={id}
-            type="email"
-            required
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={setEmail}
+            people={users.data?.items ?? []}
+            exclude={exclude}
             placeholder="colleague@example.com"
-            className="mt-1 w-full rounded-sm border border-input bg-card px-2 py-1"
+            floating={false}
+            className="mt-1"
           />
         </div>
         {error && (

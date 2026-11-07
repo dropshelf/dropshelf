@@ -117,7 +117,9 @@ export default function Profile() {
             </p>
             {bioTooLong && <p role="alert" className="text-sm text-danger">This bio is too long by {usedBio - maxBio} bytes.</p>}
             {updateBio.isError && <p role="alert" className="text-sm text-danger">{detailOf(updateBio.error)}</p>}
-            <Button type="submit" disabled={updateBio.isPending || bio === null || bioTooLong}>Save bio</Button>
+            <div className="flex max-w-xl justify-end">
+              <Button type="submit" disabled={updateBio.isPending || bio === null || bioTooLong}>Save bio</Button>
+            </div>
           </form>
           <div className="space-y-2 text-sm">
             <label htmlFor={fileId} className="block font-medium">Upload a picture</label>
