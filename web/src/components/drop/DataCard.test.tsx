@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import DataCard from './DataCard'
+import { savedSummary } from '../../lib/dataSummary'
 import { renderApp } from '../../test/render'
 import type { Drop } from '../../api/types'
 
@@ -23,28 +24,24 @@ function server() {
   return calls
 }
 
-test('shows usage against the limits, an export link per collection, and wipes behind a confirmation', async () => {
+test('a row per collection with its records, Export, and Clear behind a confirmation', async () => {
   const calls = server()
-  renderApp(<DataCard drop={drop} limits={limits} />)
-  expect(await screen.findByText(/4 of 20,000 documents/)).toBeInTheDocument()
-  const row = screen.getByRole('row', { name: /votes/ })
+  renderApp(<DataCard drop={drop} />)
+  const row = await screen.findByRole('listitem', { name: 'votes' })
+  expect(row).toHaveTextContent('3 records')
   expect(within(row).getByRole('link', { name: 'Export' })).toHaveAttribute('href', '/api/v1/drops/lunch/db/votes/export')
-  await userEvent.click(within(row).getByRole('button', { name: 'Wipe' }))
-  const dialog = screen.getByRole('dialog', { name: 'Wipe votes' })
-  expect(dialog).toHaveTextContent('3 documents')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Wipe votes' }))
-  expect(await screen.findByText(/1 of 20,000 documents/)).toBeInTheDocument()
+  await userEvent.click(within(row).getByRole('button', { name: 'Clear votes' }))
+  const dialog = screen.getByRole('dialog', { name: 'Clear votes' })
+  expect(dialog).toHaveTextContent('3 records')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Clear votes' }))
   expect(calls).toContain('DELETE /api/v1/drops/lunch/db/votes')
 })
 
-// An admin can give one drop its own byte cap (design 2026-10-04 section 14.1), and the server's
-// answer for the drop carries it; the card shows that one, not the instance's.
-test('the byte cap is the drop\'s own when the server says so', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
-    if (url === '/api/v1/drops/lunch/db') return new Response(JSON.stringify({ docs: 1, bytes: 10, limits: { ...limits, maxBytesPerDrop: 2000000 }, collections: [] }))
-    return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
-  }))
-  renderApp(<DataCard drop={drop} limits={limits} />)
-  expect(await screen.findByText(/of 2 MB\./)).toBeInTheDocument()
+// The closed row's summary (design system 1.16.0): records, not documents, against the drop's own
+// byte cap when the server sends one (design 2026-10-04 section 14.1), the instance's otherwise.
+test('the summary counts collections and records against the byte cap, the drop\'s own when set', () => {
+  const d = { docs: 1204, bytes: 236_000, limits, collections: [{ name: 'pins', docs: 48, bytes: 12_000 }, { name: 'reactions', docs: 1156, bytes: 224_000 }] }
+  expect(savedSummary(d, limits)).toBe('2 collections · 1,204 records · 236 kB of 67.1 MB')
+  expect(savedSummary({ ...d, limits: { ...limits, maxBytesPerDrop: 2000000 } }, limits)).toMatch(/of 2 MB$/)
+  expect(savedSummary({ ...d, collections: [] }, limits)).toBe('Nothing saved yet')
 })

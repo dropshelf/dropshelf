@@ -1,5 +1,6 @@
 import '../../test/extend'
 import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import DataSection from './DataSection'
 import type { DropQuery } from '../../api/types'
@@ -28,7 +29,11 @@ test('the live version’s queries, what each runs under, and why one is not run
     q({ name: 'costs_raw', state: 'blocked', reason: 'runs under email:ana@example.com, which no longer covers marketing.costs', boundTo: [{ kind: 'role' }] }),
   ])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />)
-  await screen.findByText('daily_signups')
+  // Collapsed by default: the row says how many queries and what needs attention.
+  const row = await screen.findByRole('button', { name: /Connected sources/ })
+  expect(row).toHaveAttribute('aria-expanded', 'false')
+  await vi.waitFor(() => expect(row).toHaveTextContent('4 queries · 1 waiting for an admin · 1 blocked'))
+  await userEvent.click(row)
   const section = screen.getByRole('region', { name: 'Data' })
   expect(within(section).getByText('The queries of the live version, v4. They change when you deploy.')).toBeInTheDocument()
   const signups = within(section).getByText('daily_signups').closest('li') as HTMLElement
@@ -59,7 +64,7 @@ test('absent without queries, without a live version, or with connectors off', a
   expect(screen.queryByRole('region', { name: 'Data' })).not.toBeInTheDocument()
 })
 
-test('a notification’s query is ringed, and one no longer live says so', async () => {
+test('a notification’s query opens Connected sources and is ringed', async () => {
   server([q({})])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />, { route: '/drops/sales-dashboard#query-daily_signups' })
   const row = (await screen.findByText('daily_signups')).closest('li') as HTMLElement
@@ -71,4 +76,25 @@ test('a query gone from the live version is named', async () => {
   server([q({})])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />, { route: '/drops/sales-dashboard#query-old_one' })
   expect(await screen.findByText('That query is no longer in the live version.')).toBeInTheDocument()
+})
+
+// Data (design system 1.16.0): one heading, one collapsed summary row per kind that applies.
+test('saved data and uploaded files each get a collapsed row with a summary, and open in place', async () => {
+  const all = { ...instance, platform: { connectors: { enabled: false }, db: { enabled: true, limits: { maxCollectionsPerDrop: 50, maxDocsPerDrop: 10000, maxDocsPerMemberPerDrop: 5000, maxDocBytes: 65536, maxBytesPerDrop: 50_000_000, maxImportBytes: 1 << 20, writesPerMinutePerMember: 300, maxSubscribersPerDrop: 500, maxSubscribersPerMember: 20 } }, files: { enabled: true } } } as typeof instance
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url === '/api/v1/drops/lunch/db') return new Response(JSON.stringify({ docs: 48, bytes: 12_000, collections: [{ name: 'pins', docs: 48, bytes: 12_000 }] }))
+    if (url.startsWith('/api/v1/drops/lunch/files')) return new Response(JSON.stringify({ items: [], next: null, usage: { usedBytes: 0, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }))
+    return new Response('{}', { status: 404 })
+  }))
+  renderApp(<DataSection drop={drop('lunch')} instance={all} />)
+  const saved = await screen.findByRole('button', { name: /Saved data/ })
+  await vi.waitFor(() => expect(saved).toHaveTextContent('1 collection · 48 records · 12 kB of 50 MB'))
+  const files = screen.getByRole('button', { name: /Uploaded files/ })
+  await vi.waitFor(() => expect(files).toHaveTextContent('No files yet'))
+  expect(screen.queryByRole('button', { name: /Connected sources/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('listitem', { name: 'pins' })).not.toBeInTheDocument()
+  await userEvent.click(saved)
+  expect(saved).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByRole('listitem', { name: 'pins' })).toBeInTheDocument()
 })

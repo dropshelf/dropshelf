@@ -73,14 +73,16 @@ test.describe.serial('deploy lifecycle', () => {
   test('delete, then the drop answers with the branded 404', async ({ page }) => {
     await login(page, 'admin@example.com')
     await page.goto(`/drops/${slug}#settings`)
-    await viewer(page, slug).getByRole('button', { name: 'Change address or delete…' }).click()
-    const sheet = page.getByRole('dialog', { name: `Settings for ${slug}` })
-    await sheet.getByRole('button', { name: 'Delete…' }).click()
-    await expect(sheet).toContainText('stop working within a minute')
+    // Delete this drop is the last section of Settings; it waits until the drop's name is typed.
+    await viewer(page, slug).getByRole('button', { name: 'Delete…' }).click()
+    const confirm = page.getByRole('form', { name: `Confirm deleting ${slug}` })
+    await expect(confirm).toContainText('stops working within a minute')
+    await expect(confirm.getByRole('button', { name: 'Delete forever' })).toBeDisabled()
+    await confirm.getByRole('textbox', { name: `Type ${slug} to confirm` }).fill(slug)
     const deleted = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'DELETE')
-    await sheet.getByRole('button', { name: `Delete ${slug}` }).click()
+    await confirm.getByRole('button', { name: 'Delete forever' }).click()
     expect((await deleted).status()).toBe(204)
-    await expect(sheet).toBeHidden()
+    await expect(confirm).toBeHidden()
     // Deleting closes the viewer: it does not stay on the address to say there is no such drop.
     await expect(page.getByRole('dialog', { name: new RegExp(slug) })).toHaveCount(0)
     await expect(page).not.toHaveURL(new RegExp(`/drops/${slug}`))

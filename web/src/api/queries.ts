@@ -772,9 +772,10 @@ export function useWipeCollection(slug: string) {
 }
 
 /** useDropFiles pages through a drop's uploaded files, newest first, with the drop's usage on every page. */
-export function useDropFiles(slug: string) {
+export function useDropFiles(slug: string, enabled = true) {
   return useInfiniteQuery({
     queryKey: keys.dropFiles(slug),
+    enabled,
     retry: false,
     queryFn: ({ pageParam }) => api<DropFilesPage>(`/api/v1/drops/${enc(slug)}/files` + (pageParam ? `?after=${enc(pageParam)}` : '')),
     initialPageParam: '',

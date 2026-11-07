@@ -2,6 +2,7 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import FilesCard from './FilesCard'
+import { filesSummary } from '../../lib/dataSummary'
 import { renderApp } from '../../test/render'
 import type { Drop } from '../../api/types'
 
@@ -31,16 +32,16 @@ function server() {
 test('shows usage against the cap, a row per file with an open link, and deletes behind a confirmation', async () => {
   const calls = server()
   renderApp(<FilesCard drop={drop} />)
-  expect(await screen.findByText('3 files, 1.2 MB of 500 MB. A file is at most 25 MB.')).toBeInTheDocument()
+  expect(await screen.findByText('A file is at most 25 MB.')).toBeInTheDocument()
   expect(screen.getByRole('progressbar', { name: 'Files storage used' })).toHaveAttribute('aria-valuenow', '1200000')
-  const row = screen.getByRole('row', { name: /menu\.png/ })
+  const row = screen.getByRole('listitem', { name: 'menu.png' })
   expect(within(row).getByRole('link', { name: 'Open menu.png' })).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/files/f1')
-  expect(await within(row).findByText('Bob')).toBeInTheDocument()
-  expect(within(row).getByText('1 MB')).toBeInTheDocument()
+  await vi.waitFor(() => expect(row).toHaveTextContent('Bob'))
+  expect(row).toHaveTextContent('1 MB')
   await userEvent.click(within(row).getByRole('button', { name: 'Delete menu.png' }))
   const dialog = screen.getByRole('dialog', { name: 'Delete menu.png' })
   await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
-  expect(await screen.findByText('2 files, 200 kB of 500 MB. A file is at most 25 MB.')).toBeInTheDocument()
+  await vi.waitFor(() => expect(screen.queryByRole('listitem', { name: 'menu.png' })).not.toBeInTheDocument())
   expect(calls).toContain('DELETE /api/v1/drops/lunch/files/f1')
 })
 
@@ -61,9 +62,9 @@ test('more pages load on request', async () => {
     return new Response(JSON.stringify({ id: 'BOB', name: 'Bob' }))
   }))
   renderApp(<FilesCard drop={drop} />)
-  expect(await screen.findByText(/^1\+ files/)).toBeInTheDocument()
+  await screen.findByRole('listitem', { name: 'first.png' })
   await userEvent.click(await screen.findByRole('button', { name: 'Load more' }))
-  expect(await screen.findByRole('row', { name: /last\.png/ })).toBeInTheDocument()
+  expect(await screen.findByRole('listitem', { name: 'last.png' })).toBeInTheDocument()
   expect(calls).toContain('/api/v1/drops/lunch/files?after=p2')
 })
 
@@ -80,4 +81,22 @@ test('a file someone else deleted first leaves the list, with the refusal shown'
   await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete menu.png' })).getByRole('button', { name: 'Delete' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('No file with this id on this drop.')
   expect(await screen.findByText(/No files yet/)).toBeInTheDocument()
+})
+
+test('the first five show, then Show all; the summary counts files against the cap', async () => {
+  const many = Array.from({ length: 7 }, (_, i) => file(`f${i}`, `photo-${i}.jpg`, 1_000_000))
+  const page = { items: many, next: null, usage: { usedBytes: 7_000_000, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    if (url.startsWith('/api/v1/drops/lunch/files')) return new Response(JSON.stringify(page))
+    return new Response(JSON.stringify({ id: 'BOB', name: 'Bob' }))
+  }))
+  renderApp(<FilesCard drop={drop} />)
+  const list = await screen.findByRole('list', { name: 'Uploaded files' })
+  expect(within(list).getAllByRole('listitem')).toHaveLength(5)
+  await userEvent.click(screen.getByRole('button', { name: 'Show all 7 files' }))
+  expect(within(list).getAllByRole('listitem')).toHaveLength(7)
+  expect(filesSummary([page], false)).toBe('7 files · 7 MB of 100 MB')
+  expect(filesSummary([page], true)).toBe('7+ files · 7 MB of 100 MB')
+  expect(filesSummary([{ ...page, items: [] }], false)).toBe('No files yet')
 })

@@ -65,12 +65,12 @@ test.describe.serial('file uploads', () => {
       await memberCtx.close()
     }
 
-    // The owner deletes it from the dashboard: the Files card is in the drop's full settings, behind
-    // the viewer's "Change address or delete…", and its address answers 404 from then on.
+    // The owner deletes it from the dashboard: Uploaded files is a collapsed row in the viewer's
+    // Settings, under Data, and the file's address answers 404 from then on.
     await owner.goto(`/drops/${slug}#settings`)
-    await viewer(owner, slug).getByRole('button', { name: 'Change address or delete…' }).click()
-    const sheet = owner.getByRole('dialog', { name: `Settings for ${slug}` })
-    const row = sheet.getByRole('row', { name: /dot\.png/ })
+    const v = viewer(owner, slug)
+    await v.getByRole('button', { name: /Uploaded files/ }).click()
+    const row = v.getByRole('listitem', { name: 'dot.png' })
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Delete dot.png' }).click()
     await owner.getByRole('dialog', { name: 'Delete dot.png' }).getByRole('button', { name: 'Delete', exact: true }).click()

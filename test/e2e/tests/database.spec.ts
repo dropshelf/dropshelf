@@ -115,17 +115,17 @@ test.describe.serial('the drop database', () => {
     const ups = await (await admin.request.get(`${dropURL(slug)}/_dropshelf/db/upvotes`)).json()
     expect((ups.items as Array<{ qs: string[] }>).flatMap((v) => v.qs)).toEqual([id])
 
-    // The wipe, from the dashboard's Data card, which is in the drop's full settings behind the
-    // viewer's "Change address or delete…".
+    // Clearing a collection, from Saved data, a collapsed row under Data in the viewer's Settings.
     await admin.goto(`/drops/${slug}#settings`)
-    await viewer(admin, slug).getByRole('button', { name: 'Change address or delete…' }).click()
-    const sheet = admin.getByRole('dialog', { name: `Settings for ${slug}` })
-    const row = sheet.getByRole('row', { name: /questions/ })
-    await row.getByRole('button', { name: 'Wipe' }).click()
-    await admin.getByRole('dialog', { name: 'Wipe questions' }).getByRole('button', { name: 'Wipe questions' }).click()
-    // An emptied collection leaves the table; the two ballots in upvotes are all that is left.
+    const v = viewer(admin, slug)
+    const saved = v.getByRole('button', { name: /Saved data/ })
+    await saved.click()
+    const row = v.getByRole('listitem', { name: 'questions' })
+    await row.getByRole('button', { name: 'Clear questions' }).click()
+    await admin.getByRole('dialog', { name: 'Clear questions' }).getByRole('button', { name: 'Clear questions' }).click()
+    // An emptied collection leaves the list; the two ballots in upvotes are all that is left.
     await expect(row).toHaveCount(0)
-    await expect(sheet.getByText(/^2 of .* documents/)).toBeVisible()
+    await expect(saved).toContainText(/1 collection · 2 records/)
     // The wipe resets the tab's stream, and sync re-lists after a random pause of up to ten seconds,
     // which is what keeps a wipe from being one simultaneous burst of lists. A ballot's vote on a
     // question that is gone counts for nothing. The member's tab comes to the front first, since a

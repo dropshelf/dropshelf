@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { detailOf } from '../../api/client'
 import { useUpdateRetention } from '../../api/queries'
 import type { Drop, Instance, User, Version } from '../../api/types'
@@ -8,10 +7,10 @@ import { canAdminister } from '../../lib/roles'
 import RetentionSelector from '../RetentionSelector'
 import SharingPanel from '../drop/SharingPanel'
 import VersionList from '../drop/VersionList'
-import Button from '../ui/Button'
 import NameForm from '../drop/NameForm'
+import RenameForm from '../drop/RenameForm'
 import DataSection from './DataSection'
-import SettingsSheet from './SettingsSheet'
+import DeleteSection from './DeleteSection'
 import OutcomeCard from '../../deploy/OutcomeCard'
 import UploadRow from '../../deploy/UploadRow'
 
@@ -19,14 +18,13 @@ import UploadRow from '../../deploy/UploadRow'
  * Settings is the panel's second tab, on drops the reader can edit, in the design's order: Name and
  * description, which share one Save since they are typed; then Online availability, Who can view and
  * Versions, each acting at once (the API has one call per setting), so there is no Save bar for the
- * panel, a recorded deviation. The footer offers "Change address or delete…", which opens the full
- * settings sheet.
+ * panel, a recorded deviation. Then Data, Address and Delete this drop (design system 1.16.0): there
+ * is no footer and no second sheet.
  */
 export default function Settings({ drop, me, instance, versions, onPreview, onDeleted, onRenamed }: { drop: Drop; me: User; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onDeleted: () => void; onRenamed: (slug: string) => void }) {
   const retention = useUpdateRetention(drop.slug)
   const toast = useToast()
   const deploy = useDeploy()
-  const [sheet, setSheet] = useState(false)
   const administer = canAdminister(drop, me)
   // This drop's upload, if one is on its way: the row while it is in flight, the outcome card after.
   const inFlight = deploy.phase.name === 'zipping' || deploy.phase.name === 'uploading' || deploy.phase.name === 'publishing'
@@ -76,13 +74,14 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           />
         </section>
         <DataSection drop={drop} instance={instance} />
+        <section data-section="address" aria-labelledby="address-heading" className="space-y-2">
+          <h3 id="address-heading" className="text-base font-semibold">
+            Address
+          </h3>
+          <RenameForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
+        </section>
+        {administer && <DeleteSection key={drop.slug} drop={drop} instance={instance} versions={versions} onDeleted={onDeleted} />}
       </div>
-      <div className="flex items-center justify-between gap-2 border-t bg-subtle px-4 py-3 text-xs text-muted-foreground">
-        <Button variant="ghost" size="sm" onClick={() => setSheet(true)}>
-          Change address or delete…
-        </Button>
-      </div>
-      <SettingsSheet drop={drop} me={me} instance={instance} open={sheet} onOpenChange={setSheet} onDeleted={onDeleted} onRenamed={onRenamed} />
     </div>
   )
 }

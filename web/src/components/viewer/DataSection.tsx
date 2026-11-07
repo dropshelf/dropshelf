@@ -1,7 +1,12 @@
-import { useEffect, useRef } from 'react'
+import { ChevronRight, Database, File as FileIcon, Plug } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { useDropQueries } from '../../api/connectors'
+import { useDropDB, useDropFiles } from '../../api/queries'
 import type { Drop, DropQuery, Instance } from '../../api/types'
+import DataCard from '../drop/DataCard'
+import FilesCard from '../drop/FilesCard'
+import { filesSummary, savedSummary } from '../../lib/dataSummary'
 import { listWords, plural } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -30,19 +35,104 @@ function underWords(q: DropQuery): string {
   return `Runs under: ${listWords(q.boundTo.map((r) => (r.kind === 'everyone' ? 'Everyone' : (r.value ?? ''))))}`
 }
 
+type Kind = 'saved' | 'files' | 'src'
+
 /**
- * DataSection is the last section of a drop's Settings (design connectors.md, Data section): the
- * live version's queries, read only, with what each runs under and why one that is not running is
- * not. The drop's managers see a blocked query's reason; the admins' notes never show here. It is
- * absent when connectors are off, nothing is live, or the live version has no queries. A
- * notification opens it at #query-<name>, ringing that query.
+ * Row is one kind of data as a summary row (design/components/drop-viewer.md, Settings 5): a tile with
+ * the kind's icon, its name and a one-line summary, and a chevron. It is collapsed by default and
+ * opens in place; the body mounts only while open, so a closed row costs nothing past its summary.
+ */
+function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: Kind; icon: ReactNode; title: string; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
+  const id = `data-${kind}`
+  return (
+    <div className="overflow-hidden rounded-card border">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-card px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
+        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', files: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
+          {icon}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">{title}</span>
+          <span className="block truncate text-xs text-muted-foreground">{summary}</span>
+        </span>
+        <ChevronRight aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
+      </button>
+      <div id={id} hidden={!open} className="px-3 pb-3">
+        {open && children}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * DataSection is Settings 5, Data (design/components/drop-viewer.md, design system 1.16.0): one
+ * heading for everything the drop keeps or reads, and one collapsed summary row per kind that
+ * applies. Saved data is the drop database, when the instance has it on; Uploaded files, when file
+ * uploads are on; Connected sources, the live version's queries, when connectors are on and there
+ * are some. With none of them the section is absent. A notification opens it at #query-<name>,
+ * which opens Connected sources and rings that query.
  */
 export default function DataSection({ drop, instance }: { drop: Drop; instance: Instance }) {
   const location = useLocation()
-  const on = instance.platform?.connectors?.enabled === true && drop.currentDeploy !== null
-  const queries = useDropQueries(drop.slug, on)
+  const limits = instance.platform?.db?.enabled ? instance.platform.db.limits : undefined
+  const filesOn = instance.platform?.files?.enabled === true
+  const srcOn = instance.platform?.connectors?.enabled === true && drop.currentDeploy !== null
+  const db = useDropDB(drop.slug, !!limits)
+  const files = useDropFiles(drop.slug, filesOn)
+  const queries = useDropQueries(drop.slug, srcOn)
   const asked = /^#query-(.+)$/.exec(location.hash)?.[1]
   const wanted = asked ? safeDecode(asked) : undefined
+  const [open, setOpen] = useState<Partial<Record<Kind, boolean>>>({})
+  const isOpen = (k: Kind) => open[k] ?? (k === 'src' && !!wanted)
+  const toggle = (k: Kind) => setOpen({ ...open, [k]: !isOpen(k) })
+
+  const srcList = queries.data ?? []
+  const showSrc = srcOn && (queries.isPending || queries.isError || srcList.length > 0)
+  if (!limits && !filesOn && !showSrc) return null
+
+  const waiting = srcList.filter((q) => q.state === 'pending').length
+  const blocked = srcList.filter((q) => q.state === 'blocked').length
+  return (
+    <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className="space-y-2 outline-none">
+      <h3 id="data-heading" className="text-base font-semibold">
+        Data
+      </h3>
+      <p className="text-xs text-muted-foreground">What this drop saves, the files people upload to it, and what it reads from connected sources.</p>
+      <div className="space-y-2">
+        {limits && (
+          <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}
+            summary={db.isPending ? 'Loading' : db.isError ? 'Could not be loaded' : savedSummary(db.data, limits)}>
+            <DataCard drop={drop} />
+          </Row>
+        )}
+        {filesOn && (
+          <Row kind="files" icon={<FileIcon />} title="Uploaded files" open={isOpen('files')} onToggle={() => toggle('files')}
+            summary={files.isPending ? 'Loading' : files.isError ? 'Could not be loaded' : filesSummary(files.data.pages, files.hasNextPage)}>
+            <FilesCard drop={drop} />
+          </Row>
+        )}
+        {showSrc && (
+          <Row kind="src" icon={<Plug />} title="Connected sources" open={isOpen('src')} onToggle={() => toggle('src')}
+            summary={queries.isPending ? 'Loading' : queries.isError ? 'Could not be loaded' : (
+              <>
+                {plural(srcList.length, 'query', 'queries')}
+                {waiting > 0 && ` · ${waiting} waiting for an admin`}
+                {blocked > 0 && <span className="text-danger">{` · ${blocked} blocked`}</span>}
+              </>
+            )}>
+            <QueryList drop={drop} queries={queries} wanted={wanted} />
+          </Row>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * QueryList is the body of the Connected sources row (design connectors.md, Data section): the live
+ * version's queries, read only, with what each runs under and why one that is not running is not.
+ * The drop's managers see a blocked query's reason; the admins' notes never show here.
+ */
+function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<typeof useDropQueries>; wanted?: string }) {
   const ringRef = useRef<HTMLLIElement>(null)
   // The ringed query comes into view once the list has loaded, as a comment a notification opened does.
   useEffect(() => {
@@ -50,38 +140,37 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
     ringRef.current.scrollIntoView?.({ block: 'center' })
     ringRef.current.focus({ preventScroll: true })
   }, [queries.data, wanted])
-  if (!on) return null
+  const version = drop.currentDeploy?.version
 
   if (queries.isPending) {
     return (
-      <Shell version={drop.currentDeploy?.version}>
+      <>
         <p role="status" className="sr-only">
           Loading queries
         </p>
         <div aria-hidden="true" className="h-12 rounded-md bg-muted" />
-      </Shell>
+      </>
     )
   }
   if (queries.isError) {
     return (
-      <Shell version={drop.currentDeploy?.version}>
+      <div className="space-y-2">
         <p className="text-sm text-danger">The queries could not be loaded.</p>
         <Button size="sm" variant="outline" onClick={() => void queries.refetch()}>
           Try again
         </Button>
-      </Shell>
+      </div>
     )
   }
   const list = queries.data
-  if (list.length === 0) return null
   return (
-    <Shell version={drop.currentDeploy?.version}>
+    <div className="space-y-2">
       {wanted && !list.some((q) => q.name === wanted) && <p className="text-sm text-muted-foreground">That query is no longer in the live version.</p>}
-      <ul className="divide-y rounded-md border">
+      <ul aria-label="Queries" className="divide-y">
         {list.map((q) => {
           const ringed = q.name === wanted
           return (
-            <li ref={ringed ? ringRef : undefined} key={q.name} id={`query-${q.name}`} data-ringed={ringed || undefined} tabIndex={ringed ? -1 : undefined} className={cn('space-y-0.5 px-3 py-2 outline-none', ringed && 'outline-2 -outline-offset-2 outline-ring')}>
+            <li ref={ringed ? ringRef : undefined} key={q.name} id={`query-${q.name}`} data-ringed={ringed || undefined} tabIndex={ringed ? -1 : undefined} className={cn('space-y-0.5 rounded-sm py-2 outline-none', ringed && 'px-2 outline-2 -outline-offset-2 outline-ring')}>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-[13px] font-semibold">{q.name}</span>
                 <StateChip state={q.state} />
@@ -93,7 +182,8 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
           )
         })}
       </ul>
-    </Shell>
+      <p className="text-xs text-muted-foreground">{`The queries of the live version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
+    </div>
   )
 }
 
@@ -125,18 +215,6 @@ function StateLine({ q }: { q: DropQuery }) {
     default:
       return null
   }
-}
-
-function Shell({ version, children }: { version?: number; children: React.ReactNode }) {
-  return (
-    <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className="space-y-2 outline-none">
-      <h3 id="data-heading" className="text-sm font-semibold">
-        Data
-      </h3>
-      <p className="text-xs text-muted-foreground">{`The queries of the live version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
-      {children}
-    </section>
-  )
 }
 
 function safeDecode(s: string): string | undefined {

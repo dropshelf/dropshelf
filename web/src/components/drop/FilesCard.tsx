@@ -1,9 +1,10 @@
-import { useId, useRef, useState } from 'react'
+import { ExternalLink, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
 import { detailOf } from '../../api/client'
 import { useDeleteDropFile, useDropFiles, useUser } from '../../api/queries'
 import type { Drop, DropFile } from '../../api/types'
 import { relative } from '../../lib/expiry'
-import { formatBytes as bytes, formatCount } from '../../lib/format'
+import { formatBytes as bytes } from '../../lib/format'
 import Button from '../ui/Button'
 import Dialog from '../ui/Dialog'
 
@@ -13,70 +14,87 @@ function Uploader({ id }: { id: string }) {
   return <>{user.data?.name || user.data?.email || id}</>
 }
 
+// The first files shown before "Show all": enough to recognise the drop's, few enough to keep
+// Settings short.
+const FIRST = 5
+
 /**
- * FilesCard is the view of a drop's uploaded files for those who can edit it (design 2026-10-04
- * section 19): usage against the drop's cap, a row per file with an open link on the drop's own
- * address, and a delete behind a confirmation. The page renders it only when the instance enables
- * file uploads and the reader can edit the drop.
+ * FilesCard is the body of the Uploaded files row (design 2026-10-04 section 19, and drop-viewer.md,
+ * Settings 5): a meter of the drop's file storage, then a row per file, newest first, with Open on
+ * the drop's own address and Delete behind a confirmation. The first five show, then Show all, and
+ * Load more past a page. Settings renders it only when the instance enables file uploads.
  */
 export default function FilesCard({ drop }: { drop: Drop }) {
-  const id = useId()
   const files = useDropFiles(drop.slug)
   const del = useDeleteDropFile(drop.slug)
   const [deleting, setDeleting] = useState<DropFile | null>(null)
+  const [all, setAll] = useState(false)
   // Where focus goes when the deleted row's button is gone.
-  const heading = useRef<HTMLHeadingElement>(null)
+  const list = useRef<HTMLUListElement>(null)
 
-  if (files.isPending) return <p role="status" className="text-muted-foreground">Loading files</p>
-  if (files.isError) return <p role="alert" className="text-danger">The drop's files could not be loaded. {detailOf(files.error)}</p>
+  if (files.isPending) return <p role="status" className="text-sm text-muted-foreground">Loading files</p>
+  if (files.isError) return <p role="alert" className="text-sm text-danger">The drop's files could not be loaded. {detailOf(files.error)}</p>
   const pages = files.data.pages
   const items = pages.flatMap((p) => p.items)
   const usage = pages[0].usage
+  const shown = all ? items : items.slice(0, FIRST)
   const now = new Date()
   return (
-    <section aria-labelledby={`${id}-heading`} className="space-y-3">
-      <h2 id={`${id}-heading`} ref={heading} tabIndex={-1} className="text-lg font-semibold">Files</h2>
-      <p className="text-sm text-muted-foreground">
-        {files.hasNextPage ? `${items.length}+ files` : formatCount(items.length, 'file')}, {bytes(usage.usedBytes)} of {bytes(usage.maxBytes)}. A file is at most {bytes(usage.maxFileBytes)}.
-      </p>
-      <div role="progressbar" aria-label="Files storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes}
-        className="h-2 w-full overflow-hidden rounded bg-border/60">
-        <div className="h-full bg-primary" style={{ width: `${Math.min(100, usage.maxBytes > 0 ? (usage.usedBytes / usage.maxBytes) * 100 : 0)}%` }} />
+    <div>
+      <div role="progressbar" aria-label="Files storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes} className="mt-0.5 mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+        <div className="h-full bg-emph" style={{ width: `${Math.min(100, usage.maxBytes > 0 ? (usage.usedBytes / usage.maxBytes) * 100 : 0)}%` }} />
       </div>
+      <p className="mb-1 text-xs text-muted-foreground">A file is at most {bytes(usage.maxFileBytes)}.</p>
       {items.length === 0 ? (
-        <p className="text-sm">No files yet. A page uploads one with <code>dropshelf.files.upload(file)</code>.</p>
+        <p className="text-xs text-muted-foreground">
+          No files yet. A page uploads one with <code>dropshelf.files.upload(file)</code>.
+        </p>
       ) : (
-        <table className="w-full text-sm">
-          <thead><tr><th className="text-left">Name</th><th className="text-left">Uploaded by</th><th className="text-right">Size</th><th className="text-left">Uploaded</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>
-            {items.map((f) => (
-              <tr key={f.id}>
-                <td className="break-all">{f.name}</td>
-                <td><Uploader id={f.createdBy} /></td>
-                <td className="text-right">{bytes(f.size)}</td>
-                <td>{relative(new Date(f.createdAt), now)}</td>
-                <td className="text-right space-x-2">
-                  <a className="text-brand underline" href={drop.url + f.url} target="_blank" rel="noreferrer" aria-label={`Open ${f.name}`}>Open</a>
-                  <Button variant="outline" aria-label={`Delete ${f.name}`} onClick={() => { del.reset(); setDeleting(f) }}>Delete</Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul ref={list} tabIndex={-1} aria-label="Uploaded files" className="outline-none">
+          {shown.map((f) => (
+            <li key={f.id} aria-label={f.name} className="flex min-h-10 items-center gap-2.5 border-t py-1.5 first:border-t-0">
+              <span className="min-w-0 flex-1">
+                <b className="block truncate text-label font-semibold">{f.name}</b>
+                <span className="block truncate text-xs text-muted-foreground">
+                  {bytes(f.size)} · <Uploader id={f.createdBy} /> · {relative(new Date(f.createdAt), now)}
+                </span>
+              </span>
+              <a
+                href={drop.url + f.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Open ${f.name}`}
+                title="Open"
+                className="grid size-7 shrink-0 place-items-center rounded-sm border border-input bg-card hover:border-input-hover hover:bg-subtle focus-ring"
+              >
+                <ExternalLink aria-hidden="true" className="size-3.5" />
+              </a>
+              <Button variant="outline" size="sm" aria-label={`Delete ${f.name}`} title="Delete" className="w-7 px-0" onClick={() => { del.reset(); setDeleting(f) }}>
+                <Trash2 aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
-      {files.hasNextPage && (
-        <Button variant="outline" onClick={() => void files.fetchNextPage()} disabled={files.isFetchingNextPage}>Load more</Button>
+      {items.length > FIRST && (
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs font-semibold text-brand underline-offset-2 hover:underline focus-ring">
+          {all ? 'Show fewer' : `Show all ${files.hasNextPage ? `${items.length}+` : items.length} files`}
+        </button>
       )}
+      {(all || items.length <= FIRST) && files.hasNextPage && (
+        <Button variant="outline" size="sm" className="mt-2 ml-2" onClick={() => void files.fetchNextPage()} loading={files.isFetchingNextPage}>Load more</Button>
+      )}
+      {del.isError && !deleting && <p role="alert" className="mt-2 text-sm text-danger">{detailOf(del.error)}</p>}
       {deleting && (
-        <Dialog title={`Delete ${deleting.name}`} open onOpenChange={(o) => { if (!o) setDeleting(null) }} fallbackFocus={heading}>
+        <Dialog title={`Delete ${deleting.name}`} open onOpenChange={(o) => { if (!o) setDeleting(null) }} fallbackFocus={list}>
           <p>This deletes {deleting.name} ({bytes(deleting.size)}) from the drop. Pages that show it will find it gone. There is no undo.</p>
           {del.isError && <p role="alert" className="text-danger">{detailOf(del.error)}</p>}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
-            <Button onClick={() => del.mutate(deleting.id, { onSuccess: () => setDeleting(null) })} disabled={del.isPending}>Delete</Button>
+            <Button variant="danger" onClick={() => del.mutate(deleting.id, { onSuccess: () => setDeleting(null), onError: () => setDeleting(null) })} loading={del.isPending}>Delete</Button>
           </div>
         </Dialog>
       )}
-    </section>
+    </div>
   )
 }
