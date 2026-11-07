@@ -69,7 +69,7 @@ export default function VersionList({
   return (
     <section aria-labelledby="versions-heading" className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="versions-heading" className="text-sm font-semibold">
+        <h2 id="versions-heading" className="text-base font-semibold">
           Versions
         </h2>
         {onNewVersion && (

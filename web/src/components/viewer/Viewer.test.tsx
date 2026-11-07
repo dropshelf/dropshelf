@@ -47,7 +47,7 @@ const other = mkDrop('other')
 
 type Call = { method: string; url: string; body?: Record<string, unknown> }
 
-function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; people?: Person[]; comments?: unknown[]; holdPost?: Promise<void> } = {}) {
+function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; people?: Person[]; comments?: unknown[]; holdPost?: Promise<void>; mentionable?: unknown[] } = {}) {
   const calls: Call[] = []
   const drops = new Map((opts.drops ?? [lunch, other]).map((d) => [d.slug, d]))
   let versions = opts.versions ?? [liveV, oldV]
@@ -77,7 +77,13 @@ function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; peop
       if (rest === '/comments') return json({ items: opts.comments ?? [] })
       if (rest === '/like') return new Response(null, { status: 204 })
       if (rest === '/deploys') return json({ items: versions })
+      if (rest === '/people' && method === 'POST') {
+        const added = { email: body.email, role: body.role ?? 'viewer', user: null, addedAt: '2026-11-07T00:00:00Z' }
+        people.push(added)
+        return json(added)
+      }
       if (rest === '/people') return json({ items: people })
+      if (rest === '/mentionable') return json({ items: opts.mentionable ?? [] })
       const publish = rest.match(/^\/deploys\/([^/]+)\/publish$/)
       if (publish && method === 'POST') {
         versions = versions.map((v) => (v.id === publish[1] ? { ...v, live: true, status: 'live' } : v.live ? { ...v, live: false, status: 'superseded' } : v))
@@ -230,13 +236,15 @@ test('#versions lands on Settings with the versions in view, and New version… 
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D2/publish'))).toBe(true))
 })
 
-test('Settings: Keep online saves on change, Who can see it patches the visibility, and the footer opens the sheet', async () => {
+test('Settings: Online availability saves on change, Who can view patches the visibility, and the footer opens the sheet', async () => {
   const calls = server()
   mount('/drops/lunch#settings')
   const d = await dialog()
-  await userEvent.click(await within(d).findByRole('radio', { name: '1 week' }))
+  const keep = await within(d).findByRole('group', { name: /^Keep online for/ })
+  await userEvent.click(within(keep).getByRole('radio', { name: '1 week' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.retention === '7d')).toBe(true))
-  await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Who can open it' }), 'restricted')
+  expect(await within(keep).findByText(/^Goes offline: /)).toBeInTheDocument()
+  await userEvent.click(within(d).getByRole('radio', { name: 'Restricted' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
   await userEvent.click(within(d).getByRole('button', { name: 'Change address or delete…' }))
   const sheet = await screen.findByRole('dialog', { name: 'Settings for lunch' })
@@ -334,20 +342,65 @@ test('a drop without a name shows its address, and a colleague gets no pencil', 
   expect(within(d).queryByText(/No description yet/)).not.toBeInTheDocument()
 })
 
-// Private (design 2026-10-18 section 4): a third choice in Who can open it, the people list greyed
-// under one sentence while it is private, and the header saying Private.
-test('Who can open it offers Private, and a private drop greys its people list under the sentence', async () => {
+// Who can view (design system 1.15.0): Private, Restricted and Public, in that order. Private shows
+// nothing more; sharing it brings back the invite field and the people, kept all along.
+test('Who can view runs Private, Restricted, Public, and a private drop shows no invite field or people', async () => {
   const calls = server({ drops: [mkDrop('lunch', { visibility: 'private' }), other], people: [{ email: 'bob@example.com', role: 'viewer', user: bob, addedAt: '2026-10-01T00:00:00Z' }] })
   mount('/drops/lunch#settings')
   const d = await dialog()
-  expect(within(d).getByText(/Private/)).toBeInTheDocument()
-  const who = within(d).getByRole('combobox', { name: 'Who can open it' })
-  expect(who).toHaveValue('private')
-  expect(within(who).getByRole('option', { name: 'Only you' })).toBeInTheDocument()
-  expect(await within(d).findByText('Nobody on this list can open it while the drop is private.')).toBeInTheDocument()
-  expect(within(d).getByRole('list', { name: 'People' })).toHaveAttribute('data-private', 'true')
-  await userEvent.selectOptions(who, 'restricted')
+  const who = await within(d).findByRole('group', { name: 'Who can view' })
+  expect(within(who).getAllByRole('radio').map((r) => r.closest('label')?.textContent)).toEqual(['Private', 'Restricted', 'Public'])
+  expect(within(who).getByRole('radio', { name: 'Private' })).toBeChecked()
+  expect(within(d).queryByRole('combobox', { name: /Emails to invite/ })).not.toBeInTheDocument()
+  expect(within(d).queryByRole('list', { name: 'People with access' })).not.toBeInTheDocument()
+  await userEvent.click(within(who).getByRole('radio', { name: 'Restricted' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
+  expect(await within(d).findByRole('combobox', { name: /Emails to invite/ })).toBeInTheDocument()
+  expect(within(within(d).getByRole('list', { name: 'People with access' })).getByRole('combobox', { name: 'Access for bob@example.com' })).toHaveValue('viewer')
+})
+
+// The invite field: the role menu comes in with the first letter, colleagues are suggested as you
+// type, Invite waits until every entry is an address, and each one is added with the chosen role.
+test('the invite field suggests colleagues, waits for valid addresses, and adds each with its role', async () => {
+  const kari = { id: 'K', name: 'Kari Nordmann', email: 'kari@example.com' }
+  const calls = server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other], mentionable: [kari] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
+  const invite = within(d).getByRole('button', { name: 'Invite' })
+  expect(invite).toBeDisabled()
+  expect(within(d).queryByRole('combobox', { name: 'Access for the people you invite' })).not.toBeInTheDocument()
+  await userEvent.type(field, 'ka')
+  expect(within(d).getByRole('combobox', { name: 'Access for the people you invite' })).toHaveValue('viewer')
+  await userEvent.click(await within(d).findByRole('option', { name: /Kari Nordmann/ }))
+  // A picked colleague becomes a pill with its own remove button, and the field is free again.
+  const pills = within(d).getByRole('list', { name: 'Addresses to invite' })
+  expect(within(pills).getByRole('button', { name: 'Remove kari@example.com' })).toBeInTheDocument()
+  expect(field).toHaveValue('')
+  await userEvent.type(field, 'oops')
+  expect(invite).toBeDisabled()
+  await userEvent.type(field, '{Backspace}{Backspace}{Backspace}{Backspace}ola@example.com')
+  await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Access for the people you invite' }), 'editor')
+  await userEvent.click(invite)
+  await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/people').map((c) => c.body)).toEqual([{ email: 'kari@example.com', role: 'editor' }, { email: 'ola@example.com', role: 'editor' }]))
+  await waitFor(() => expect(field).toHaveValue(''))
+})
+
+test('a comma turns an entry into a pill, a wrong one blocks Invite until its pill is removed', async () => {
+  server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
+  const invite = within(d).getByRole('button', { name: 'Invite' })
+  await userEvent.type(field, 'ola@example.com, nope,')
+  const pills = within(d).getByRole('list', { name: 'Addresses to invite' })
+  expect(within(pills).getAllByRole('listitem').map((li) => li.textContent).filter(Boolean)).toEqual(['ola@example.com', 'nope'])
+  expect(invite).toBeDisabled()
+  await userEvent.click(within(pills).getByRole('button', { name: 'Remove nope' }))
+  expect(invite).toBeEnabled()
+  // Backspace in an empty field takes the last pill back out.
+  await userEvent.type(field, '{Backspace}')
+  expect(within(pills).queryByRole('button', { name: 'Remove ola@example.com' })).not.toBeInTheDocument()
 })
 
 // Escape in the reply box closes the box, not the viewer: the dialog's own Escape would otherwise

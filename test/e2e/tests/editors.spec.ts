@@ -29,16 +29,17 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
 
     await page.goto(`/drops/${slug}#settings`)
     const owner = viewer(page, slug)
-    const visibility = owner.getByRole('combobox', { name: 'Who can open it' })
+    // Who can view is three chips, each an sr-only radio inside its label, which takes the pointer.
+    const restricted = owner.getByRole('group', { name: 'Who can view' }).getByRole('radio', { name: 'Restricted' })
     const saved = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'PATCH')
-    await visibility.selectOption('restricted')
+    await restricted.locator('..').click()
     expect((await saved).status()).toBe(200)
-    await expect(visibility).toHaveValue('restricted')
-    await owner.getByRole('textbox', { name: 'Invite by email' }).fill('user@example.com')
-    await owner.getByRole('combobox', { name: 'Role for the invite' }).selectOption('editor')
-    await owner.getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(restricted).toBeChecked()
+    await owner.getByRole('combobox', { name: /Emails to invite/ }).fill('user@example.com')
+    await owner.getByRole('combobox', { name: 'Access for the people you invite' }).selectOption('editor')
+    await owner.getByRole('button', { name: 'Invite', exact: true }).click()
     const row = owner.getByRole('listitem', { name: 'user@example.com' })
-    await expect(row.getByRole('combobox', { name: 'Role of user@example.com' })).toHaveValue('editor')
+    await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('editor')
 
     const editorContext = await browser.newContext()
     const editor = await editorContext.newPage()
@@ -50,9 +51,9 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
       const theirs = viewer(editor, slug)
       await theirs.getByRole('tab', { name: 'Settings' }).click()
       await expect(theirs.getByRole('button', { name: 'New version…' })).toBeVisible()
-      await expect(theirs.getByText('Only the owner changes who can see it.')).toBeVisible()
-      await expect(theirs.getByRole('combobox', { name: 'Who can open it' })).toHaveCount(0)
-      await expect(theirs.getByRole('textbox', { name: 'Invite by email' })).toHaveCount(0)
+      await expect(theirs.getByText('Only the owner changes who can view it.')).toBeVisible()
+      await expect(theirs.getByRole('group', { name: 'Who can view' })).toHaveCount(0)
+      await expect(theirs.getByRole('combobox', { name: /Emails to invite/ })).toHaveCount(0)
 
       await uploadVersion(editor, slug, folderOf(fixtureDir, { 'index.html': '<h1>editor version</h1>' }), 2)
       const live = await editor.request.get(`${url}/`)
@@ -61,8 +62,8 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
 
       // The owner makes them a viewer. The editor's next page load has no Settings tab, so no upload
       // control, and a deploy sent straight to the API from the same session is refused.
-      await row.getByRole('combobox', { name: 'Role of user@example.com' }).selectOption('viewer')
-      await expect(row.getByRole('combobox', { name: 'Role of user@example.com' })).toHaveValue('viewer')
+      await row.getByRole('combobox', { name: 'Access for user@example.com' }).selectOption('viewer')
+      await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('viewer')
       await editor.goto(`/drops/${slug}`)
       await expect(theirs.getByRole('tab', { name: 'Overview' })).toBeVisible()
       await expect(theirs.getByRole('tab', { name: 'Settings' })).toHaveCount(0)

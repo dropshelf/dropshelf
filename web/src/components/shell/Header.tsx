@@ -5,10 +5,10 @@ import Tooltip from '../ui/Tooltip'
 import NotificationBell from './NotificationBell'
 
 /**
- * Header is the sticky 64px bar over the page: the sidebar trigger, a rule, the breadcrumb, and on
- * the right the notification bell and whatever the shell slots in (the Connect button). The theme
- * choice lives in the account menu. Under 768px the
- * trigger opens the sheet instead of collapsing the rail.
+ * Header is the sticky 64px bar over the page: the sidebar trigger on phones, a rule, the breadcrumb,
+ * and on the right the notification bell and whatever the shell slots in (the Connect button). The
+ * theme choice lives in the account menu. From 768px up the sidebar's own notch is its toggle, so the
+ * trigger here is for the phone sheet alone (design system 1.15.0).
  */
 export default function Header({ crumbs, right }: { crumbs: string[]; right?: ReactNode }) {
   const { open, toggle, setMobileOpen } = useSidebar()
@@ -26,12 +26,12 @@ export default function Header({ crumbs, right }: { crumbs: string[]; right?: Re
             if (typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches) setMobileOpen(true)
             else toggle()
           }}
-          className="grid size-9 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring"
+          className="grid size-9 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring md:hidden"
         >
           <PanelLeft aria-hidden="true" className="size-4" />
         </button>
       </Tooltip>
-      <div role="none" className="hidden h-5 w-px shrink-0 bg-border sm:block" />
+      <div role="none" className="hidden h-5 w-px shrink-0 bg-border sm:block md:hidden" />
       <nav aria-label="Breadcrumb" className="hidden min-w-0 sm:block">
         <ol className="flex items-center gap-1.5 text-sm text-muted-foreground">
           {crumbs.map((c, i) => (

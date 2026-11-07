@@ -39,11 +39,11 @@ test.describe.serial('deploy lifecycle', () => {
     expect(await drop.evaluate(() => document.body.dataset.loaded)).toBe('true')
     await drop.close()
 
-    // A day of retention, as asked for in the dialog: Keep online says so, and counts it from now.
+    // A day of retention, as asked for in the dialog: Online availability says so, and when it goes offline.
     await v.getByRole('tab', { name: 'Settings' }).click()
-    const keep = v.getByRole('group', { name: 'Counted from today' })
+    const keep = v.getByRole('group', { name: /^Keep online for/ })
     await expect(keep.getByRole('radio', { name: '1 day', exact: true })).toBeChecked()
-    await expect(keep).toContainText('Online until')
+    await expect(keep).toContainText('Goes offline:')
   })
 
   test('a new version keeps the address', async ({ page }) => {
@@ -60,14 +60,14 @@ test.describe.serial('deploy lifecycle', () => {
   test('extend retention to forever', async ({ page }) => {
     await login(page, 'admin@example.com')
     await page.goto(`/drops/${slug}#keep`)
-    const keep = viewer(page, slug).getByRole('group', { name: 'Counted from today' })
+    const keep = viewer(page, slug).getByRole('group', { name: /^Keep online for/ })
     const saved = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'PATCH')
     await pickRetention(keep, 'Forever')
     expect((await saved).ok()).toBe(true)
     await expect(keep).toContainText('Stays online until you delete it')
     // What the server kept, rather than what the control shows: a fresh read of the drop says forever.
     await page.reload()
-    await expect(viewer(page, slug).getByRole('group', { name: 'Counted from today' }).getByRole('radio', { name: 'Forever' })).toBeChecked()
+    await expect(viewer(page, slug).getByRole('group', { name: /^Keep online for/ }).getByRole('radio', { name: 'Forever' })).toBeChecked()
   })
 
   test('delete, then the drop answers with the branded 404', async ({ page }) => {

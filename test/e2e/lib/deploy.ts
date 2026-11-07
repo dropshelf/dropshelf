@@ -3,7 +3,7 @@ import { dropURL } from './urls'
 
 /**
  * pickRetention chooses one of the retention selector's chips, wherever the selector is: the deploy
- * dialog's optional settings or Keep online in the viewer's Settings tab.
+ * dialog's optional settings or Online availability in the viewer's Settings tab.
  *
  * The radio carries the accessible name and is the thing to assert on, but it is sr-only, so the
  * label drawn around it is what takes the pointer. Clicking the label is what a person does, and

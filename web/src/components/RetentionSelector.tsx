@@ -1,8 +1,20 @@
 import { useId, useState } from 'react'
 import type { Instance } from '../api/types'
-import { dateFormat, daysOf, expiryFrom, keepLabel, parseRetention } from '../lib/retention'
+import { dateFormat, daysOf, expiryFrom, keepLabel, offlineAt, parseRetention } from '../lib/retention'
+import { cn } from './ui/cn'
 
-type Props = { value: string; onChange: (v: string) => void; rules: Instance['retention']; from?: Date; idPrefix?: string; legend?: string }
+type Props = {
+  value: string
+  onChange: (v: string) => void
+  rules: Instance['retention']
+  from?: Date
+  idPrefix?: string
+  legend?: string
+  /** note follows the legend in muted text: "(Counted from today)". */
+  note?: string
+  /** tiles is the viewer's Online availability (design system 1.15.0); chips the dialogs' row. */
+  variant?: 'chips' | 'tiles'
+}
 
 // Which control the reader is using. The value alone cannot say: 7 days typed into the custom field
 // is the same "7d" as the 7 days chip, and the field has to stay open while it is being typed into.
@@ -13,6 +25,11 @@ type Mode = 'preset' | 'custom' | 'forever'
 // input's own focus, because an sr-only control cannot show one of its own. The design's radio chip.
 const chip =
   'inline-flex h-8 cursor-pointer items-center rounded-full border border-input bg-card px-3 text-sm text-foreground hover:border-input-hover has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring'
+
+// The viewer's tiles: 40px, an 8px radius, muted text; the current length takes the brand border,
+// doubled with an inset ring, the soft fill and semibold brand text.
+const tile =
+  'flex h-10 cursor-pointer items-center justify-center rounded-lg border border-input bg-card px-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:border-input-hover hover:text-foreground has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand has-[:checked]:ring-1 has-[:checked]:ring-brand has-[:checked]:ring-inset has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none'
 
 /**
  * RetentionSelector is one radio group: the instance's presets, Custom with a days field bounded by
@@ -25,7 +42,7 @@ const chip =
  * dialog is previewing a change about to happen. `from` stays a prop so a test can fix the clock; no
  * screen passes it.
  */
-export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix, legend = 'Keep the drop for' }: Props) {
+export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix, legend = 'Keep the drop for', note, variant = 'chips' }: Props) {
   const generated = useId()
   const name = `${idPrefix ?? generated}-retention`
   const daysId = `${name}-days`
@@ -103,7 +120,40 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
 
   const policy = parseRetention(value)
   const expiry = expiryFrom(policy, from)
-  const preview = policy.kind === 'forever' ? 'Stays online until you delete it' : expiry ? `Online until ${dateFormat.format(expiry)}` : ''
+  const tiles = variant === 'tiles'
+  const preview = policy.kind === 'forever' ? 'Stays online until you delete it' : expiry ? (tiles ? `Goes offline: ${offlineAt(expiry)}` : `Online until ${dateFormat.format(expiry)}`) : ''
+  const radio = (key: string, text: string, checked: boolean, pick: () => void) => (
+    <label key={key} className={tiles ? tile : chip}>
+      <input type="radio" name={name} className="sr-only" checked={checked} onChange={pick} aria-label={text} />
+      {text}
+    </label>
+  )
+
+  if (tiles) {
+    // The presets in a row of four (two by two in a narrow panel), then Forever and Custom under them.
+    return (
+      <fieldset className="@container">
+        <legend className="mb-2 text-sm text-foreground">
+          <b className="font-semibold">{legend}</b>
+          {note && <span className="text-muted-foreground"> {note}</span>}
+        </legend>
+        <div className="grid grid-cols-4 gap-2 @max-[330px]:grid-cols-2">{rules.presets.map((p) => radio(p, keepLabel(p), mode === 'preset' && value === p, () => pickPreset(p)))}</div>
+        <div className="mt-2 flex flex-wrap gap-2 [&>label]:min-w-24">
+          {rules.allowForever && radio('forever', 'Forever', mode === 'forever', pickForever)}
+          {radio('custom', 'Custom', mode === 'custom', pickCustom)}
+        </div>
+        {mode === 'custom' && (
+          <p className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+            <label htmlFor={daysId} className="font-medium">Days</label>
+            <input id={daysId} type="number" inputMode="numeric" min={1} max={max} value={days} onChange={(e) => changeDays(e.target.value)} aria-describedby={hintId} className="h-9 w-24 rounded-sm border border-input bg-card px-2 text-sm focus-ring" />
+            <span id={hintId} className="text-muted-foreground">{`1 to ${max}, the most this instance allows`}</span>
+          </p>
+        )}
+        {/* Always rendered: a live region has to be in the page before its text changes. */}
+        <p className={cn('mt-3 text-sm font-semibold text-brand', preview && 'rounded-lg border border-accent-line bg-accent-soft px-3 py-2.5')} aria-live="polite">{preview}</p>
+      </fieldset>
+    )
+  }
 
   return (
     <fieldset className="space-y-2">

@@ -93,6 +93,19 @@ export function lifetimeLabel(ttl: string): string {
 // renders the reader's, which is the only one they can check a deadline against.
 export const dateFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
+const offlineDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+const offlineTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
+
+/**
+ * offlineAt is when a drop goes offline in the viewer's Online availability: "Wed 28 Oct 2026 at
+ * 08:00 CET", in the reader's own time zone, named, so the time is never ambiguous.
+ */
+export function offlineAt(d: Date): string {
+  const parts = offlineTime.formatToParts(d)
+  const get = (t: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === t)?.value ?? ''
+  return `${offlineDay.format(d).replace(/,/g, '')} at ${get('hour')}:${get('minute')} ${get('timeZoneName')}`.trim()
+}
+
 // The design's words for the retention choices: a week, a month, a quarter, a year.
 const keepWords: Record<string, string> = { '1d': '1 day', '7d': '1 week', '30d': '1 month', '90d': '3 months', '365d': '1 year', forever: 'Forever' }
 

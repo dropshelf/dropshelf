@@ -48,10 +48,13 @@ test('clearing both sends empty strings, and a refusal shows under the form', as
   expect(await screen.findByRole('alert')).toHaveTextContent('The name may not be empty here.')
 })
 
-test('a drop without a name starts with empty fields and a count on the description', () => {
+test('a drop without a name starts with empty fields, and the count shows once you type a description', async () => {
   serve(ok)
   renderApp(<NameForm drop={drop('plain')} />)
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('')
-  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('')
-  expect(screen.getByText('0 / 1000')).toBeInTheDocument()
+  const description = screen.getByRole('textbox', { name: 'Description' })
+  expect(description).toHaveValue('')
+  expect(screen.getByText(/characters$/)).not.toBeVisible()
+  await userEvent.type(description, 'Hi')
+  expect(screen.getByText('2 / 1,000 characters')).toBeVisible()
 })

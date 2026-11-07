@@ -64,6 +64,8 @@
   --accent-line: #CCFBF1;
   --subtle: #F8FAFC;
   --pressed: #E2E8F0;
+  --secondary: #F1F5F9;
+  --secondary-line: #CBD5E1;
   --inverse: #0F172A;
   --inverse-foreground: #FFFFFF;
   --inverse-accent: #5EEAD4;
@@ -109,6 +111,8 @@
   --accent-line: #1D4A47;
   --subtle: #1A2537;
   --pressed: #26334A;
+  --secondary: #1E293B;
+  --secondary-line: #334155;
   --inverse: #F1F5F9;
   --inverse-foreground: #0F172A;
   --inverse-accent: #115E59;
@@ -152,6 +156,8 @@
   --color-accent-line: var(--accent-line);
   --color-subtle: var(--subtle);
   --color-pressed: var(--pressed);
+  --color-secondary: var(--secondary);
+  --color-secondary-line: var(--secondary-line);
   --color-inverse: var(--inverse);
   --color-inverse-foreground: var(--inverse-foreground);
   --color-inverse-accent: var(--inverse-accent);

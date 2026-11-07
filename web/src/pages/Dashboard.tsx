@@ -11,6 +11,7 @@ import Toolbar, { type Chip } from '../components/drops/Toolbar'
 import { cardStateOf, type CardState, type OpenWhere } from '../components/drops/state'
 import { PAGES, type PageKey } from '../components/shell/pages'
 import Button from '../components/ui/Button'
+import { cn } from '../components/ui/cn'
 import Dialog from '../components/ui/Dialog'
 import { useDeploy } from '../hooks/useDeploy'
 import { FolderDropProvider } from '../deploy/FolderDropProvider'
@@ -359,8 +360,11 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
 
   return (
     <FolderDropProvider enabled={dropZone || page === 'expiring'} onDrop={(c, target) => deploy.offer(c, target)}>
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
+      {/* Home shows no title or description (design system 1.15.0): the breadcrumb and the sidebar
+          already say where you are, so the drop zone leads the page. The heading and its count stay
+          for screen readers and as the focus target after navigation. */}
+      <div className={cn('mb-4 flex items-start justify-between gap-3', page === 'home' && 'sm:mb-0')}>
+        <div className={cn('min-w-0', page === 'home' && 'sr-only')}>
           {/* The count sits beside the heading, not in it, so the heading's name is the page's. */}
           <div className="flex flex-wrap items-baseline gap-2">
             <h1 tabIndex={-1} className="text-2xl leading-8 font-semibold tracking-[-.01em] outline-none">
@@ -368,7 +372,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
             </h1>
             {!listing.isPending && <span className="text-2xl leading-8 font-medium text-muted-foreground">· {count}</span>}
           </div>
-          {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
+          {subtitle && page !== 'home' && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
         </div>
         {dropZone && (
           <Button variant="outline" size="sm" onClick={deploy.chooseZip} className="shrink-0 sm:hidden">

@@ -7,8 +7,9 @@ import { formatLimit } from '../lib/format'
 import { storageShort, type Meter } from '../lib/usage'
 
 /**
- * DropBar is the slim bar under the title on Your drops (design/components/drop-zone.md): "Drop a
- * folder here, or Choose folder", with the rule in one line on the right. While a folder is dragged
+ * DropBar is the 96px bar under the title on Your drops, and the first thing on Home, which shows no
+ * title (design/components/drop-zone.md, design system 1.15.0): "Drop a folder here, or Choose
+ * folder" centred, with the rule on a line of its own under it. While a folder is dragged
  * over the page it turns solid and says "Drop to put it online". At the drop limit, or with storage
  * full, it becomes the message with one way forward. It is a section, not a button: the whole page
  * is the target, and the button is the button. Hidden on phones, which get "Choose a zip" instead.
@@ -20,31 +21,31 @@ export default function DropBar({ instance, usage, onChoose, onManage }: { insta
     <section
       aria-label="New drop"
       className={cn(
-        'mb-4 hidden min-h-[52px] items-center gap-3 rounded-card border-[1.5px] px-4 py-2 transition-colors duration-[120ms] sm:flex',
+        'mb-4 hidden min-h-24 flex-col items-center justify-center gap-1.5 rounded-card border-[1.5px] p-4 text-center transition-colors duration-[120ms] sm:flex',
         dragging ? 'border-solid border-ring bg-accent-soft' : full ? 'border-solid border-warning-line bg-warning-soft' : 'border-dashed border-input bg-card',
       )}
     >
-      <FolderUp aria-hidden="true" className={cn('size-5 shrink-0', full ? 'text-warning' : 'text-brand')} />
-      {full ? (
-        <>
-          <p className="text-sm font-medium">{full}</p>
-          <Button variant="outline" size="sm" onClick={onManage} className="ml-auto">
-            Choose what to delete
-          </Button>
-        </>
-      ) : dragging ? (
-        <p className="text-sm font-semibold text-brand-strong">Drop to put it online</p>
-      ) : (
-        <>
+      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2">
+        <FolderUp aria-hidden="true" className={cn('size-5 shrink-0', full ? 'text-warning' : 'text-brand')} />
+        {full ? (
+          <>
+            <p className="text-sm font-medium">{full}</p>
+            <Button variant="outline" size="sm" onClick={onManage}>
+              Choose what to delete
+            </Button>
+          </>
+        ) : dragging ? (
+          <p className="text-sm font-semibold text-brand-strong">Drop to put it online</p>
+        ) : (
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
             Drop a folder here, or
             <Button variant="outline" size="sm" onClick={onChoose}>
               Choose folder
             </Button>
           </p>
-          <p className="ml-auto text-xs whitespace-nowrap text-muted-foreground">index.html at the top · up to {formatLimit(instance.limits.maxZipBytes)}</p>
-        </>
-      )}
+        )}
+      </div>
+      {!full && !dragging && <p className="max-w-full truncate text-xs text-muted-foreground">index.html at the top · up to {formatLimit(instance.limits.maxZipBytes)}</p>}
     </section>
   )
 }

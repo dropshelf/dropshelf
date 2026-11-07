@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test } from 'vitest'
 import { SidebarProvider } from './Shell'
@@ -137,4 +137,49 @@ test('the account menu has Theme as a submenu offering Light, Dark and System, a
   expect(localStorage.getItem('od.theme')).toBe('dark')
   document.documentElement.classList.remove('dark')
   localStorage.removeItem('od.theme')
+})
+
+// The toggle is a notch on the sidebar's edge, beside the mark, in every state (design system
+// 1.15.0): its name says what it will do, and it controls the sidebar.
+test('the notch on the sidebar edge collapses and expands it, and names what it will do', async () => {
+  mount('/')
+  const aside = screen.getByRole('complementary', { name: 'Sidebar' })
+  const notch = within(aside).getByRole('button', { name: 'Collapse sidebar' })
+  expect(notch).toHaveAttribute('aria-controls', 'sidebar')
+  expect(notch).toHaveAttribute('aria-expanded', 'true')
+  await userEvent.click(notch)
+  expect(aside).toHaveAttribute('data-state', 'collapsed')
+  const expand = within(aside).getByRole('button', { name: 'Expand sidebar' })
+  expect(expand).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(expand)
+  expect(aside).toHaveAttribute('data-state', 'expanded')
+})
+
+// Peek: resting a mouse pointer on the collapsed rail slides the full sidebar out over the page; the
+// rail keeps its place, Escape sends it back, and the notch pins it open from there.
+test('a mouse resting on the collapsed rail peeks the full sidebar, Escape ends it, and the notch pins it', async () => {
+  localStorage.setItem('od.sidebar', 'false')
+  mount('/')
+  const aside = screen.getByRole('complementary', { name: 'Sidebar' })
+  const wrap = document.getElementById('sidebar')!
+  fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'mouse' })
+  await waitFor(() => expect(wrap).toHaveAttribute('data-peek', 'true'))
+  expect(aside).toHaveAttribute('data-state', 'collapsed')
+  expect(within(aside).getByRole('button', { name: 'Keep sidebar open' })).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.keyboard('{Escape}')
+  expect(wrap).not.toHaveAttribute('data-peek')
+  fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'mouse' })
+  await waitFor(() => expect(wrap).toHaveAttribute('data-peek', 'true'))
+  await userEvent.click(within(aside).getByRole('button', { name: 'Keep sidebar open' }))
+  expect(aside).toHaveAttribute('data-state', 'expanded')
+  expect(wrap).not.toHaveAttribute('data-peek')
+})
+
+test('touch never peeks', async () => {
+  localStorage.setItem('od.sidebar', 'false')
+  mount('/')
+  const aside = screen.getByRole('complementary', { name: 'Sidebar' })
+  fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'touch' })
+  await new Promise((r) => setTimeout(r, 250))
+  expect(document.getElementById('sidebar')).not.toHaveAttribute('data-peek')
 })

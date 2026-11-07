@@ -228,11 +228,22 @@ test('Home has the drop zone bar once the own listing is in', async () => {
   expect(await screen.findByRole('region', { name: 'New drop' })).toBeInTheDocument()
 })
 
-test('Home tells an admin they see every drop', async () => {
+// Home shows no title or description on screen (design system 1.15.0): the drop zone leads the
+// page. The heading stays, visually hidden, for screen readers and as the focus target.
+test('Home keeps its heading for screen readers only, and shows no description', async () => {
   serve({ user: admin, everyone: { '': { items: [theirs('a')] } } })
   renderApp(<Dashboard page="home" />)
-  expect(await screen.findByText(/every drop on this instance/i)).toBeInTheDocument()
+  const heading = await screen.findByRole('heading', { level: 1, name: 'Home' })
+  expect(heading.closest('.sr-only')).not.toBeNull()
+  expect(screen.queryByText(/every drop on this instance/i)).not.toBeInTheDocument()
   expect(screen.queryByText(/made visible to you/)).not.toBeInTheDocument()
+})
+
+test('Your drops keeps its visible title', async () => {
+  serve({})
+  renderApp(<Dashboard page="yours" />)
+  const heading = await screen.findByRole('heading', { level: 1, name: 'Your drops' })
+  expect(heading.closest('.sr-only')).toBeNull()
 })
 
 test('a Private chip narrows Your drops to private ones, and its empty state names it', async () => {

@@ -10,17 +10,16 @@ test('an anonymous visitor is offered sign-in and the API is 401', async ({ page
   expect(res.headers()['content-type']).toContain('application/problem+json')
 })
 
-// An admin's Home is every drop on the instance (design 2026-10-17); a plain member's is not.
-const everyDrop = "Every drop on this instance: yours and everyone else's, restricted ones included."
-
-test("admin's Home is every drop, a plain user's is not, and sign-out works", async ({ page }) => {
-  await login(page, 'admin@example.com')
-  await expect(page.getByText(everyDrop)).toBeVisible()
-  await logout(page)
-  await login(page, 'user@example.com')
-  await expect(page.getByRole('heading', { name: /^Home/ })).toBeVisible()
-  await expect(page.getByText(everyDrop)).toHaveCount(0)
-  await logout(page)
+// Signing in lands on Home for an admin and a plain member alike. Home shows no title or description
+// on screen (design system 1.15.0): the drop zone leads the page, and the heading stays for screen
+// readers, so it is asserted by role rather than by sight.
+test('an admin and a plain member both land on Home, and sign-out works', async ({ page }) => {
+  for (const who of ['admin@example.com', 'user@example.com']) {
+    await login(page, who)
+    await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeAttached()
+    await expect(page.getByRole('region', { name: 'New drop' })).toBeVisible()
+    await logout(page)
+  }
 })
 
 // A drop host sends an anonymous navigation to /auth/login?return_to=<full URL>, which is a server

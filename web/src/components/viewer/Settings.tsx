@@ -17,7 +17,7 @@ import UploadRow from '../../deploy/UploadRow'
 
 /**
  * Settings is the panel's second tab, on drops the reader can edit, in the design's order: Name and
- * description, which share one Save since they are typed; then Keep online, Who can see it and
+ * description, which share one Save since they are typed; then Online availability, Who can view and
  * Versions, each acting at once (the API has one call per setting), so there is no Save bar for the
  * panel, a recorded deviation. The footer offers "Change address or delete…", which opens the full
  * settings sheet.
@@ -35,21 +35,23 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
     <div className="flex min-h-full flex-col">
       <div className="flex-1 space-y-6 p-4">
         <section data-section="name" aria-labelledby="name-heading" className="space-y-2">
-          <h3 id="name-heading" className="text-sm font-semibold">
+          <h3 id="name-heading" className="text-base font-semibold">
             Name and description
           </h3>
           <NameForm key={drop.slug} drop={drop} />
         </section>
         <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="space-y-2 outline-none">
-          <h3 id="keep-heading" className="text-sm font-semibold">
-            Keep online
+          <h3 id="keep-heading" className="text-base font-semibold">
+            Online availability
           </h3>
           <RetentionSelector
             value={drop.retention}
             onChange={(v) => retention.mutate(v, { onError: (e) => toast.show(detailOf(e), [], { role: 'alert' }) })}
             rules={instance.retention}
             idPrefix="viewer-keep"
-            legend="Counted from today"
+            legend="Keep online for"
+            note="(Counted from today)"
+            variant="tiles"
           />
           {retention.isError && (
             <p role="alert" className="text-sm text-danger">
@@ -58,10 +60,10 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           )}
         </section>
         <section aria-labelledby="see-heading" className="space-y-2">
-          <h3 id="see-heading" className="text-sm font-semibold">
-            Who can see it
+          <h3 id="see-heading" className="text-base font-semibold">
+            Who can view
           </h3>
-          {administer ? <SharingPanel drop={drop} embedded /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can see it.</p>}
+          {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can view it.</p>}
         </section>
         <section data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
           <VersionList
