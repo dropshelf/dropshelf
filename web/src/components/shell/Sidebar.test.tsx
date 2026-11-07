@@ -43,7 +43,7 @@ test('admins get the same Browse, with no page of their own', () => {
 
 test('the mark is a plain link home: no current mark, no domain', () => {
   mount('/')
-  const home = screen.getByRole('link', { name: 'DropShelf, home' })
+  const home = screen.getByRole('link', { name: 'dropshelf, home' })
   expect(home).toHaveAttribute('href', '/')
   expect(home).not.toHaveAttribute('aria-current')
   expect(home).not.toHaveTextContent('drop.example.com')

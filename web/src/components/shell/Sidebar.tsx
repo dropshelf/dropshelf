@@ -10,19 +10,9 @@ import Tooltip from '../ui/Tooltip'
 import AccountMenu from './AccountMenu'
 import { PAGE_KEYS, PAGES, type PageKey } from './pages'
 import UsageCard from './UsageCard'
+import { LogoMark, Wordmark } from '../ui/Logo'
 
 type Props = { me: User; instance: Instance; counts: Partial<Record<PageKey, number>>; usage: { drops: Meter; storage: Meter } }
-
-/** Mark is the product mark: a rounded square in the primary fill with the drop glyph. */
-function Mark() {
-  return (
-    <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground">
-      <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M12 2.5 5.5 11a7 7 0 1 0 13 0Z" />
-      </svg>
-    </span>
-  )
-}
 
 // The one row style every item in the sidebar shares: 40px, the muted text, the accent fill on
 // hover, the pressed fill, an inset focus ring, and the current page in the active tint with the
@@ -44,10 +34,10 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, togg
         {/* The mark is a plain link home, not a Browse item: Home is the first item below it, so the
             mark takes no fill on hover and no current mark of its own. */}
         {tip(
-          'DropShelf · home',
-          <Link to="/" aria-label="DropShelf, home" onClick={onNavigate} className={cn('flex h-12 min-w-0 flex-1 items-center gap-3 rounded-sm px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset', collapsed && 'justify-center px-1')}>
-            <Mark />
-            <span className={cn('min-w-0 flex-1 truncate text-base font-bold tracking-[-.01em]', collapsed && 'sr-only')}>DropShelf</span>
+          'dropshelf · home',
+          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-12 min-w-0 flex-1 items-center gap-3 rounded-sm px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset', collapsed && 'justify-center px-1')}>
+            <LogoMark size={36} />
+            <Wordmark className={cn('min-w-0 flex-1 truncate text-lg', collapsed && 'sr-only')} />
           </Link>,
         )}
         {toggle}

@@ -13,7 +13,7 @@
 
   --color-teal-50: #F0FDFA; --color-teal-100: #CCFBF1; --color-teal-300: #5EEAD4; --color-teal-500: #14B8A6;
   --color-teal-600: #0D9488; --color-teal-800: #115E59; --color-teal-900: #134E5A;
-  --color-iris-50: #F7F5FE; --color-iris-100: #ECE5FE; --color-iris-300: #C8B0FE; --color-iris-500: #A571FC;
+  --color-iris-50: #F7F5FE; --color-iris-100: #ECE5FE; --color-iris-300: #C8B0FE; --color-iris-400: #BE9BFF; --color-iris-500: #A571FC;
   --color-iris-600: #894BE1; --color-iris-800: #5C2E9D; --color-iris-900: #41206F;
   --color-slate-50: #F8FAFC; --color-slate-100: #F1F5F9; --color-slate-200: #E2E8F0; --color-slate-400: #94A3B8;
   --color-slate-600: #475569; --color-slate-800: #1E293B; --color-slate-900: #0F172A;
@@ -76,6 +76,8 @@
   --danger: #AA2020; --danger-soft: #FEF2F2; --danger-line: #F5B5B5; --danger-strong: #AA2020;
   --emph: #894BE1; --emph-foreground: #FFFFFF; --emph-soft: #F7F5FE; --emph-line: #ECE5FE; --emph-strong: #5C2E9D;
   --like: #5C2E9D;
+  /* The logo's own three (design system 1.24.0, components/logo.md): the tile is the brand, the cut-outs turn dark in dark mode. */
+  --logo-tile: var(--brand); --logo-shelf: #FFFFFF; --logo-drop: var(--color-iris-400);
 }
 
 /* Dark: surfaces get lighter as they rise (sidebar, page, card, menu); filled buttons use teal-500
@@ -123,6 +125,7 @@
   --danger: #FFA3A3; --danger-soft: #301417; --danger-line: #5E262B; --danger-strong: #FFA3A3;
   --emph: #C8B0FE; --emph-foreground: #0F172A; --emph-soft: #231936; --emph-line: #3A2C57; --emph-strong: #C8B0FE;
   --like: #C8B0FE;
+  --logo-shelf: #0F172A; --logo-drop: #5C2E9D;
 }
 
 /* Every role token as a color utility: bg-card, text-muted-foreground, border-input, ring-ring, text-like. */
@@ -229,4 +232,16 @@ body {
 .drop-picture-shape {
   transform-box: fill-box;
   transform-origin: center;
+}
+
+/* The drop lands on the shelf when a link holding the mark is hovered or focused (components/logo.md, Animation). */
+.logo-drop { transform-box: fill-box; transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  a:hover > .logo .logo-drop, a:focus-visible > .logo .logo-drop { animation: logo-land 0.9s cubic-bezier(0.3, 0.7, 0.4, 1) both; }
+}
+@keyframes logo-land {
+  0% { transform: translateY(-70%); opacity: 0; }
+  45% { transform: translateY(0) scale(1.12, 0.82); opacity: 1; }
+  65% { transform: translateY(-10%) scale(0.96, 1.05); }
+  100% { transform: none; }
 }
