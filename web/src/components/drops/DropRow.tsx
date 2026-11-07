@@ -182,10 +182,16 @@ export default function DropRow({
           {page === 'yours' || page === 'expiring' ? (
             <span>{live ? `v${live.version} live · ${formatBytes(live.totalBytes)}` : 'Not live yet'}</span>
           ) : (
-            <span className="inline-flex items-center gap-1">
+            // The owner opens their profile, above the row's own link.
+            <Link
+              to={`/users/${encodeURIComponent(drop.owner.id)}`}
+              aria-label={`${mine ? 'You' : firstName(drop.owner)}: profile of ${drop.owner.name || drop.owner.email}`}
+              onClick={(e) => e.stopPropagation()}
+              className="relative z-10 inline-flex items-center gap-1 rounded-sm hover:underline focus-ring"
+            >
               <Avatar name={drop.owner.name} email={drop.owner.email} userId={drop.owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} className="size-4 text-[7px]" />
               <span className="font-semibold text-foreground">{mine ? 'You' : firstName(drop.owner)}</span>
-            </span>
+            </Link>
           )}
           {page !== 'yours' && page !== 'expiring' && grantWord(drop, me) && <span>· {grantWord(drop, me)}</span>}
           <UnresolvedChip drop={drop} onOpen={() => onOpen('comments')} className="relative z-10" />

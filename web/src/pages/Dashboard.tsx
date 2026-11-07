@@ -2,7 +2,7 @@ import { Bookmark, Filter, Hourglass, Search, Share2, Users } from 'lucide-react
 import { useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { detailOf } from '../api/client'
-import { useAllBookmarks, useBulkDrops, useDrops, useHomeCount, useInstance, useMe, useOwnDrops, useSharedDrops } from '../api/queries'
+import { useAllBookmarks, useBulkDrops, useDrops, useInstance, useMe, useOwnDrops, useSharedDrops } from '../api/queries'
 import type { Drop, Instance, Me, User, Visibility } from '../api/types'
 import DropGrid from '../components/drops/DropGrid'
 import DropList, { type Sort } from '../components/drops/DropList'
@@ -25,7 +25,7 @@ import { isExpiring } from '../lib/expiry'
 import { formatCount } from '../lib/format'
 import { daysOf } from '../lib/retention'
 import { sortDrops, type SortKey } from '../lib/sort'
-import { dropsShort, usageOf } from '../lib/usage'
+import { usageOf } from '../lib/usage'
 import DropBar from '../deploy/DropBar'
 import DropHero from '../deploy/DropHero'
 import PendingCard from '../deploy/PendingCard'
@@ -134,8 +134,6 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   // the way the browser-side filter reads them, so one search is one request and one cache entry.
   const homeQ = useDebounced(q.trim().toLowerCase(), 250)
   const home = useDrops(true, homeQ, page === 'home')
-  // The heading counts Home unsearched, from the same count the sidebar reads.
-  const homeCount = useHomeCount(page === 'home')
   const whole = page === 'yours' || page === 'expiring' ? own : page === 'shared' ? shared : page === 'bookmarks' ? marks : null
   const listing = whole ?? home
   const now = useMemo(() => new Date(), [])
@@ -252,10 +250,6 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   // The bar reads the member's own budget, so it waits for the own listing rather than opening on
   // an empty one; on Home that listing is the second request.
   const usage = dropZone && own.data ? usageOf(own.data, me) : null
-  // Home counts from the server's total; an answer without one (an older server) falls back to
-  // what is loaded, with a plus while there is more.
-  const homeFallback = home.hasNextPage ? `${base.length}+` : String(base.length)
-  const count = page === 'yours' && usage ? dropsShort(usage.drops) : page === 'home' ? String(homeCount.data ?? homeFallback) : String(base.length)
   const matches = (n: number, words: string) => `${n === 1 ? '1 drop matches' : `${n} drops match`} “${words}”`
   // A search's count is its own listing's total, in the words the server searched for. While the
   // answer is out, the cards on screen are the last search's, so the note says so rather than
@@ -361,17 +355,14 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   return (
     <FolderDropProvider enabled={dropZone || page === 'expiring'} onDrop={(c, target) => deploy.offer(c, target)}>
       {/* Home shows no title or description (design system 1.15.0): the breadcrumb and the sidebar
-          already say where you are, so the drop zone leads the page. The heading and its count stay
-          for screen readers and as the focus target after navigation. */}
+          already say where you are, so the drop zone leads the page. The heading stays for screen
+          readers and as the focus target after navigation. No page repeats its count beside the
+          heading: the sidebar shows it. */}
       <div className={cn('mb-4 flex items-start justify-between gap-3', page === 'home' && 'sm:mb-0')}>
         <div className={cn('min-w-0', page === 'home' && 'sr-only')}>
-          {/* The count sits beside the heading, not in it, so the heading's name is the page's. */}
-          <div className="flex flex-wrap items-baseline gap-2">
-            <h1 tabIndex={-1} className="text-2xl leading-8 font-semibold tracking-[-.01em] outline-none">
-              {p.title}
-            </h1>
-            {!listing.isPending && <span className="text-2xl leading-8 font-medium text-muted-foreground">· {count}</span>}
-          </div>
+          <h1 tabIndex={-1} className="text-2xl leading-8 font-semibold tracking-[-.01em] outline-none">
+            {p.title}
+          </h1>
           {subtitle && page !== 'home' && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
         </div>
         {dropZone && (
@@ -382,10 +373,12 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       </div>
       {dropZone && usage && base.length > 0 && <DropBar instance={instance} usage={usage} onChoose={() => deploy.chooseFolder()} onManage={() => setView('list')} />}
       <Toolbar chips={chips} chip={chip} onChip={setChip} q={q} onQ={setQ} sort={page === 'home' ? undefined : sort.key} onSort={(k) => setSort({ key: k, desc: false })} view={view} onView={setView} />
-      <p role="status" aria-label="Results" className="my-3 flex min-h-8 items-center gap-2 text-xs text-muted-foreground">
+      {/* The count is said to screen readers only: the sidebar already shows each page's number, so
+          the page does not repeat it in a line of its own. A search still announces its matches. */}
+      <p role="status" aria-label="Results" className="sr-only">
         {!listing.isPending && !listing.isError && note}
       </p>
-      {results}
+      <div className="mt-4">{results}</div>
       {page === 'home' && home.hasNextPage && (
         <div className="mt-4">
           <Button variant="outline" onClick={() => void home.fetchNextPage()} loading={home.isFetchingNextPage}>

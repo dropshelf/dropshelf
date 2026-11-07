@@ -23,7 +23,6 @@ export const keys = {
   // The whole listings the dashboard pages read, under the prefixes every mutation already
   // invalidates: a write to any drop refreshes them with the paged listings.
   ownDrops: ['drops', 'own'] as const,
-  homeCount: ['drops', 'home-count'] as const,
   sharedDrops: ['drops', 'shared'] as const,
   allBookmarks: ['bookmarks', 'all'] as const,
   user: (id: string) => ['user', id] as const,
@@ -112,20 +111,6 @@ async function whole(path: string, params: Record<string, string> = {}): Promise
     if (!page.nextCursor) return items
     cursor = page.nextCursor
   }
-}
-
-/**
- * useHomeCount is how many drops the reader may see, Home's count in Browse and beside its heading:
- * the first page's total, read with a page of one, so counting Home never loads Home. Under the
- * 'drops' key, so whatever changes a listing refreshes it too. null when the server gives no total.
- */
-export function useHomeCount(enabled = true) {
-  return useQuery({
-    queryKey: keys.homeCount,
-    queryFn: async () => (await api<Page<Drop>>('/api/v1/drops?all=true&limit=1')).total ?? null,
-    retry: false,
-    enabled,
-  })
 }
 
 /** useOwnDrops is every drop the reader owns, which Your drops, Expiring soon and the usage card read. */

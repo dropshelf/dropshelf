@@ -44,13 +44,14 @@ function serve(opts: { user?: typeof me; own?: typeof own; ownAfter?: Promise<vo
   return calls
 }
 
-test('Your drops: title with the count, grid by default, list on the toggle, remembered', async () => {
+// No page repeats its count beside the heading: the sidebar shows it.
+test('Your drops: title with no count, grid by default, list on the toggle, remembered', async () => {
   serve()
   renderApp(<Dashboard page="yours" />)
   const title = await screen.findByRole('heading', { level: 1 })
   expect(title).toHaveTextContent('Your drops')
-  expect(await screen.findByText('· 3 of 100')).toBeInTheDocument()
-  expect(screen.getAllByRole('article')).toHaveLength(3)
+  expect(await screen.findAllByRole('article')).toHaveLength(3)
+  expect(title.parentElement).not.toHaveTextContent(/·/)
   expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('3 drops')
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(screen.getByRole('table')).toBeInTheDocument()
@@ -60,7 +61,7 @@ test('Your drops: title with the count, grid by default, list on the toggle, rem
 test('Expiring soon lists only drops at warning or danger, soonest first, with the Expires column', async () => {
   serve()
   renderApp(<Dashboard page="expiring" />)
-  expect(await screen.findByText('· 1')).toBeInTheDocument()
+  expect(await screen.findAllByRole('article')).toHaveLength(1)
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Expiring soon')
   expect(screen.getAllByRole('article')).toHaveLength(1)
   expect(screen.getByRole('article')).toHaveAccessibleName('soon.drop.example.com')
@@ -201,18 +202,17 @@ test('Home search keeps the cards up and asks once, trimmed and lowercased', asy
 
 // Home is paged by the server in its own order, newest update first. Sorting a page in the browser
 // would re-order what is on screen each time Load more appends, so Home has no sort menu and no
-// sortable headers, and its count says there is more until the last page is in.
-test('Home keeps the server order, offers no sort, and counts with a plus until the end', async () => {
+// sortable headers.
+test('Home keeps the server order and offers no sort', async () => {
   serve({ everyone: { '': { items: [theirs('b'), theirs('a')], nextCursor: 'c2' }, c2: { items: [theirs('c')] } } })
   renderApp(<Dashboard page="home" />)
   expect(await screen.findAllByRole('article')).toHaveLength(2)
   expect(screen.queryByRole('button', { name: /^Sort/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent(/·\s*2\+/)
   expect(screen.getAllByRole('article').map((a) => within(a).getByRole('link', { name: /drop\.example\.com/ }).getAttribute('aria-label'))).toEqual(['b.drop.example.com', 'a.drop.example.com'])
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(within(screen.getByRole('table')).queryByRole('button', { name: 'Name' })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
-  await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent(/·\s*3$/))
+  expect(await screen.findAllByRole('row')).toHaveLength(4)
 })
 
 // The drop zone is on Home as on Your drops, and its bar reads the member's own budget, so it waits
@@ -310,16 +310,15 @@ test('a colleague\'s waiting version is theirs to make live, so their card wears
   expect(within(card).queryByText(/waiting/)).not.toBeInTheDocument()
 })
 
-// With the server's total, Home's heading says the whole count from the first page, and a search
-// says how many matched, not how many are on screen.
+// With the server's total, Home's count, said to screen readers, is the whole count from the first
+// page, and a search says how many matched, not how many are on screen.
 test('Home counts from the server\'s total, before the last page and while searching', async () => {
   let release = () => {}
   const searchAfter = new Promise<void>((r) => (release = r))
   const calls = serve({ everyone: { '': { items: [theirs('a'), theirs('b')], nextCursor: 'c2', total: 7 }, 'q:a': { items: [theirs('a')], total: 1 } }, searchAfter })
   renderApp(<Dashboard page="home" />)
   expect(await screen.findAllByRole('article')).toHaveLength(2)
-  await waitFor(() => expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent(/·\s*7$/))
-  expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('7 drops')
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('7 drops'))
   await userEvent.keyboard('/')
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search drops' }), 'a')
   // While the search is out, the note does not pair the old count with the new words.
@@ -327,5 +326,15 @@ test('Home counts from the server\'s total, before the last page and while searc
   expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('Searching…')
   release()
   await waitFor(() => expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('1 drop matches “a”'))
-  expect(screen.getByRole('heading', { level: 1 }).parentElement).toHaveTextContent(/·\s*7$/)
+})
+
+// The owner pill on a card and the owner on a list row open the owner's profile, not the drop.
+test('the owner pill on a card and on a list row opens the owner\'s profile', async () => {
+  serve({ everyone: { '': { items: [theirs('a')] } } })
+  renderApp(<Dashboard page="home" />)
+  const card = (await screen.findAllByRole('article'))[0]
+  const chip = within(card).getByRole('link', { name: /profile of/ })
+  expect(chip).toHaveAttribute('href', `/users/${theirs('a').owner.id}`)
+  await userEvent.click(screen.getByRole('button', { name: 'List' }))
+  expect(within(screen.getByRole('table')).getByRole('link', { name: /profile of/ })).toHaveAttribute('href', `/users/${theirs('a').owner.id}`)
 })

@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 import { ApiError } from './api/client'
-import { useAllBookmarks, useHomeCount, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
+import { useAllBookmarks, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
 import NotFound from './components/NotFound'
 import ConnectButton from './components/connect/ConnectButton'
 import { DeployProvider } from './deploy/DeployProvider'
@@ -87,13 +87,12 @@ function AppShell() {
   const own = useOwnDrops(me.isSuccess)
   const shared = useSharedDrops(me.isSuccess)
   const marks = useAllBookmarks(me.isSuccess)
-  // Home is paged, so its count is the server's total, read on its own with a page of one.
-  const homeTotal = useHomeCount(me.isSuccess).data ?? undefined
+  // Home has no count in the sidebar: it is every drop the reader can see, a number that says little.
   const counts = useMemo(() => {
     const now = new Date()
     const expiring = own.data?.filter((d) => isExpiring(d, now)).length
-    return { home: homeTotal, yours: own.data?.length, expiring, shared: shared.data?.length, bookmarks: marks.data?.length }
-  }, [homeTotal, own.data, shared.data, marks.data])
+    return { yours: own.data?.length, expiring, shared: shared.data?.length, bookmarks: marks.data?.length }
+  }, [own.data, shared.data, marks.data])
   const usage = useMemo(() => (me.data && instance.data ? usageOf(own.data ?? [], me.data) : null), [own.data, instance.data, me.data])
 
   // One handler for both failures, so a page where neither request landed recovers in one click.

@@ -137,8 +137,8 @@ export default function Toolbar({
           value={view}
           onChange={(v) => onView(v as 'grid' | 'list')}
           options={[
-            { value: 'grid', label: 'Grid', icon: <LayoutGrid aria-hidden="true" /> },
-            { value: 'list', label: 'List', icon: <List aria-hidden="true" /> },
+            { value: 'grid', label: 'Grid', icon: <LayoutGrid aria-hidden="true" />, hideLabel: true },
+            { value: 'list', label: 'List', icon: <List aria-hidden="true" />, hideLabel: true },
           ]}
         />
       </div>

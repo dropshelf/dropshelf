@@ -247,15 +247,15 @@ test('the breadcrumb inside the viewer names the page it opened over', async () 
   expect(crumbs).toEqual(['Bookmarks', '/', 'lunch'])
 })
 
-// Home's count is the listing's total: every drop the reader may see, counted by the
-// server, so the sidebar can say it on any page without paging Home to its end.
-test('the sidebar counts Home from the listing\'s total, on any page', async () => {
+// Home has no count in the sidebar: it is every drop the reader can see, a number that says little,
+// and the sidebar reads no listing just to count it.
+test('the sidebar shows no count on Home and reads no Home listing for one', async () => {
   const spy = fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance), '/api/v1/drops': json({ items: [], total: 42 }), '/api/v1/me/bookmarks': json({ items: [] }) })
   vi.stubGlobal('fetch', spy)
   renderApp(<App />, { route: '/yours' })
   const browse = await screen.findByRole('list', { name: 'Browse' })
-  expect(await within(browse).findByRole('link', { name: 'Home, 42' })).toHaveAttribute('href', '/')
-  // One drop's worth is enough to read the total: the sidebar does not load Home's pages.
+  expect(await within(browse).findByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
+  expect(within(browse).queryByText('42')).toBeNull()
   const homeReads = spy.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('all=true'))
-  expect(homeReads).toEqual(['/api/v1/drops?all=true&limit=1'])
+  expect(homeReads).toEqual([])
 })
