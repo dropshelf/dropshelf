@@ -35,8 +35,10 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
     <Menu.Trigger
       aria-label="Account menu"
       className={cn(
-        'flex h-12 w-full items-center gap-3 rounded-sm px-2 text-left outline-none transition-colors duration-[120ms] hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset data-[state=open]:bg-sidebar-accent',
-        collapsed && 'justify-center px-1',
+        'flex w-full items-center gap-3 text-left outline-none transition-colors duration-[120ms] hover:bg-sidebar-accent focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset data-[state=open]:bg-sidebar-accent',
+        // Collapsed, the picture sits centred in a 40px tile as tall as the rail's rows, with corners
+        // 4px rounder than the picture's so the two curves run parallel.
+        collapsed ? 'h-10 justify-center rounded-card px-0' : 'h-12 rounded-sm px-2',
       )}
     >
       <Avatar name={me.name} email={me.email} src={me.avatarUrl ?? me.picture} size={32} className="rounded-md" />

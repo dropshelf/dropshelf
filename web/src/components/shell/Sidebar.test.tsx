@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test } from 'vitest'
 import { SidebarProvider } from './Shell'
@@ -155,31 +155,15 @@ test('the notch on the sidebar edge collapses and expands it, and names what it 
   expect(aside).toHaveAttribute('data-state', 'expanded')
 })
 
-// Peek: resting a mouse pointer on the collapsed rail slides the full sidebar out over the page; the
-// rail keeps its place, Escape sends it back, and the notch pins it open from there.
-test('a mouse resting on the collapsed rail peeks the full sidebar, Escape ends it, and the notch pins it', async () => {
+// Collapsed stays collapsed: a mouse resting on the rail never opens it; only the notch, the rail's
+// click and cmd+B do.
+test('a mouse resting on the collapsed rail leaves it collapsed', async () => {
   localStorage.setItem('od.sidebar', 'false')
   mount('/')
   const aside = screen.getByRole('complementary', { name: 'Sidebar' })
-  const wrap = document.getElementById('sidebar')!
   fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'mouse' })
-  await waitFor(() => expect(wrap).toHaveAttribute('data-peek', 'true'))
+  await new Promise((r) => setTimeout(r, 300))
   expect(aside).toHaveAttribute('data-state', 'collapsed')
-  expect(within(aside).getByRole('button', { name: 'Keep sidebar open' })).toHaveAttribute('aria-expanded', 'false')
-  await userEvent.keyboard('{Escape}')
-  expect(wrap).not.toHaveAttribute('data-peek')
-  fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'mouse' })
-  await waitFor(() => expect(wrap).toHaveAttribute('data-peek', 'true'))
-  await userEvent.click(within(aside).getByRole('button', { name: 'Keep sidebar open' }))
-  expect(aside).toHaveAttribute('data-state', 'expanded')
-  expect(wrap).not.toHaveAttribute('data-peek')
-})
-
-test('touch never peeks', async () => {
-  localStorage.setItem('od.sidebar', 'false')
-  mount('/')
-  const aside = screen.getByRole('complementary', { name: 'Sidebar' })
-  fireEvent.pointerOver(within(aside).getByRole('link', { name: 'Home' }), { pointerType: 'touch' })
-  await new Promise((r) => setTimeout(r, 250))
-  expect(document.getElementById('sidebar')).not.toHaveAttribute('data-peek')
+  expect(within(aside).queryByText('Home', { selector: 'span:not(.sr-only)' })).toBeNull()
+  expect(within(aside).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
