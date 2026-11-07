@@ -13,6 +13,7 @@ import { PAGES, type PageKey } from '../components/shell/pages'
 import Button from '../components/ui/Button'
 import { cn } from '../components/ui/cn'
 import Dialog from '../components/ui/Dialog'
+import EmptyState from '../components/ui/EmptyState'
 import { useDeploy } from '../hooks/useDeploy'
 import { FolderDropProvider } from '../deploy/FolderDropProvider'
 import { useFolderDrop } from '../hooks/useFolderDrop'
@@ -41,23 +42,6 @@ function expiring(drops: Drop[], now: Date): Drop[] {
 /** extendTo is the retention Extend sets: a month when the instance offers it, else its default. */
 function extendTo(instance: Instance): string {
   return instance.retention.presets.includes('30d') ? '30d' : instance.retention.default
-}
-
-/**
- * EmptyBox is one page's empty state: an icon, a sentence, and one way on. Your drops has the drop
- * zone's hero instead, which the drop zone task renders.
- */
-function EmptyBox({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action?: ReactNode }) {
-  return (
-    <div className="flex flex-col items-center gap-3 rounded-card border border-dashed border-input bg-card px-6 py-12 text-center">
-      <span aria-hidden="true" className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand [&>svg]:size-5">
-        {icon}
-      </span>
-      <p className="text-base font-semibold">{title}</p>
-      <p className="max-w-md text-sm text-muted-foreground">{text}</p>
-      {action}
-    </div>
-  )
 }
 
 /**
@@ -288,7 +272,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     )
   } else if (shown.length === 0 && q && !pendingCard) {
     results = (
-      <EmptyBox
+      <EmptyState
         icon={<Search />}
         title={`No drops match “${q}”`}
         text={page === 'yours' ? 'Search looks at drop names.' : 'Search looks at drop names and addresses.'}
@@ -301,7 +285,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     )
   } else if (shown.length === 0 && page === 'yours' && chip !== 'all') {
     results = (
-      <EmptyBox
+      <EmptyState
         icon={<Filter />}
         title="No drops match this filter"
         text={`${chip === 'public' ? 'Public' : chip === 'restricted' ? 'Restricted' : 'Private'} has nothing here right now.`}
@@ -319,7 +303,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   } else if (shown.length === 0) {
     results =
       page === 'expiring' ? (
-        <EmptyBox
+        <EmptyState
           icon={<Hourglass />}
           title="Nothing expires this week"
           text="Your drops are all set for more than seven days, or kept forever."
@@ -330,11 +314,11 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           }
         />
       ) : page === 'shared' ? (
-        <EmptyBox icon={<Share2 />} title="Nothing has been shared with you yet." text="When a colleague invites you to one of their drops, it shows up here." />
+        <EmptyState icon={<Share2 />} title="Nothing has been shared with you yet." text="When a colleague invites you to one of their drops, it shows up here." />
       ) : page === 'bookmarks' ? (
-        <EmptyBox icon={<Bookmark />} title="You have not bookmarked anything yet." text="Bookmark any drop, yours or a colleague's, and it shows up here. Only you can see your bookmarks." />
+        <EmptyState icon={<Bookmark />} title="You have not bookmarked anything yet." text="Bookmark any drop, yours or a colleague's, and it shows up here. Only you can see your bookmarks." />
       ) : (
-        <EmptyBox icon={<Users />} title="No drops yet." text="Nobody has dropped anything on this instance yet." />
+        <EmptyState icon={<Users />} title="No drops yet." text="Nobody has dropped anything on this instance yet." />
       )
   } else if (view === 'list') {
     results = (

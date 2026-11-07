@@ -1,0 +1,83 @@
+import type { ReactNode } from 'react'
+import { cn } from '../ui/cn'
+
+/**
+ * SignInFrame is the column every screen without a session shares (design/components/sign-in.md):
+ * the object at the top that says where you are, one heading, one line, at most one notice, the one
+ * action, a line under it, and the instance's address at the foot of the window. The screens differ
+ * only in what they put in it.
+ *
+ * The object answers the action: while the action is hovered or keyboard-focused, the mark's drop
+ * lands on its shelf (index.css, logo-land) and a drop picture's shapes drift, as they do on a card.
+ * Nothing moves with reduced motion. alert puts the heading and the line in an alert region, for a
+ * screen that is itself the news, such as a server that did not answer.
+ */
+export default function SignInFrame({
+  hero,
+  title,
+  line,
+  notice,
+  action,
+  foot,
+  alert = false,
+}: {
+  hero: ReactNode
+  title: ReactNode
+  line: ReactNode
+  notice?: ReactNode
+  action: ReactNode
+  foot?: ReactNode
+  alert?: boolean
+}) {
+  const host = typeof window === 'undefined' ? '' : window.location.host
+  const words = (
+    <>
+      <h1 className="text-2xl font-semibold tracking-[-0.01em] text-balance">{title}</h1>
+      <p className="mt-2 text-muted-foreground">{line}</p>
+    </>
+  )
+  return (
+    <main className="flex min-h-svh flex-col items-center px-4">
+      <div className="flex w-full flex-1 flex-col items-center justify-center pt-12 pb-8">
+        <div
+          className={cn(
+            'w-full max-w-[380px] text-center',
+            // The column rises 8px into place as it appears; with reduced motion it simply appears.
+            'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-[220ms] motion-safe:ease-[cubic-bezier(.2,.8,.2,1)]',
+            // The object answers the one action's hover and keyboard focus (sign-in.md, Motion).
+            'motion-safe:[&:has(a:hover,button:hover)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
+            'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
+            'motion-safe:[&:has(a:hover,button:hover)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
+            'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
+          )}
+        >
+          <div className="mb-8 flex justify-center">{hero}</div>
+          {alert ? <div role="alert">{words}</div> : words}
+          {notice}
+          <div className="mt-6">{action}</div>
+          {foot}
+        </div>
+      </div>
+      {host && <p className="pb-5 font-mono text-xs text-muted-foreground">{host}</p>}
+    </main>
+  )
+}
+
+/** Notice is the one line of news above the action: an icon and a sentence on --accent-soft. */
+export function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+  return (
+    <div role="status" className="mt-6 flex items-start gap-2.5 rounded-md border border-accent-line bg-accent-soft px-3 py-2.5 text-left text-label [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-brand">
+      {icon}
+      <span>{children}</span>
+    </div>
+  )
+}
+
+/** StatusCircle is the empty state's circle (design-system.md, Empty states): 40px of --accent-soft, the icon in --brand. */
+export function StatusCircle({ children }: { children: ReactNode }) {
+  return (
+    <span aria-hidden="true" className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand [&>svg]:size-5">
+      {children}
+    </span>
+  )
+}

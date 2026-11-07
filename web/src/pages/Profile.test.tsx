@@ -6,7 +6,11 @@ import Profile from './Profile'
 import type { Instance, Profile as ProfileT, Drop, User } from '../api/types'
 import { renderApp } from '../test/render'
 
-afterEach(() => vi.unstubAllGlobals())
+// The Grid or List choice is remembered in localStorage, so each test starts from Grid.
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
 
 const instance: Instance = {
   version: 't',
@@ -58,11 +62,11 @@ type Upload = { type: string | null; bytes: number[]; blob: boolean }
  * hold keeps the avatar PUT in flight until release is called, which is the only way to look at what
  * the page shows while an upload is running rather than after it.
  */
-function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobDrops?: Drop[]; hold?: boolean } = {}) {
+function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDetail?: string; bobDrops?: Drop[]; aliceDrops?: Drop[]; bio?: string; hold?: boolean } = {}) {
   const calls: Call[] = []
   const uploads: Upload[] = []
   let avatar: string | null = opts.avatar ?? null
-  let bio = alice.bio
+  let bio = opts.bio ?? alice.bio
   let release = () => {}
   const gate = opts.hold ? new Promise<void>((resolve) => { release = resolve }) : null
 
@@ -103,7 +107,7 @@ function server(opts: { avatar?: string | null; avatarStatus?: number; avatarDet
       // Two different routes with two different answers, which is what makes "the page asked the
       // right one" an assertion worth making: /users/B/drops is B's drops as A may see them, and
       // /drops is A's own list, which must never be what a profile of B renders.
-      if (path === '/api/v1/users/A/drops') return new Response(JSON.stringify({ items: [drop('mine', 'A')] }))
+      if (path === '/api/v1/users/A/drops') return new Response(JSON.stringify({ items: opts.aliceDrops ?? [drop('mine', 'A')] }))
       if (path === '/api/v1/users/B/drops') return new Response(JSON.stringify({ items: opts.bobDrops ?? [drop('bobs', 'B')] }))
       if (path === '/api/v1/drops') return new Response(JSON.stringify({ items: [drop('own-list', 'A')] }))
       if (path === '/api/v1/me/bookmarks') return new Response(JSON.stringify({ items: [drop('saved', 'B')] }))
@@ -151,32 +155,79 @@ const urls = (calls: Call[]) => calls.map((c) => c.url)
 /** picture is the profile's own image, the one in the header, not a card's owner chip. */
 const picture = () => (screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement).querySelector('img')
 
-test('my own page: bio form, avatar upload and my drops', async () => {
+test('my own page: the bio edited in place, the picture through its menu, and my drops', async () => {
   const { calls, uploads } = server()
   mount('/users/A')
-  expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'Alice', level: 1 })).toBeInTheDocument()
   expect(await screen.findByRole('article', { name: 'mine.drop.example.com' })).toBeInTheDocument()
   // The reader's bookmarks live on the Bookmarks page, not on their profile: never asked for here.
   expect(urls(calls)).not.toContain('/api/v1/me/bookmarks')
   expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
 
+  // The bio reads as colleagues see it, and nothing is a form until Edit bio.
+  expect(screen.getByText('Hi')).toBeInTheDocument()
+  expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Edit bio' }))
   const bio = screen.getByRole('textbox', { name: /bio/i })
+  expect(bio).toHaveFocus()
+  // Save waits for a change, and so does the count.
+  expect(screen.getByRole('button', { name: 'Save bio' })).toBeDisabled()
+  expect(screen.queryByText(/bytes left/)).not.toBeInTheDocument()
   await userEvent.clear(bio)
   await userEvent.type(bio, 'New bio')
+  expect(screen.getByText('1017 bytes left.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Save bio' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ url: '/api/v1/me', method: 'PATCH', body: '{"bio":"New bio"}' })))
-  // And the saved text is what comes back: Save goes idle again only once the field is showing the
-  // server's own answer rather than what was typed into it.
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Save bio' })).toBeDisabled())
-  expect(screen.getByRole('textbox', { name: /bio/i })).toHaveValue('New bio')
+  // And the saved text is what comes back: the box closes once the page shows the server's answer,
+  // and focus goes back to Edit bio.
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument())
+  expect(screen.getByText('New bio')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Edit bio' })).toHaveFocus()
+
+  // The picture menu: Upload picture and the rule; no Remove picture, since nothing is uploaded yet.
+  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
+  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Remove picture' })).not.toBeInTheDocument()
+  expect(screen.getByText('PNG, JPEG or WebP, up to 2 MB.')).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
 
   const file = new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' })
-  await userEvent.upload(screen.getByLabelText(/upload a picture/i), file)
+  await userEvent.upload(screen.getByLabelText('Upload picture'), file)
   await vi.waitFor(() => expect(uploads).toHaveLength(1))
   // The bytes themselves, with the image's own type: not a form post, not JSON, not re-encoded.
   expect(uploads[0]).toEqual({ type: 'image/png', bytes: [137, 80, 78, 71], blob: true })
   // And the picture afterwards is the URL the server answered with, hash and all.
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
+})
+
+test('Cancel closes the bio box without saving, and a bio over the cap cannot be saved', async () => {
+  const { calls } = server()
+  mount('/users/A')
+  await userEvent.click(await screen.findByRole('button', { name: 'Edit bio' }))
+  const bio = screen.getByRole('textbox', { name: /bio/i })
+  await userEvent.clear(bio)
+  await userEvent.click(bio)
+  await userEvent.paste('å'.repeat(513))
+  expect(screen.getByRole('alert')).toHaveTextContent('This bio is too long by 2 bytes.')
+  expect(screen.getByRole('button', { name: 'Save bio' })).toBeDisabled()
+  await userEvent.clear(bio)
+  await userEvent.paste('Hå')
+  expect(screen.getByText('1021 bytes left. Accented and non-Latin letters count as more than one.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
+  expect(screen.getByText('Hi')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Edit bio' })).toHaveFocus()
+  expect(calls.filter((c) => c.method === 'PATCH')).toEqual([])
+})
+
+test('the header shows the facts the profile answer carries', async () => {
+  server()
+  mount('/users/B')
+  expect(await screen.findByRole('heading', { name: 'Bob', level: 1 })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'bob@example.com' })).toHaveAttribute('href', 'mailto:bob@example.com')
+  // On a colleague's page the count is what this reader may see, and says so to a screen reader.
+  expect(screen.getByText('1 drop', { exact: false }).textContent).toBe('1 drop you can see')
+  expect(screen.queryByText(/member since/i)).not.toBeInTheDocument()
 })
 
 test("someone else's page: read only, their drops, their picture", async () => {
@@ -187,11 +238,12 @@ test("someone else's page: read only, their drops, their picture", async () => {
   expect(picture()).toHaveAttribute('src', '/api/v1/users/B/avatar?v=abc')
   expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
 
-  // Nothing here is editable: no bio form, no upload, no remove.
+  // Nothing here is editable: no bio box, no Edit bio, no picture menu.
   expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save bio' })).not.toBeInTheDocument()
-  expect(screen.queryByLabelText(/upload a picture/i)).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Remove picture' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Edit bio' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Change picture' })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Upload picture')).not.toBeInTheDocument()
 
   // Bookmarks are private. Not merely hidden: never asked for.
   expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
@@ -211,7 +263,7 @@ test('a refused upload says why, and leaves the picture alone', async () => {
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
   const file = new File([new Uint8Array(new Array(10).fill(65))], 'big.png', { type: 'image/png' })
-  await userEvent.upload(screen.getByLabelText(/upload a picture/i), file)
+  await userEvent.upload(screen.getByLabelText('Upload picture'), file)
   expect(await screen.findByRole('alert')).toHaveTextContent('The limit is 2097152 bytes.')
   // And nothing pretends the upload worked.
   expect(picture()).toBeNull()
@@ -222,10 +274,14 @@ test('removing the picture sends the delete and leaves the page showing none', a
   const { calls } = server({ avatar: '/api/v1/users/A/avatar?v=abc' })
   mount('/users/A')
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=abc'))
-  await userEvent.click(screen.getByRole('button', { name: 'Remove picture' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove picture' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ url: '/api/v1/me/avatar', method: 'DELETE' })))
   await waitFor(() => expect(picture()).toBeNull())
-  expect(screen.queryByRole('button', { name: 'Remove picture' })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
+  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Remove picture' })).not.toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
   // The initials stand in, so the reader is not left looking at a gap.
   expect(screen.getByText('AL')).toBeInTheDocument()
 })
@@ -235,13 +291,52 @@ test('a member who does not exist is a not-found sentence, not an empty profile'
   mount('/users/ZZZ')
   expect(await screen.findByRole('alert')).toHaveTextContent('There is no member with that id.')
   expect(screen.queryByRole('heading', { name: 'Drops' })).not.toBeInTheDocument()
-  expect(screen.queryByLabelText(/upload a picture/i)).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Change picture' })).not.toBeInTheDocument()
 })
 
 test('a member with nothing this reader may see says so, rather than claiming they have none', async () => {
   server({ bobDrops: [] })
   mount('/users/B')
-  expect(await screen.findByText('This member has no drops you can see.')).toBeInTheDocument()
+  expect(await screen.findByText('Bob has no drops you can see.')).toBeInTheDocument()
+  expect(screen.getByText("Private drops, and drops shared with other people only, don't show here.")).toBeInTheDocument()
+})
+
+test('the drops search asks the member route with q, and a search with no match says so', async () => {
+  const { calls } = server({ bobDrops: [] })
+  mount('/users/B')
+  // Bob has a drop by his count, so the tools show, though this answer is empty.
+  await userEvent.click(await screen.findByRole('button', { name: 'Search drops' }))
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Search drops' }), 'zzz')
+  expect(await screen.findByText('No drops match “zzz”')).toBeInTheDocument()
+  expect(screen.getByText('Search looks at drop addresses.')).toBeInTheDocument()
+  expect(urls(calls)).toContain('/api/v1/users/B/drops?q=zzz')
+  await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
+  expect(await screen.findByText('Bob has no drops you can see.')).toBeInTheDocument()
+})
+
+test('Grid or List: the list shows the same drops as rows', async () => {
+  server()
+  mount('/users/B')
+  expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'List' }))
+  expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.queryByRole('article', { name: 'bobs.drop.example.com' })).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
+})
+
+test('my own page with no drops points to Your drops', async () => {
+  server({ aliceDrops: [] })
+  mount('/users/A')
+  expect(await screen.findByText('You have no drops yet.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Go to Your drops' })).toHaveAttribute('href', '/yours')
+})
+
+test('an empty bio on my own page is a prompt that opens the box', async () => {
+  server({ bio: '' })
+  mount('/users/A')
+  await userEvent.click(await screen.findByRole('button', { name: /^Add a bio/ }))
+  expect(screen.getByRole('textbox', { name: /bio/i })).toHaveFocus()
+  expect(screen.queryByRole('button', { name: 'Edit bio' })).not.toBeInTheDocument()
 })
 
 // The member's name is the page, so the two listings under it are sections. Three h1s on one page is
@@ -303,18 +398,22 @@ test('an upload in flight is said out loud, and the input is not offered again u
   const { release, uploads } = server({ hold: true })
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
-  const input = screen.getByLabelText(/upload a picture/i)
+  const input = screen.getByLabelText('Upload picture')
   const file = new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' })
   await userEvent.upload(input, file)
 
   expect(await screen.findByText('Uploading your picture')).toBeInTheDocument()
   expect(input).toBeDisabled()
+  // The menu item is disabled too, so the menu cannot start a second one.
+  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
+  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toHaveAttribute('data-disabled')
+  await userEvent.keyboard('{Escape}')
   // A second choice while the first is running reaches nothing, which is the point of disabling it.
   await userEvent.upload(input, file)
   expect(uploads).toHaveLength(1)
 
   release()
   await waitFor(() => expect(screen.queryByText('Uploading your picture')).not.toBeInTheDocument())
-  expect(screen.getByLabelText(/upload a picture/i)).toBeEnabled()
+  expect(screen.getByLabelText('Upload picture')).toBeEnabled()
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
 })

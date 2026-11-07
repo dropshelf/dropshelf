@@ -70,6 +70,10 @@ test('the account row opens the menu with Profile, Tokens, What can I drop? and 
   expect(screen.getByRole('menuitem', { name: 'What can I drop?' })).toBeInTheDocument()
   const signOut = screen.getByRole('menuitem', { name: 'Sign out' })
   expect(signOut.closest('form')).toHaveAttribute('action', '/auth/logout')
+  // Just before the post, the tab notes the sign-out, so the sign-in screen it ends on says so.
+  fireEvent.submit(signOut.closest('form')!)
+  expect(sessionStorage.getItem('od.signedOut')).toBe('true')
+  sessionStorage.clear()
   await userEvent.click(screen.getByRole('menuitem', { name: 'What can I drop?' }))
   const dialog = await screen.findByRole('dialog', { name: 'What can I drop?' })
   expect(dialog).toHaveTextContent('100 MB zipped · 500 MB unpacked')

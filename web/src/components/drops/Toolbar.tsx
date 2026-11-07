@@ -34,7 +34,8 @@ export default function Toolbar({
   onQ: (q: string) => void
   /** sort is absent on Home, which keeps the server's order. */
   sort?: SortKey
-  onSort: (k: SortKey) => void
+  /** onSort is needed only with sort. */
+  onSort?: (k: SortKey) => void
   view: 'grid' | 'list'
   onView: (v: 'grid' | 'list') => void
 }) {
@@ -122,7 +123,7 @@ export default function Toolbar({
             </Menu.Trigger>
           <Menu.Content align="start">
             <Menu.Label>Sort by</Menu.Label>
-            <Menu.RadioGroup value={sort} onValueChange={(v) => onSort(v as SortKey)}>
+            <Menu.RadioGroup value={sort} onValueChange={(v) => onSort?.(v as SortKey)}>
               {SORTS.map((s) => (
                 <Menu.RadioItem key={s.key} value={s.key}>
                   {s.label}

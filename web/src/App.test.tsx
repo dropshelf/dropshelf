@@ -7,6 +7,8 @@ import { renderApp } from './test/render'
 afterEach(() => {
   vi.unstubAllGlobals()
   window.history.pushState({}, '', '/')
+  localStorage.clear()
+  sessionStorage.clear()
 })
 
 type Route = () => Response | Promise<Response>
@@ -67,13 +69,35 @@ test('a 401 shows the signed-out screen with a login link back to here', async (
   expect(returnTo).toBe(`${window.location.origin}${here}`)
 })
 
-test('a 503 reports the outage and offers a retry, never the sign-in screen', async () => {
-  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': problem(503, 'Service unavailable', 'The store could not be reached. Try again in a moment.') }))
+test('a 503 says the sign-in could not be checked and offers a retry, never the sign-in screen', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': onceThen(problem(503, 'Service unavailable', 'The store could not be reached. Try again in a moment.'), json(arman)), '/api/v1/instance': json(instance) }))
   renderApp(<App />)
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('The store could not be reached. Try again in a moment.')
-  expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dropshelf can’t check your sign-in')
+  expect(alert).toHaveTextContent('You’re still signed in. The server didn’t answer, so try again in a moment.')
+  expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('Arman')).toBeInTheDocument()
+})
+
+test('no answer at all asks the reader to check their connection, without the fetch error text', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    throw new TypeError('Failed to fetch')
+  }))
+  renderApp(<App />)
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('Dropshelf didn’t answer')
+  expect(alert).toHaveTextContent('Check your connection, then try again.')
+  expect(alert).not.toHaveTextContent('Failed to fetch')
+  expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument()
+})
+
+test('an answer from /api/me is remembered, so a later 401 in this browser reads as a session that ended', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
+  renderApp(<App />)
+  expect(await screen.findByText('Arman')).toBeInTheDocument()
+  expect(localStorage.getItem('od.session')).toBe('true')
 })
 
 test('a signed-in user sees the shell, and the open-access banner in none mode', async () => {
@@ -183,8 +207,8 @@ test('a failed instance answer reports the reason and retries, instead of a shel
   }))
   renderApp(<App />)
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('The instance settings could not be loaded.')
-  expect(alert).toHaveTextContent('The store could not be reached. Try again in a moment.')
+  expect(alert).toHaveTextContent('Dropshelf can’t load its settings')
+  expect(alert).toHaveTextContent('The server didn’t answer, so try again in a moment.')
   expect(screen.queryByText('Arman')).not.toBeInTheDocument()
   // A 503 is the server failing to answer, so it must not offer the sign-in screen from either query.
   expect(screen.queryByRole('link', { name: 'Sign in' })).not.toBeInTheDocument()

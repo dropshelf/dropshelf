@@ -1,8 +1,10 @@
-import { useMemo, type ReactNode } from 'react'
+import { Loader2, RefreshCw } from 'lucide-react'
+import { useEffect, useMemo } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 import { ApiError } from './api/client'
 import { useAllBookmarks, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
 import NotFound from './components/NotFound'
+import SignInFrame, { StatusCircle } from './components/signin/SignInFrame'
 import ConnectButton from './components/connect/ConnectButton'
 import { DeployProvider } from './deploy/DeployProvider'
 import Shell, { SidebarProvider } from './components/shell/Shell'
@@ -10,6 +12,7 @@ import { PAGES, type PageKey } from './components/shell/pages'
 import Button from './components/ui/Button'
 import { ToastProvider } from './components/ui/Toast'
 import { TooltipProvider } from './components/ui/Tooltip'
+import { rememberSession } from './lib/arrival'
 import { isExpiring } from './lib/expiry'
 import { usageOf } from './lib/usage'
 import AdminConnectors from './pages/AdminConnectors'
@@ -23,14 +26,20 @@ import SignedOut from './pages/SignedOut'
 import Tokens from './pages/Tokens'
 
 /**
- * whyNot turns a failed request into one sentence for the reader. A problem document's detail is
- * written to be shown, so it is preferred over the title, and a 503 gets a sentence of its own
- * because the store being unreachable is the server's problem and not the reader's.
+ * whyNot turns a failed request into the failure screen's heading and line (design/components/sign-in.md,
+ * Can't check). No answer at all and a 503 get sentences of their own, because neither is the
+ * reader's doing and neither says the credential was rejected: on a 503 for who the reader is, they
+ * are still signed in as far as anyone knows. Any other answer shows the problem document's detail,
+ * which is written to be shown, or its title; a fetch's own error text never reaches the screen.
  */
-function whyNot(error: Error): string {
-  if (!(error instanceof ApiError)) return `The server could not be reached: ${error.message}`
-  if (error.status === 503) return error.problem.detail || 'The server cannot answer right now. Try again in a moment.'
-  return error.problem.detail || error.problem.title
+function whyNot(error: Error, what: 'me' | 'instance'): { title: string; line: string } {
+  if (!(error instanceof ApiError)) return { title: 'Dropshelf didn’t answer', line: 'Check your connection, then try again.' }
+  if (what === 'me') {
+    if (error.status === 503) return { title: 'Dropshelf can’t check your sign-in', line: 'You’re still signed in. The server didn’t answer, so try again in a moment.' }
+    return { title: 'Dropshelf can’t load right now', line: error.problem.detail || error.problem.title }
+  }
+  if (error.status === 503) return { title: 'Dropshelf can’t load its settings', line: 'The server didn’t answer, so try again in a moment.' }
+  return { title: 'Dropshelf can’t load its settings', line: error.problem.detail || error.problem.title }
 }
 
 /**
@@ -44,17 +53,38 @@ function signedOut(error: Error | null): boolean {
   return error instanceof ApiError && error.status === 401
 }
 
-/** Failure is the screen for an answer the reader can do nothing about except ask for it again. */
-function Failure({ children, onRetry }: { children: ReactNode; onRetry: () => void }) {
+/**
+ * Failure is the screen for an answer the reader can do nothing about except ask for it again: the
+ * sign-in screen's frame with the empty state's circle at the top and Try again as its one action.
+ * It never offers Sign in (see signedOut above).
+ */
+function Failure({ title, line, retrying, onRetry }: { title: string; line: string; retrying: boolean; onRetry: () => void }) {
   return (
-    <main className="mx-auto max-w-md px-4 py-24 text-center">
-      <p role="alert" className="text-danger">
-        {children}
-      </p>
-      <Button onClick={onRetry} className="mt-6">
-        Try again
-      </Button>
-    </main>
+    <SignInFrame
+      alert
+      hero={
+        <StatusCircle>
+          <RefreshCw />
+        </StatusCircle>
+      }
+      title={title}
+      line={line}
+      action={
+        <Button onClick={onRetry} disabled={retrying} className="w-full disabled:cursor-progress">
+          {retrying ? (
+            <>
+              <Loader2 aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
+              Trying again…
+            </>
+          ) : (
+            <>
+              <RefreshCw aria-hidden="true" />
+              Try again
+            </>
+          )}
+        </Button>
+      }
+    />
   )
 }
 
@@ -95,19 +125,26 @@ function AppShell() {
   }, [own.data, shared.data, marks.data])
   const usage = useMemo(() => (me.data && instance.data ? usageOf(own.data ?? [], me.data) : null), [own.data, instance.data, me.data])
 
+  // Once the server has said who the reader is, a later 401 in this browser is a session that ended,
+  // and the sign-in screen says so (lib/arrival.ts).
+  useEffect(() => {
+    if (me.isSuccess) rememberSession()
+  }, [me.isSuccess])
+
   // One handler for both failures, so a page where neither request landed recovers in one click.
   const retry = () => {
     if (me.isError) void me.refetch()
     if (instance.isError) void instance.refetch()
   }
   if (signedOut(me.error) || signedOut(instance.error)) return <SignedOut />
-  if (me.isError) return <Failure onRetry={retry}>{whyNot(me.error)}</Failure>
+  const retrying = me.isFetching || instance.isFetching
+  if (me.isError) return <Failure {...whyNot(me.error, 'me')} retrying={retrying} onRetry={retry} />
   // The instance answer is where the retention presets, the custom-days ceiling, whether forever is
   // offered, the upload limits and the token lifetimes come from. A shell rendered without it would
   // put those forms up with missing bounds, and the reader would meet this failure as a form that
   // refuses a valid value rather than as something to act on, so it is an error here instead.
   if (instance.isError) {
-    return <Failure onRetry={retry}>The instance settings could not be loaded. {whyNot(instance.error)}</Failure>
+    return <Failure {...whyNot(instance.error, 'instance')} retrying={retrying} onRetry={retry} />
   }
   if (me.isPending || instance.isPending || !usage) {
     return (

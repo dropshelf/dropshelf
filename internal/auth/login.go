@@ -23,6 +23,42 @@ var (
 	ErrEmailConflict   = errors.New("auth: email belongs to another user")
 )
 
+// domainError is ErrEmailNotAllowed with what the refusal page needs to say it: the address that was
+// refused and the domains that would have been let in. Its Error keeps the old wording for the log.
+type domainError struct {
+	email   string
+	domains []string
+}
+
+func (e *domainError) Error() string {
+	return fmt.Sprintf("%s: %s is not in %s", ErrEmailNotAllowed, e.email, strings.Join(e.domains, ", "))
+}
+
+func (e *domainError) Unwrap() error { return ErrEmailNotAllowed }
+
+// orList joins words the way a sentence lists alternatives: "a", "a or b", "a, b or c".
+func orList(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " or " + words[len(words)-1]
+}
+
+// The sentences the refusal page shows (design/components/sign-in.md, Words). Each says what happened
+// and the one way forward; none carries an error's own text.
+const (
+	refusedUnverified  = "Your address isn’t verified at your organisation’s sign-in. Verify it there, then sign in again."
+	refusedDisabled    = "Your account has been turned off. Ask a Dropshelf admin to turn it back on."
+	refusedConflict    = "Your address is already linked to another account. Ask a Dropshelf admin to sort it out."
+	refusedProvider    = "Your organisation’s sign-in said no. Try again, or ask a Dropshelf admin."
+	refusedTooLong     = "Sign-in took too long and was stopped. Sign in again."
+	refusedUnreachable = "Your organisation’s sign-in didn’t answer. Try again in a moment."
+	refusedOther       = "Sign-in didn’t finish. Sign in again."
+)
+
 // authStateTTL bounds the round trip to the identity provider.
 const authStateTTL = 10 * time.Minute
 
@@ -119,7 +155,7 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 	redirect, st, err := l.Provider.Begin(r.Context(), returnTo)
 	if err != nil {
 		l.Log.Error("login begin failed", "error", err)
-		l.denied(w, "The identity provider could not be reached. Try again in a moment.")
+		l.denied(w, refusedUnreachable)
 		return
 	}
 	if redirect == "" {
@@ -137,7 +173,7 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 		sealed, err := l.Codec.Seal(CookieAuthState, st)
 		if err != nil {
 			l.Log.Error("seal login state", "error", err)
-			l.denied(w, "Sign-in could not be started.")
+			l.denied(w, refusedOther)
 			return
 		}
 		l.Codec.Set(w, CookieAuthState, sealed, authStateTTL)
@@ -148,12 +184,12 @@ func (l *Login) begin(w http.ResponseWriter, r *http.Request) {
 func (l *Login) callback(w http.ResponseWriter, r *http.Request) {
 	var st AuthState
 	if l.Codec == nil || l.Codec.Read(r, CookieAuthState, &st) != nil {
-		l.denied(w, "Your sign-in session expired or was not found. Start again from the dashboard.")
+		l.denied(w, refusedTooLong)
 		return
 	}
 	l.Codec.Clear(w, CookieAuthState)
 	if l.Now().Sub(time.Unix(st.IssuedAt, 0)) > authStateTTL {
-		l.denied(w, "Your sign-in session expired. Start again from the dashboard.")
+		l.denied(w, refusedTooLong)
 		return
 	}
 	id, err := l.Provider.Complete(r.Context(), r, &st)
@@ -177,7 +213,7 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 	canonical.Email = store.CanonicalEmail(id.Email)
 	id = &canonical
 	if !emailAllowed(id.Email, l.AllowedEmailDomains) {
-		l.deny(w, fmt.Errorf("%w: %s is not in %s", ErrEmailNotAllowed, id.Email, strings.Join(l.AllowedEmailDomains, ", ")))
+		l.deny(w, &domainError{email: id.Email, domains: l.AllowedEmailDomains})
 		return
 	}
 	// An address the provider has not verified is refused outright. The address is what the admin
@@ -210,7 +246,7 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 			sealed, err := l.Codec.Seal(kind, claims)
 			if err != nil {
 				l.Log.Error("seal cookie", "kind", kind, "error", err)
-				l.denied(w, "Sign-in could not be completed.")
+				l.denied(w, refusedOther)
 				return
 			}
 			l.Codec.Set(w, kind, sealed, l.SessionTTL)
@@ -234,22 +270,25 @@ func (l *Login) denied(w http.ResponseWriter, reason string) {
 // deny maps a refusal to the sentence the user sees. Everything else is logged and shown as a generic
 // refusal, so a provider's error text never reaches the page unescaped or unexplained.
 func (l *Login) deny(w http.ResponseWriter, err error) {
+	var domain *domainError
 	switch {
 	case errors.Is(err, ErrUserDisabled):
-		l.denied(w, "Your account has been disabled.")
+		l.denied(w, refusedDisabled)
+	case errors.As(err, &domain):
+		l.denied(w, fmt.Sprintf("%s can’t sign in here. Use your %s address.", domain.email, orList(domain.domains)))
 	case errors.Is(err, ErrEmailNotAllowed):
-		l.denied(w, err.Error())
+		l.denied(w, "This address can’t sign in here.")
 	case errors.Is(err, ErrEmailUnverified):
-		l.denied(w, "Your email address is not verified with the identity provider.")
+		l.denied(w, refusedUnverified)
 	case errors.Is(err, ErrEmailConflict):
-		l.denied(w, "Your email address is already linked to another account. Ask an admin to sort this out.")
+		l.denied(w, refusedConflict)
 	case errors.Is(err, ErrProviderDenied):
-		l.denied(w, "The identity provider refused the sign-in.")
+		l.denied(w, refusedProvider)
 	case errors.Is(err, ErrStateMismatch), errors.Is(err, ErrNonceMismatch):
-		l.denied(w, "Your sign-in session expired or did not match. Start again from the dashboard.")
+		l.denied(w, refusedOther)
 	default:
 		l.Log.Error("login failed", "error", err)
-		l.denied(w, "Sign-in failed.")
+		l.denied(w, refusedOther)
 	}
 }
 

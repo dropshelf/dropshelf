@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { initialsOf } from '../../lib/people'
 import { cn } from './cn'
 
-const sizes = { 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 32: 'size-8 text-xs', 80: 'size-20 text-2xl' }
+const sizes = { 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 32: 'size-8 text-xs', 80: 'size-20 text-2xl', 96: 'size-24 text-[34px] max-sm:size-20 max-sm:text-[29px]' }
 
 /**
  * Avatar is a member's picture: the one the caller has (an uploaded picture wins over the identity
@@ -10,6 +10,9 @@ const sizes = { 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 32: 'size-8 t
  * answers 404 when nothing was uploaded and so falls back to initials, else initials. alt is empty on
  * purpose: the name is always beside the picture, and a picture that repeats it is one more thing for
  * a screen reader to read out. The initials are an illustration and may use the palette.
+ *
+ * 96 is the profile's size, and it is 80 under 640px, where the profile stacks the picture above the
+ * name.
  */
 export default function Avatar({ name, email, src, userId, size = 24, className = '' }: { name: string; email: string; src?: string | null; userId?: string; size?: keyof typeof sizes; className?: string }) {
   const [broken, setBroken] = useState<string | null>(null)

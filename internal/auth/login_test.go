@@ -610,7 +610,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.iss.Claims["email_verified"] = false
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "verified")
+		require.Contains(t, rr.Body.String(), "Your address isn’t verified at your organisation’s sign-in.")
 		noSession(t, rr)
 	})
 	t.Run("domain not allowed", func(t *testing.T) {
@@ -618,7 +618,8 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.login.AllowedEmailDomains = []string{"other.example"}
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "other.example")
+		require.Contains(t, rr.Body.String(), "arman@example.com can’t sign in here. Use your other.example address.")
+		require.NotContains(t, rr.Body.String(), "auth:", "the error's own text never reaches the page")
 		noSession(t, rr)
 	})
 	t.Run("disabled user", func(t *testing.T) {
@@ -633,7 +634,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		require.NotNil(t, disabled.DisabledAt, "the account really is disabled going into the login below")
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "disabled")
+		require.Contains(t, rr.Body.String(), "Your account has been turned off. Ask a Dropshelf admin to turn it back on.")
 		noSession(t, rr)
 	})
 	t.Run("provider denied", func(t *testing.T) {
@@ -641,7 +642,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.iss.Deny = true
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "identity provider refused", "the refusal is named, not a generic failure")
+		require.Contains(t, rr.Body.String(), "Your organisation’s sign-in said no.", "the refusal is named, not a generic failure")
 		noSession(t, rr)
 	})
 	t.Run("missing state cookie", func(t *testing.T) {
@@ -649,7 +650,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		rr := httptest.NewRecorder()
 		f.mux.ServeHTTP(rr, httptest.NewRequest("GET", "https://drop.example.com/auth/callback?code=x&state=y", nil))
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "expired")
+		require.Contains(t, rr.Body.String(), "Sign-in took too long and was stopped. Sign in again.")
 		noSession(t, rr)
 	})
 	t.Run("login state older than its TTL", func(t *testing.T) {
@@ -659,7 +660,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.now = T0.Add(authStateTTL + time.Minute)
 		rr := f.serveCallback(t, state, callbackURL)
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "expired")
+		require.Contains(t, rr.Body.String(), "Sign-in took too long and was stopped. Sign in again.")
 		noSession(t, rr)
 	})
 	t.Run("forged callback state", func(t *testing.T) {
@@ -672,7 +673,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		u.RawQuery = q.Encode()
 		rr := f.serveCallback(t, state, u.String())
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "did not match")
+		require.Contains(t, rr.Body.String(), "Sign-in didn’t finish. Sign in again.")
 		noSession(t, rr)
 	})
 	t.Run("escapes values", func(t *testing.T) {
@@ -786,6 +787,11 @@ func TestRenderDeniedCommitsAWholePageOrReportsWhyNot(t *testing.T) {
 		require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
 		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
 		require.Contains(t, rr.Body.String(), "Your account has been disabled.")
+		require.Contains(t, rr.Body.String(), `<h1>Sign in to Dropshelf</h1>`, "one heading, the screen's own")
+		require.Contains(t, rr.Body.String(), `href="https://drop.example.com/auth/login"`, "Sign in again starts a new sign-in on the same server")
+		require.Contains(t, rr.Body.String(), `<p class="host">drop.example.com</p>`, "the instance's address at the foot")
+		require.Contains(t, rr.Body.String(), "prefers-color-scheme: dark", "the page has a dark theme of its own")
+		require.NotContains(t, rr.Body.String(), "an dropshelf admin")
 		require.True(t, strings.HasSuffix(strings.TrimSpace(rr.Body.String()), "</html>"),
 			"rendered before the status was committed, so the visitor gets the whole page")
 	})
@@ -1009,4 +1015,17 @@ func TestALoginReplacesGroups(t *testing.T) {
 	stored, err = st.Users().Get(ctx, u.ID)
 	require.NoError(t, err)
 	require.Equal(t, []string{"b"}, stored.Groups)
+}
+
+func TestOrListReadsAsASentence(t *testing.T) {
+	require.Equal(t, "", orList(nil))
+	require.Equal(t, "example.com", orList([]string{"example.com"}))
+	require.Equal(t, "a.example or b.example", orList([]string{"a.example", "b.example"}))
+	require.Equal(t, "a.example, b.example or c.example", orList([]string{"a.example", "b.example", "c.example"}))
+}
+
+func TestDomainErrorKeepsItsLogWordingAndItsSentinel(t *testing.T) {
+	err := error(&domainError{email: "kari@gmail.com", domains: []string{"example.com"}})
+	require.ErrorIs(t, err, ErrEmailNotAllowed)
+	require.Equal(t, "auth: email domain is not allowed: kari@gmail.com is not in example.com", err.Error())
 }

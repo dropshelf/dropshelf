@@ -3,17 +3,89 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign-in refused</title>
+<meta name="color-scheme" content="light dark">
+<title>Sign-in refused · Dropshelf</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%23115E59'/%3E%3Cpath d='M7.5 16h9' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='10.5' r='3' fill='%23BE9BFF'/%3E%3C/svg%3E">
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; color: #1f2328; }
-  h1 { font-size: 1.5rem; }
-  p.reason { background: #fff4e5; border: 1px solid #f0c674; padding: .75rem 1rem; border-radius: .5rem; }
-  a { color: #0969da; }
+  /* The sign-in screen's refused state (design/components/sign-in.md). The page stands alone, outside
+     the dashboard, so the design system's role tokens are copied in, light and dark. */
+  :root {
+    color-scheme: light dark;
+    --background: #F8FAFC; --foreground: #0F172A; --muted-foreground: #475569; --ring: #0D9488;
+    --primary: #115E59; --primary-hover: #134E5A; --primary-foreground: #FFFFFF;
+    --danger: #AA2020; --danger-soft: #FEF2F2; --danger-line: #F5B5B5;
+    --logo-tile: #115E59; --logo-shelf: #FFFFFF; --logo-drop: #BE9BFF;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #0F172A; --foreground: #F1F5F9; --muted-foreground: #A3B1C6; --ring: #5EEAD4;
+      --primary: #14B8A6; --primary-hover: #5EEAD4; --primary-foreground: #0F172A;
+      --danger: #FFA3A3; --danger-soft: #301417; --danger-line: #5E262B;
+      --logo-tile: #5EEAD4; --logo-shelf: #0F172A; --logo-drop: #5C2E9D;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+    background: var(--background); color: var(--foreground);
+    font: 14px/20px "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 16px 32px; }
+  .col { width: min(380px, 100%); text-align: center; }
+  .hero { display: flex; justify-content: center; margin-bottom: 32px; }
+  .logo { display: block; overflow: visible; }
+  .drop { transform-box: fill-box; transform-origin: 50% 100%; }
+  h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; text-wrap: balance; }
+  .line { margin: 8px 0 0; color: var(--muted-foreground); }
+  .notice {
+    display: flex; gap: 10px; align-items: flex-start; margin-top: 24px; padding: 10px 12px;
+    border: 1px solid var(--danger-line); border-radius: 8px; background: var(--danger-soft);
+    font-size: 13px; line-height: 20px; text-align: left;
+  }
+  .notice svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--danger); }
+  .notice b { display: block; font-weight: 600; color: var(--danger); }
+  .go {
+    display: flex; align-items: center; justify-content: center; width: 100%; height: 36px; margin-top: 24px; padding: 0 16px;
+    border-radius: 4px; background: var(--primary); color: var(--primary-foreground);
+    font-weight: 500; text-decoration: none; transition: background-color 120ms;
+  }
+  .go:hover, .go:active { background: var(--primary-hover); }
+  .go:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  .foot { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 12px 0 0; font-size: 12px; line-height: 16px; color: var(--muted-foreground); }
+  .foot svg { flex: none; width: 14px; height: 14px; }
+  .host { margin: 0; padding: 0 16px 20px; text-align: center; font: 12px/16px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted-foreground); }
+  @media (prefers-reduced-motion: no-preference) {
+    .col { animation: rise 220ms cubic-bezier(.2, .8, .2, 1) both; }
+    /* The drop lands when the screen's one action is hovered or focused (sign-in.md, Motion). */
+    .col:has(.go:hover) .drop, .col:has(.go:focus-visible) .drop { animation: logo-land 900ms cubic-bezier(.3, .7, .4, 1) both; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes logo-land {
+    0% { transform: translateY(-70%); opacity: 0; }
+    45% { transform: translateY(0) scale(1.12, .82); opacity: 1; }
+    65% { transform: translateY(-10%) scale(.96, 1.05); }
+    100% { transform: none; }
+  }
 </style>
 </head>
 <body>
-<h1>Sign-in refused</h1>
-<p class="reason">{{.Reason}}</p>
-<p>If you believe this is a mistake, ask an dropshelf admin. <a href="{{.DashboardURL}}">Back to dropshelf</a></p>
+<main>
+  <div class="col">
+    <div class="hero">
+      <svg class="logo" width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6" fill="var(--logo-tile)"/><path d="M7.5 16h9" stroke="var(--logo-shelf)" stroke-width="2" stroke-linecap="round"/><circle class="drop" cx="12" cy="10.5" r="3" fill="var(--logo-drop)"/></svg>
+    </div>
+    <h1>Sign in to Dropshelf</h1>
+    <p class="line">Use your organisation’s account to open and share drops.</p>
+    <div class="notice" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+      <div><b>Sign-in refused</b><span>{{.Reason}}</span></div>
+    </div>
+    <a class="go" href="{{.SignInURL}}">Sign in again</a>
+    <p class="foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>You’ll continue at your organisation’s sign-in.</p>
+  </div>
+</main>
+{{with .Host}}<p class="host">{{.}}</p>{{end}}
 </body>
 </html>

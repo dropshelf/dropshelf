@@ -1,4 +1,4 @@
-import { keepPreviousData, type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, type InfiniteData, type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api, problemOf } from './client'
 import type { AdminDropFilters, AdminUser, Anchor, Comment, Owner, Drop, DropDB, DropFilesPage, DropPatch, Instance, Me, NewToken, NotificationPage, Page, Person, Profile, Role, Settings, SlugAvailability, Token, User, Version, Visibility } from './types'
 
@@ -553,6 +553,9 @@ export function useUserDrops(id: string, q: string, enabled = true) {
     queryKey: keys.userDrops(id, q),
     retry: false,
     enabled,
+    // A new q keeps this member's last answer on screen until its own arrives, so typing never
+    // empties the page. Only this member's: another member's drops are never shown in their place.
+    placeholderData: (prev: InfiniteData<Page<Drop>, string> | undefined, prevQuery) => (prevQuery?.queryKey[1] === id ? prev : undefined),
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams()
       if (q) params.set('q', q)

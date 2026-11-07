@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
+	"strings"
 )
 
 //go:embed templates/*.html
@@ -14,10 +16,23 @@ var templateFS embed.FS
 
 var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
-// deniedData feeds the refusal page. html/template escapes every field.
+// deniedData feeds the refusal page. html/template escapes every field. SignInURL starts a new
+// sign-in on the same server, and Host names the instance at the foot of the page, as the dashboard's
+// own sign-in screen does.
 type deniedData struct {
-	Reason       string
-	DashboardURL string
+	Reason    string
+	SignInURL string
+	Host      string
+}
+
+// deniedDataFor derives the page's links from the dashboard's address. An address that does not parse
+// still gets a working link, relative to wherever the browser is, and no host line.
+func deniedDataFor(reason, dashboardURL string) deniedData {
+	d := deniedData{Reason: reason, SignInURL: strings.TrimSuffix(dashboardURL, "/") + "/auth/login"}
+	if u, err := url.Parse(dashboardURL); err == nil {
+		d.Host = u.Host
+	}
+	return d
 }
 
 // RenderDenied writes the 403 page a browser sees when a login is refused. It is HTML because the
@@ -28,7 +43,7 @@ type deniedData struct {
 // answered, only reported.
 func RenderDenied(w http.ResponseWriter, reason, dashboardURL string) error {
 	var buf bytes.Buffer
-	if err := pages.ExecuteTemplate(&buf, "denied.html", deniedData{Reason: reason, DashboardURL: dashboardURL}); err != nil {
+	if err := pages.ExecuteTemplate(&buf, "denied.html", deniedDataFor(reason, dashboardURL)); err != nil {
 		// Nothing has been committed yet, so the refusal itself can still be honest: the same status
 		// and the same headers, with a sentence instead of the page.
 		deniedHeaders(w, "text/plain; charset=utf-8")

@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Instance, User } from '../../api/types'
 import { useTheme, type Theme } from '../../hooks/useTheme'
+import { noteSignOut } from '../../lib/arrival'
 import Avatar from '../ui/Avatar'
 import { cn } from '../ui/cn'
 import * as Menu from '../ui/Menu'
@@ -18,7 +19,8 @@ import WhatCanIDrop from './WhatCanIDrop'
  * follows to the identity provider's logout page. A fetch could not follow that redirect. onSelect is
  * prevented so the menu stays open until the navigation starts: closing it unmounts this portal,
  * form included, and a submit button whose form has left the document submits nothing. It is hidden
- * when the instance has no sign-in, because there is nothing to sign out of.
+ * when the instance has no sign-in, because there is nothing to sign out of. Just before the post it
+ * notes the sign-out in this tab, so the sign-in screen it ends on says so (lib/arrival.ts).
  */
 const themes = [
   { value: 'light', label: 'Light', Icon: Sun },
@@ -109,7 +111,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
           {canSignOut && (
             <>
               <Menu.Separator />
-              <form method="post" action="/auth/logout">
+              <form method="post" action="/auth/logout" onSubmit={noteSignOut}>
                 <Menu.Item asChild onSelect={(event) => event.preventDefault()}>
                   <button type="submit" className="w-full">
                     <LogOut aria-hidden="true" className="size-4" />

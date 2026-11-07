@@ -51,7 +51,8 @@ export default function DropList({
   states: Record<string, CardState>
   /** sort is absent on Home, which keeps the server's order: the headers are then plain text. */
   sort?: Sort
-  onSort: (key: SortKey) => void
+  /** onSort is needed only with sort. */
+  onSort?: (key: SortKey) => void
   selectable: boolean
   selected: Set<string>
   onSelect: (next: Set<string>) => void
@@ -110,7 +111,7 @@ export default function DropList({
                   {c === 'select' ? (
                     <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-2" />
                   ) : h.sort && sort ? (
-                    <button type="button" onClick={() => onSort(h.sort!)} className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-ring">
+                    <button type="button" onClick={() => onSort?.(h.sort!)} className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-ring">
                       {h.label}
                       {active && sort && (sort.desc ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}
                     </button>
