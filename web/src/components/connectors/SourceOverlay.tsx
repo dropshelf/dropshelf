@@ -415,12 +415,23 @@ function SourceForm({ source }: { source: ConnectorSource | null }) {
         }
         const link = (n: string) => document.querySelector<HTMLElement>(`a[href="/admin/connectors/sources/${encodeURIComponent(n)}"]`)
         const deleted = nextAfterDelete.current !== null || remove.isSuccess
-        const back = deleted
-          ? (nextAfterDelete.current && link(nextAfterDelete.current)) || document.querySelector<HTMLElement>('[data-add-source]')
-          : ((source && link(source.name)) ?? document.querySelector<HTMLElement>('table[aria-label="Sources"] tbody a'))
+        const target = () =>
+          deleted
+            ? (nextAfterDelete.current && link(nextAfterDelete.current)) || document.querySelector<HTMLElement>('[data-add-source]')
+            : ((source && link(source.name)) ?? document.querySelector<HTMLElement>('table[aria-label="Sources"] tbody a'))
+        const back = target()
         if (back) {
           e.preventDefault()
           back.focus()
+          // The list can re-render just after the window closes (the route back to it, a refetch after a
+          // delete) and replace the row that took the focus, which drops it on the page. For a few frames,
+          // find the row again and give it back.
+          let frames = 10
+          const hold = () => {
+            if (document.activeElement === document.body) target()?.focus()
+            if (--frames > 0) requestAnimationFrame(hold)
+          }
+          requestAnimationFrame(hold)
         }
       }}
       footer={foot}

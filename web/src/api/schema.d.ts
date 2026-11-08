@@ -768,6 +768,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drops/{slug}/invitable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Members the drop can be shared with
+         * @description Owner or admin. The invite field's suggestions: active members who are not the caller, the owner or already added, whose name or email holds q in any case, by name, at most 8. An address with no account can still be added with POST /api/v1/drops/{slug}/people.
+         */
+        get: operations["listInvitable"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/like": {
         parameters: {
             query?: never;
@@ -5525,6 +5545,68 @@ export interface operations {
                 };
             };
             /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listInvitable: {
+        parameters: {
+            query?: {
+                /** @description Part of a name or an email. Empty matches everyone. */
+                q?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description At most 8 people. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MentionablePage"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is neither the drop's owner nor an admin, or the request failed the CSRF check. */
             403: {
                 headers: {
                     [name: string]: unknown;

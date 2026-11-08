@@ -205,7 +205,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
             (e: Error) => toast.show(e.message, [], { role: 'alert' }),
           )
         }
-        toast.show(`v${p.deploy.version} of ${slug} is waiting`, [{ label: 'Make live', onClick: makeLive }])
+        toast.show(`v${p.deploy.version} of ${slug} is pending`, [{ label: 'Make live', onClick: makeLive }])
         return
       }
       toast.show(`${slug} is online`, [

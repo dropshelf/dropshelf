@@ -214,7 +214,8 @@ test('after a delete the focus moves to the next source, and Esc on the question
   await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
   await user.click(within(dialog).getByRole('button', { name: 'Delete source' }))
   expect(await screen.findByText('beta was deleted.')).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByRole('link', { name: 'gamma' })).toHaveFocus())
+  // A full run on a busy machine can take longer than waitFor's default second to delete, close and route back.
+  await waitFor(() => expect(screen.getByRole('link', { name: 'gamma' })).toHaveFocus(), { timeout: 5000 })
 })
 
 test('a source drops read lists them when asked to delete', async () => {

@@ -11,5 +11,5 @@ test('renders one card per drop in order, the pending node first', () => {
   expect(cards.map((c) => c.getAttribute('aria-label') ?? c.getAttribute('aria-labelledby'))).toHaveLength(4)
   expect(cards[0]).toHaveAccessibleName('pending')
   expect(cards[1]).toHaveAccessibleName('a.drop.example.com')
-  expect(cards[3]).toHaveTextContent('v2 waiting')
+  expect(cards[3]).toHaveTextContent('v2 pending')
 })

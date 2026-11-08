@@ -129,3 +129,39 @@ func TestAMentionIsItsOwnNotification(t *testing.T) {
 	require.Equal(t, 201, rr.Code, rr.Body.String())
 	require.ElementsMatch(t, []string{"bob"}, f.told(t, everyone, "told", "mention", "ALICE"))
 }
+
+// invitable is who user is offered when sharing slug for q, by user id, in the order answered.
+func (f *fixture) invitable(t *testing.T, slugName, user, q string) []string {
+	t.Helper()
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/drops/" + slugName + "/invitable?q=" + q, user: user})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	ids := []string{}
+	for _, it := range out["items"].([]any) {
+		ids = append(ids, it.(map[string]any)["id"].(string))
+	}
+	return ids
+}
+
+// TestWhoCanBeInvited: the invite field suggests active members who are not the caller, the owner or
+// already added, on a restricted drop too, and only to whoever may share the drop.
+func TestWhoCanBeInvited(t *testing.T) {
+	f := newFixture(t)
+	f.users["kari"] = f.principalLike(t, "bob", "KARI", "kari@example.com")
+	f.users["vic"] = f.principalLike(t, "bob", "VIC", "vic@example.com")
+	f.principalLike(t, "bob", "DAN", "dan@example.com")
+	require.NoError(t, f.st.Users().SetDisabled(context.Background(), "DAN", &f.now))
+
+	f.deployDrop(t, "alice", "team")
+	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/drops/team", user: "alice", body: `{"visibility":"restricted"}`})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.ElementsMatch(t, []string{"ADMIN", "BOB", "KARI", "VIC"}, f.invitable(t, "team", "alice", ""), "every active member but the caller")
+	f.grant(t, "team", "VIC@example.com", "viewer")
+	require.ElementsMatch(t, []string{"ADMIN", "BOB", "KARI"}, f.invitable(t, "team", "alice", ""), "someone already added is not offered again, whatever the case of the address")
+	require.Equal(t, []string{"KARI"}, f.invitable(t, "team", "alice", "kari@"), "by email, any case")
+	require.ElementsMatch(t, []string{"BOB", "KARI"}, f.invitable(t, "team", "admin", ""), "an admin is offered neither the owner nor themself")
+
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/team/invitable", user: "vic"})
+	require.Equal(t, 403, rr.Code, "a viewer may not share the drop, so is not offered anyone")
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/team/invitable", user: "kari"})
+	require.Equal(t, 404, rr.Code, "someone who cannot see the drop does not learn it exists")
+}

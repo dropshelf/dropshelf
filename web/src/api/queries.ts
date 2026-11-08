@@ -20,6 +20,7 @@ export const keys = {
   people: (slug: string) => ['people', slug] as const,
   comments: (slug: string) => ['comments', slug] as const,
   mentionable: (slug: string, q: string) => ['mentionable', slug, q] as const,
+  invitable: (slug: string, q: string) => ['invitable', slug, q] as const,
   bookmarks: ['bookmarks'] as const,
   // The whole listings the dashboard pages read, under the prefixes every mutation already
   // invalidates: a write to any drop refreshes them with the paged listings.
@@ -458,6 +459,22 @@ export function useMentionable(slug: string, q: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.mentionable(slug, q),
     queryFn: () => api<{ items: Owner[] }>(`/api/v1/drops/${enc(slug)}/mentionable?q=${encodeURIComponent(q)}`),
+    select: (p) => p.items,
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/**
+ * useInvitable is the invite field's suggestions: active members the owner or an admin may add to
+ * the drop, whose name or email holds q. Unlike the @ list it is not limited to people who can open
+ * the drop already, so a restricted drop can be shared by name. Same keep-the-last-answer behaviour.
+ */
+export function useInvitable(slug: string, q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.invitable(slug, q),
+    queryFn: () => api<{ items: Owner[] }>(`/api/v1/drops/${enc(slug)}/invitable?q=${encodeURIComponent(q)}`),
     select: (p) => p.items,
     enabled,
     placeholderData: keepPreviousData,

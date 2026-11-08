@@ -27,7 +27,7 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
       {waiting ? (
         <>
           <p className="flex items-center gap-1.5 font-semibold text-warning">
-            <PenLine aria-hidden="true" className="size-4" />v{waiting.version} is waiting
+            <PenLine aria-hidden="true" className="size-4" />v{waiting.version} is pending
           </p>
           <p className="text-muted-foreground">Uploaded, not live yet.</p>
           <div className="flex gap-1.5">

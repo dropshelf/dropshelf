@@ -399,7 +399,7 @@ func TestTokensBearerAndDisable(t *testing.T) {
 	require.Equal(t, 401, do(a.h, "GET", controlHost, "/api/v1/me", nil, withCookie(bob)).Code, "OnUserChange invalidated the cache")
 	rr, _ = a.login(t, "")
 	require.Equal(t, 403, rr.Code, "and the disabled user cannot log in again")
-	require.Contains(t, rr.Body.String(), "disabled")
+	require.Contains(t, rr.Body.String(), "Your account has been turned off.", "the refusal says why")
 }
 
 // staleSession mints a session cookie value past half the one hour TTL buildOIDCApp configures, for

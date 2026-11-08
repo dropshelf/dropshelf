@@ -297,8 +297,8 @@ test('a drop the server says has a waiting version wears it and offers Make live
   serve({ own: [drop('lunch', { waitingVersion: { id: 'D5', version: 5 } }), drop('calm')] })
   renderApp(<Dashboard page="yours" />)
   const card = await screen.findByRole('article', { name: 'lunch.drop.example.com' })
-  expect(within(card).getByText('v5 waiting')).toBeInTheDocument()
-  expect(within(screen.getByRole('article', { name: 'calm.drop.example.com' })).queryByText(/waiting/)).not.toBeInTheDocument()
+  expect(within(card).getByText('v5 pending')).toBeInTheDocument()
+  expect(within(screen.getByRole('article', { name: 'calm.drop.example.com' })).queryByText(/pending/)).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(screen.getByRole('button', { name: 'Make live lunch' })).toBeInTheDocument()
 })
@@ -307,7 +307,7 @@ test('a colleague\'s waiting version is theirs to make live, so their card wears
   serve({ everyone: { '': { items: [theirs('deck', { waitingVersion: { id: 'D2', version: 2 } })] } } })
   renderApp(<Dashboard page="home" />)
   const card = await screen.findByRole('article', { name: 'deck.drop.example.com' })
-  expect(within(card).queryByText(/waiting/)).not.toBeInTheDocument()
+  expect(within(card).queryByText(/pending/)).not.toBeInTheDocument()
 })
 
 // With the server's total, Home's count, said to screen readers, is the whole count from the first

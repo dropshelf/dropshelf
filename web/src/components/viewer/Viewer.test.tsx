@@ -47,7 +47,7 @@ const other = mkDrop('other')
 
 type Call = { method: string; url: string; body?: Record<string, unknown> }
 
-function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; people?: Person[]; comments?: unknown[]; holdPost?: Promise<void>; mentionable?: unknown[] } = {}) {
+function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; people?: Person[]; comments?: unknown[]; holdPost?: Promise<void>; mentionable?: unknown[]; invitable?: unknown[] } = {}) {
   const calls: Call[] = []
   const drops = new Map((opts.drops ?? [lunch, other]).map((d) => [d.slug, d]))
   let versions = opts.versions ?? [liveV, oldV]
@@ -84,6 +84,7 @@ function server(opts: { drops?: DropT[]; user?: User; versions?: Version[]; peop
       }
       if (rest === '/people') return json({ items: people })
       if (rest === '/mentionable') return json({ items: opts.mentionable ?? [] })
+      if (rest === '/invitable') return json({ items: opts.invitable ?? [] })
       const publish = rest.match(/^\/deploys\/([^/]+)\/publish$/)
       if (publish && method === 'POST') {
         versions = versions.map((v) => (v.id === publish[1] ? { ...v, live: true, status: 'live' } : v.live ? { ...v, live: false, status: 'superseded' } : v))
@@ -179,7 +180,7 @@ test('Settings appears for the owner and an editor, not for a viewer', async () 
   mount()
   const d = await dialog()
   expect(within(d).queryByRole('tab', { name: 'Settings' })).not.toBeInTheDocument()
-  expect(within(d).queryByText(/is waiting|left$/)).not.toBeInTheDocument()
+  expect(within(d).queryByText(/is pending|left$/)).not.toBeInTheDocument()
 })
 
 test('the needs-you card offers Make live for a waiting version and Extend under 7 days', async () => {
@@ -187,7 +188,7 @@ test('the needs-you card offers Make live for a waiting version and Extend under
   const first = mount()
   const d = await dialog()
   const need = await within(d).findByRole('region', { name: 'Needs you' })
-  expect(need).toHaveTextContent('v4 is waiting')
+  expect(need).toHaveTextContent('v4 is pending')
   expect(within(need).getByRole('link', { name: 'Preview' })).toHaveAttribute('href', 'https://v4--lunch.preview.example.com')
   await userEvent.click(within(need).getByRole('button', { name: 'Make live' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D4/publish'))).toBe(true))
@@ -397,11 +398,11 @@ test('Who can view runs Private, Restricted, Public, and a private drop shows no
   expect(within(within(d).getByRole('list', { name: 'People with access' })).getByRole('combobox', { name: 'Access for bob@example.com' })).toHaveValue('viewer')
 })
 
-// The invite field: the role menu comes in with the first letter, colleagues are suggested as you
-// type, Invite waits until every entry is an address, and each one is added with the chosen role.
+// The invite field: the role menu comes in with the first letter, members are suggested as you
+// type from the invite list (on a restricted drop too, where none of them can open it yet), Invite waits until every entry is an address, and each one is added with the chosen role.
 test('the invite field suggests colleagues, waits for valid addresses, and adds each with its role', async () => {
   const kari = { id: 'K', name: 'Kari Nordmann', email: 'kari@example.com' }
-  const calls = server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other], mentionable: [kari] })
+  const calls = server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other], invitable: [kari] })
   mount('/drops/lunch#settings')
   const d = await dialog()
   const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
@@ -422,6 +423,20 @@ test('the invite field suggests colleagues, waits for valid addresses, and adds 
   await userEvent.click(invite)
   await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/people').map((c) => c.body)).toEqual([{ email: 'kari@example.com', role: 'editor' }, { email: 'ola@example.com', role: 'editor' }]))
   await waitFor(() => expect(field).toHaveValue(''))
+})
+
+test('Escape with suggestions open closes them and keeps the viewer', async () => {
+  const kari = { id: 'K', name: 'Kari Nordmann', email: 'kari@example.com' }
+  server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other], invitable: [kari] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
+  await userEvent.type(field, 'ka')
+  await within(d).findByRole('option', { name: /Kari Nordmann/ })
+  await userEvent.keyboard('{Escape}')
+  expect(within(d).queryByRole('option', { name: /Kari Nordmann/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('dialog')).toBeInTheDocument()
+  expect(field).toHaveValue('ka')
 })
 
 test('a comma turns an entry into a pill, a wrong one blocks Invite until its pill is removed', async () => {

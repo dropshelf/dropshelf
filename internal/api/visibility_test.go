@@ -98,6 +98,7 @@ var dropPathRoutes = []call{
 	{method: "GET", path: "/api/v1/drops/%s/deploys"},
 	{method: "POST", path: "/api/v1/drops/%s/deploys/" + gatedDeployID + "/publish", contentType: publishContentType},
 	{method: "GET", path: "/api/v1/drops/%s/mentionable"},
+	{method: "GET", path: "/api/v1/drops/%s/invitable"},
 	{method: "GET", path: "/api/v1/drops/%s/people"},
 	{method: "POST", path: "/api/v1/drops/%s/people", body: `{"email":"x@example.com"}`},
 	{method: "DELETE", path: "/api/v1/drops/%s/people/x%%40example.com"},

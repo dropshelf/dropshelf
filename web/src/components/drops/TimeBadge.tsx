@@ -16,14 +16,3 @@ export function TimeBadge({ drop, onClick, className }: { drop: Drop; onClick?: 
     </button>
   )
 }
-
-/** LifeBar is the 4px bar along the picture's bottom edge showing how much time is left. Decorative. */
-export function LifeBar({ drop }: { drop: Drop }) {
-  const t = timeBadge(drop)
-  if (!t) return null
-  return (
-    <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-border/60">
-      <div className={cn('h-full', t.tone === 'warning' ? 'bg-warning-strong' : 'bg-danger-strong')} style={{ width: `${Math.round(t.fraction * 100)}%` }} />
-    </div>
-  )
-}

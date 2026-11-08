@@ -18,7 +18,7 @@ export default function OwnerChip({ owner, me, role = null, className = '' }: { 
       to={`/users/${encodeURIComponent(owner.id)}`}
       aria-label={`${mine ? 'You' : firstName(owner)}${role ? `, ${role}` : ''}: profile of ${owner.name || owner.email}`}
       onClick={(e) => e.stopPropagation()}
-      className={cn('pointer-events-auto relative z-10 inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-card py-0.5 pr-2.5 pl-0.5 text-xs font-bold text-foreground shadow-sm hover:bg-subtle focus-ring', className)}
+      className={cn('pointer-events-auto relative z-10 inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-card py-0.5 pr-2.5 pl-0.5 text-xs font-semibold text-foreground shadow-sm hover:bg-subtle focus-ring', className)}
     >
       <Avatar name={owner.name} email={owner.email} userId={owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} />
       <span className="truncate">{mine ? 'You' : firstName(owner)}</span>

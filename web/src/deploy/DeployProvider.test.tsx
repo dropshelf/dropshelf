@@ -243,7 +243,7 @@ test('a waiting outcome toast offers Make live, which publishes that deploy', as
     </DeployProvider>,
   )
   const region = await screen.findByRole('region', { name: 'Notifications' })
-  await vi.waitFor(() => expect(region).toHaveTextContent('v6 of lunch is waiting'))
+  await vi.waitFor(() => expect(region).toHaveTextContent('v6 of lunch is pending'))
   await userEvent.click(within(region).getByRole('button', { name: 'Make live' }))
   await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/drops/lunch/deploys/D9/publish')).toBe(true))
 })

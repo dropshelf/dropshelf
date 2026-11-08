@@ -83,7 +83,11 @@ export default function PersonPicker({
         aria-activedescendant={shown ? `${listId}-${at}` : undefined}
         aria-describedby={describedBy}
         invalid={invalid}
+        // The browser's and password managers' own suggestions would cover the members list.
         autoComplete="off"
+        data-1p-ignore=""
+        data-lpignore="true"
+        data-form-type="other"
         spellCheck={false}
         placeholder={placeholder}
         value={value}

@@ -4862,6 +4862,55 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Delete an uploaded file
+    /api/v1/drops/{slug}/invitable:
+        get:
+            description: 'Owner or admin. The invite field''s suggestions: active members who are not the caller, the owner or already added, whose name or email holds q in any case, by name, at most 8. An address with no account can still be added with POST /api/v1/drops/{slug}/people.'
+            operationId: listInvitable
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: Part of a name or an email. Empty matches everyone.
+                  in: query
+                  name: q
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/MentionablePage'
+                    description: At most 8 people.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is neither the drop's owner nor an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Members the drop can be shared with
     /api/v1/drops/{slug}/like:
         delete:
             description: 'Idempotent: removing a like that is not there is still a 204.'

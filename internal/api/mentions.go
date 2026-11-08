@@ -91,12 +91,48 @@ func (h *handlers) listMentionable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	me := principal(r).UserID
+	writeJSON(w, http.StatusOK, map[string]any{"items": matchingPeople(users, r.URL.Query().Get("q"), func(u *store.User) bool { return u.ID != me && may(u) })})
+}
+
+// listInvitable is the invite field's suggestions: the members the owner or an admin may add to the
+// drop, so a restricted drop can be shared by name as well as by address. Active accounts only, never
+// the caller, the owner or anyone already added, whose name or email holds q in any case, by name, at
+// most mentionableLimit. Every member already shows in the @ list of any public drop, so this tells
+// whoever manages a drop nothing new about who is a member.
+func (h *handlers) listInvitable(w http.ResponseWriter, r *http.Request) {
+	drop, ok := h.administeredDrop(w, r)
+	if !ok {
+		return
+	}
+	grants, err := h.Store.Grants().ListByDrop(r.Context(), drop.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	added := map[string]bool{}
+	for _, g := range grants {
+		added[g.Email] = true
+	}
+	users, err := h.Store.Users().List(r.Context())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	me := principal(r).UserID
+	writeJSON(w, http.StatusOK, map[string]any{"items": matchingPeople(users, r.URL.Query().Get("q"), func(u *store.User) bool {
+		return u.ID != me && u.ID != drop.OwnerID && u.DisabledAt == nil && !added[store.CanonicalEmail(u.Email)]
+	})})
+}
+
+// matchingPeople is the users keep allows whose name or email holds q in any case, by name (the email
+// for someone without one), at most mentionableLimit.
+func matchingPeople(users []store.User, q string, keep func(*store.User) bool) []OwnerRepr {
+	q = strings.ToLower(strings.TrimSpace(q))
 	items := []OwnerRepr{}
 	for i := range users {
 		u := &users[i]
-		if u.ID == me || !may(u) {
+		if !keep(u) {
 			continue
 		}
 		if q != "" && !strings.Contains(strings.ToLower(u.Name), q) && !strings.Contains(strings.ToLower(u.Email), q) {
@@ -110,7 +146,7 @@ func (h *handlers) listMentionable(w http.ResponseWriter, r *http.Request) {
 	if len(items) > mentionableLimit {
 		items = items[:mentionableLimit]
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	return items
 }
 
 func nameOrEmail(o OwnerRepr) string {

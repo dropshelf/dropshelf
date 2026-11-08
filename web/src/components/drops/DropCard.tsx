@@ -15,7 +15,7 @@ import DropPicture from '../ui/DropPicture'
 import OwnerChip from '../ui/OwnerChip'
 import Tooltip from '../ui/Tooltip'
 import StateBadge from './StateBadge'
-import { LifeBar, TimeBadge } from './TimeBadge'
+import { TimeBadge } from './TimeBadge'
 import { useCommentDot } from './commentDot'
 import type { CardState, OpenWhere } from './state'
 
@@ -27,8 +27,8 @@ const ROLL = 'transition-[translate,opacity] duration-260 ease-[cubic-bezier(.2,
 
 /**
  * DropCard shows one drop in every grid, built to design/components/drop-card.md: the picture first
- * (DropPicture, drawn from the address), the owner chip and the state badges on it, the time badge
- * and life bar when fewer than 7 days are left, then two lines: the name, and one row of actions with
+ * (DropPicture, drawn from the address), the owner chip top left on it and, top right, the state
+ * badge and the time badge when fewer than 7 days are left, then two lines: the name, and one row of actions with
  * the visibility and the time.
  *
  * The name is a link that stretches over the card, so a click anywhere opens the viewer; every other
@@ -178,8 +178,11 @@ export default function DropCard({
       <div className={cn('pointer-events-none relative order-first border-b bg-card', state?.kind === 'failed' && 'grayscale')}>
         <DropPicture slug={drop.slug} drift />
         <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1.5">
-          <div className="flex min-w-0 flex-wrap gap-1">
+          <div className="flex min-w-0">
             <OwnerChip owner={drop.owner} me={me} role={grantWord(drop, me)} />
+          </div>
+          {/* Everything the drop has to tell its owner sits top right: the state, then the time left. */}
+          <div className="flex shrink-0 flex-wrap justify-end gap-1">
             {mine &&
               (state?.kind === 'failed' || state?.kind === 'unconfirmed' || state?.kind === 'unwatched' ? (
                 <button type="button" onClick={deploy.showOutcome} className="pointer-events-auto rounded-full focus-ring">
@@ -192,8 +195,6 @@ export default function DropCard({
               ) : (
                 <StateBadge drop={drop} state={state} />
               ))}
-          </div>
-          <div className="flex shrink-0 gap-1">
             {mine && <TimeBadge drop={drop} onClick={() => onOpen('keep')} className="pointer-events-auto" />}
           </div>
         </div>
@@ -202,12 +203,10 @@ export default function DropCard({
             Cancel
           </button>
         )}
-        {state?.kind === 'uploading' ? (
+        {state?.kind === 'uploading' && (
           <div aria-hidden="true" className="absolute inset-x-0 bottom-0 h-1 bg-border/60">
             <div className={cn('h-full bg-ring', state.percent === null && 'w-1/3 animate-pulse')} style={state.percent === null ? undefined : { width: `${state.percent}%` }} />
           </div>
-        ) : (
-          mine && <LifeBar drop={drop} />
         )}
       </div>
       {dragTarget === 'over' && (

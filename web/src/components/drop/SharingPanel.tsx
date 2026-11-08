@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { detailOf } from '../../api/client'
-import { useAddPerson, useInstance, useMentionable, usePeople, useRemovePerson, useUpdateDrop } from '../../api/queries'
+import { useAddPerson, useInstance, useInvitable, usePeople, useRemovePerson, useUpdateDrop } from '../../api/queries'
 import type { Drop, Person, Role, User, Visibility } from '../../api/types'
 import { useDebounced } from '../../hooks/useDebounced'
 import { useToast } from '../../hooks/useToast'
@@ -37,8 +37,8 @@ const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean
  *
  * The invite field takes comma-separated addresses. Its role menu comes in with the first letter
  * typed (Can view on a restricted drop, Can edit on a public one, which everyone can view already),
- * and colleagues who match what is typed are suggested from the people who can already open the
- * drop. Invite turns on once every entry is an address.
+ * and members who match what is typed are suggested, by name or address, on a restricted drop as
+ * on a public one (useInvitable). Invite turns on once every entry is an address.
  *
  * It is the owner's and admins' alone, so Settings renders it only for them. The address is sent as
  * it was typed: folding it to lower case is the server's decision.
@@ -71,7 +71,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
   const listed = new Set([drop.owner.email.toLowerCase(), ...(people.data?.items ?? []).map((p) => p.email.toLowerCase())])
 
   const query = useDebounced(draft.trim(), 150)
-  const found = useMentionable(drop.slug, query, shared && listOpen && query.length > 0)
+  const found = useInvitable(drop.slug, query, shared && listOpen && query.length > 0)
   const taken = new Set(tokens.map((t) => t.toLowerCase()))
   const suggestions = query ? (found.data ?? []).filter((u) => !listed.has(u.email.toLowerCase()) && !taken.has(u.email.toLowerCase())).slice(0, 4) : []
   const showList = listOpen && suggestions.length > 0
@@ -207,6 +207,15 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                     aria-invalid={error ? true : undefined}
                     aria-describedby={error ? `${id}-error` : undefined}
                     spellCheck={false}
+                    // The browser's own suggestions (saved addresses, past entries) would cover the members
+                    // list, so they are off; the password managers' hints too.
+                    autoComplete="off"
+                    name="invite-addresses"
+                    data-1p-ignore=""
+                    data-lpignore="true"
+                    data-form-type="other"
+                    // While the suggestions are open, Escape closes them and leaves the viewer open.
+                    data-escape-stays={showList ? '' : undefined}
                     onChange={(e) => {
                       const v = e.target.value
                       setListOpen(true)
@@ -254,7 +263,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                   >
                     <Avatar name={u.name} email={u.email} userId={u.id} />
                     <span className="min-w-0 flex-1">
-                      <b className="block truncate text-label font-semibold">{u.name}</b>
+                      <b className="block truncate text-label font-semibold">{u.name || u.email}</b>
                       <span className="block truncate text-xs text-muted-foreground">{u.email}</span>
                     </span>
                   </div>

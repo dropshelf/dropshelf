@@ -48,7 +48,7 @@ test('badges say the state in words', () => {
   expect(screen.getByRole('button', { name: '10 hours left' })).toHaveTextContent(/^10h$/)
   three.unmount()
   const four = renderApp(<DropCard drop={drop('z')} me={me} page="yours" state={{ kind: 'waiting', version: 5 }} onOpen={() => {}} />)
-  expect(screen.getByText('v5 waiting')).toBeInTheDocument()
+  expect(screen.getByText('v5 pending')).toBeInTheDocument()
   four.unmount()
   renderApp(<DropCard drop={drop('w')} me={me} page="yours" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />)
   expect(screen.getByText('Uploading 40%')).toBeInTheDocument()
