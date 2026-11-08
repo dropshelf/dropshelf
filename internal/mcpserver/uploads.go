@@ -45,7 +45,7 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 	t := &mcp.Tool{Name: "create_upload",
 		Description: "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into deploy_site. " +
 			"Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. " +
-			"Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to make it live. " +
+			"Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to publish it. " +
 			"If you cannot run a shell, use deploy_site instead.",
 		Annotations: write, OutputSchema: uploadTicketOutput()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in createUploadIn) (*mcp.CallToolResult, any, error) {
@@ -72,7 +72,7 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 		// Dotfiles stay out, so a site folder that is also a repository does not publish its .git or .env.
 		command := fmt.Sprintf("cd SITE_DIR && zip -qr - . -x '.*' -x '*/.*' | curl -sS -X POST %s -H %s -H 'Content-Type: application/zip' --data-binary @-",
 			strconv.Quote(ticket.UploadURL), strconv.Quote(ticket.Header+": "+ticket.Ticket))
-		next := fmt.Sprintf("A 202 answer is a draft: call publish_version with slug %q and version deploy.version from it to make it live. "+
+		next := fmt.Sprintf("A 202 answer is a draft: call publish_version with slug %q and version deploy.version from it to publish it. "+
 			"The deploy is still pending in that answer, so its fileCount and totalBytes read 0 until it finishes; publish_version waits for it. "+
 			"A 401 means the ticket is used or expired: call create_upload again, once you are ready to upload.", ticket.Slug)
 		out := map[string]any{"ticket": ticket.Ticket, "header": ticket.Header, "uploadUrl": ticket.UploadURL, "slug": ticket.Slug,

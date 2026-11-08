@@ -175,8 +175,8 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     void navigate(`/drops/${encodeURIComponent(slug)}${hash}`, { state: { page } })
   }
 
-  function onAction(slug: string, action: 'make-live' | 'extend') {
-    if (action === 'make-live') open(slug, 'versions')
+  function onAction(slug: string, action: 'publish' | 'extend') {
+    if (action === 'publish') open(slug, 'versions')
     else bulk.extend.mutate({ slugs: [slug], retention: extendTo(instance) }, { onSuccess: () => toast.show(`${slug} extended`), onError: (e) => toast.show(detailOf(e), [], { role: 'alert' }) })
   }
 

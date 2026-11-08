@@ -15,7 +15,7 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * on the drop domain itself (publicBaseURL's host is baseDomain), so the drop's host is same-site and
  * the visitor cookie set at sign-in reaches the frame, and the host lets the dashboard frame it
  * (frame-ancestors). A drop with nothing published has no website, so its picture and Open website stand
- * in. Previewing a version loads its own address under a banner with "Back to live".
+ * in. Previewing a version loads its own address under a banner with "Back to published".
  *
  * frameRef and onFrameLoad hand the frame to the pin bridge (usePinBridge), which talks to the pin
  * script inside it and starts its handshake on every load. While a spot is being picked, a hint over
@@ -40,9 +40,9 @@ export default function Stage({ drop, width, preview, onBackToLive, frameRef, on
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted">
       {preview && (
         <div className="flex items-center gap-3 border-b border-warning-line bg-warning-soft px-4 py-2 text-sm text-warning">
-          <span className="font-semibold">Previewing v{preview.version}, which is not live.</span>
+          <span className="font-semibold">Previewing v{preview.version}, which is not published.</span>
           <Button variant="outline" size="sm" onClick={onBackToLive} className="ml-auto">
-            Back to live
+            Back to published
           </Button>
         </div>
       )}

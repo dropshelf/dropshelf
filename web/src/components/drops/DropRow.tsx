@@ -55,7 +55,7 @@ export default function DropRow({
   selected: boolean
   onSelect: (checked: boolean, shift: boolean) => void
   onOpen: (where: OpenWhere) => void
-  onAction: (action: 'make-live' | 'extend') => void
+  onAction: (action: 'publish' | 'extend') => void
   dragTarget?: 'idle' | 'possible' | 'over'
   bind?: Record<string, unknown>
 }) {
@@ -129,12 +129,12 @@ export default function DropRow({
     )
   }
 
-  // At rest, the one action the drop needs: Make live for a waiting version, Extend when expiring.
+  // At rest, the one action the drop needs: Publish for a draft version, Extend when expiring.
   const rest =
     mine && state?.kind === 'waiting' ? (
-      <Button variant="outline" size="sm" aria-label={`Make live ${drop.slug}`} onClick={() => onAction('make-live')} className="relative z-10">
+      <Button variant="outline" size="sm" aria-label={`Publish ${drop.slug}`} onClick={() => onAction('publish')} className="relative z-10">
         <Radio aria-hidden="true" />
-        Make live
+        Publish
       </Button>
     ) : mine && time && live ? (
       <Button variant="outline" size="sm" aria-label={`Extend ${drop.slug}`} onClick={() => onAction('extend')} className="relative z-10">
@@ -181,7 +181,7 @@ export default function DropRow({
         </Link>
         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
           {page === 'yours' || page === 'expiring' ? (
-            <span>{live ? `v${live.version} live · ${formatBytes(live.totalBytes)}` : 'Not live yet'}</span>
+            <span>{live ? `v${live.version} published · ${formatBytes(live.totalBytes)}` : 'Not published'}</span>
           ) : (
             // The owner opens their profile, above the row's own link.
             <Link

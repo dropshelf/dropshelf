@@ -625,7 +625,7 @@ export default function GrantOverlay({
               {failure?.kind === 'restricted' && (
                 <div ref={restrictedRef} tabIndex={-1} role="alert" className="outline-none">
                   <Note tone="danger">
-                    <p>Queries in the live versions of these drops run under this grant, and everyone may see them. Make those drops restricted or private first, or deploy those queries under another grant.</p>
+                    <p>Queries in the published versions of these drops run under this grant, and everyone may see them. Make those drops restricted or private first, or deploy those queries under another grant.</p>
                     <ul className="list-disc pl-5">
                       {failure.drops.slice(0, 8).map((d) => (
                         <li key={d} className="font-mono text-xs">

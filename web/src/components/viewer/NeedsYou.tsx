@@ -10,7 +10,7 @@ import { waitingVersion } from '../../lib/versions'
 
 /**
  * NeedsYou sits above the tabs on the reader's own drops when something needs them: a version
- * waiting to be made live, with Preview and Make live, or fewer than 7 days left, with Extend 1 month
+ * a draft waiting to be published, with Preview and Publish v5, or fewer than 7 days left, with Extend 1 month
  * and Other lengths. Gone once handled.
  */
 export default function NeedsYou({ drop, instance, versions, onPreview, onOtherLengths }: { drop: Drop; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onOtherLengths: () => void }) {
@@ -27,9 +27,9 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
       {waiting ? (
         <>
           <p className="flex items-center gap-1.5 font-semibold text-warning">
-            <PenLine aria-hidden="true" className="size-4" />v{waiting.version} is pending
+            <PenLine aria-hidden="true" className="size-4" />v{waiting.version} is a draft
           </p>
-          <p className="text-muted-foreground">Uploaded, not live yet.</p>
+          <p className="text-muted-foreground">Uploaded, not published yet.</p>
           <div className="flex gap-1.5">
             {waiting.previewUrl && (
               <a href={waiting.previewUrl} onClick={(e) => { e.preventDefault(); onPreview(waiting) }} className="inline-flex h-7 items-center gap-1.5 rounded-sm border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring [&_svg]:size-3.5">
@@ -37,9 +37,9 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
                 Preview
               </a>
             )}
-            <Button size="sm" loading={publish.isPending} onClick={() => publish.mutate(waiting.id, { onSuccess: () => toast.show(`v${waiting.version} of ${drop.slug} is live`), onError: refused })}>
+            <Button size="sm" loading={publish.isPending} onClick={() => publish.mutate(waiting.id, { onSuccess: () => toast.show(`v${waiting.version} of ${drop.slug} is published`), onError: refused })}>
               <Radio aria-hidden="true" />
-              Make live
+              Publish v{waiting.version}
             </Button>
           </div>
         </>

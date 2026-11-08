@@ -182,7 +182,7 @@ test('a save over another admin offers Reload, and the restricted refusal lists 
   await user.click(within(dialog).getByRole('radio', { name: /Restricted and private drops only/ }))
   await user.click(within(dialog).getByRole('button', { name: 'Save' }))
   const alert = await within(dialog).findByRole('alert')
-  expect(alert).toHaveTextContent('Queries in the live versions of these drops run under this grant, and everyone may see them.')
+  expect(alert).toHaveTextContent('Queries in the published versions of these drops run under this grant, and everyone may see them.')
   expect(within(alert).getByText('sales-dashboard')).toBeInTheDocument()
   expect(within(dialog).getByRole('radio', { name: /^Any drop/ })).toBeChecked()
 })

@@ -1,7 +1,6 @@
 import { ChevronDown, ChevronUp, File, History, Package } from 'lucide-react'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { Instance } from '../../api/types'
-import { booleanCodec, useStored } from '../../hooks/useStored'
 import { dropsShort, dropsWords, limitLines, storageShort, storageWords, type Meter } from '../../lib/usage'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
@@ -29,11 +28,11 @@ const numberTone = { ok: 'text-muted-foreground', warning: 'text-warning', dange
 /**
  * UsageCard is the two budgets, pinned above the account row: Drops and Storage side by side, each
  * with a ring. Closed, it is one 40px row with no numbers; open, it grows upward with a Limits block
- * above a divider and the numbers under each ring. The whole rings row is the toggle, and the choice
- * is remembered. Built to design/components/sidebar.md, "Usage".
+ * above a divider and the numbers under each ring. The whole rings row is the toggle. It starts closed on
+ * every load: the choice lasts while the page is open and is not remembered. Built to design/components/sidebar.md, "Usage".
  */
 export default function UsageCard({ usage, instance }: { usage: { drops: Meter; storage: Meter }; instance: Instance }) {
-  const [open, setOpen] = useStored<boolean>('od.usage', false, booleanCodec)
+  const [open, setOpen] = useState(false)
   const id = useId()
   const name = `Usage: ${dropsWords(usage.drops)}, ${storageWords(usage.storage)}`
   const icons = [Package, File, History]

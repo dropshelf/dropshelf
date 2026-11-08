@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
 import { useMarkNotificationsRead, useMe, useNotifications, useUnreadCount } from '../../api/queries'
 import type { Notification } from '../../api/types'
-import { relative } from '../../lib/expiry'
+import { agoShort } from '../../lib/expiry'
 import { notificationUI } from '../../lib/extend'
 import { cn } from '../ui/cn'
 import * as Menu from '../ui/Menu'
@@ -101,16 +101,18 @@ export default function NotificationBell() {
 
   return (
     <Menu.Root open={open} onOpenChange={setOpen}>
-      <Tooltip label={unread > 0 ? `Notifications · ${unread} unread` : 'Notifications'} side="bottom">
+      {/* The tooltip is the count alone; the button's name still says what it is. */}
+      <Tooltip label={unread > 0 ? `${unread} unread` : 'No unread notifications'} side="bottom">
         {trigger}
       </Tooltip>
-      <Menu.Content align="end" side="bottom" className="w-[340px] max-w-[calc(100vw-16px)]">
-        {/* The heading spans the menu's padding so its rule reaches both edges. */}
-        <Menu.Label className="-mx-1 -mt-1 mb-1 border-b px-3 py-2 text-sm font-semibold text-foreground">Notifications</Menu.Label>
+      {/* No inset: the rows, their tint and the rules run to the panel's edges, and everything starts
+          16px in (design components/sidebar.md, Notifications). */}
+      <Menu.Content align="end" side="bottom" className="w-[360px] max-w-[calc(100vw-16px)] overflow-hidden p-0!">
+        <Menu.Label className="border-b px-4! py-3! text-sm! text-foreground!">Notifications</Menu.Label>
         <div className="max-h-[420px] overflow-y-auto">
-          {list.isPending && <p role="status" className="px-2 py-3 text-sm text-muted-foreground">Loading</p>}
-          {list.isError && <p role="alert" className="px-2 py-3 text-sm text-danger">Notifications could not be loaded. {detailOf(list.error)}</p>}
-          {list.isSuccess && items.length === 0 && <p className="px-2 py-3 text-sm text-muted-foreground">{me.data?.admin ? 'Nothing new. Comments on your drops, replies to yours and queries waiting for approval show up here.' : 'Nothing new. Comments on your drops and replies to yours show up here.'}</p>}
+          {list.isPending && <p role="status" className="px-4 py-3 text-sm text-muted-foreground">Loading</p>}
+          {list.isError && <p role="alert" className="px-4 py-3 text-sm text-danger">Notifications could not be loaded. {detailOf(list.error)}</p>}
+          {list.isSuccess && items.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">{me.data?.admin ? 'Nothing new. Comments on your drops, replies to yours and queries waiting for approval show up here.' : 'Nothing new. Comments on your drops and replies to yours show up here.'}</p>}
           {items.map((n) => {
             const s = sentence(n)
             const Icon = notificationUI(n.kind)?.icon ?? (n.kind === 'query_decided' ? (n.excerpt.startsWith('denied') ? CircleX : CircleCheck) : (icons[n.kind] ?? Bell))
@@ -122,18 +124,30 @@ export default function NotificationBell() {
                   if (!n.read) mark.mutate({ ids: [n.id] })
                   void navigate(whereTo(n))
                 }}
-                className={cn('items-start gap-2.5 py-2', !n.read && 'bg-accent-soft')}
+                // Rows 12px by 16px, flush, no radius; the rule between two rows starts at the text
+                // (16px in, a 30px icon and a 12px gap), so the icons stand in a clean column.
+                className={cn(
+                  'relative items-start gap-3 rounded-none! px-4 py-3 not-first:before:absolute not-first:before:top-0 not-first:before:right-0 not-first:before:left-[58px] not-first:before:h-px not-first:before:bg-border',
+                  !n.read && 'bg-accent-soft',
+                )}
               >
-                <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-full', n.read ? 'bg-muted text-muted-foreground' : 'bg-card text-brand')}>
-                  <Icon className="size-3.5" />
+                <span aria-hidden="true" className={cn('grid size-7.5 shrink-0 place-items-center rounded-full', n.read ? 'bg-muted text-muted-foreground' : 'bg-card text-brand')}>
+                  <Icon className="size-[15px]" />
                 </span>
-                <span className="min-w-0 flex-1 text-sm leading-[18px] break-words">
-                  {!n.read && <><span className="sr-only">Unread,</span>{' '}</>}
-                  {s.who && <><b className="font-semibold">{s.who}</b>{' '}</>}
-                  {s.rest} <b className="font-semibold">{s.drop}</b>
-                  {s.after && ` ${s.after}`}
-                  {second && <span className={cn('block truncate text-xs text-muted-foreground', second.mono && 'font-mono')}>{second.quoted ? `“${second.text}”` : second.text}</span>}
-                  <span className="block text-xs text-muted-foreground">{relative(new Date(), new Date(n.createdAt))}</span>
+                <span className="min-w-0 flex-1">
+                  {/* The time sits on the right of the first line, so each row is the sentence and at most one more line. */}
+                  <span className="flex items-start gap-3">
+                    <span className="min-w-0 flex-1 text-[14px] leading-[20px] break-words">
+                      {!n.read && <><span className="sr-only">Unread,</span>{' '}</>}
+                      {s.who && <><b className="font-semibold">{s.who}</b>{' '}</>}
+                      {s.rest} <b className="font-semibold">{s.drop}</b>
+                      {s.after && ` ${s.after}`}
+                    </span>
+                    <time dateTime={n.createdAt} title={new Date(n.createdAt).toLocaleString('en-GB')} className="shrink-0 text-[12px] leading-[20px] whitespace-nowrap text-muted-foreground tabular-nums">
+                      {agoShort(new Date(n.createdAt))}
+                    </time>
+                  </span>
+                  {second && <span className={cn('mt-1 block truncate text-[12px] leading-4 text-muted-foreground', second.mono && 'font-mono')}>{second.quoted ? `“${second.text}”` : second.text}</span>}
                 </span>
               </Menu.Item>
             )
@@ -141,8 +155,8 @@ export default function NotificationBell() {
         </div>
         {items.some((n) => !n.read) && (
           <>
-            <Menu.Separator />
-            <Menu.Item onSelect={(e) => { e.preventDefault(); mark.mutate({ all: true }) }} className="justify-center text-xs font-semibold text-brand">
+            <Menu.Separator className="my-0!" />
+            <Menu.Item onSelect={(e) => { e.preventDefault(); mark.mutate({ all: true }) }} className="justify-center rounded-none! py-3 text-xs font-semibold text-brand">
               Mark all read
             </Menu.Item>
           </>

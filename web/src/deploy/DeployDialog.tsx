@@ -113,7 +113,7 @@ export default function DeployDialog({
           if (!o) onDiscard()
         }}
         title={`New version of ${version}`}
-        description="It will wait as a draft until you make it live."
+        description="It will wait as a draft until you publish it."
         footer={
           <Button variant="outline" onClick={onDiscard}>
             Cancel

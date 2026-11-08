@@ -57,7 +57,7 @@ export default function DropList({
   selected: Set<string>
   onSelect: (next: Set<string>) => void
   onOpen: (slug: string, where: OpenWhere) => void
-  onAction: (slug: string, action: 'make-live' | 'extend') => void
+  onAction: (slug: string, action: 'publish' | 'extend') => void
   dragTargets?: { possible: boolean; over: string | null }
   bind?: (slug: string) => Record<string, unknown>
 }) {

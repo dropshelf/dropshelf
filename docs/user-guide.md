@@ -355,27 +355,27 @@ upload, `v1` for its first and one more for each after it, and it is the name th
 everywhere else on the page, in its preview address and in the labels a screen reader reads out.
 A number is never reused, so a failed upload keeps its own and the table shows it alongside the ones
 that worked. Uploaded is relative ("4 hours ago"), By is the address that sent it, Source is
-**Dashboard** or **API**, Size is the file count and the total bytes, and State is one of Live,
+**Dashboard** or **API**, Size is the file count and the total bytes, and State is one of Published,
 Draft, Previous, Uploading, Failed, or **No longer available** for a version whose files the
 instance has since deleted. A failed version says why after the word.
 
 Two actions sit on the rows. **Preview** opens that version at an address of its own in a new tab,
 `v7--blog.drop.example.com` for v7 of a drop called blog. You can click around it there and
 every link stays on that version. The drop's own address is not touched by any of it: it goes on
-serving the live version, to you as much as to everyone else, so there is nothing to switch off when
+serving the published version, to you as much as to everyone else, so there is nothing to switch off when
 you have finished looking and no way to leave yourself on an old version by accident. Only you and
 other people who manage the drop can open a preview address; anyone else is given the same answer
 they would get for a name nobody has taken, or, on a drop they may not see at all, the same refusal
-the drop's own address gives them. **Make live** publishes that version: it
+the drop's own address gives them. **Publish** publishes that version: it
 becomes what the address serves, the version it replaced becomes Previous, and the expiry clock
 restarts as it does for any deploy. It is offered on a draft and on a previous version, not on the
-live one and not on one that is no longer available.
+published one and not on one that is no longer available.
 
-Above the table a line says how many versions are kept: "Besides the live one, the newest 5 versions
-are kept." on a default instance, or "Only the live version is kept on this instance, so there is no
+Above the table a line says how many versions are kept: "Besides the published one, the newest 5 versions
+are kept." on a default instance, or "Only the published version is kept on this instance, so there is no
 older one to go back to." where the operator keeps none. Beyond that count the files of the oldest go
 a grace period later, and the row stays behind saying **No longer available**, which is history
-rather than an error. Such a version can be neither previewed nor made live.
+rather than an error. Such a version can be neither previewed nor published.
 
 **Comments** is the last section of the page, and it is everyone's: anyone who can see the drop reads
 the thread and can add to it, and what you write is visible to all of them. Comments are listed
@@ -405,7 +405,7 @@ find it gone. Files belong to the drop: a new version keeps them, and they go wh
 ### Company data
 
 A drop can show the company's own data, read through a connector source an admin set up. Its
-**Settings** then have a **Data** section: each query of the live version with its source, its
+**Settings** then have a **Data** section: each query of the published version with its source, its
 state, its cache time, what it **Runs under** (the person or everyone-grant it was published under,
 or the source's whole role for an admin's deploy) and its runs and errors over the last seven days.
 A query serves visitors as soon as it is published. An admin can deny one, and a denied query shows
@@ -457,7 +457,7 @@ Clicking a pin opens its comment in the panel; clicking a comment's chip scrolls
 pin, and goes to the right page first when the drop has several. Pins of resolved comments are hidden
 until you open the comment. After a new version goes live, each pin finds its element again. When the
 element is gone, the comment says "Its spot is no longer on the page." Comments on the page work on the
-live version, not while you preview another one. In a browser that does not tell the drop it is shown
+published version, not while you preview another one. In a browser that does not tell the drop it is shown
 in the viewer, the pin icon stays greyed out and says the drop can't take comments on the page;
 ordinary comments still work.
 
@@ -715,6 +715,6 @@ full. Kept versions and drafts are not counted, so keeping history costs you not
 count the version it replaces. An upload that would take you past the quota is refused with 403
 before anything is unpacked, and the deploy card gives the server's sentence, which names both
 numbers: "Your storage quota is 5368709120 bytes and 5100000000 are in use. Delete a drop or shrink
-this one before uploading more." **Make live** on a draft or an older version is checked the same
+this one before uploading more." **Publish** on a draft or an older version is checked the same
 way, because it makes bytes live that were not counted before. Deleting a drop frees its room at
 once, and so does making a smaller version live. Admins are exempt from this one as well.

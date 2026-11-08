@@ -1,10 +1,29 @@
-import { screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Link, Route, Routes } from 'react-router'
 import Profile from './Profile'
 import type { Instance, Profile as ProfileT, Drop, User } from '../api/types'
 import { renderApp } from '../test/render'
+
+// jsdom draws nothing, so the crop's canvas step is stood in for: the file it hands back is a PNG
+// of known bytes, which is what the upload is then checked against. The crop's arithmetic has its
+// own tests in lib/crop.test.ts.
+vi.mock('../lib/crop', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/crop')>()),
+  cropToFile: vi.fn(async () => new File([new Uint8Array([137, 80, 78, 71])], 'photo.png', { type: 'image/png' })),
+}))
+
+/** cropDialog waits for the crop step, lets its image "load" at 400 by 300, and returns it. */
+async function cropDialog() {
+  const d = await screen.findByRole('dialog', { name: 'Crop your photo' })
+  const img = within(d).getByRole('img', { name: /The file you chose/ }) as HTMLImageElement
+  Object.defineProperty(img, 'naturalWidth', { configurable: true, value: 400 })
+  Object.defineProperty(img, 'naturalHeight', { configurable: true, value: 300 })
+  fireEvent.load(img)
+  await within(d).findByRole('button', { name: /Photo area/ })
+  return d
+}
 
 // The Grid or List choice is remembered in localStorage, so each test starts from Grid.
 afterEach(() => {
@@ -155,7 +174,7 @@ const urls = (calls: Call[]) => calls.map((c) => c.url)
 /** picture is the profile's own image, the one in the header, not a card's owner chip. */
 const picture = () => (screen.getByRole('heading', { level: 1 }).closest('section') as HTMLElement).querySelector('img')
 
-test('my own page: the bio edited in place, the picture through its menu, and my drops', async () => {
+test('my own page: the bio edited in place, the photo through the crop step, and my drops', async () => {
   const { calls, uploads } = server()
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice', level: 1 })).toBeInTheDocument()
@@ -184,18 +203,23 @@ test('my own page: the bio edited in place, the picture through its menu, and my
   expect(screen.getByText('New bio')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Edit bio' })).toHaveFocus()
 
-  // The picture menu: Upload picture and the rule; no Remove picture, since nothing is uploaded yet.
-  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
-  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toBeInTheDocument()
-  expect(screen.queryByRole('menuitem', { name: 'Remove picture' })).not.toBeInTheDocument()
-  expect(screen.getByText('PNG, JPEG or WebP, up to 2 MB.')).toBeInTheDocument()
-  await userEvent.keyboard('{Escape}')
+  // With nothing uploaded there is nothing to remove, so the button is Upload photo itself, not a
+  // menu of one item; the rule is its description.
+  const photo = screen.getByRole('button', { name: 'Upload photo' })
+  expect(photo).toHaveAccessibleDescription('PNG, JPEG or WebP, up to 2 MB.')
+  expect(photo).not.toHaveAttribute('aria-haspopup')
+  expect(screen.queryByRole('button', { name: 'Change photo' })).not.toBeInTheDocument()
 
-  const file = new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' })
-  await userEvent.upload(screen.getByLabelText('Upload picture'), file)
+  // A chosen file opens the crop step first; Save photo sends the cropped file.
+  const file = new File([new Uint8Array([1, 2, 3])], 'me.jpg', { type: 'image/jpeg' })
+  await userEvent.upload(screen.getByLabelText('Choose a photo'), file)
+  const d = await cropDialog()
+  expect(uploads).toHaveLength(0)
+  await userEvent.click(within(d).getByRole('button', { name: 'Save' }))
   await vi.waitFor(() => expect(uploads).toHaveLength(1))
-  // The bytes themselves, with the image's own type: not a form post, not JSON, not re-encoded.
+  // The cropped file's bytes, with its own type: not a form post, not JSON.
   expect(uploads[0]).toEqual({ type: 'image/png', bytes: [137, 80, 78, 71], blob: true })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Crop your photo' })).not.toBeInTheDocument())
   // And the picture afterwards is the URL the server answered with, hash and all.
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
 })
@@ -220,13 +244,15 @@ test('Cancel closes the bio box without saving, and a bio over the cap cannot be
   expect(calls.filter((c) => c.method === 'PATCH')).toEqual([])
 })
 
-test('the header shows the facts the profile answer carries', async () => {
+test('the header shows the address, and the drop count sits in the Drops heading', async () => {
   server()
   mount('/users/B')
   expect(await screen.findByRole('heading', { name: 'Bob', level: 1 })).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'bob@example.com' })).toHaveAttribute('href', 'mailto:bob@example.com')
-  // On a colleague's page the count is what this reader may see, and says so to a screen reader.
-  expect(screen.getByText('1 drop', { exact: false }).textContent).toBe('1 drop you can see')
+  // Not in the header any more: the count follows "Drops", and on a colleague's page says to a screen
+  // reader that it is what this reader may see.
+  expect(screen.getByRole('heading', { level: 1 }).closest('section')).not.toHaveTextContent(/\bdrops?\b/i)
+  expect(screen.getByRole('heading', { level: 2 })).toHaveAccessibleName('Drops, 1 you can see')
   expect(screen.queryByText(/member since/i)).not.toBeInTheDocument()
 })
 
@@ -242,8 +268,8 @@ test("someone else's page: read only, their drops, their picture", async () => {
   expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Save bio' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Edit bio' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Change picture' })).not.toBeInTheDocument()
-  expect(screen.queryByLabelText('Upload picture')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /photo/ })).not.toBeInTheDocument()
+  expect(screen.queryByLabelText('Choose a photo')).not.toBeInTheDocument()
 
   // Bookmarks are private. Not merely hidden: never asked for.
   expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
@@ -258,30 +284,36 @@ test("someone else's page: read only, their drops, their picture", async () => {
   expect(screen.queryByText('own-list.drop.example.com')).not.toBeInTheDocument()
 })
 
-test('a refused upload says why, and leaves the picture alone', async () => {
+test('a refused upload says why in the crop step, and leaves the photo alone', async () => {
   const { calls } = server({ avatarStatus: 413, avatarDetail: 'The limit is 2097152 bytes.' })
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
   const file = new File([new Uint8Array(new Array(10).fill(65))], 'big.png', { type: 'image/png' })
-  await userEvent.upload(screen.getByLabelText('Upload picture'), file)
-  expect(await screen.findByRole('alert')).toHaveTextContent('The limit is 2097152 bytes.')
+  await userEvent.upload(screen.getByLabelText('Choose a photo'), file)
+  const d = await cropDialog()
+  await userEvent.click(within(d).getByRole('button', { name: 'Save' }))
+  // The step stays open with the server's words, for another try or Cancel.
+  expect(await within(d).findByRole('alert')).toHaveTextContent('The limit is 2097152 bytes.')
+  await userEvent.click(within(d).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   // And nothing pretends the upload worked.
   expect(picture()).toBeNull()
   expect(calls.filter((c) => c.url === '/api/v1/me/avatar' && c.method === 'PUT')).toHaveLength(1)
 })
 
-test('removing the picture sends the delete and leaves the page showing none', async () => {
+test('with an uploaded photo the button is a menu of Upload and Remove; removing leaves the plain button', async () => {
   const { calls } = server({ avatar: '/api/v1/users/A/avatar?v=abc' })
   mount('/users/A')
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=abc'))
-  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove picture' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Change photo' }))
+  expect(await screen.findByRole('menuitem', { name: 'Upload photo' })).toBeInTheDocument()
+  expect(screen.getByText('PNG, JPEG or WebP, up to 2 MB.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Remove photo' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ url: '/api/v1/me/avatar', method: 'DELETE' })))
   await waitFor(() => expect(picture()).toBeNull())
-  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
-  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toBeInTheDocument()
-  expect(screen.queryByRole('menuitem', { name: 'Remove picture' })).not.toBeInTheDocument()
-  await userEvent.keyboard('{Escape}')
+  // Nothing left to remove: no menu, the button uploads.
+  expect(screen.queryByRole('button', { name: 'Change photo' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Upload photo' })).toBeInTheDocument()
   // The initials stand in, so the reader is not left looking at a gap.
   expect(screen.getByText('AL')).toBeInTheDocument()
 })
@@ -294,7 +326,7 @@ test('a member who does not exist is Not found, not an empty profile', async () 
   expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/')
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Drops' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Change picture' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /photo/ })).not.toBeInTheDocument()
 })
 
 test('a member with nothing this reader may see says so, rather than claiming they have none', async () => {
@@ -347,7 +379,7 @@ test('an empty bio on my own page is a prompt that opens the box', async () => {
 test('the drops section on a profile is a section heading, not a second page heading', async () => {
   server()
   mount('/users/B')
-  expect((await screen.findByRole('heading', { name: 'Drops' })).tagName).toBe('H2')
+  expect((await screen.findByRole('heading', { name: /^Drops/ })).tagName).toBe('H2')
   expect(screen.getByRole('heading', { name: 'Bob' }).tagName).toBe('H1')
 })
 
@@ -401,22 +433,21 @@ test('an upload in flight is said out loud, and the input is not offered again u
   const { release, uploads } = server({ hold: true })
   mount('/users/A')
   expect(await screen.findByRole('heading', { name: 'Alice' })).toBeInTheDocument()
-  const input = screen.getByLabelText('Upload picture')
+  const input = screen.getByLabelText('Choose a photo')
   const file = new File([new Uint8Array([137, 80, 78, 71])], 'me.png', { type: 'image/png' })
   await userEvent.upload(input, file)
+  const d = await cropDialog()
+  await userEvent.click(within(d).getByRole('button', { name: 'Save' }))
 
-  expect(await screen.findByText('Uploading your picture')).toBeInTheDocument()
+  expect(await screen.findByText('Uploading your photo')).toBeInTheDocument()
   expect(input).toBeDisabled()
-  // The menu item is disabled too, so the menu cannot start a second one.
-  await userEvent.click(screen.getByRole('button', { name: 'Change picture' }))
-  expect(await screen.findByRole('menuitem', { name: 'Upload picture' })).toHaveAttribute('data-disabled')
-  await userEvent.keyboard('{Escape}')
+  expect(within(d).getByRole('button', { name: 'Cancel' })).toBeDisabled()
   // A second choice while the first is running reaches nothing, which is the point of disabling it.
   await userEvent.upload(input, file)
   expect(uploads).toHaveLength(1)
 
   release()
-  await waitFor(() => expect(screen.queryByText('Uploading your picture')).not.toBeInTheDocument())
-  expect(screen.getByLabelText('Upload picture')).toBeEnabled()
+  await waitFor(() => expect(screen.queryByText('Uploading your photo')).not.toBeInTheDocument())
+  expect(screen.getByLabelText('Choose a photo')).toBeEnabled()
   await waitFor(() => expect(picture()).toHaveAttribute('src', '/api/v1/users/A/avatar?v=new'))
 })

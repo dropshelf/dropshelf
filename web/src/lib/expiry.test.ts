@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
+import { agoShort, expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
 
 const now = new Date('2026-09-07T12:00:00Z')
 const at = (h: number) => new Date(now.getTime() + h * 3600_000).toISOString()
@@ -73,4 +73,14 @@ test('a retention this dashboard cannot parse still gets an honest level', () =>
 test('the boundary between expired and danger is the instant itself', () => {
   expect(expiryOf({ expiresAt: now.toISOString(), retention: '7d' }, now)).toEqual({ level: 'expired', text: 'Expired' })
   expect(expiryOf({ expiresAt: at(0.001), retention: '7d' }, now)).toEqual({ level: 'danger', text: 'Expires within a minute' })
+})
+
+test('agoShort is the notification time: just now, minutes, hours, days, then the date', () => {
+  const at = new Date('2026-11-08T12:00:00Z')
+  const before = (ms: number) => new Date(at.getTime() - ms)
+  expect(agoShort(before(20_000), at)).toBe('just now')
+  expect(agoShort(before(5 * 60_000), at)).toBe('5m ago')
+  expect(agoShort(before(2 * 3_600_000), at)).toBe('2h ago')
+  expect(agoShort(before(3 * 86_400_000), at)).toBe('3d ago')
+  expect(agoShort(before(10 * 86_400_000), at)).toBe('29 Oct')
 })

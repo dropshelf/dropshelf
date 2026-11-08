@@ -341,7 +341,7 @@ export function useDeployFlow() {
         // failed carries the server's own sentence. Anything else is a status this dashboard does not
         // know: the loop above ends on it rather than polling for a pending it will never see again,
         // and it is reported as it stands.
-        set({ name: 'failed', message: deploy.error || `The deploy did not go live. The server reported it as ${deploy.status}.`, drop: deploy.drop ?? accepted.drop })
+        set({ name: 'failed', message: deploy.error || `The version was not published. The server reported it as ${deploy.status}.`, drop: deploy.drop ?? accepted.drop })
       }
     },
     [qc],

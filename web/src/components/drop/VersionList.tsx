@@ -16,7 +16,7 @@ const sourceWord: Record<Version['source'], string> = { web: 'Dashboard', api: '
 
 /** stateOf is the version's state in words, with the badge tone that goes with it. */
 function stateOf(v: Version): { word: string; tone: 'neutral' | 'warning' | 'danger' | 'success' } {
-  if (v.live) return { word: 'Live', tone: 'success' }
+  if (v.live) return { word: 'Published', tone: 'success' }
   if (v.purged) return { word: 'No longer available', tone: 'neutral' }
   switch (v.status) {
     case 'ready': return { word: 'Draft', tone: 'warning' }
@@ -31,7 +31,7 @@ function stateOf(v: Version): { word: string; tone: 'neutral' | 'warning' | 'dan
  * VersionList is every deploy of one drop, newest first, as the compact rows of the viewer's Settings
  * (design/components/drop-viewer.md, Settings 4): the number and its state on line 1, when, who, from
  * where and how big on line 2, and the actions at the end, so it fits the 320 to 380px panel without
- * scrolling sideways. A manager can preview any version that still has its files and make one live;
+ * scrolling sideways. A manager can preview any version that still has its files and publish one;
  * everyone else reads. Preview opens that version's own address in a new tab. The drop's own address is never touched by it and always serves the live
  * version, so there is nothing to switch off afterwards.
  *
@@ -81,9 +81,9 @@ export default function VersionList({
       {outcome}
       <p className="text-sm text-muted-foreground">
         {keepHistory === 0
-          ? 'Only the live version is kept on this instance, so there is no older one to go back to.'
-          : `Besides the live one, the newest ${keepHistory} ${keepHistory === 1 ? 'version is' : 'versions are'} kept.`}{' '}
-        Preview opens a version at its own address; this drop's address always shows the live one.
+          ? 'Only the published version is kept on this instance, so there is no older one to go back to.'
+          : `Besides the published one, the newest ${keepHistory} ${keepHistory === 1 ? 'version is' : 'versions are'} kept.`}{' '}
+        Preview opens a version at its own address; this drop's address always shows the published one.
       </p>
       {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
       {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}
@@ -105,7 +105,7 @@ export default function VersionList({
                   {v.status === 'failed' && v.error && <p className="mt-0.5 text-xs text-danger">{v.error}</p>}
                 </div>
                 {/* Every action names its version: a history of ten rows otherwise announces ten
-                    buttons called Make live with nothing to tell them apart. It names it by the
+                    buttons called Publish with nothing to tell them apart. It names it by the
                     number, which is the label beside it and in the address, and not by the id,
                     which announced a 26-character ULID to a screen reader. */}
                 <div className="flex items-center gap-1.5">
@@ -129,9 +129,9 @@ export default function VersionList({
                   )}
                   {/* A waiting draft gets the filled button; going back to a previous version is the outline one. */}
                   {canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded') && (
-                    <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Make live version v${v.version}`} disabled={publish.isPending} onClick={() => publish.mutate(v.id)}>
+                    <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Publish version v${v.version}`} disabled={publish.isPending} onClick={() => publish.mutate(v.id)}>
                       <Radio aria-hidden="true" />
-                      Make live
+                      Publish
                     </Button>
                   )}
                 </div>

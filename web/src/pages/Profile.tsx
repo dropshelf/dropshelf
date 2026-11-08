@@ -6,6 +6,7 @@ import { ApiError, detailOf } from '../api/client'
 import { useInstance, useMe, useRemoveAvatar, useUpdateBio, useUploadAvatar, useUser, useUserDrops } from '../api/queries'
 import type { Profile as ProfileT, User } from '../api/types'
 import NotFound from '../components/NotFound'
+import PhotoCrop from '../components/profile/PhotoCrop'
 import DropGrid from '../components/drops/DropGrid'
 import DropList from '../components/drops/DropList'
 import Toolbar from '../components/drops/Toolbar'
@@ -37,11 +38,18 @@ const rise = 'animate-in fade-in slide-in-from-bottom-1.5 fill-mode-both duratio
 
 const NO_SELECTION = new Set<string>()
 
+// The round button on the photo, 32px to the eye and 44px to a finger: on a touch screen an invisible
+// ring widens it.
+const photoButton =
+  "absolute -right-0.5 -bottom-0.5 grid size-8 place-items-center rounded-full border border-secondary-line bg-card text-foreground shadow-sm transition-colors duration-[120ms] hover:bg-pressed focus-ring disabled:opacity-60 data-[state=open]:bg-pressed [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
+
 /**
  * Profile is one member's page (design/components/profile.md): the person at full scale, with their
  * picture, name, the facts the profile answer carries and their bio, then their drops as this reader
- * may see them. On the reader's own page nothing is a form until they ask: the button on the picture
- * opens a menu to upload or remove it, and Edit bio turns the bio into its box in place.
+ * may see them. On the reader's own page nothing is a form until they ask: the button on the photo
+ * opens the file chooser, or a menu of Upload photo and Remove photo once there is an uploaded photo
+ * to remove; a chosen file opens the crop step before it is sent. Edit bio turns the bio into its box
+ * in place.
  *
  * Bookmarks are never shown here, and never asked for. They are private, and the privacy is the
  * server's: /api/v1/me/bookmarks reads the member off the session and never off a parameter.
@@ -107,6 +115,8 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
   const file = useRef<HTMLInputElement>(null)
   const box = useRef<HTMLTextAreaElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
+  // The file being cropped, between choosing it and uploading it.
+  const [chosen, setChosen] = useState<File | null>(null)
   // null means the bio is shown, not edited. Anything else is the box's text, the empty string included.
   const [draft, setDraft] = useState<string | null>(null)
 
@@ -138,13 +148,17 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
     updateBio.mutate(typed, { onSuccess: () => close() })
   }
 
-  // The value is cleared afterwards so that choosing the same file twice is two uploads rather than
-  // one and then silence: a file input fires no change event when the chosen file has not changed.
+  // A chosen file goes to the crop step first. The value is cleared afterwards so that choosing the
+  // same file twice opens it twice: a file input fires no change event when the file has not changed.
   function chooseFile(e: ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0]
-    if (f) upload.mutate(f)
+    if (f) {
+      upload.reset()
+      setChosen(f)
+    }
     e.target.value = ''
   }
+  const rule = `PNG, JPEG or WebP, up to ${capOf(maxAvatar)}.`
 
   let bio = null
   if (own && draft !== null) {
@@ -197,15 +211,20 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
     )
   } else if (u.bio) {
     bio = (
-      <div className="grid justify-items-start gap-1">
-        <p className="text-base whitespace-pre-wrap break-words">{u.bio}</p>
+      // Edit bio follows the bio's last word on the same line, inline, so it sits right by a short bio
+      // and wraps with a long one; the bio keeps its width cap, so it never runs across the page.
+      <p className="text-base whitespace-pre-wrap break-words">
+        {u.bio}
         {own && (
-          <Button ref={editButton} variant="ghost" size="sm" onClick={edit} className="-ml-2.5">
-            <Pencil aria-hidden="true" />
-            Edit bio
-          </Button>
+          <>
+            {' '}
+            <Button ref={editButton} variant="ghost" size="sm" onClick={edit} className="ml-1 inline-flex -translate-y-px align-middle whitespace-nowrap">
+              <Pencil aria-hidden="true" />
+              Edit bio
+            </Button>
+          </>
         )}
-      </div>
+      </p>
     )
   } else if (own) {
     bio = (
@@ -230,41 +249,62 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
         <Avatar name={u.name} email={u.email} src={picture ?? null} size={96} />
         {own && (
           <>
-            <Menu.Root>
-              <Menu.Trigger asChild>
-                {/* 32px to the eye, 44px to a finger: on a touch screen an invisible ring widens it. */}
-                <button
-                  type="button"
-                  aria-label="Change picture"
-                  title="Change picture"
-                  className="absolute -right-0.5 -bottom-0.5 grid size-8 place-items-center rounded-full border border-secondary-line bg-card text-foreground shadow-sm transition-colors duration-[120ms] hover:bg-pressed focus-ring data-[state=open]:bg-pressed [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
-                >
-                  <Camera aria-hidden="true" className="size-4" />
-                </button>
-              </Menu.Trigger>
-              <Menu.Content align="start" className="w-64">
-                {/* Disabled while the PUT is in flight: a second choice in that window would be a
-                    second overlapping upload. */}
-                <Menu.Item disabled={upload.isPending} aria-describedby={ruleId} onSelect={() => file.current?.click()}>
-                  <Upload aria-hidden="true" className="size-4" />
-                  Upload picture
-                </Menu.Item>
-                {/* Offered only for an uploaded picture: the identity provider's is not this member's
-                    to remove, and there is nothing behind the item when nothing was uploaded. */}
-                {u.avatarUrl && (
+            {u.avatarUrl ? (
+              <Menu.Root>
+                <Menu.Trigger asChild>
+                  <button type="button" aria-label="Change photo" title="Change photo" className={photoButton}>
+                    <Camera aria-hidden="true" className="size-4" />
+                  </button>
+                </Menu.Trigger>
+                <Menu.Content align="start" className="w-64">
+                  {/* Disabled while the PUT is in flight: a second choice in that window would be a
+                      second overlapping upload. */}
+                  <Menu.Item disabled={upload.isPending} aria-describedby={ruleId} onSelect={() => file.current?.click()}>
+                    <Upload aria-hidden="true" className="size-4" />
+                    Upload photo
+                  </Menu.Item>
                   <Menu.Item disabled={remove.isPending} onSelect={() => remove.mutate()}>
                     <Trash2 aria-hidden="true" className="size-4" />
-                    Remove picture
+                    Remove photo
                   </Menu.Item>
-                )}
-                {/* The types and the size are the server's own, read from the instance answer, so
-                    this line cannot drift into offering an upload the server would refuse. */}
-                <p id={ruleId} className="mt-1 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground">
-                  PNG, JPEG or WebP, up to {capOf(maxAvatar)}.
-                </p>
-              </Menu.Content>
-            </Menu.Root>
-            <input ref={file} type="file" aria-label="Upload picture" accept="image/png,image/jpeg,image/webp" tabIndex={-1} className="hidden" disabled={upload.isPending} onChange={chooseFile} />
+                  {/* The types and the size are the server's own, read from the instance answer, so
+                      this line cannot drift into offering an upload the server would refuse. */}
+                  <p id={ruleId} className="mt-1 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground">
+                    {rule}
+                  </p>
+                </Menu.Content>
+              </Menu.Root>
+            ) : (
+              // With no uploaded photo there is nothing to remove, so the button opens the file
+              // chooser itself rather than a menu of one item. The identity provider's picture is not
+              // this member's to remove either. The rule is said in the crop step.
+              <button
+                type="button"
+                aria-label="Upload photo"
+                title="Upload photo"
+                aria-describedby={ruleId}
+                disabled={upload.isPending}
+                onClick={() => file.current?.click()}
+                className={photoButton}
+              >
+                <Camera aria-hidden="true" className="size-4" />
+                <span id={ruleId} className="sr-only">
+                  {rule}
+                </span>
+              </button>
+            )}
+            <input ref={file} type="file" aria-label="Choose a photo" accept="image/png,image/jpeg,image/webp" tabIndex={-1} className="hidden" disabled={upload.isPending} onChange={chooseFile} />
+            {chosen && (
+              <PhotoCrop
+                key={`${chosen.name}-${chosen.lastModified}-${chosen.size}`}
+                file={chosen}
+                maxBytes={maxAvatar}
+                pending={upload.isPending}
+                error={upload.isError ? detailOf(upload.error) : null}
+                onCancel={() => setChosen(null)}
+                onSave={(f) => upload.mutate(f, { onSuccess: () => setChosen(null) })}
+              />
+            )}
           </>
         )}
       </div>
@@ -279,22 +319,15 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
               {u.email}
             </a>
           </li>
-          <li className="inline-flex items-center gap-1.5">
-            <Layers aria-hidden="true" className="size-4 shrink-0" />
-            {/* On a colleague's page the count is what this reader may see, not all they own. */}
-            <span>
-              {formatCount(u.dropCount, 'drop')}
-              {!own && <span className="sr-only"> you can see</span>}
-            </span>
-          </li>
         </ul>
         {bio && <div className="mt-4 max-w-[64ch]">{bio}</div>}
         {upload.isPending && (
           <p role="status" className="mt-2 text-xs text-muted-foreground">
-            Uploading your picture
+            Uploading your photo
           </p>
         )}
-        {upload.isError && (
+        {/* An upload refused while cropping is said in the crop step, which stays open for another try. */}
+        {upload.isError && !chosen && (
           <p role="alert" className="mt-2 text-sm text-danger">
             {detailOf(upload.error)}
           </p>
@@ -406,8 +439,8 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
         selected={NO_SELECTION}
         onSelect={() => {}}
         onOpen={open}
-        // Make live opens Versions, as everywhere; Extend opens Keep online, where the time badge leads.
-        onAction={(slug, action) => open(slug, action === 'make-live' ? 'versions' : 'keep')}
+        // Publish opens Versions, as everywhere; Extend opens Keep online, where the time badge leads.
+        onAction={(slug, action) => open(slug, action === 'publish' ? 'versions' : 'keep')}
       />
     )
   } else {
@@ -417,8 +450,16 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
   return (
     <section aria-labelledby={headingId}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <h2 id={headingId} className="text-xl leading-7 font-semibold">
+        {/* The count sits in the heading, after a divider: on a colleague's page it is what this reader
+            may see, not all they own. The heading's name says it in words, "Drops, 12 you can see". */}
+        <h2
+          id={headingId}
+          aria-label={`Drops, ${u.dropCount.toLocaleString('en-GB')}${own ? '' : ' you can see'}`}
+          className="flex items-center gap-2.5 text-xl leading-7 font-semibold"
+        >
           Drops
+          <span aria-hidden="true" className="h-5 w-px bg-border" />
+          <span className="font-mono text-base font-medium text-muted-foreground tabular-nums">{u.dropCount.toLocaleString('en-GB')}</span>
         </h2>
         {/* No tools for a member with nothing to search or lay out. */}
         {(u.dropCount > 0 || q !== '') && (
@@ -427,7 +468,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
           </div>
         )}
       </div>
-      {/* The count is said to screen readers only: the header already shows it once. */}
+      {/* The count is said to screen readers only: the heading already shows it once. */}
       <p role="status" aria-label="Results" className="sr-only">
         {!drops.isPending && !drops.isError && note}
       </p>

@@ -64,7 +64,7 @@ export function limitLines(instance: Instance): string[] {
   const { limits, deploy } = instance
   const kept =
     deploy.keepHistory === 0
-      ? 'Only the live version is kept · it is what counts toward storage'
-      : `Last ${deploy.keepHistory} ${deploy.keepHistory === 1 ? 'version' : 'versions'} kept · only the live one counts toward storage`
+      ? 'Only the published version is kept · it is what counts toward storage'
+      : `Last ${deploy.keepHistory} ${deploy.keepHistory === 1 ? 'version' : 'versions'} kept · only the published one counts toward storage`
   return [`${formatLimit(limits.maxZipBytes)} zipped · ${formatLimit(limits.maxTotalBytes)} unpacked`, `${formatCount(limits.maxFiles, 'file')} · ${formatLimit(limits.maxFileBytes)} per file`, kept]
 }

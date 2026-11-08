@@ -74,9 +74,9 @@ export default function ViewerHeader({
         {shortAgo(new Date(drop.updatedAt))}
       </span>
       {waiting ? (
-        <button type="button" onClick={() => onGo('versions')} className="hidden rounded-full focus-ring md:inline-flex">
+        <button type="button" aria-label={`v${waiting.version} draft. Open versions`} onClick={() => onGo('versions')} className="hidden rounded-full focus-ring md:inline-flex">
           <Badge tone="warning" icon={<PenLine aria-hidden="true" />}>
-            v{waiting.version} waiting
+            v{waiting.version} draft
           </Badge>
         </button>
       ) : time ? (

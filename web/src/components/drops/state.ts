@@ -2,7 +2,7 @@ import type { Drop } from '../../api/types'
 
 /**
  * CardState is what the deploy provider says about one drop: an upload running to it, the outcome
- * of one, a version waiting to be made live, or the just-dropped ring. The card and the list row
+ * of one, a draft version waiting to be published, or the just-dropped ring. The card and the list row
  * draw it as a badge; a drop with no state is healthy and wears none.
  */
 export type CardState =
@@ -17,7 +17,7 @@ export type CardState =
 export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'keep' | 'name' | 'data'
 
 /**
- * stateWords is the badge for a drop's state, in the design's words: "v5 pending", "Not published",
+ * stateWords is the badge for a drop's state, in the design's words: "v5 draft", "Not published",
  * "Uploading 40%", "Upload failed", "Still publishing", "Not confirmed". null is a healthy drop,
  * which wears no badge: quiet means fine. The "dropped" state is the ring, not a badge.
  */
@@ -26,7 +26,7 @@ export function stateWords(drop: Drop, state?: CardState): { text: string; tone:
   if (state?.kind === 'failed') return { text: 'Upload failed', tone: 'danger', icon: 'alert' }
   if (state?.kind === 'unwatched') return { text: 'Still publishing', tone: 'neutral', icon: 'dashed' }
   if (state?.kind === 'unconfirmed') return { text: 'Not confirmed', tone: 'warning', icon: 'alert' }
-  if (state?.kind === 'waiting') return { text: `v${state.version} pending`, tone: 'warning', icon: 'pen' }
+  if (state?.kind === 'waiting') return { text: `v${state.version} draft`, tone: 'warning', icon: 'pen' }
   if (drop.currentDeploy === null) return { text: 'Not published', tone: 'warning', icon: 'pen' }
   return null
 }

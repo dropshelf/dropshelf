@@ -144,8 +144,8 @@ export default function Sidebar(props: Props) {
             title="Toggle sidebar"
             onClick={toggle}
             className={cn(
-              'absolute inset-y-0 -right-2 z-10 w-4 after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-input',
-              open ? 'cursor-w-resize' : 'cursor-e-resize',
+              // The pointer, not a resize cursor: a click toggles the sidebar, nothing drags it.
+              'absolute inset-y-0 -right-2 z-10 w-4 cursor-pointer after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-input',
             )}
           />
         </aside>

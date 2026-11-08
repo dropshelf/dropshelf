@@ -68,7 +68,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       else setChosen(`${name} chosen, ${formatBytes(c.file.size)}`)
       setHeld(c)
       if (forSlug && !check) {
-        // A new version skips the dialog: it waits as a draft until Make live, never replacing.
+        // A new version skips the dialog: it waits as a draft until Publish, never replacing.
         setCurrent({ slug: forSlug, forSlug, folder: name })
         setAsked(forSlug)
         setPending(null)
@@ -195,17 +195,17 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
     if (p.name === 'done') {
       const slug = p.drop.slug
       if (p.deploy.status === 'ready') {
-        // Make live publishes that deploy and refreshes what shows it.
-        const makeLive = () => {
+        // Publish publishes that deploy and refreshes what shows it.
+        const publish = () => {
           void api<unknown>(`/api/v1/drops/${encodeURIComponent(slug)}/deploys/${encodeURIComponent(p.deploy.id)}/publish`, { method: 'POST' }).then(
             () => {
-              toast.show(`v${p.deploy.version} of ${slug} is live`)
+              toast.show(`v${p.deploy.version} of ${slug} is published`)
               return Promise.all([invalidateListings(qc), qc.invalidateQueries({ queryKey: ['drop'] }), qc.invalidateQueries({ queryKey: ['versions'] })])
             },
             (e: Error) => toast.show(e.message, [], { role: 'alert' }),
           )
         }
-        toast.show(`v${p.deploy.version} of ${slug} is pending`, [{ label: 'Make live', onClick: makeLive }])
+        toast.show(`v${p.deploy.version} of ${slug} is a draft`, [{ label: 'Publish', onClick: publish }])
         return
       }
       toast.show(`${slug} is online`, [

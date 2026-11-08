@@ -30,7 +30,8 @@ test('closed, the toggle carries both budgets in its name and opens upward with 
   expect(limits).toHaveTextContent('5,000 files · 25 MB per file')
   expect(screen.getByText('11 of 100')).toBeInTheDocument()
   expect(screen.getByText('94.4 MB of 1 GB')).toBeInTheDocument()
-  expect(localStorage.getItem('od.usage')).toBe('true')
+  // Not remembered: a reload starts closed whatever it was before.
+  expect(localStorage.getItem('od.usage')).toBeNull()
 })
 
 test('no limit says so', async () => {

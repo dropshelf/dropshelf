@@ -165,7 +165,7 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
   const list = queries.data
   return (
     <div className="space-y-2">
-      {wanted && !list.some((q) => q.name === wanted) && <p className="text-sm text-muted-foreground">That query is no longer in the live version.</p>}
+      {wanted && !list.some((q) => q.name === wanted) && <p className="text-sm text-muted-foreground">That query is no longer in the published version.</p>}
       <ul aria-label="Queries" className="divide-y">
         {list.map((q) => {
           const ringed = q.name === wanted
@@ -182,7 +182,7 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
           )
         })}
       </ul>
-      <p className="text-xs text-muted-foreground">{`The queries of the live version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
+      <p className="text-xs text-muted-foreground">{`The queries of the published version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
     </div>
   )
 }

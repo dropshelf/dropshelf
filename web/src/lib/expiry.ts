@@ -100,6 +100,20 @@ export function shortAgo(date: Date, now: Date = new Date()): string {
 }
 
 /**
+ * agoShort is a notification's time, short enough for the right edge of its row: "just now",
+ * "5m ago", "2h ago", "3d ago", then the date ("12 Oct") from a week on.
+ */
+export function agoShort(date: Date, now: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) return ''
+  const ms = Math.max(0, now.getTime() - date.getTime())
+  if (ms < MINUTE) return 'just now'
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)}m ago`
+  if (ms < DAY) return `${Math.floor(ms / HOUR)}h ago`
+  if (ms < 7 * DAY) return `${Math.floor(ms / DAY)}d ago`
+  return dayMonth.format(date)
+}
+
+/**
  * lifeFraction is how much of the retention period is left, 0 to 1, for the life bar along a card's
  * picture. null when there is nothing to draw: no expiry, or a retention whose length this dashboard
  * cannot read, since a bar needs both ends.

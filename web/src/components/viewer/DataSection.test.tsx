@@ -35,7 +35,7 @@ test('the live version’s queries, what each runs under, and why one is not run
   await vi.waitFor(() => expect(row).toHaveTextContent('4 queries · 1 waiting for an admin · 1 blocked'))
   await userEvent.click(row)
   const section = screen.getByRole('region', { name: 'Data' })
-  expect(within(section).getByText('The queries of the live version, v4. They change when you deploy.')).toBeInTheDocument()
+  expect(within(section).getByText('The queries of the published version, v4. They change when you deploy.')).toBeInTheDocument()
   const signups = within(section).getByText('daily_signups').closest('li') as HTMLElement
   expect(signups).toHaveTextContent('sales · cached 1 h · 412 runs, 3 errors in 7 days')
   expect(signups).toHaveTextContent('Runs under: sales')
@@ -75,7 +75,7 @@ test('a notification’s query opens Connected sources and is ringed', async () 
 test('a query gone from the live version is named', async () => {
   server([q({})])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />, { route: '/drops/sales-dashboard#query-old_one' })
-  expect(await screen.findByText('That query is no longer in the live version.')).toBeInTheDocument()
+  expect(await screen.findByText('That query is no longer in the published version.')).toBeInTheDocument()
 })
 
 // Data (design system 1.16.0): one heading, one collapsed summary row per kind that applies.

@@ -155,7 +155,7 @@ test('the shell routes to each page, and an unknown path offers the way back', a
   // The header's account menu and every owner cell link here, so this route existing is what keeps
   // those links off the unknown-path page.
   const profile = renderApp(<App />, { route: '/users/A' })
-  expect(await screen.findByRole('heading', { name: 'Drops' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 2 })).toHaveAccessibleName('Drops, 0')
   profile.unmount()
   renderApp(<App />, { route: '/nope' })
   expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()

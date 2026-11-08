@@ -180,17 +180,17 @@ test('Settings appears for the owner and an editor, not for a viewer', async () 
   mount()
   const d = await dialog()
   expect(within(d).queryByRole('tab', { name: 'Settings' })).not.toBeInTheDocument()
-  expect(within(d).queryByText(/is pending|left$/)).not.toBeInTheDocument()
+  expect(within(d).queryByText(/is a draft|left$/)).not.toBeInTheDocument()
 })
 
-test('the needs-you card offers Make live for a waiting version and Extend under 7 days', async () => {
+test('the needs-you card offers Publish for a draft version and Extend under 7 days', async () => {
   const calls = server({ drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
   const first = mount()
   const d = await dialog()
   const need = await within(d).findByRole('region', { name: 'Needs you' })
-  expect(need).toHaveTextContent('v4 is pending')
+  expect(need).toHaveTextContent('v4 is a draft')
   expect(within(need).getByRole('link', { name: 'Preview' })).toHaveAttribute('href', 'https://v4--lunch.preview.example.com')
-  await userEvent.click(within(need).getByRole('button', { name: 'Make live' }))
+  await userEvent.click(within(need).getByRole('button', { name: 'Publish v4' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D4/publish'))).toBe(true))
   first.unmount()
   const more = server({ drops: [mkDrop('lunch', { expiresAt: inHours(24 * 5 + 2), currentDeploy: lunch.currentDeploy }), other] })
@@ -225,15 +225,15 @@ test('keys: Escape closes to the page, arrows move through the order, S opens Se
   void d
 })
 
-test('#versions lands on Settings with the versions in view, and New version… and Make live are there', async () => {
+test('#versions lands on Settings with the versions in view, and New version… and Publish are there', async () => {
   const calls = server({ versions: [liveV, oldV] })
   mount('/drops/lunch#versions')
   const d = await dialog()
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
   const versions = await within(d).findByRole('list', { name: 'Versions' })
-  expect(within(versions).getByRole('button', { name: 'Make live version v2' })).toBeInTheDocument()
+  expect(within(versions).getByRole('button', { name: 'Publish version v2' })).toBeInTheDocument()
   expect(within(d).getByRole('button', { name: 'New version…' })).toBeInTheDocument()
-  await userEvent.click(within(versions).getByRole('button', { name: 'Make live version v2' }))
+  await userEvent.click(within(versions).getByRole('button', { name: 'Publish version v2' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D2/publish'))).toBe(true))
 })
 
@@ -746,7 +746,7 @@ describe('comment on page', () => {
     await userEvent.click(pinIcon(d2))
     const need = await within(d2).findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
-    expect(await within(d2).findByText('Previewing v4, which is not live.')).toBeInTheDocument()
+    expect(await within(d2).findByText('Previewing v4, which is not published.')).toBeInTheDocument()
     expect(within(d2).queryByText(hint)).not.toBeInTheDocument()
     expect(pinIcon(d2)).toHaveAttribute('aria-disabled', 'true')
   })
@@ -830,7 +830,7 @@ describe('comment on page', () => {
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
     const need = await within(d).findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
-    await userEvent.click(await within(d).findByRole('button', { name: 'Back to live' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Back to published' }))
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com')
   })
 
