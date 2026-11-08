@@ -159,3 +159,45 @@ test('→ opens the next query, and a row tells what it runs under in words', as
   await user.keyboard('{ArrowRight}')
   expect(await screen.findByRole('dialog', { name: 'spend' })).toBeInTheDocument()
 })
+
+test('selected queries are denied together with one reason, and Approve is offered only for waiting ones', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ queries: [approved, blocked, approval()] })
+  page()
+  const table = await screen.findByRole('table', { name: 'Queries' })
+  await user.click(within(table).getByRole('checkbox', { name: 'Select costs_raw on campaign-board' }))
+  await user.click(within(table).getByRole('checkbox', { name: 'Select revenue on sales-dashboard' }))
+  const bar = screen.getByRole('region', { name: 'Selection' })
+  expect(within(bar).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
+  await user.click(within(bar).getByRole('button', { name: 'Deny…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Deny 2 queries' })
+  await user.type(within(dialog).getByLabelText('Reason (optional)'), 'Not needed')
+  await user.click(within(dialog).getByRole('button', { name: 'Deny 2 queries' }))
+  await waitFor(() => expect(s.find('POST', '/api/v1/admin/queries/').map((c) => [c.url.split('/').at(-1), c.body])).toEqual([
+    ['deny', { reason: 'Not needed' }],
+    ['deny', { reason: 'Not needed' }],
+  ]))
+  expect(await screen.findByText(/Denied 2 queries\./)).toBeInTheDocument()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('region', { name: 'Selection' })).not.toBeInTheDocument()
+})
+
+test('a refused batch Approve stays in its notice and never opens the Deny question with it', async () => {
+  const user = userEvent.setup()
+  connectorServer({ queries: [approval(), approval({ hash: 'H4', name: 'weekly_orders' })] })
+  const base = globalThis.fetch
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input).endsWith('/approve') ? new Response(JSON.stringify({ title: 'Conflict', status: 409, detail: 'The query is blocked.' }), { status: 409 }) : base(input, init),
+    ),
+  )
+  page()
+  const table = await screen.findByRole('table', { name: 'Queries' })
+  await user.click(within(table).getByRole('checkbox', { name: 'Select all shown' }))
+  await user.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Approve' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was approved. It stopped at')
+  await user.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Deny…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Deny 2 queries' })
+  expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+})

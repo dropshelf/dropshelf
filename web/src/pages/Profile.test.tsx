@@ -286,10 +286,13 @@ test('removing the picture sends the delete and leaves the page showing none', a
   expect(screen.getByText('AL')).toBeInTheDocument()
 })
 
-test('a member who does not exist is a not-found sentence, not an empty profile', async () => {
+test('a member who does not exist is Not found, not an empty profile', async () => {
   server()
   mount('/users/ZZZ')
-  expect(await screen.findByRole('alert')).toHaveTextContent('There is no member with that id.')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
+  expect(screen.getByText('There’s no member at this address. Check the link you followed, or start again from Home.')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/')
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Drops' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Change picture' })).not.toBeInTheDocument()
 })

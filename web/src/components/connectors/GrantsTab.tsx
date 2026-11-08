@@ -13,6 +13,7 @@ import { Select } from '../ui/Input'
 import Overlay from '../ui/Overlay'
 import Tooltip from '../ui/Tooltip'
 import { cn } from '../ui/cn'
+import { fold } from '../admin/fold'
 import { EmptyState, LoadFailed, Note, SkeletonRows } from './bits'
 import GrantOverlay, { type Saved } from './GrantOverlay'
 import { impactSentence, staleWords } from './impact'
@@ -177,9 +178,9 @@ export default function GrantsTab() {
         )
       )}
       {rows.length > 0 && (
-        <div className="overflow-x-auto rounded-card border bg-card">
-          <table aria-label="Grants" className="w-full min-w-3xl text-left">
-            <thead className="text-xs text-muted-foreground uppercase">
+        <div className={fold.wrap}>
+          <table aria-label="Grants" className={cn(fold.table, 'min-w-3xl')}>
+            <thead className={fold.thead}>
               <tr>
                 <th scope="col" className={th}>Source</th>
                 <th scope="col" className={th}>Who</th>
@@ -188,16 +189,16 @@ export default function GrantsTab() {
                 <th scope="col" className={`${th} text-right`}>Queries</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className={fold.tbody}>
               {rows.map((r) => {
                 const key = `${r.source}/${refKey(r.grant)}`
                 const nm = grantName(r.grant, r.source)
                 const lines = granteeLines(r.grant, people)
                 const ringed = ringKey === key
                 return (
-                  <tr key={key} className={cn('relative h-[52px] border-t hover:bg-subtle', ringed && 'outline-2 -outline-offset-2 outline-ring')}>
-                    <td className="px-3 py-1.5 font-mono text-[13px]">{r.source}</td>
-                    <td className="px-3 py-1.5">
+                  <tr key={key} className={cn(fold.row, ringed && 'outline-2 -outline-offset-2 outline-ring')}>
+                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{r.source}</td>
+                    <td className={cn('px-3 py-1.5 @max-[720px]:order-first', fold.main)}>
                       <div className="flex items-center gap-2">
                         <GranteePicture r={r.grant} people={people} />
                         <div className="min-w-0">
@@ -222,15 +223,15 @@ export default function GrantsTab() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-3 py-1.5 text-sm">{scopeWords(r.grant)}</td>
-                    <td className="px-3 py-1.5 text-sm" aria-label={`${policyUI(r.grant.policy).title}; ${r.grant.visibility === 'restricted' ? 'restricted and private drops only' : 'any drop'}`}>
+                    <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>{scopeWords(r.grant)}</td>
+                    <td className={cn('px-3 py-1.5 text-sm', fold.meta)} aria-label={`${policyUI(r.grant.policy).title}; ${r.grant.visibility === 'restricted' ? 'restricted and private drops only' : 'any drop'}`}>
                       <span className="block">{policyUI(r.grant.policy).title}</span>
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
                         {r.grant.visibility === 'restricted' && <Lock className="size-3.5" aria-hidden="true" />}
                         {r.grant.visibility === 'restricted' ? 'Restricted only' : 'Any drop'}
                       </span>
                     </td>
-                    <td className="px-3 py-1.5 text-right text-sm tabular-nums">
+                    <td className={cn('px-3 py-1.5 text-right text-sm tabular-nums', fold.end)}>
                       {r.queries > 0 ? (
                         <Link
                           to={`/admin/connectors/queries?source=${encodeURIComponent(r.source)}&under=${encodeURIComponent(refKey(r.grant))}`}
@@ -242,6 +243,7 @@ export default function GrantsTab() {
                       ) : (
                         <span className="text-muted-foreground">0</span>
                       )}
+                      <span aria-hidden="true" className={cn(fold.onPhone, 'text-xs text-muted-foreground')}> {r.queries === 1 ? 'query' : 'queries'}</span>
                     </td>
                   </tr>
                 )

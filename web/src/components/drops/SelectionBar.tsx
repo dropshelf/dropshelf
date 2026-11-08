@@ -1,9 +1,8 @@
 import { CalendarPlus, Eye, Trash2, X } from 'lucide-react'
 import type { Visibility } from '../../api/types'
 import { formatCount } from '../../lib/format'
+import { barAction as action, barShell } from '../admin/words'
 import * as Menu from '../ui/Menu'
-
-const action = 'inline-flex h-8 items-center gap-1.5 rounded-sm px-2.5 text-sm font-semibold text-inverse-foreground hover:bg-inverse-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-inverse-accent disabled:opacity-50 [&>svg]:size-4'
 
 /**
  * SelectionBar sticks to the bottom while rows are selected: the count in a live region, Extend (a
@@ -29,7 +28,7 @@ export default function SelectionBar({
   busy: boolean
 }) {
   return (
-    <div role="region" aria-label="Selection" className="sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-1 rounded-md bg-inverse px-3 py-2 text-inverse-foreground shadow-lg">
+    <div role="region" aria-label="Selection" className={barShell}>
       <p role="status" className="mr-2 text-sm font-semibold">
         {formatCount(count, 'drop')} selected
       </p>

@@ -78,12 +78,15 @@
   --like: #5C2E9D;
   /* The logo's own three (design system 1.24.0, components/logo.md): the tile is the brand, the cut-outs turn dark in dark mode. */
   --logo-tile: var(--brand); --logo-shelf: #FFFFFF; --logo-drop: var(--color-iris-400);
+  /* The dropdown chevron in --muted-foreground; a data URL cannot read a token, so each theme names it. */
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 /* Dark: surfaces get lighter as they rise (sidebar, page, card, menu); filled buttons use teal-500
    with dark text; rings, links and active text use teal-300. */
 .dark {
   color-scheme: dark;
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A3B1C6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --background: #0F172A;
   --foreground: #F1F5F9;
   --card: #162033;
@@ -188,6 +191,18 @@
 /* Preflight sets borders to currentColor; the design's static grouping line is --border. */
 @layer base {
   *, ::after, ::before, ::backdrop, ::file-selector-button { border-color: var(--border); }
+
+  /* Every dropdown draws the same chevron, 16px, 10px in from its right edge, in --muted-foreground.
+     The browser's own arrow sits wherever the browser likes (hard against the border in Chrome), so
+     it is switched off and the select keeps 32px on the right for the chevron. */
+  select:not([multiple]):not([size]) {
+    appearance: none;
+    background-image: var(--select-chevron);
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 16px 16px;
+    padding-right: 32px;
+  }
 }
 
 html, body, #root { height: 100%; }

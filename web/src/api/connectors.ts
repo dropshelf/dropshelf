@@ -1,5 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
+import { BatchStopped, inOrder } from './queries'
 import type { CatalogRelation, ConnectorSource, ConnectorSourceInput, ConnectorTest, DropQuery, Impact, Page, QueryApproval, QueryFilters, SourceSaved } from './types'
 
 const enc = encodeURIComponent
@@ -146,4 +147,63 @@ export function useDropQueries(slug: string, enabled = true) {
     retry: false,
     queryFn: () => api<{ queries: DropQuery[] }>(`/api/v1/drops/${enc(slug)}/queries`).then((r) => r.queries),
   })
+}
+
+/** Rechecked is one source's answer to Check again, with its name. */
+export type Rechecked = { name: string; impact: Impact; recheckError?: string }
+
+/**
+ * RecheckStopped is a batch Check again that a refusal ended. It is a BatchStopped, so it reads as
+ * one, and it carries what the sources before the refusal answered, which were checked all the same.
+ */
+export class RecheckStopped extends BatchStopped {
+  readonly rechecked: Rechecked[]
+  constructor(stop: BatchStopped, rechecked: Rechecked[]) {
+    super(stop.done, stop.item, stop.refusal)
+    this.name = 'RecheckStopped'
+    this.rechecked = rechecked
+  }
+}
+
+type QueryRef = { name: string; drop: { id: string; slug: string }; source: { id: string }; hash: string }
+
+/**
+ * useBulkConnectors is the Connectors tabs' selection bars: Check again and delete on Sources, and
+ * approve or deny on Queries, one request per source or query over the routes their overlays use.
+ * Every connector read is refreshed afterwards, whether or not the batch finished.
+ */
+export function useBulkConnectors() {
+  const qc = useQueryClient()
+  const refresh = () => qc.invalidateQueries({ queryKey: connectorKeys.all })
+  const recheck = useMutation({
+    mutationFn: async ({ sources }: { sources: { id: string; name: string }[] }) => {
+      const rechecked: Rechecked[] = []
+      try {
+        await inOrder(
+          sources,
+          (s) => s.name,
+          async (s) => rechecked.push({ name: s.name, ...(await api<{ impact: Impact; recheckError?: string }>(`/api/v1/admin/connectors/${enc(s.id)}/recheck`, { method: 'POST', body: {} })) }),
+        )
+      } catch (e) {
+        throw e instanceof BatchStopped ? new RecheckStopped(e, rechecked) : e
+      }
+      return rechecked
+    },
+    onSettled: refresh,
+  })
+  const removeSources = useMutation({
+    mutationFn: ({ sources }: { sources: { id: string; name: string }[] }) =>
+      inOrder(sources, (s) => s.name, (s) => api<void>(`/api/v1/admin/connectors/${enc(s.id)}`, { method: 'DELETE' })),
+    onSettled: refresh,
+  })
+  const decide = useMutation({
+    mutationFn: ({ queries, approve, reason }: { queries: QueryRef[]; approve: boolean; reason?: string }) =>
+      inOrder(
+        queries,
+        (q) => `${q.name} on ${q.drop.slug}`,
+        (q) => api<void>(`${queryPath({ drop: q.drop.id, source: q.source.id, hash: q.hash })}/${approve ? 'approve' : 'deny'}`, { method: 'POST', body: approve ? {} : { reason: reason ?? '' } }),
+      ),
+    onSettled: refresh,
+  })
+  return { recheck, removeSources, decide }
 }

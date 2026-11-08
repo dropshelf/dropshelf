@@ -29,3 +29,27 @@ test('the feedback does not carry over to a value that was not copied', async ()
   expect(writeText).toHaveBeenLastCalledWith('odp_secondSECRET')
   expect(screen.getByRole('button')).toHaveTextContent('Copied')
 })
+
+// The caller hears whether the value reached the clipboard, and a refusal is not a copy.
+test('onCopied hears each answer, and the variant sets the weight', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const onCopied = vi.fn()
+  render(<CopyButton text="odp_SECRET" label="Copy token" variant="primary" onCopied={onCopied} />)
+  expect(screen.getByRole('button')).toHaveClass('bg-primary')
+  fireEvent.click(screen.getByRole('button'))
+  await act(async () => {})
+  expect(onCopied).toHaveBeenLastCalledWith(true)
+
+  writeText.mockRejectedValueOnce(new Error('denied'))
+  fireEvent.click(screen.getByRole('button'))
+  await act(async () => {})
+  expect(onCopied).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('button')).toHaveTextContent('Copy did not work')
+})
+
+test('without a variant it stays the outline button its callers already use', () => {
+  render(<CopyButton text="https://a.example.com" label="Copy URL" />)
+  expect(screen.getByRole('button')).toHaveClass('border-input')
+  expect(screen.getByRole('button')).not.toHaveClass('bg-primary')
+})

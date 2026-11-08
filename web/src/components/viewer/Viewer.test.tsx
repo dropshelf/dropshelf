@@ -286,13 +286,38 @@ test('Address asks once and follows the new name; Delete waits for the typed nam
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   // The viewer closes rather than staying on the deleted address to say there is no such drop.
   await new Promise((r) => setTimeout(r, 50))
-  expect(screen.queryByText(/There is no drop called dinner/)).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: 'Drop not found' })).not.toBeInTheDocument()
 })
 
 test('a name the reader may not see is the same answer as a name that is gone', async () => {
   server()
   mount('/drops/secret')
-  expect(await screen.findByRole('alert')).toHaveTextContent('There is no drop called secret that you can see')
+  // Not found, not an error: the window is named by its heading, and nothing is in --danger.
+  const d = await screen.findByRole('dialog', { name: 'Drop not found' })
+  expect(within(d).getByRole('heading', { name: 'Drop not found' })).toBeInTheDocument()
+  expect(d).toHaveTextContent('There’s no drop called secret that you can see. It may have been deleted, expired or renamed, or it hasn’t been shared with you.')
+  expect(within(d).queryByRole('alert')).not.toBeInTheDocument()
+  // Close first in its header, then the address that was asked for.
+  expect(within(d).getAllByRole('button')[0]).toHaveAccessibleName('Close')
+  expect(d).toHaveTextContent('secret.drop.example.com')
+  // No address chip and no Go back in the window: its one action closes it to the page behind.
+  expect(within(d).queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument()
+  await userEvent.click(within(d).getByRole('button', { name: 'Back to Home' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
+test('a drop that could not be loaded is still an error, in an alert', async () => {
+  server()
+  const real = globalThis.fetch
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (new URL(String(input), 'http://x').pathname === '/api/v1/drops/broken') {
+      return new Response(JSON.stringify({ title: 'Internal Server Error', status: 500, detail: 'The store is down.' }), { status: 500 })
+    }
+    return real(input, init)
+  }))
+  mount('/drops/broken')
+  expect(await screen.findByRole('alert')).toHaveTextContent('This drop could not be loaded. The store is down.')
+  expect(screen.queryByRole('heading', { name: 'Drop not found' })).not.toBeInTheDocument()
 })
 
 // The page stays behind the viewer: what was searched is still searched, the arrows walk the order

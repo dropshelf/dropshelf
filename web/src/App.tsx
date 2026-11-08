@@ -1,9 +1,10 @@
 import { Loader2, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
 import { ApiError } from './api/client'
 import { useAllBookmarks, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
 import NotFound from './components/NotFound'
+import { NotFoundShown } from './components/notFoundShown'
 import SignInFrame, { StatusCircle } from './components/signin/SignInFrame'
 import ConnectButton from './components/connect/ConnectButton'
 import { DeployProvider } from './deploy/DeployProvider'
@@ -88,11 +89,20 @@ function Failure({ title, line, retrying, onRetry }: { title: string; line: stri
   )
 }
 
+// The admin screens the router knows. Anything else under /admin is an address with nothing behind it.
+const ADMIN_PATH = /^\/admin\/(?:(?:users|drops|settings)\/?|connectors(?:\/.*)?)$/
+
 /**
  * crumbsFor names the page in the header's breadcrumb. Inside the viewer that is the page it opened
  * over, which the card put in the location state (PageRoute reads the same), or Home on a direct load.
+ *
+ * An admin address names Admin only for an admin. For anyone else it is Not found, exactly as an
+ * address the router does not know, so the breadcrumb never says the address exists (AdminPage gives
+ * them Not found for the same reason). missing is a page that found nothing behind its address after
+ * asking the server, such as a profile of someone who is not there.
  */
-function crumbsFor(location: { pathname: string; state: unknown }): string[] {
+function crumbsFor(location: { pathname: string; state: unknown }, admin: boolean, missing: boolean): string[] {
+  if (missing) return ['Not found']
   const { pathname } = location
   const page = (Object.keys(PAGES) as PageKey[]).find((k) => PAGES[k].path === pathname)
   if (page) return [PAGES[page].title]
@@ -103,14 +113,16 @@ function crumbsFor(location: { pathname: string; state: unknown }): string[] {
   if (pathname === '/tokens') return ['Tokens']
   if (pathname === '/connect') return ['Connect an agent']
   if (pathname.startsWith('/users/')) return ['Profile']
-  if (pathname.startsWith('/admin')) return ['Admin']
-  return ['DropShelf']
+  if (admin && ADMIN_PATH.test(pathname)) return ['Admin']
+  return ['Not found']
 }
 
 function AppShell() {
   const me = useMe()
   const instance = useInstance()
   const location = useLocation()
+  // Whether the page on screen is a Not found the address alone could not tell (NotFoundShown).
+  const [missing, setMissing] = useState(false)
   // The whole listings every page reads: the reader's own drops feed Your drops, Expiring soon and
   // the usage card; shared and bookmarks feed their pages and the counts. One read each, shared
   // through the query cache with the pages.
@@ -162,10 +174,12 @@ function AppShell() {
         instance={instance.data}
         counts={counts}
         usage={usage}
-        crumbs={crumbsFor(location)}
+        crumbs={crumbsFor(location, me.data.admin, missing)}
         headerRight={<ConnectButton instance={instance.data} open={connect ? true : undefined} />}
       >
-        <Outlet context={{ me: me.data, instance: instance.data }} />
+        <NotFoundShown.Provider value={setMissing}>
+          <Outlet context={{ me: me.data, instance: instance.data }} />
+        </NotFoundShown.Provider>
       </Shell>
     </DeployProvider>
   )

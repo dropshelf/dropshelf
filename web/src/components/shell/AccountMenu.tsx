@@ -43,7 +43,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
         collapsed ? 'h-10 justify-center rounded-card px-0' : 'h-12 rounded-sm px-2',
       )}
     >
-      <Avatar name={me.name} email={me.email} src={me.avatarUrl ?? me.picture} size={32} className="rounded-md" />
+      <Avatar name={me.name} email={me.email} src={me.avatarUrl ?? me.picture} size={32} />
       <span className={cn('grid min-w-0 flex-1 leading-tight', collapsed && 'sr-only')}>
         <span className="truncate text-sm font-semibold">{me.name || me.email}</span>
         <span className="truncate text-xs text-muted-foreground">{me.email}</span>
@@ -57,7 +57,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
         {collapsed ? <Tooltip label={me.name || me.email} side="right">{trigger}</Tooltip> : trigger}
         <Menu.Content side={collapsed ? 'right' : 'top'} align="end" className="min-w-56">
           <div className="mb-1 flex items-center gap-2 border-b px-2 pt-1 pb-2">
-            <Avatar name={me.name} email={me.email} src={me.avatarUrl ?? me.picture} size={32} className="rounded-md" />
+            <Avatar name={me.name} email={me.email} src={me.avatarUrl ?? me.picture} size={32} />
             <div className="grid min-w-0 leading-tight">
               <b className="truncate text-sm font-semibold">{me.name || me.email}</b>
               <span className="truncate text-xs text-muted-foreground">{me.email}</span>

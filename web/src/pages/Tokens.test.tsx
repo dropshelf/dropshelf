@@ -1,5 +1,7 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import Tokens from './Tokens'
 import type { Instance, Token } from '../api/types'
@@ -39,7 +41,7 @@ type Call = { method: string; url: string; body?: string }
  * the list and a revoke that removes from it, so the page's own invalidations are what put the new
  * row on screen rather than a second stub written to expect them.
  */
-function server(opts: { instance?: Instance | 'pending'; tokens?: Token[]; revoke?: () => Response | undefined } = {}) {
+function server(opts: { instance?: Instance | 'pending'; tokens?: Token[]; list?: () => Response | Promise<Response> | undefined; create?: () => Response | undefined; revoke?: () => Response | undefined } = {}) {
   const calls: Call[] = []
   let tokens: Token[] = opts.tokens ?? [existing]
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -51,11 +53,13 @@ function server(opts: { instance?: Instance | 'pending'; tokens?: Token[]; revok
       return new Response(JSON.stringify(opts.instance ?? instance))
     }
     if (url.endsWith('/api/v1/tokens') && init?.method === 'POST') {
+      const refused = opts.create?.()
+      if (refused) return refused
       const t = { ...created, name: (JSON.parse(init.body as string) as { name: string }).name }
       tokens = [t, ...tokens]
       return new Response(JSON.stringify(t), { status: 201 })
     }
-    if (url.endsWith('/api/v1/tokens')) return new Response(JSON.stringify({ items: tokens }))
+    if (url.endsWith('/api/v1/tokens')) return opts.list?.() ?? new Response(JSON.stringify({ items: tokens }))
     if (url.includes('/api/v1/tokens/') && init?.method === 'DELETE') {
       const refused = opts.revoke?.()
       if (refused) return refused
@@ -68,58 +72,176 @@ function server(opts: { instance?: Instance | 'pending'; tokens?: Token[]; revok
   return calls
 }
 
+/** The lifetime tiles, in the order they are offered. */
+const tiles = () => screen.getAllByRole('radio').map((r) => r.closest('label')?.textContent)
+
+/** openPanel opens Create token's panel, which is where the form lives. */
+async function openPanel() {
+  await userEvent.click(await screen.findByRole('button', { name: 'Create token' }))
+  return screen.findByRole('textbox', { name: 'Name' })
+}
+
 test('lists tokens, creates one showing the plaintext once, and revokes', async () => {
   const calls = server()
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
 
   renderApp(<Tokens />)
-  const row = await screen.findByRole('row', { name: /ci/ })
+  expect(screen.getByRole('heading', { level: 1, name: 'Tokens' })).toBeInTheDocument()
+  const row = await screen.findByRole('row', { name: 'ci' })
   expect(within(row).getByText('odp_abcdefgh')).toBeInTheDocument()
-  expect(within(row).getByText('Never used')).toBeInTheDocument()
+  expect(within(row).getAllByText('Never used').length).toBeGreaterThan(0)
 
-  await userEvent.type(screen.getByRole('textbox', { name: /name/i }), 'laptop')
-  const expiry = screen.getByRole('combobox', { name: /expires/i })
-  expect(expiry).toHaveValue('90d')
-  expect(within(expiry).queryByRole('option', { name: /365/ })).not.toBeInTheDocument()
-  await userEvent.selectOptions(expiry, '30d')
+  // The form is behind Create token, and focus lands in it.
+  expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
+  const field = await openPanel()
+  expect(field).toHaveFocus()
+  await userEvent.type(field, 'laptop')
+  expect(screen.getByRole('radio', { name: '90 days' })).toBeChecked()
+  expect(screen.queryByRole('radio', { name: /365/ })).not.toBeInTheDocument()
+  // The ceiling in words, so a missing lifetime is explained.
+  expect(screen.getByText('Every token expires. This instance allows up to 180 days.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('radio', { name: '30 days' }))
   await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
 
   expect(await screen.findByText('odp_zzzzzzzzSECRET')).toBeInTheDocument()
-  expect(screen.getByText(/shown once/i)).toBeInTheDocument()
+  expect(screen.getByText(/can't show it again/i)).toBeInTheDocument()
+  // The moment is announced and the secret is not: the live region says what to do, and the
+  // plaintext sits outside every live region.
+  expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Token laptop created. It is shown once, so copy it now.')
+  expect(screen.getByText('odp_zzzzzzzzSECRET').closest('[aria-live], [role=status], [role=alert]')).toBeNull()
+  // Copy token is the primary button, and it has the focus.
+  const copy = screen.getByRole('button', { name: 'Copy token' })
+  expect(copy).toHaveFocus()
+  expect(copy).toHaveClass('bg-primary')
   // The response's own expiresAt is what the reader got, silent cap included, so that is the date on
   // screen rather than one recomputed from the choice they made.
-  expect(screen.getByText(`Expires ${dateFormat.format(new Date(created.expiresAt))}`)).toBeInTheDocument()
+  expect(screen.getByText(`Expires ${dateFormat.format(new Date(created.expiresAt))}.`, { exact: false })).toBeInTheDocument()
 
-  await userEvent.click(screen.getByRole('button', { name: 'Copy token' }))
+  await userEvent.click(copy)
   expect(writeText).toHaveBeenCalledWith('odp_zzzzzzzzSECRET')
   expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
   expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"laptop","expiresIn":"30d"}' }))
-  expect(await screen.findByRole('row', { name: /laptop/ })).toBeInTheDocument()
-  // Shown once means shown once: dismissing it leaves no copy of the plaintext behind.
+  const newRow = await screen.findByRole('row', { name: 'laptop' })
+  expect(within(newRow).getByText('New')).toBeInTheDocument()
+  // Copied, so Done closes at once, and shown once means shown once: no copy of the plaintext stays.
   await userEvent.click(screen.getByRole('button', { name: 'Done' }))
   expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Create token' })).toHaveFocus()
 
   // The row action and the confirming button are named apart, so the two clicks below can never be
-  // the same button twice.
-  await userEvent.click(within(screen.getByRole('row', { name: /ci/ })).getByRole('button', { name: 'Revoke token ci' }))
-  await userEvent.click(await screen.findByRole('button', { name: 'Revoke ci' }))
-  await vi.waitFor(() => expect(screen.queryByRole('row', { name: /ci/ })).not.toBeInTheDocument())
+  // the same button twice. The dialog repeats the prefix so the right token is confirmed.
+  await userEvent.click(within(screen.getByRole('row', { name: 'ci' })).getByRole('button', { name: 'Revoke token ci' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText('odp_abcdefgh')).toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke ci' }))
+  await vi.waitFor(() => expect(screen.queryByRole('row', { name: 'ci' })).not.toBeInTheDocument())
   expect(calls).toContainEqual(expect.objectContaining({ method: 'DELETE', url: expect.stringContaining('/api/v1/tokens/T1') }))
+  expect(screen.getByText('ci was revoked.')).toBeInTheDocument()
 })
 
-// The select falls back to the instance's default, so the default has to be one of the options. An
-// instance configured with 14d would otherwise show 7 days and submit 14d.
+// Shown once means kept nowhere after Done: not on the page and not in the mutation's cached answer.
+test('Done lets go of the secret everywhere, the query cache included', async () => {
+  server()
+  let client: QueryClient | undefined
+  function Probe() {
+    const c = useQueryClient()
+    useEffect(() => {
+      client = c
+    }, [c])
+    return null
+  }
+  renderApp(
+    <>
+      <Tokens />
+      <Probe />
+    </>,
+  )
+  const cached = () => JSON.stringify((client?.getMutationCache().getAll() ?? []).map((m) => m.state.data))
+  await userEvent.type(await openPanel(), 'laptop')
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  await screen.findByText('odp_zzzzzzzzSECRET')
+  expect(cached()).toContain('odp_zzzzzzzzSECRET')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
+  expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
+  await vi.waitFor(() => expect(cached()).not.toContain('odp_zzzzzzzzSECRET'))
+})
+
+// Done before any copy asks once, in place, with the token still on screen.
+test('Done asks once when the token was not copied', async () => {
+  server()
+  renderApp(<Tokens />)
+  await userEvent.type(await openPanel(), 'laptop')
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  await screen.findByText('odp_zzzzzzzzSECRET')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.getByRole('alert')).toHaveTextContent("You haven't copied this token. Once closed, it can't be shown again.")
+  expect(screen.getByText('odp_zzzzzzzzSECRET')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+
+  // Cancel keeps the token and goes back to Copy token.
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy token' })).toHaveFocus()
+
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
+  expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
+})
+
+// Create token is never disabled; an empty name is explained instead of refused silently.
+test('an empty name is explained, and a name in use is a hint and not a refusal', async () => {
+  const calls = server()
+  renderApp(<Tokens />)
+  const field = await openPanel()
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  expect(screen.getByText('Give the token a name, such as ci or laptop.')).toBeInTheDocument()
+  expect(field).toHaveAttribute('aria-invalid', 'true')
+  expect(field).toHaveFocus()
+  expect(calls.some((c) => c.method === 'POST')).toBe(false)
+
+  await userEvent.type(field, 'CI')
+  expect(screen.queryByText('Give the token a name, such as ci or laptop.')).not.toBeInTheDocument()
+  expect(screen.getByText('You already have a token called ci. A different name helps tell them apart.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"CI","expiresIn":"90d"}' })))
+})
+
+test('Cancel closes the panel and gives the focus back to Create token', async () => {
+  server()
+  renderApp(<Tokens />)
+  await userEvent.type(await openPanel(), 'half typed')
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Create token' })).toHaveFocus()
+  // A reopened panel starts empty.
+  expect(await openPanel()).toHaveValue('')
+})
+
+test('a refused create says so in the panel', async () => {
+  server({ create: () => new Response(JSON.stringify({ title: 'Bad Request', status: 400, detail: 'expiresIn is not a duration.' }), { status: 400 }) })
+  renderApp(<Tokens />)
+  await userEvent.type(await openPanel(), 'ci')
+  await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('The token was not created. expiresIn is not a duration.')
+  expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('ci')
+})
+
+// The tiles start on the instance's default, so the default has to be one of them. An instance
+// configured with 14d would otherwise show no lifetime chosen and submit 14d.
 test('offers the instance default even when it is none of the four choices', async () => {
   const calls = server({ instance: { ...instance, tokens: { defaultTTL: '14d', maxTTL: '365d' } } })
   renderApp(<Tokens />)
-  const expiry = await screen.findByRole('combobox', { name: /expires/i })
-  expect(expiry).toHaveValue('14d')
-  expect(within(expiry).getByRole('option', { name: '14 days' })).toBeInTheDocument()
+  await openPanel()
+  expect(screen.getByRole('radio', { name: '14 days' })).toBeChecked()
   // In order of length, the default among the four rather than appended after them.
-  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['7 days', '14 days', '30 days', '90 days', '365 days'])
+  expect(tiles()).toEqual(['7 days', '14 days', '30 days', '90 days', '365 days'])
 
-  await userEvent.type(screen.getByRole('textbox', { name: /name/i }), 'ci')
+  await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'ci')
   await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"ci","expiresIn":"14d"}' })))
 })
@@ -131,9 +253,9 @@ test('offers the instance default even when it is none of the four choices', asy
 test('a ceiling in hours still offers the whole-day choices below it', async () => {
   server({ instance: { ...instance, tokens: { defaultTTL: '30d', maxTTL: '732h0m0s' } } })
   renderApp(<Tokens />)
-  const expiry = await screen.findByRole('combobox', { name: /expires/i })
-  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['7 days', '30 days'])
-  expect(expiry).toHaveValue('30d')
+  await openPanel()
+  expect(tiles()).toEqual(['7 days', '30 days'])
+  expect(screen.getByRole('radio', { name: '30 days' })).toBeChecked()
 })
 
 // Half a day is a reasonable lifetime for a CI credential and the server accepts it, so it has to be
@@ -142,11 +264,11 @@ test('a ceiling in hours still offers the whole-day choices below it', async () 
 test('a sub-day default is named in words and offered first', async () => {
   const calls = server({ instance: { ...instance, tokens: { defaultTTL: '12h0m0s', maxTTL: '365d' } } })
   renderApp(<Tokens />)
-  const expiry = await screen.findByRole('combobox', { name: /expires/i })
-  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['12 hours', '7 days', '30 days', '90 days', '365 days'])
-  expect(expiry).toHaveValue('12h0m0s')
+  await openPanel()
+  expect(tiles()).toEqual(['12 hours', '7 days', '30 days', '90 days', '365 days'])
+  expect(screen.getByRole('radio', { name: '12 hours' })).toBeChecked()
 
-  await userEvent.type(screen.getByRole('textbox', { name: /name/i }), 'ci')
+  await userEvent.type(screen.getByRole('textbox', { name: 'Name' }), 'ci')
   await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
   await vi.waitFor(() => expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"ci","expiresIn":"12h0m0s"}' })))
 })
@@ -156,19 +278,19 @@ test('a sub-day default is named in words and offered first', async () => {
 test('an instance whose ceiling is under every choice offers the ceiling', async () => {
   server({ instance: { ...instance, tokens: { defaultTTL: '3d', maxTTL: '3d' } } })
   renderApp(<Tokens />)
-  const expiry = await screen.findByRole('combobox', { name: /expires/i })
-  expect(within(expiry).getAllByRole('option').map((o) => o.textContent)).toEqual(['3 days'])
-  expect(expiry).toHaveValue('3d')
+  await openPanel()
+  expect(tiles()).toEqual(['3 days'])
+  expect(screen.getByRole('radio', { name: '3 days' })).toBeChecked()
 })
 
-// The form's bounds come from the instance, so it is not put up before they arrive: a reader cannot
-// be offered a lifetime this instance would silently cap. The shell already blocks on this answer,
-// which makes it belt and braces rather than a state the dashboard reaches often.
-test('the form waits for the instance rules', async () => {
+// The form's bounds come from the instance, so nothing offers to create a token before they arrive:
+// a reader cannot be offered a lifetime this instance would silently cap. The shell already blocks
+// on this answer, which makes it belt and braces rather than a state the dashboard reaches often.
+test('Create token waits for the instance rules', async () => {
   server({ instance: 'pending' })
   renderApp(<Tokens />)
-  expect(await screen.findByRole('row', { name: /ci/ })).toBeInTheDocument()
-  expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  expect(await screen.findByRole('row', { name: 'ci' })).toBeInTheDocument()
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Create token' })).not.toBeInTheDocument()
 })
 
@@ -177,14 +299,14 @@ test('the form waits for the instance rules', async () => {
 test('an expired token says so and can still be revoked', async () => {
   server({ tokens: [{ ...existing, expiresAt: inDays(-1), lastUsedAt: inDays(-2) }] })
   renderApp(<Tokens />)
-  const row = await screen.findByRole('row', { name: /ci/ })
-  expect(within(row).getByText('Expired')).toBeInTheDocument()
-  expect(within(row).getByText('2 days ago')).toBeInTheDocument()
+  const row = await screen.findByRole('row', { name: 'ci' })
+  expect(within(row).getAllByText('Expired').length).toBeGreaterThan(0)
+  expect(within(row).getAllByText(/2 days ago/).length).toBeGreaterThan(0)
   expect(within(row).getByRole('button', { name: 'Revoke token ci' })).toBeInTheDocument()
 })
 
 // One close for Cancel, Escape and success, so a refusal cannot follow the dialog to the next token.
-test('a refused revoke is shown inline and does not follow the dialog', async () => {
+test('a refused revoke is shown inline, says the token still works, and does not follow the dialog', async () => {
   let refuse = true
   server({
     tokens: [existing, { ...existing, id: 'T3', name: 'laptop' }],
@@ -193,7 +315,9 @@ test('a refused revoke is shown inline and does not follow the dialog', async ()
   renderApp(<Tokens />)
   await userEvent.click(await screen.findByRole('button', { name: 'Revoke token ci' }))
   await userEvent.click(await screen.findByRole('button', { name: 'Revoke ci' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('Tokens are managed from a signed-in session, not with a token.')
+  const alert = await screen.findByRole('alert')
+  expect(alert).toHaveTextContent('ci was not revoked, so it still works.')
+  expect(alert).toHaveTextContent('Tokens are managed from a signed-in session, not with a token.')
 
   await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   await userEvent.click(screen.getByRole('button', { name: 'Revoke token laptop' }))
@@ -202,21 +326,91 @@ test('a refused revoke is shown inline and does not follow the dialog', async ()
 
   refuse = false
   await userEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }))
-  await vi.waitFor(() => expect(screen.queryByRole('row', { name: /laptop/ })).not.toBeInTheDocument())
+  await vi.waitFor(() => expect(screen.queryByRole('row', { name: 'laptop' })).not.toBeInTheDocument())
 })
 
-test('a sign-in from an MCP client is one entry that renews, and revoking it signs the app out', async () => {
+// After a revoke the focus moves to the row that took its place, and to the heading when the list
+// is gone, never to the top of the document.
+test('after a revoke the focus moves to the next row', async () => {
+  server({ tokens: [existing, { ...existing, id: 'T3', name: 'laptop' }] })
+  renderApp(<Tokens />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke token ci' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke ci' }))
+  await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Revoke token laptop' })).toHaveFocus())
+
+  await userEvent.click(screen.getByRole('button', { name: 'Revoke token laptop' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke laptop' }))
+  await vi.waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Tokens' })).toHaveFocus())
+  expect(screen.getByText('No tokens yet')).toBeInTheDocument()
+})
+
+// A 404 is a token that is already gone: the goal is met, so it is no error.
+test('revoking a token that is already gone says so without an error', async () => {
+  server({ revoke: () => new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 }) })
+  renderApp(<Tokens />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke token ci' }))
+  await userEvent.click(await screen.findByRole('button', { name: 'Revoke ci' }))
+  expect(await screen.findByText('ci was already revoked.')).toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('a sign-in from an MCP client is listed apart, renews, and its button signs the app out', async () => {
   const signIn: Token = {
     id: 'T9', name: 'Claude Code', prefix: 'rotating', createdAt: inDays(-3), lastUsedAt: inDays(0), expiresAt: new Date(Date.now() + 3600_000).toISOString(),
     oauth: { client: 'Claude Code', renewsUntil: inDays(362) },
   }
-  server({ tokens: [signIn, existing] })
+  const calls = server({ tokens: [signIn, existing] })
   renderApp(<Tokens />)
-  const row = await screen.findByRole('row', { name: /Claude Code/ })
-  expect(within(row).getByText('Signed in from the app')).toBeInTheDocument()
+  const apps = await screen.findByRole('table', { name: 'Signed-in apps' })
+  const own = screen.getByRole('table', { name: 'Personal access tokens' })
+  expect(within(own).queryByRole('row', { name: 'Claude Code' })).not.toBeInTheDocument()
+  const row = within(apps).getByRole('row', { name: 'Claude Code' })
   expect(within(row).queryByText('odp_rotating')).not.toBeInTheDocument()
-  expect(within(row).getByText(`Renews until ${dateFormat.format(new Date(signIn.oauth!.renewsUntil))}`)).toBeInTheDocument()
+  const until = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(signIn.oauth!.renewsUntil))
+  expect(within(row).getByText(`Signed in until ${until}`)).toBeInTheDocument()
 
-  await userEvent.click(within(row).getByRole('button', { name: 'Revoke token Claude Code' }))
-  expect(await screen.findByText('Claude Code is signed out at once and has to sign in again to use dropshelf.')).toBeInTheDocument()
+  await userEvent.click(within(row).getByRole('button', { name: 'Sign out Claude Code' }))
+  expect(await screen.findByText('Claude Code is signed out at once and has to sign in again to use Dropshelf.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Sign out Claude Code' }))
+  expect(await screen.findByText('Claude Code was signed out.')).toBeInTheDocument()
+  expect(calls).toContainEqual(expect.objectContaining({ method: 'DELETE', url: expect.stringContaining('/api/v1/tokens/T9') }))
+  expect(screen.getByText('No apps are signed in. Claude Code and Codex show up here once you connect them.')).toBeInTheDocument()
+})
+
+// The pointer to Connect says what is true of this instance: agents sign in, or they need a token.
+test('the Connect line follows agent sign-in, and the apps list waits for a sign-in when it is off', async () => {
+  server({ instance: { ...instance, mcp: { ...instance.mcp, oauth: false } } })
+  renderApp(<Tokens />)
+  expect(await screen.findByText(/This instance has no agent sign-in/)).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connect')
+  await screen.findByRole('row', { name: 'ci' })
+  expect(screen.queryByRole('heading', { name: 'Signed-in apps' })).not.toBeInTheDocument()
+})
+
+test('no tokens is the empty state, with Create token in it', async () => {
+  server({ tokens: [] })
+  renderApp(<Tokens />)
+  expect(await screen.findByText('No tokens yet')).toBeInTheDocument()
+  expect(screen.getAllByRole('button', { name: 'Create token' })).toHaveLength(1)
+  expect(await openPanel()).toHaveFocus()
+  expect(screen.queryByText('No tokens yet')).not.toBeInTheDocument()
+})
+
+test('a list that could not be loaded says why and can be asked again', async () => {
+  let down = true
+  server({ list: () => (down ? new Response(JSON.stringify({ title: 'Service Unavailable', status: 503, detail: 'The database is not answering.' }), { status: 503 }) : undefined) })
+  renderApp(<Tokens />)
+  expect(await screen.findByRole('alert')).toHaveTextContent('The tokens could not be loaded. The database is not answering.')
+  down = false
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByRole('row', { name: 'ci' })).toBeInTheDocument()
+})
+
+// While the list loads, a skeleton holds its place and screen readers hear why.
+test('a list on its way shows a skeleton and says so', async () => {
+  server({ list: () => new Promise<Response>(() => {}) })
+  renderApp(<Tokens />)
+  expect(await screen.findByText('Loading tokens')).toHaveAttribute('role', 'status')
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
 })

@@ -1,35 +1,48 @@
-import { useId, useState, type RefObject } from 'react'
-import { Link } from 'react-router'
+import { ArrowRightLeft, Clock, Filter, Layers, Trash2, User as UserIcon } from 'lucide-react'
+import { useId, useRef, useState, type RefObject } from 'react'
+import { Link, useSearchParams } from 'react-router'
 import { detailOf } from '../api/client'
-import { useAdminDrops, useAdminUsers, useTransferDrop } from '../api/queries'
+import { BatchStopped, useAdminDrops, useAdminUsers, useBulkAdminDrops, useInstance } from '../api/queries'
 import type { AdminDropFilters, Drop } from '../api/types'
 import AdminPage from '../components/AdminPage'
-import DeleteDialog from '../components/DeleteDialog'
+import DropOverlay from '../components/admin/DropOverlay'
+import TransferForm from '../components/admin/TransferForm'
+import { Notice, SearchField, SelectionBar, WhoCanView } from '../components/admin/bits'
+import { barAction, keptWords, stoppedSentence, storage } from '../components/admin/words'
+import { fold } from '../components/admin/fold'
+import { useSelection } from '../components/admin/useSelection'
+import { EmptyState, LoadFailed, SkeletonRows } from '../components/connectors/bits'
 import ExpiryMark from '../components/ExpiryMark'
-import RetentionDialog from '../components/RetentionDialog'
-import TransferDialog from '../components/TransferDialog'
-import { Slot } from '../components/Slot'
+import RetentionSelector from '../components/RetentionSelector'
+import Avatar from '../components/ui/Avatar'
 import Button from '../components/ui/Button'
+import Checkbox from '../components/ui/Checkbox'
+import Dialog from '../components/ui/Dialog'
+import { Select } from '../components/ui/Input'
+import PersonPicker from '../components/ui/PersonPicker'
+import { cn } from '../components/ui/cn'
 import { useDebounced } from '../hooks/useDebounced'
+import { rowKeys } from '../lib/connectors'
+import { hostOf } from '../lib/drops'
 import { expiryOf } from '../lib/expiry'
-import { formatBytes } from '../lib/format'
+import { formatCount } from '../lib/format'
 
-const cell = 'whitespace-nowrap py-2 pr-3 text-sm'
-const th = 'whitespace-nowrap py-2 pr-3 font-medium'
-const control = 'mt-1 rounded-sm border border-input bg-card px-2 py-1 text-sm'
+const th = 'whitespace-nowrap px-3 py-2 font-medium'
+const drops = (n: number) => formatCount(n, 'drop')
 
 // The values are the route's, which reads them in the configuration's vocabulary: a duration with a
-// d suffix and a size in binary units. The labels say the same thing in words.
+// d suffix and a size in binary units. The labels say the same thing in the system's words; "or
+// more" because the route matches at least this large.
 const expiring = [
-  { value: '', label: 'Any expiry' },
-  { value: '7d', label: 'Expiring within 7 days' },
-  { value: '30d', label: 'Expiring within 30 days' },
+  { value: '', label: 'Any' },
+  { value: '7d', label: 'Within 7 days' },
+  { value: '30d', label: 'Within 30 days' },
 ]
 const larger = [
-  { value: '', label: 'Any size' },
-  { value: '10MB', label: 'Larger than 10MB' },
-  { value: '100MB', label: 'Larger than 100MB' },
-  { value: '1GB', label: 'Larger than 1GB' },
+  { value: '', label: 'Any' },
+  { value: '10MB', label: '10 MB or more' },
+  { value: '100MB', label: '100 MB or more' },
+  { value: '1GB', label: '1 GB or more' },
 ]
 
 /** AdminDrops is the admin panel's drops screen. */
@@ -38,27 +51,35 @@ export default function AdminDrops() {
 }
 
 /**
- * Drops is every live drop with the panel's filters and the three things an admin does to someone
- * else's drop: give it to another member, change how long it is kept, and delete it. Retention and
- * delete are the drops list's own dialogs, over the same routes, which answer an admin as they answer
- * an owner.
+ * Drops is every live drop (design components/admin.md, Drops): Expiring, Size and Owner as labelled
+ * filters, a search by address on the right, the note line, and a table whose rows hold facts and
+ * open the drop's overlay, where transfer, online availability and delete live. Rows can be selected
+ * for the same three, one request per drop: Transfer… to one new owner, Online availability… and
+ * Delete…, which asks once and names the count.
  *
- * The owner filter is typed as an address and sent as an id, which is what the route filters by. The
- * address is looked up in the users listing, and that listing is only read once an owner is typed.
- * An address that matches nobody sends no request: listing everyone's drops in its place would answer
- * a question the reader did not ask.
+ * The owner filter is typed as an address, with the member suggestion field, and sent as an id,
+ * which is what the route filters by. The address is looked up in the users listing, read only once
+ * an owner is typed. An address that matches nobody sends no request: listing everyone's drops in
+ * its place would answer a question the reader did not ask. ?owner= in the address fills it in, which
+ * is how a member's overlay opens their drops here.
  */
 function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
+  const [params] = useSearchParams()
   const [expiry, setExpiry] = useState('')
   const [size, setSize] = useState('')
-  const [ownerTyped, setOwnerTyped] = useState('')
+  const [ownerTyped, setOwnerTyped] = useState(() => params.get('owner') ?? '')
   const [searchTyped, setSearchTyped] = useState('')
   const ownerEmail = useDebounced(ownerTyped.trim().toLowerCase(), 250)
   const q = useDebounced(searchTyped.trim(), 250)
-  const users = useAdminUsers(ownerEmail !== '')
-  const [transferring, setTransferring] = useState<Drop | null>(null)
-  const [retention, setRetention] = useState<Drop | null>(null)
-  const [deleting, setDeleting] = useState<Drop | null>(null)
+  const users = useAdminUsers(ownerTyped.trim() !== '' || ownerEmail !== '')
+  const bulk = useBulkAdminDrops()
+  const [open, setOpen] = useState<Drop | null>(null)
+  const [notice, setNotice] = useState('')
+  const [refusal, setRefusal] = useState('')
+  // A question is asked about the drops selected when it opened, which the batch then changes. sent is
+  // how many the last delete sent, once a refusal has shrunk the question to the drops left.
+  const [asking, setAsking] = useState<null | { kind: 'transfer' | 'retention' | 'delete'; drops: Drop[]; sent?: number }>(null)
+  const lastOpened = useRef<string | null>(null)
   const expiryId = useId()
   const sizeId = useId()
   const ownerId = useId()
@@ -68,6 +89,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
   let owner: string | null | undefined
   if (ownerEmail !== '') owner = users.data ? (users.data.items.find((u) => u.email.toLowerCase() === ownerEmail)?.id ?? null) : null
   const ownerKnown = ownerEmail === '' || typeof owner === 'string'
+  const ownerRow = typeof owner === 'string' ? users.data?.items.find((u) => u.id === owner) : undefined
 
   // Built with only the filters that are set, in a fixed order, so that one set of filters is one
   // cache entry and one address, whichever order they were chosen in.
@@ -76,174 +98,454 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
   if (size) filters.larger = size
   if (typeof owner === 'string') filters.owner = owner
   if (q) filters.q = q
-  const drops = useAdminDrops(filters, ownerKnown)
-  const items = ownerKnown ? (drops.data?.pages.flatMap((p) => p.items) ?? []) : []
+  const list = useAdminDrops(filters, ownerKnown)
+  const items = ownerKnown ? (list.data?.pages.flatMap((p) => p.items) ?? []) : []
+  const filtered = !!(expiry || size || ownerEmail || q)
+  // The typed owner is in the scope as well as its id: an address still being looked up shows no rows,
+  // and it is a different question from the one the selection was made under.
+  const sel = useSelection(
+    items.map((d) => d.slug),
+    JSON.stringify({ ...filters, ownerEmail }),
+  )
+  const chosen = sel.selected.map((s) => items.find((d) => d.slug === s)).filter((d): d is Drop => !!d)
+  const busy = bulk.transfer.isPending || bulk.retention.isPending || bulk.remove.isPending
+  // The overlay follows the listing's row while there is one, and keeps the last one seen when a
+  // transfer has taken the drop out of a filtered listing.
+  const shownDrop = open ? (items.find((d) => d.slug === open.slug) ?? open) : null
+
+  const unknownOwner = ownerEmail !== '' && users.isSuccess && owner === null
+  const note = unknownOwner
+    ? 'No member has that address.'
+    : list.data && ownerKnown
+      ? `${filtered ? (items.length === 1 ? '1 drop matches' : `${items.length} drops match`) : drops(items.length)}${list.hasNextPage ? ' so far' : ''}${ownerRow ? ` · owned by ${ownerRow.name || ownerRow.email}` : ''}`
+      : ''
+
+  function say(text: string) {
+    setRefusal('')
+    setNotice(text)
+  }
+  function clearFilters() {
+    setExpiry('')
+    setSize('')
+    setOwnerTyped('')
+    setSearchTyped('')
+  }
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3 rounded-card border bg-card p-4">
-        <div className="text-sm">
-          <label htmlFor={expiryId} className="block font-medium">
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-[640px]:w-full">
+          <label htmlFor={expiryId} className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:flex-1">
             Expiring
+            <Select id={expiryId} className="h-8 text-foreground max-[640px]:flex-1" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+              {expiring.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
           </label>
-          <select id={expiryId} value={expiry} onChange={(e) => setExpiry(e.target.value)} className={control}>
-            {expiring.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="text-sm">
-          <label htmlFor={sizeId} className="block font-medium">
+          <label htmlFor={sizeId} className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:flex-1">
             Size
+            <Select id={sizeId} className="h-8 text-foreground max-[640px]:flex-1" value={size} onChange={(e) => setSize(e.target.value)}>
+              {larger.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
           </label>
-          <select id={sizeId} value={size} onChange={(e) => setSize(e.target.value)} className={control}>
-            {larger.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:w-full">
+            <label htmlFor={ownerId}>Owner</label>
+            <PersonPicker id={ownerId} value={ownerTyped} onChange={setOwnerTyped} people={users.data?.items ?? []} placeholder="Anyone" className="w-64 text-foreground max-[640px]:flex-1 [&_input]:h-8" />
+          </span>
         </div>
-        <div className="text-sm">
-          <label htmlFor={ownerId} className="block font-medium">
-            Owner
-          </label>
-          <input id={ownerId} type="email" value={ownerTyped} onChange={(e) => setOwnerTyped(e.target.value)} placeholder="colleague@example.com" className={`${control} w-56`} />
-        </div>
-        <input
-          type="search"
-          aria-label="Search drops"
-          placeholder="Search by name"
-          value={searchTyped}
-          onChange={(e) => setSearchTyped(e.target.value)}
-          className="w-56 rounded-sm border border-input bg-card px-2 py-1 text-sm"
-        />
+        <SearchField label="Search addresses" value={searchTyped} onChange={setSearchTyped} className="w-64 max-[640px]:w-full" />
       </div>
-
+      <p role="status" aria-label="Drops shown" className="mt-3 text-xs text-muted-foreground">
+        {note}
+      </p>
       {ownerEmail !== '' && users.isError && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="mt-3 text-sm text-danger">
           The members could not be read to find that owner. {detailOf(users.error)}
         </p>
       )}
-      {ownerEmail !== '' && users.isSuccess && owner === null && <p className="text-sm text-muted-foreground">No member has that address.</p>}
+      <Notice text={notice} alert={refusal} className="mt-3" />
 
-      {ownerKnown && drops.isLoading && (
-        <p role="status" className="text-sm text-muted-foreground">
-          Loading drops
-        </p>
-      )}
-      {ownerKnown && drops.isError && (
-        <div className="space-y-2 rounded-card border border-danger-line bg-danger-soft p-4">
-          <p role="alert" className="text-sm text-danger">
-            The drops could not be loaded. {detailOf(drops.error)}
-          </p>
-          <Button variant="outline" onClick={() => void drops.refetch()}>
-            Try again
-          </Button>
-        </div>
-      )}
-      {ownerKnown && drops.isSuccess && items.length === 0 && (
-        <p className="rounded-card border border-dashed border-input p-6 text-sm text-muted-foreground">No drops match these filters.</p>
-      )}
-
-      {items.length > 0 && (
-        <div className="overflow-x-auto rounded-card border bg-card">
-          <table className="w-full min-w-3xl text-left">
-            <thead className="text-xs uppercase text-muted-foreground">
-              <tr>
-                <th scope="col" className="px-3 py-2 font-medium">Drop</th>
-                <th scope="col" className={th}>Owner</th>
-                <th scope="col" className={th}>Visibility</th>
-                <th scope="col" className={th}>Retention</th>
-                <th scope="col" className={th}>Expiry</th>
-                <th scope="col" className={th}>Live bytes</th>
-                <th scope="col" className={th}>
-                  <span className="sr-only">Actions</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((s) => (
-                <tr key={s.slug} className="border-t">
-                  <td className="px-3 py-2">
-                    <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-mono text-sm text-brand hover:underline">
-                      {s.slug}
-                    </a>
-                    <Link to={`/drops/${encodeURIComponent(s.slug)}`} aria-label={`Details of ${s.slug}`} className="ml-2 text-xs text-brand underline">
-                      Details
-                    </Link>
-                  </td>
-                  <td className="py-2 pr-3 text-sm">
-                    <Link to={`/users/${encodeURIComponent(s.owner.id)}`} className="text-brand underline">
-                      {s.owner.email}
-                    </Link>
-                  </td>
-                  <td className={cell}>{s.visibility}</td>
-                  <td className={cell}>{s.retention}</td>
-                  <td className={cell}>
-                    <ExpiryMark expiry={expiryOf(s)} />
-                  </td>
-                  <td className={`${cell} text-muted-foreground`}>{s.currentDeploy ? formatBytes(s.currentDeploy.totalBytes) : ''}</td>
-                  <td className="whitespace-nowrap py-2 pr-3 text-right">
-                    <div className="flex justify-end gap-1">
-                      <Slot name="admin.drop.actions" slug={s.slug} fallbackFocus={heading} />
-                      <Button variant="outline" aria-label={`Transfer ${s.slug}`} onClick={() => setTransferring(s)}>
-                        Transfer
-                      </Button>
-                      <Button variant="outline" aria-label={`Retention for ${s.slug}`} onClick={() => setRetention(s)}>
-                        Retention
-                      </Button>
-                      <Button variant="outline" aria-label={`Delete ${s.slug}`} onClick={() => setDeleting(s)}>
-                        Delete
-                      </Button>
-                    </div>
-                  </td>
+      <div className="mt-4">
+        {ownerKnown && list.isLoading && <SkeletonRows label="Loading drops" rows={6} />}
+        {ownerKnown && list.isError && <LoadFailed what="The drops could not be loaded." detail={detailOf(list.error)} onRetry={() => void list.refetch()} />}
+        {unknownOwner && (
+          <EmptyState icon={<UserIcon aria-hidden="true" />} title="No member has that address" help="Pick someone from the suggestions, or check the spelling." action={<Button variant="outline" onClick={() => setOwnerTyped('')}>Clear owner</Button>} />
+        )}
+        {ownerKnown && list.isSuccess && items.length === 0 &&
+          (filtered ? (
+            <EmptyState icon={<Filter aria-hidden="true" />} title="No drops match these filters" help="Search looks at drop addresses. Try a wider expiry or size." action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>} />
+          ) : (
+            <EmptyState icon={<Layers aria-hidden="true" />} title="No drops yet" help="When members drop a folder, it shows up here." />
+          ))}
+        {items.length > 0 && (
+          <div className={fold.wrap}>
+            <table aria-label="Drops" className={cn(fold.table, 'min-w-[760px]')}>
+              <thead className={fold.thead}>
+                <tr>
+                  <th scope="col" className="w-10 py-2 pr-0 pl-3">
+                    <Checkbox label="Select all shown" hideLabel checked={sel.all} onCheckedChange={(on) => sel.setAll(on === true)} />
+                  </th>
+                  <th scope="col" className={th}>Drop</th>
+                  <th scope="col" className={cn(th, 'w-[200px]')}>Owner</th>
+                  <th scope="col" className={cn(th, 'w-[136px]')}>Who can view</th>
+                  <th scope="col" className={cn(th, 'w-[160px]')}>Expires</th>
+                  <th scope="col" className={cn(th, 'w-[104px] text-right')}>Storage</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className={fold.tbody}>
+                {items.map((d) => {
+                  const on = sel.has(d.slug)
+                  return (
+                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'h-14 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring data-[selected]:bg-accent-soft')}>
+                      <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
+                        <Checkbox label={`Select ${d.slug}`} hideLabel checked={on} onClick={(e) => sel.toggle(d.slug, !on, e.shiftKey)} className="relative z-10" />
+                      </td>
+                      <td className={cn('min-w-0 px-3 py-1.5', fold.main)}>
+                        <button
+                          type="button"
+                          data-drop={d.slug}
+                          onKeyDown={rowKeys('data-drop')}
+                          onClick={() => {
+                            lastOpened.current = d.slug
+                            setOpen(d)
+                          }}
+                          className="block max-w-full truncate text-left font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-['']"
+                        >
+                          {d.slug}
+                        </button>
+                        <span className="block truncate text-xs text-muted-foreground">{d.name || hostOf(d)}</span>
+                      </td>
+                      <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>
+                        <Link to={`/users/${encodeURIComponent(d.owner.id)}`} aria-label={`${d.owner.name || d.owner.email}, profile`} className="relative z-10 inline-flex max-w-full items-center gap-1.5 hover:underline focus-ring">
+                          <Avatar name={d.owner.name} email={d.owner.email} userId={d.owner.id} size={20} className={fold.offPhone} />
+                          <span className="truncate">{d.owner.name || d.owner.email}</span>
+                        </Link>
+                      </td>
+                      <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>
+                        <WhoCanView visibility={d.visibility} />
+                      </td>
+                      <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.end)}>
+                        <ExpiryMark expiry={expiryOf(d)} />
+                        <span className={cn('block text-xs text-muted-foreground', fold.offPhone)}>{keptWords(d.retention)}</span>
+                      </td>
+                      <td className={cn('px-3 py-1.5 text-right text-sm whitespace-nowrap tabular-nums', fold.meta)}>{d.currentDeploy ? storage(d.currentDeploy.totalBytes) : '0 MB'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {ownerKnown && list.hasNextPage && (
+          <div className="mt-4">
+            <Button variant="outline" onClick={() => void list.fetchNextPage()} loading={list.isFetchingNextPage}>
+              Load more
+            </Button>
+          </div>
+        )}
+      </div>
+
+      <SelectionBar count={sel.count} noun="drop" onClear={sel.clear}>
+        <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'transfer', drops: chosen })}>
+          <ArrowRightLeft aria-hidden="true" />
+          Transfer…
+        </button>
+        <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'retention', drops: chosen })}>
+          <Clock aria-hidden="true" />
+          Online availability…
+        </button>
+        <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'delete', drops: chosen })}>
+          <Trash2 aria-hidden="true" />
+          Delete…
+        </button>
+      </SelectionBar>
+
+      {asking?.kind === 'transfer' && (
+        <TransferMany
+          drops={asking.drops}
+          pending={bulk.transfer.isPending}
+          serverError={bulk.transfer.error}
+          onCancel={() => {
+            bulk.transfer.reset()
+            setAsking(null)
+          }}
+          onConfirm={(email, slugs) =>
+            bulk.transfer.mutate(
+              { slugs, email },
+              {
+                onSuccess: () => {
+                  setAsking(null)
+                  say(slugs.length === 1 ? `${slugs[0]} now belongs to ${email}.` : `${drops(slugs.length)} now belong to ${email}.`)
+                },
+              },
+            )
+          }
+          fallbackFocus={heading}
+        />
+      )}
+      {asking?.kind === 'retention' && (
+        <RetentionMany
+          drops={asking.drops}
+          pending={bulk.retention.isPending}
+          serverError={bulk.retention.error}
+          onCancel={() => {
+            bulk.retention.reset()
+            setAsking(null)
+          }}
+          onConfirm={(retention) => {
+            const slugs = asking.drops.map((d) => d.slug)
+            bulk.retention.mutate(
+              { slugs, retention },
+              {
+                onSuccess: () => {
+                  setAsking(null)
+                  const who = slugs.length === 1 ? slugs[0] : drops(slugs.length)
+                  say(retention === 'forever' ? `${who} ${slugs.length === 1 ? 'is' : 'are'} now kept forever.` : `${who} now ${slugs.length === 1 ? 'stays' : 'stay'} online for ${keptWords(retention).replace(/^Kept for /, '')}.`)
+                },
+              },
+            )
+          }}
+          fallbackFocus={heading}
+        />
+      )}
+      {asking?.kind === 'delete' && (
+        <DeleteMany
+          drops={asking.drops}
+          sent={asking.sent}
+          pending={bulk.remove.isPending}
+          serverError={bulk.remove.error}
+          onCancel={() => {
+            bulk.remove.reset()
+            setAsking(null)
+          }}
+          onConfirm={() => {
+            const them = asking.drops
+            const slugs = them.map((d) => d.slug)
+            setAsking({ kind: 'delete', drops: them })
+            bulk.remove.mutate(
+              { slugs },
+              {
+                onSuccess: () => {
+                  setAsking(null)
+                  sel.clear()
+                  say(slugs.length === 1 ? `${slugs[0]} was deleted.` : `${drops(slugs.length)} were deleted.`)
+                },
+                onError: (e) => {
+                  // The drops before the refusal are gone, so the question shrinks to the ones left and
+                  // asking again goes on from the one it stopped at.
+                  if (e instanceof BatchStopped) setAsking({ kind: 'delete', drops: them.slice(e.done), sent: them.length })
+                },
+              },
+            )
+          }}
+          fallbackFocus={heading}
+        />
       )}
 
-      {ownerKnown && drops.hasNextPage && (
-        <Button variant="outline" onClick={() => void drops.fetchNextPage()} disabled={drops.isFetchingNextPage}>
-          Load more
-        </Button>
+      {shownDrop && (
+        <DropOverlay
+          key={shownDrop.slug}
+          drop={shownDrop}
+          onClose={() => setOpen(null)}
+          onNotice={say}
+          onDeleted={(slug) => {
+            // The focus goes to the next row, or the one before it, once the window has closed.
+            const i = items.findIndex((d) => d.slug === slug)
+            lastOpened.current = items[i + 1]?.slug ?? items[i - 1]?.slug ?? null
+            setOpen(null)
+            say(`${slug} was deleted.`)
+          }}
+          fallbackFocus={heading}
+          returnFocus={() => (lastOpened.current ? document.querySelector<HTMLElement>(`[data-drop="${CSS.escape(lastOpened.current)}"]`) : null) ?? heading.current}
+        />
       )}
-
-      <TransferDropDialog drop={transferring} onClose={() => setTransferring(null)} fallbackFocus={heading} />
-      <RetentionDialog drop={retention} onClose={() => setRetention(null)} fallbackFocus={heading} />
-      <DeleteDialog drop={deleting} onClose={() => setDeleting(null)} fallbackFocus={heading} />
     </div>
   )
 }
 
-/**
- * TransferDropDialog gives one drop to the member with an address. The route takes the address
- * itself and answers 404 for one nobody has, so there is no lookup here: the server's sentence is the
- * answer.
- */
-function TransferDropDialog({ drop, onClose, fallbackFocus }: { drop: Drop | null; onClose: () => void; fallbackFocus?: RefObject<HTMLElement | null> }) {
-  const transfer = useTransferDrop()
-
-  function close() {
-    transfer.reset()
-    onClose()
-  }
-
+function DropList({ label, drops: list }: { label: string; drops: Drop[] }) {
   return (
-    <TransferDialog
-      open={drop?.slug ?? null}
-      title={`Transfer ${drop?.slug ?? ''}`}
-      description={`${drop?.slug ?? ''} goes to the new owner as it is, address, versions and all, whatever their own quota. ${drop?.owner.email ?? ''} can no longer change it.`}
-      pending={transfer.isPending}
-      error={transfer.isError ? detailOf(transfer.error) : ''}
-      onSubmit={(email) => drop && transfer.mutate({ slug: drop.slug, email }, { onSuccess: () => close() })}
-      onClose={close}
+    <ul aria-label={label} className="max-h-48 overflow-auto font-mono text-label">
+      {list.map((d) => (
+        <li key={d.slug}>{hostOf(d)}</li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * TransferMany gives each selected drop to one new owner, by address, one transfer per drop. A drop
+ * the new owner already has is left out. The route answers an address nobody has with its own
+ * sentence, at the first drop.
+ */
+function TransferMany({
+  drops: list,
+  pending,
+  serverError,
+  onCancel,
+  onConfirm,
+  fallbackFocus,
+}: {
+  drops: Drop[]
+  pending: boolean
+  serverError: Error | null
+  onCancel: () => void
+  onConfirm: (email: string, slugs: string[]) => void
+  fallbackFocus: RefObject<HTMLElement | null>
+}) {
+  const users = useAdminUsers()
+  const [local, setLocal] = useState('')
+  // How many the last transfer sent: the drops the new owner already had are left out of it.
+  const [sent, setSent] = useState(list.length)
+  const error = local || (serverError ? stoppedSentence(serverError, sent, (d, n) => (d ? `Moved ${d} of ${drops(n)}.` : 'Nothing was moved.')) : '')
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onCancel()
+      }}
+      title={`Transfer ${drops(list.length)}`}
+      description="Each drop goes to the new owner as it is, address, versions and all, whatever their own limits. Its owner can no longer change it."
       fallbackFocus={fallbackFocus}
-      exclude={drop ? [drop.owner.email] : []}
-    />
+    >
+      <DropList label="Drops to transfer" drops={list} />
+      <TransferForm
+        people={users.data?.items ?? []}
+        exclude={[]}
+        submitLabel="Transfer"
+        pending={pending}
+        error={error}
+        onCancel={onCancel}
+        onSubmit={(email) => {
+          const slugs = list.filter((d) => d.owner.email.toLowerCase() !== email.toLowerCase()).map((d) => d.slug)
+          if (slugs.length === 0) return setLocal(`${email} already owns ${list.length === 1 ? 'it' : 'all of them'}.`)
+          setLocal('')
+          setSent(slugs.length)
+          onConfirm(email, slugs)
+        }}
+      />
+    </Dialog>
+  )
+}
+
+/**
+ * RetentionMany changes how long each selected drop is kept, with the drops list's own retention
+ * chips. It starts on the length they share, else the instance's default. Each expiry is counted
+ * from its save.
+ */
+function RetentionMany({
+  drops: list,
+  pending,
+  serverError,
+  onCancel,
+  onConfirm,
+  fallbackFocus,
+}: {
+  drops: Drop[]
+  pending: boolean
+  serverError: Error | null
+  onCancel: () => void
+  onConfirm: (retention: string) => void
+  fallbackFocus: RefObject<HTMLElement | null>
+}) {
+  const instance = useInstance()
+  const shared = list.every((d) => d.retention === list[0]?.retention) ? list[0]?.retention : undefined
+  const [value, setValue] = useState(shared ?? instance.data?.retention.default ?? '')
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onCancel()
+      }}
+      title={`Online availability for ${drops(list.length)}`}
+      description="The expiry is counted from when you save this change."
+      fallbackFocus={fallbackFocus}
+    >
+      <DropList label="Drops to change" drops={list} />
+      {instance.data && (
+        <form
+          id="retention-many"
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (value) onConfirm(value)
+          }}
+        >
+          <RetentionSelector value={value} onChange={setValue} rules={instance.data.retention} idPrefix="admin-many" />
+          {serverError && (
+            <p role="alert" className="text-sm text-danger">
+              {stoppedSentence(serverError, list.length, (d, n) => (d ? `Saved ${d} of ${drops(n)}.` : 'Nothing was saved.'))}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit" loading={pending} disabled={!value}>
+              Save
+            </Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  )
+}
+
+/**
+ * DeleteMany asks once for every selected drop, naming the count and each address. After a refusal
+ * partway it asks about the drops not yet deleted.
+ */
+function DeleteMany({
+  drops: list,
+  sent,
+  pending,
+  serverError,
+  onCancel,
+  onConfirm,
+  fallbackFocus,
+}: {
+  drops: Drop[]
+  /** sent is how many the last attempt sent, when a refusal has shrunk drops since. */
+  sent?: number
+  pending: boolean
+  serverError: Error | null
+  onCancel: () => void
+  onConfirm: () => void
+  fallbackFocus: RefObject<HTMLElement | null>
+}) {
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onCancel()
+      }}
+      title={`Delete ${drops(list.length)}`}
+      description="This cannot be undone. Each address stops working within a minute, and the names become available to anyone."
+      fallbackFocus={fallbackFocus}
+      footer={
+        <>
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="danger" loading={pending} onClick={onConfirm}>
+            Delete {drops(list.length)}
+          </Button>
+        </>
+      }
+    >
+      <DropList label="Drops to delete" drops={list} />
+      {serverError && (
+        <p role="alert" className="text-sm text-danger">
+          {stoppedSentence(serverError, sent ?? list.length, (d, n) => (d ? `Deleted ${d} of ${drops(n)}.` : 'Nothing was deleted.'))}
+        </p>
+      )}
+    </Dialog>
   )
 }

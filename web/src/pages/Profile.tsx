@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError, detailOf } from '../api/client'
 import { useInstance, useMe, useRemoveAvatar, useUpdateBio, useUploadAvatar, useUser, useUserDrops } from '../api/queries'
 import type { Profile as ProfileT, User } from '../api/types'
+import NotFound from '../components/NotFound'
 import DropGrid from '../components/drops/DropGrid'
 import DropList from '../components/drops/DropList'
 import Toolbar from '../components/drops/Toolbar'
@@ -61,7 +62,7 @@ export default function Profile() {
 
   if (user.isPending || me.isPending || instance.isPending) return <HeaderSkeleton />
   if (user.isError && user.error instanceof ApiError && user.error.status === 404) {
-    return <p role="alert" className="text-danger">There is no member with that id.</p>
+    return <NotFound what="member" />
   }
   if (user.isError) return <p role="alert" className="text-danger">This profile could not be loaded. {detailOf(user.error)}</p>
   if (me.isError || instance.isError) return <p role="alert" className="text-danger">Your account could not be loaded.</p>

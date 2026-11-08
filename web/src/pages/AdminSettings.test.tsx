@@ -1,4 +1,5 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Route, Routes } from 'react-router'
 import AdminSettings from './AdminSettings'
@@ -50,4 +51,29 @@ test('a reaper that has not run yet says so rather than showing a time', async (
   server({ config, version: 'v1.4.0', reaperLastRun: null })
   render()
   expect(await screen.findByText(/has not run yet/)).toBeInTheDocument()
+})
+
+test('says the configuration is read only and where it changes, with an outline of its sections', async () => {
+  server({ config, version: 'v1.4.0', reaperLastRun: null })
+  render()
+  expect(await screen.findByText('Read only')).toBeInTheDocument()
+  expect(screen.getByText(/edit the configuration file or the environment, then restart the server/)).toBeInTheDocument()
+  const outline = screen.getByRole('list', { name: 'Sections of the configuration' })
+  expect(within(outline).getAllByRole('button').map((b) => b.textContent)).toEqual(['listen1', 'auth2'])
+  expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+})
+
+test('the outline scrolls the code block to its section, measured from the block itself', async () => {
+  server({ config, version: 'v1.4.0', reaperLastRun: null })
+  render()
+  const outline = await screen.findByRole('list', { name: 'Sections of the configuration' })
+  const pre = document.querySelector('pre') as HTMLPreElement
+  // jsdom lays nothing out, so the layout is given: the block sits 600px down the page with 12px of
+  // top padding, and the auth line, its child, 32px from its top.
+  pre.style.paddingTop = '12px'
+  Object.defineProperty(pre, 'offsetTop', { value: 600 })
+  Object.defineProperty(pre.querySelector('[data-line="1"]') as HTMLElement, 'offsetTop', { value: 32 })
+  await userEvent.click(within(outline).getByRole('button', { name: /auth/ }))
+  expect(pre.scrollTop).toBe(20)
+  expect(within(outline).getByRole('button', { name: /auth/ })).toHaveAttribute('aria-current', 'true')
 })

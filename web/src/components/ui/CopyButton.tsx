@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type Ref } from 'react'
 import Button from './Button'
+import type { ButtonVariant } from './buttonClass'
 
 type Copied = 'no' | 'yes' | 'failed'
 
@@ -26,8 +27,25 @@ type Feedback = { state: Copied; nth: number; text: string }
  * what a screen reader announces: "Copy URL" and "Copy token" name their object. The other two are
  * not the caller's. They are about the copy rather than about the thing copied, and they read the
  * same wherever it happens.
+ *
+ * variant is the button's weight, outline unless the copy is the one thing the reader must do, as
+ * with a token shown once, where it is the primary button. onCopied hears each copy's answer, so a
+ * caller that has to know whether the value reached the clipboard (the tokens page asks once before
+ * a token nobody copied is closed) does not need a second clipboard handler of its own.
  */
-export default function CopyButton({ text, label }: { text: string; label: string }) {
+export default function CopyButton({
+  text,
+  label,
+  variant = 'outline',
+  onCopied,
+  ref,
+}: {
+  text: string
+  label: string
+  variant?: ButtonVariant
+  onCopied?: (ok: boolean) => void
+  ref?: Ref<HTMLButtonElement>
+}) {
   const [copied, setCopied] = useState<Feedback>({ state: 'no', nth: 0, text })
   const labels: Record<Copied, string> = { no: label, yes: 'Copied', failed: 'Copy did not work' }
   // Only an answer about the text now on screen is the reader's answer. A change of text is a
@@ -53,10 +71,11 @@ export default function CopyButton({ text, label }: { text: string; label: strin
       state = 'failed'
     }
     setCopied((c) => ({ state, nth: c.nth + 1, text }))
+    onCopied?.(state === 'yes')
   }
 
   return (
-    <Button variant="outline" onClick={() => void copy()}>
+    <Button ref={ref} variant={variant} onClick={() => void copy()}>
       {labels[shown]}
     </Button>
   )

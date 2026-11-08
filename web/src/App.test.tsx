@@ -127,7 +127,7 @@ test('Home is the root for a member, Your drops is at /yours, and /everyone is g
   expect(await screen.findByRole('heading', { level: 1, name: 'Your drops' })).toBeInTheDocument()
   b.unmount()
   renderApp(<App />, { route: '/everyone' })
-  expect(await screen.findByText(/nothing here/i)).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
 })
 
 test('the shell routes to each page, and an unknown path offers the way back', async () => {
@@ -142,7 +142,7 @@ test('the shell routes to each page, and an unknown path offers the way back', a
     '/api/v1/me/bookmarks': json({ items: [] }),
   }))
   const tokens = renderApp(<App />, { route: '/tokens' })
-  expect(await screen.findByRole('heading', { name: 'Personal access tokens' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: /tokens/i })).toBeInTheDocument()
   tokens.unmount()
   // A drop's address opens the viewer over the dashboard.
   const detail = renderApp(<App />, { route: '/drops/lunch' })
@@ -158,8 +158,8 @@ test('the shell routes to each page, and an unknown path offers the way back', a
   expect(await screen.findByRole('heading', { name: 'Drops' })).toBeInTheDocument()
   profile.unmount()
   renderApp(<App />, { route: '/nope' })
-  expect(await screen.findByText(/nothing here/i)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Back home' })).toHaveAttribute('href', '/')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/')
 })
 
 // The header links an admin to the first of these, and each screen links to the other two, so the
@@ -183,7 +183,7 @@ test('the admin screens are routed for an admin, and are not there for anyone el
 
   vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
   renderApp(<App />, { route: '/admin/users' })
-  expect(await screen.findByText(/nothing here/i)).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Users' })).not.toBeInTheDocument()
 })
 
@@ -247,9 +247,9 @@ test('an instance with sign-in shows no open-access banner', async () => {
 test('an old /sites address is the unknown-path page, with the header and the way back', async () => {
   vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
   renderApp(<App />, { route: '/sites/lunch' })
-  expect(await screen.findByText(/nothing here/i)).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
   expect(screen.getByRole('banner')).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Back home' })).toHaveAttribute('href', '/')
+  expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/')
 })
 
 // The viewer sits over the page it was opened from, which the card put in the location state, and
@@ -282,4 +282,70 @@ test('the sidebar shows no count on Home and reads no Home listing for one', asy
   expect(within(browse).queryByText('42')).toBeNull()
   const homeReads = spy.mock.calls.map((c) => String(c[0])).filter((u) => u.includes('all=true'))
   expect(homeReads).toEqual([])
+})
+
+/** notFoundScreen is everything Not found says around and inside the page, apart from the address. */
+async function notFoundScreen() {
+  const h1 = await screen.findByRole('heading', { level: 1 })
+  const crumbs = within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((li) => li.textContent)
+  const region = h1.parentElement as HTMLElement
+  return {
+    heading: h1.textContent,
+    crumbs,
+    title: document.title,
+    words: region.textContent?.replace(/Address: .*?(?=Go to Home)/, 'Address: …'),
+    actions: within(region).queryAllByRole('link').concat(within(region).queryAllByRole('button')).map((el) => el.textContent),
+  }
+}
+
+// The breadcrumb used to answer Admin for any address under /admin before the admin check, which told a
+// member that /admin/users exists. A member must see exactly what an unknown address shows, bar the
+// address echoed back, which they typed.
+test('an admin address reads to a member exactly like an address that is not there', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
+  const unknown = renderApp(<App />, { route: '/setings' })
+  const typo = await notFoundScreen()
+  unknown.unmount()
+  for (const route of ['/admin/users', '/admin/drops', '/admin/settings', '/admin/connectors', '/admin/connectors/sales', '/admin']) {
+    const page = renderApp(<App />, { route })
+    expect(await notFoundScreen()).toEqual(typo)
+    expect(screen.getByText(route)).toBeInTheDocument()
+    page.unmount()
+  }
+  expect(typo).toMatchObject({ heading: 'Page not found', crumbs: ['Not found'], title: 'Not found · Dropshelf', actions: ['Go to Home'] })
+})
+
+test('the breadcrumb names Admin for an admin on an admin screen, and Not found under /admin otherwise', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json({ ...arman, admin: true }), '/api/v1/instance': json(instance), '/api/v1/admin/users': json({ items: [] }) }))
+  const users = renderApp(<App />, { route: '/admin/users' })
+  expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getByText('Admin')).toBeInTheDocument()
+  users.unmount()
+  renderApp(<App />, { route: '/admin/nope' })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Not found'])
+})
+
+test('Not found echoes the address, offers Go back only within Dropshelf, and gives the tab title back', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance), '/api/v1/drops': json({ items: [] }), '/api/v1/me/bookmarks': json({ items: [] }) }))
+  document.title = 'Dropshelf'
+  renderApp(<App />, { route: '/setings?x=1' })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
+  expect(screen.getByText('There’s nothing at this address. Check it for a typo, or start again from Home.')).toBeInTheDocument()
+  expect(screen.getByText(/Address:/).parentElement).toHaveTextContent(/\/setings\?x=1$/)
+  // A direct load: Back would leave Dropshelf, so it is not offered.
+  expect(screen.queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument()
+  expect(document.title).toBe('Not found · Dropshelf')
+  await userEvent.click(screen.getByRole('link', { name: 'Go to Home' }))
+  expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
+  expect(document.title).toBe('Dropshelf')
+})
+
+test('a member who is not there is Not found in the shell, breadcrumb and all', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance) }))
+  renderApp(<App />, { route: '/users/ZZZ' })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
+  expect(screen.getByText('There’s no member at this address. Check the link you followed, or start again from Home.')).toBeInTheDocument()
+  expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Not found'])
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })

@@ -1,4 +1,5 @@
 import * as RD from '@radix-ui/react-dialog'
+import { X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { ApiError, detailOf } from '../../api/client'
@@ -10,9 +11,11 @@ import { useToast } from '../../hooks/useToast'
 import { hostOf } from '../../lib/drops'
 import { canEdit } from '../../lib/roles'
 import { PAGES, type PageKey } from '../shell/pages'
+import NotFound from '../NotFound'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import ToastEcho from '../ui/ToastEcho'
+import Tooltip from '../ui/Tooltip'
 import Panel, { type Tab } from './Panel'
 import Stage, { type Width } from './Stage'
 import { useCommentMode } from './useCommentMode'
@@ -175,6 +178,9 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   }
 
   const host = drop.data ? hostOf(drop.data) : slug
+  // The server answers 404 both for a drop that does not exist and for one the reader may not see,
+  // by design, and the window says the same for both (design/components/not-found.md).
+  const missing = drop.isError && drop.error instanceof ApiError && drop.error.status === 404
   const edit = drop.data ? canEdit(drop.data, me) : false
   const items = useMemo(() => versions.data?.items ?? [], [versions.data])
 
@@ -190,7 +196,9 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
         <RD.Content
           aria-modal="true"
           ref={content}
-          aria-label={host}
+          // A missing drop's window is named by its heading, Drop not found, which is the dialog's title.
+          aria-label={missing ? undefined : host}
+          {...(missing ? { 'aria-describedby': undefined } : {})}
           onPointerDownOutside={(e) => {
             if ((e.target as HTMLElement | null)?.closest('[data-toast-region]')) e.preventDefault()
           }}
@@ -210,25 +218,51 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
             }
           }}
           className={cn(
-            'fixed z-40 flex flex-col overflow-clip bg-card text-card-foreground shadow-lg outline-none',
-            'inset-0 min-[760px]:inset-x-12 min-[760px]:inset-y-8 min-[760px]:mx-auto min-[760px]:max-w-[1480px] min-[760px]:rounded-lg',
+            'fixed z-40 flex flex-col bg-card text-card-foreground shadow-lg outline-none',
+            // With no website to show, a missing drop's window is sized to its content, 560px wide,
+            // and full screen on phones like the viewer.
+            missing
+              ? 'inset-0 overflow-y-auto min-[760px]:top-8 min-[760px]:bottom-auto min-[760px]:mx-auto min-[760px]:max-h-[calc(100svh-4rem)] min-[760px]:w-[560px] min-[760px]:rounded-lg'
+              : 'inset-0 overflow-clip min-[760px]:inset-x-12 min-[760px]:inset-y-8 min-[760px]:mx-auto min-[760px]:max-w-[1480px] min-[760px]:rounded-lg',
             'data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 data-[state=open]:duration-[220ms] motion-reduce:animate-none',
           )}
         >
-          <RD.Title className="sr-only">{host}</RD.Title>
-          <RD.Description className="sr-only">The website and its details.</RD.Description>
+          {!missing && (
+            <>
+              <RD.Title className="sr-only">{host}</RD.Title>
+              <RD.Description className="sr-only">The website and its details.</RD.Description>
+            </>
+          )}
           <ToastEcho />
           {drop.isPending && (
             <p role="status" className="p-6 text-muted-foreground">
               Loading
             </p>
           )}
-          {drop.isError && (
+          {missing && (
+            <>
+              {/* Close first, as on every overlay, then the address that was asked for. */}
+              <header className="flex h-14 shrink-0 items-center gap-2 border-b px-3">
+                <Tooltip label="Close" side="bottom">
+                  <Button variant="ghost" size="icon" aria-label="Close" onClick={close}>
+                    <X aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+                <p className="min-w-0 truncate font-mono text-label leading-5">
+                  {slug}
+                  <span className="text-muted-foreground">.{instance.baseDomain}</span>
+                </p>
+              </header>
+              <div className="px-6">
+                <NotFound what="drop" slug={slug} backTo={PAGES[page].title} onBack={close} wrapTitle={(h) => <RD.Title asChild>{h}</RD.Title>} />
+              </div>
+            </>
+          )}
+          {drop.isError && !missing && (
             <div className="space-y-4 p-6">
+              {/* A real failure, unlike a missing drop, so it stays in --danger. */}
               <p role="alert" className="text-danger">
-                {drop.error instanceof ApiError && drop.error.status === 404
-                  ? `There is no drop called ${slug} that you can see. It may have been deleted, expired, renamed or restricted.`
-                  : `This drop could not be loaded. ${detailOf(drop.error)}`}
+                This drop could not be loaded. {detailOf(drop.error)}
               </p>
               <Button variant="outline" onClick={close}>
                 Back to {PAGES[page].title}

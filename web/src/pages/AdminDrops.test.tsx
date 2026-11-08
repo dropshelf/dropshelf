@@ -54,9 +54,15 @@ const lunch: Drop = {
   updatedAt: '2026-09-20T00:00:00Z',
 }
 
-function server() {
+const notes: Drop = { ...lunch, slug: 'notes', url: 'https://notes.drop.example.com', visibility: 'restricted', retention: 'forever', expiresAt: null }
+
+function server(opts: { deleteRefused?: boolean; refuseDeleteOnce?: string; refuseTransfer?: string; drops?: Drop[] } = {}) {
   const lists: string[] = []
   const transfers: { url: string; body: unknown }[] = []
+  const patches: { slug: string; body: unknown }[] = []
+  const deletes: string[] = []
+  let drops = opts.drops ?? [lunch, notes]
+  let refuseDelete = opts.refuseDeleteOnce
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -67,101 +73,228 @@ function server() {
       if (url === '/api/v1/admin/users') return new Response(JSON.stringify({ items: [bob, carol] }))
       if (url.startsWith('/api/v1/admin/drops') && method === 'GET') {
         lists.push(url)
-        return new Response(JSON.stringify({ items: [lunch] }))
+        return new Response(JSON.stringify({ items: drops }))
       }
-      if (url === '/api/v1/admin/drops/lunch/transfer' && method === 'POST') {
+      const tr = url.match(/^\/api\/v1\/admin\/drops\/([a-z]+)\/transfer$/)
+      if (tr && method === 'POST') {
         const body = JSON.parse(init?.body as string) as { email: string }
         transfers.push({ url, body })
-        return new Response(JSON.stringify({ ...lunch, owner: { id: 'CAROL', email: body.email, name: 'Carol' } }))
+        if (tr[1] === opts.refuseTransfer) return new Response(JSON.stringify({ title: 'Deploy in progress', status: 409, detail: 'Wait for the current deploy to finish.' }), { status: 409 })
+        drops = drops.map((d) => (d.slug === tr[1] ? { ...d, owner: { id: 'CAROL', email: body.email, name: 'Carol Berg' } } : d))
+        return new Response(JSON.stringify(drops.find((d) => d.slug === tr[1])))
+      }
+      const one = url.match(/^\/api\/v1\/drops\/([a-z]+)$/)
+      if (one && method === 'PATCH') {
+        const body = JSON.parse(init?.body as string) as { retention: string }
+        patches.push({ slug: one[1], body })
+        drops = drops.map((d) => (d.slug === one[1] ? { ...d, retention: body.retention, expiresAt: body.retention === 'forever' ? null : d.expiresAt } : d))
+        return new Response(JSON.stringify(drops.find((d) => d.slug === one[1])))
+      }
+      if (one && method === 'DELETE') {
+        if (opts.deleteRefused || one[1] === refuseDelete) {
+          refuseDelete = undefined
+          return new Response(JSON.stringify({ title: 'Deploy in progress', status: 409, detail: 'Wait for the current deploy to finish.' }), { status: 409 })
+        }
+        deletes.push(one[1])
+        drops = drops.filter((d) => d.slug !== one[1])
+        return new Response(null, { status: 204 })
       }
       return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
     }),
   )
-  return { lists, transfers }
+  return { lists, transfers, patches, deletes }
 }
 
-function render() {
+function render(route = '/admin/drops') {
   renderApp(
     <Routes>
       <Route path="/admin/drops" element={<AdminDrops />} />
     </Routes>,
-    { route: '/admin/drops' },
+    { route },
   )
 }
 
-test('lists every drop and sends the filters in the configuration vocabulary', async () => {
+const lunchRow = () => screen.findByRole('row', { name: /lunch/ })
+async function openLunch() {
+  await userEvent.click(within(await lunchRow()).getByRole('button', { name: 'lunch' }))
+  return screen.findByRole('dialog', { name: 'lunch' })
+}
+
+test('lists every drop in the system\'s words and sends the filters in the configuration vocabulary', async () => {
   const { lists } = server()
   render()
-  const row = await screen.findByRole('row', { name: /lunch/ })
-  expect(within(row).getByText('bob@example.com')).toBeInTheDocument()
-  expect(within(row).getByText('public')).toBeInTheDocument()
-  expect(within(row).getByText('7d')).toBeInTheDocument()
+  const row = await lunchRow()
+  expect(within(row).getByText('Bob')).toBeInTheDocument()
+  expect(within(row).getByText('Public')).toBeInTheDocument()
+  expect(within(row).getByText('Kept for 7 days')).toBeInTheDocument()
   expect(within(row).getByText('2 kB')).toBeInTheDocument()
+  expect(within(await screen.findByRole('row', { name: /notes/ })).getByText('Kept forever')).toBeInTheDocument()
+  // The row holds facts and one way in: no action buttons.
+  expect(within(row).queryByRole('button', { name: /Transfer|Delete/ })).not.toBeInTheDocument()
   expect(lists[0]).toBe('/api/v1/admin/drops')
 
-  await userEvent.selectOptions(screen.getByLabelText('Expiring'), 'Expiring within 7 days')
+  await userEvent.selectOptions(screen.getByLabelText('Expiring'), 'Within 7 days')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d'))
-  await userEvent.selectOptions(screen.getByLabelText('Size'), 'Larger than 100MB')
+  await userEvent.selectOptions(screen.getByLabelText('Size'), '100 MB or more')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d&larger=100MB'))
 
   // The owner is typed as an address and sent as the member's id, which is what the route filters by.
-  await userEvent.type(screen.getByLabelText('Owner'), 'bob@example.com')
+  await userEvent.type(screen.getByRole('combobox', { name: 'Owner' }), 'bob@example.com')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d&larger=100MB&owner=BOB'))
+  expect(await screen.findByText(/owned by Bob/)).toBeInTheDocument()
 
   // An address nobody has is said so, and no listing is asked for in its place.
   const asked = lists.length
-  await userEvent.clear(screen.getByLabelText('Owner'))
-  await userEvent.type(screen.getByLabelText('Owner'), 'nobody@example.com')
+  await userEvent.clear(screen.getByRole('combobox', { name: 'Owner' }))
+  await userEvent.type(screen.getByRole('combobox', { name: 'Owner' }), 'nobody@example.com')
   expect(await screen.findByText('No member has that address.')).toBeInTheDocument()
   expect(screen.queryByRole('row', { name: /lunch/ })).not.toBeInTheDocument()
-  await userEvent.clear(screen.getByLabelText('Owner'))
+  await userEvent.click(screen.getByRole('button', { name: 'Clear owner' }))
 
-  await userEvent.type(screen.getByLabelText('Search drops'), 'lun')
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Search addresses' }), 'lun')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d&larger=100MB&q=lun'))
   expect(lists.slice(asked).some((u) => u.includes('owner='))).toBe(false)
 })
 
-test('transfer posts the address of the new owner for that one drop', async () => {
-  const { transfers } = server()
-  render()
-  const row = await screen.findByRole('row', { name: /lunch/ })
-  await userEvent.click(within(row).getByRole('button', { name: 'Transfer lunch' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Transfer lunch' })
-  await userEvent.type(within(dialog).getByLabelText('Email of the new owner'), 'carol@example.com')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
-  await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/drops/lunch/transfer', body: { email: 'carol@example.com' } }]))
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+test('an owner in the address fills in the Owner filter', async () => {
+  const { lists } = server()
+  render('/admin/drops?owner=bob%40example.com')
+  await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?owner=BOB'))
+  expect(screen.getByRole('combobox', { name: 'Owner' })).toHaveValue('bob@example.com')
 })
 
-// The new owner's field suggests members by name or address as it is typed, leaving out the drop's
-// owner; the arrows and Enter pick one, which fills in the address.
-test('transfer suggests members as the address is typed, without the current owner', async () => {
+test('the drop overlay transfers to the address of the new owner, inside the window', async () => {
   const { transfers } = server()
   render()
-  const row = await screen.findByRole('row', { name: /lunch/ })
-  await userEvent.click(within(row).getByRole('button', { name: 'Transfer lunch' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Transfer lunch' })
-  const field = within(dialog).getByRole('combobox', { name: 'Email of the new owner' })
-  await userEvent.type(field, 'b')
+  const overlay = await openLunch()
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Transfer…' }))
+  const field = within(overlay).getByRole('combobox', { name: 'Email of the new owner' })
+  expect(field).toHaveFocus()
   // "b" is in Bob's name and in Carol Berg's, but Bob owns the drop.
-  const options = await within(dialog).findAllByRole('option')
+  await userEvent.type(field, 'b')
+  const options = await within(overlay).findAllByRole('option')
   expect(options.map((o) => o.textContent)).toEqual(['Carol Bergcarol@example.com'])
   await userEvent.keyboard('{ArrowDown}{Enter}')
   expect(field).toHaveValue('carol@example.com')
-  expect(within(dialog).queryByRole('option')).not.toBeInTheDocument()
-  expect(dialog).toBeInTheDocument()
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Transfer' }))
   await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/drops/lunch/transfer', body: { email: 'carol@example.com' } }]))
+  expect(await within(overlay).findByText('lunch now belongs to carol@example.com.')).toBeInTheDocument()
+  expect(within(overlay).getByRole('button', { name: 'Transfer…' })).toHaveFocus()
 })
 
-test('retention and delete are offered on every row, through the dialogs the drops list uses', async () => {
+test('online availability saves only after a change, from the overlay', async () => {
+  const { patches } = server()
+  render()
+  const overlay = await openLunch()
+  const save = within(overlay).getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
+  await userEvent.click(within(overlay).getByRole('radio', { name: 'Forever' }))
+  await userEvent.click(save)
+  await waitFor(() => expect(patches).toEqual([{ slug: 'lunch', body: { retention: 'forever' } }]))
+  expect(await within(overlay).findByText('lunch is now kept forever.')).toBeInTheDocument()
+})
+
+test('delete asks in the foot, shows a refusal there, and Escape puts the question away', async () => {
+  server({ deleteRefused: true })
+  render()
+  const overlay = await openLunch()
+  expect(within(overlay).getByRole('link', { name: 'Open in the viewer' })).toHaveAttribute('href', '/drops/lunch')
+  expect(within(overlay).getByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Delete drop…' }))
+  expect(within(overlay).getByText('Delete lunch?')).toBeInTheDocument()
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Delete lunch' }))
+  expect(await within(overlay).findByText('Wait for the current deploy to finish.')).toBeInTheDocument()
+  within(overlay).getByRole('button', { name: 'Cancel' }).focus()
+  await userEvent.keyboard('{Escape}')
+  expect(within(overlay).queryByText('Delete lunch?')).not.toBeInTheDocument()
+  expect(screen.getByRole('dialog', { name: 'lunch' })).toBeInTheDocument()
+})
+
+test('a deleted drop closes its overlay, says so, and gives the focus to the next row', async () => {
+  const { deletes } = server()
+  render()
+  const overlay = await openLunch()
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Delete drop…' }))
+  await userEvent.click(within(overlay).getByRole('button', { name: 'Delete lunch' }))
+  await waitFor(() => expect(deletes).toEqual(['lunch']))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(await screen.findByText('lunch was deleted.')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'notes' })).toHaveFocus())
+})
+
+test('selected drops are deleted after one question that names the count', async () => {
+  const { deletes } = server()
+  render()
+  await lunchRow()
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+  expect(screen.getByRole('status', { name: 'Selection count' })).toHaveTextContent('2 drops selected')
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Delete…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Delete 2 drops' })
+  expect(within(dialog).getByText('lunch.drop.example.com')).toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Delete 2 drops' }))
+  await waitFor(() => expect(deletes).toEqual(['lunch', 'notes']))
+  expect(await screen.findByText('2 drops were deleted.')).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Selection' })).not.toBeInTheDocument()
+})
+
+test('selected drops go to one new owner, and their online availability changes together', async () => {
+  const { transfers, patches } = server()
+  render()
+  await userEvent.click(within(await lunchRow()).getByRole('checkbox', { name: 'Select lunch' }))
+  await userEvent.click(within(await screen.findByRole('row', { name: /notes/ })).getByRole('checkbox', { name: 'Select notes' }))
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Transfer…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Transfer 2 drops' })
+  await userEvent.type(within(dialog).getByLabelText('Email of the new owner'), 'carol@example.com')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
+  await waitFor(() => expect(transfers.map((t) => t.url)).toEqual(['/api/v1/admin/drops/lunch/transfer', '/api/v1/admin/drops/notes/transfer']))
+  expect(await screen.findByText('2 drops now belong to carol@example.com.')).toBeInTheDocument()
+
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Online availability…' }))
+  const ret = await screen.findByRole('dialog', { name: 'Online availability for 2 drops' })
+  await userEvent.click(within(ret).getByRole('radio', { name: '1 week' }))
+  await userEvent.click(within(ret).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patches).toEqual([{ slug: 'lunch', body: { retention: '7d' } }, { slug: 'notes', body: { retention: '7d' } }]))
+  expect(await screen.findByText('2 drops now stay online for 7 days.')).toBeInTheDocument()
+})
+
+test('a batch delete that stops partway asks again about the drops left, and asking again finishes', async () => {
+  const { deletes } = server({ refuseDeleteOnce: 'notes' })
+  render()
+  await lunchRow()
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Delete…' }))
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Delete 2 drops' })).getByRole('button', { name: 'Delete 2 drops' }))
+  // lunch is gone, so the question is about notes alone, and the sentence counts the two that were sent.
+  const left = await screen.findByRole('dialog', { name: 'Delete 1 drop' })
+  expect(within(left).getByRole('alert')).toHaveTextContent('Deleted 1 of 2 drops. It stopped at notes: Wait for the current deploy to finish.')
+  expect(within(left).queryByText('lunch.drop.example.com')).not.toBeInTheDocument()
+  await userEvent.click(within(left).getByRole('button', { name: 'Delete 1 drop' }))
+  await waitFor(() => expect(deletes).toEqual(['lunch', 'notes']))
+  expect(await screen.findByText('notes was deleted.')).toBeInTheDocument()
+})
+
+test('a stopped batch transfer counts the drops sent, not the ones the new owner already had', async () => {
+  const plans: Drop = { ...lunch, slug: 'plans', url: 'https://plans.drop.example.com', owner: { id: 'CAROL', email: 'carol@example.com', name: 'Carol Berg' } }
+  const { transfers } = server({ drops: [lunch, notes, plans], refuseTransfer: 'notes' })
+  render()
+  await lunchRow()
+  await userEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Transfer…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Transfer 3 drops' })
+  await userEvent.type(within(dialog).getByLabelText('Email of the new owner'), 'carol@example.com')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Moved 1 of 2 drops. It stopped at notes: Wait for the current deploy to finish.')
+  expect(transfers.map((t) => t.url)).toEqual(['/api/v1/admin/drops/lunch/transfer', '/api/v1/admin/drops/notes/transfer'])
+})
+
+test('an owner still being looked up is a new scope, so the selection does not come back with the rows', async () => {
   server()
   render()
-  const row = await screen.findByRole('row', { name: /lunch/ })
-  await userEvent.click(within(row).getByRole('button', { name: 'Retention for lunch' }))
-  expect(await screen.findByRole('dialog', { name: 'Retention for lunch' })).toBeInTheDocument()
-  await userEvent.keyboard('{Escape}')
-  await userEvent.click(within(await screen.findByRole('row', { name: /lunch/ })).getByRole('button', { name: 'Delete lunch' }))
-  expect(await screen.findByRole('dialog', { name: 'Delete lunch' })).toBeInTheDocument()
+  await userEvent.click(within(await lunchRow()).getByRole('checkbox', { name: 'Select lunch' }))
+  expect(screen.getByRole('status', { name: 'Selection count' })).toHaveTextContent('1 drop selected')
+  await userEvent.type(screen.getByRole('combobox', { name: 'Owner' }), 'nobody@example.com')
+  expect(await screen.findByText('No member has that address.')).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Clear owner' }))
+  expect(within(await lunchRow()).getByRole('checkbox', { name: 'Select lunch' })).not.toBeChecked()
+  expect(screen.queryByRole('region', { name: 'Selection' })).not.toBeInTheDocument()
 })
-

@@ -39,27 +39,41 @@ export default function SignInFrame({
   return (
     <main className="flex min-h-svh flex-col items-center px-4">
       <div className="flex w-full flex-1 flex-col items-center justify-center pt-12 pb-8">
-        <div
-          className={cn(
-            'w-full max-w-[380px] text-center',
-            // The column rises 8px into place as it appears; with reduced motion it simply appears.
-            'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-[220ms] motion-safe:ease-[cubic-bezier(.2,.8,.2,1)]',
-            // The object answers the one action's hover and keyboard focus (sign-in.md, Motion).
-            'motion-safe:[&:has(a:hover,button:hover)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
-            'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
-            'motion-safe:[&:has(a:hover,button:hover)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
-            'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
-          )}
-        >
+        <FrameColumn className="max-w-[380px]">
           <div className="mb-8 flex justify-center">{hero}</div>
           {alert ? <div role="alert">{words}</div> : words}
           {notice}
           <div className="mt-6">{action}</div>
           {foot}
-        </div>
+        </FrameColumn>
       </div>
       {host && <p className="pb-5 font-mono text-xs text-muted-foreground">{host}</p>}
     </main>
+  )
+}
+
+/**
+ * FrameColumn is the column itself, which Not found shares inside the shell (design/components/not-found.md):
+ * full width up to the className's max-width, text centred, rising 8px into place as it appears. The
+ * object answers the one action's hover and keyboard focus. Nothing moves with reduced motion.
+ */
+export function FrameColumn({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        'w-full text-center',
+        // The column rises 8px into place as it appears; with reduced motion it simply appears.
+        'motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 motion-safe:duration-[220ms] motion-safe:ease-[cubic-bezier(.2,.8,.2,1)]',
+        // The object answers the one action's hover and keyboard focus (sign-in.md, Motion).
+        'motion-safe:[&:has(a:hover,button:hover)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
+        'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.logo-drop]:animate-[logo-land_0.9s_cubic-bezier(0.3,0.7,0.4,1)_both]',
+        'motion-safe:[&:has(a:hover,button:hover)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
+        'motion-safe:[&:has(a:focus-visible,button:focus-visible)_.drop-picture-shape]:[transform:translate(var(--dx),var(--dy))_rotate(var(--rot))]',
+        className,
+      )}
+    >
+      {children}
+    </div>
   )
 }
 

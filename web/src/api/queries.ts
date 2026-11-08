@@ -142,18 +142,25 @@ export function useBulkDrops() {
     for (const slug of slugs) await one(slug)
   }
   const extend = useMutation({
-    mutationFn: ({ slugs, retention }: { slugs: string[]; retention: string }) => each(slugs, (slug) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { retention } })),
+    mutationFn: ({ slugs, retention }: { slugs: string[]; retention: string }) => each(slugs, (slug) => dropRequest.retention(slug, retention)),
     onSettled: refresh,
   })
   const setVisibility = useMutation({
-    mutationFn: ({ slugs, visibility }: { slugs: string[]; visibility: Visibility }) => each(slugs, (slug) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { visibility } })),
+    mutationFn: ({ slugs, visibility }: { slugs: string[]; visibility: Visibility }) => each(slugs, (slug) => dropRequest.visibility(slug, visibility)),
     onSettled: refresh,
   })
   const remove = useMutation({
-    mutationFn: ({ slugs }: { slugs: string[] }) => each(slugs, (slug) => api<void>(`/api/v1/drops/${enc(slug)}`, { method: 'DELETE' })),
+    mutationFn: ({ slugs }: { slugs: string[] }) => each(slugs, dropRequest.remove),
     onSettled: refresh,
   })
   return { extend, setVisibility, remove }
+}
+
+/** dropRequest is the one request per drop that the batch hooks make, the drop list's and the admin panel's. */
+const dropRequest = {
+  retention: (slug: string, retention: string) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { retention } }),
+  visibility: (slug: string, visibility: Visibility) => api<Drop>(`/api/v1/drops/${enc(slug)}`, { method: 'PATCH', body: { visibility } }),
+  remove: (slug: string) => api<void>(`/api/v1/drops/${enc(slug)}`, { method: 'DELETE' }),
 }
 
 /**
@@ -642,9 +649,15 @@ export function useRemoveAvatar() {
   })
 }
 
+/**
+ * useCreateToken makes a token. Its answer holds the one plaintext copy of the secret, so the mutation
+ * is dropped from the cache as soon as nothing observes it (gcTime 0): once the page resets it after
+ * Done, the secret is gone rather than kept for the default five minutes.
+ */
 export function useCreateToken() {
   const qc = useQueryClient()
   return useMutation({
+    gcTime: 0,
     mutationFn: (body: { name: string; expiresIn?: string }) => api<NewToken>('/api/v1/tokens', { method: 'POST', body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.tokens }),
   })
@@ -659,9 +672,9 @@ export function useRevokeToken() {
 }
 
 /**
- * useSetUserDisabled is the disable the drops screen and the admin users screen both reach through
- * DisableUserDialog. The users listing is invalidated beside the drop lists, because it is the one
- * screen that shows whether a member is disabled, and the dialog closes onto it.
+ * useSetUserDisabled is the member overlay's Disable, sent once the question in its foot is answered.
+ * The users listing is invalidated beside the drop lists, because it is the one screen that shows
+ * whether a member is disabled, and the overlay sits on it.
  */
 export function useSetUserDisabled() {
   const qc = useQueryClient()
@@ -714,9 +727,10 @@ export function useSettings() {
 }
 
 /**
- * useUpdateAdminUser re-enables a member. Disabling goes through useSetUserDisabled instead, from the
- * dialog that confirms it. The drop lists are invalidated beside the users listing because a
- * re-enabled owner's drops are the same rows under a member who can now act on them.
+ * useUpdateAdminUser re-enables a member, from the member overlay's Enable. Disabling goes through
+ * useSetUserDisabled instead, after the question in the overlay's foot. The drop lists are invalidated
+ * beside the users listing because a re-enabled owner's drops are the same rows under a member who
+ * can now act on them.
  */
 export function useUpdateAdminUser() {
   const qc = useQueryClient()
@@ -759,14 +773,23 @@ export function useTransferAll() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: ({ id, to }: { id: string; to: string }) => api<{ moved: string[] }>(`/api/v1/admin/users/${enc(id)}/transfer`, { method: 'POST', body: { to } }),
-    onSettled: () =>
-      Promise.all([
-        qc.invalidateQueries({ queryKey: ['admin'] }),
-        qc.invalidateQueries({ queryKey: ['drops'] }),
-        qc.invalidateQueries({ queryKey: ['drop'] }),
-        qc.invalidateQueries({ queryKey: ['userDrops'] }),
-      ]),
+    onSettled: () => refreshOwners(qc),
   })
+}
+
+/**
+ * refreshOwners re-reads every cache that names a drop's owner or counts a member's drops: the admin
+ * listings, the drop lists, every drop's own page and the members' profile listings. A transfer, a
+ * disable and a batch over drops all change some of them, and a batch that stopped partway has
+ * changed them as well, so the callers run it on settled.
+ */
+function refreshOwners(qc: QueryClient) {
+  return Promise.all([
+    qc.invalidateQueries({ queryKey: ['admin'] }),
+    qc.invalidateQueries({ queryKey: ['drops'] }),
+    qc.invalidateQueries({ queryKey: ['drop'] }),
+    qc.invalidateQueries({ queryKey: ['userDrops'] }),
+  ])
 }
 
 export function useDropDB(slug: string, enabled: boolean) {
@@ -802,3 +825,87 @@ export function useDeleteDropFile(slug: string) {
   })
 }
 
+
+/**
+ * BatchStopped is a batch that a refusal ended: how many items went through before it, the item it
+ * stopped at, and the refusal itself. The batch hooks below throw it, so a screen can say "2 of 5
+ * moved" and name the one the server refused, with its sentence, rather than only the sentence.
+ */
+export class BatchStopped extends Error {
+  readonly done: number
+  readonly item: string
+  readonly refusal: Error
+  constructor(done: number, item: string, refusal: Error) {
+    super(refusal.message)
+    this.name = 'BatchStopped'
+    this.done = done
+    this.item = item
+    this.refusal = refusal
+  }
+}
+
+/**
+ * inOrder runs one request per item, in order, and stops at the first refusal, which it throws as a
+ * BatchStopped naming the item. There is no batch route in the API: this is useBulkDrops' pattern,
+ * one request each, so every item goes through the same checks and refusals as when it is done alone.
+ * The answer is how many went through.
+ */
+export async function inOrder<T>(items: T[], name: (item: T) => string, one: (item: T) => Promise<unknown>): Promise<number> {
+  let done = 0
+  for (const item of items) {
+    try {
+      await one(item)
+    } catch (e) {
+      throw new BatchStopped(done, name(item), e instanceof Error ? e : new Error(String(e)))
+    }
+    done++
+  }
+  return done
+}
+
+/**
+ * useBulkAdminUsers is the admin users screen's selection bar: disable, enable, and transfer all of
+ * each member's drops to one new owner, over the same routes as one member's overlay, one request per
+ * member. Every listing that counts a member's drops or state is refreshed afterwards, whether or not
+ * the batch finished, so what the screen shows is what the server has.
+ */
+export function useBulkAdminUsers() {
+  const qc = useQueryClient()
+  const refresh = () => refreshOwners(qc)
+  const setDisabled = useMutation({
+    mutationFn: ({ users, disabled }: { users: Owner[]; disabled: boolean }) =>
+      inOrder(users, (u) => u.email, (u) => api<AdminUser>(`/api/v1/admin/users/${enc(u.id)}`, { method: 'PATCH', body: { disabled } })),
+    onSettled: refresh,
+  })
+  const transferAll = useMutation({
+    mutationFn: ({ from, to }: { from: Owner[]; to: string }) =>
+      inOrder(from, (u) => u.email, (u) => api<{ moved: string[] }>(`/api/v1/admin/users/${enc(u.id)}/transfer`, { method: 'POST', body: { to } })),
+    onSettled: refresh,
+  })
+  return { setDisabled, transferAll }
+}
+
+/**
+ * useBulkAdminDrops is the admin drops screen's selection bar: transfer to one new owner, online
+ * availability and delete, one request per drop over the routes one drop's overlay uses. Online
+ * availability and delete are the drop list's own requests; here a refusal names the drop it
+ * stopped at.
+ */
+export function useBulkAdminDrops() {
+  const qc = useQueryClient()
+  const refresh = () => refreshOwners(qc)
+  const transfer = useMutation({
+    mutationFn: ({ slugs, email }: { slugs: string[]; email: string }) =>
+      inOrder(slugs, (s) => s, (slug) => api<Drop>(`/api/v1/admin/drops/${enc(slug)}/transfer`, { method: 'POST', body: { email } })),
+    onSettled: refresh,
+  })
+  const retention = useMutation({
+    mutationFn: ({ slugs, retention }: { slugs: string[]; retention: string }) => inOrder(slugs, (s) => s, (slug) => dropRequest.retention(slug, retention)),
+    onSettled: refresh,
+  })
+  const remove = useMutation({
+    mutationFn: ({ slugs }: { slugs: string[] }) => inOrder(slugs, (s) => s, dropRequest.remove),
+    onSettled: refresh,
+  })
+  return { transfer, retention, remove }
+}

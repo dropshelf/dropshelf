@@ -24,7 +24,7 @@ const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 const chip =
   'inline-flex h-9 cursor-pointer items-center rounded-full border border-input bg-card px-4 text-sm text-foreground hover:border-input-hover has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed'
 // [field-sizing:content] fits a menu to the choice it shows, so the field keeps the room.
-const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-1 pl-2 text-label [field-sizing:content] hover:border-input focus-ring'
+const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input focus-ring'
 
 const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean)
 

@@ -1,15 +1,21 @@
-import { Database, Filter } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { Check, CircleX, Database, Filter } from 'lucide-react'
+import { useId, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
-import { useDecideQuery, useQueryApprovals, useSources } from '../../api/connectors'
-import { useMe } from '../../api/queries'
+import { useBulkConnectors, useDecideQuery, useQueryApprovals, useSources } from '../../api/connectors'
+import { BatchStopped, useMe } from '../../api/queries'
 import type { GrantRef, QueryApproval, QueryFilters, QueryStateName } from '../../api/types'
 import { relative } from '../../lib/expiry'
 import { bindingCell, bindingSentence, plural, queryKey, refKey, rowKeys, shortMs, sortGrants } from '../../lib/connectors'
 import { grantKindUI } from '../../lib/extend'
 import Button from '../ui/Button'
-import { Input, Select } from '../ui/Input'
+import Checkbox from '../ui/Checkbox'
+import Dialog from '../ui/Dialog'
+import { Input, Select, Textarea } from '../ui/Input'
+import { SelectionBar } from '../admin/bits'
+import { fold } from '../admin/fold'
+import { useSelection } from '../admin/useSelection'
+import { barAction, stoppedSentence } from '../admin/words'
 import { cn } from '../ui/cn'
 import { EmptyState, LoadFailed, SkeletonRows } from './bits'
 import { NoteMark } from './GrantsTab'
@@ -37,11 +43,18 @@ function order(a: QueryApproval, b: QueryApproval): number {
  * under and its last seven days, waiting ones first with Approve and Deny at hand. Every filter is in
  * the address; &open=drop/source/hash opens a query's overlay. A source is named in the address and
  * sent to the server by id.
+ *
+ * Queries can be selected for the decisions their routes take one at a time (design
+ * components/connectors.md, Selection): Approve, for the waiting ones among them, as each waiting
+ * row offers it, and Deny… with one optional reason for those not denied yet. A blocked query is
+ * never approved: the server refuses it.
  */
 export default function QueriesTab() {
   const sources = useSources()
   const [params, setParams] = useSearchParams()
   const decide = useDecideQuery()
+  const bulk = useBulkConnectors()
+  const [denyingMany, setDenyingMany] = useState<QueryApproval[] | null>(null)
   const [notice, setNotice] = useState<{ text: string; alert?: boolean } | null>(null)
   const sourceName = params.get('source') ?? ''
   const source = sources.data?.find((s) => s.name === sourceName)
@@ -96,6 +109,35 @@ export default function QueriesTab() {
     p.delete('focus')
     setParams(p)
   }
+  const sel = useSelection(items.map(queryKey), filterKey)
+  const chosen = sel.selected.map((k) => items.find((q) => queryKey(q) === k)).filter((q): q is QueryApproval => !!q)
+  const toApprove = chosen.filter((q) => q.state === 'pending')
+  const toDeny = chosen.filter((q) => q.state !== 'denied')
+  const queries = (n: number) => plural(n, 'query', 'queries')
+
+  // What this admin decided stays on the rows until the filters change, as for one decision.
+  function mark(them: QueryApproval[], state: 'approved' | 'denied', reason: string) {
+    const at = new Date().toISOString()
+    setDecided((d) => ({ ...d, ...Object.fromEntries(them.map((q) => [queryKey(q), { state, reason, decidedBy: me.data?.email, decidedAt: at }])) }))
+  }
+  function decideMany(them: QueryApproval[], approve: boolean, reason = '') {
+    setNotice(null)
+    bulk.decide.mutate(
+      { queries: them, approve, reason },
+      {
+        onSuccess: () => {
+          mark(them, approve ? 'approved' : 'denied', reason)
+          setDenyingMany(null)
+          setNotice({ text: `${approve ? 'Approved' : 'Denied'} ${them.length === 1 ? `${them[0].name} on ${them[0].drop.slug}` : queries(them.length)}. Their owners and editors are told.` })
+        },
+        onError: (e) => {
+          if (e instanceof BatchStopped) mark(them.slice(0, e.done), approve ? 'approved' : 'denied', reason)
+          if (approve) setNotice({ text: stoppedSentence(e, them.length, (d, n) => (d ? `Approved ${d} of ${queries(n)}.` : 'Nothing was approved.')), alert: true })
+        },
+      },
+    )
+  }
+
   const openKey = params.get('open')
   const open = openKey ? items.find((q) => queryKey(q) === openKey) : undefined
 
@@ -156,10 +198,13 @@ export default function QueriesTab() {
           <EmptyState icon={<Database aria-hidden="true" />} title="No queries yet" help="Queries appear here once a drop that reads a source is deployed." />
         ))}
       {items.length > 0 && (
-        <div className="overflow-x-auto rounded-card border bg-card">
-          <table aria-label="Queries" className="w-full min-w-[1400px] text-left">
-            <thead className="text-xs text-muted-foreground uppercase">
+        <div className={fold.wrap}>
+          <table aria-label="Queries" className={cn(fold.table, 'min-w-[1400px]')}>
+            <thead className={fold.thead}>
               <tr>
+                <th scope="col" className="w-10 py-2 pr-0 pl-3">
+                  <Checkbox label="Select all shown" hideLabel checked={sel.all} onCheckedChange={(on) => sel.setAll(on === true)} />
+                </th>
                 <th scope="col" className={th}>Drop</th>
                 <th scope="col" className={th}>Source</th>
                 <th scope="col" className={th}>Query</th>
@@ -176,16 +221,19 @@ export default function QueriesTab() {
                 </th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className={fold.tbody}>
               {items.map((q) => {
                 const st = q.stats7d
                 const k = queryKey(q)
                 const line2 = q.state === 'blocked' || q.state === 'denied' ? q.reason : ''
                 return (
-                  <tr key={k} className="relative h-[52px] border-t hover:bg-subtle">
-                    <td className="px-3 py-1.5 font-mono text-[13px]">{q.drop.slug}</td>
-                    <td className="px-3 py-1.5 font-mono text-[13px]">{q.source.name}</td>
-                    <td className="max-w-[320px] px-3 py-1.5">
+                  <tr key={k} data-selected={sel.has(k) || undefined} className={cn(fold.row, fold.selectable, 'data-[selected]:bg-accent-soft')}>
+                    <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
+                      <Checkbox label={`Select ${q.name} on ${q.drop.slug}`} hideLabel checked={sel.has(k)} onClick={(e) => sel.toggle(k, !sel.has(k), e.shiftKey)} className="relative z-10" />
+                    </td>
+                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{q.drop.slug}</td>
+                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{q.source.name}</td>
+                    <td className={cn('max-w-[320px] px-3 py-1.5 @max-[720px]:order-first @max-[720px]:max-w-none', fold.main)}>
                       <span className="flex items-center gap-1">
                         <button type="button" data-query={k} onKeyDown={rowKeys('data-query')} onClick={() => setFilter('open', k)} className="truncate font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">
                           {q.name}
@@ -194,25 +242,31 @@ export default function QueriesTab() {
                       </span>
                       {line2 && <span className="block truncate text-xs text-muted-foreground">{line2}</span>}
                     </td>
-                    <td className="px-3 py-1.5">
+                    <td className={cn('px-3 py-1.5', fold.end)}>
                       <StateChip state={q.state} />
                     </td>
-                    <td className="max-w-[140px] px-3 py-1.5 text-sm">
+                    <td className={cn('max-w-[140px] px-3 py-1.5 text-sm', fold.hide)}>
                       <span className="sr-only">{q.boundTo.some((r) => r.kind === 'role') ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`}</span>
                       <span aria-hidden="true" className="flex items-center gap-1 truncate" title={q.boundTo.some((r) => r.kind === 'role') ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`}>
                           {q.boundTo.length === 1 && <KindIcon kind={q.boundTo[0].kind} />}
                           <span className="truncate">{bindingCell(q.boundTo)}</span>
                         </span>
                     </td>
-                    <td className={num}>{st.runs}</td>
-                    <td className={cn(num, st.errors > 0 && 'text-danger')}>{st.errors}</td>
-                    <td className={num}>{st.runs ? shortMs(st.avgMs) : <span className="sr-only">No runs</span>}</td>
-                    <td className={num}>{st.runs ? shortMs(st.maxMs) : <span className="sr-only">No runs</span>}</td>
-                    <td className="px-3 py-1.5 text-sm whitespace-nowrap">{st.lastRunAt ? <span title={st.lastRunAt}>{relative(new Date(), new Date(st.lastRunAt))}</span> : <span className="text-muted-foreground">Never</span>}</td>
-                    <td className="max-w-[180px] truncate px-3 py-1.5 text-sm" title={q.deployedBy}>
+                    <td className={cn(num, fold.meta)}>
+                      {st.runs}
+                      <span className={fold.onPhone}> {st.runs === 1 ? 'run' : 'runs'}, 7 d</span>
+                    </td>
+                    <td className={cn(num, st.errors > 0 ? cn(fold.meta, 'text-danger @max-[720px]:text-danger') : fold.hide)}>
+                      {st.errors}
+                      <span className={fold.onPhone}> {st.errors === 1 ? 'error' : 'errors'}</span>
+                    </td>
+                    <td className={cn(num, fold.hide)}>{st.runs ? shortMs(st.avgMs) : <span className="sr-only">No runs</span>}</td>
+                    <td className={cn(num, fold.hide)}>{st.runs ? shortMs(st.maxMs) : <span className="sr-only">No runs</span>}</td>
+                    <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>{st.lastRunAt ? <span title={st.lastRunAt}>{relative(new Date(), new Date(st.lastRunAt))}</span> : <span className="text-muted-foreground">Never</span>}</td>
+                    <td className={cn('max-w-[180px] truncate px-3 py-1.5 text-sm', fold.hide)} title={q.deployedBy}>
                       {q.deployedBy}
                     </td>
-                    <td className="relative z-10 px-3 py-1.5 whitespace-nowrap">
+                    <td className={cn('relative z-10 px-3 py-1.5 whitespace-nowrap', q.state === 'pending' ? cn(fold.meta, '@max-[720px]:mt-2 @max-[720px]:basis-full') : fold.hide)}>
                       {q.state === 'pending' && (
                         <span className="flex gap-1.5">
                           <Button size="sm" aria-label={`Approve ${q.name} on ${q.drop.slug}`} disabled={decide.isPending} onClick={() => void approve(q)}>
@@ -230,6 +284,41 @@ export default function QueriesTab() {
             </tbody>
           </table>
         </div>
+      )}
+      <SelectionBar count={sel.count} noun="query" plural="queries" onClear={sel.clear}>
+        {toApprove.length > 0 && (
+          <button type="button" className={barAction} disabled={bulk.decide.isPending} onClick={() => decideMany(toApprove, true)}>
+            <Check aria-hidden="true" />
+            Approve
+          </button>
+        )}
+        {toDeny.length > 0 && (
+          <button
+            type="button"
+            className={barAction}
+            disabled={bulk.decide.isPending}
+            onClick={() => {
+              // Approve shares this mutation and leaves its refusal on it, in the notice; the question opens clean.
+              bulk.decide.reset()
+              setDenyingMany(toDeny)
+            }}
+          >
+            <CircleX aria-hidden="true" />
+            Deny…
+          </button>
+        )}
+      </SelectionBar>
+      {denyingMany && (
+        <DenyMany
+          queries={denyingMany}
+          pending={bulk.decide.isPending}
+          error={bulk.decide.error}
+          onCancel={() => {
+            bulk.decide.reset()
+            setDenyingMany(null)
+          }}
+          onConfirm={(reason) => decideMany(denyingMany, false, reason)}
+        />
       )}
       {list.hasNextPage && (
         <Button variant="outline" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
@@ -262,4 +351,55 @@ export default function QueriesTab() {
 function KindIcon({ kind }: { kind: string }) {
   const Icon = grantKindUI(kind).icon
   return Icon ? <Icon className="size-3.5 shrink-0" aria-hidden="true" /> : null
+}
+
+/**
+ * DenyMany denies the selected queries that are not denied yet, with one optional reason, which the
+ * drops' owners and editors see. One request per query, in order, stopping at a refusal.
+ */
+function DenyMany({ queries, pending, error, onCancel, onConfirm }: { queries: QueryApproval[]; pending: boolean; error: Error | null; onCancel: () => void; onConfirm: (reason: string) => void }) {
+  const [reason, setReason] = useState('')
+  const reasonId = useId()
+  const over = [...reason.trim()].length > 500
+  const n = plural(queries.length, 'query', 'queries')
+  return (
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onCancel()
+      }}
+      title={`Deny ${n}`}
+      description="A denied query stops serving its drop. The drops' owners and editors are told, with the reason."
+      footer={
+        <>
+          <Button variant="outline" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button variant="danger" loading={pending} disabled={over} onClick={() => onConfirm(reason.trim())}>
+            Deny {n}
+          </Button>
+        </>
+      }
+    >
+      <ul aria-label="Queries to deny" className="max-h-40 overflow-auto font-mono text-label">
+        {queries.map((q) => (
+          <li key={queryKey(q)}>
+            {q.name} <span className="text-muted-foreground">on {q.drop.slug}</span>
+          </li>
+        ))}
+      </ul>
+      <div>
+        <label htmlFor={reasonId} className="block text-label font-semibold">
+          Reason (optional)
+        </label>
+        <Textarea id={reasonId} rows={3} className="mt-1 w-full" value={reason} invalid={over} onChange={(e) => setReason(e.target.value)} />
+      </div>
+      {over && <p className="text-xs text-danger">Use 500 characters or fewer.</p>}
+      {error && (
+        <p role="alert" className="text-sm text-danger">
+          {stoppedSentence(error, queries.length, (d, t) => (d ? `Denied ${d} of ${plural(t, 'query', 'queries')}.` : 'Nothing was denied.'))}
+        </p>
+      )}
+    </Dialog>
+  )
 }

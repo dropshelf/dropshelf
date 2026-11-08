@@ -42,7 +42,7 @@ test('the Sources tab lists each source with its counts', async () => {
 test('a member who is not an admin gets Not found, and connectors off say so', async () => {
   connectorServer({ me: { ...me } })
   const { unmount } = page()
-  expect(await screen.findByText(/Nothing here/)).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
   unmount()
   vi.unstubAllGlobals()
   connectorServer({ enabled: false })
@@ -225,4 +225,73 @@ test('a source drops read lists them when asked to delete', async () => {
   await user.click(within(dialog).getByRole('button', { name: 'Delete source…' }))
   expect(await within(dialog).findByText('sales-dashboard')).toBeInTheDocument()
   expect(within(dialog).getByRole('button', { name: 'Replace the password of sales' })).toBeInTheDocument()
+})
+
+test('selected sources are checked again together, and a delete leaves out a source drops still read', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ sources: [salesSource(), salesSource({ id: 'SRC2', name: 'marketing', grants: [], usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } })] })
+  page()
+  const table = await screen.findByRole('table', { name: 'Sources' })
+  await user.click(within(table).getByRole('checkbox', { name: 'Select all shown' }))
+  expect(screen.getByRole('status', { name: 'Selection count' })).toHaveTextContent('2 sources selected')
+  const bar = screen.getByRole('region', { name: 'Selection' })
+  await user.click(within(bar).getByRole('button', { name: 'Check again' }))
+  await waitFor(() => expect(s.find('POST', '/api/v1/admin/connectors/').map((c) => c.url)).toEqual(['/api/v1/admin/connectors/SRC2/recheck', '/api/v1/admin/connectors/SRC1/recheck']))
+  expect(await screen.findByText('Checked 2 sources again. No queries were blocked.')).toBeInTheDocument()
+
+  await user.click(within(bar).getByRole('button', { name: 'Delete…' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Delete 1 source' })
+  expect(within(dialog).getByText(/sales stays: kept versions of drops read it/)).toBeInTheDocument()
+  await user.click(within(dialog).getByRole('button', { name: 'Delete 1 source' }))
+  await waitFor(() => expect(s.find('DELETE', '/api/v1/admin/connectors/').map((c) => c.url)).toEqual(['/api/v1/admin/connectors/SRC2']))
+  expect(await screen.findByText('marketing was deleted.')).toBeInTheDocument()
+  // A delete clears the selection.
+  expect(screen.queryByRole('region', { name: 'Selection' })).not.toBeInTheDocument()
+})
+
+/** refuseOnce makes the first request that matches answer a 503, and passes every other to the stub. */
+function refuseOnce(method: string, path: string) {
+  const base = globalThis.fetch
+  let used = false
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+      if (!used && (init?.method ?? 'GET') === method && url === path) {
+        used = true
+        return new Response(JSON.stringify({ title: 'Service unavailable', status: 503, detail: 'The store could not be reached.' }), { status: 503 })
+      }
+      return base(input, init)
+    }),
+  )
+}
+
+const unused = (id: string, name: string) => salesSource({ id, name, grants: [], usage: { grants: 0, drops: 0, waiting: 0, errorsDay: 0, grantQueries: [] } })
+
+test('a batch delete that stops partway asks again about the sources left, and asking again finishes', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({ sources: [unused('SRC2', 'marketing'), unused('SRC3', 'ops')] })
+  refuseOnce('DELETE', '/api/v1/admin/connectors/SRC3')
+  page()
+  const table = await screen.findByRole('table', { name: 'Sources' })
+  await user.click(within(table).getByRole('checkbox', { name: 'Select all shown' }))
+  await user.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Delete…' }))
+  await user.click(within(await screen.findByRole('dialog', { name: 'Delete 2 sources' })).getByRole('button', { name: 'Delete 2 sources' }))
+  const left = await screen.findByRole('dialog', { name: 'Delete 1 source' })
+  expect(within(left).getByRole('alert')).toHaveTextContent('Deleted 1 of 2 sources. It stopped at ops: The store could not be reached.')
+  expect(within(left).getByRole('list', { name: 'Sources to delete' })).toHaveTextContent(/^ops$/)
+  await user.click(within(left).getByRole('button', { name: 'Delete 1 source' }))
+  await waitFor(() => expect(s.find('DELETE', '/api/v1/admin/connectors/').map((c) => c.url)).toEqual(['/api/v1/admin/connectors/SRC2', '/api/v1/admin/connectors/SRC3']))
+  expect(await screen.findByText('ops was deleted.')).toBeInTheDocument()
+})
+
+test('a batch Check again that stops partway still says what the sources before it did', async () => {
+  const user = userEvent.setup()
+  connectorServer({ sources: [salesSource(), unused('SRC2', 'marketing')], impact: { blocked: 1, restored: 0, unchecked: 0, drops: 1 } })
+  refuseOnce('POST', '/api/v1/admin/connectors/SRC1/recheck')
+  page()
+  const table = await screen.findByRole('table', { name: 'Sources' })
+  await user.click(within(table).getByRole('checkbox', { name: 'Select all shown' }))
+  await user.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Check again' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Checked 1 of 2 sources again. It stopped at sales: The store could not be reached. 1 query was blocked.')
 })
