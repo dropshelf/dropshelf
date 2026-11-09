@@ -27,7 +27,7 @@ const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 const chip =
   'inline-flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-2 text-label font-medium text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
 // [field-sizing:content] fits a menu to the choice it shows, so the field keeps the room.
-const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input focus-ring'
+const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input outline-none focus:border-ring'
 
 const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean)
 
@@ -180,7 +180,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
             {/* The box grows with its pills, so every address entered stays in sight. The field
                 takes the rest of the last row, so a click there puts the caret in it. */}
             <div
-              className={cn('relative flex min-h-10 min-w-0 flex-1 items-start gap-1.5 rounded-lg border bg-muted py-1 pr-1 pl-2 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring', error ? 'border-danger ring-1 ring-danger' : 'border-transparent')}
+              className={cn('relative flex min-h-10 min-w-0 flex-1 items-start gap-1.5 rounded-lg border bg-muted py-1 pr-1 pl-2 has-[input:focus]:border-ring', error ? 'border-danger has-[input:focus]:border-danger' : 'border-transparent')}
             >
               <ul aria-label="Addresses to invite" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-px">
                 {emails.map((em) => {

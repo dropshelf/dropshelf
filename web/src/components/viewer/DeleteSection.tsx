@@ -91,7 +91,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="h-9 w-full rounded-sm border border-input bg-card pr-9 pl-2.5 font-mono text-label hover:border-input-hover focus-ring"
+                className="h-9 w-full rounded-sm border border-input bg-card pr-9 pl-2.5 font-mono text-label hover:border-input-hover outline-none focus:border-input-hover"
               />
               {/* A check once the name matches, so the reader knows Delete forever is ready. */}
               {matches && <CircleCheck aria-hidden="true" className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-success" />}

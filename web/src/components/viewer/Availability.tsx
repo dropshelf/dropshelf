@@ -201,7 +201,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
             max={maxDay}
             onChange={(e) => setDay(e.target.value)}
             aria-describedby={`${id}-hint`}
-            className="h-8 rounded-sm border border-input bg-card px-2 text-label hover:border-input-hover focus-ring"
+            className="h-8 rounded-sm border border-input bg-card px-2 text-label hover:border-input-hover outline-none focus:border-ring"
           />
           <Button type="submit" size="sm" disabled={!dayOk} loading={sending !== null}>
             Set

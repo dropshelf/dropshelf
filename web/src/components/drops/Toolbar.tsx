@@ -106,7 +106,7 @@ export default function Toolbar({
               placeholder="Search drops"
               autoComplete="off"
               spellCheck={false}
-              className="h-9 w-64 rounded-sm border border-input bg-card pr-9 pl-9 text-sm placeholder:text-muted-foreground hover:border-input-hover focus-ring max-sm:w-full"
+              className="h-9 w-64 rounded-sm border border-input bg-card pr-9 pl-9 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring max-sm:w-full"
             />
             <button type="button" aria-label="Close search" onClick={close} className="absolute right-1 grid size-7 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
               <X aria-hidden="true" className="size-4" />

@@ -204,7 +204,7 @@ export default function DeployDialog({
                   setDescription(e.target.value)
                   setTouched((t) => ({ ...t, description: true }))
                 }}
-                className="mt-1 block w-full rounded-sm border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground hover:border-input-hover focus-ring"
+                className="mt-1 block w-full rounded-sm border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring"
               />
             </div>
           </div>
