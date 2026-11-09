@@ -12,6 +12,14 @@ linters:
       # held to, and an error dropped there is a hole in that contract rather than a tidy-up.
       - path: _test\.go
         linters: [errcheck]
+# gofmt, and goimports with this module's own packages in a group of their own after the third-party
+# ones, which is how every file here already orders its imports. golangci-lint run reports a file
+# that differs, and golangci-lint fmt rewrites it.
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/dropshelf/dropshelf]
 issues:
   # The defaults cap the report at 50 findings per linter and 3 per identical message, which hid two
   # thirds of this repository's backlog behind "Error return value of `rows.Close` is not checked"

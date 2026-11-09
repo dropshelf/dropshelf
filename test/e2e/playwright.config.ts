@@ -1,9 +1,10 @@
 import { defineConfig, devices } from '@playwright/test'
 import { baseURL } from './lib/urls'
 
-// Chromium and Firefox always run. WebKit is opt-in (spec 16): on older macOS it needs a hosts entry
-// for the *.localhost drop names this suite drives, so including it by default would fail runs for a
-// reason that has nothing to do with the server.
+// Chromium and Firefox run by default; make e2e E2E_PROJECT=<name> runs one of them, which is how
+// pull requests run Chromium and the nightly runs Firefox. WebKit is opt-in (spec 16): on older macOS
+// it needs a hosts entry for the *.localhost drop names this suite drives, so including it by default
+// would fail runs for a reason that has nothing to do with the server.
 const projects = [
   { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   { name: 'firefox', use: { ...devices['Desktop Firefox'] } },

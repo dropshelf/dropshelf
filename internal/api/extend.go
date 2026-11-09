@@ -67,13 +67,9 @@ func registeredOperations(ops map[string]operation) {
 			continue
 		}
 		ps := make([]object, len(o.Params))
-		for i, p := range o.Params {
-			ps[i] = p
-		}
+		copy(ps, o.Params)
 		sec := make([]object, len(o.Security))
-		for i, s := range o.Security {
-			sec[i] = s
-		}
+		copy(sec, o.Security)
 		// Every route sits behind auth.Require, so every one answers the same 401 and 503 the built-in
 		// operations describe; a registered operation that leaves them out gets them.
 		responses := object{}

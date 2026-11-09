@@ -12,3 +12,6 @@ internal/web/dist/*
 *.db
 *.db-wal
 *.db-shm
+
+# make image-save
+dropshelf-image.tar

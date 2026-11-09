@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/dropshelf/dropshelf/internal/blob"
-	"github.com/dropshelf/dropshelf/internal/deploy"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,8 +17,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/server"
 	"github.com/dropshelf/dropshelf/internal/store"

@@ -28,3 +28,6 @@ docs/decisions/
 test/pins/node_modules/
 test/pins/test-results/
 test/pins/playwright-report/
+
+# make image-save
+dropshelf-image.tar

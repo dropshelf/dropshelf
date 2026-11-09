@@ -34,7 +34,7 @@
     },
     {
       "name": "create_upload",
-      "description": "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into deploy_site. Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to make it live. If you cannot run a shell, use deploy_site instead.",
+      "description": "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into deploy_site. Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to publish it. If you cannot run a shell, use deploy_site instead.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

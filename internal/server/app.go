@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/dropshelf/dropshelf/internal/admin"
 	"github.com/dropshelf/dropshelf/internal/api"
 	"github.com/dropshelf/dropshelf/internal/auth"
@@ -26,6 +28,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/bus"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+
 	// The connector drivers register themselves (connectors design 2026-10-26 section 12).
 	_ "github.com/dropshelf/dropshelf/internal/connector/postgres"
 	_ "github.com/dropshelf/dropshelf/internal/connector/snowflake"
@@ -43,7 +46,6 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store/postgres"
 	"github.com/dropshelf/dropshelf/internal/version"
 	"github.com/dropshelf/dropshelf/internal/web"
-	"gopkg.in/yaml.v3"
 )
 
 const (

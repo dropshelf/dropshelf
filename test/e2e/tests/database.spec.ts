@@ -130,7 +130,7 @@ test.describe.serial('the drop database', () => {
     // which is what keeps a wipe from being one simultaneous burst of lists. A ballot's vote on a
     // question that is gone counts for nothing. The member's tab comes to the front first, since a
     // browser delays the timers of a page in the background, and the wait allows the full pause,
-    // the list and slack for a slow runner (CI's Firefox ran past fifteen seconds).
+    // the list and slack for a slow runner (Firefox on a CI runner ran past fifteen seconds).
     await user.bringToFront()
     await expect(user.getByRole('status')).toHaveText('0 open · 0 answered · 0 votes · 0 people', { timeout: 25_000 })
 

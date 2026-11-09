@@ -1,9 +1,9 @@
 name: ci
 
 # Spec 16's gate on every pull request and every push to main: the linter, the Go suite against the
-# Compose backends, the two driver suites against real Postgres and MinIO, the dashboard's lint and
-# unit tests, an image build that is never pushed, the browser suite against the dex stack,
-# govulncheck, the OpenAPI drift check, the chart lint and render check, and the chart
+# Compose backends, the conformance suites against real Postgres and MinIO, the dashboard's lint and
+# unit tests, an image build that is never pushed, the browser suite in Chromium against the dex
+# stack, govulncheck, the OpenAPI drift check, the chart lint and render check, and the chart
 # installed on a kind cluster.
 #
 # Every step is a make target, and they are the targets a developer runs. Nothing here reimplements a
@@ -23,6 +23,46 @@ permissions:
   contents: read
 
 jobs:
+  # The checks that need no backend: the linters and formatters .golangci.yml enables, the go.mod
+  # tidy check, the OpenAPI and MCP drift checks and the chart lint. A job of their own, so a lint
+  # finding never stops the tests from running and reporting, and a failing test never hides one of
+  # these. golangci-lint-action downloads the release binary rather than compiling it, and caches its
+  # analysis between runs; the version is the one the Makefile pins for make lint, so CI and a laptop
+  # report the same findings.
+  #
+  # Every check after the linter runs whether or not an earlier one failed, so one run reports them
+  # all rather than one per push. They need only the Go toolchain and helm, which the steps before
+  # the pin step install; a failure there skips them all.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      # make chart-lint lints charts/dropshelf and asserts what its defaults render.
+      - uses: azure/setup-helm@v4
+        with:
+          version: v4.3.0
+      - id: pin
+        run: echo "version=$(make -s lint-version)" >> "$GITHUB_OUTPUT"
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ steps.pin.outputs.version }}
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make tidy-check
+      # Regenerates api/openapi.yaml from the route table and fails if the checked-in copy moved.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make openapi-check
+      # Regenerates api/mcp.json, the MCP tool list the documentation renders, and fails if the
+      # checked-in copy moved.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make mcp-check
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make chart-lint
+
   # Everything the Go toolchain owns. It never runs Node, on purpose: the global constraint is that
   # the Go build succeeds when web/ has never been built, because internal/web serves a committed
   # placeholder page until it has, so this job is also the standing check that the constraint holds.
@@ -45,14 +85,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      # make chart-lint lints charts/dropshelf and asserts what its defaults render.
-      - uses: azure/setup-helm@v4
-        with:
-          version: v4.3.0
-      # golangci-lint is not installed here: make lint installs the version the Makefile pins, so
-      # this job and a laptop report the same findings rather than whichever findings each host's
-      # binary happens to have.
-      - run: make lint
       # Postgres and MinIO come from the committed Compose file rather than from a services: block,
       # so CI and a laptop exercise one definition of the backend. It brings up no app service and
       # builds no image, and the stack's own bootstrap creates the dropshelf-test bucket the S3 suite
@@ -60,27 +92,22 @@ jobs:
       # nothing there creates a bucket. It runs before make test because every store-backed test
       # runs on this Postgres, on a schema of its own.
       - run: make compose-backends
-      # Needs the Compose backends above and nothing else: no browser, and none of the S3 variables
-      # set, so the S3 suite skips in this step and make integration-strict below is where it runs
-      # for real and fails if it skips there.
-      - run: make test
-      # CGO_ENABLED=0 is its own check. make lint and make test both compile with cgo available, so a
-      # dependency that needs cgo would pass both of them and then break the image, where the binary
-      # is built with cgo off.
+      # make test without the integration and lifecycle packages: make integration-strict below runs
+      # those, once, with the S3 variables set and under the race detector as make test would. Needs
+      # the Compose backends above and nothing else.
+      - run: make test-unit
+      # CGO_ENABLED=0 is its own check. The lint job and make test-unit both compile with cgo
+      # available, so a dependency that needs cgo would pass both of them and then break the image,
+      # where the binary is built with cgo off.
       - run: make build
-      # Runs the same suites make test-integration runs, the Postgres and S3 conformance ones and the
-      # lifecycle interleaving tests, then reads the log back and fails if anything skipped or if
-      # either conformance suite did not pass by name. A skipped test is a passing test, so without
-      # that assertion a runner whose MinIO never arrived would report success having checked nothing.
+      # Runs the same suites make test-integration runs, the Postgres store, S3 and Postgres connector
+      # conformance ones and the lifecycle interleaving tests, with the race detector, then reads the
+      # log back and fails if anything skipped or if any conformance suite did not pass by name. A
+      # skipped test is a passing test, so without that assertion a runner whose MinIO never arrived
+      # would report success having checked nothing.
       - run: make integration-strict
       - if: always()
         run: make compose-down
-      # Regenerates api/openapi.yaml from the route table and fails if the checked-in copy moved.
-      - run: make openapi-check
-      # Regenerates api/mcp.json, the MCP tool list the documentation renders, and fails if the
-      # checked-in copy moved.
-      - run: make mcp-check
-      - run: make chart-lint
 
   # The GCS and Azure blob drivers against their emulators (design 2026-10-04 section 13.3). A job of
   # its own, so the go job's backends stay MinIO and Postgres only, and the emulators come from their
@@ -172,24 +199,33 @@ jobs:
       # Runs the binary out of the image. This proves the distroless stage has a working entrypoint
       # and that the ldflags arrived: an image built without the build args reports "dev (none)".
       - run: docker run --rm "$IMAGE:dev" version
+      # The browser suite runs this image rather than building its own. Docker's layers are already
+      # compressed, so the artifact is stored as it is.
+      - run: make image-save IMAGE="$IMAGE"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: dropshelf-image.tar
+          retention-days: 1
+          compression-level: 0
 
   # The chart installed for real, on a kind cluster, with the values under charts/dropshelf/ci: one
   # replica against the Postgres fixture make chart-install applies, the fs blob driver beside the
   # spool, migrations as the hook Job, no identity provider. It proves the read-only root
   # filesystem holds, the probes answer, the Job migrates and helm test gets a 200 from /readyz. The
-  # image is the one this checkout builds, loaded into the cluster and never pulled.
+  # image is the one the image job built from this checkout, loaded into the cluster and never pulled.
   #
-  # The image is built under the chart's default repository rather than the owner's, because that
-  # is the repository the kind values leave the chart naming, and ci is the tag they ask for. make
-  # chart-install loads it, runs ct lint and then ct install, which installs once per values file
+  # It is loaded under the chart's default repository, because that is the repository the kind
+  # values leave the chart naming, and tagged ci, the tag they ask for. make chart-install loads it
+  # into kind, runs ct lint and then ct install, which installs once per values file
   # under charts/dropshelf/ci, in a namespace of its own, and uninstalls. The helm and ct versions are
   # pinned here so the install cannot change under the branch when either tool releases.
   chart-install:
+    needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
       - uses: azure/setup-helm@v4
         with:
           version: v4.3.0
@@ -200,7 +236,11 @@ jobs:
       - uses: helm/chart-testing-action@v2
         with:
           version: 3.14.0
-      - run: make image IMAGE=ghcr.io/dropshelf/dropshelf VERSION=ci
+      # The image the image job built, tagged ci for the kind values, rather than a second build.
+      - uses: actions/download-artifact@v7
+        with:
+          name: image
+      - run: make image-load IMAGE_LOAD_TAG=ci
       - run: make chart-install
       # ct install names its namespace at random, and before it deletes the namespace, pass or fail,
       # it prints that namespace's events, pods and logs into the step above. So this step reads the
@@ -218,14 +258,11 @@ jobs:
               kubectl -n "$ns" logs "$name" --all-containers --prefix || true
             done
 
-  # The browser suite against the Compose stack's dex profile.
-  #
-  # There is deliberately no needs: on the image job. Each job gets its own runner and its own Docker
-  # daemon, so an image loaded there is not visible here whatever the ordering says, and make
-  # compose-dex builds the image this stack runs from the same Dockerfile regardless. Ordering the two
-  # would only delay this job by the length of a build it then repeats, so they run in parallel and a
-  # broken Dockerfile fails both of them, sooner.
+  # The browser suite against the Compose stack's dex profile, in Chromium. Firefox runs the same
+  # suite in the nightly: a browser difference is worth finding within a day, and not worth doubling
+  # every pull request's wait.
   e2e:
+    needs: image
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -235,20 +272,24 @@ jobs:
           node-version: "26"
           cache: npm
           cache-dependency-path: test/e2e/package-lock.json
-      - uses: docker/setup-buildx-action@v4
+      # The image the image job built, so this job does not spend three minutes building it again.
+      - uses: actions/download-artifact@v7
+        with:
+          name: image
+      - run: make image-load
       # The dex profile, because every sign-in case needs real OIDC and the default stack is
       # auth.provider none. No port override is set: 8080 and 9090 are free on a runner, which is
       # what the compose file and E2E_BASE_URL both default to, so the stack and the suite agree
-      # without either being told anything.
-      - run: make compose-dex
-      # The suite's lockfile, then the browsers themselves. The target adds --with-deps on Linux, so
-      # Playwright also installs the system packages Chromium and Firefox need here.
-      - run: make e2e-deps
+      # without either being told anything. COMPOSE_DEX_IMAGE is empty because the image is loaded.
+      - run: make compose-dex COMPOSE_DEX_IMAGE=
+      # The suite's lockfile, then the browser itself. The target adds --with-deps on Linux, so
+      # Playwright also installs the system packages Chromium needs here.
+      - run: make e2e-deps E2E_PROJECT=chromium
       # Playwright's retries stay 0, continuous integration included, which is Task 13's ruling: a
       # retry is the mechanism by which a flake stops being visible, and neither timing dependency in
       # this suite survives inspection. A test that passes only sometimes here is a defect to report.
       # CI is already true on a runner; it is named because the config reads it to choose reporters.
-      - run: make e2e
+      - run: make e2e E2E_PROJECT=chromium
         env:
           CI: "true"
       - if: failure()

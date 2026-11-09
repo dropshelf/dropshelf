@@ -7,9 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v3"
+
+	"github.com/dropshelf/dropshelf/internal/auth"
 )
 
 var refPattern = regexp.MustCompile(`"\$ref":"#/components/schemas/([A-Za-z]+)"`)

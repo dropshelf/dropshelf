@@ -61,7 +61,7 @@ test.describe.serial('versions and their preview addresses', () => {
     // this test addresses versions by, so a list that showed deploy ids would fail here first.
     await page.goto(`/drops/${slug}#versions`)
     const v = viewer(page, slug)
-    await expect(versionRow(v, 2)).toContainText('Live')
+    await expect(versionRow(v, 2)).toContainText('Published')
     await expect(versionRow(v, 1)).toContainText('Previous')
 
     // 3. v1's Preview control points at v1's own host, and the viewer shows v1 from there. The href is
@@ -71,7 +71,7 @@ test.describe.serial('versions and their preview addresses', () => {
     const preview = versionRow(v, 1).getByRole('link', { name: 'Preview version v1' })
     await expect(preview).toHaveAttribute('href', previewURL(1))
     await preview.click()
-    await expect(v.getByText('Previewing v1, which is not live.')).toBeVisible()
+    await expect(v.getByText('Previewing v1, which is not published.')).toBeVisible()
     const frame = v.locator(`iframe[title="${slug} website"]`)
     await expect(frame).toHaveAttribute('src', previewURL(1))
     await expect(v.frameLocator(`iframe[title="${slug} website"]`).locator('body')).toContainText('version one')
@@ -97,14 +97,14 @@ test.describe.serial('versions and their preview addresses', () => {
     expect(back?.headers()['x-dropshelf-preview']).toBeUndefined()
     await previewTab.close()
     // The viewer's own way back shows the live version at the drop's address again.
-    await v.getByRole('button', { name: 'Back to live' }).click()
+    await v.getByRole('button', { name: 'Back to published' }).click()
     await expect(frame).toHaveAttribute('src', url)
     await expect(v.frameLocator(`iframe[title="${slug} website"]`).locator('body')).toContainText('version two')
 
     // 5. Publishing an older version is what does move the drop's own address, which is the other
     // half of the same statement: the address follows what is live and nothing else.
-    await versionRow(v, 1).getByRole('button', { name: 'Make live version v1' }).click()
-    await expect(versionRow(v, 1)).toContainText('Live')
+    await versionRow(v, 1).getByRole('button', { name: 'Publish version v1' }).click()
+    await expect(versionRow(v, 1)).toContainText('Published')
     await expect(versionRow(v, 2)).toContainText('Previous')
     const rolled = await page.request.get(`${url}/`)
     expect(rolled.status()).toBe(200)

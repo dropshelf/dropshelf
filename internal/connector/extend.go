@@ -207,11 +207,12 @@ func grantDescriptions() string {
 func CanonicalGrant(kind, value string) (string, error) {
 	k, ok := grantKinds[kind]
 	if !ok || !KindUsable(kind) {
-		return "", fmt.Errorf("A grant is for %s, not %q.", grantDescriptions(), kind)
+		// The admin API returns this text as the problem's detail, so it is a sentence.
+		return "", fmt.Errorf("A grant is for %s, not %q.", grantDescriptions(), kind) //nolint:staticcheck // shown to the admin as is
 	}
 	if !k.HasValue {
 		if value != "" {
-			return "", fmt.Errorf("The %s grant names nobody.", kind)
+			return "", fmt.Errorf("The %s grant names nobody.", kind) //nolint:staticcheck // shown to the admin as is
 		}
 		return "", nil
 	}
@@ -287,7 +288,7 @@ func init() {
 		Canonical: func(value string) (string, error) {
 			value = store.CanonicalEmail(value)
 			if at := strings.Index(value, "@"); at < 1 || at == len(value)-1 || strings.ContainsAny(value, " \t") {
-				return "", fmt.Errorf("A person's grant names their email address, not %q.", value)
+				return "", fmt.Errorf("A person's grant names their email address, not %q.", value) //nolint:staticcheck // shown to the admin as is
 			}
 			return value, nil
 		},

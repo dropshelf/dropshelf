@@ -8,10 +8,11 @@ import (
 	"sort"
 	"strings"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/store"
-	"gopkg.in/yaml.v3"
 )
 
 // apiVersion is the version of the HTTP API, not of the binary. It changes when the surface does.

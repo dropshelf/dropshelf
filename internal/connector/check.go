@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/oklog/ulid/v2"
-
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -374,8 +372,6 @@ func (c *Checker) PublishAllowed(ctx context.Context, drop *store.Drop, deployID
 	}
 	return nil
 }
-
-func newID() string { return ulid.Make().String() }
 
 // CheckAdHoc checks one statement for run_query (design section 14.3): every placeholder is a
 // string parameter, viewer parameters aside, and the checks are a deploy's (denied functions, the

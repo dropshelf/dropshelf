@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
 import { viewer } from '../lib/deploy'
 import { createDrop, deleteDropIfPresent } from '../lib/drops'
-import { control, dropURL } from '../lib/urls'
+import { dropURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
 const slug = `e2e-${runId}-files`
@@ -89,16 +89,12 @@ test.describe.serial('file uploads', () => {
     expect(svg.disposition).toBe(`attachment; filename="x.svg"; filename*=UTF-8''x.svg`)
     expect(svg.csp).toContain('sandbox')
 
-    // An admin lowers this drop's largest file to 1 MB; a 2 MB upload is refused with the problem
-    // detail in every browser, not a network error, because the module checks the limits first.
-    const set = await owner.request.put(`/api/v1/admin/drops/${slug}/limits`, {
-      headers: { 'Content-Type': 'application/json', Origin: control.origin },
-      data: { files: { maxFileBytes: 1 << 20 } },
-    })
-    expect(set.status()).toBe(200)
+    // A file one byte over the drop's largest file is refused with the problem detail in every
+    // browser, not a network error, because the module checks the limits before it sends anything.
     const refused = await owner.evaluate(async () => {
+      const { files } = (await (await fetch('/_dropshelf/limits')).json()) as { files: { maxFileBytes: number } }
       const od = (window as unknown as { od: { files: { upload(b: Blob): Promise<unknown> } } }).od
-      return od.files.upload(new Blob([new Uint8Array(2 << 20)])).then(() => null, (e: { status: number; title: string }) => ({ status: e.status, title: e.title }))
+      return od.files.upload(new Blob([new Uint8Array(files.maxFileBytes + 1)])).then(() => null, (e: { status: number; title: string }) => ({ status: e.status, title: e.title }))
     })
     expect(refused).toEqual({ status: 413, title: 'File too large' })
   })

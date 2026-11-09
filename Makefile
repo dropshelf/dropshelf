@@ -70,6 +70,10 @@ E2E_BASE_URL ?= http://drop.localhost:$(DROPSHELF_HOST_PORT)
 # WebKit is opt-in in playwright.config.ts (spec 16: on older macOS the *.localhost site names need a
 # hosts entry), so one variable decides both what is installed and what runs.
 E2E_BROWSERS := chromium firefox$(if $(filter 1,$(E2E_WEBKIT)), webkit,)
+# One browser instead of all of them: make e2e-deps e2e E2E_PROJECT=chromium installs and runs only
+# that Playwright project. Pull requests run Chromium; the nightly runs Firefox.
+E2E_PROJECT ?=
+E2E_INSTALL := $(if $(E2E_PROJECT),$(E2E_PROJECT),$(E2E_BROWSERS))
 # playwright install --with-deps installs system packages with the Linux package manager. That is
 # what the CI job needs and not what a macOS laptop wants, so the flag follows the host rather than
 # the caller having to remember which machine they are on.
@@ -104,9 +108,9 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-gcs test-azure integration-clouds integration-snowflake test-integration lint vulncheck run demo smoke openapi openapi-check mcp mcp-check chart-lint chart-install \
+.PHONY: build test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check chart-lint chart-install \
         chart-package chart-push chart-verify \
-        image image-push \
+        image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
         integration-local integration-strict e2e e2e-deps load pins-test
@@ -127,6 +131,14 @@ TEST_POSTGRES_URL := postgres://dropshelf:dropshelf@127.0.0.1:5432/dropshelf?ssl
 # the deploy workers), and a data race is a bug no other check catches.
 test:
 	DROPSHELF_TEST_POSTGRES_URL="$${DROPSHELF_TEST_POSTGRES_URL:-$(TEST_POSTGRES_URL)}" $(GO) test ./... -race
+
+# make test without the integration and lifecycle packages, which integration-strict runs with every
+# backend configured. CI runs the two together, so each of those packages runs once there rather than
+# once here with the S3 suite skipping and again in integration-strict. A recursive variable, so the
+# go list only runs when this target does.
+UNIT_PKGS = $(filter-out $(shell $(GO) list $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS)),$(shell $(GO) list ./...))
+test-unit:
+	DROPSHELF_TEST_POSTGRES_URL="$${DROPSHELF_TEST_POSTGRES_URL:-$(TEST_POSTGRES_URL)}" $(GO) test $(UNIT_PKGS) -race
 
 # Runs the driver conformance suites and the lifecycle interleaving tests against real backends. The
 # S3 suite skips without the DROPSHELF_TEST_S3_* variables (see internal/blob/s3); the Postgres
@@ -149,14 +161,31 @@ LIFECYCLE_PKGS := ./internal/deploy/ ./internal/reaper/ ./internal/admin/
 test-integration:
 	$(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v
 
-# Installs the pinned linter when it is missing or the wrong version, so this target behaves the
-# same on a fresh laptop and in CI. Skipped entirely when GOLANGCI_LINT was overridden (see above).
-lint:
+# The linters and formatters .golangci.yml enables, then the go.mod tidy check. CI runs the same
+# linter version through golangci-lint-action, which reads GOLANGCI_LINT_VERSION from this file.
+lint: lint-install tidy-check
+	$(GOLANGCI_LINT) run ./...
+
+# Rewrites every file the formatters in .golangci.yml would report: gofmt, and goimports' grouping.
+fmt: lint-install
+	$(GOLANGCI_LINT) fmt ./...
+
+# Installs the pinned linter when it is missing or the wrong version, so lint and fmt behave the same
+# on a fresh laptop. Skipped entirely when GOLANGCI_LINT was overridden (see above).
+lint-install:
 	@if [ "$(GOLANGCI_LINT_INSTALL)" = yes ]; then \
 		$(GOLANGCI_LINT) --version 2>/dev/null | grep -qF " $(patsubst v%,%,$(GOLANGCI_LINT_VERSION)) " || \
 			$(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION); \
 	fi
-	$(GOLANGCI_LINT) run ./...
+
+# Fails when go mod tidy would change go.mod or go.sum: a dependency imported but not required, or
+# required and no longer imported. go mod tidy fixes it.
+tidy-check:
+	$(GO) mod tidy -diff
+
+# Prints the pinned linter version, for CI's golangci-lint-action.
+lint-version:
+	@echo $(GOLANGCI_LINT_VERSION)
 
 # Reports known vulnerabilities in this module's dependencies and in the standard library of the
 # toolchain that runs it. Source mode, so a finding means the vulnerable symbol is actually reachable
@@ -319,6 +348,20 @@ image:
 	docker buildx build --load -t $(IMAGE):$(VERSION) -t $(IMAGE):dev \
 	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
+# image-save writes the image make image built to a file, under the name the Compose file runs, and
+# image-load reads it back. CI builds the image once, in its image job, and the browser suite's job
+# and the chart install load that file instead of building the same image again. IMAGE_LOAD_TAG
+# adds a tag after loading: the chart install's kind values ask for $(IMAGE):ci.
+COMPOSE_IMAGE := ghcr.io/dropshelf/dropshelf:dev
+IMAGE_TAR     ?= dropshelf-image.tar
+image-save:
+	docker tag $(IMAGE):dev $(COMPOSE_IMAGE)
+	docker save -o $(IMAGE_TAR) $(COMPOSE_IMAGE)
+
+image-load:
+	docker load -i $(IMAGE_TAR)
+	$(if $(IMAGE_LOAD_TAG),docker tag $(COMPOSE_IMAGE) $(IMAGE):$(IMAGE_LOAD_TAG))
+
 # image-push builds both architectures and pushes; the release workflow calls this. Every caller has
 # to pass VERSION and COMMIT, this target and the release workflow alike: .dockerignore excludes .git,
 # so a build that omits them produces an image whose "dropshelf version" reports dev and none.
@@ -345,7 +388,12 @@ compose-up: image
 
 # The same stack with OIDC through Dex. A profile on the command line replaces the .env value rather
 # than adding to it, which is what keeps both app services from wanting the same port.
-compose-dex: image
+#
+# COMPOSE_DEX_IMAGE is the target that provides the image first. It is make image, so the stack runs
+# the current tree; CI's browser job sets it empty after make image-load has loaded the image its
+# image job built.
+COMPOSE_DEX_IMAGE ?= image
+compose-dex: $(COMPOSE_DEX_IMAGE)
 	COMPOSE_PROFILES=dex $(COMPOSE) up -d --wait
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
 	COMPOSE_PROFILES=dex $(COMPOSE) run --rm --no-deps dropshelf-dex demo install
@@ -444,16 +492,16 @@ integration-local:
 # integration-strict is what CI runs, and it distrusts a green result. The S3 suite skips when its
 # backend variables are unset, and a skipped test is a passing test, so a job whose MinIO never
 # arrived, or whose bucket was never created, would report success having checked nothing. So the
-# log is read back: no test may have skipped, and the Postgres and S3 conformance suites must have
-# passed by name. TestConformance is the entry point of each, once per package, which is why two is
-# the number.
+# log is read back: no test may have skipped, and the three conformance suites, the Postgres store's,
+# the S3 driver's and the Postgres connector driver's, must have passed by name. TestConformance is
+# the entry point of each, once per package, which is why three is the number.
 #
 # The status goes through a file because the run is piped into tee, so a person watching CI sees the
 # output as it happens rather than after; pipefail would do instead, and is not in POSIX sh.
 integration-strict:
 	@log=$$(mktemp) status=$$(mktemp); \
 	trap 'rm -f "$$log" "$$status"' EXIT INT TERM; \
-	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
+	{ $(INTEGRATION_ENV) $(GO) test $(INTEGRATION_PKGS) $(LIFECYCLE_PKGS) -race -count=1 -v; echo $$? >"$$status"; } | tee "$$log"; \
 	if [ "$$(cat "$$status")" != 0 ]; then exit 1; fi; \
 	skipped=$$(grep -c -- '--- SKIP' "$$log" || true); \
 	if [ "$$skipped" != 0 ]; then \
@@ -461,11 +509,11 @@ integration-strict:
 		exit 1; \
 	fi; \
 	ran=$$(grep -c '^--- PASS: TestConformance ' "$$log" || true); \
-	if [ "$$ran" != 2 ]; then \
-		echo "integration FAILED: expected the Postgres and S3 conformance suites to pass, saw $$ran" >&2; \
+	if [ "$$ran" != 3 ]; then \
+		echo "integration FAILED: expected the Postgres store, S3 and Postgres connector conformance suites to pass, saw $$ran" >&2; \
 		exit 1; \
 	fi; \
-	echo "integration OK: the Postgres and S3 conformance suites both ran, and nothing skipped"
+	echo "integration OK: the Postgres store, S3 and Postgres connector conformance suites ran, and nothing skipped"
 
 # integration-clouds is integration-strict's counterpart for the GCS and Azure drivers (design
 # 2026-10-04 section 13.3). Both suites skip without their emulator, and a skipped suite is a passing
@@ -500,7 +548,7 @@ integration-snowflake:
 
 # Installs the browser suite's dependencies from its lockfile, and the browsers themselves.
 e2e-deps:
-	cd $(E2E_DIR) && npm ci && npx playwright install $(E2E_WITH_DEPS) $(E2E_BROWSERS)
+	cd $(E2E_DIR) && npm ci && npx playwright install $(E2E_WITH_DEPS) $(E2E_INSTALL)
 
 # Runs the browser suite against a stack that is already up, on the local host ports; it is not run
 # from make test, which needs only the Compose Postgres.
@@ -520,7 +568,7 @@ e2e:
 		exit 1; \
 	}
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
-	cd $(E2E_DIR) && E2E_BASE_URL=$(E2E_BASE_URL) E2E_WEBKIT=$(E2E_WEBKIT) npm test
+	cd $(E2E_DIR) && E2E_BASE_URL=$(E2E_BASE_URL) E2E_WEBKIT=$(E2E_WEBKIT) npm test$(if $(E2E_PROJECT), -- --project=$(E2E_PROJECT))
 
 # The 50 MB fixture the deploy scenario uploads. It is generated rather than committed, and the
 # generator borrows fflate from the browser suite's dependencies, so make e2e-deps has to have run.

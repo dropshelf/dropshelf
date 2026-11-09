@@ -1,5 +1,8 @@
 name: nightly
 
+# Two jobs: spec 15's load test, and the browser suite in Firefox. Pull requests run the browser
+# suite in Chromium only, so a difference between the two browsers is found here, within a day.
+#
 # Spec 15's load test, nightly, as a regression guard. It is not part of ci.yml because it measures,
 # so it runs on its own, on a schedule, where a regression shows up as a failed threshold rather than
 # as a slow pull request.
@@ -52,5 +55,36 @@ jobs:
         with:
           name: load-failure
           path: compose.log
+      - if: always()
+        run: make compose-down
+
+  # The browser suite in Firefox, exactly as ci.yml's e2e job runs it in Chromium, except that this
+  # job builds the image itself: there is no image job here to hand one over.
+  e2e-firefox:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: test/e2e/package-lock.json
+      - uses: docker/setup-buildx-action@v4
+      - run: make compose-dex
+      - run: make e2e-deps E2E_PROJECT=firefox
+      - run: make e2e E2E_PROJECT=firefox
+        env:
+          CI: "true"
+      - if: failure()
+        run: make compose-logs > compose.log
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-firefox-failure
+          path: |
+            test/e2e/playwright-report
+            test/e2e/test-results
+            compose.log
       - if: always()
         run: make compose-down
