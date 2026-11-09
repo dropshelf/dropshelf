@@ -76,7 +76,7 @@ jobs:
       # directive, which it prefers, so every job and the vulncheck job resolve go1.26.10 from it.
       # The Dockerfile is the one other place a Go version is spelled, on its build stage, and it is
       # held equal to this one by internal/toolchaincheck rather than derived from it, so raising one
-      # without the other fails make test below instead of shipping a binary built on a toolchain
+      # without the other fails make test-unit below instead of shipping a binary built on a toolchain
       # nothing scanned. No workflow may name a Go version of its own or set GOTOOLCHAIN, and the
       # value to keep out is local: that is the one that makes setup-go read the go directive
       # instead. Any other value still installs what the toolchain directive names, and no job here
@@ -89,22 +89,36 @@ jobs:
       # so CI and a laptop exercise one definition of the backend. It brings up no app service and
       # builds no image, and the stack's own bootstrap creates the dropshelf-test bucket the S3 suite
       # writes to, which a services: block could not do: MinIO needs a command to start at all, and
-      # nothing there creates a bucket. It runs before make test because every store-backed test
-      # runs on this Postgres, on a schema of its own.
+      # nothing there creates a bucket. It runs first because every store-backed test runs on this
+      # Postgres, on a schema of its own.
       - run: make compose-backends
-      # make test without the integration and lifecycle packages: make integration-strict below runs
-      # those, once, with the S3 variables set and under the race detector as make test would. Needs
-      # the Compose backends above and nothing else.
+      # make test without the integration and lifecycle packages, which the integration job runs.
+      # It compiles every package, cmd/dropshelf included, with no web/ build, which is the constraint
+      # above.
+      #
+      # There is no separate CGO_ENABLED=0 build here: the image job's Dockerfile builds cmd/dropshelf
+      # with cgo off on every run, so a dependency that needs cgo fails there, and a second build here
+      # shares nothing with the race-enabled test build and cost two minutes of this job.
       - run: make test-unit
-      # CGO_ENABLED=0 is its own check. The lint job and make test-unit both compile with cgo
-      # available, so a dependency that needs cgo would pass both of them and then break the image,
-      # where the binary is built with cgo off.
-      - run: make build
-      # Runs the same suites make test-integration runs, the Postgres store, S3 and Postgres connector
-      # conformance ones and the lifecycle interleaving tests, with the race detector, then reads the
-      # log back and fails if anything skipped or if any conformance suite did not pass by name. A
-      # skipped test is a passing test, so without that assertion a runner whose MinIO never arrived
-      # would report success having checked nothing.
+      - if: always()
+        run: make compose-down
+
+  # The integration and lifecycle packages, beside the go job rather than after it: the Postgres
+  # store, S3 and Postgres connector conformance suites and the lifecycle interleaving tests, with the
+  # race detector, against the same Compose backends. make integration-strict then reads the log back
+  # and fails if anything skipped or if any conformance suite did not pass by name. A skipped test is
+  # a passing test, so without that assertion a runner whose MinIO never arrived would report success
+  # having checked nothing.
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make compose-backends
       - run: make integration-strict
       - if: always()
         run: make compose-down
@@ -164,7 +178,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: make web-deps
       # Regenerates web/src/api/schema.d.ts from the checked-in api/openapi.yaml and fails if the
-      # committed copy moved. The go job's openapi-check holds the document to the route table, so
+      # committed copy moved. The lint job's openapi-check holds the document to the route table, so
       # together the two hold the dashboard's types to the server.
       - run: make web-api-types-check
       # The target decides what the linter is (oxlint with the accessibility plugin, then tsc under
