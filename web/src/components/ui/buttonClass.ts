@@ -17,6 +17,8 @@ const sizes = {
   sm: 'h-7 px-2.5 text-label gap-1.5 [&_svg]:size-3.5',
   md: 'h-9 px-3 text-sm gap-2 [&_svg]:size-4',
   icon: 'size-9 text-sm [&_svg]:size-4',
+  // A small icon-only button beside a compact field, the reply box's Cancel and Post reply.
+  'icon-sm': 'size-7 text-sm [&_svg]:size-3.5',
 }
 
 export type ButtonVariant = keyof typeof variants

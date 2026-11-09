@@ -303,14 +303,17 @@ func (h *handlers) deleteComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := principal(r)
-	if !h.mayModerate(w, r, p, drop, c) {
+	// Only the author and admins delete a comment. The drop's owner and its editors moderate by
+	// resolving, never by removing someone else's words.
+	if c.UserID != p.UserID && !p.Admin {
+		WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Only the comment's author or an admin can delete it.")
 		return
 	}
 	if err := h.Store.Social().DeleteComment(r.Context(), c.ID); err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	// An author removing their own words is theirs to do and nobody's question later; an editor
+	// An author removing their own words is theirs to do and nobody's question later; an admin
 	// removing someone else's is the one a person may ask about.
 	if c.UserID != p.UserID {
 		h.event(r, "comment.delete", "comment", c.ID, map[string]any{"author": c.UserID, "drop": drop.Slug})
@@ -433,7 +436,8 @@ func (h *handlers) commentOf(w http.ResponseWriter, r *http.Request, drop *store
 	return c, true
 }
 
-// mayModerate is the author, or anyone who may edit the drop; it answers the refusal itself.
+// mayModerate is the author, or anyone who may edit the drop: who may resolve or reopen a change
+// request. It answers the refusal itself. Deleting is narrower, the author or an admin.
 func (h *handlers) mayModerate(w http.ResponseWriter, r *http.Request, p auth.Principal, drop *store.Drop, c *store.Comment) bool {
 	if c.UserID == p.UserID {
 		return true

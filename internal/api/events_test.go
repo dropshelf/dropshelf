@@ -107,7 +107,8 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 			require.Equal(t, 201, rr.Code, rr.Body.String())
 			commentID = out["id"].(string)
 		}, call: func() call {
-			return call{method: "DELETE", path: "/api/v1/drops/ev-one/comments/" + commentID, user: "alice"}
+			// An admin, the one who may delete someone else's comment.
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/comments/" + commentID, user: "admin"}
 		}, event: "comment.delete", target: func() string { return commentID }},
 		{op: "resolveComment", setup: func() {
 			rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/ev-one/comments", user: "bob", body: `{"body":"fix","changeRequest":true}`})
@@ -280,7 +281,7 @@ func TestDeleteCommentByAnotherEmitsAndByAuthorDoesNot(t *testing.T) {
 
 	_, c = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-c/comments", user: "bob", body: `{"body":"again"}`})
 	buf.Reset()
-	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-c/comments/" + c["id"].(string), user: "alice"})
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/ev-c/comments/" + c["id"].(string), user: "admin"})
 	require.Equal(t, 204, rr.Code, rr.Body.String())
 	got := events(buf)
 	require.Len(t, got, 1)

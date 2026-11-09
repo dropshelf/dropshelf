@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { agoShort, expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
+import { agoCompact, agoShort, expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
 
 const now = new Date('2026-09-07T12:00:00Z')
 const at = (h: number) => new Date(now.getTime() + h * 3600_000).toISOString()
@@ -83,4 +83,15 @@ test('agoShort is the notification time: just now, minutes, hours, days, then th
   expect(agoShort(before(2 * 3_600_000), at)).toBe('2h ago')
   expect(agoShort(before(3 * 86_400_000), at)).toBe('3d ago')
   expect(agoShort(before(10 * 86_400_000), at)).toBe('29 Oct')
+})
+
+test('agoCompact is a comment time: now, 2m, 2h, 2d, then the date, with the year when it is not this one', () => {
+  const at = new Date('2026-11-08T12:00:00Z')
+  const before = (ms: number) => new Date(at.getTime() - ms)
+  expect(agoCompact(before(20_000), at)).toBe('now')
+  expect(agoCompact(before(2 * 60_000), at)).toBe('2m')
+  expect(agoCompact(before(2 * 3_600_000), at)).toBe('2h')
+  expect(agoCompact(before(2 * 86_400_000), at)).toBe('2d')
+  expect(agoCompact(before(10 * 86_400_000), at)).toBe('29 Oct')
+  expect(agoCompact(new Date('2025-10-12T12:00:00Z'), at)).toBe('12 Oct 2025')
 })

@@ -6,7 +6,7 @@ export const instance: Instance = {
   types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',
-  retention: { default: '30d', presets: ['1d', '7d', '30d', '90d'], maxCustom: '365d', allowForever: true },
+  retention: { default: '30d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowForever: true },
   limits: { maxZipBytes: 100 * 2 ** 20, maxFiles: 5000, maxFileBytes: 25 * 2 ** 20, maxTotalBytes: 500 * 2 ** 20, maxDropsPerUser: 100, maxLiveBytesPerUser: 2 ** 30 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
   deploy: { keepHistory: 5 },

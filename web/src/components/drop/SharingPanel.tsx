@@ -21,8 +21,11 @@ const roleLabel: Record<Role, string> = { viewer: 'Can view', editor: 'Can edit'
 // its own words; this only keeps Invite off until every entry could be one.
 const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
+// One segment of the same compact track as Online availability (design system 1.27.0): 28px in a 34px
+// track, the chosen one raised on the card surface. A real radio with sr-only styling, so it is reachable
+// and the arrow keys move between the three.
 const chip =
-  'inline-flex h-9 cursor-pointer items-center rounded-full border border-input bg-card px-4 text-sm text-foreground hover:border-input-hover has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed'
+  'inline-flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-2 text-label font-medium text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
 // [field-sizing:content] fits a menu to the choice it shows, so the field keeps the room.
 const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input focus-ring'
 
@@ -30,8 +33,8 @@ const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean
 
 /**
  * SharingPanel is Who can view, the third section of the viewer's Settings
- * (design/components/drop-viewer.md, Settings 3): three chips, Private, Restricted and Public, in
- * that order. Private shows nothing more. Restricted and Public show who can open it, an invite
+ * (design/components/drop-viewer.md, Settings 3): a segmented track of Private, Restricted and
+ * Public, in that order, the same compact track as Online availability. Private shows nothing more. Restricted and Public show who can open it, an invite
  * field and People with access. The list is kept while the drop is private and counts again once it
  * is shared, since a grant counts on every visibility.
  *
@@ -160,7 +163,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
     <div className="space-y-3">
       <fieldset>
         <legend className="sr-only">Who can view</legend>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex gap-0.5 rounded-lg border bg-muted p-[3px]">
           {choices.map((v) => (
             <label key={v} className={chip}>
               <input type="radio" name={`${id}-vis`} aria-label={label[v]} className="sr-only" checked={drop.visibility === v} disabled={update.isPending} onChange={() => update.mutate({ visibility: v })} />

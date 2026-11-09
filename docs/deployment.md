@@ -674,7 +674,7 @@ server then renders it in Go's own duration format, `12h0m0s`, wherever it repor
 | Key | Default | Environment variable |
 | --- | --- | --- |
 | `retention.default` | `30d` | `DROPSHELF_RETENTION_DEFAULT` |
-| `retention.presets` | `[1d, 7d, 30d, 90d]` | `DROPSHELF_RETENTION_PRESETS` |
+| `retention.presets` | `[1d, 7d, 30d]` | `DROPSHELF_RETENTION_PRESETS` |
 | `retention.maxCustom` | `365d` | `DROPSHELF_RETENTION_MAX_CUSTOM` |
 | `retention.allowForever` | `true` | `DROPSHELF_RETENTION_ALLOW_FOREVER` |
 | `slugs.reserved` | 26 names, see below | `DROPSHELF_SLUGS_RESERVED` |

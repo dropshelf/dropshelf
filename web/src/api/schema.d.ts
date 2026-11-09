@@ -548,7 +548,7 @@ export interface paths {
         post?: never;
         /**
          * Delete a comment
-         * @description The comment's author, the drop's owner, an editor or an admin. The row is removed. A comment that is not this drop's is a 404.
+         * @description The comment's author or an admin, nobody else: the drop's owner and its editors may resolve a change request but not delete someone else's comment. The row is removed, with its replies when it is a top-level comment. A comment that is not this drop's is a 404.
          */
         delete: operations["deleteComment"];
         options?: never;
@@ -4521,7 +4521,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Not the author, the drop's owner, an editor or an admin. */
+            /** @description Not the author or an admin. */
             403: {
                 headers: {
                     [name: string]: unknown;

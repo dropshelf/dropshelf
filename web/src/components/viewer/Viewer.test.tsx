@@ -129,8 +129,25 @@ test('is a modal dialog named by the address with the website framed when public
   expect(frame).toHaveAttribute('src', 'https://lunch.drop.example.com')
   expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups')
   expect(within(d).getByRole('link', { name: 'Open website' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
-  expect(within(d).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
   expect(within(d).getByRole('group', { name: 'Width' })).toBeInTheDocument()
+})
+
+// The address bar: Reload outside the box on the left, Copy address inside it on the right, copying
+// what the box shows.
+test('Copy address sits in the address box and copies the address shown', async () => {
+  server()
+  const writeText = vi.fn(() => Promise.resolve())
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+  mount()
+  const d = await dialog()
+  const address = within(d).getByText('https://lunch.drop.example.com', { selector: 'span' })
+  const box = address.parentElement as HTMLElement
+  expect(within(box).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
+  expect(within(box).queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument()
+  expect(box.previousElementSibling).toHaveAccessibleName('Reload')
+  expect(within(d.querySelector('header') as HTMLElement).queryByRole('button', { name: 'Copy address' })).not.toBeInTheDocument()
+  await userEvent.click(within(box).getByRole('button', { name: 'Copy address' }))
+  expect(writeText).toHaveBeenCalledWith('https://lunch.drop.example.com')
 })
 
 // The drop's host sees the reader's sign-in in a frame from the dashboard (checked on
@@ -163,7 +180,7 @@ test('Overview has the reactions, the comment count and the comments; the commen
   expect(within(d).getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true')
   expect(within(d).getByRole('button', { name: 'Like lunch, 0 likes' })).toBeInTheDocument()
   expect(within(d).getByRole('button', { name: 'Bookmark lunch' })).toBeInTheDocument()
-  expect(await within(d).findByRole('heading', { name: 'Comments · 0' })).toBeInTheDocument()
+  expect(await within(d).findByRole('heading', { name: 'Comments, 0' })).toBeInTheDocument()
   await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Add a comment' })).toHaveFocus())
 })
 
@@ -241,10 +258,9 @@ test('Settings: Online availability saves on change, Who can view patches the vi
   const calls = server()
   mount('/drops/lunch#settings')
   const d = await dialog()
-  const keep = await within(d).findByRole('group', { name: /^Keep online for/ })
+  const keep = await within(d).findByRole('radiogroup', { name: 'Online availability' })
   await userEvent.click(within(keep).getByRole('radio', { name: '1 week' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.retention === '7d')).toBe(true))
-  expect(await within(keep).findByText(/^Goes offline: /)).toBeInTheDocument()
   await userEvent.click(within(d).getByRole('radio', { name: 'Restricted' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
   // Address and Delete are the last sections of Settings: there is no footer and no second sheet.
@@ -360,19 +376,17 @@ test('closing returns focus to a named drop’s card', async () => {
 // The Overview leads with the name over the address, then the description; the pencil opens Settings
 // at the name (design 2026-10-18 section 2). A drop without a name shows its address, and a colleague
 // sees no pencil.
-test('the Overview shows the name over the address and the pencil opens Settings at the name', async () => {
+// The name is renamed in Settings: Overview shows it with no pencil, even to its owner.
+test('the Overview shows the name over the address, with no pencil', async () => {
   server({ drops: [mkDrop('lunch', { name: 'Lunch vote', description: 'Where we eat' }), other] })
   mount()
   const d = await dialog()
   expect(within(d).getByRole('heading', { level: 3, name: 'Lunch vote' })).toBeInTheDocument()
   expect(within(d).getByText('Where we eat')).toBeInTheDocument()
-  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
-  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
-  await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Name' })).toHaveFocus())
-  expect(within(d).getByRole('textbox', { name: 'Name' })).toHaveValue('Lunch vote')
+  expect(within(d).queryByRole('button', { name: 'Edit name' })).not.toBeInTheDocument()
 })
 
-test('a drop without a name shows its address, and a colleague gets no pencil', async () => {
+test('a drop without a name shows its address, and a colleague gets no offer to add a description', async () => {
   server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
   mount()
   const d = await dialog()
@@ -484,14 +498,15 @@ test('a refetch of the drop leaves the focus where the reader put it', async () 
 })
 
 // A door works every time, also after the reader has moved between the tabs by hand.
-test('the pencil opens Settings again after the reader went back to Overview', async () => {
+test('Add one opens Settings at the name, and again after the reader went back to Overview', async () => {
   server({ drops: [mkDrop('lunch', { name: 'Lunch vote' }), other] })
   mount()
   const d = await dialog()
-  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
+  await userEvent.click(within(d).getByRole('button', { name: /Add one/ }))
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(within(d).getByRole('textbox', { name: 'Name' })).toHaveFocus())
   await userEvent.click(within(d).getByRole('tab', { name: 'Overview' }))
-  await userEvent.click(within(d).getByRole('button', { name: 'Edit name' }))
+  await userEvent.click(within(d).getByRole('button', { name: /Add one/ }))
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
 })
 
@@ -505,7 +520,7 @@ test('the header says the reader\'s role on a colleague\'s drop they were added 
   expect((await dialog()).querySelector('header')).not.toHaveTextContent(/Editor|Viewer/)
 })
 
-// The pencil focuses the Name field, and focus scrolls every scrollable ancestor to show it. A panel
+// Going to the Name field focuses it, and focus scrolls every scrollable ancestor to show it. A panel
 // that is not positioned lets an absolutely positioned child (every sr-only label, the Versions
 // table's "Actions" among them) escape it and size the window instead, which made the window
 // scrollable and focus slid its header out of view. Each panel is the containing block of what it
@@ -687,7 +702,7 @@ describe('comment on page', () => {
     await userEvent.click(pinIcon(d))
     act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
     await userEvent.type(within(d).getByRole('textbox', { name: 'Add a comment' }), 'Too dark')
-    await userEvent.click(within(d).getByRole('button', { name: 'Request a change' }))
+    await userEvent.click(within(d).getByRole('button', { name: 'Change request' }))
     await userEvent.click(within(d).getByRole('button', { name: 'Post' }))
     await waitFor(() => expect(calls.find((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/comments')?.body).toEqual({ body: 'Too dark', anchor: march, changeRequest: true }))
   })

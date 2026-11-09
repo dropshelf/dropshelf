@@ -124,7 +124,7 @@ const reads = (calls: Call[], path: string) => calls.filter((c) => c.url === pat
 test('a like that is off is a bodyless PUT, and the count that follows is the server\'s own', async () => {
   const calls = server({ likes: 2, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 })
   renderApp(<Live />)
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Like 2'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^2$/))
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'false')
 
   await userEvent.click(likeBtn())
@@ -139,14 +139,14 @@ test('a like that is off is a bodyless PUT, and the count that follows is the se
 
   // 7 is the server's number. An optimistic 2 + 1 would read 3 here, and a component that left the
   // count alone would read 2.
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Liked 7'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^7$/))
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('a like that is on is a DELETE, and the count that follows is the server\'s own', async () => {
   const calls = server({ likes: 2, comments: 0, likedByMe: true, bookmarkedByMe: false, openChangeRequests: 0 })
   renderApp(<Live />)
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Liked 2'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^2$/))
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'true')
 
   await userEvent.click(likeBtn())
@@ -159,14 +159,14 @@ test('a like that is on is a DELETE, and the count that follows is the server\'s
   expect(gone.contentType).toBeNull()
 
   // 5, not 1, which is what an optimistic subtraction would have shown.
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Like 5'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^5$/))
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'false')
 })
 
 test('a bookmark is a PUT then a DELETE, and it moves nothing anyone else can see', async () => {
   const calls = server({ likes: 2, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 })
   renderApp(<Live />)
-  await vi.waitFor(() => expect(markBtn()).toHaveTextContent('Bookmark'))
+  await vi.waitFor(() => expect(markBtn()).toHaveAccessibleName('Bookmark lunch'))
   expect(markBtn()).toHaveAttribute('aria-pressed', 'false')
 
   await userEvent.click(markBtn())
@@ -177,7 +177,7 @@ test('a bookmark is a PUT then a DELETE, and it moves nothing anyone else can se
 
   // The shared half of the drop is untouched by a bookmark: the like is still off and still says 2,
   // so nothing another member's screen shows has moved. Nothing was written to the like route either.
-  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveTextContent(/^2$/)
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'false')
   expect(reads(calls, '/api/v1/drops/lunch/like')).toHaveLength(0)
 
@@ -185,7 +185,7 @@ test('a bookmark is a PUT then a DELETE, and it moves nothing anyone else can se
   await userEvent.click(markBtn())
   await vi.waitFor(() => expect(markBtn()).toHaveAttribute('aria-pressed', 'false'))
   expect(reads(calls, '/api/v1/drops/lunch/bookmark').map((c) => c.method)).toEqual(['PUT', 'DELETE'])
-  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveTextContent(/^2$/)
 })
 
 test('the bookmark carries no number, so it says nothing about anybody but the reader', () => {
@@ -193,11 +193,13 @@ test('the bookmark carries no number, so it says nothing about anybody but the r
   // Rendered from a fixture rather than from the read, because the claim is about what the markup
   // can ever contain and not about a round trip.
   renderApp(<ReactionButtons drop={{ ...base, social: { likes: 2, comments: 3, likedByMe: false, bookmarkedByMe: true, openChangeRequests: 0 } }} />)
-  expect(markBtn().textContent).toBe('Bookmarked')
+  // The viewer's bookmark is the icon alone: its words are its name and tooltip.
+  expect(markBtn().textContent).toBe('')
+  expect(markBtn()).toHaveAccessibleName('Bookmarked lunch')
   expect(markBtn().textContent).not.toMatch(/\d/)
   // The like's count is everyone's and is on screen, which is what makes the line above a claim
   // about the bookmark rather than about a component that prints no numbers at all.
-  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveTextContent(/^2$/)
 })
 
 test('a like tells a screen reader the drop, the state and the count', () => {
@@ -219,7 +221,7 @@ test('a refused like says why, and leaves the count where the server last put it
     { refuseLike: { status: 403, title: 'Forbidden', detail: 'You may not react to this drop.' } },
   )
   renderApp(<Live />)
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Like 2'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^2$/))
 
   await userEvent.click(likeBtn())
 
@@ -228,7 +230,7 @@ test('a refused like says why, and leaves the count where the server last put it
   // The request went out and was refused, so what is on screen is still the last thing the server
   // said about this drop: two likes, not liked, and the button ready to be pressed again.
   expect(reads(calls, '/api/v1/drops/lunch/like')).toHaveLength(1)
-  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveTextContent(/^2$/)
   expect(likeBtn()).toHaveAttribute('aria-pressed', 'false')
   expect(likeBtn()).toBeEnabled()
 })
@@ -241,7 +243,7 @@ test('a like moves the count in every cache that holds the drop', async () => {
   await vi.waitFor(() => expect(screen.getByText('list 2')).toBeInTheDocument())
   expect(screen.getByText('bookmarks 2')).toBeInTheDocument()
   expect(screen.getByText('profile 2')).toBeInTheDocument()
-  expect(likeBtn()).toHaveTextContent('Like 2')
+  expect(likeBtn()).toHaveTextContent(/^2$/)
 
   await userEvent.click(likeBtn())
 
@@ -250,5 +252,5 @@ test('a like moves the count in every cache that holds the drop', async () => {
   await vi.waitFor(() => expect(screen.getByText('list 7')).toBeInTheDocument())
   await vi.waitFor(() => expect(screen.getByText('bookmarks 7')).toBeInTheDocument())
   await vi.waitFor(() => expect(screen.getByText('profile 7')).toBeInTheDocument())
-  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent('Liked 7'))
+  await vi.waitFor(() => expect(likeBtn()).toHaveTextContent(/^7$/))
 })

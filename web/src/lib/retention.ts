@@ -120,3 +120,35 @@ export function keepLabel(v: string): string {
   const d = daysOf(v)
   return /^\d+d$/.test(v) && Number.isFinite(d) ? `${d} days` : v
 }
+
+// The short forms a narrow panel's segmented control falls back to: "1 wk", "1 mo".
+const keepShortWords: Record<string, string> = { '1d': '1 d', '7d': '1 wk', '30d': '1 mo', '90d': '3 mo', '365d': '1 yr', forever: 'Forever' }
+
+/** keepShort is keepLabel's short form for a narrow segmented control: "1 wk", "3 mo". */
+export function keepShort(v: string): string {
+  return keepShortWords[v] ?? keepLabel(v)
+}
+
+const endDayFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+const endDayYearFormat = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+
+/** endDay is a drop's end in the heading row: "Sun 29 Nov", with the year when it is not this one. */
+export function endDay(d: Date, now: Date = new Date()): string {
+  return (d.getFullYear() === now.getFullYear() ? endDayFormat : endDayYearFormat).format(d).replace(/,/g, '')
+}
+
+/** isoDay is a date as a date input's value, in the reader's own calendar: "2026-11-29". */
+export function isoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/**
+ * daysUntil is how many calendar days from today a date input's "2026-11-29" is, in the reader's own
+ * calendar: the retention that ends on that day, since the server counts whole days from now.
+ */
+export function daysUntil(day: string, now: Date = new Date()): number {
+  const [y, m, d] = day.split('-').map(Number)
+  const picked = new Date(y, m - 1, d)
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  return Math.round((picked.getTime() - today.getTime()) / 86_400_000)
+}

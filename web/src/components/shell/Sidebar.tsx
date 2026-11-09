@@ -6,6 +6,7 @@ import { useSidebar } from '../../hooks/useSidebar'
 import { usageWords, type Meter } from '../../lib/usage'
 import { cn } from '../ui/cn'
 import Sheet from '../ui/Sheet'
+import TitleCount from '../ui/TitleCount'
 import Tooltip from '../ui/Tooltip'
 import AccountMenu from './AccountMenu'
 import { PAGE_KEYS, PAGES, type PageKey } from './pages'
@@ -26,7 +27,7 @@ const row =
  * each icon; the accessible names never change.
  */
 function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, toggle }: Props & { collapsed: boolean; mobile: boolean; onNavigate?: () => void; toggle?: ReactNode }) {
-  const tip = (label: string, child: React.ReactElement) => (collapsed && !mobile ? <Tooltip label={label} side="right">{child}</Tooltip> : child)
+  const tip = (label: ReactNode, child: React.ReactElement) => (collapsed && !mobile ? <Tooltip label={label} side="right">{child}</Tooltip> : child)
   return (
     <>
       {/* 64px with its border, the same as the page header, so the two lines under them meet. */}
@@ -52,7 +53,7 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, togg
             return (
               <li key={k} className="relative">
                 {tip(
-                  count === undefined ? page.title : `${page.title} · ${count}`,
+                  count === undefined ? page.title : <TitleCount title={page.title} count={count} countClassName="text-inverse-foreground/70!" dividerClassName="bg-inverse-foreground/35!" />,
                   <NavLink to={page.path} end onClick={onNavigate} className={cn(row, collapsed && 'justify-center px-0')}>
                     <Icon aria-hidden="true" />
                     <span className={cn('min-w-0 flex-1 truncate', collapsed && 'sr-only')}>

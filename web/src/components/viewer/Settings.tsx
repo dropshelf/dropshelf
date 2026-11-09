@@ -1,10 +1,7 @@
-import { detailOf } from '../../api/client'
-import { useUpdateRetention } from '../../api/queries'
 import type { Drop, Instance, User, Version } from '../../api/types'
 import { useDeploy } from '../../hooks/useDeploy'
-import { useToast } from '../../hooks/useToast'
 import { canAdminister } from '../../lib/roles'
-import RetentionSelector from '../RetentionSelector'
+import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
 import VersionList from '../drop/VersionList'
 import NameForm from '../drop/NameForm'
@@ -22,8 +19,6 @@ import UploadRow from '../../deploy/UploadRow'
  * is no footer and no second sheet.
  */
 export default function Settings({ drop, me, instance, versions, onPreview, onDeleted, onRenamed }: { drop: Drop; me: User; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onDeleted: () => void; onRenamed: (slug: string) => void }) {
-  const retention = useUpdateRetention(drop.slug)
-  const toast = useToast()
   const deploy = useDeploy()
   const administer = canAdminister(drop, me)
   // This drop's upload, if one is on its way: the row while it is in flight, the outcome card after.
@@ -38,24 +33,9 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           </h3>
           <NameForm key={drop.slug} drop={drop} />
         </section>
-        <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="space-y-2 outline-none">
-          <h3 id="keep-heading" className="text-base font-semibold">
-            Online availability
-          </h3>
-          <RetentionSelector
-            value={drop.retention}
-            onChange={(v) => retention.mutate(v, { onError: (e) => toast.show(detailOf(e), [], { role: 'alert' }) })}
-            rules={instance.retention}
-            idPrefix="viewer-keep"
-            legend="Keep online for"
-            note="(Counted from today)"
-            variant="tiles"
-          />
-          {retention.isError && (
-            <p role="alert" className="text-sm text-danger">
-              {detailOf(retention.error)}
-            </p>
-          )}
+        <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="outline-none">
+          {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
+          <Availability key={drop.slug} drop={drop} rules={instance.retention} owner={administer} headingId="keep-heading" />
         </section>
         <section aria-labelledby="see-heading" className="space-y-2">
           <h3 id="see-heading" className="text-base font-semibold">

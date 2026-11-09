@@ -355,7 +355,7 @@ func Default() *Config {
 		Tokens: TokensConfig{DefaultTTL: days(90), MaxTTL: days(365)},
 		Retention: RetentionConfig{
 			Default:      days(30),
-			Presets:      []Duration{days(1), days(7), days(30), days(90)},
+			Presets:      []Duration{days(1), days(7), days(30)},
 			MaxCustom:    days(365),
 			AllowForever: true,
 		},

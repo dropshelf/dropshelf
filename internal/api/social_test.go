@@ -97,7 +97,7 @@ func TestLikesBookmarksAndComments(t *testing.T) {
 	require.Equal(t, 200, rr.Code)
 	require.Equal(t, float64(1), socialOf(t, out)["comments"])
 
-	// Who may delete: the author, the drop's owner, an admin. Nobody else.
+	// Who may delete: the author and an admin. Nobody else, the drop's owner included.
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/comments/" + commentID, user: "admin"})
 	require.Equal(t, 204, rr.Code, "an admin may")
 	_, out = f.do(t, call{method: "GET", path: "/api/v1/drops/liked", user: "alice"})
@@ -119,8 +119,10 @@ func TestLikesBookmarksAndComments(t *testing.T) {
 	require.Equal(t, 201, rr.Code)
 	third := out["id"].(string)
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/comments/" + third, user: "alice"})
-	require.Equal(t, 204, rr.Code, "the drop's owner may")
-	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/comments/" + third, user: "alice"})
+	require.Equal(t, 403, rr.Code, "the drop's owner may not delete someone else's comment")
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/comments/" + third, user: "bob"})
+	require.Equal(t, 204, rr.Code, "its author may")
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/comments/" + third, user: "bob"})
 	require.Equal(t, 404, rr.Code, "and once is enough")
 
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/liked/like", user: "bob"})
@@ -145,7 +147,7 @@ func TestACommentBelongsToItsOwnDrop(t *testing.T) {
 	_, out := f.do(t, call{method: "POST", path: "/api/v1/drops/one/comments", user: "alice", body: `{"body":"mine"}`})
 	id := out["id"].(string)
 
-	// bob owns "two" and so may delete anything on it, but this comment is not on it.
+	// bob owns "two", but this comment is not on it.
 	rr, _ := f.do(t, call{method: "DELETE", path: "/api/v1/drops/two/comments/" + id, user: "bob"})
 	require.Equal(t, 404, rr.Code, "an id from another drop's thread is an unknown comment")
 	_, out = f.do(t, call{method: "GET", path: "/api/v1/drops/one", user: "alice"})

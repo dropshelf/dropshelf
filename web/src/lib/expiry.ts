@@ -114,6 +114,20 @@ export function agoShort(date: Date, now: Date = new Date()): string {
 }
 
 /**
+ * agoCompact is a comment's time, as tight as it gets: "now", "2m", "2h", "2d", then the date
+ * ("12 Oct", with the year when it is not this one). The words for a screen reader are relative()'s.
+ */
+export function agoCompact(date: Date, now: Date = new Date()): string {
+  if (Number.isNaN(date.getTime())) return ''
+  const ms = Math.max(0, now.getTime() - date.getTime())
+  if (ms < MINUTE) return 'now'
+  if (ms < HOUR) return `${Math.floor(ms / MINUTE)}m`
+  if (ms < DAY) return `${Math.floor(ms / HOUR)}h`
+  if (ms < 7 * DAY) return `${Math.floor(ms / DAY)}d`
+  return date.getFullYear() === now.getFullYear() ? dayMonth.format(date) : `${dayMonth.format(date)} ${date.getFullYear()}`
+}
+
+/**
  * lifeFraction is how much of the retention period is left, 0 to 1, for the life bar along a card's
  * picture. null when there is nothing to draw: no expiry, or a retention whose length this dashboard
  * cannot read, since a bar needs both ends.

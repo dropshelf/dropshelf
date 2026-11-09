@@ -186,7 +186,7 @@ func TestValidateAcceptsShippedRetentionDefaults(t *testing.T) {
 	c := valid()
 	require.Equal(t, days(30), c.Retention.Default)
 	require.Equal(t, days(365), c.Retention.MaxCustom)
-	require.Equal(t, []Duration{days(1), days(7), days(30), days(90)}, c.Retention.Presets)
+	require.Equal(t, []Duration{days(1), days(7), days(30)}, c.Retention.Presets)
 	require.NoError(t, Validate(c))
 }
 

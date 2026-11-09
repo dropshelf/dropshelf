@@ -1,4 +1,5 @@
 import { Bookmark, Heart } from 'lucide-react'
+import type { ReactElement } from 'react'
 import { detailOf } from '../../api/client'
 import { useSetBookmark, useSetLike } from '../../api/queries'
 import type { Drop } from '../../api/types'
@@ -6,11 +7,13 @@ import { useToast } from '../../hooks/useToast'
 import { formatCount } from '../../lib/format'
 import type { CommentDot } from '../drops/commentDot'
 import { cn } from '../ui/cn'
+import Tooltip from '../ui/Tooltip'
 
 // One class for the card's stat buttons: 30px high, 16px icons, the count in 13px semibold with
 // tabular numbers, pressed in --like with the icon filled, so color is never the only signal.
 const stat = 'relative z-10 inline-flex h-[30px] min-w-[30px] items-center gap-1.5 rounded-md px-2 text-label font-semibold text-muted-foreground tabular-nums transition-colors duration-[120ms] hover:bg-muted hover:text-foreground active:bg-pressed focus-ring disabled:opacity-60 aria-pressed:text-like aria-pressed:[&>svg]:fill-current [&>svg]:size-4'
-// The viewer's outline pills carry the words as well.
+// The viewer's outline pills: the icon alone, with the like's count; the words are their names and
+// tooltips. The bookmark has no count, so its pill is a 32px circle.
 const pill = 'inline-flex h-8 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-label font-semibold text-foreground hover:bg-subtle focus-ring disabled:opacity-60 aria-pressed:border-emph-line aria-pressed:bg-emph-soft aria-pressed:text-like aria-pressed:[&>svg]:fill-current [&>svg]:size-4'
 
 /**
@@ -40,17 +43,21 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
   const refused = (e: Error) => toast.show(detailOf(e), [], { role: 'alert' })
   return (
     <>
-      <button
-        type="button"
-        aria-pressed={s.likedByMe}
-        aria-label={`${s.likedByMe ? 'Liked' : 'Like'} ${drop.slug}, ${formatCount(s.likes, 'like')}`}
-        disabled={like.isPending}
-        onClick={() => like.mutate(!s.likedByMe, { onError: refused })}
-        className={cls}
-      >
-        <Heart aria-hidden="true" />
-        <span aria-hidden="true">{variant === 'pill' ? `${s.likedByMe ? 'Liked' : 'Like'} ${s.likes}` : s.likes}</span>
-      </button>
+      {tipped(
+        variant,
+        s.likedByMe ? 'Unlike' : 'Like',
+        <button
+          type="button"
+          aria-pressed={s.likedByMe}
+          aria-label={`${s.likedByMe ? 'Liked' : 'Like'} ${drop.slug}, ${formatCount(s.likes, 'like')}`}
+          disabled={like.isPending}
+          onClick={() => like.mutate(!s.likedByMe, { onError: refused })}
+          className={cls}
+        >
+          <Heart aria-hidden="true" />
+          <span aria-hidden="true">{s.likes}</span>
+        </button>,
+      )}
       {onComments && (
         <button
           type="button"
@@ -66,19 +73,27 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           <span aria-hidden="true">{variant === 'pill' ? `Comments ${s.comments}` : s.comments}</span>
         </button>
       )}
-      <button
-        type="button"
-        aria-pressed={s.bookmarkedByMe}
-        aria-label={`${s.bookmarkedByMe ? 'Bookmarked' : 'Bookmark'} ${drop.slug}`}
-        disabled={mark.isPending}
-        onClick={() => mark.mutate(!s.bookmarkedByMe, { onError: refused })}
-        className={cn(cls, variant === 'card' && 'px-1.5')}
-      >
-        <Bookmark aria-hidden="true" />
-        {variant === 'pill' && <span aria-hidden="true">{s.bookmarkedByMe ? 'Bookmarked' : 'Bookmark'}</span>}
-      </button>
+      {tipped(
+        variant,
+        s.bookmarkedByMe ? 'Remove bookmark' : 'Bookmark',
+        <button
+          type="button"
+          aria-pressed={s.bookmarkedByMe}
+          aria-label={`${s.bookmarkedByMe ? 'Bookmarked' : 'Bookmark'} ${drop.slug}`}
+          disabled={mark.isPending}
+          onClick={() => mark.mutate(!s.bookmarkedByMe, { onError: refused })}
+          className={cn(cls, variant === 'card' ? 'px-1.5' : 'w-8 justify-center px-0!')}
+        >
+          <Bookmark aria-hidden="true" />
+        </button>,
+      )}
     </>
   )
+}
+
+/** tipped gives the viewer's icon pills a tooltip with their word; the card's buttons have none (drop-card.md). */
+function tipped(variant: 'card' | 'pill', label: string, button: ReactElement) {
+  return variant === 'pill' ? <Tooltip label={label}>{button}</Tooltip> : button
 }
 
 function CommentIcon() {

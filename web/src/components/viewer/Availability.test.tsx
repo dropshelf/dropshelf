@@ -1,0 +1,89 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, expect, test, vi } from 'vitest'
+import Availability from './Availability'
+import { renderApp } from '../../test/render'
+import { endDay, isoDay } from '../../lib/retention'
+import type { Drop } from '../../api/types'
+
+afterEach(() => vi.unstubAllGlobals())
+
+const DAY = 86_400_000
+const rules = { default: '7d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowForever: true }
+// Set a month ago with 20 days left: the end is the drop's own, not "a month from now".
+const end = new Date(Date.now() + 20 * DAY)
+const drop: Drop = {
+  name: null, description: null, slug: 'lunch', type: 'site', url: 'https://lunch.drop.example.com',
+  owner: { id: 'A', email: 'ada@example.com', name: 'Ada' }, visibility: 'public', role: 'owner',
+  social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 },
+  retention: '30d', expiresAt: end.toISOString(), currentDeploy: null, waitingVersion: null, createdAt: '', updatedAt: '',
+}
+
+function server(status = 200) {
+  const calls: { method: string; body: unknown }[] = []
+  vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined })
+    if (status !== 200) return new Response(JSON.stringify({ title: 'Forbidden', status, detail: 'Only the owner or an admin can shorten it.' }), { status })
+    return new Response(JSON.stringify(drop))
+  }))
+  return calls
+}
+
+const group = () => screen.getByRole('radiogroup', { name: 'Online availability' })
+
+test('the heading shows the drop’s real end, and the notes are gone', () => {
+  server()
+  renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
+  expect(screen.getByText(`Until ${endDay(end)}`)).toBeInTheDocument()
+  expect(within(group()).getByRole('radio', { name: '1 month' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.queryByText(/Counted from today/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Stays online until you delete it/)).not.toBeInTheDocument()
+})
+
+test('a preset is sent at once; Custom sends nothing until Set, then closes and stays chosen', async () => {
+  const calls = server()
+  renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
+  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '7d' } }))
+
+  await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
+  expect(within(group()).getByRole('radio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true')
+  const date = screen.getByLabelText('Online until')
+  // Picking a date sends nothing; only Set does, and it sends the whole days to that date.
+  fireEvent.change(date, { target: { value: isoDay(new Date(Date.now() + 45 * DAY)) } })
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+  await userEvent.click(screen.getByRole('button', { name: 'Set' }))
+  await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '45d' } }))
+  await waitFor(() => expect(screen.queryByLabelText('Online until')).not.toBeInTheDocument())
+})
+
+test('a refused choice snaps back to the drop’s own and says why', async () => {
+  server(403)
+  renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
+  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Only the owner or an admin can shorten it.')
+  await waitFor(() => expect(within(group()).getByRole('radio', { name: '1 month' })).toHaveAttribute('aria-checked', 'true'))
+  expect(within(group()).getByRole('radio', { name: '1 week' })).toHaveAttribute('aria-checked', 'false')
+})
+
+test('an editor sees the choices that end sooner dimmed, and sending them is not offered', async () => {
+  const calls = server()
+  renderApp(<Availability drop={{ ...drop, role: 'editor' }} rules={rules} owner={false} headingId="h" />)
+  // 20 days are left: 1 day and 1 week end sooner, 1 month and Forever later.
+  expect(within(group()).queryByRole('radio', { name: '3 months' })).not.toBeInTheDocument()
+  for (const name of ['1 day', '1 week']) expect(within(group()).getByRole('radio', { name })).toHaveAttribute('aria-disabled', 'true')
+  for (const name of ['1 month', 'Forever']) expect(within(group()).getByRole('radio', { name })).not.toHaveAttribute('aria-disabled')
+  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
+  await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
+  expect(screen.getByLabelText('Online until')).toHaveAttribute('min', isoDay(end))
+})
+
+test('the arrow keys move the choice and skip the dimmed ones', async () => {
+  const calls = server()
+  renderApp(<Availability drop={{ ...drop, role: 'editor' }} rules={rules} owner={false} headingId="h" />)
+  within(group()).getByRole('radio', { name: '1 month' }).focus()
+  await userEvent.keyboard('{ArrowRight}')
+  await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: 'forever' } }))
+  expect(within(group()).getByRole('radio', { name: 'Forever' })).toHaveFocus()
+})

@@ -86,3 +86,8 @@ const grouped = new Intl.NumberFormat('en-US')
 export function formatCount(n: number, noun: string): string {
   return `${grouped.format(n)} ${noun}${n === 1 ? '' : 's'}`
 }
+
+/** titleCountName is the words a title and its count are read as, "Drops, 12", with an optional tail; ui/TitleCount draws them. */
+export function titleCountName(title: string, count: number, tail = ''): string {
+  return `${title}, ${count.toLocaleString('en-GB')}${tail}`
+}

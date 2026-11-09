@@ -1,9 +1,10 @@
-import { ExternalLink, RotateCw } from 'lucide-react'
+import { Copy, ExternalLink, RotateCw } from 'lucide-react'
 import { useState, type RefObject } from 'react'
 import type { Drop, Version } from '../../api/types'
 import { cn } from '../ui/cn'
 import Button from '../ui/Button'
 import DropPicture from '../ui/DropPicture'
+import Tooltip from '../ui/Tooltip'
 
 export type Width = 'desktop' | 'tablet' | 'phone'
 
@@ -21,8 +22,10 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * script inside it and starts its handshake on every load. While a spot is being picked, a hint over
  * the frame says how to pick and how to stop (design 2026-10-24 section 16).
  */
-export default function Stage({ drop, width, preview, onBackToLive, frameRef, onFrameLoad, commenting = false, at }: {
+export default function Stage({ drop, width, preview, onBackToLive, onCopy, frameRef, onFrameLoad, commenting = false, at }: {
   drop: Drop
+  /** onCopy copies the address the bar shows: the drop's, a page of it, or a version's preview. */
+  onCopy: (url: string) => void
   width: Width
   preview: Version | null
   onBackToLive: () => void
@@ -46,11 +49,22 @@ export default function Stage({ drop, width, preview, onBackToLive, frameRef, on
           </Button>
         </div>
       )}
+      {/* The address bar: Reload outside on the left, as a browser's is; Copy address inside the box,
+          on its right, so it copies what the box shows. */}
       <div className="flex items-center gap-2 border-b bg-card px-3 py-1.5">
-        <span className="min-w-0 flex-1 truncate rounded-sm border bg-subtle px-2.5 py-1 font-mono text-xs text-muted-foreground">{url}</span>
-        <Button variant="ghost" size="icon" aria-label="Reload" onClick={() => setNonce((n) => n + 1)} disabled={!framable}>
-          <RotateCw aria-hidden="true" />
-        </Button>
+        <Tooltip label="Reload">
+          <Button variant="ghost" size="icon" aria-label="Reload" onClick={() => setNonce((n) => n + 1)} disabled={!framable}>
+            <RotateCw aria-hidden="true" />
+          </Button>
+        </Tooltip>
+        <div className="flex min-w-0 flex-1 items-center rounded-sm border bg-subtle py-0.5 pr-0.5 pl-2.5">
+          <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{url}</span>
+          <Tooltip label="Copy address">
+            <button type="button" aria-label="Copy address" onClick={() => onCopy(url)} className="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-3.5">
+              <Copy aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </div>
       </div>
       <div className="flex min-h-0 flex-1 justify-center overflow-auto p-4">
         <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm', widths[width])}>

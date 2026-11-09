@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleCheck, MapPin, MapPinOff, MessageSquareDiff, Terminal } from 'lucide-react'
+import { ChevronsDownUp, CircleCheck, MapPinOff, MessageSquareDiff, Reply, Terminal, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
-import { relative } from '../../lib/expiry'
+import { agoCompact, relative } from '../../lib/expiry'
 import { canEdit } from '../../lib/roles'
 import { cn } from '../ui/cn'
+import { Pin, PinButton } from '../ui/Pin'
 import Tooltip from '../ui/Tooltip'
 import { withMentions } from './useMentions'
 
@@ -19,17 +20,28 @@ const bodyOf = (c: Comment) =>
     </Tooltip>
   ))
 
+// The action icons (Fold, Delete, Reply, Resolve) hide until the card is hovered or holds the focus,
+// by opacity so they keep their place and stay in the tab order: tabbing to one shows them all. A
+// highlighted comment shows them too, and on a touch screen, with no hover, they always show. Only a
+// resolved change request's check stays in sight, since it says the comment's state.
+const hidden =
+  'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
+const iconButton = 'grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-4'
+
 /**
- * CommentCard is one top-level comment in the Overview's thread (design 2026-10-24 section 3.1): the
- * author and the time, a check at the top right that resolves it, the text, the replies indented
- * under it, and Reply and Delete. A resolved comment folds to one line where it was, with who
+ * CommentCard is one top-level comment in the Overview's thread (design components/drop-viewer.md,
+ * Comments; variation A of explorations/comments-explorations.html): the pin when it has one, the
+ * author, a dot and the compact time, the Change request tag at the top right, the text, the replies
+ * indented under it, and the action icons at the bottom right: Fold on an opened resolved comment,
+ * Delete, Reply and the Resolve check. A resolved comment folds to one line where it was, with who
  * resolved it, and a click opens it again. The check is offered where the server would allow it, the
  * author and anyone who may edit the drop; anyone else sees a plain mark on a resolved comment and
  * nothing on an open one.
  *
- * The check stays the same element in both states, at the end of the card's first row, so a keyboard
- * user who resolves a comment keeps the focus on it, now named Reopen. It is never disabled while a
- * request runs, since disabling a focused button drops the focus; a second press waits instead.
+ * The check ends the action row on an open card and the one row of a folded one, so resolving moves it
+ * to a new element; a keyboard user who resolves a comment gets the focus back on it, now named Reopen.
+ * It is never disabled while a request runs, since disabling a focused button drops the focus; a
+ * second press waits instead.
  *
  * highlight is the comment a notification opened: it is opened if it was folded, scrolled into view
  * and given the focus, on its check or, for a reader who may not resolve, on Reply. The card does this
@@ -66,7 +78,9 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   const [opened, setOpened] = useState(highlight)
   const moderator = canEdit(drop, me)
   const mayResolve = moderator || c.author.id === me.id
-  const mayDelete = (x: Comment) => moderator || x.author.id === me.id
+  // Deleting is the author's or an admin's alone, as the server decides: the owner and editors
+  // moderate by resolving, never by removing someone else's words.
+  const mayDelete = (x: Comment) => x.author.id === me.id || me.admin
   const isResolved = c.resolved !== null
   const folded = isResolved && !opened
   const who = nameOf(c.author)
@@ -81,6 +95,15 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     if (isResolved !== seen.isResolved) setOpened(false)
   }
 
+  // Resolving or reopening re-renders the check in the other row; the focus follows it there.
+  const refocus = useRef(false)
+  useEffect(() => {
+    if (refocus.current) {
+      refocus.current = false
+      checkRef.current?.focus()
+    }
+  }, [isResolved])
+
   const openResolved = isResolved && opened
   useEffect(() => {
     onOpenChange?.(openResolved)
@@ -92,132 +115,166 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     ;(checkRef.current ?? replyRef.current)?.focus({ preventScroll: true })
   }, [highlight, highlightKey])
 
+  const resolvedState = isResolved && c.changeRequest
   const check = !c.changeRequest ? null : mayResolve ? (
-    <button
-      ref={checkRef}
-      type="button"
-      aria-label={`${isResolved ? 'Reopen' : 'Resolve'} ${who}'s comment`}
-      aria-busy={resolve.isPending}
-      onClick={() => {
-        if (!resolve.isPending) resolve.mutate({ id: c.id, resolved: !isResolved })
-      }}
-      className={cn('-my-1 grid size-7 shrink-0 place-items-center rounded-sm hover:bg-muted focus-ring', isResolved ? 'text-success' : 'text-muted-foreground hover:text-success')}
-    >
-      <CircleCheck aria-hidden="true" className={cn('size-4', isResolved && 'fill-success-soft')} />
-    </button>
+    <Tooltip label={isResolved ? 'Reopen' : 'Resolve'}>
+      <button
+        ref={checkRef}
+        type="button"
+        aria-label={`${isResolved ? 'Reopen' : 'Resolve'} ${who}'s comment`}
+        aria-busy={resolve.isPending}
+        onClick={() => {
+          if (resolve.isPending) return
+          refocus.current = document.activeElement === checkRef.current
+          resolve.mutate({ id: c.id, resolved: !isResolved })
+        }}
+        // A resolved check stays in sight: it says the comment's state. Resolve hides with the rest.
+        className={cn(iconButton, isResolved ? 'text-success hover:text-success' : cn('hover:text-success', hidden))}
+      >
+        <CircleCheck aria-hidden="true" className={cn(isResolved && 'fill-success-soft')} />
+      </button>
+    </Tooltip>
   ) : isResolved ? (
-    <span role="img" aria-label="Resolved" className="grid size-7 shrink-0 place-items-center text-success">
-      <CircleCheck aria-hidden="true" className="size-4 fill-success-soft" />
-    </span>
+    <Tooltip label="Resolved">
+      <span role="img" aria-label="Resolved" className="grid size-7 shrink-0 place-items-center text-success">
+        <CircleCheck aria-hidden="true" className="size-4 fill-success-soft" />
+      </span>
+    </Tooltip>
   ) : null
 
-  const resolvedBy = c.resolved && <span className="shrink-0 text-xs font-semibold text-success">Resolved by {nameOf(c.resolved.by)}</span>
   const via = (x: Comment) =>
     x.via && (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emph-soft px-1.5 text-[11px] font-semibold text-emph">
+      <span className="inline-flex items-center gap-1 rounded-full bg-emph-soft px-1.5 text-[11px] leading-4 font-semibold text-emph">
         <Terminal aria-hidden="true" className="size-3" />
         via {x.via}
       </span>
     )
   const tag = c.changeRequest && (
-    <span className="inline-flex items-center gap-1 rounded-full bg-warning-soft px-1.5 text-[11px] font-semibold text-warning">
+    <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-1.5 text-[11px] leading-4 font-semibold whitespace-nowrap text-warning">
       <MessageSquareDiff aria-hidden="true" className="size-3" />
       Change request
     </span>
   )
-  const chip =
-    pin &&
-    (pin.onShow ? (
-      <button type="button" aria-label={`Show pin ${pin.number} on the page`} onClick={pin.onShow} className="inline-flex items-center gap-0.5 rounded-full bg-emph-soft px-1.5 text-[11px] font-semibold text-emph hover:bg-emph-line focus-ring">
-        <MapPin aria-hidden="true" className="size-3" />
-        {pin.number}
-      </button>
+  // The pin is the page's own shape and number, so a comment matches its spot by eye; resolved, it
+  // turns grey with a check. It shows the spot on the page when it can, and is a plain mark otherwise.
+  const pinMark = (live: boolean) => {
+    if (!pin) return null
+    const state = isResolved ? 'resolved' : 'open'
+    const face = isResolved ? '✓' : pin.number
+    return live && pin.onShow ? (
+      <Tooltip label="Show on the page">
+        <PinButton state={state} aria-label={`Show pin ${pin.number} on the page`} onClick={pin.onShow} className="-mt-[3px]">
+          {face}
+        </PinButton>
+      </Tooltip>
     ) : (
-      <span role="img" aria-label={`Pin ${pin.number}`} className="inline-flex items-center gap-0.5 rounded-full bg-muted px-1.5 text-[11px] font-semibold text-muted-foreground">
-        <MapPin aria-hidden="true" className="size-3" />
-        <span aria-hidden="true">{pin.number}</span>
+      <Pin label={`Pin ${pin.number}${isResolved ? ', resolved' : ''}`} state={state} className={live ? '-mt-[3px]' : undefined}>
+        {face}
+      </Pin>
+    )
+  }
+  // The time is compact on screen, "2h", the words for a screen reader, and the full date and time on hover.
+  const time = (x: Comment) => {
+    const at = new Date(x.createdAt)
+    return (
+      <time dateTime={x.createdAt} title={at.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} className="text-xs leading-[18px] whitespace-nowrap text-muted-foreground tabular-nums">
+        <span aria-hidden="true">{agoCompact(at)}</span>
+        <span className="sr-only">{relative(new Date(), at)}</span>
+      </time>
+    )
+  }
+  const byline = (x: Comment) => (
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
+      <span className="text-label leading-[18px] font-semibold">{nameOf(x.author)}</span>
+      <span aria-hidden="true" className="text-xs text-muted-foreground">
+        ·
       </span>
-    ))
-  const line = (x: Comment, extra?: ReactNode) => (
-    <p className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-      <span>{nameOf(x.author)}, {relative(new Date(), new Date(x.createdAt))}</span>
+      {time(x)}
       {via(x)}
-      {extra}
-    </p>
+    </span>
   )
   const deleteButton = (x: Comment) =>
     mayDelete(x) && (
-      <button type="button" aria-label={`Delete comment by ${x.author.email}`} className="text-xs text-danger underline" disabled={del.isPending} onClick={() => del.mutate(x.id)}>
-        Delete
-      </button>
+      <Tooltip label="Delete">
+        <button type="button" aria-label={`Delete comment by ${x.author.email}`} disabled={del.isPending} onClick={() => del.mutate(x.id)} className={cn(iconButton, 'hover:bg-danger-soft hover:text-danger', hidden)}>
+          <Trash2 aria-hidden="true" />
+        </button>
+      </Tooltip>
     )
+
+  if (folded) {
+    return (
+      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-md border border-dashed px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
+        {/* One row, ending in the check, the same element as when it is open, so it is never remounted. */}
+        <div className="flex items-center gap-2">
+          {/* The visible words are the accessible name, with what a click does said first for screen
+              readers, so a voice user can say what they see. */}
+          <button type="button" onClick={() => setOpened(true)} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-ring">
+            {/* Decorative here: the button names the comment, and the open card names its pin. */}
+            {pin && <span aria-hidden="true">{pinMark(false)}</span>}
+            <span className="sr-only">Open resolved comment:</span>{' '}
+            <span className="shrink-0 text-label font-semibold">{who}</span>{' '}
+            <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
+              <span>Resolved by {c.resolved && nameOf(c.resolved.by)}</span> · {c.body}
+            </span>
+          </button>
+          {check}
+        </div>
+        {(resolve.isError || del.isError) && <p role="alert" className="mt-1 text-sm text-danger">{detailOf(resolve.error ?? del.error)}</p>}
+      </li>
+    )
+  }
 
   return (
     <li
       ref={li}
       data-comment-id={c.id}
       data-highlight={highlight}
-      className={cn('rounded-md border text-sm', folded ? 'border-dashed px-3 py-1.5' : 'bg-subtle p-3', !folded && isResolved && 'border-dashed', highlight && 'ring-2 ring-ring')}
+      className={cn('group/cm rounded-md border bg-subtle p-3 text-sm', resolvedState && 'border-dashed', highlight && 'ring-2 ring-ring')}
     >
-      {/* One row in both states, ending in the check, so the check is never remounted. */}
-      <div className="flex items-start gap-2">
-        {folded ? (
-          // The visible words are the accessible name, with what a click does said first for screen
-          // readers, so a voice user can say what they see.
-          <button type="button" onClick={() => setOpened(true)} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-ring">
-            <span className="sr-only">Open resolved comment:</span>{' '}
-            <span className="shrink-0 font-semibold">{who}</span>{' '}
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{c.body}</span>{' '}
-            {resolvedBy}
-          </button>
-        ) : (
-          <div className="min-w-0 flex-1">
-            {line(
-              c,
-              <>
-                {tag}
-                {chip}
-              </>,
-            )}
-            {resolvedBy}
-          </div>
+      <div className="mb-1 flex items-start gap-2">
+        {pinMark(true)}
+        <div className="min-w-0 flex-1">
+          {byline(c)}
+          {c.resolved && <span className="block text-xs font-semibold text-success">Resolved by {nameOf(c.resolved.by)}</span>}
+        </div>
+        {tag}
+      </div>
+      <p className="whitespace-pre-wrap break-words">{bodyOf(c)}</p>
+      {pin?.gone && (
+        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <MapPinOff aria-hidden="true" className="size-3.5" />
+          Its spot is no longer on the page.
+        </p>
+      )}
+      <div className="mt-1 -mr-1 -mb-1 flex items-center justify-end gap-0.5">
+        {isResolved && (
+          <Tooltip label="Fold">
+            <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={cn(iconButton, hidden)}>
+              <ChevronsDownUp aria-hidden="true" />
+            </button>
+          </Tooltip>
         )}
+        {deleteButton(c)}
+        <Tooltip label="Reply">
+          <button ref={replyRef} type="button" aria-label={`Reply to ${who}`} aria-expanded={replyBox != null} onClick={onReply} className={cn(iconButton, hidden)}>
+            <Reply aria-hidden="true" />
+          </button>
+        </Tooltip>
         {check}
       </div>
-      {!folded && (
-        <>
-          <p className="whitespace-pre-wrap break-words">{bodyOf(c)}</p>
-          {pin?.gone && (
-            <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-              <MapPinOff aria-hidden="true" className="size-3.5" />
-              Its spot is no longer on the page.
-            </p>
-          )}
-          <div className="mt-1 flex flex-wrap items-center gap-3">
-            <button ref={replyRef} type="button" aria-label={`Reply to ${who}`} aria-expanded={replyBox != null} className="rounded-sm text-xs font-semibold text-brand underline underline-offset-[3px] focus-ring" onClick={onReply}>
-              Reply
-            </button>
-            {deleteButton(c)}
-            {isResolved && (
-              <button type="button" className="rounded-sm text-xs font-semibold text-muted-foreground focus-ring" onClick={() => setOpened(false)}>
-                Fold
-              </button>
-            )}
-          </div>
-          {c.replies.length > 0 && (
-            <ul aria-label="Replies" className="mt-2 space-y-2 border-l-2 border-border pl-3">
-              {c.replies.map((r) => (
-                <li key={r.id}>
-                  {line(r)}
-                  <p className="whitespace-pre-wrap break-words">{bodyOf(r)}</p>
-                  <div className="mt-1">{deleteButton(r)}</div>
-                </li>
-              ))}
-            </ul>
-          )}
-          {replyBox}
-        </>
+      {c.replies.length > 0 && (
+        <ul aria-label="Replies" className="mt-2 space-y-2.5 border-l-2 border-border pl-3">
+          {c.replies.map((r) => (
+            <li key={r.id}>
+              <div className="mb-0.5">{byline(r)}</div>
+              <p className="whitespace-pre-wrap break-words">{bodyOf(r)}</p>
+              {mayDelete(r) && <div className="-mr-1 -mb-1 flex justify-end">{deleteButton(r)}</div>}
+            </li>
+          ))}
+        </ul>
       )}
+      {replyBox}
       {(resolve.isError || del.isError) && <p role="alert" className="mt-1 text-sm text-danger">{detailOf(resolve.error ?? del.error)}</p>}
     </li>
   )

@@ -2,14 +2,16 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEven
 import { detailOf } from '../../api/client'
 import { useAddComment, useComments, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
-import { byteLength } from '../../lib/format'
-import { MapPin, X } from 'lucide-react'
+import { byteLength, titleCountName } from '../../lib/format'
+import { ArrowUp, X } from 'lucide-react'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
+import PinGlyph from './PinGlyph'
 import Tooltip from '../ui/Tooltip'
 import ChangeRequestToggle from './ChangeRequestToggle'
 import CommentCard from './CommentCard'
 import { useMentions } from './useMentions'
+import TitleCount from '../ui/TitleCount'
 import type { Located, PinSpec } from '../viewer/usePinBridge'
 
 /**
@@ -57,11 +59,16 @@ export type BoxPin = {
  * says so. The cap is only advisory here, and deliberately so: the server enforces it, and while the
  * instance settings are still loading this form refuses nothing on their behalf.
  *
- * boxPin, given in the viewer on a drop with a website, puts a pin icon in the comment box's bottom
- * right corner (design 2026-10-24 section 16): grey while off, purple (--emph) while picking a spot,
- * and faded, with a tooltip saying why, when the drop cannot take comments on the page. An attached
- * spot takes the icon's place as a green chip naming it, with a × that drops it; the box takes the
- * focus, and the spot is posted with the comment.
+ * The box is the text and, under a subtle rule, its tools: Change request and Pin to page on the
+ * left, Post (an arrow up) on the right (design components/drop-viewer.md, Comments 8). Empty and
+ * unfocused it is one line with the tools folded away; focus opens it, animated, and it stays open
+ * while it holds words, a change request, a spot or a pick under way.
+ *
+ * boxPin, given in the viewer on a drop with a website, is Pin to page (design 2026-10-24 section 16):
+ * the page pin as a line icon, muted while off like Change request, teal on hover, filled teal with no
+ * background while picking a spot, and faded, with a tooltip saying why, when the drop cannot take
+ * comments on the page. An attached spot takes its place as a green chip naming it, with a × that
+ * drops it; the box takes the focus, and the spot is posted with the comment.
  *
  * The change-request icon beside it makes the comment a change request (section 15), off again after each post.
  *
@@ -111,6 +118,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   const [body, setBody] = useState('')
   const mentions = useMentions(drop.slug, box, body, setBody)
   const [changeRequest, setChangeRequest] = useState(false)
+  const [focused, setFocused] = useState(false)
   const clearBox = () => {
     setBody('')
     setChangeRequest(false)
@@ -182,6 +190,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   const max = instance.data?.social.maxCommentBytes
   // Trimmed before it is counted, because the server trims before it counts.
   const text = body.trim()
+  // Open while it has focus or holds anything to post: words, a change request, a spot or a pick under way.
+  const expanded = focused || body !== '' || changeRequest || !!boxPin?.attachment || boxPin?.state === 'picking'
   const tooLong = max !== undefined && byteLength(text) > max
 
   function submit(e: FormEvent) {
@@ -203,8 +213,9 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   return (
     <section aria-labelledby={`${id}-heading`} className="space-y-3">
       <div className="flex flex-wrap items-baseline gap-2">
-        <h2 id={`${id}-heading`} className="text-sm font-semibold">
-          Comments · {drop.social.comments}
+        {/* The same "title | count" as every heading with a count (ui/TitleCount). */}
+        <h2 id={`${id}-heading`} aria-label={titleCountName('Comments', drop.social.comments)} className="text-sm font-semibold">
+          <TitleCount title="Comments" count={drop.social.comments} />
         </h2>
       </div>
       {aboveList}
@@ -235,7 +246,16 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
       )}
       <form onSubmit={submit} className="space-y-2">
         <label htmlFor={`${id}-body`} className="block text-sm font-medium">Add a comment</label>
-        <div className="relative max-w-xl">
+        {/* One box: the text, then under a subtle rule its tools on the left (Change request, Pin to
+            page) and Post on the right. Empty and unfocused it is one line with the tools folded away;
+            it opens, animated, on focus, and stays open while it holds anything to post. */}
+        <div
+          onFocus={() => setFocused(true)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+          }}
+          className="relative max-w-xl rounded-sm border border-input bg-card hover:border-input-hover has-[textarea:focus-visible]:outline-2 has-[textarea:focus-visible]:outline-offset-2 has-[textarea:focus-visible]:outline-ring"
+        >
           <textarea
             id={`${id}-body`}
             ref={box}
@@ -246,60 +266,75 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             onKeyDown={mentions.onKeyDown}
             // While the @ list is up, Esc closes it and leaves the viewer open.
             data-escape-stays={mentions.open || undefined}
-            rows={3}
-            className={cn('block w-full rounded-sm border border-input bg-card px-3 py-2 text-sm hover:border-input-hover focus-ring', boxPin?.attachment ? 'pb-10' : boxPin ? 'pr-[4.5rem]' : 'pr-10')}
-          />
-          <div className="absolute right-1.5 bottom-1.5 flex max-w-[calc(100%-0.75rem)] items-center gap-0.5">
-            <ChangeRequestToggle pressed={changeRequest} onToggle={() => setChangeRequest(!changeRequest)} />
-            {boxPin?.attachment ? (
-              <span className="inline-flex h-7 min-w-0 items-center gap-1 rounded-full bg-success-soft pr-1 pl-2 text-xs font-semibold text-success">
-                <MapPin aria-hidden="true" className="size-3.5 shrink-0 fill-success-soft" />
-                <span className="sr-only">Pinned to</span> <span className="truncate">{boxPin.attachment.label}</span>
-                <button
-                  type="button"
-                  aria-label="Remove the spot"
-                  onClick={() => {
-                    boxPin.onClear()
-                    box.current?.focus()
-                  }}
-                  className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-success-line focus-ring"
-                >
-                  <X aria-hidden="true" className="size-3" />
-                </button>
-              </span>
-            ) : (
-              boxPin && (
-                <Tooltip label={boxPin.unavailable ?? (boxPin.state === 'picking' ? 'Stop picking' : 'Pin to page')}>
-                  <button
-                    type="button"
-                    aria-label="Pin to page"
-                    aria-pressed={boxPin.state === 'picking'}
-                    aria-disabled={boxPin.unavailable !== null}
-                    data-state={boxPin.state}
-                    onClick={() => boxPin.unavailable === null && boxPin.onClick()}
-                    className={cn(
-                      'grid size-7 shrink-0 place-items-center rounded-sm focus-ring',
-                      boxPin.unavailable !== null
-                        ? 'cursor-not-allowed text-muted-foreground opacity-40'
-                        : boxPin.state === 'picking'
-                          ? 'bg-emph-soft text-emph'
-                          : 'text-muted-foreground hover:bg-emph-soft hover:text-emph',
-                    )}
-                  >
-                    <MapPin aria-hidden="true" className="size-4" />
-                  </button>
-                </Tooltip>
-              )
+            rows={expanded ? 3 : 1}
+            placeholder="Write a comment"
+            className={cn(
+              'block w-full resize-none rounded-sm bg-transparent px-3 py-2 text-sm leading-5 outline-none placeholder:text-muted-foreground',
+              'transition-[height] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none',
+              expanded ? 'h-[76px]' : 'h-9',
             )}
+          />
+          {/* The tools fold away with a grid row from 0fr to 1fr, so the open box grows rather than jumps;
+              folded, they are inert, out of the tab order. */}
+          <div className={cn('grid transition-[grid-template-rows] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none', expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
+            <div className="min-h-0 overflow-hidden" inert={!expanded}>
+              <div className="flex items-center gap-0.5 border-t border-border/70 px-1.5 py-1">
+                <ChangeRequestToggle pressed={changeRequest} onToggle={() => setChangeRequest(!changeRequest)} />
+                {boxPin?.attachment ? (
+                  <span className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full bg-success-soft pr-1 pl-1.5 text-xs font-semibold text-success">
+                    {/* A spot already picked: the teardrop filled, with a dot. */}
+                    <PinGlyph filled mark="dot" className="size-4 shrink-0 text-brand" />
+                    <span className="sr-only">Pinned to</span> <span className="truncate">{boxPin.attachment.label}</span>
+                    <button
+                      type="button"
+                      aria-label="Remove the spot"
+                      onClick={() => {
+                        boxPin.onClear()
+                        box.current?.focus()
+                      }}
+                      className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-success-line focus-ring"
+                    >
+                      <X aria-hidden="true" className="size-3" />
+                    </button>
+                  </span>
+                ) : (
+                  boxPin && (
+                    <Tooltip label={boxPin.unavailable ?? (boxPin.state === 'picking' ? 'Stop picking' : 'Pin to page')}>
+                      {/* The page's pin as a line icon, muted like Change request at rest, teal on hover,
+                          and filled teal with no background while picking; faded when unavailable. */}
+                      <button
+                        type="button"
+                        aria-label="Pin to page"
+                        aria-pressed={boxPin.state === 'picking'}
+                        aria-disabled={boxPin.unavailable !== null}
+                        data-state={boxPin.state}
+                        onClick={() => boxPin.unavailable === null && boxPin.onClick()}
+                        className={cn(
+                          'grid size-7 shrink-0 place-items-center rounded-sm focus-ring',
+                          boxPin.unavailable !== null
+                            ? 'cursor-not-allowed text-muted-foreground opacity-50'
+                            : boxPin.state === 'picking'
+                              ? 'text-brand'
+                              : 'text-muted-foreground hover:bg-accent-soft hover:text-brand',
+                        )}
+                      >
+                        <PinGlyph filled={boxPin.state === 'picking'} />
+                      </button>
+                    </Tooltip>
+                  )
+                )}
+                <Tooltip label="Post">
+                  <Button type="submit" size="icon-sm" aria-label="Post" disabled={add.isPending || text === '' || tooLong} className="ml-auto">
+                    <ArrowUp aria-hidden="true" />
+                  </Button>
+                </Tooltip>
+              </div>
+            </div>
           </div>
           {mentions.list}
         </div>
         {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
         {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
-        {/* Post ends the box, under its right edge, where writing ends (design system 1.22.0). */}
-        <div className="flex max-w-xl justify-end">
-          <Button type="submit" disabled={add.isPending || text === '' || tooLong}>Post</Button>
-        </div>
       </form>
     </section>
   )
@@ -352,9 +387,18 @@ function ReplyBox({ slug, parent, who, max, onClose }: { slug: string; parent: C
       </div>
       {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
       {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
-      <div className="flex max-w-xl justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={close}>Cancel</Button>
-        <Button type="submit" size="sm" disabled={add.isPending || text === '' || tooLong}>Post reply</Button>
+      {/* Cancel and Post reply as icons, in that order, under the box's right edge. */}
+      <div className="flex max-w-xl justify-end gap-1.5">
+        <Tooltip label="Cancel">
+          <Button variant="ghost" size="icon-sm" aria-label="Cancel" onClick={close}>
+            <X aria-hidden="true" />
+          </Button>
+        </Tooltip>
+        <Tooltip label="Post reply">
+          <Button type="submit" size="icon-sm" aria-label="Post reply" disabled={add.isPending || text === '' || tooLong}>
+            <ArrowUp aria-hidden="true" />
+          </Button>
+        </Tooltip>
       </div>
     </form>
   )

@@ -9,10 +9,12 @@ import Tooltip from '../ui/Tooltip'
  */
 export default function ChangeRequestToggle({ pressed, onToggle }: { pressed: boolean; onToggle: () => void }) {
   return (
-    <Tooltip label={pressed ? 'This is a change request' : 'Request a change'}>
+    // Named for what it makes, "Change request", the same words as the tag on the comment; pressed or
+    // not says whether this one will be.
+    <Tooltip label="Change request">
       <button
         type="button"
-        aria-label="Request a change"
+        aria-label="Change request"
         aria-pressed={pressed}
         onClick={onToggle}
         className={cn('grid size-7 place-items-center rounded-sm focus-ring', pressed ? 'bg-warning-soft text-warning' : 'text-muted-foreground hover:bg-warning-soft hover:text-warning')}

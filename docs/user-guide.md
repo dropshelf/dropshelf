@@ -106,7 +106,7 @@ an expiry is immediately available to anyone.
 ### Choosing how long it lives
 
 The fieldset is **"Keep the drop for"**, and its chips are the instance's own presets, by default
-**1 day**, **7 days**, **30 days** and **90 days**, plus **Custom** and, where the instance allows
+**1 day**, **7 days** and **30 days**, plus **Custom** and, where the instance allows
 it, **Forever**. Each chip is a real radio button, so arrow keys move between them.
 
 - **A preset or Custom** sets a number of days. Choosing **Custom** opens a **Days** field bounded by
@@ -339,7 +339,7 @@ everyone the drop is shared with, on either setting, each with a role:
 - A **Viewer** can open a restricted drop. On a public drop a viewer gets nothing new, but stays on
   the list, so restricting the drop later keeps them.
 - An **Editor** can also upload new versions, publish any kept one, rename the drop, keep it longer,
-  delete other members' comments and manage its data. An editor cannot change who can see it, add
+  resolve change requests and manage its data. An editor cannot change who can see it, add
   people, delete it, or shorten its retention, since an earlier end would delete it sooner. An editor's uploads count against your storage, because it is your
   drop.
 
@@ -391,8 +391,9 @@ trimmed, which is what the server stores. A
 comment is plain text and nothing interprets it: line breaks and tabs are kept, and other characters
 that do nothing a reader can see are refused.
 
-**Delete** appears on a comment you wrote, and on every comment under a drop of yours; an admin sees
-it on every comment anywhere. That is the same rule the server applies, so a Delete on screen is
+**Delete** appears only on a comment you wrote; an admin sees it on every comment anywhere. The
+drop's owner and its editors resolve change requests but cannot delete other people's comments.
+Deleting a comment also deletes the replies under it. That is the same rule the server applies, so a Delete on screen is
 never one that would be refused. A deleted comment is gone rather than hidden.
 
 When your instance lets drops accept files, the owner, an editor and an admin also see a **Files**

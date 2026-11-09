@@ -167,10 +167,9 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     return () => clearTimeout(t)
   }, [where, comment, loaded, tab, location.key])
 
-  async function copy() {
-    if (!drop.data) return
+  async function copy(url: string) {
     try {
-      await navigator.clipboard.writeText(drop.data.url)
+      await navigator.clipboard.writeText(url)
       toast.show('Address copied')
     } catch {
       toast.show('Copy did not work')
@@ -279,7 +278,6 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                 onWidth={setWidth}
                 panel={panel}
                 onPanel={() => setPanel(!panel)}
-                onCopy={() => void copy()}
                 onClose={close}
                 onGo={go}
               />
@@ -289,6 +287,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                   width={width}
                   preview={preview}
                   onBackToLive={() => setPreview(null)}
+                  onCopy={(url) => void copy(url)}
                   frameRef={frame}
                   onFrameLoad={comments.onFrameLoad}
                   commenting={comments.picking}

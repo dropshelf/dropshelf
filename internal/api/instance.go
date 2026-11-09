@@ -104,7 +104,7 @@ type DeployRulesRepr struct {
 
 type RetentionRulesRepr struct {
 	Default      string   `json:"default"`   // e.g. 7d
-	Presets      []string `json:"presets"`   // e.g. [1d 7d 30d 90d]
+	Presets      []string `json:"presets"`   // e.g. [1d 7d 30d]
 	MaxCustom    string   `json:"maxCustom"` // e.g. 365d
 	AllowForever bool     `json:"allowForever"`
 }

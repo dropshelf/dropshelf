@@ -125,18 +125,19 @@ test('a member who may delete nothing but their own is offered exactly that', as
   expect(screen.queryByRole('button', { name: 'Delete comment by zed@example.com' })).not.toBeInTheDocument()
 })
 
-test("the drop's owner is offered the delete on somebody else's comment", async () => {
+// Only the author and admins delete a comment: the owner and editors moderate by resolving.
+test("the drop's owner is not offered the delete on somebody else's comment", async () => {
   server()
   renderApp(<Comments drop={{ ...drop, role: 'owner' }} me={{ ...me, id: 'A', email: 'ada@example.com' }} />)
   await screen.findByText('Theirs')
-  expect(screen.getByRole('button', { name: 'Delete comment by zed@example.com' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Delete comment by zed@example.com' })).not.toBeInTheDocument()
 })
 
-test("an editor is offered the delete on somebody else's comment", async () => {
+test("an editor is not offered the delete on somebody else's comment", async () => {
   server()
   renderApp(<Comments drop={{ ...drop, role: 'editor' }} me={me} />)
   await screen.findByText('Theirs')
-  expect(screen.getByRole('button', { name: 'Delete comment by zed@example.com' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Delete comment by zed@example.com' })).not.toBeInTheDocument()
 })
 
 test("an admin is offered the delete on somebody else's comment", async () => {
@@ -257,7 +258,7 @@ test('Escape and Cancel close the reply box without posting', async () => {
 test('the heading counts comments and says nothing about how many are unresolved', async () => {
   server()
   renderApp(<Comments drop={{ ...drop, social: { ...drop.social, comments: 6, openChangeRequests: 4 } }} me={me} />)
-  expect(screen.getByRole('heading', { name: /Comments · 6/ })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Comments, 6' })).toBeInTheDocument()
   expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
 })
 
@@ -396,7 +397,7 @@ test('a resolved pin is drawn only while its comment is open, highlighted or not
   const pins = threadPins('/')
   renderApp(<Comments drop={drop} me={me} pins={pins} highlight="C3" />)
   await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(done, true)]))
-  await userEvent.click(await screen.findByRole('button', { name: 'Fold' }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Fold / }))
   await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here)]))
 })
 
@@ -426,11 +427,11 @@ test('pins of comments past the first page are drawn without Load more', async (
   await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(later)]))
 })
 
-test('Request a change makes the next comment a change request, and is off again after posting', async () => {
+test('Change request makes the next comment a change request, and is off again after posting', async () => {
   const calls = server()
   renderApp(<Comments drop={drop} me={me} />)
   await screen.findByText('Theirs')
-  const toggle = screen.getByRole('button', { name: 'Request a change' })
+  const toggle = screen.getByRole('button', { name: 'Change request' })
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await userEvent.click(toggle)
   expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -575,4 +576,24 @@ test('showing the thread marks this drop\'s unread comment lines read, and only 
   await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/v1/me/notifications/read')).toHaveLength(1))
   const sent = calls.find((c) => c.url === '/api/v1/me/notifications/read')!
   expect(JSON.parse(sent.body as string)).toEqual({ ids: ['N1'] })
+})
+
+// The comment box is one line while empty and unfocused, its tools folded away (inert); focus opens it,
+// and it stays open while it holds words. Post sits inside the box, at the right of the tools.
+test('the comment box opens on focus and stays open while it holds words', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  const tools = screen.getByRole('button', { name: 'Post' }).closest('[inert]')
+  expect(tools).not.toBeNull()
+  expect(box).toHaveAttribute('rows', '1')
+  await userEvent.click(box)
+  expect(box).toHaveAttribute('rows', '3')
+  expect(screen.getByRole('button', { name: 'Post' }).closest('[inert]')).toBeNull()
+  await userEvent.type(box, 'Hello')
+  box.blur()
+  expect(box).toHaveAttribute('rows', '3')
+  await userEvent.clear(box)
+  box.blur()
+  await vi.waitFor(() => expect(box).toHaveAttribute('rows', '1'))
 })

@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, EyeOff, Hourglass, Lock, Monitor, PanelRight, PenLine, Smartphone, Tablet, X } from 'lucide-react'
+import { ExternalLink, EyeOff, Hourglass, Lock, Monitor, PanelRight, PenLine, Smartphone, Tablet, X } from 'lucide-react'
 import type { Drop, User, Version } from '../../api/types'
 import { hostOf } from '../../lib/drops'
 import { shortAgo, timeBadge } from '../../lib/expiry'
@@ -16,7 +16,7 @@ import type { Width } from './Stage'
 /**
  * ViewerHeader is the viewer's 56px top row: Close, the owner chip, the address with the suffix
  * greyed, visibility and the time since the update, a status pill only when something needs
- * attention, the device widths, Copy address, Open website (the one filled button) and the panel
+ * attention, the device widths, Open website (the one filled button) and the panel
  * toggle. No previous and next buttons: the arrow keys do that.
  */
 export default function ViewerHeader({
@@ -27,7 +27,6 @@ export default function ViewerHeader({
   onWidth,
   panel,
   onPanel,
-  onCopy,
   onClose,
   onGo,
 }: {
@@ -38,7 +37,6 @@ export default function ViewerHeader({
   onWidth: (w: Width) => void
   panel: boolean
   onPanel: () => void
-  onCopy: () => void
   onClose: () => void
   onGo: (w: OpenWhere) => void
 }) {
@@ -98,11 +96,6 @@ export default function ViewerHeader({
             { value: 'phone', label: 'Phone', icon: <Smartphone aria-hidden="true" />, hideLabel: true },
           ]}
         />
-        <Tooltip label="Copy address" side="bottom">
-          <Button variant="ghost" size="icon" aria-label="Copy address" onClick={onCopy}>
-            <Copy aria-hidden="true" />
-          </Button>
-        </Tooltip>
         <a href={drop.url} target="_blank" rel="noopener noreferrer" className={cn('inline-flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-ring [&_svg]:size-4')}>
           <ExternalLink aria-hidden="true" />
           Open website

@@ -13,13 +13,14 @@ import Toolbar from '../components/drops/Toolbar'
 import { cardStateOf, type CardState, type OpenWhere } from '../components/drops/state'
 import Avatar from '../components/ui/Avatar'
 import Button from '../components/ui/Button'
+import TitleCount from '../components/ui/TitleCount'
 import { cn } from '../components/ui/cn'
 import EmptyState from '../components/ui/EmptyState'
 import { Textarea } from '../components/ui/Input'
 import * as Menu from '../components/ui/Menu'
 import { useDebounced } from '../hooks/useDebounced'
 import { useStored } from '../hooks/useStored'
-import { byteLength, formatCount } from '../lib/format'
+import { byteLength, formatCount, titleCountName } from '../lib/format'
 import { firstName } from '../lib/people'
 
 /**
@@ -452,14 +453,8 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         {/* The count sits in the heading, after a divider: on a colleague's page it is what this reader
             may see, not all they own. The heading's name says it in words, "Drops, 12 you can see". */}
-        <h2
-          id={headingId}
-          aria-label={`Drops, ${u.dropCount.toLocaleString('en-GB')}${own ? '' : ' you can see'}`}
-          className="flex items-center gap-2.5 text-xl leading-7 font-semibold"
-        >
-          Drops
-          <span aria-hidden="true" className="h-5 w-px bg-border" />
-          <span className="font-mono text-base font-medium text-muted-foreground tabular-nums">{u.dropCount.toLocaleString('en-GB')}</span>
+        <h2 id={headingId} aria-label={titleCountName('Drops', u.dropCount, own ? '' : ' you can see')} className="text-xl leading-7 font-semibold">
+          <TitleCount title="Drops" count={u.dropCount} className="gap-2.5" countClassName="text-base" />
         </h2>
         {/* No tools for a member with nothing to search or lay out. */}
         {(u.dropCount > 0 || q !== '') && (

@@ -66,8 +66,9 @@ func TestEditorRedeploysAndPublishes(t *testing.T) {
 	f.svc.Wait()
 }
 
-// TestEditorDeletesAnotherMembersComment: comment moderation is an edit.
-func TestEditorDeletesAnotherMembersComment(t *testing.T) {
+// TestEditorMayNotDeleteAnotherMembersComment: only the author and admins delete a comment; an
+// editor's moderation is resolving.
+func TestEditorMayNotDeleteAnotherMembersComment(t *testing.T) {
 	f := newFixture(t)
 	f.deployDrop(t, "alice", "talk")
 	f.users["carol"] = f.principalLike(t, "bob", "CAROL", "carol@example.com")
@@ -75,7 +76,7 @@ func TestEditorDeletesAnotherMembersComment(t *testing.T) {
 	rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/talk/comments", user: "bob", body: `{"body":"hello"}`})
 	require.Equal(t, 201, rr.Code, rr.Body.String())
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/talk/comments/" + out["id"].(string), user: "carol"})
-	require.Equal(t, 204, rr.Code, "an editor may delete another member's comment")
+	require.Equal(t, 403, rr.Code, "an editor may not delete another member's comment")
 }
 
 // TestEditorPatchWithVisibilityChangesNothing: a PATCH is all or nothing, so an editor's body that

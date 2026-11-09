@@ -8,7 +8,7 @@ export const TooltipProvider = RT.Provider
  * 120ms fade, never the only place an instruction lives. The child has to accept a ref and props,
  * as every button and link does.
  */
-export default function Tooltip({ label, side = 'top', open, children }: { label: string; side?: 'top' | 'right' | 'bottom' | 'left'; open?: boolean; children: ReactNode }) {
+export default function Tooltip({ label, side = 'top', open, children }: { label: ReactNode; side?: 'top' | 'right' | 'bottom' | 'left'; open?: boolean; children: ReactNode }) {
   return (
     <RT.Root delayDuration={300} open={open}>
       <RT.Trigger asChild>{children}</RT.Trigger>

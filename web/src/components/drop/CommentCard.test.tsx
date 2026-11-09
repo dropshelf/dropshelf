@@ -49,7 +49,7 @@ test('a resolved comment folds to one line, opens on a click and folds again', a
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: Kari/ }))
   expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Fold' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Fold / }))
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
 })
 
@@ -100,7 +100,7 @@ test('a highlighted resolved comment can be folded', async () => {
   server()
   Element.prototype.scrollIntoView = vi.fn()
   renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Fold' }))
+  await userEvent.click(screen.getByRole('button', { name: /^Fold / }))
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
 })
 
@@ -155,4 +155,21 @@ test('a change request shows its tag and the check, and a comment has neither', 
   renderApp(<CommentCard comment={{ ...open, changeRequest: false }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(screen.queryByText('Change request')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument()
+})
+
+// Variation A: the action icons hide until the card is hovered or holds the focus (opacity, so they
+// keep their place and stay in the tab order); only a resolved check stays in sight. The time is
+// compact on screen and in words for a screen reader.
+test('the action icons hide until hover or focus, except a resolved check', () => {
+  server()
+  const view = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  const hidesAtRest = (name: string | RegExp) => expect(screen.getByRole('button', { name })).toHaveClass('opacity-0', 'group-hover/cm:opacity-100', 'group-focus-within/cm:opacity-100')
+  hidesAtRest('Reply to Kari')
+  hidesAtRest("Resolve Kari's comment")
+  hidesAtRest('Delete comment by arman@example.com')
+  expect(screen.getAllByText('now', { selector: 'span[aria-hidden="true"]' }).length).toBeGreaterThan(0)
+  expect(screen.getAllByText('just now', { selector: '.sr-only' }).length).toBeGreaterThan(0)
+  view.unmount()
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).not.toHaveClass('opacity-0')
 })
