@@ -292,8 +292,10 @@ test('Changing the address in Details asks once and follows the new name; Delete
   await userEvent.click(within(d2).getByRole('tab', { name: 'Settings' }))
   await userEvent.click(await within(d2).findByRole('button', { name: 'Delete…' }))
   const confirm = within(d2).getByRole('form', { name: 'Confirm deleting dinner' })
-  expect(confirm).toHaveTextContent('dinner.drop.example.com stops working within a minute')
-  expect(confirm).toHaveTextContent('2 versions')
+  // One line, no list of what goes: the sections above already say what the drop holds.
+  expect(confirm).toHaveTextContent('This cannot be undone.')
+  expect(confirm).not.toHaveTextContent(/versions?\b/)
+  expect(within(confirm).getByText('dinner', { selector: 'code' })).toBeInTheDocument()
   const forever = within(confirm).getByRole('button', { name: 'Delete forever' })
   expect(forever).toBeDisabled()
   await userEvent.type(within(confirm).getByRole('textbox', { name: 'Type dinner to confirm' }), 'dinne')

@@ -54,7 +54,7 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           />
         </section>
         <DataSection drop={drop} instance={instance} />
-        {administer && <DeleteSection key={drop.slug} drop={drop} instance={instance} versions={versions} onDeleted={onDeleted} />}
+        {administer && <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} />}
       </div>
     </div>
   )

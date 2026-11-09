@@ -89,8 +89,9 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
         <label htmlFor={`${id}-slug`} className="block text-sm font-semibold">
           Address
         </label>
-        {/* The address name in one field, the base domain fixed at its end. */}
-        <div className="mt-1 flex h-10 items-center overflow-hidden rounded-md border border-input bg-card hover:border-input-hover has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-ring">
+        {/* The address name in one field, the base domain fixed at its end. No focus ring: its border
+            darkens to the hover grey while it is being typed in. */}
+        <div className="mt-1 flex h-10 items-center overflow-hidden rounded-md border border-input bg-card hover:border-input-hover has-[input:focus]:border-input-hover">
           <input
             id={`${id}-slug`}
             value={slug}
