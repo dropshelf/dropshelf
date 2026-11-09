@@ -337,7 +337,7 @@ func operations() map[string]operation {
 			params:      []object{pathParam("slug", "The drop.")},
 			responses:   object{"204": response("Not bookmarked.", nil), "401": unauthorized, "404": notFound, "503": authUnavailable}},
 		"listComments": {summary: "Comments on a drop",
-			description: "Oldest first, paged, or with order=activity by each thread's latest activity, newest first (a comment's own time or its newest reply's, whichever is later; replies stay oldest first). Anyone who may see the drop may read them.",
+			description: "Oldest first, paged, or with order=activity by each thread's latest activity, newest first (a comment's own time or its newest reply's, whichever is later), with resolved change requests after every open thread; replies stay oldest first. Anyone who may see the drop may read them.",
 			params: []object{pathParam("slug", "The drop."), queryParam("limit", "Page size, 1 to 200. Default 50.", object{"type": "integer", "minimum": 1, "maximum": 200}),
 				queryParam("cursor", "The nextCursor of the previous page.", object{"type": "string"}),
 				queryParam("openChangeRequests", "true keeps the open change requests (changeRequest true, nobody has resolved them), each with all its replies.", object{"type": "boolean"}),

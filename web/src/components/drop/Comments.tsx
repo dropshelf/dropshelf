@@ -131,8 +131,9 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   }
   // The one open reply box, by the comment it answers.
   const [replyTo, setReplyTo] = useState<string | null>(null)
-  // Newest activity first, as the server sends them; resolved change requests, done work, go after the
-  // rest, keeping that order among themselves.
+  // The server's order: open threads newest activity first, then resolved change requests, across
+  // every page. The same split is kept here so a change request resolved just now moves down at once,
+  // before the list is fetched again; on the server's own order it changes nothing.
   const items = useMemo(() => {
     const all = comments.data?.pages.flatMap((p) => p.items) ?? []
     const done = (c: Comment) => c.changeRequest && c.resolved !== null
@@ -419,6 +420,9 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
   // A click away puts the box away, keeping what was typed for next time. Not while it is posting, and
   // not when the whole window loses the focus (another app or tab), which is no choice about the reply.
   const latest = useRef({ body, pending: add.isPending, onClose })
+  // Set once the box is being put away (posted or Esc), so the focus moving to Reply is not read as a
+  // click away that would save the text again as a draft.
+  const closing = useRef(false)
   useLayoutEffect(() => {
     latest.current = { body, pending: add.isPending, onClose }
   })
@@ -426,8 +430,9 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
     const el = frame.current
     if (!el) return
     const away = (e: FocusEvent) => {
-      if (el.contains(e.relatedTarget as Node | null) || latest.current.pending) return
+      if (closing.current || el.contains(e.relatedTarget as Node | null) || latest.current.pending) return
       setTimeout(() => {
+        if (closing.current || !el.isConnected) return
         if (document.hasFocus() && !el.contains(document.activeElement)) latest.current.onClose(latest.current.body)
       })
     }
@@ -437,6 +442,7 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
 
   // Posted or put away with Esc, the focus goes back to Reply; a click elsewhere leaves it where it went.
   function close(keep: string) {
+    closing.current = true
     const li = box.current?.closest('li')
     onClose(keep)
     li?.querySelector<HTMLElement>('button[aria-label^="Reply to"]')?.focus()

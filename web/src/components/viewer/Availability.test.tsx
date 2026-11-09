@@ -87,3 +87,44 @@ test('the arrow keys move the choice and skip the dimmed ones', async () => {
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: 'forever' } }))
   expect(within(group()).getByRole('radio', { name: 'Forever' })).toHaveFocus()
 })
+
+test('an editor’s first day is the one that reaches the current end, counted in whole days from now', async () => {
+  server()
+  // 20 days and 3 hours left: 20 days from now would end sooner, so the first day offered is the 21st.
+  const later = new Date(Date.now() + 20 * DAY + 3 * 3_600_000)
+  renderApp(<Availability drop={{ ...drop, role: 'editor', expiresAt: later.toISOString() }} rules={rules} owner={false} headingId="h" />)
+  await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
+  const today = new Date()
+  const first = isoDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 21))
+  expect(screen.getByLabelText('Online until')).toHaveAttribute('min', first)
+  expect(screen.getByLabelText('Online until')).toHaveValue(first)
+  expect(screen.getByRole('button', { name: 'Set' })).toBeEnabled()
+})
+
+test('on a drop kept forever an editor cannot pick a custom date', async () => {
+  const calls = server()
+  renderApp(<Availability drop={{ ...drop, role: 'editor', retention: 'forever', expiresAt: null }} rules={rules} owner={false} headingId="h" />)
+  const custom = within(group()).getByRole('radio', { name: 'Custom' })
+  expect(custom).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(custom)
+  expect(screen.queryByLabelText('Online until')).not.toBeInTheDocument()
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
+})
+
+test('with nothing checked the first choice that can be made is still a tab stop', () => {
+  server()
+  renderApp(<Availability drop={{ ...drop, retention: 'forever', expiresAt: null }} rules={{ ...rules, allowForever: false }} owner headingId="h" />)
+  const radios = within(group()).getAllByRole('radio')
+  expect(radios.filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(0)
+  expect(radios.filter((r) => r.tabIndex === 0).map((r) => r.getAttribute('aria-label'))).toEqual(['1 day'])
+})
+
+test('arrowing across several choices sends only the one the keys rest on', async () => {
+  const calls = server()
+  renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
+  within(group()).getByRole('radio', { name: '1 month' }).focus()
+  await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
+  expect(within(group()).getByRole('radio', { name: '1 day' })).toHaveAttribute('aria-checked', 'true')
+  await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '1d' } }))
+  expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
+})

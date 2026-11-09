@@ -6,7 +6,14 @@ import { useDrops } from '../../api/queries'
 import { renderApp } from '../../test/render'
 import type { Comment, Drop, User } from '../../api/types'
 
-afterEach(() => vi.unstubAllGlobals())
+// jsdom has no scrollIntoView, so tests that watch the scrolling put a mock on the prototype; it and
+// every spy are undone after each test, failed or not, so no test leans on another's stubs.
+const scrollIntoView = Element.prototype.scrollIntoView
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  Element.prototype.scrollIntoView = scrollIntoView
+})
 
 const me: User = { id: 'B', email: 'bob@example.com', name: 'Bob', admin: false, bio: '', avatarUrl: null }
 const drop: Drop = {
@@ -257,11 +264,10 @@ test('Escape and a click away put the reply box away without posting, keeping wh
   expect(within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('never')
   // A click outside the box puts it away too. (jsdom says the window never has the focus; a browser
   // does, and the box ignores a blur that only means the window lost it.)
-  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   await userEvent.click(screen.getByRole('heading', { name: /^Comments/ }))
   await waitFor(() => expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument())
   expect(writes(calls)).toHaveLength(0)
-  focus.mockRestore()
 })
 
 test('the heading counts comments and says nothing about how many are unresolved', async () => {
@@ -662,4 +668,19 @@ test('a click on "Add a comment" does not open the box; a click in the field doe
   expect(box).toHaveAttribute('rows', '1')
   await userEvent.click(box)
   expect(box).toHaveAttribute('rows', '3')
+})
+
+// Posting a reply moves the focus back to Reply; that is not a click away, so the posted text is not
+// kept as a draft for the next Reply.
+test('a posted reply does not come back as a draft', async () => {
+  server({ items: [theirs] })
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Reply to Zed' }))
+  await userEvent.type(screen.getByRole('textbox', { name: 'Reply to Zed' }), 'Thanks')
+  await userEvent.click(screen.getByRole('button', { name: 'Post reply' }))
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument())
+  await new Promise((r) => setTimeout(r, 20))
+  await userEvent.click(screen.getByRole('button', { name: 'Reply to Zed' }))
+  expect(screen.getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('')
 })

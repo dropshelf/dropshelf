@@ -1,10 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { detailOf } from '../../api/client'
-import { useSlugAvailability, useUpdateDrop } from '../../api/queries'
+import { useUpdateDrop } from '../../api/queries'
 import type { Drop, Instance } from '../../api/types'
-import { useDebounced } from '../../hooks/useDebounced'
+import { slugTones, useSlugCheck } from '../../hooks/useSlugCheck'
 import { DESCRIPTION_LIMIT, NAME_LIMIT } from '../../lib/page'
-import { SLUG_RULE, slugShape } from '../../lib/slug'
 import Suggestions from '../Suggestions'
 import Button from '../ui/Button'
 import { Input, Textarea } from '../ui/Input'
@@ -38,24 +37,9 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
 
   const textChanged = name !== saved.name || description !== saved.description
   const slugChanged = slug !== drop.slug
-  const shape = slugShape(slug)
-  const debounced = useDebounced(slug, 300)
-  const settled = debounced === slug
-  const check = useSlugAvailability(debounced, slugChanged && settled && slugShape(debounced) === 'ok')
-  // A check that could not be made is "not known" rather than a refusal: the server has the last word.
-  const slugOk = !slugChanged || (shape === 'ok' && settled && (check.isError || (check.data?.available ?? false)))
+  const { note, ok, suggestions } = useSlugCheck(slug, slugChanged)
+  const slugOk = !slugChanged || ok
   const canSave = (textChanged || slugChanged) && slugOk
-
-  let note = ''
-  if (!slugChanged) note = ''
-  else if (shape !== 'ok') note = SLUG_RULE
-  else if (!settled || check.isPending) note = 'Checking that name'
-  else if (check.isError) note = 'That name could not be checked, so the server may still refuse it.'
-  else if (check.data?.available) note = 'Available'
-  else if (check.data?.reason === 'taken') note = 'Already in use by another drop.'
-  else if (check.data?.reason === 'reserved') note = 'This name is reserved on this instance.'
-  else note = 'This name is not valid.'
-  const tone = slugChanged && settled && check.data?.available ? 'text-success' : slugChanged && (shape !== 'ok' || check.data?.available === false) ? 'text-danger' : 'text-muted-foreground'
 
   function submit(e: FormEvent) {
     e.preventDefault()
@@ -107,10 +91,10 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
           <span className="px-3 font-mono text-label whitespace-nowrap text-muted-foreground">.{instance.baseDomain}</span>
         </div>
         {/* Nothing while the address is unchanged; a live note once it is being changed. */}
-        <p id={`${id}-note`} aria-live="polite" className={`text-xs ${tone} ${note ? 'mt-1' : ''}`}>
-          {note}
+        <p id={`${id}-note`} aria-live="polite" className={`text-xs ${note ? `mt-1 ${slugTones[note.tone]}` : ''}`}>
+          {note?.text}
         </p>
-        {slugChanged && check.data?.reason === 'taken' && settled && <Suggestions suggestions={check.data.suggestions ?? []} onPick={setSlug} />}
+        {suggestions && <Suggestions suggestions={suggestions} onPick={setSlug} />}
       </div>
       <div>
         <div className="flex items-baseline justify-between gap-2">

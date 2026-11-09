@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -156,14 +157,26 @@ func (r *social) DeleteComment(ctx context.Context, id string) error {
 }
 
 // ListComments pages keyset on (created_at ASC, id ASC), the reverse direction of the drop listing,
-// or with ByActivity on (activity DESC, id DESC), where a thread's activity is its own time or its
-// newest reply's, whichever is later.
-// The cursor is the drop listing's own encoder and decoder: the wire shape is timestamp|id either
-// way, so one decoder checks both and a cursor from one listing is rejected by the other's WHERE
-// clause rather than by a second set of rules.
+// or with ByActivity on (done ASC, activity DESC, id DESC): the open threads first and resolved change
+// requests after them, each group newest activity first, where a thread's activity is its own time or
+// its newest reply's, whichever is later. The order is the server's so that a resolved change request
+// stays below every open thread across pages, not only within the pages loaded so far.
+// The oldest-first cursor is the drop listing's own timestamp|id; the activity cursor carries the
+// group in front, group|timestamp|id. Each decoder rejects the other's shape.
 func (r *social) ListComments(ctx context.Context, dropID string, opts store.ListOptions) (store.Page[store.CommentThread], error) {
 	limit := clampLimit(opts.Limit)
-	cu, cid, hasCursor, err := decodeCursor(opts.Cursor)
+	var (
+		cu        time.Time
+		cid       string
+		cdone     bool
+		hasCursor bool
+		err       error
+	)
+	if opts.ByActivity {
+		cdone, cu, cid, hasCursor, err = decodeActivityCursor(opts.Cursor)
+	} else {
+		cu, cid, hasCursor, err = decodeCursor(opts.Cursor)
+	}
 	if err != nil {
 		return store.Page[store.CommentThread]{}, err
 	}
@@ -172,19 +185,24 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 	if opts.OpenChangeRequests {
 		conds = append(conds, "change_request", "resolved_at IS NULL")
 	}
-	// A thread's activity: its own time, or its newest reply's when that is later.
-	const activity = "GREATEST(c.created_at, COALESCE((SELECT max(r.created_at) FROM drop_comments r WHERE r.parent_id = c.id), c.created_at))"
-	key, order := "created_at", "created_at ASC, id ASC"
-	cmp := ">"
+	from, order := "drop_comments c", "created_at ASC, id ASC"
 	if opts.ByActivity {
-		key, order, cmp = activity, activity+" DESC, id DESC", "<"
+		// The activity is worked out once per thread, in a lateral join, and read by both the
+		// ordering and the cursor's comparison.
+		from = "drop_comments c CROSS JOIN LATERAL (SELECT GREATEST(c.created_at, COALESCE(max(r.created_at), c.created_at)) AS at " +
+			"FROM drop_comments r WHERE r.parent_id = c.id) a"
+		order = commentDone + " ASC, a.at DESC, c.id DESC"
 	}
-	if hasCursor {
+	if hasCursor && opts.ByActivity {
+		args = append(args, cdone, cu, cid)
+		g, t, i := len(args)-2, len(args)-1, len(args)
+		conds = append(conds, fmt.Sprintf("(%[1]s > $%[2]d OR (%[1]s = $%[2]d AND (a.at < $%[3]d OR (a.at = $%[3]d AND c.id < $%[4]d))))", commentDone, g, t, i))
+	} else if hasCursor {
 		args = append(args, cu, cid)
-		conds = append(conds, fmt.Sprintf("(%[1]s %[2]s $%[3]d OR (%[1]s = $%[3]d AND id %[2]s $%[4]d))", key, cmp, len(args)-1, len(args)))
+		conds = append(conds, fmt.Sprintf("(created_at > $%[1]d OR (created_at = $%[1]d AND id > $%[2]d))", len(args)-1, len(args)))
 	}
 	args = append(args, limit+1)
-	rows, err := r.q.QueryContext(ctx, `SELECT `+commentCols+` FROM drop_comments c WHERE `+strings.Join(conds, " AND ")+
+	rows, err := r.q.QueryContext(ctx, `SELECT `+commentCols+` FROM `+from+` WHERE `+strings.Join(conds, " AND ")+
 		fmt.Sprintf(` ORDER BY %s LIMIT $%d`, order, len(args)), args...)
 	if err != nil {
 		return store.Page[store.CommentThread]{}, err
@@ -238,7 +256,7 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 			return store.Page[store.CommentThread]{}, err
 		}
 	}
-	// By activity, the cursor is the last thread's activity, known once its replies are in.
+	// By activity, the cursor is the last thread's group and activity, known once its replies are in.
 	if more && opts.ByActivity {
 		last := page.Items[len(page.Items)-1]
 		at := last.CreatedAt
@@ -247,9 +265,40 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 				at = rp.CreatedAt
 			}
 		}
-		page.NextCursor = encodeCursor(at, last.ID)
+		page.NextCursor = encodeActivityCursor(last.ChangeRequest && last.ResolvedAt != nil, at, last.ID)
 	}
 	return page, nil
+}
+
+// commentDone is true for a resolved change request, the threads the activity order puts last.
+const commentDone = "(c.change_request AND c.resolved_at IS NOT NULL)"
+
+// encodeActivityCursor is the activity order's cursor: the group (1 for resolved change requests),
+// then the drop listing's timestamp|id.
+func encodeActivityCursor(done bool, at time.Time, id string) string {
+	g := "0"
+	if done {
+		g = "1"
+	}
+	return base64.RawURLEncoding.EncodeToString([]byte(g + "|" + at.UTC().Format(cursorLayout) + "|" + id))
+}
+
+// decodeActivityCursor reverses encodeActivityCursor, checking the timestamp and id as decodeCursor
+// does. A timestamp|id cursor from the oldest-first order has no group in front and is rejected.
+func decodeActivityCursor(c string) (done bool, at time.Time, id string, ok bool, err error) {
+	if c == "" {
+		return false, time.Time{}, "", false, nil
+	}
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return false, time.Time{}, "", false, fmt.Errorf("%w: not base64url", store.ErrInvalidCursor)
+	}
+	g, rest, found := strings.Cut(string(b), "|")
+	if !found || (g != "0" && g != "1") {
+		return false, time.Time{}, "", false, fmt.Errorf("%w: expected group|at|id", store.ErrInvalidCursor)
+	}
+	at, id, ok, err = decodeCursor(base64.RawURLEncoding.EncodeToString([]byte(rest)))
+	return g == "1", at, id, ok, err
 }
 
 // ListReplies is the reply query ListComments runs for a page, for one parent.

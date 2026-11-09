@@ -5,7 +5,13 @@ import CommentCard from './CommentCard'
 import { renderApp } from '../../test/render'
 import type { Comment, Drop, User } from '../../api/types'
 
-afterEach(() => vi.unstubAllGlobals())
+// jsdom has no scrollIntoView; the mocks tests put on the prototype are undone after each one.
+const scrollIntoView = Element.prototype.scrollIntoView
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  Element.prototype.scrollIntoView = scrollIntoView
+})
 
 const arman: User = { id: 'A', email: 'arman@example.com', name: 'Arman', admin: false, bio: '', avatarUrl: null }
 const kari: User = { id: 'K', email: 'kari@example.com', name: 'Kari', admin: false, bio: '', avatarUrl: null }

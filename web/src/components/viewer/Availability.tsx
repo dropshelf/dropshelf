@@ -1,4 +1,4 @@
-import { Fragment, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { detailOf } from '../../api/client'
 import { useUpdateRetention } from '../../api/queries'
 import type { Drop, Instance } from '../../api/types'
@@ -27,7 +27,9 @@ const segment =
  *
  * An editor may lengthen but not shorten (the server refuses an earlier end), so a choice that would
  * end sooner than now is shown dimmed with the reason as its tooltip, and the date picker starts at
- * the current end. Arrow keys move the choice, as in any radio group, skipping the dimmed ones.
+ * the first day that is not sooner. On a drop kept forever an editor has no end to move towards, so
+ * Custom is dimmed too. Arrow keys move the choice, as in any radio group, skipping the dimmed ones;
+ * the choice they land on is sent once they rest, not one request per step.
  */
 export default function Availability({ drop, rules, owner, headingId }: { drop: Drop; rules: Instance['retention']; owner: boolean; headingId: string }) {
   const id = useId()
@@ -37,6 +39,12 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
   const [picking, setPicking] = useState(false)
   const [day, setDay] = useState('')
   const group = useRef<HTMLDivElement>(null)
+  // A choice made with the arrow keys waits here until the keys rest.
+  const queued = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    const q = queued
+    return () => clearTimeout(q.current)
+  }, [])
 
   const now = new Date()
   const end = drop.expiresAt ? new Date(drop.expiresAt) : null
@@ -54,45 +62,71 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
     return now.getTime() + daysOf(v) * DAY < end.getTime()
   }
   const sooner = 'Only the owner or an admin can make it end sooner.'
+  // The fewest whole days the server takes: one, or for an editor the days that reach the current
+  // end, rounded up, since the server counts from now and an end later today is still later.
+  const floor = owner || !end ? 1 : Math.max(1, Math.ceil((end.getTime() - now.getTime()) / DAY))
+  // Custom has nothing to offer an editor on a drop kept forever, or past the longest custom length.
+  const customOff = !owner && (!end || floor > max)
 
   function send(v: string, after?: () => void) {
+    clearTimeout(queued.current)
+    queued.current = undefined
     setSending(v)
     update.mutate(v, {
       onSuccess: () => after?.(),
       onError: (e) => toast.show(detailOf(e), [], { role: 'alert' }),
-      onSettled: () => setSending(null),
+      // A later choice may already be on its way; only this one's own mark is cleared.
+      onSettled: () => setSending((s) => (s === v ? null : s)),
     })
   }
 
-  function choose(v: string) {
+  // later waits for the arrow keys to rest before sending, showing the choice meanwhile.
+  function choose(v: string, later = false) {
+    const wasQueued = queued.current !== undefined
+    clearTimeout(queued.current)
+    queued.current = undefined
     if (v === 'custom') {
       // Custom changes the control, not the retention: the picker opens on the current end, or on
       // the default's end for a drop kept forever, and nothing is sent until Set.
+      if (wasQueued) setSending(null)
       setPicking(true)
-      setDay(isoDay(end ?? new Date(now.getTime() + (daysOf(rules.default) || 7) * DAY)))
+      setDay(isoDay(end && !owner ? dayAfter(floor) : (end ?? dayAfter(daysOf(rules.default) || 7))))
       return
     }
     setPicking(false)
-    if (endsSooner(v) || v === drop.retention) return
-    send(v)
+    if (endsSooner(v)) return
+    if (v === drop.retention) {
+      if (wasQueued) setSending(null)
+      return
+    }
+    if (!later) return send(v)
+    setSending(v)
+    queued.current = setTimeout(() => send(v), 400)
   }
 
-  const minDay = isoDay(new Date(Math.max(now.getTime() + DAY, !owner && end ? end.getTime() : 0)))
-  const maxDay = isoDay(new Date(now.getTime() + max * DAY))
+  function dayAfter(days: number) {
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days)
+  }
+  const minDay = isoDay(dayAfter(floor))
+  const maxDay = isoDay(dayAfter(max))
   const pickedDays = day ? daysUntil(day, now) : NaN
-  const dayOk = Number.isFinite(pickedDays) && pickedDays >= 1 && pickedDays <= max && day >= minDay
+  const dayOk = Number.isFinite(pickedDays) && pickedDays >= floor && pickedDays <= max
 
   const values = [...options, 'custom']
   const checkedOf = (v: string) => (v === 'custom' ? customChosen : !customChosen && shown === v)
+  const offOf = (v: string) => (v === 'custom' ? customOff : endsSooner(v))
+  // The roving tab stop: the checked choice, or the first that can be chosen when none is (a drop
+  // kept forever on an instance that no longer offers it).
+  const stop = values.find(checkedOf) ?? values.find((v) => !offOf(v))
   function onKey(e: KeyboardEvent<HTMLDivElement>) {
     const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
     if (!step) return
     e.preventDefault()
-    const from = values.findIndex(checkedOf)
+    const from = values.indexOf(stop ?? values[0])
     for (let i = 1; i <= values.length; i++) {
       const v = values[(from + step * i + values.length * i) % values.length]
-      if (v === 'custom' || !endsSooner(v)) {
-        choose(v)
+      if (!offOf(v)) {
+        choose(v, true)
         group.current?.querySelector<HTMLElement>(`[data-value="${v}"]`)?.focus()
         return
       }
@@ -101,7 +135,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
 
   const radio = (v: string) => {
     const checked = checkedOf(v)
-    const disabled = v !== 'custom' && endsSooner(v)
+    const disabled = offOf(v)
     const button = (
       <button
         type="button"
@@ -110,7 +144,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
         aria-checked={checked}
         aria-disabled={disabled || undefined}
         aria-label={v === 'custom' ? 'Custom' : keepLabel(v)}
-        tabIndex={checked ? 0 : -1}
+        tabIndex={v === stop ? 0 : -1}
         onClick={() => !disabled && choose(v)}
         className={segment}
       >
@@ -144,7 +178,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
           </span>
         )}
       </div>
-      {/* With no tab stop on a roving radio until one is checked, the checked one (or the first) is the stop. */}
+      {/* A roving radio group: one tab stop, the checked choice or the first that can be chosen. */}
       <div ref={group} role="radiogroup" tabIndex={-1} aria-labelledby={headingId} onKeyDown={onKey} className="flex gap-0.5 rounded-lg border bg-muted p-[3px] outline-none">
         {values.map(radio)}
       </div>

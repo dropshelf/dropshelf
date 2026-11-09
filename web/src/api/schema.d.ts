@@ -521,7 +521,7 @@ export interface paths {
         };
         /**
          * Comments on a drop
-         * @description Oldest first, paged, or with order=activity by each thread's latest activity, newest first (a comment's own time or its newest reply's, whichever is later; replies stay oldest first). Anyone who may see the drop may read them.
+         * @description Oldest first, paged, or with order=activity by each thread's latest activity, newest first (a comment's own time or its newest reply's, whichever is later), with resolved change requests after every open thread; replies stay oldest first. Anyone who may see the drop may read them.
          */
         get: operations["listComments"];
         put?: never;

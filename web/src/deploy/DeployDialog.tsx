@@ -1,5 +1,4 @@
 import { useEffect, useId, useState } from 'react'
-import { useSlugAvailability } from '../api/queries'
 import type { Instance, Visibility } from '../api/types'
 import RetentionSelector from '../components/RetentionSelector'
 import Suggestions from '../components/Suggestions'
@@ -9,17 +8,14 @@ import { Input } from '../components/ui/Input'
 import { RadioChip, RadioGroup } from '../components/ui/RadioGroup'
 import { cn } from '../components/ui/cn'
 import type { Pending, PutRequest } from '../hooks/useDeploy'
-import { useDebounced } from '../hooks/useDebounced'
+import { slugTones, useSlugCheck } from '../hooks/useSlugCheck'
 import { useStored } from '../hooks/useStored'
 import { suggestedName } from '../lib/checks'
 import { strippedRoot } from '../lib/collect'
 import { DESCRIPTION_LIMIT, NAME_LIMIT, pageMeta } from '../lib/page'
 import { keepLabel } from '../lib/retention'
-import { SLUG_RULE, slugShape } from '../lib/slug'
 import FolderRow from './FolderRow'
 
-type Note = { text: string; tone: 'ok' | 'bad' | 'muted' }
-const tones = { ok: 'text-success', bad: 'text-danger', muted: 'text-muted-foreground' }
 
 /**
  * DeployDialog is "Put a folder online" (design/components/drop-zone.md): the folder row, the name
@@ -73,23 +69,8 @@ export default function DeployDialog({
     }
   }, [pending.collection])
 
-  const shape = slugShape(slug)
-  const debounced = useDebounced(slug, 300)
-  const settled = debounced === slug
-  const check = useSlugAvailability(debounced, settled && slugShape(debounced) === 'ok')
-
-  let note: Note | null = null
-  if (shape === 'invalid') note = { text: SLUG_RULE, tone: 'bad' }
-  else if (shape === 'ok') {
-    if (!settled || check.isPending) note = { text: 'Checking that name', tone: 'muted' }
-    // A check that could not be made is not a refusal: the server decides on a name in the end.
-    else if (check.isError) note = { text: 'That name could not be checked, so the server may still refuse it.', tone: 'muted' }
-    else if (check.data?.available) note = { text: 'Available', tone: 'ok' }
-    else if (check.data?.reason === 'taken') note = { text: 'Already in use by another drop.', tone: 'bad' }
-    else if (check.data?.reason === 'reserved') note = { text: 'This name is reserved on this instance.', tone: 'bad' }
-    else note = { text: 'This name is not valid.', tone: 'bad' }
-  }
-  const nameOk = shape === 'empty' || (shape === 'ok' && settled && (check.isError || (check.data?.available ?? false)))
+  const { shape, note, ok: slugOk, suggestions } = useSlugCheck(slug)
+  const nameOk = shape === 'empty' || slugOk
   const canPut = pending.check === null && nameOk
   const version = pending.forSlug
   // The remembered retention has to be one the instance still offers.
@@ -168,10 +149,10 @@ export default function DeployDialog({
           </p>
           {/* Always rendered so the live region is in the page before its text changes, and the tone
               is never the only signal: the sentence itself says what the answer is. */}
-          <p id={`${id}-note`} aria-live="polite" className={cn('min-h-5 text-sm', note ? tones[note.tone] : '')}>
+          <p id={`${id}-note`} aria-live="polite" className={cn('min-h-5 text-sm', note ? slugTones[note.tone] : '')}>
             {note?.text ?? ''}
           </p>
-          {check.data?.reason === 'taken' && settled && <Suggestions suggestions={check.data.suggestions ?? []} onPick={setSlug} />}
+          {suggestions && <Suggestions suggestions={suggestions} onPick={setSlug} />}
           {refusal && (
             <p role="alert" className="mt-2 rounded-md border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
               {refusal}

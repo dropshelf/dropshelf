@@ -727,4 +727,35 @@ func TestCommentsByActivity(t *testing.T) {
 
 	rr, _ := f.do(t, call{method: "GET", path: "/api/v1/drops/talk/comments?order=sideways", user: "alice"})
 	require.Equal(t, 400, rr.Code)
+
+	// A resolved change request goes below every open thread, across pages too, however recent.
+	rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/talk/comments", user: "bob", body: `{"body":"fix it","changeRequest":true}`})
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	fix := out["id"].(string)
+	f.now = f.now.Add(time.Minute)
+	rr, _ = f.do(t, call{method: "PUT", path: "/api/v1/drops/talk/comments/" + fix + "/resolved", user: "alice", contentType: "application/json"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	got, _ = bodies("/api/v1/drops/talk/comments?order=activity")
+	require.Equal(t, []string{"first", "third", "second", "fix it"}, got)
+	page1, next = bodies("/api/v1/drops/talk/comments?order=activity&limit=3")
+	require.Equal(t, []string{"first", "third", "second"}, page1)
+	page2, next = bodies("/api/v1/drops/talk/comments?order=activity&limit=3&cursor=" + url.QueryEscape(next))
+	require.Equal(t, []string{"fix it"}, page2)
+	require.Empty(t, next)
+	// A reply to a resolved change request does not lift it above the open threads.
+	post("thanks, done", fix)
+	page1, next = bodies("/api/v1/drops/talk/comments?order=activity&limit=1")
+	require.Equal(t, []string{"first"}, page1)
+	var all []string
+	for next != "" {
+		var p []string
+		p, next = bodies("/api/v1/drops/talk/comments?order=activity&limit=1&cursor=" + url.QueryEscape(next))
+		all = append(all, p...)
+	}
+	require.Equal(t, []string{"third", "second", "fix it"}, all)
+
+	// The two orders' cursors are not interchangeable.
+	_, oldest := bodies("/api/v1/drops/talk/comments?limit=1")
+	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/talk/comments?order=activity&cursor=" + url.QueryEscape(oldest), user: "alice"})
+	require.Equal(t, 400, rr.Code)
 }
