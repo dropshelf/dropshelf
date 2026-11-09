@@ -4,8 +4,7 @@ import { canAdminister } from '../../lib/roles'
 import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
 import VersionList from '../drop/VersionList'
-import NameForm from '../drop/NameForm'
-import RenameForm from '../drop/RenameForm'
+import DetailsForm from '../drop/DetailsForm'
 import DataSection from './DataSection'
 import DeleteSection from './DeleteSection'
 import OutcomeCard from '../../deploy/OutcomeCard'
@@ -29,9 +28,10 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
       <div className="flex-1 space-y-6 p-4">
         <section data-section="name" aria-labelledby="name-heading" className="space-y-2">
           <h3 id="name-heading" className="text-base font-semibold">
-            Name and description
+            Details
           </h3>
-          <NameForm key={drop.slug} drop={drop} />
+          {/* Name, address and description under one Save; key: another drop starts it afresh. */}
+          <DetailsForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
         </section>
         <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="outline-none">
           {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
@@ -54,12 +54,6 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           />
         </section>
         <DataSection drop={drop} instance={instance} />
-        <section data-section="address" aria-labelledby="address-heading" className="space-y-2">
-          <h3 id="address-heading" className="text-base font-semibold">
-            Address
-          </h3>
-          <RenameForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
-        </section>
         {administer && <DeleteSection key={drop.slug} drop={drop} instance={instance} versions={versions} onDeleted={onDeleted} />}
       </div>
     </div>

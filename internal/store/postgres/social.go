@@ -155,7 +155,9 @@ func (r *social) DeleteComment(ctx context.Context, id string) error {
 	return affectedOrNotFound(res)
 }
 
-// ListComments pages keyset on (created_at ASC, id ASC), the reverse direction of the drop listing.
+// ListComments pages keyset on (created_at ASC, id ASC), the reverse direction of the drop listing,
+// or with ByActivity on (activity DESC, id DESC), where a thread's activity is its own time or its
+// newest reply's, whichever is later.
 // The cursor is the drop listing's own encoder and decoder: the wire shape is timestamp|id either
 // way, so one decoder checks both and a cursor from one listing is rejected by the other's WHERE
 // clause rather than by a second set of rules.
@@ -170,13 +172,20 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 	if opts.OpenChangeRequests {
 		conds = append(conds, "change_request", "resolved_at IS NULL")
 	}
+	// A thread's activity: its own time, or its newest reply's when that is later.
+	const activity = "GREATEST(c.created_at, COALESCE((SELECT max(r.created_at) FROM drop_comments r WHERE r.parent_id = c.id), c.created_at))"
+	key, order := "created_at", "created_at ASC, id ASC"
+	cmp := ">"
+	if opts.ByActivity {
+		key, order, cmp = activity, activity+" DESC, id DESC", "<"
+	}
 	if hasCursor {
 		args = append(args, cu, cid)
-		conds = append(conds, fmt.Sprintf("(created_at > $%d OR (created_at = $%d AND id > $%d))", len(args)-1, len(args)-1, len(args)))
+		conds = append(conds, fmt.Sprintf("(%[1]s %[2]s $%[3]d OR (%[1]s = $%[3]d AND id %[2]s $%[4]d))", key, cmp, len(args)-1, len(args)))
 	}
 	args = append(args, limit+1)
-	rows, err := r.q.QueryContext(ctx, `SELECT `+commentCols+` FROM drop_comments WHERE `+strings.Join(conds, " AND ")+
-		fmt.Sprintf(` ORDER BY created_at ASC, id ASC LIMIT $%d`, len(args)), args...)
+	rows, err := r.q.QueryContext(ctx, `SELECT `+commentCols+` FROM drop_comments c WHERE `+strings.Join(conds, " AND ")+
+		fmt.Sprintf(` ORDER BY %s LIMIT $%d`, order, len(args)), args...)
 	if err != nil {
 		return store.Page[store.CommentThread]{}, err
 	}
@@ -195,10 +204,13 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 	}
 	_ = rows.Close()
 	page := store.Page[store.CommentThread]{Items: items}
-	if len(items) > limit {
-		last := items[limit-1]
+	more := len(items) > limit
+	if more {
 		page.Items = items[:limit]
-		page.NextCursor = encodeCursor(last.CreatedAt, last.ID)
+		if !opts.ByActivity {
+			last := page.Items[limit-1]
+			page.NextCursor = encodeCursor(last.CreatedAt, last.ID)
+		}
 	}
 	// The page's replies in one query, oldest first, handed to their comments.
 	if len(page.Items) > 0 {
@@ -225,6 +237,17 @@ func (r *social) ListComments(ctx context.Context, dropID string, opts store.Lis
 		if err := rrows.Err(); err != nil {
 			return store.Page[store.CommentThread]{}, err
 		}
+	}
+	// By activity, the cursor is the last thread's activity, known once its replies are in.
+	if more && opts.ByActivity {
+		last := page.Items[len(page.Items)-1]
+		at := last.CreatedAt
+		for _, rp := range last.Replies {
+			if rp.CreatedAt.After(at) {
+				at = rp.CreatedAt
+			}
+		}
+		page.NextCursor = encodeCursor(at, last.ID)
 	}
 	return page, nil
 }

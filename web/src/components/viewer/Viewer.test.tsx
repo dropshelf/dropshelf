@@ -265,28 +265,29 @@ test('Settings: Online availability saves on change, Who can view patches the vi
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
   // Address and Delete are the last sections of Settings: there is no footer and no second sheet.
   expect(within(d).queryByRole('button', { name: 'Change address or delete…' })).not.toBeInTheDocument()
-  expect(within(d).getByRole('textbox', { name: /^Address\s*Name$/ })).toBeInTheDocument()
+  expect(within(d).getByRole('textbox', { name: 'Address' })).toBeInTheDocument()
   expect(within(d).getByRole('heading', { name: 'Delete this drop' })).toBeInTheDocument()
 })
 
 // Address (design system 1.16.0): the name is checked as you type, Change address asks once, and the
 // viewer follows the new address. Delete lists what goes and waits until the drop's name is typed.
-test('Address asks once and follows the new name; Delete waits for the typed name', async () => {
+test('Changing the address in Details asks once and follows the new name; Delete waits for the typed name', async () => {
   const calls = server()
   mount('/drops/lunch#settings')
   const d = await dialog()
-  const field = await within(d).findByRole('textbox', { name: /^Address\s*Name$/ })
+  // The address sits in Details, under the name, and is saved with the one Save.
+  const field = await within(d).findByRole('textbox', { name: 'Address' })
   expect(field).toHaveValue('lunch')
-  const change = within(d).getByRole('button', { name: 'Change address' })
-  expect(change).toBeDisabled()
+  const save = within(d).getByRole('button', { name: 'Save' })
+  expect(save).toBeDisabled()
   await userEvent.clear(field)
   await userEvent.type(field, 'dinner')
   expect(await within(d).findByText('Available')).toBeInTheDocument()
-  await userEvent.click(within(d).getByRole('button', { name: 'Change address' }))
+  await userEvent.click(save)
   const ask = within(d).getByRole('group', { name: 'Confirm the new address' })
   expect(ask).toHaveTextContent('lunch.drop.example.com stops working at once')
   expect(calls.some((c) => c.method === 'PATCH' && c.body?.slug)).toBe(false)
-  await userEvent.click(within(ask).getByRole('button', { name: 'Change to dinner' }))
+  await userEvent.click(within(ask).getByRole('button', { name: 'Save and change to dinner' }))
   const d2 = await screen.findByRole('dialog', { name: 'dinner.drop.example.com' })
   await userEvent.click(within(d2).getByRole('tab', { name: 'Settings' }))
   await userEvent.click(await within(d2).findByRole('button', { name: 'Delete…' }))

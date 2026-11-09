@@ -414,7 +414,8 @@ export function useSetBookmark(slug: string) {
 }
 
 /**
- * useComments pages one drop's thread, oldest first. retry is off for the reason its neighbours have
+ * useComments pages one drop's threads by their latest activity, newest first (order=activity: a
+ * reply brings its thread back to the top), each thread's replies oldest first. retry is off for the reason its neighbours have
  * one: the likeliest failure is a 404 for a drop that has gone or was never visible, and repeating it
  * three times behind a growing delay only postpones the sentence that says so.
  */
@@ -422,7 +423,7 @@ export function useComments(slug: string) {
   return useInfiniteQuery({
     queryKey: keys.comments(slug),
     retry: false,
-    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/drops/${enc(slug)}/comments` + (pageParam ? `?cursor=${enc(pageParam)}` : '')),
+    queryFn: ({ pageParam }) => api<Page<Comment>>(`/api/v1/drops/${enc(slug)}/comments?order=activity` + (pageParam ? `&cursor=${enc(pageParam)}` : '')),
     initialPageParam: '',
     getNextPageParam: (last) => last.nextCursor ?? undefined,
   })

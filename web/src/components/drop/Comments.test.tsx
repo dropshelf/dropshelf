@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import Comments from './Comments'
@@ -78,7 +78,8 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
         return new Response(JSON.stringify({ items: url.endsWith('limit=1') ? [] : [line('N1', 'lunch'), line('N2', 'other')], unread: 2 }))
       }
       if (url === '/api/v1/me/notifications/read') return new Response(null, { status: 204 })
-      if (url === '/api/v1/drops/lunch/comments') return new Response(JSON.stringify({ items }))
+      // The thread is asked for by activity, newest first; this server keeps the order it was given.
+      if (url === '/api/v1/drops/lunch/comments?order=activity') return new Response(JSON.stringify({ items }))
       if (url.endsWith('/resolved')) {
         const id = url.split('/')[6]
         const by = { id: me.id, email: me.email, name: me.name }
@@ -241,18 +242,26 @@ test('replies sit under their comment and Reply posts with the parent id', async
   await vi.waitFor(() => expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument())
 })
 
-test('Escape and Cancel close the reply box without posting', async () => {
+// There is no Cancel: Esc or a click away puts the reply box away without posting, and what was typed
+// comes back when Reply is pressed again.
+test('Escape and a click away put the reply box away without posting, keeping what was typed', async () => {
   const calls = server({ items: [mine, theirs] })
   renderApp(<Comments drop={drop} me={me} />)
   const theirsItem = (await screen.findByText('Theirs')).closest('li')!
   await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
+  expect(within(theirsItem).queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
   await userEvent.type(within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' }), 'never{Escape}')
   expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument()
   expect(within(theirsItem).getByRole('button', { name: 'Reply to Zed' })).toHaveFocus()
   await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
-  await userEvent.click(within(theirsItem).getByRole('button', { name: 'Cancel' }))
-  expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument()
+  expect(within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('never')
+  // A click outside the box puts it away too. (jsdom says the window never has the focus; a browser
+  // does, and the box ignores a blur that only means the window lost it.)
+  const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  await userEvent.click(screen.getByRole('heading', { name: /^Comments/ }))
+  await waitFor(() => expect(within(theirsItem).queryByRole('textbox', { name: 'Reply to Zed' })).not.toBeInTheDocument())
   expect(writes(calls)).toHaveLength(0)
+  focus.mockRestore()
 })
 
 test('the heading counts comments and says nothing about how many are unresolved', async () => {
@@ -418,8 +427,8 @@ test('pins of comments past the first page are drawn without Load more', async (
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: 4096 } }))
-    if (url === '/api/v1/drops/lunch/comments') return new Response(JSON.stringify({ items: [here], nextCursor: 'c2' }))
-    if (url === '/api/v1/drops/lunch/comments?cursor=c2') return new Response(JSON.stringify({ items: [later] }))
+    if (url === '/api/v1/drops/lunch/comments?order=activity') return new Response(JSON.stringify({ items: [here], nextCursor: 'c2' }))
+    if (url === '/api/v1/drops/lunch/comments?order=activity&cursor=c2') return new Response(JSON.stringify({ items: [later] }))
     return new Response('{}', { status: 404 })
   }))
   const pins = threadPins('/')
@@ -578,22 +587,79 @@ test('showing the thread marks this drop\'s unread comment lines read, and only 
   expect(JSON.parse(sent.body as string)).toEqual({ ids: ['N1'] })
 })
 
-// The comment box is one line while empty and unfocused, its tools folded away (inert); focus opens it,
-// and it stays open while it holds words. Post sits inside the box, at the right of the tools.
+// The comment box is one line while empty and unfocused, its tools folded away (inert) but Post in sight;
+// focus opens it, and it stays open while it holds words.
 test('the comment box opens on focus and stays open while it holds words', async () => {
   server()
   renderApp(<Comments drop={drop} me={me} />)
   const box = await screen.findByRole('textbox', { name: 'Add a comment' })
-  const tools = screen.getByRole('button', { name: 'Post' }).closest('[inert]')
-  expect(tools).not.toBeNull()
+  // Folded: the tools are inert, but Post stays in sight, inactive while there is nothing to post.
+  expect(screen.getByRole('button', { name: 'Change request' }).closest('[inert]')).not.toBeNull()
+  expect(screen.getByRole('button', { name: 'Post' }).closest('[inert]')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Post' })).toBeDisabled()
   expect(box).toHaveAttribute('rows', '1')
   await userEvent.click(box)
   expect(box).toHaveAttribute('rows', '3')
-  expect(screen.getByRole('button', { name: 'Post' }).closest('[inert]')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Change request' }).closest('[inert]')).toBeNull()
   await userEvent.type(box, 'Hello')
   box.blur()
   expect(box).toHaveAttribute('rows', '3')
   await userEvent.clear(box)
   box.blur()
   await vi.waitFor(() => expect(box).toHaveAttribute('rows', '1'))
+})
+
+// Opening the box grows it downwards; once it has grown, the whole box is scrolled into view so its
+// tools are not left below the panel's edge. There is no placeholder in it: the label says what it is.
+test('opening the comment box scrolls the whole box into view', async () => {
+  server()
+  const scroll = vi.fn()
+  Element.prototype.scrollIntoView = scroll
+  renderApp(<Comments drop={drop} me={me} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  expect(box).not.toHaveAttribute('placeholder')
+  scroll.mockClear()
+  await userEvent.click(box)
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' })))
+  expect((scroll.mock.contexts[0] as HTMLElement).contains(box)).toBe(true)
+})
+
+// The box leads the section, above the threads; the threads come as the server sends them, newest
+// activity first, with resolved change requests after the rest.
+test('the box comes before the threads, and resolved change requests come last', async () => {
+  const mk = (id: string, body: string): Comment => ({ ...theirs, id, body, changeRequest: false })
+  const done: Comment = { ...mk('D1', 'Done already'), changeRequest: true, resolved: { by: { id: 'A', email: 'ada@example.com', name: 'Ada' }, at: '2026-11-09T10:00:00Z', version: 2 } }
+  server({ items: [done, mk('N1', 'Newest'), mk('O1', 'Older')] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await screen.findByText('Newest')
+  const box = screen.getByRole('textbox', { name: 'Add a comment' })
+  const list = screen.getAllByRole('listitem').filter((li) => li.hasAttribute('data-comment-id'))
+  expect(list.map((li) => li.getAttribute('data-comment-id'))).toEqual(['N1', 'O1', 'D1'])
+  expect(box.compareDocumentPosition(list[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
+// The reply box starts as one line, and while either box is written in its own border turns teal:
+// no outline is drawn around it.
+test('the reply box is one line, and focus colours the box border rather than adding an outline', async () => {
+  server({ items: [theirs] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Reply to Zed' }))
+  const reply = screen.getByRole('textbox', { name: 'Reply to Zed' })
+  expect(reply).toHaveAttribute('rows', '1')
+  for (const box of [reply, screen.getByRole('textbox', { name: 'Add a comment' })]) {
+    const frame = box.parentElement as HTMLElement
+    expect(frame.className).toContain('has-[textarea:focus]:border-ring')
+    expect(frame.className).not.toContain('outline-ring')
+  }
+})
+
+// The box opens from the field itself, not from a click on the words above it.
+test('a click on "Add a comment" does not open the box; a click in the field does', async () => {
+  server()
+  renderApp(<Comments drop={drop} me={me} />)
+  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
+  await userEvent.click(screen.getByText('Add a comment'))
+  expect(box).toHaveAttribute('rows', '1')
+  await userEvent.click(box)
+  expect(box).toHaveAttribute('rows', '3')
 })

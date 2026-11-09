@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/stretchr/testify/require"
@@ -678,4 +680,51 @@ func TestCommentReplies(t *testing.T) {
 	require.Empty(t, out["items"])
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/talk/comments/" + replyID, user: "alice"})
 	require.Equal(t, 404, rr.Code, "the reply went with its comment")
+}
+
+// TestCommentsByActivity: with order=activity the threads come newest first by their latest activity,
+// so a reply brings an old thread back to the top, and paging walks the same order without repeats.
+func TestCommentsByActivity(t *testing.T) {
+	f := newFixture(t)
+	f.deployDrop(t, "alice", "talk")
+	post := func(body, parent string) string {
+		t.Helper()
+		b := `{"body":"` + body + `"}`
+		if parent != "" {
+			b = `{"body":"` + body + `","parentId":"` + parent + `"}`
+		}
+		rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/talk/comments", user: "bob", body: b})
+		require.Equal(t, 201, rr.Code, rr.Body.String())
+		f.now = f.now.Add(time.Minute)
+		return out["id"].(string)
+	}
+	first := post("first", "")
+	post("second", "")
+	post("third", "")
+	post("a reply to first", first)
+
+	bodies := func(path string) ([]string, string) {
+		t.Helper()
+		rr, out := f.do(t, call{method: "GET", path: path, user: "alice"})
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		var got []string
+		for _, it := range out["items"].([]any) {
+			got = append(got, it.(map[string]any)["body"].(string))
+		}
+		next, _ := out["nextCursor"].(string)
+		return got, next
+	}
+	got, _ := bodies("/api/v1/drops/talk/comments")
+	require.Equal(t, []string{"first", "second", "third"}, got, "oldest first by default")
+	got, _ = bodies("/api/v1/drops/talk/comments?order=activity")
+	require.Equal(t, []string{"first", "third", "second"}, got, "the reply brought first back to the top")
+
+	page1, next := bodies("/api/v1/drops/talk/comments?order=activity&limit=2")
+	require.Equal(t, []string{"first", "third"}, page1)
+	require.NotEmpty(t, next)
+	page2, _ := bodies("/api/v1/drops/talk/comments?order=activity&limit=2&cursor=" + url.QueryEscape(next))
+	require.Equal(t, []string{"second"}, page2, "the next page carries on in the same order")
+
+	rr, _ := f.do(t, call{method: "GET", path: "/api/v1/drops/talk/comments?order=sideways", user: "alice"})
+	require.Equal(t, 400, rr.Code)
 }

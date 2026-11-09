@@ -112,6 +112,14 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid openChangeRequests", "openChangeRequests is true or false.")
 		return
 	}
+	switch r.URL.Query().Get("order") {
+	case "", "oldest":
+	case "activity":
+		opts.ByActivity = true
+	default:
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid order", "order is oldest or activity.")
+		return
+	}
 	page, err := h.Store.Social().ListComments(r.Context(), drop.ID, opts)
 	// The member's agent has now read comments, so the viewer's hint stops pointing at it (design
 	// 2026-10-24 section 5.4). One cheap UPDATE per MCP listing, which writes only the first time; a

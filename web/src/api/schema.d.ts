@@ -521,7 +521,7 @@ export interface paths {
         };
         /**
          * Comments on a drop
-         * @description Oldest first, paged. Anyone who may see the drop may read them.
+         * @description Oldest first, paged, or with order=activity by each thread's latest activity, newest first (a comment's own time or its newest reply's, whichever is later; replies stay oldest first). Anyone who may see the drop may read them.
          */
         get: operations["listComments"];
         put?: never;
@@ -4361,6 +4361,8 @@ export interface operations {
                 cursor?: string;
                 /** @description true keeps the open change requests (changeRequest true, nobody has resolved them), each with all its replies. */
                 openChangeRequests?: boolean;
+                /** @description oldest (the default) or activity, the threads by their latest activity, newest first. */
+                order?: "oldest" | "activity";
             };
             header?: never;
             path: {
@@ -4380,7 +4382,7 @@ export interface operations {
                     "application/json": components["schemas"]["CommentPage"];
                 };
             };
-            /** @description Bad limit, a cursor this API did not issue, or an openChangeRequests that is not true or false. */
+            /** @description Bad limit, a cursor this API did not issue, an openChangeRequests that is not true or false, or an order that is not oldest or activity. */
             400: {
                 headers: {
                     [name: string]: unknown;

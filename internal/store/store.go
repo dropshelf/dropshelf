@@ -177,6 +177,10 @@ type ListOptions struct {
 	// OpenChangeRequests, read by ListComments alone, keeps the open change requests: top-level comments marked
 	// as change requests that are not resolved (design 2026-10-24 section 15).
 	OpenChangeRequests bool
+	// ByActivity, read by ListComments alone, orders the threads by their latest activity, newest
+	// first: a comment's own time or its newest reply's, whichever is later, so a new reply brings its
+	// thread back to the top. The replies inside a thread stay oldest first.
+	ByActivity bool
 	// Admin listing filters (design 2026-09-25 section 6). Zero values are no filter.
 	OwnerID        string
 	ExpiringBefore *time.Time // expires_at at or before this; a drop kept forever never matches
