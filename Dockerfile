@@ -28,7 +28,7 @@ RUN mkdir -p /src/internal/web/dist && npm run build
 # by nobody. It was golang:1.26 before, a line rather than a version, which is unpinned in the
 # direction that matters: whatever patch that tag pointed at was what shipped, and nothing compared
 # it with what the vulnerability gate had scanned.
-FROM --platform=$BUILDPLATFORM golang:1.26.10 AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11 AS build
 ARG TARGETOS
 ARG TARGETARCH
 # .dockerignore excludes .git, so these are the only way the version and the commit reach the build.

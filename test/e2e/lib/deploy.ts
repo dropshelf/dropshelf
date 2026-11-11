@@ -69,15 +69,16 @@ export function versionRow(scope: Locator, n: number): Locator {
 
 /**
  * uploadVersion uploads a folder as version n of a drop through the dashboard and makes it live.
- * New version… in the viewer's Settings tab opens the shell's folder picker for that drop; a version
- * skips the address dialog and waits as a draft, which the viewer's version list shows as soon as the
- * upload finishes. The draft row's own Publish publishes it, and this returns once the list says
- * version n is Published. No reload: the list refreshing by itself is part of what this checks.
+ * New version, the plus beside the Versions heading in the viewer's Settings tab, opens the shell's
+ * folder picker for that drop; #versions opens the folded list. A version skips the address dialog
+ * and waits as a draft, which the viewer's version list shows as soon as the upload finishes. The
+ * draft row's own Publish publishes it, and this returns once the list says version n is Published.
+ * No reload: the list refreshing by itself is part of what this checks.
  */
 export async function uploadVersion(page: Page, slug: string, folder: string, n: number) {
   await page.goto(`/drops/${slug}#versions`)
   const v = viewer(page, slug)
-  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), v.getByRole('button', { name: 'New version…' }).click()])
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), v.getByRole('button', { name: 'New version' }).click()])
   await chooser.setFiles(folder)
   const row = versionRow(v, n)
   await expect(row).toContainText('Draft', { timeout: 60_000 })

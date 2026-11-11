@@ -44,13 +44,13 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
     const editorContext = await browser.newContext()
     const editor = await editorContext.newPage()
     try {
-      // The editor has the drop's Settings, with New version…, and none of the sharing controls:
+      // The editor has the drop's Settings, with New version, and none of the sharing controls:
       // who can see it is the owner's to say.
       await login(editor, 'user@example.com')
       await editor.goto(`/drops/${slug}`)
       const theirs = viewer(editor, slug)
       await theirs.getByRole('tab', { name: 'Settings' }).click()
-      await expect(theirs.getByRole('button', { name: 'New version…' })).toBeVisible()
+      await expect(theirs.getByRole('button', { name: 'New version' })).toBeVisible()
       await expect(theirs.getByText('Only the owner changes who can view it.')).toBeVisible()
       await expect(theirs.getByRole('group', { name: 'Who can view' })).toHaveCount(0)
       await expect(theirs.getByRole('combobox', { name: /Emails to invite/ })).toHaveCount(0)
@@ -67,7 +67,7 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
       await editor.goto(`/drops/${slug}`)
       await expect(theirs.getByRole('tab', { name: 'Overview' })).toBeVisible()
       await expect(theirs.getByRole('tab', { name: 'Settings' })).toHaveCount(0)
-      await expect(theirs.getByRole('button', { name: 'New version…' })).toHaveCount(0)
+      await expect(theirs.getByRole('button', { name: 'New version' })).toHaveCount(0)
       const refused = await editor.request.post(`${baseURL}/api/v1/drops/${slug}/deploys`, {
         headers: { 'Content-Type': 'application/zip', Origin: baseURL },
         data: zipOf('viewer attempt'),
