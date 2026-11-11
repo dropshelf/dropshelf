@@ -301,6 +301,43 @@ func decodeActivityCursor(c string) (done bool, at time.Time, id string, ok bool
 	return g == "1", at, id, ok, err
 }
 
+// React writes one reaction; the primary key makes a repeat a no-op that keeps the first time. A
+// comment deleted after the caller looked it up is ErrNotFound, not the foreign key's driver error.
+func (r *social) React(ctx context.Context, commentID, userID, emoji string, at time.Time) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO drop_comment_reactions (comment_id, user_id, emoji, created_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (comment_id, user_id, emoji) DO NOTHING`, commentID, userID, emoji, at)
+	if isForeignKey(err) {
+		return store.ErrNotFound
+	}
+	return err
+}
+
+func (r *social) Unreact(ctx context.Context, commentID, userID, emoji string) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM drop_comment_reactions WHERE comment_id = $1 AND user_id = $2 AND emoji = $3`, commentID, userID, emoji)
+	return err
+}
+
+func (r *social) ListReactions(ctx context.Context, commentIDs []string) ([]store.Reaction, error) {
+	out := []store.Reaction{}
+	if len(commentIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT comment_id, user_id, emoji, created_at FROM drop_comment_reactions
+		WHERE comment_id = ANY($1) ORDER BY comment_id, emoji, created_at, user_id`, commentIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var x store.Reaction
+		if err := rows.Scan(&x.CommentID, &x.UserID, &x.Emoji, &x.At); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 // ListReplies is the reply query ListComments runs for a page, for one parent.
 func (r *social) ListReplies(ctx context.Context, parentID string) ([]store.Comment, error) {
 	rows, err := r.q.QueryContext(ctx, `SELECT `+commentCols+` FROM drop_comments WHERE parent_id = $1 ORDER BY created_at ASC, id ASC`, parentID)

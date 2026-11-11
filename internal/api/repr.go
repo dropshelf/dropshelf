@@ -183,6 +183,19 @@ type CommentRepr struct {
 	ChangeRequest bool `json:"changeRequest"`
 	// Mentions are the members the comment tags, in the order written (design 2026-10-24 section 17).
 	Mentions []OwnerRepr `json:"mentions"`
+	// Reactions are the emoji people gave the comment, in the fixed order of reactionNames, each
+	// with its count, whether the viewer gave it and the first ten who did (design 2026-11-09).
+	// Always an array, empty when there are none.
+	Reactions []ReactionRepr `json:"reactions"`
+}
+
+// ReactionRepr is one emoji on a comment: Count is everyone who gave it, By the first ten of them,
+// oldest first, and Mine whether the viewer is one of them.
+type ReactionRepr struct {
+	Emoji string      `json:"emoji"`
+	Count int         `json:"count"`
+	Mine  bool        `json:"mine"`
+	By    []OwnerRepr `json:"by"`
 }
 
 type ResolvedRepr struct {
@@ -268,6 +281,8 @@ type reprBuilder struct {
 	// none waiting is in waited and not here.
 	waiting map[string]store.WaitingVersion
 	waited  map[string]bool
+	// reactions is comment id to its reactions, filled by loadReactions.
+	reactions map[string][]store.Reaction
 }
 
 func newReprBuilder(st store.Store, dropURL func(string) string, previewURL func(string, int) string, viewerID string, log *slog.Logger) *reprBuilder {
@@ -276,13 +291,43 @@ func newReprBuilder(st store.Store, dropURL func(string) string, previewURL func
 	}
 	return &reprBuilder{st: st, dropURL: dropURL, previewURL: previewURL, viewerID: viewerID, log: log,
 		users: map[string]*store.User{}, social: map[string]store.SocialSummary{}, roles: map[string]string{},
-		waiting: map[string]store.WaitingVersion{}, waited: map[string]bool{}}
+		waiting: map[string]store.WaitingVersion{}, waited: map[string]bool{}, reactions: map[string][]store.Reaction{}}
 }
 
 // repr is the builder for this request: the store, the drop URL function, the caller, who is the
 // viewer every social block is answered for, and the logger a degraded rendering reports through.
 func (h *handlers) repr(r *http.Request) *reprBuilder {
 	return newReprBuilder(h.Store, h.DropURL, h.PreviewURL, principal(r).UserID, h.logger())
+}
+
+// loadUsers reads the users these ids name that the builder has not read yet, in one query, so an
+// answer that names many people (a page of comments: authors, mentions, resolvers, reactors) costs one
+// read rather than one per person. owner() then finds them. A failure is logged and leaves them to
+// owner(), which reads them one by one and renders an unreadable row as its id.
+func (b *reprBuilder) loadUsers(ctx context.Context, ids []string) {
+	missing := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if _, ok := b.users[id]; !ok && id != "" && !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	got, err := b.st.Users().GetMany(ctx, missing)
+	if err != nil {
+		b.log.Error("users could not be read in one query", "users", len(missing), "error", err)
+		return
+	}
+	for _, id := range missing {
+		if u, ok := got[id]; ok {
+			b.users[id] = u
+		} else {
+			b.users[id] = &store.User{ID: id} // no row: the id alone, as owner() renders it
+		}
+	}
 }
 
 // owner renders a drop's owner. A user row that cannot be read yields the id alone rather than

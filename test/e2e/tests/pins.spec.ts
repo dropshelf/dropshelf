@@ -68,6 +68,8 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     // Usable once the pin script in the frame has answered the handshake.
     await expect(pin).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
 
+    // The comment box opens its tools when it is clicked into (design system 1.27.0).
+    await box.click()
     // The pin icon picks a spot; a pick ends picking and attaches it to the comment box, which takes
     // the focus, and the comment is posted from there with the spot.
     await pin.click()
@@ -83,6 +85,7 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     await expect(viewer.getByRole('button', { name: 'Show pin 1 on the page' })).toBeVisible()
     await expect(pin).toHaveAttribute('data-state', 'off')
 
+    await box.click()
     await pin.click()
     await expect(hint).toBeVisible()
     await pickInFrame(colleague, '#churn')

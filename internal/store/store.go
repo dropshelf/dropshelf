@@ -228,6 +228,9 @@ type UserRepo interface {
 	// the canonical address is taken or the id exists.
 	Create(ctx context.Context, u *User) error
 	Get(ctx context.Context, id string) (*User, error)
+	// GetMany reads the users with these ids in one round trip, by id. An id with no row is left out
+	// rather than an error, so an answer naming many people can name the rest. Never nil.
+	GetMany(ctx context.Context, ids []string) (map[string]*User, error)
 	// GetByEmail canonicalises its argument, so it matches through any case or spacing variant.
 	// ErrNotFound when no row holds the address.
 	GetByEmail(ctx context.Context, email string) (*User, error)
@@ -786,6 +789,15 @@ type Comment struct {
 	Mentions []string
 }
 
+// Reaction is one person's emoji on a comment or reply (design 2026-11-09). Emoji is a name from the
+// API's fixed list, such as "thumbsup"; the store keeps whatever it is given.
+type Reaction struct {
+	CommentID string
+	UserID    string
+	Emoji     string
+	At        time.Time
+}
+
 // CommentThread is a top-level comment with its replies, oldest first: what ListComments pages.
 type CommentThread struct {
 	Comment
@@ -826,6 +838,13 @@ type SocialRepo interface {
 	// Reopen clears what Resolve wrote; changed is false when the comment was not resolved. The same
 	// errors as Resolve.
 	Reopen(ctx context.Context, id string) (changed bool, err error)
+	// React records userID's emoji on a comment or reply at at; a second identical reaction keeps the
+	// first and is not an error, and a comment that is gone is ErrNotFound. Unreact takes it back and is not an error when there is none.
+	React(ctx context.Context, commentID, userID, emoji string, at time.Time) error
+	Unreact(ctx context.Context, commentID, userID, emoji string) error
+	// ListReactions answers every reaction on the comments given, in one round trip, ordered by
+	// comment, emoji, time and user. It is an empty slice, never nil, when there are none.
+	ListReactions(ctx context.Context, commentIDs []string) ([]Reaction, error)
 	// ListBookmarked pages the live drops userID has bookmarked, newest bookmark first, with
 	// ListOptions.VisibleTo applied like any other list, so a bookmark on a drop later restricted
 	// drops out rather than naming it. It reads Limit, Cursor and VisibleTo only: Query, Types and

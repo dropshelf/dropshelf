@@ -60,6 +60,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 
 	exempt := map[string]string{
 		"likeDrop": "a reaction, not a change anyone asks about", "unlikeDrop": "same",
+		"addReaction": "an emoji on a comment, not a change anyone asks about", "removeReaction": "same",
 		"bookmarkDrop": "private to the member", "unbookmarkDrop": "same",
 		"addComment": "content, listed on the drop itself", "markNotificationsRead": "private to the member", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
 		"uploadWithTicket":       "runs createDrop or redeployDrop, whose drop.draft is its event; uploads_test checks it",

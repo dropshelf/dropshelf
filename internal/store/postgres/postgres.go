@@ -179,6 +179,12 @@ func isUnique(err error) bool {
 	return errors.As(err, &pg) && pg.Code == "23505"
 }
 
+// isForeignKey detects foreign-key violations, SQLSTATE 23503: a row that names one that is gone.
+func isForeignKey(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23503"
+}
+
 // isVersionConflict is a violation of deploys_drop_version specifically. isUnique cannot tell the
 // constraints apart, and the two mean opposite things: one is a user-facing state, the other is a
 // broken invariant that has to reach a log.

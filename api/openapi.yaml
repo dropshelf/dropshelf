@@ -194,6 +194,11 @@ components:
                     type:
                         - integer
                         - "null"
+                reactions:
+                    description: The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none.
+                    items:
+                        $ref: '#/components/schemas/Reaction'
+                    type: array
                 replies:
                     description: 'A top-level comment''s answers, oldest first. Always empty on a reply: replies are one level deep.'
                     items:
@@ -228,6 +233,7 @@ components:
                 - pinNumber
                 - changeRequest
                 - mentions
+                - reactions
             type: object
         CommentCreate:
             properties:
@@ -1686,6 +1692,38 @@ components:
                 - avgMs
                 - maxMs
                 - lastRunAt
+            type: object
+        Reaction:
+            properties:
+                by:
+                    description: The first ten who gave it, oldest first.
+                    items:
+                        $ref: '#/components/schemas/Owner'
+                    type: array
+                count:
+                    description: Everyone who gave it.
+                    minimum: 1
+                    type: integer
+                emoji:
+                    description: The reaction, by name.
+                    enum:
+                        - thumbsup
+                        - heart
+                        - laugh
+                        - tada
+                        - surprised
+                        - eyes
+                        - pray
+                        - rocket
+                    type: string
+                mine:
+                    description: Whether the caller gave it.
+                    type: boolean
+            required:
+                - emoji
+                - count
+                - mine
+                - by
             type: object
         Scope:
             properties:
@@ -4033,6 +4071,131 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Delete a comment
+    /api/v1/drops/{slug}/comments/{id}/reactions/{emoji}:
+        delete:
+            description: 'Removes the caller''s emoji from a comment or a reply. Idempotent: taking back a reaction you never gave changes nothing.'
+            operationId: removeReaction
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The comment or reply id.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+                - description: The reaction, by name.
+                  in: path
+                  name: emoji
+                  required: true
+                  schema:
+                    enum:
+                        - thumbsup
+                        - heart
+                        - laugh
+                        - tada
+                        - surprised
+                        - eyes
+                        - pray
+                        - rocket
+                    type: string
+            responses:
+                "204":
+                    description: Removed, or not there.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not one of the eight reactions.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug, or a comment that is not this drop's.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Take back a reaction
+        put:
+            description: 'Anyone who may see the drop, the rule commenting has. Adds the caller''s emoji to a comment or a reply, resolved or not. Idempotent: reacting twice keeps one reaction. Reacting is not activity: it does not move the thread in order=activity, change any count or send a notification. There is no body; a caller using the session cookie must still send Content-Type: application/json.'
+            operationId: addReaction
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The comment or reply id.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+                - description: The reaction, by name.
+                  in: path
+                  name: emoji
+                  required: true
+                  schema:
+                    enum:
+                        - thumbsup
+                        - heart
+                        - laugh
+                        - tada
+                        - surprised
+                        - eyes
+                        - pray
+                        - rocket
+                    type: string
+            responses:
+                "204":
+                    description: Added, or already there.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not one of the eight reactions.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug, or a comment that is not this drop's.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Sent from a session without Content-Type: application/json.'
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: React to a comment
     /api/v1/drops/{slug}/comments/{id}/resolved:
         delete:
             description: 'The same people as resolving. Clears what resolving recorded. Idempotent: reopening an open comment changes nothing.'

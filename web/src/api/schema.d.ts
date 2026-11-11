@@ -556,6 +556,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * React to a comment
+         * @description Anyone who may see the drop, the rule commenting has. Adds the caller's emoji to a comment or a reply, resolved or not. Idempotent: reacting twice keeps one reaction. Reacting is not activity: it does not move the thread in order=activity, change any count or send a notification. There is no body; a caller using the session cookie must still send Content-Type: application/json.
+         */
+        put: operations["addReaction"];
+        post?: never;
+        /**
+         * Take back a reaction
+         * @description Removes the caller's emoji from a comment or a reply. Idempotent: taking back a reaction you never gave changes nothing.
+         */
+        delete: operations["removeReaction"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/comments/{id}/resolved": {
         parameters: {
             query?: never;
@@ -1278,6 +1302,8 @@ export interface components {
             parentId: string | null;
             /** @description The pin's number on this drop: the nth pinned comment is n, and a deleted pin's number is never reused. Null without a pin. */
             pinNumber: number | null;
+            /** @description The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none. */
+            reactions: components["schemas"]["Reaction"][];
             /** @description A top-level comment's answers, oldest first. Always empty on a reply: replies are one level deep. */
             replies: components["schemas"]["Comment"][];
             /** @description Who resolved a top-level comment and when; null while it is open, and always null on a reply. */
@@ -1995,6 +2021,19 @@ export interface components {
             lastRunAt: string | null;
             maxMs: number;
             runs: number;
+        };
+        Reaction: {
+            /** @description The first ten who gave it, oldest first. */
+            by: components["schemas"]["Owner"][];
+            /** @description Everyone who gave it. */
+            count: number;
+            /**
+             * @description The reaction, by name.
+             * @enum {string}
+             */
+            emoji: "thumbsup" | "heart" | "laugh" | "tada" | "surprised" | "eyes" | "pray" | "rocket";
+            /** @description Whether the caller gave it. */
+            mine: boolean;
         };
         Scope: {
             all: boolean;
@@ -4525,6 +4564,137 @@ export interface operations {
             };
             /** @description Not the author or an admin. */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, or a comment that is not this drop's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    addReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The comment or reply id. */
+                id: string;
+                /** @description The reaction, by name. */
+                emoji: "thumbsup" | "heart" | "laugh" | "tada" | "surprised" | "eyes" | "pray" | "rocket";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Added, or already there. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not one of the eight reactions. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, or a comment that is not this drop's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Sent from a session without Content-Type: application/json. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    removeReaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The comment or reply id. */
+                id: string;
+                /** @description The reaction, by name. */
+                emoji: "thumbsup" | "heart" | "laugh" | "tada" | "surprised" | "eyes" | "pray" | "rocket";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed, or not there. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not one of the eight reactions. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };

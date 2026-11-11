@@ -33,8 +33,8 @@ const drop: Drop = {
   createdAt: '',
   updatedAt: '',
 }
-const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [] }
-const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [] }
+const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [] }
+const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [] }
 
 type Call = { url: string; method: string; body: unknown }
 
@@ -50,7 +50,7 @@ const people = [
  * parameter because the cap is the instance's, and the byte test needs one small enough to cross with
  * a word.
  */
-function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean } = {}) {
+function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: typeof people; hold?: (q: string) => Promise<void> | undefined; unread?: boolean; refuseReactions?: boolean; refuse?: string; gate?: Promise<void> } = {}) {
   const calls: Call[] = []
   let items = opts.items ?? [mine, theirs]
   const offered = opts.people ?? people
@@ -73,7 +73,7 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
       }
       if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
         const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
-        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
+        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
         // The server pages by top-level comment and nests replies under their parent.
         items = sent.parentId ? items.map((p) => (p.id === sent.parentId ? { ...p, replies: [...p.replies, c] } : p)) : [...items, c]
         return new Response(JSON.stringify(c), { status: 201 })
@@ -92,6 +92,20 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
         const by = { id: me.id, email: me.email, name: me.name }
         items = items.map((c) => (c.id === id ? { ...c, resolved: method === 'PUT' ? { by, at: new Date().toISOString(), version: null } : null } : c))
         return new Response(JSON.stringify(items.find((c) => c.id === id)))
+      }
+      // A reaction: the server keeps it on the comment, as the real one does, or refuses it.
+      if (url.includes('/reactions/')) {
+        await opts.gate
+        const [, , , , , , id, , emoji] = url.split('/')
+        if (opts.refuseReactions || emoji === opts.refuse) return new Response(JSON.stringify({ title: 'Forbidden', status: 403, detail: 'Reactions are off here.' }), { status: 403 })
+        const by = { id: me.id, email: me.email, name: me.name }
+        const flip = (c: Comment): Comment => {
+          if (c.id !== id) return { ...c, replies: c.replies.map(flip) }
+          const rest = c.reactions.filter((r) => r.emoji !== emoji)
+          return { ...c, reactions: method === 'PUT' ? [...rest, { emoji: emoji as Comment['reactions'][number]['emoji'], count: 1, mine: true, by: [by] }] : rest }
+        }
+        items = items.map(flip)
+        return new Response(null, { status: 204 })
       }
       if (url.startsWith('/api/v1/drops/lunch/comments/') && method === 'DELETE') {
         items = items.filter((c) => !url.endsWith(c.id))
@@ -226,7 +240,7 @@ test('the cap counts bytes the way the server counts them, not characters', asyn
   expect(writes(calls)[0].body).toBe('{"body":"ærli"}')
 })
 
-const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: false, mentions: [] }] }
+const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: false, mentions: [] }] }
 
 // Threads (design 2026-10-18 section 3): a reply sits under its comment, Reply opens a box there and
 // posts with the parent id, and a reply itself offers no Reply.
@@ -343,9 +357,9 @@ test('a highlighted comment that is gone says so', async () => {
 
 const at = (path: string, selector: string) => ({ path, selector, tag: 'p', text: 'A', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 })
 const zed = { id: 'Z', email: 'zed@example.com', name: 'Zed' }
-const here: Comment = { ...theirs, id: 'C1', body: 'Here', pinNumber: 1, anchor: at('/', '#a') }
-const elsewhere: Comment = { ...theirs, id: 'C2', body: 'Elsewhere', pinNumber: 2, anchor: at('/about', '#b') }
-const done: Comment = { ...theirs, id: 'C3', body: 'Done', pinNumber: 3, anchor: at('/', '#c'), resolved: { by: zed, at: new Date().toISOString(), version: null } }
+const here: Comment = { ...theirs, id: 'C1', body: 'Here', pinNumber: 1, reactions: [], anchor: at('/', '#a') }
+const elsewhere: Comment = { ...theirs, id: 'C2', body: 'Elsewhere', pinNumber: 2, reactions: [], anchor: at('/about', '#b') }
+const done: Comment = { ...theirs, id: 'C3', body: 'Done', pinNumber: 3, reactions: [], anchor: at('/', '#c'), resolved: { by: zed, at: new Date().toISOString(), version: null } }
 const plain: Comment = { ...mine, id: 'C4', body: 'No pin' }
 
 function threadPins(path: string, located = new Map<string, { found: boolean; visible: boolean }>()) {
@@ -429,7 +443,7 @@ test('the chip focuses its pin after the frame was between pages', async () => {
 
 // A drop's pins are all drawn, not only those of the comments on the thread's first page.
 test('pins of comments past the first page are drawn without Load more', async () => {
-  const later: Comment = { ...here, id: 'C9', body: 'Later', pinNumber: 9, anchor: at('/', '#later') }
+  const later: Comment = { ...here, id: 'C9', body: 'Later', pinNumber: 9, reactions: [], anchor: at('/', '#later') }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: 4096 } }))
@@ -683,4 +697,57 @@ test('a posted reply does not come back as a draft', async () => {
   await new Promise((r) => setTimeout(r, 20))
   await userEvent.click(screen.getByRole('button', { name: 'Reply to Zed' }))
   expect(screen.getByRole('textbox', { name: 'Reply to Zed' })).toHaveValue('')
+})
+
+// Reactions (design 2026-11-09): a reaction shows at once, before the server has answered, and a
+// refused one goes away again with the reason.
+test('a reaction picked on a comment shows at once and is sent by name', async () => {
+  const calls = server({ items: [theirs] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: "Add a reaction to Zed's comment" }))
+  await userEvent.click(screen.getByRole('button', { name: 'React with party' }))
+  const group = await screen.findByRole('group', { name: 'Reactions' })
+  expect(within(group).getByRole('button', { name: '🎉 1, you reacted. Press to take yours back.' })).toBeInTheDocument()
+  expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/v1/drops/lunch/comments/C2/reactions/tada')).toBe(true)
+  expect(screen.getByRole('button', { name: "Add a reaction to Zed's comment" })).toHaveFocus()
+})
+
+test('a refused reaction goes away again and says why', async () => {
+  server({ items: [theirs], refuseReactions: true })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: "Add a reaction to Zed's comment" }))
+  await userEvent.click(screen.getByRole('button', { name: 'React with heart' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reactions are off here.')
+  await waitFor(() => expect(screen.queryByRole('group', { name: 'Reactions' })).not.toBeInTheDocument())
+})
+
+// Two reactions in flight from one card: they reach the server in order, the refused one alone goes
+// away again with its toast, and the other stays.
+test('a refused reaction says why even when another one was picked after it', async () => {
+  let release: () => void = () => {}
+  const gate = new Promise<void>((r) => (release = r))
+  const calls = server({ items: [withReply], refuse: 'heart', gate })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: "Add a reaction to Zed's comment" }))
+  await userEvent.click(screen.getByRole('button', { name: 'React with heart' }))
+  await userEvent.click(screen.getByRole('button', { name: "Add a reaction to Bob's reply" }))
+  await userEvent.click(screen.getByRole('button', { name: 'React with eyes' }))
+  expect(screen.getByRole('button', { name: '❤️ 1, you reacted. Press to take yours back.' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '👀 1, you reacted. Press to take yours back.' })).toBeInTheDocument()
+  release()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Reactions are off here.')
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^❤️/ })).not.toBeInTheDocument())
+  expect(screen.getByRole('button', { name: '👀 1, you reacted. Press to take yours back.' })).toBeInTheDocument()
+  const writes = calls.filter((c) => c.url.includes('/reactions/')).map((c) => c.url.split('/reactions/')[1])
+  expect(writes).toEqual(['heart', 'eyes'])
+})
+
+// Taking back a reaction only you gave removes its pill; the focus goes to React rather than to the page.
+test('taking back the last of a reaction leaves the focus on React', async () => {
+  const yours: Comment = { ...theirs, reactions: [{ emoji: 'heart', count: 1, mine: true, by: [{ id: me.id, email: me.email, name: me.name }] }] }
+  server({ items: [yours] })
+  renderApp(<Comments drop={drop} me={me} />)
+  await userEvent.click(await screen.findByRole('button', { name: '❤️ 1, you reacted. Press to take yours back.' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: /^❤️/ })).not.toBeInTheDocument())
+  expect(screen.getByRole('button', { name: "Add a reaction to Zed's comment" })).toHaveFocus()
 })

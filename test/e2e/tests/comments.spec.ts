@@ -35,7 +35,7 @@ test.describe.serial('a comment goes round the loop', () => {
       const viewer = colleague.getByRole('dialog', { name: new RegExp(slug) })
       await viewer.getByRole('textbox', { name: 'Add a comment' }).fill('Make March blue')
       // A change request, the only kind of comment that is resolved (design 2026-10-24 section 15).
-      await viewer.getByRole('button', { name: 'Request a change' }).click()
+      await viewer.getByRole('button', { name: 'Change request' }).click()
       await viewer.getByRole('button', { name: 'Post' }).click()
       // In the thread: the box clears once the thread has refreshed, so for a moment the words are in
       // both, and a slow machine catches that moment.
@@ -56,7 +56,7 @@ test.describe.serial('a comment goes round the loop', () => {
 
       // The owner resolves it; the comment folds to one line.
       await card.getByRole('button', { name: /^Resolve .*'s comment$/ }).click()
-      await expect(ownerViewer.getByRole('button', { name: /^Open resolved comment: .*Make March blue.*Resolved by / })).toBeVisible()
+      await expect(ownerViewer.getByRole('button', { name: /^Open resolved comment: .*Resolved by .*Make March blue/ })).toBeVisible()
 
       // The colleague is told, opens it from the bell, and reopens it with the check.
       await colleague.goto('/')

@@ -71,7 +71,7 @@ func (h *handlers) unbookmark(w http.ResponseWriter, r *http.Request) {
 
 func (b *reprBuilder) comment(ctx context.Context, c *store.Comment) CommentRepr {
 	out := CommentRepr{ID: c.ID, Author: b.owner(ctx, c.UserID), Body: c.Body, CreatedAt: c.CreatedAt, ParentID: c.ParentID, Replies: []CommentRepr{}, Version: c.Version,
-		Anchor: c.Anchor, PinNumber: c.PinNumber, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}}
+		Anchor: c.Anchor, PinNumber: c.PinNumber, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}, Reactions: b.reactionsOf(ctx, c.ID)}
 	for _, id := range c.Mentions {
 		out.Mentions = append(out.Mentions, b.owner(ctx, id))
 	}
@@ -134,6 +134,7 @@ func (h *handlers) listComments(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := h.repr(r)
+	b.loadThreads(r.Context(), page.Items)
 	out := PageRepr[CommentRepr]{Items: make([]CommentRepr, 0, len(page.Items)), NextCursor: page.NextCursor}
 	for i := range page.Items {
 		out.Items = append(out.Items, b.thread(r.Context(), &page.Items[i]))
@@ -475,7 +476,10 @@ func (h *handlers) writeThread(w http.ResponseWriter, r *http.Request, id string
 		writeErr(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.repr(r).thread(r.Context(), &store.CommentThread{Comment: *c, Replies: replies}))
+	t := store.CommentThread{Comment: *c, Replies: replies}
+	b := h.repr(r)
+	b.loadThreads(r.Context(), []store.CommentThread{t})
+	writeJSON(w, http.StatusOK, b.thread(r.Context(), &t))
 }
 
 // myBookmarks lists the caller's own bookmarked drops, newest bookmark first. It is the caller's

@@ -111,6 +111,8 @@ var dropPathRoutes = []call{
 	{method: "DELETE", path: "/api/v1/drops/%s/comments/" + gatedCommentID},
 	{method: "PUT", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/resolved", contentType: "application/json"},
 	{method: "DELETE", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/resolved"},
+	{method: "PUT", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/reactions/heart", contentType: "application/json"},
+	{method: "DELETE", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/reactions/heart"},
 	{method: "GET", path: "/api/v1/drops/%s/db"},
 	{method: "GET", path: "/api/v1/drops/%s/db/" + gatedCollection + "/export"},
 	{method: "DELETE", path: "/api/v1/drops/%s/db/" + gatedCollection},
@@ -153,7 +155,7 @@ func TestEveryStopRouteIsGated(t *testing.T) {
 		}
 	}
 	var covered []string
-	replace := strings.NewReplacer("%s", "{slug}", "x%%40example.com", "{email}", gatedDeployID, "{id}", gatedCommentID, "{id}", "/db/"+gatedCollection, "/db/{collection}")
+	replace := strings.NewReplacer("%s", "{slug}", "x%%40example.com", "{email}", gatedDeployID, "{id}", gatedCommentID, "{id}", "/db/"+gatedCollection, "/db/{collection}", "/reactions/heart", "/reactions/{emoji}")
 	for _, c := range dropPathRoutes {
 		covered = append(covered, c.method+" "+replace.Replace(c.path))
 	}

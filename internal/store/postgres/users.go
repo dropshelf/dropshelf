@@ -57,6 +57,26 @@ func (r *users) Get(ctx context.Context, id string) (*store.User, error) {
 	return scanUser(r.q.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = $1`, id))
 }
 
+func (r *users) GetMany(ctx context.Context, ids []string) (map[string]*store.User, error) {
+	out := map[string]*store.User{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[u.ID] = u
+	}
+	return out, rows.Err()
+}
+
 // GetByEmail canonicalises the argument in Go and compares it against the same lower(email) the
 // users_email_lower unique index is built on. Canonicalising here rather than leaning on Postgres's
 // lower() is what keeps this driver's answer independent of how the cluster was initialised: every

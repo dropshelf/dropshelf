@@ -60,6 +60,7 @@ func runConformance(t *testing.T, open Opener) {
 		require.Equal(t, known, applied, "a migrated store has applied every migration it knows")
 	})
 	t.Run("Users", func(t *testing.T) { testUsers(t, open) })
+	t.Run("UsersGetMany", func(t *testing.T) { testUsersGetMany(t, open) })
 	t.Run("KnownGroups", func(t *testing.T) { testKnownGroupsIsDistinctAndSorted(t, open) })
 	t.Run("ConnectorSources", func(t *testing.T) { testConnectorSources(t, open) })
 	t.Run("ConnectorSourceDelete", func(t *testing.T) { testConnectorSourceDelete(t, open) })
@@ -118,6 +119,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("Social", func(t *testing.T) { testSocial(t, open) })
 	t.Run("CommentReplies", func(t *testing.T) { testCommentReplies(t, open) })
 	t.Run("CommentResolving", func(t *testing.T) { testCommentResolving(t, open) })
+	t.Run("CommentReactions", func(t *testing.T) { testCommentReactions(t, open) })
 	t.Run("CommentAnchors", func(t *testing.T) { testCommentAnchors(t, open) })
 	t.Run("CommentMentions", func(t *testing.T) { testCommentMentions(t, open) })
 	t.Run("ChangeRequests", func(t *testing.T) { testChangeRequests(t, open) })
@@ -3785,4 +3787,96 @@ func testKnownGroupsIsDistinctAndSorted(t *testing.T, open Opener) {
 	got, err = s.Users().KnownGroups(ctx)
 	require.NoError(t, err)
 	require.Equal(t, []string{"a", "c", "z"}, got, "UpdateProfile replaces a member's groups")
+}
+
+// testCommentReactions pins the reactions on comments and replies (design 2026-11-09): one row per
+// comment, person and emoji, idempotent both ways, read for many comments in one call, and gone with
+// the comment or the drop.
+func testCommentReactions(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, a, b := user("ro@example.com"), user("ra@example.com"), user("rb@example.com")
+	for _, u := range []*store.User{owner, a, b} {
+		require.NoError(t, s.Users().Create(ctx, u))
+	}
+	d := newDrop(owner.ID, "reactions")
+	require.NoError(t, s.Drops().Create(ctx, d))
+	c1, r1, c2 := newID(), newID(), newID()
+	require.NoError(t, s.Social().AddComment(ctx, &store.Comment{ID: c1, DropID: d.ID, UserID: a.ID, Body: "make it blue", CreatedAt: T}))
+	require.NoError(t, s.Social().AddComment(ctx, &store.Comment{ID: r1, DropID: d.ID, UserID: b.ID, Body: "agreed", CreatedAt: T.Add(time.Minute), ParentID: &c1}))
+	require.NoError(t, s.Social().AddComment(ctx, &store.Comment{ID: c2, DropID: d.ID, UserID: b.ID, Body: "nice", CreatedAt: T.Add(2 * time.Minute)}))
+
+	list := func(ids ...string) []store.Reaction {
+		t.Helper()
+		got, err := s.Social().ListReactions(ctx, ids)
+		require.NoError(t, err)
+		require.NotNil(t, got, "an empty answer is an empty slice")
+		return got
+	}
+
+	require.NoError(t, s.Social().React(ctx, c1, a.ID, "thumbsup", T))
+	require.NoError(t, s.Social().React(ctx, c1, a.ID, "thumbsup", T.Add(time.Hour)), "a second reaction is not an error")
+	require.Len(t, list(c1), 1, "and leaves one row")
+	require.True(t, list(c1)[0].At.Equal(T), "the first time is kept")
+
+	require.NoError(t, s.Social().React(ctx, c1, b.ID, "thumbsup", T.Add(time.Minute)))
+	require.NoError(t, s.Social().React(ctx, c1, b.ID, "heart", T.Add(2*time.Minute)))
+	require.NoError(t, s.Social().React(ctx, r1, owner.ID, "eyes", T.Add(3*time.Minute)))
+	require.Equal(t, []store.Reaction{
+		{CommentID: c1, UserID: b.ID, Emoji: "heart", At: T.Add(2 * time.Minute)},
+		{CommentID: c1, UserID: a.ID, Emoji: "thumbsup", At: T},
+		{CommentID: c1, UserID: b.ID, Emoji: "thumbsup", At: T.Add(time.Minute)},
+		{CommentID: r1, UserID: owner.ID, Emoji: "eyes", At: T.Add(3 * time.Minute)},
+	}, normalised(list(c1, r1)), "ordered by comment, emoji, time")
+	require.Empty(t, list(c2))
+	require.Empty(t, list())
+	got, err := s.Social().ListReactions(ctx, nil)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Empty(t, got)
+
+	require.NoError(t, s.Social().Unreact(ctx, c1, b.ID, "heart"))
+	require.NoError(t, s.Social().Unreact(ctx, c1, b.ID, "heart"), "taking back nothing is not an error")
+	require.Len(t, list(c1), 2)
+
+	// A comment that is gone (deleted while the request was on its way) is not found, not a driver error.
+	require.ErrorIs(t, s.Social().React(ctx, newID(), a.ID, "heart", T), store.ErrNotFound)
+
+	// Deleting the parent takes its reactions and its reply's.
+	require.NoError(t, s.Social().DeleteComment(ctx, c1))
+	require.Empty(t, list(c1, r1))
+
+	require.NoError(t, s.Social().React(ctx, c2, a.ID, "rocket", T))
+	require.NoError(t, s.Social().DeleteByDrop(ctx, d.ID))
+	require.Empty(t, list(c2), "deleting the drop's comments takes their reactions")
+}
+
+// normalised puts every time in UTC, so reactions read back from the database compare with the ones
+// written.
+func normalised(rs []store.Reaction) []store.Reaction {
+	out := make([]store.Reaction, len(rs))
+	for i, r := range rs {
+		r.At = r.At.UTC()
+		out[i] = r
+	}
+	return out
+}
+
+// testUsersGetMany pins the batched read the comment answers use to name everyone on a page at once:
+// the rows found, by id, and nothing for an id with no row.
+func testUsersGetMany(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	a, b := user("gm-a@example.com"), user("gm-b@example.com")
+	require.NoError(t, s.Users().Create(ctx, a))
+	require.NoError(t, s.Users().Create(ctx, b))
+	got, err := s.Users().GetMany(ctx, []string{a.ID, b.ID, "missing", a.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	require.Equal(t, "gm-a@example.com", got[a.ID].Email)
+	require.Equal(t, "gm-b@example.com", got[b.ID].Email)
+	got, err = s.Users().GetMany(ctx, nil)
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Empty(t, got)
 }

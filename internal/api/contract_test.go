@@ -241,6 +241,20 @@ func TestAnswersMatchTheDocument(t *testing.T) {
 		requireAnswerMatches(t, doc, "DELETE", "/api/v1/drops/{slug}/comments/{id}/resolved", 200, rr)
 	})
 
+	// Reacting names a comment id too, and the listing after it carries the reaction.
+	t.Run("PUT and DELETE /api/v1/drops/lunch/comments/{id}/reactions/{emoji}", func(t *testing.T) {
+		_, out := f.do(t, call{method: "GET", path: "/api/v1/drops/lunch/comments", user: "alice"})
+		id := out["items"].([]any)[0].(map[string]any)["id"].(string)
+		rr, _ := f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/comments/" + id + "/reactions/heart", user: "alice", contentType: "application/json"})
+		requireAnswerMatches(t, doc, "PUT", "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}", 204, rr)
+		rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/lunch/comments", user: "alice"})
+		requireAnswerMatches(t, doc, "GET", "/api/v1/drops/{slug}/comments", 200, rr)
+		rr, _ = f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/comments/" + id + "/reactions/smile", user: "alice", contentType: "application/json"})
+		requireAnswerMatches(t, doc, "PUT", "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}", 400, rr)
+		rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/lunch/comments/" + id + "/reactions/heart", user: "alice"})
+		requireAnswerMatches(t, doc, "DELETE", "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}", 204, rr)
+	})
+
 	// An instance with both platform APIs off reports them as off, with no limits, and that answer is
 	// held to the document too.
 	t.Run("GET /api/v1/instance with the platform off", func(t *testing.T) {

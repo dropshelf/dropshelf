@@ -1,5 +1,7 @@
 import { keepPreviousData, type InfiniteData, type QueryClient, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, api, problemOf } from './client'
+import { ApiError, api, detailOf, problemOf } from './client'
+import { toggled, type ReactionName } from '../lib/reactions'
+import { useToast } from '../hooks/useToast'
 import type { AdminDropFilters, AdminUser, Anchor, Comment, Owner, Drop, DropDB, DropFilesPage, DropPatch, Instance, Me, NewToken, NotificationPage, Page, Person, Profile, Role, Settings, SlugAvailability, Token, User, Version, Visibility } from './types'
 
 export const keys = {
@@ -546,6 +548,87 @@ export function useResolveComment(slug: string) {
     mutationFn: ({ id, resolved }: { id: string; resolved: boolean }) =>
       api<Comment>(`/api/v1/drops/${enc(slug)}/comments/${enc(id)}/resolved`, { method: resolved ? 'PUT' : 'DELETE' }),
     onSuccess: () => Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...dropCaches(qc, slug)]),
+  })
+}
+
+// The drops whose comment thread owes a reload, per client: set by a reaction that was refused or
+// that cancelled a read in flight, and paid by the last reaction of the queue to settle.
+const reloadOwed = new WeakMap<QueryClient, Set<string>>()
+
+/**
+ * useReact adds or takes back the signed-in member's emoji on a comment or reply (design 2026-11-09).
+ * The thread shows it at once: the cached pages are rewritten the way the server will answer, and a
+ * refused one is put back, that reaction alone, with the reason in a toast. The requests for one drop
+ * run one after another (one mutation scope), so two quick presses reach the server in the order they
+ * were made. A reaction the server took needs no fresh read: the thread already shows what it holds.
+ *
+ * Reads in flight: a refresh is cancelled so it cannot paint over the reaction, and a Load more is
+ * left to finish, since cancelling it would lose the page; the reaction is put back on top as soon as
+ * that page lands. Either way, and after a refusal, the thread owes a reload, which the last reaction
+ * in the queue starts once it settles, without waiting for it. No drop cache is touched: no drop
+ * answer carries reactions.
+ */
+export function useReact(slug: string, me: Owner) {
+  const qc = useQueryClient()
+  const toast = useToast()
+  const key = keys.comments(slug)
+  const mutationKey = ['react', slug]
+  const owed = () => {
+    let set = reloadOwed.get(qc)
+    if (!set) reloadOwed.set(qc, (set = new Set()))
+    return set
+  }
+  const rewrite = (commentId: string, emoji: ReactionName, on: boolean) => {
+    const before = qc.getQueryData<InfiniteData<Page<Comment>>>(key)
+    if (!before) return false
+    let changed = false
+    const pages = before.pages.map((p) => ({
+      ...p,
+      items: p.items.map((c) => {
+        const next = toggled(c, commentId, emoji, on, me)
+        if (next !== c) changed = true
+        return next
+      }),
+    }))
+    if (changed) qc.setQueryData<InfiniteData<Page<Comment>>>(key, { ...before, pages })
+    return changed
+  }
+  // A Load more still on its way finishes first (a refetch would cancel it), then the thread is read.
+  const reload = async () => {
+    if (qc.getQueryCache().find({ queryKey: key })?.state.fetchStatus === 'fetching') await qc.refetchQueries({ queryKey: key }, { cancelRefetch: false })
+    await qc.invalidateQueries({ queryKey: key })
+  }
+  return useMutation({
+    mutationKey,
+    scope: { id: `react:${slug}` },
+    mutationFn: ({ commentId, emoji, on }: { commentId: string; emoji: ReactionName; on: boolean }) =>
+      api<void>(`/api/v1/drops/${enc(slug)}/comments/${enc(commentId)}/reactions/${enc(emoji)}`, { method: on ? 'PUT' : 'DELETE' }),
+    onMutate: async ({ commentId, emoji, on }) => {
+      const state = qc.getQueryCache().find({ queryKey: key })?.state
+      const fetching = state?.fetchStatus === 'fetching'
+      const loadingMore = fetching && (state?.fetchMeta as { fetchMore?: unknown } | null | undefined)?.fetchMore != null
+      if (fetching && !loadingMore) await qc.cancelQueries({ queryKey: key })
+      const ctx = { changed: rewrite(commentId, emoji, on), raced: fetching, failed: false }
+      // The page a Load more brings is added to the pages it started from, without this reaction: put
+      // it back on top the moment the page lands, unless the server has refused it by then.
+      if (loadingMore) {
+        void qc.refetchQueries({ queryKey: key }, { cancelRefetch: false }).then(() => {
+          if (!ctx.failed) rewrite(commentId, emoji, on)
+        })
+      }
+      return ctx
+    },
+    onError: (e, { commentId, emoji, on }, ctx) => {
+      if (ctx) ctx.failed = true
+      if (ctx?.changed) rewrite(commentId, emoji, !on)
+      toast.show(detailOf(e), [], { role: 'alert' })
+    },
+    onSettled: (_data, error, _vars, ctx) => {
+      if (error || ctx?.raced) owed().add(slug)
+      if (qc.isMutating({ mutationKey }) > 1 || !owed().has(slug)) return
+      owed().delete(slug)
+      void reload()
+    },
   })
 }
 

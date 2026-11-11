@@ -24,8 +24,8 @@ const drop = (role: Drop['role']): Drop => ({
 })
 const open: Comment = {
   id: 'C1', author: { id: 'K', email: 'kari@example.com', name: 'Kari' }, body: 'Can March use the same blue as the other months?',
-  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, pinNumber: null, changeRequest: true, mentions: [],
-  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, pinNumber: null, changeRequest: false, mentions: [] }],
+  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [],
+  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, pinNumber: null, reactions: [], changeRequest: false, mentions: [] }],
 }
 const resolved: Comment = { ...open, resolved: { by: { id: 'A', email: 'arman@example.com', name: 'Arman' }, at: new Date().toISOString(), version: 6 } }
 
@@ -172,10 +172,82 @@ test('the action icons hide until hover or focus, except a resolved check', () =
   const hidesAtRest = (name: string | RegExp) => expect(screen.getByRole('button', { name })).toHaveClass('opacity-0', 'group-hover/cm:opacity-100', 'group-focus-within/cm:opacity-100')
   hidesAtRest('Reply to Kari')
   hidesAtRest("Resolve Kari's comment")
-  hidesAtRest('Delete comment by arman@example.com')
+  hidesAtRest("Add a reaction to Kari's comment")
+  // A reply's icons show with that reply, not the whole card.
+  const hidesWithReply = (name: string) => expect(screen.getByRole('button', { name })).toHaveClass('opacity-0', 'group-hover/rp:opacity-100', 'group-focus-within/rp:opacity-100')
+  hidesWithReply('Delete comment by arman@example.com')
+  hidesWithReply("Add a reaction to Arman's reply")
   expect(screen.getAllByText('now', { selector: 'span[aria-hidden="true"]' }).length).toBeGreaterThan(0)
   expect(screen.getAllByText('just now', { selector: '.sr-only' }).length).toBeGreaterThan(0)
   view.unmount()
   renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).not.toHaveClass('opacity-0')
+})
+
+// Reactions (design 2026-11-09, variation B): React leads the icon group, then a 1px divider, then the
+// other icons; on a reply it is React, the divider and Delete, or React alone when there is no Delete.
+const actionsAfter = (button: HTMLElement) => {
+  const row = button.closest('[data-actions]') as HTMLElement
+  return [...row.querySelectorAll('button, [data-divider]')].map((el) => (el.hasAttribute('data-divider') ? '|' : el.getAttribute('aria-label')))
+}
+
+test('React leads the icons, then the divider, on a comment and on a reply you may delete', () => {
+  server()
+  renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Kari's comment" }))).toEqual([
+    "Add a reaction to Kari's comment", '|', 'Reply to Kari', "Resolve Kari's comment",
+  ])
+  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual([
+    "Add a reaction to Arman's reply", '|', 'Delete comment by arman@example.com',
+  ])
+})
+
+test('a reply you may not delete has React alone, with no divider', () => {
+  server()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual(["Add a reaction to Arman's reply"])
+})
+
+test('React opens the picker, stays pressed while it is open, and Esc gives the focus back', async () => {
+  server()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  const react = screen.getByRole('button', { name: "Add a reaction to Kari's comment" })
+  // A disclosure, not a menu: React says it is expanded and points at the picker it opened.
+  expect(react).not.toHaveAttribute('aria-haspopup')
+  expect(react).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(react)
+  expect(react).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('group', { name: 'Pick a reaction' })).toHaveAttribute('id', react.getAttribute('aria-controls'))
+  expect(screen.getByRole('button', { name: 'React with thumbs up' })).toHaveFocus()
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('group', { name: 'Pick a reaction' })).not.toBeInTheDocument()
+  expect(react).toHaveFocus()
+  await userEvent.click(react)
+  await userEvent.click(react)
+  expect(screen.queryByRole('group', { name: 'Pick a reaction' })).not.toBeInTheDocument()
+})
+
+test('picking on a reply sends that reply’s reaction', async () => {
+  const calls = server()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  await userEvent.click(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))
+  await userEvent.click(screen.getByRole('button', { name: 'React with rocket' }))
+  await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/drops/sales/comments/R1/reactions/rocket', method: 'PUT' }))
+})
+
+test('the reactions show on the card and on a reply; a folded comment shows none', () => {
+  server()
+  const withRx: Comment = {
+    ...open,
+    reactions: [{ emoji: 'heart', count: 2, mine: false, by: [{ id: 'A', email: 'arman@example.com', name: 'Arman' }, { id: 'K', email: 'kari@example.com', name: 'Kari' }] }],
+    replies: [{ ...open.replies[0], reactions: [{ emoji: 'eyes', count: 1, mine: true, by: [{ id: 'V', email: 'vic@example.com', name: 'Vic' }] }] }],
+  }
+  const { unmount } = renderApp(<CommentCard comment={withRx} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  expect(screen.getAllByRole('group', { name: 'Reactions' })).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '❤️ 2. Press to react with heart.' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '👀 1, you reacted. Press to take yours back.' })).toBeInTheDocument()
+  unmount()
+  renderApp(<CommentCard comment={{ ...withRx, resolved: resolved.resolved }} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  expect(screen.queryByRole('group', { name: 'Reactions' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Add a reaction/ })).not.toBeInTheDocument()
 })

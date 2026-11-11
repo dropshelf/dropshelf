@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
-import { deployZip, pickRetention, uploadVersion, versionRow, viewer } from '../lib/deploy'
+import { deployZip, uploadVersion, versionRow, viewer } from '../lib/deploy'
 import { deleteDropIfPresent } from '../lib/drops'
 import { dropURL } from '../lib/urls'
 import { fixtureDir, folderOf, runId, zipDir } from '../lib/zip'
@@ -41,9 +41,10 @@ test.describe.serial('deploy lifecycle', () => {
 
     // A day of retention, as asked for in the dialog: Online availability says so, and when it goes offline.
     await v.getByRole('tab', { name: 'Settings' }).click()
-    const keep = v.getByRole('group', { name: /^Keep online for/ })
+    const keep = v.getByRole('radiogroup', { name: 'Online availability' })
     await expect(keep.getByRole('radio', { name: '1 day', exact: true })).toBeChecked()
-    await expect(keep).toContainText('Goes offline:')
+    // The drop's real end sits on the heading row, with when it goes offline as its title.
+    await expect(v.getByText(/^Until /)).toHaveAttribute('title', /^Goes offline /)
   })
 
   test('a new version keeps the address', async ({ page }) => {
@@ -60,14 +61,17 @@ test.describe.serial('deploy lifecycle', () => {
   test('extend retention to forever', async ({ page }) => {
     await login(page, 'admin@example.com')
     await page.goto(`/drops/${slug}#keep`)
-    const keep = viewer(page, slug).getByRole('group', { name: /^Keep online for/ })
+    const keep = viewer(page, slug).getByRole('radiogroup', { name: 'Online availability' })
     const saved = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'PATCH')
-    await pickRetention(keep, 'Forever')
+    // The viewer's choices are a segmented radio group of buttons, pressed directly.
+    await keep.getByRole('radio', { name: 'Forever', exact: true }).click()
     expect((await saved).ok()).toBe(true)
-    await expect(keep).toContainText('Stays online until you delete it')
+    await expect(keep.getByRole('radio', { name: 'Forever', exact: true })).toBeChecked()
+    // Kept forever, there is no end to show on the heading row.
+    await expect(viewer(page, slug).getByText(/^Until /)).toHaveCount(0)
     // What the server kept, rather than what the control shows: a fresh read of the drop says forever.
     await page.reload()
-    await expect(viewer(page, slug).getByRole('group', { name: /^Keep online for/ }).getByRole('radio', { name: 'Forever' })).toBeChecked()
+    await expect(viewer(page, slug).getByRole('radiogroup', { name: 'Online availability' }).getByRole('radio', { name: 'Forever' })).toBeChecked()
   })
 
   test('delete, then the drop answers with the branded 404', async ({ page }) => {
@@ -76,7 +80,7 @@ test.describe.serial('deploy lifecycle', () => {
     // Delete this drop is the last section of Settings; it waits until the drop's name is typed.
     await viewer(page, slug).getByRole('button', { name: 'Delete…' }).click()
     const confirm = page.getByRole('form', { name: `Confirm deleting ${slug}` })
-    await expect(confirm).toContainText('stops working within a minute')
+    await expect(confirm).toContainText('This cannot be undone.')
     await expect(confirm.getByRole('button', { name: 'Delete forever' })).toBeDisabled()
     await confirm.getByRole('textbox', { name: `Type ${slug} to confirm` }).fill(slug)
     const deleted = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'DELETE')

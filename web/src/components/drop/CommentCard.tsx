@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronsDownUp, CircleCheck, MapPinOff, MessageSquareDiff, Reply, Terminal, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronsDownUp, CircleCheck, MapPinOff, MessageSquareDiff, Reply, SmilePlus, Terminal, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
-import { useDeleteComment, useResolveComment } from '../../api/queries'
+import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
 import { agoCompact, relative } from '../../lib/expiry'
+import type { ReactionName } from '../../lib/reactions'
 import { canEdit } from '../../lib/roles'
 import { cn } from '../ui/cn'
 import { Pin, PinButton } from '../ui/Pin'
 import Tooltip from '../ui/Tooltip'
+import ReactionPicker from './ReactionPicker'
+import Reactions from './Reactions'
 import { withMentions } from './useMentions'
 
 const nameOf = (o: { name: string; email: string }) => o.name || o.email
@@ -27,6 +30,64 @@ const bodyOf = (c: Comment) =>
 const hidden =
   'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
 const iconButton = 'grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-4'
+// A reply's own icons (React, the divider, Delete) show when that reply is hovered or focused, not the
+// whole card, so a thread with many replies does not light up at once.
+const replyHidden =
+  'opacity-0 transition-opacity duration-[120ms] group-hover/rp:opacity-100 group-focus-within/rp:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
+// The divider between React and the other icons: 1px, 16px tall, the subtlest line in the system.
+const divider = 'mx-1 h-4 w-px shrink-0 bg-border'
+
+/**
+ * ReactControl is React and the picker it opens (design 2026-11-09): an icon button like Reply that
+ * stays pressed and in sight while the picker is open, and takes the focus back when a pick or Esc
+ * closes it.
+ */
+function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
+  id: string
+  label: string
+  mine: string[]
+  open: boolean
+  onOpen: (open: boolean) => void
+  onPick: (emoji: ReactionName) => void
+  className: string
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const pickerId = useId()
+  return (
+    <>
+      <Tooltip label="React">
+        <button
+          ref={button}
+          type="button"
+          data-react-for={id}
+          aria-label={label}
+          aria-expanded={open}
+          aria-controls={open ? pickerId : undefined}
+          onClick={() => onOpen(!open)}
+          className={cn(iconButton, className, 'aria-expanded:bg-muted aria-expanded:text-foreground aria-expanded:opacity-100')}
+        >
+          <SmilePlus aria-hidden="true" />
+        </button>
+      </Tooltip>
+      {open && (
+        <ReactionPicker
+          id={pickerId}
+          mine={mine}
+          anchor={button}
+          onClose={(refocus) => {
+            onOpen(false)
+            if (refocus) button.current?.focus()
+          }}
+          onPick={(emoji) => {
+            onPick(emoji)
+            onOpen(false)
+            button.current?.focus()
+          }}
+        />
+      )}
+    </>
+  )
+}
 
 /**
  * CommentCard is one top-level comment in the Overview's thread (design components/drop-viewer.md,
@@ -49,6 +110,11 @@ const iconButton = 'grid size-7 shrink-0 place-items-center rounded-sm text-mute
  *
  * replyBox is the box the thread opens under this comment while someone replies to it; Comments owns
  * which one is open, since only one is at a time.
+ *
+ * Reactions (design 2026-11-09, variation B of explorations/comment-reactions-explorations.html):
+ * the comment's and each reply's emoji pills at the left of its action row, and React first in the
+ * icon group, then a 1px divider, then the other icons. A reaction shows at once and is put back,
+ * with the reason in a toast, if the server refuses it. A folded comment shows neither.
  *
  * Only a change request is work (design 2026-10-24 section 15): it carries a "Change request" tag and
  * the check. A comment, pinned or not, has neither, so it is never resolved or folded.
@@ -75,6 +141,10 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   const replyRef = useRef<HTMLButtonElement>(null)
   const resolve = useResolveComment(drop.slug)
   const del = useDeleteComment(drop.slug)
+  const react = useReact(drop.slug, { id: me.id, email: me.email, name: me.name })
+  // The comment or reply whose picker is open, and the reaction just added, which pops once.
+  const [picking, setPicking] = useState<string | null>(null)
+  const [pop, setPop] = useState<{ id: string; emoji: string } | null>(null)
   const [opened, setOpened] = useState(highlight)
   const moderator = canEdit(drop, me)
   const mayResolve = moderator || c.author.id === me.id
@@ -193,10 +263,32 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       {via(x)}
     </span>
   )
-  const deleteButton = (x: Comment) =>
+  const toggle = (x: Comment, emoji: ReactionName, on: boolean) => {
+    setPop(on ? { id: x.id, emoji } : null)
+    // Taking back the last of a reaction removes its pill, which may hold the focus: React takes it.
+    const last = x.reactions.find((r) => r.emoji === emoji)
+    if (!on && last?.mine && last.count === 1) li.current?.querySelector<HTMLElement>(`[data-react-for="${x.id}"]`)?.focus()
+    // A refusal is put back and said in a toast by useReact itself, for every request, not only the last.
+    react.mutate({ commentId: x.id, emoji, on })
+  }
+  const reactions = (x: Comment, size: 'card' | 'reply') => (
+    <Reactions reactions={x.reactions} meId={me.id} size={size} pop={pop?.id === x.id ? pop.emoji : null} onPopEnd={() => setPop(null)} onToggle={(emoji, on) => toggle(x, emoji, on)} />
+  )
+  const reactControl = (x: Comment, kind: 'comment' | 'reply', className: string) => (
+    <ReactControl
+      id={x.id}
+      label={`Add a reaction to ${nameOf(x.author)}'s ${kind}`}
+      mine={x.reactions.filter((r) => r.mine).map((r) => r.emoji)}
+      open={picking === x.id}
+      onOpen={(open) => setPicking(open ? x.id : null)}
+      onPick={(emoji) => toggle(x, emoji, !x.reactions.some((r) => r.emoji === emoji && r.mine))}
+      className={className}
+    />
+  )
+  const deleteButton = (x: Comment, hide = hidden) =>
     mayDelete(x) && (
       <Tooltip label="Delete">
-        <button type="button" aria-label={`Delete comment by ${x.author.email}`} disabled={del.isPending} onClick={() => del.mutate(x.id)} className={cn(iconButton, 'hover:bg-danger-soft hover:text-danger', hidden)}>
+        <button type="button" aria-label={`Delete comment by ${x.author.email}`} disabled={del.isPending} onClick={() => del.mutate(x.id)} className={cn(iconButton, 'hover:bg-danger-soft hover:text-danger', hide)}>
           <Trash2 aria-hidden="true" />
         </button>
       </Tooltip>
@@ -247,29 +339,45 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           Its spot is no longer on the page.
         </p>
       )}
-      <div className="mt-1 -mr-1 -mb-1 flex items-center justify-end gap-0.5">
-        {isResolved && (
-          <Tooltip label="Fold">
-            <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={cn(iconButton, hidden)}>
-              <ChevronsDownUp aria-hidden="true" />
+      <div className="relative mt-1 -mr-1 -mb-1 flex items-center gap-2">
+        {reactions(c, 'card')}
+        <div data-actions className="ml-auto flex items-center gap-0.5">
+          {reactControl(c, 'comment', hidden)}
+          <span data-divider aria-hidden="true" className={cn(divider, hidden)} />
+          {isResolved && (
+            <Tooltip label="Fold">
+              <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={cn(iconButton, hidden)}>
+                <ChevronsDownUp aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
+          {deleteButton(c)}
+          <Tooltip label="Reply">
+            <button ref={replyRef} type="button" aria-label={`Reply to ${who}`} aria-expanded={replyBox != null} onClick={onReply} className={cn(iconButton, hidden)}>
+              <Reply aria-hidden="true" />
             </button>
           </Tooltip>
-        )}
-        {deleteButton(c)}
-        <Tooltip label="Reply">
-          <button ref={replyRef} type="button" aria-label={`Reply to ${who}`} aria-expanded={replyBox != null} onClick={onReply} className={cn(iconButton, hidden)}>
-            <Reply aria-hidden="true" />
-          </button>
-        </Tooltip>
-        {check}
+          {check}
+        </div>
       </div>
       {c.replies.length > 0 && (
         <ul aria-label="Replies" className="mt-2 space-y-2.5 border-l-2 border-border pl-3">
           {c.replies.map((r) => (
-            <li key={r.id}>
+            <li key={r.id} className="group/rp">
               <div className="mb-0.5">{byline(r)}</div>
               <p className="whitespace-pre-wrap break-words">{bodyOf(r)}</p>
-              {mayDelete(r) && <div className="-mr-1 -mb-1 flex justify-end">{deleteButton(r)}</div>}
+              <div className="relative -mr-1 -mb-1 flex items-center gap-2">
+                {reactions(r, 'reply')}
+                <div data-actions className="ml-auto flex items-center gap-0.5">
+                  {reactControl(r, 'reply', replyHidden)}
+                  {mayDelete(r) && (
+                    <>
+                      <span data-divider aria-hidden="true" className={cn(divider, replyHidden)} />
+                      {deleteButton(r, replyHidden)}
+                    </>
+                  )}
+                </div>
+              </div>
             </li>
           ))}
         </ul>

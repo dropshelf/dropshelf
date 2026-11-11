@@ -26,6 +26,7 @@ export type Profile = Schemas['Profile']
 export type Social = Schemas['Social']
 /** Comment is one remark on a drop. body is text and nothing here interprets it. */
 export type Comment = Schemas['Comment']
+export type Reaction = Schemas['Reaction']
 /** Anchor is the spot on a drop's page a comment is pinned to, as the pin script wrote it (design 2026-10-24 section 5.2). */
 export type Anchor = Schemas['Anchor']
 /** Notification is one line of the bell's list (design 2026-10-24 section 3.5). */

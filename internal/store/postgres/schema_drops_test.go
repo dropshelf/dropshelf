@@ -47,7 +47,7 @@ func TestTheSchemaIsNamedForDrops(t *testing.T) {
 	// The names the code refers to (postgres.go matches deploys_drop_version), checked by name rather
 	// than by the absence of "site", so a wrong name fails here too.
 	for _, name := range []string{"drops_pkey", "drops_slug_live", "drops_type_check", "deploys_drop_id_fkey",
-		"deploys_drop_version", "drop_comments_drop", "drop_grants_pkey", "drop_likes_pkey", "drop_bookmarks_user",
+		"deploys_drop_version", "drop_comments_drop", "drop_grants_pkey", "drop_likes_pkey", "drop_comment_reactions_pkey", "drop_bookmarks_user",
 		"docs_drop_collection_created", "db_usage_drop_id_fkey"} {
 		var n int
 		require.NoError(t, db.db.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace

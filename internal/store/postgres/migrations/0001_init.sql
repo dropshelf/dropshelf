@@ -259,6 +259,16 @@ CREATE TABLE drop_comments (
 CREATE INDEX drop_comments_drop ON drop_comments(drop_id, created_at);
 -- The one query that loads a page's replies.
 CREATE INDEX drop_comments_parent ON drop_comments(parent_id, created_at, id);
+-- Emoji reactions on comments and replies, one row per comment, person and emoji (design 2026-11-09).
+-- emoji is a name from the API's fixed list ("thumbsup"), not the character. The cascade takes a
+-- comment's reactions with it, and a reply's with its parent.
+CREATE TABLE drop_comment_reactions (
+  comment_id TEXT NOT NULL REFERENCES drop_comments(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id),
+  emoji      TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (comment_id, user_id, emoji)
+);
 
 -- Notifications for comments (design 2026-10-24 sections 4.3 and 5.1): one row per member and event,
 -- with repeats from one actor grouped into the newest unread row through count. Rows go with their

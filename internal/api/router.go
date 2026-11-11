@@ -117,6 +117,8 @@ func (h *handlers) routes() []route {
 		{"DELETE", "/api/v1/drops/{slug}/comments/{id}", "deleteComment", h.deleteComment},
 		{"PUT", "/api/v1/drops/{slug}/comments/{id}/resolved", "resolveComment", h.resolveComment},
 		{"DELETE", "/api/v1/drops/{slug}/comments/{id}/resolved", "reopenComment", h.reopenComment},
+		{"PUT", "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}", "addReaction", h.addReaction},
+		{"DELETE", "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}", "removeReaction", h.removeReaction},
 		{"GET", "/api/v1/me/bookmarks", "myBookmarks", h.myBookmarks},
 		{"GET", "/api/v1/me/notifications", "listNotifications", h.listNotifications},
 		{"POST", "/api/v1/me/notifications/read", "markNotificationsRead", h.markNotificationsRead},

@@ -39,7 +39,7 @@ func commentPath(slugName, id string) string {
 }
 
 func (s *server) listCommentsTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_comments", Description: "A drop's comments, oldest first, each with its replies, the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone.",
+	t := &mcp.Tool{Name: "list_comments", Description: "A drop's comments, oldest first, each with its replies, the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone. Each comment's reactions (thumbsup, heart and so on) are how people agreed or acknowledged it; they are not change requests.",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in listCommentsIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
