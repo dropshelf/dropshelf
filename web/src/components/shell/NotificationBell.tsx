@@ -72,7 +72,7 @@ function secondLine(n: Notification): { text: string; mono?: boolean; quoted?: b
 /**
  * NotificationBell is the header's bell, just left of the Connect button: a red dot while anything
  * is unread, and a short list when opened. A click on a line marks it read and opens the drop's
- * viewer at that comment; Mark all read, at the foot of the list, clears the dot. The newest line is
+ * viewer at that comment; Mark all as read, at the foot of the list, clears the dot. The newest line is
  * the menu's first item, so opening the bell with the keyboard lands on it. Unread lines say so in
  * words as well as by their tint. The count comes from its own small query, so the rest of the shell
  * is not refetched on its timer.
@@ -157,7 +157,7 @@ export default function NotificationBell() {
           <>
             <Menu.Separator className="my-0!" />
             <Menu.Item onSelect={(e) => { e.preventDefault(); mark.mutate({ all: true }) }} className="justify-center rounded-none! py-3 text-xs font-semibold text-brand">
-              Mark all read
+              Mark all as read
             </Menu.Item>
           </>
         )}

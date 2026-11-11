@@ -67,7 +67,7 @@ export default function Panel({
         </Tabs.Content>
         {edit && (
           <Tabs.Content value="settings" className="relative min-h-0 flex-1 overflow-y-auto outline-none">
-            <Settings drop={drop} me={me} instance={instance} versions={versions} onPreview={onPreview} onDeleted={onDeleted} onRenamed={onRenamed} />
+            <Settings drop={drop} me={me} instance={instance} versions={versions} onPreview={onPreview} onDeleted={onDeleted} onRenamed={onRenamed} versionsAsked={where === 'versions'} />
           </Tabs.Content>
         )}
       </Tabs.Root>

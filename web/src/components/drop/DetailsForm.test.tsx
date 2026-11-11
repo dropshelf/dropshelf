@@ -92,3 +92,12 @@ test('a taken address blocks Save and offers free names', async () => {
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Use taken-2' })).toBeInTheDocument()
 })
+
+// The address field's border turns teal while it is typed in, as Name and Description do.
+test('the address field shows its focus in its own border, like the other fields', () => {
+  serve(ok)
+  form(named)
+  const box = screen.getByRole('textbox', { name: 'Address' }).parentElement!
+  expect(box).toHaveClass('has-[input:focus]:border-ring')
+  expect(box).not.toHaveClass('has-[input:focus]:border-input-hover')
+})

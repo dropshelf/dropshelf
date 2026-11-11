@@ -19,7 +19,7 @@ function serve() {
 test('at rest the box says what goes, with Delete… at its right', () => {
   serve()
   renderApp(<DeleteSection drop={drop('demo-sales')} onDeleted={() => {}} />)
-  expect(screen.getByText('This website, all versions, all its saved data and its uploaded files will be deleted forever.')).toBeInTheDocument()
+  expect(screen.getByText('This drop, all versions, all its saved data and its uploaded files will be deleted forever.')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Delete…' })).toBeInTheDocument()
 })
 
@@ -33,6 +33,9 @@ test('the confirmation is one line and the name in a chip; Delete forever waits 
   expect(within(form).getByText('demo-sales', { selector: 'code' })).toBeInTheDocument()
   expect(form.querySelector('ul')).toBeNull()
   const field = within(form).getByRole('textbox', { name: 'Type demo-sales to confirm' })
+  // The label is regular text; only the name in its chip stands out.
+  expect(form.querySelector('label')).not.toHaveClass('font-medium')
+  expect(form.querySelector('label')).toHaveClass('font-normal')
   expect(field).toHaveFocus()
   const go = within(form).getByRole('button', { name: 'Delete forever' })
   await userEvent.type(field, 'demo-sale')

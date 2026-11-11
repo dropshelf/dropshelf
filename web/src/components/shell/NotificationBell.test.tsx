@@ -90,11 +90,11 @@ test('clicking an item marks it read and opens the comment', async () => {
   expect(screen.getByTestId('where')).toHaveTextContent('/drops/sales-dashboard#comment-C-N1')
 })
 
-test('Mark all read sends all', async () => {
+test('Mark all as read sends all', async () => {
   const calls = server(items, 2)
   mount()
   await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }))
-  await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark all read' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Mark all as read' }))
   await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/me/notifications/read', method: 'POST', body: { all: true } }))
 })
 

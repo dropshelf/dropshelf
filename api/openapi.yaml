@@ -486,11 +486,12 @@ components:
                     description: ULID.
                     type: string
                 source:
-                    description: web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.
+                    description: web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf demo install made.
                     enum:
                         - web
                         - api
                         - mcp
+                        - demo
                     type: string
                 status:
                     enum:

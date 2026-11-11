@@ -42,7 +42,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
       {!open ? (
         // The box in the system's ordinary --border grey; only the button carries the danger colours, at the right.
         <div className="space-y-2.5 rounded-card border p-3 text-label">
-          <p className="text-muted-foreground">This website, all versions, all its saved data and its uploaded files will be deleted forever.</p>
+          <p className="text-muted-foreground">This drop, all versions, all its saved data and its uploaded files will be deleted forever.</p>
           <div className="flex justify-end">
             <button
               ref={opener}
@@ -69,7 +69,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
             This cannot be undone.
           </p>
           <div className="space-y-1.5">
-            <label htmlFor={`${id}-confirm`} className="block font-medium">
+            <label htmlFor={`${id}-confirm`} className="block font-normal">
               Type{' '}
               <code className="rounded-sm border bg-muted px-1.5 py-px font-mono text-[12.5px] font-medium whitespace-nowrap text-foreground">{drop.slug}</code>{' '}
               to confirm

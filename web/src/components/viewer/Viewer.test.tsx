@@ -242,14 +242,16 @@ test('keys: Escape closes to the page, arrows move through the order, S opens Se
   void d
 })
 
-test('#versions lands on Settings with the versions in view, and New version… and Publish are there', async () => {
+test('#versions lands on Settings with the versions opened, and New version and Publish are there', async () => {
   const calls = server({ versions: [liveV, oldV] })
   mount('/drops/lunch#versions')
   const d = await dialog()
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  // The versions fold by default; arriving at them opens them.
   const versions = await within(d).findByRole('list', { name: 'Versions' })
+  expect(within(d).getByRole('button', { name: 'Versions, 2' })).toHaveAttribute('aria-expanded', 'true')
   expect(within(versions).getByRole('button', { name: 'Publish version v2' })).toBeInTheDocument()
-  expect(within(d).getByRole('button', { name: 'New version…' })).toBeInTheDocument()
+  expect(within(d).getByRole('button', { name: 'New version' })).toBeInTheDocument()
   await userEvent.click(within(versions).getByRole('button', { name: 'Publish version v2' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D2/publish'))).toBe(true))
 })
@@ -764,7 +766,9 @@ describe('comment on page', () => {
     await userEvent.click(pinIcon(d2))
     const need = await within(d2).findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
-    expect(await within(d2).findByText('Previewing v4, which is not published.')).toBeInTheDocument()
+    const banner = await within(d2).findByText('Previewing v4, which is not published.')
+    // The banner sits under the address bar, over the page it is about.
+    expect(within(d2).getByRole('button', { name: 'Reload' }).compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(within(d2).queryByText(hint)).not.toBeInTheDocument()
     expect(pinIcon(d2)).toHaveAttribute('aria-disabled', 'true')
   })

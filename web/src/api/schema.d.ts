@@ -1453,10 +1453,10 @@ export interface components {
             /** @description ULID. */
             id: string;
             /**
-             * @description web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token.
+             * @description web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf demo install made.
              * @enum {string}
              */
-            source: "web" | "api" | "mcp";
+            source: "web" | "api" | "mcp" | "demo";
             /** @enum {string} */
             status: "pending" | "live" | "ready" | "superseded" | "failed";
             /** Format: int64 */

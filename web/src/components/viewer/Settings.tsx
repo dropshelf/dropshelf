@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import type { Drop, Instance, User, Version } from '../../api/types'
 import { useDeploy } from '../../hooks/useDeploy'
 import { canAdminister } from '../../lib/roles'
@@ -17,12 +18,29 @@ import UploadRow from '../../deploy/UploadRow'
  * panel, a recorded deviation. Then Data, Address and Delete this drop (design system 1.16.0): there
  * is no footer and no second sheet.
  */
-export default function Settings({ drop, me, instance, versions, onPreview, onDeleted, onRenamed }: { drop: Drop; me: User; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onDeleted: () => void; onRenamed: (slug: string) => void }) {
+export default function Settings({ drop, me, instance, versions, onPreview, onDeleted, onRenamed, versionsAsked = false }: { drop: Drop; me: User; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onDeleted: () => void; onRenamed: (slug: string) => void; versionsAsked?: boolean }) {
   const deploy = useDeploy()
   const administer = canAdminister(drop, me)
   // This drop's upload, if one is on its way: the row while it is in flight, the outcome card after.
   const inFlight = deploy.phase.name === 'zipping' || deploy.phase.name === 'uploading' || deploy.phase.name === 'publishing'
   const next = versions.reduce((n, v) => Math.max(n, v.version), 0) + 1
+  // The versions fold by default. Arriving at them (#versions, V, a draft badge) opens them: the viewer
+  // says so (versionsAsked), and focusing their section does too, for a second V on the same visit.
+  const [versionsOpen, setVersionsOpen] = useState(versionsAsked)
+  // Adjusted during render rather than in an effect.
+  const [asked, setAsked] = useState(versionsAsked)
+  if (asked !== versionsAsked) {
+    setAsked(versionsAsked)
+    if (versionsAsked) setVersionsOpen(true)
+  }
+  const versionsSection = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = versionsSection.current
+    if (!el) return
+    const opened = (e: FocusEvent) => e.target === el && setVersionsOpen(true)
+    el.addEventListener('focus', opened)
+    return () => el.removeEventListener('focus', opened)
+  }, [])
   return (
     <div className="flex min-h-full flex-col">
       <div className="flex-1 space-y-6 p-4">
@@ -43,9 +61,11 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           </h3>
           {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can view it.</p>}
         </section>
-        <section data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
+        <section ref={versionsSection} data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
           <VersionList
             slug={drop.slug}
+            open={versionsOpen}
+            onOpenChange={setVersionsOpen}
             canManage
             keepHistory={instance.deploy.keepHistory}
             onPreview={onPreview}
