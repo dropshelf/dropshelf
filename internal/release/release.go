@@ -1,0 +1,96 @@
+// Package release signs and verifies a release's SHA256SUMS, so dropshelf upgrade installs only a
+// binary the project published. A checksum alone proves a download is intact, not who made it:
+// anyone able to change a release could change its checksums too. The signature is Ed25519 over
+// SHA256SUMS, in SHA256SUMS.sig, one line per signing key:
+//
+//	<key id> <base64 signature>
+//
+// The key id is the first 16 hex digits of the public key's SHA-256. A release carries a line per key
+// while keys rotate, and the CLI needs one line from a key it trusts. It uses the standard library
+// only, as the CLI does.
+package release
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+)
+
+var (
+	// ErrUntrusted is a signature file with no line from a trusted key.
+	ErrUntrusted = errors.New("SHA256SUMS is not signed by a key this CLI trusts")
+	// ErrBadSignature is a line from a trusted key that does not verify: the file was changed.
+	ErrBadSignature = errors.New("SHA256SUMS does not match its signature")
+)
+
+// TrustedKeys are the public keys, base64, whose signatures dropshelf upgrade accepts: the key
+// releases are signed with and a second one kept offline, so a lost or exposed key can be replaced
+// without stranding the CLIs already installed. Empty until the project's keys are made with make
+// release-key; a CLI built with none refuses to upgrade itself.
+var TrustedKeys = []string{}
+
+// GenerateKey makes a key pair: the public key and the private key's seed, both base64.
+func GenerateKey() (pub, seed string, err error) {
+	p, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return base64.StdEncoding.EncodeToString(p), base64.StdEncoding.EncodeToString(priv.Seed()), nil
+}
+
+// ParsePrivateKey reads a base64 seed, as GenerateKey writes it.
+func ParsePrivateKey(seed string) (ed25519.PrivateKey, error) {
+	b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(seed))
+	if err != nil || len(b) != ed25519.SeedSize {
+		return nil, errors.New("a signing key is the base64 of a 32-byte Ed25519 seed")
+	}
+	return ed25519.NewKeyFromSeed(b), nil
+}
+
+// KeyID names a public key in a signature line.
+func KeyID(pub ed25519.PublicKey) string {
+	sum := sha256.Sum256(pub)
+	return hex.EncodeToString(sum[:8])
+}
+
+// Sign is one signature line for data.
+func Sign(data []byte, priv ed25519.PrivateKey) []byte {
+	pub := priv.Public().(ed25519.PublicKey)
+	return fmt.Appendf(nil, "%s %s\n", KeyID(pub), base64.StdEncoding.EncodeToString(ed25519.Sign(priv, data)))
+}
+
+// Verify checks that sig holds a line from one of trusted (base64 public keys) that verifies data.
+// A line from a trusted key that does not verify fails at once rather than being passed over.
+func Verify(data, sig []byte, trusted []string) error {
+	keys := map[string]ed25519.PublicKey{}
+	for _, t := range trusted {
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(t))
+		if err != nil || len(b) != ed25519.PublicKeySize {
+			return fmt.Errorf("a trusted key is not a base64 Ed25519 public key: %q", t)
+		}
+		keys[KeyID(b)] = b
+	}
+	lines := bytes.Split(bytes.TrimSpace(sig), []byte("\n"))
+	for _, l := range lines {
+		id, s, ok := strings.Cut(strings.TrimSpace(string(l)), " ")
+		if !ok {
+			return errors.New("SHA256SUMS.sig is not in the form <key id> <signature>")
+		}
+		pub, trustedKey := keys[id]
+		if !trustedKey {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(s)
+		if err != nil || !ed25519.Verify(pub, data, raw) {
+			return ErrBadSignature
+		}
+		return nil
+	}
+	return ErrUntrusted
+}

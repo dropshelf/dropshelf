@@ -21,7 +21,7 @@ func main() {
 	dir, _ := os.Getwd()
 	env := cli.Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Dir: dir, Getenv: os.Getenv,
 		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
-		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit}
+		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable}
 	os.Exit(cli.Run(ctx, env, os.Args[1:]))
 }
 

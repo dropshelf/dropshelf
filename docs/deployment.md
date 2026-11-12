@@ -1077,6 +1077,23 @@ N-1 rule above gets broken by a node event rather than by a decision.
 Versioning is semver. The v0 phase ships as `0.x` releases. Pre-release tags such as `v0.1.0-rc.1`
 publish that tag alone and never `:latest`; section 2 has the whole rule.
 
+**The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,
+and the two are tested as a pair. Every control-plane answer carries the server's version in a
+`Dropshelf-Version` header, so after an upgrade each member's CLI notices on its next command and, when
+it is a minor version or more apart, prints one line suggesting `dropshelf upgrade`, which installs the
+instance's version. A CLI a patch apart says nothing. Until 1.0, minor releases may change the API, so
+a CLI should be on the instance's minor version. A release whose API change breaks older CLIs raises
+the minimum it accepts and says so in its notes; the server then names that minimum in a
+`Dropshelf-Min-Cli-Version` header and answers an older CLI with 426 and the command to run.
+
+`dropshelf upgrade` downloads from the project's GitHub releases. Where members cannot reach GitHub,
+mirror each release's files with the same layout (`<base>/download/<tag>/<file>`, and
+`<base>/latest/download/<file>` for the newest) and have members set `DROPSHELF_DOWNLOAD_URL` to the
+base. The CLI checks every download against `SHA256SUMS` and that file's signature, made with a key
+compiled into the CLI, so a mirror cannot change what is installed. A CLI installed by Homebrew, Scoop
+or a system package is left to that package manager, and in CI (`CI` set) the command does nothing:
+pin the CLI's version in the job instead.
+
 ## What is not here
 
 Deliberately absent, and named so nobody goes looking: there is no user-facing CLI and no audit

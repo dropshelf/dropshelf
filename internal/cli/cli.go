@@ -48,6 +48,8 @@ type Env struct {
 	Now  func() time.Time
 	// Version and Commit are the build's, for dropshelf version and the User-Agent.
 	Version, Commit string
+	// Executable is the path the CLI runs from, which dropshelf upgrade replaces; nil is os.Executable.
+	Executable func() (string, error)
 }
 
 // exitError ends a command with a code and a message for the person.

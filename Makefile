@@ -108,7 +108,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build cli-dist test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
+.PHONY: build cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -140,6 +140,16 @@ cli-dist:
 	done
 	rm -rf dist/cli/.stage
 	cd dist/cli && shasum -a 256 dropshelf_* > SHA256SUMS && cat SHA256SUMS
+	@if [ -n "$$DROPSHELF_RELEASE_SIGNING_KEY" ]; then \
+		$(GO) run ./internal/release/releasesign -sign dist/cli/SHA256SUMS && echo "signed: dist/cli/SHA256SUMS.sig"; \
+	else echo "DROPSHELF_RELEASE_SIGNING_KEY is unset, so SHA256SUMS is not signed and dropshelf upgrade would refuse it"; fi
+
+# Makes a release signing key pair and prints it (internal/release says how the keys are used). Run
+# it twice, for the signing key and a spare kept offline; both public keys go into
+# release.TrustedKeys, and the signing key's private half into the repository secret
+# DROPSHELF_RELEASE_SIGNING_KEY. Nothing is written to disk.
+release-key:
+	@$(GO) run ./internal/release/releasesign -generate
 
 # The Compose stack's Postgres, which every store-backed test runs on, each on a schema of its own
 # (internal/lifecycletest). It is defaulted here so a laptop with the stack up needs nothing else;

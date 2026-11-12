@@ -171,7 +171,8 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
 
-  # The dropshelf CLI, attached to the tag's GitHub release: an archive per platform and SHA256SUMS,
+  # The dropshelf CLI, attached to the tag's GitHub release: an archive per platform, SHA256SUMS and
+  # its signature SHA256SUMS.sig,
   # built by make cli-dist, the same target a person runs by hand, so the platforms and the build
   # flags have one definition. The CLI carries the same version as the image, from the same tag:
   # they are released together, and the CLI of an instance's version is the one tested against it.
@@ -185,7 +186,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The whole history, so the release notes can say whether the CLI changed since the last tag.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -193,6 +197,12 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
           COMMIT: ${{ github.sha }}
+          DROPSHELF_RELEASE_SIGNING_KEY: ${{ secrets.DROPSHELF_RELEASE_SIGNING_KEY }}
+      # dropshelf upgrade installs only what a key compiled into the CLI signed (internal/release).
+      # Checked here against those same keys, before anything is attached, so a missing secret or one
+      # that does not match fails this release rather than every upgrade to it.
+      - name: SHA256SUMS is signed by a key the CLI trusts
+        run: go run ./internal/release/releasesign -verify dist/cli/SHA256SUMS
       - name: attach the CLI to the release
         run: |
           prerelease=--prerelease
@@ -202,6 +212,18 @@ jobs:
           else
             gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" --generate-notes $prerelease
           fi
+          # A release that changes nothing the CLI is built from says so, so a person or a package
+          # maintainer can skip its CLI knowingly. The paths are the CLI's code, the packages it
+          # imports, the API document its types come from, and the module's dependencies.
+          prev="$(git describe --tags --abbrev=0 "$VERSION^" 2> /dev/null || true)"
+          if [ -n "$prev" ] && git diff --quiet "$prev" "$VERSION" -- cmd/dropshelf internal/cli internal/client \
+              internal/compat internal/release internal/version api/openapi.yaml go.mod go.sum; then
+            body="$(gh release view "$VERSION" --json body --jq .body)"
+            note="The dropshelf CLI's code is unchanged since $prev: these archives are built from it with this release's version."
+            if ! printf '%s' "$body" | grep -qF "$note"; then
+              gh release edit "$VERSION" --notes "$(printf '%s\n\n%s' "$note" "$body")"
+            fi
+          fi
         env:
           VERSION: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
@@ -210,7 +232,8 @@ jobs:
       - name: the release carries every archive, and each matches SHA256SUMS
         run: |
           mkdir published
-          gh release download "$VERSION" --dir published --pattern 'dropshelf_*' --pattern SHA256SUMS
+          gh release download "$VERSION" --dir published --pattern 'dropshelf_*' --pattern 'SHA256SUMS*'
+          go run ./internal/release/releasesign -verify published/SHA256SUMS
           cd published && sha256sum -c SHA256SUMS
           set -- dropshelf_*
           test "$#" -eq "$(wc -l < SHA256SUMS)"

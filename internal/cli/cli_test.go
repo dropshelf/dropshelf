@@ -30,6 +30,8 @@ type tenv struct {
 	browser  func(string) error
 	http     *http.Client // nil for Go's default; the real server's tests route every host to it
 	version  string       // the build's version; "test" when empty
+	// executable is the path the running CLI was started from, for upgrade.
+	executable string
 }
 
 func newTEnv(t *testing.T) *tenv {
@@ -56,7 +58,8 @@ func (e *tenv) run(args ...string) int {
 	e.err.Reset()
 	return Run(context.Background(), Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
 		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
-		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http}, args)
+		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http,
+		Executable: func() (string, error) { return e.executable, nil }}, args)
 }
 
 func (e *tenv) buildVersion() string {
