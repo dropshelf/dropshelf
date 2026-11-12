@@ -229,14 +229,14 @@ type QueryChecker interface {
 }
 
 // checkQueries reads and checks the version's queries file, if it carries one.
-func (s *Service) checkQueries(ctx context.Context, zr *zip.Reader, insp *Inspection, p auth.Principal, dropID, visibility string) ([]connector.CheckedQuery, error) {
-	if insp.QueriesIndex < 0 {
+func (s *Service) checkQueries(ctx context.Context, t Tree, insp *Inspection, p auth.Principal, dropID, visibility string) ([]connector.CheckedQuery, error) {
+	if !insp.HasQueries {
 		return nil, nil
 	}
 	if s.Queries == nil {
 		return nil, invalid("%s declares queries, but connectors are off on this instance; remove the file or ask an admin", connector.QueriesPath)
 	}
-	rc, err := zr.File[insp.QueriesIndex].Open()
+	rc, err := t.Open(ctx, connector.QueriesPath)
 	if err != nil {
 		return nil, invalid("%s could not be read: %v", connector.QueriesPath, err)
 	}
@@ -394,17 +394,22 @@ func discard(f *os.File) {
 }
 
 // prepare is the part of Create and Redeploy that turns a request body into an inspected archive.
-func (s *Service) prepare(req Request) (*os.File, *zip.Reader, *Inspection, error) {
+func (s *Service) prepare(req Request) (*os.File, Tree, *Inspection, error) {
 	f, zr, err := s.spool(req)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	insp, err := Inspect(zr, s.Limits)
+	t, err := ZipTree(zr, s.Limits)
 	if err != nil {
 		discard(f)
 		return nil, nil, nil, err
 	}
-	return f, zr, insp, nil
+	insp, err := InspectTree(t, s.Limits)
+	if err != nil {
+		discard(f)
+		return nil, nil, nil, err
+	}
+	return f, t, insp, nil
 }
 
 // Create validates, spools, inspects and records a new drop plus its pending deploy, then runs the
@@ -449,7 +454,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	if _, err := s.checkLimits(ctx, s.Store, req.Principal, charge{ownerID: req.Principal.UserID, countBytes: !req.Draft}, false); err != nil {
 		return nil, err
 	}
-	f, zr, insp, err := s.prepare(req)
+	f, t, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
 	}
@@ -458,7 +463,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		discard(f)
 		return nil, err
 	}
-	queries, err := s.checkQueries(ctx, zr, insp, req.Principal, "", visibility)
+	queries, err := s.checkQueries(ctx, t, insp, req.Principal, "", visibility)
 	if err != nil {
 		discard(f)
 		return nil, err
@@ -527,7 +532,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		return nil, err
 	}
 	ok = true
-	s.launch(*drop, *dep, f, zr, insp, true, req.Draft, budget)
+	s.launch(*drop, *dep, f, t, insp, true, req.Draft, budget)
 	return &Result{Drop: drop, Deploy: dep, Queries: states}, nil
 }
 
@@ -601,7 +606,7 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
 		return nil, err
 	}
-	f, zr, insp, err := s.prepare(req)
+	f, t, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
 	}
@@ -610,7 +615,7 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 		discard(f)
 		return nil, err
 	}
-	queries, err := s.checkQueries(ctx, zr, insp, req.Principal, drop.ID, drop.Visibility)
+	queries, err := s.checkQueries(ctx, t, insp, req.Principal, drop.ID, drop.Visibility)
 	if err != nil {
 		discard(f)
 		return nil, err
@@ -644,7 +649,7 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 		return nil, err
 	}
 	ok = true
-	s.launch(*drop, *dep, f, zr, insp, false, req.Draft, budget)
+	s.launch(*drop, *dep, f, t, insp, false, req.Draft, budget)
 	return &Result{Drop: drop, Deploy: dep, Queries: states}, nil
 }
 
@@ -765,7 +770,7 @@ func (s *Service) CanCreate(ctx context.Context, p auth.Principal) error {
 // caller gets back in the Result, so nothing the run writes can race a handler still rendering them.
 // The run is already registered with the WaitGroup, by admit; there is no Add here, because an Add
 // this late could not be told apart from one racing Shutdown's Wait.
-func (s *Service) launch(drop store.Drop, dep store.Deploy, f *os.File, zr *zip.Reader, insp *Inspection, isNew, draft bool, budget int64) {
+func (s *Service) launch(drop store.Drop, dep store.Deploy, f *os.File, t Tree, insp *Inspection, isNew, draft bool, budget int64) {
 	if s.Metrics != nil {
 		s.Metrics.DeployStarted()
 	}
@@ -776,11 +781,11 @@ func (s *Service) launch(drop store.Drop, dep store.Deploy, f *os.File, zr *zip.
 		// reported. The spool directory is emptied at startup, which bounds the leak.
 		defer func() { _ = os.Remove(f.Name()) }()
 		defer func() { _ = f.Close() }()
-		s.run(drop, dep, zr, insp, isNew, draft, budget)
+		s.run(drop, dep, t, insp, isNew, draft, budget)
 	}()
 }
 
-func (s *Service) run(drop store.Drop, dep store.Deploy, zr *zip.Reader, insp *Inspection, isNew, draft bool, budget int64) {
+func (s *Service) run(drop store.Drop, dep store.Deploy, t Tree, insp *Inspection, isNew, draft bool, budget int64) {
 	start := s.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
 	defer cancel()
@@ -791,7 +796,7 @@ func (s *Service) run(drop store.Drop, dep store.Deploy, zr *zip.Reader, insp *I
 	stopHeartbeat := s.heartbeat(ctx, cancel, dep.ID)
 	limits := s.Limits
 	limits.QuotaBytes = budget
-	m, err := s.Uploader.Upload(ctx, zr, insp, drop.ID, dep.ID, limits)
+	m, err := s.Uploader.Upload(ctx, t, insp, drop.ID, dep.ID, limits)
 	// The lease vouches for work in progress, so it stops before the flip decides the outcome and
 	// long before this function can return: no renewal outlives the goroutine doing the uploading.
 	if lostLease := stopHeartbeat(); lostLease {

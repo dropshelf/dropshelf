@@ -627,16 +627,16 @@ func TestInspectAcceptsTheQueriesFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, insp.Entries, 1, "the queries file is not a file of the site")
 	require.Equal(t, "index.html", insp.Entries[0].Path)
-	require.Equal(t, 1, insp.QueriesIndex)
+	require.True(t, insp.HasQueries)
 
 	insp, err = Inspect(buildZip(t, zfile{name: "site/index.html", body: "x"}, zfile{name: "site/_dropshelf/queries.yaml", body: "q"}), lim)
 	require.NoError(t, err, "under a stripped root folder too")
 	require.Len(t, insp.Entries, 1)
-	require.Equal(t, 1, insp.QueriesIndex)
+	require.True(t, insp.HasQueries)
 
 	insp, err = Inspect(buildZip(t, zfile{name: "index.html", body: "x"}), lim)
 	require.NoError(t, err)
-	require.Equal(t, -1, insp.QueriesIndex)
+	require.False(t, insp.HasQueries)
 
 	for _, name := range []string{"_dropshelf/other.yaml", "_dropshelf/queries.yml", "_dropshelf", "site/_dropshelf/manifest.json"} {
 		_, err := Inspect(buildZip(t, zfile{name: "site/index.html", body: "x"}, zfile{name: name, body: "q"}), lim)

@@ -124,7 +124,7 @@ func (s *sniffWriter) Write(p []byte) (int, error) {
 // Upload processes every entry and writes the manifest last, so a manifest only ever describes a
 // complete deploy. A failure part way through leaves the objects already uploaded behind; removing
 // them is the caller's job, through DeleteDeployObjects.
-func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection, dropID, deployID string, limits Limits) (*Manifest, error) {
+func (u *Uploader) Upload(ctx context.Context, t Tree, insp *Inspection, dropID, deployID string, limits Limits) (*Manifest, error) {
 	m := &Manifest{Version: 1, DeployID: deployID, Files: make(map[string]FileEntry, len(insp.Entries))}
 	var mu sync.Mutex
 	var total int64
@@ -142,7 +142,7 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 			if err := gctx.Err(); err != nil {
 				return err
 			}
-			fe, n, err := u.one(gctx, zr.File[e.Index], e, dropID, deployID, limits)
+			fe, n, err := u.one(gctx, t, e, dropID, deployID, limits)
 			if err != nil {
 				return err
 			}
@@ -167,7 +167,7 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 	if _, ok := m.Files["index.html"]; !ok {
 		m.Warnings = append(m.Warnings, "No index.html at the site root")
 	} else {
-		m.Title, m.Description = pageMetaOf(zr, insp)
+		m.Title, m.Description = pageMetaOf(ctx, t, insp)
 	}
 	body, err := json.Marshal(m)
 	if err != nil {
@@ -181,8 +181,8 @@ func (u *Uploader) Upload(ctx context.Context, zr *zip.Reader, insp *Inspection,
 
 // one inflates a single entry to a spool file, then uploads that file. The spool is what lets the
 // store be handed an exact size it can verify: the bytes are counted before the first one is sent.
-func (u *Uploader) one(ctx context.Context, zf *zip.File, e Entry, dropID, deployID string, limits Limits) (FileEntry, int64, error) {
-	rc, err := zf.Open()
+func (u *Uploader) one(ctx context.Context, t Tree, e Entry, dropID, deployID string, limits Limits) (FileEntry, int64, error) {
+	rc, err := t.Open(ctx, e.Path)
 	if err != nil {
 		return FileEntry{}, 0, fmt.Errorf("open %s: %w", e.Path, err)
 	}
@@ -270,12 +270,12 @@ func deletePrefix(ctx context.Context, b blob.Store, prefix string) error {
 // pageMetaOf opens the root index.html a second time, after it has been uploaded, and reads what it
 // says about itself. A page that cannot be opened says nothing: the version is already stored, and
 // a name is not worth failing it over.
-func pageMetaOf(zr *zip.Reader, insp *Inspection) (title, description string) {
+func pageMetaOf(ctx context.Context, t Tree, insp *Inspection) (title, description string) {
 	for _, e := range insp.Entries {
 		if e.Path != "index.html" {
 			continue
 		}
-		rc, err := zr.File[e.Index].Open()
+		rc, err := t.Open(ctx, e.Path)
 		if err != nil {
 			return "", ""
 		}

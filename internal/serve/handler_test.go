@@ -204,10 +204,12 @@ func (f *fixture) upload(t *testing.T, dropID, depID string, files map[string]st
 		zfiles = append(zfiles, zfile{name: name, body: body})
 	}
 	zr := buildZip(t, zfiles...)
-	insp, err := deploy.Inspect(zr, limits)
+	tree, err := deploy.ZipTree(zr, limits)
+	require.NoError(t, err)
+	insp, err := deploy.InspectTree(tree, limits)
 	require.NoError(t, err)
 	up := &deploy.Uploader{Blob: f.blob.Store, Concurrency: 2, SpoolDir: t.TempDir()}
-	m, err := up.Upload(context.Background(), zr, insp, dropID, depID, limits)
+	m, err := up.Upload(context.Background(), tree, insp, dropID, depID, limits)
 	require.NoError(t, err)
 	return m
 }

@@ -31,7 +31,7 @@ func TestUploadWritesObjectsAndManifest(t *testing.T) {
 	insp, err := Inspect(zr, lim)
 	require.NoError(t, err)
 
-	m, err := u.Upload(context.Background(), zr, insp, "S1", "D1", lim)
+	m, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S1", "D1", lim)
 	require.NoError(t, err)
 	require.Equal(t, 1, m.Version)
 	require.Equal(t, "D1", m.DeployID)
@@ -63,7 +63,7 @@ func TestUploadWarnsWithoutIndex(t *testing.T) {
 	u, _ := newUploader(t)
 	zr := buildZip(t, zfile{name: "about.html", body: "x"})
 	insp, _ := Inspect(zr, lim)
-	m, err := u.Upload(context.Background(), zr, insp, "S", "D", lim)
+	m, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", lim)
 	require.NoError(t, err)
 	require.Equal(t, []string{"No index.html at the site root"}, m.Warnings)
 }
@@ -120,7 +120,7 @@ func TestUploadHandlesFilesLargerThanTheSniffWindow(t *testing.T) {
 	insp, err := Inspect(zr, lim)
 	require.NoError(t, err)
 
-	m, err := u.Upload(context.Background(), zr, insp, "S", "D", lim)
+	m, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", lim)
 	require.NoError(t, err)
 	sum := sha256.Sum256([]byte(body))
 	require.Equal(t, hex.EncodeToString(sum[:]), m.Files["index.html"].SHA256)
@@ -149,7 +149,7 @@ func TestDeleteDeployObjects(t *testing.T) {
 	u, b := newUploader(t)
 	zr := buildZip(t, zfile{name: "index.html", body: "x"}, zfile{name: "a.txt", body: "y"})
 	insp, _ := Inspect(zr, lim)
-	_, err := u.Upload(context.Background(), zr, insp, "S", "D", lim)
+	_, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", lim)
 	require.NoError(t, err)
 	require.NoError(t, DeleteDeployObjects(context.Background(), b, "S", "D"))
 	var n int
@@ -162,7 +162,7 @@ func TestDeleteDropObjectsRemovesEveryDeploy(t *testing.T) {
 	for _, id := range []string{"D1", "D2"} {
 		zr := buildZip(t, zfile{name: "index.html", body: "x"})
 		insp, _ := Inspect(zr, lim)
-		_, err := u.Upload(context.Background(), zr, insp, "S", id, lim)
+		_, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S", id, lim)
 		require.NoError(t, err)
 	}
 	require.NoError(t, DeleteDropObjects(context.Background(), b, "S"))
@@ -219,7 +219,7 @@ func TestUploadRejectsEntryLongerThanItsDeclaredSize(t *testing.T) {
 	// counter still matters: it is what holds if that behaviour ever changes, and it is what bounds a
 	// Store entry, whose reader is not length checked the same way. Either way the archive is the
 	// client's, so the deploy fails with a 422 whose message names the entry.
-	_, err = u.Upload(context.Background(), zr, insp, "S", "D", lim)
+	_, err = u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", lim)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve, "a bad archive is the uploader's fault, not the server's")
 	require.Contains(t, err.Error(), "bomb.bin", "the failure must name the entry")
@@ -243,7 +243,7 @@ func TestUploadHonoursContextCancellation(t *testing.T) {
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err = u.Upload(ctx, zr, insp, "S", "D", lim)
+	_, err = u.Upload(ctx, mustTree(t, zr), insp, "S", "D", lim)
 	require.Error(t, err)
 	require.True(t, errors.Is(err, context.Canceled), "got %v", err)
 }
@@ -263,7 +263,7 @@ func TestUploadStopsAtTheQuotaBudget(t *testing.T) {
 
 	limits := lim
 	limits.QuotaBytes = 100
-	_, err = u.Upload(context.Background(), zr, insp, "S", "D", limits)
+	_, err = u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", limits)
 	var ve *ValidationError
 	require.ErrorAs(t, err, &ve)
 	require.Equal(t, "uncompressed total exceeded your storage quota with 100 bytes left during upload", ve.Msg)
@@ -273,7 +273,7 @@ func TestUploadStopsAtTheQuotaBudget(t *testing.T) {
 	// Zero is no bound, and a budget the total fits in is no bound either.
 	for _, budget := range []int64{0, 120} {
 		limits.QuotaBytes = budget
-		m, err := u.Upload(context.Background(), zr, insp, "S", "D", limits)
+		m, err := u.Upload(context.Background(), mustTree(t, zr), insp, "S", "D", limits)
 		require.NoError(t, err)
 		require.Equal(t, int64(120), m.TotalBytes)
 	}
