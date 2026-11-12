@@ -22,16 +22,26 @@ func main() {
 	dir, _ := os.Getwd()
 	env := cli.Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Dir: dir, Getenv: os.Getenv,
 		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
-		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable,
-		ReadSecret: readSecret}
+		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable}
+	if term.IsTerminal(int(os.Stdin.Fd())) {
+		env.ReadSecret = readSecret
+	}
 	os.Exit(cli.Run(ctx, env, os.Args[1:]))
 }
 
-// readSecret reads a line from the terminal without echo, then ends the line the typing did not.
+// readSecret reads a token typed at the terminal: in raw mode, so nothing is echoed and Ctrl-C and
+// Ctrl-D reach cli.ReadHiddenLine as keys, then the terminal is put back as it was.
 func readSecret() (string, error) {
-	b, err := term.ReadPassword(int(os.Stdin.Fd()))
-	_, _ = fmt.Fprintln(os.Stderr)
-	return string(b), err
+	fd := int(os.Stdin.Fd())
+	old, err := term.MakeRaw(fd)
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = term.Restore(fd, old)
+		_, _ = fmt.Fprintln(os.Stderr)
+	}()
+	return cli.ReadHiddenLine(os.Stdin)
 }
 
 // openBrowser opens a URL in the person's browser.

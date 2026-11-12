@@ -50,8 +50,8 @@ type Env struct {
 	Version, Commit string
 	// Executable is the path the CLI runs from, which dropshelf upgrade replaces; nil is os.Executable.
 	Executable func() (string, error)
-	// ReadSecret reads one line from the terminal without echo, for a token typed by hand; nil reads
-	// Stdin as it is.
+	// ReadSecret reads one line from the terminal without echo, for a token typed by hand. The binary
+	// sets it when stdin is a terminal, whatever stdout is; nil reads Stdin as it is, for a pipe.
 	ReadSecret func() (string, error)
 }
 

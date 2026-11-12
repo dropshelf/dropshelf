@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -95,16 +97,15 @@ func TestAssetsSubcommandAfterFlags(t *testing.T) {
 	require.Equal(t, ExitUsage, e.run("assets", "-d", "board", "frobnicate"))
 }
 
-// At a terminal, login --token says what it waits for and reads the token without showing it: a
-// member typing it into their own terminal, as start.md asks, must not face a silent prompt they
-// may take for a hang, or see the token on screen (agent onboarding review).
+// A token typed by hand is read without echo: the CLI prompts, and reads with ReadSecret, whenever
+// one is given, which the binary does when stdin is a terminal, whatever stdout is (a --json run
+// redirected to a file still hides it) (agent onboarding review).
 func TestTokenLoginAtATerminalPromptsAndHidesTheToken(t *testing.T) {
 	s := clitest.New(t)
 	e := newTEnv(t)
-	e.terminal = true
 	read := false
 	e.secret = func() (string, error) { read = true; return "pat-alice", nil }
-	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--json"), e.err.String())
 	require.True(t, read, "the token was read without echo")
 	require.Contains(t, e.err.String(), "Paste your personal access token and press Enter")
 }
@@ -114,7 +115,42 @@ func TestTokenLoginFromAPipeReadsStdinWithoutAPrompt(t *testing.T) {
 	s := clitest.New(t)
 	e := newTEnv(t)
 	e.stdin = "pat-alice\n"
-	e.secret = func() (string, error) { t.Fatal("not a terminal: stdin is read"); return "", nil }
 	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
 	require.NotContains(t, e.err.String(), "Paste your personal access token")
+}
+
+// At a terminal, Ctrl-C and an empty line end the login with words for a person at a keyboard,
+// not advice to pipe a token.
+func TestTokenLoginAtATerminalCanBeCancelledOrLeftEmpty(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.secret = func() (string, error) { return "", ErrCancelled }
+	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token"))
+	require.Contains(t, e.err.String(), "cancelled")
+	require.NotContains(t, e.err.String(), "echo")
+	e.secret = func() (string, error) { return "", io.EOF }
+	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token"))
+	require.Contains(t, e.err.String(), "no token was entered")
+	e.secret = func() (string, error) { return "  ", nil }
+	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token"))
+	require.Contains(t, e.err.String(), "no token was entered")
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Nil(t, c, "nothing was stored")
+}
+
+// ReadHiddenLine is the keyboard side of the hidden read, on a terminal in raw mode: Enter ends the
+// line, Backspace deletes, Ctrl-C cancels, and Ctrl-D on an empty line is the end of input.
+func TestReadHiddenLine(t *testing.T) {
+	for in, want := range map[string]string{"abc\r": "abc", "abc\n": "abc", "ab\x7fc\r": "ac", "ab\bc\r": "ac", "\x7f\x7fx\r": "x", "abc": "abc", "ab\x04c\r": "abc"} {
+		got, err := ReadHiddenLine(strings.NewReader(in))
+		require.NoError(t, err, "%q", in)
+		require.Equal(t, want, got, "%q", in)
+	}
+	_, err := ReadHiddenLine(strings.NewReader("ab\x03cd\r"))
+	require.ErrorIs(t, err, ErrCancelled)
+	_, err = ReadHiddenLine(strings.NewReader("\x04"))
+	require.ErrorIs(t, err, io.EOF)
+	_, err = ReadHiddenLine(strings.NewReader(""))
+	require.ErrorIs(t, err, io.EOF)
 }

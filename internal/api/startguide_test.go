@@ -130,3 +130,11 @@ func TestStartGuideGivesTheMemberTheFullPath(t *testing.T) {
 		require.Contains(t, g, "with the full path to `dropshelf`", oauth)
 	}
 }
+
+// Git Bash's terminal is not one the CLI can hide a token on: the guide sends Windows members to
+// PowerShell or Windows Terminal for the login they type themselves.
+func TestStartGuideSendsAWindowsTokenLoginToATerminalThatHidesIt(t *testing.T) {
+	for _, oauth := range []bool{true, false} {
+		require.Contains(t, startGuide(t, "v1.4.2", oauth), "PowerShell or Windows Terminal, not Git Bash", oauth)
+	}
+}

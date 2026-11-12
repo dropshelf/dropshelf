@@ -132,7 +132,8 @@ On a remote machine (over SSH, in a container or a cloud workspace) the browser 
 CLI, so use a token instead: ask the member to create one at {{.BaseURL}}/tokens, then to run
 `dropshelf login {{.BaseURL}} --token` in their own terminal on that machine and paste the token when
 it asks; it is not shown as they type. If `dropshelf` is not on their PATH, give them the command
-with the full path to `dropshelf`.
+with the full path to `dropshelf`. On Windows, ask them to run it in PowerShell or Windows Terminal, not Git Bash, which
+shows the token as it is typed.
 {{- else}}
 
 This instance signs the CLI in with a personal access token. Ask the member to create one at
@@ -143,7 +144,8 @@ not shown as they type:
 dropshelf login {{.BaseURL}} --token
 ```
 
-If `dropshelf` is not on their PATH, give them the command with the full path to `dropshelf`. Wait
+If `dropshelf` is not on their PATH, give them the command with the full path to `dropshelf`. On Windows, ask them to run it in PowerShell or Windows Terminal, not Git Bash, which
+shows the token as it is typed. Wait
 for them to say it is done. The token never goes through the chat.
 {{- end}}
 

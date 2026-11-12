@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"html"
 	"net"
@@ -41,12 +42,16 @@ func (a *app) login(args []string) error {
 	var cred *Credentials
 	if *withToken {
 		var line string
-		if a.env.IsTerminal {
+		if a.env.ReadSecret != nil {
 			// A person at a terminal is told what the command waits for, and the token is not shown.
 			a.note("Paste your personal access token and press Enter. It is not shown as you type.")
-		}
-		if a.env.IsTerminal && a.env.ReadSecret != nil {
 			line, err = a.env.ReadSecret()
+			if errors.Is(err, ErrCancelled) {
+				return usage("login cancelled; nothing was stored")
+			}
+			if line = strings.TrimSpace(line); line == "" {
+				return usage("no token was entered; nothing was stored")
+			}
 		} else {
 			line, err = a.input().ReadString('\n')
 		}
