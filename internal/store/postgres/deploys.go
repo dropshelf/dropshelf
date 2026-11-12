@@ -17,7 +17,7 @@ type deploys struct{ q querier }
 // the SET list of the writes below, so no later write can change what a pending row reserves.
 //
 // purging_at is read with the rest and inserted with none of it: MarkPurging is its only writer.
-const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, note, base_id, version"
+const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, note, base_id, plan, publish_wanted, version"
 
 const deployCols = deployInsertCols + ", purging_at, held_by"
 
@@ -28,7 +28,7 @@ func scanDeploy(r scanner) (*store.Deploy, error) {
 	var finished, superseded, purged, lease, purging sql.NullTime
 	var base, held sql.NullString
 	if err := r.Scan(&d.ID, &d.DropID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
-		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Note, &base, &d.Version, &purging, &held); err != nil {
+		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Note, &base, &d.Plan, &d.PublishWanted, &d.Version, &purging, &held); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Status = store.DeployStatus(status)
@@ -82,12 +82,12 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 // has just been beaten.
 func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
 	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployInsertCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $17))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+		        CASE WHEN $3 = 'planned' THEN 0 ELSE (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $19) END)
 		RETURNING version`,
 		d.ID, d.DropID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
 		ms(d.CreatedAt), msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil),
-		d.ReservedBytes, d.Note, nullStrPtr(d.BaseID), d.DropID).Scan(&d.Version)
+		d.ReservedBytes, d.Note, nullStrPtr(d.BaseID), nullBytes(d.Plan), d.PublishWanted, d.DropID).Scan(&d.Version)
 }
 
 // retryOnVersionConflict runs attempt, and runs it a second time if the first lost the version
@@ -178,15 +178,15 @@ func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version in
 // finished carries a null there, and writing it back would say the objects are still present when
 // they are gone, so the stored stamp wins over a null.
 const deploySet = `status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
-	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9, held_by = $10`
+	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9, held_by = $10, plan = $11`
 
 func deployArgs(d *store.Deploy) []any {
 	return []any{string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
-		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), nullStrPtr(d.HeldBy), d.ID}
+		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), nullStrPtr(d.HeldBy), nullBytes(d.Plan), d.ID}
 }
 
 func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
-	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $11`, deployArgs(d)...)
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $12`, deployArgs(d)...)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -201,7 +201,7 @@ func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
 // row lock and the row can move between the read and the write. store.DeployRepo has the two
 // interleavings that made this conditional rather than careful.
 func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.DeployStatus) (bool, error) {
-	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $11 AND status = $12`,
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $12 AND status = $13`,
 		append(deployArgs(d), string(from))...)
 	if isUnique(err) {
 		return false, store.ErrConflict
@@ -221,7 +221,7 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 // or gone, and a lease that lapsed mid-purge must not make it publishable.
 func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
-		WHERE id = $11 AND status = $12 AND (lease_until IS NULL OR lease_until < $13)
+		WHERE id = $12 AND status = $13 AND (lease_until IS NULL OR lease_until < $14)
 			AND purging_at IS NULL AND purged_at IS NULL`,
 		append(deployArgs(d), string(from), ms(now))...)
 	if isUnique(err) {
@@ -263,11 +263,30 @@ func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time
 	return affected(res)
 }
 
-// ListByDrop orders by version rather than by created_at: created_at is taken before the insert, so
+// AssignVersion numbers a planned deploy as Create numbers an insert, in one statement whose
+// subquery reads the drop's highest number, retried once on a lost race (retryOnVersionConflict says
+// why once). A row that already has a number keeps it.
+func (r *deploys) AssignVersion(ctx context.Context, id string) (int, error) {
+	var n int
+	err := retryOnVersionConflict(ctx, r.q, func() error {
+		return r.q.QueryRowContext(ctx, `UPDATE deploys d SET version = CASE WHEN d.version > 0 THEN d.version
+				ELSE (SELECT COALESCE(MAX(x.version), 0) + 1 FROM deploys x WHERE x.drop_id = d.drop_id) END
+			WHERE d.id = $1 RETURNING d.version`, id).Scan(&n)
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, store.ErrNotFound
+	}
+	if isVersionConflict(err) {
+		return 0, fmt.Errorf("postgres: version of deploy %s: %w", id, err)
+	}
+	return n, err
+}
+
+// ListByDrop leaves out planned rows, which are not versions yet. It orders by version rather than by created_at: created_at is taken before the insert, so
 // two redeploys that stall between timestamp and commit can land in the opposite order to their
 // timestamps. The version is strictly monotonic and is what the reader is looking at.
 func (r *deploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
-	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 ORDER BY version DESC`, dropID)
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND status <> 'planned' ORDER BY version DESC`, dropID)
 	if err != nil {
 		return nil, err
 	}

@@ -107,6 +107,11 @@ CREATE TABLE deploys (
   -- version asked to go live as a draft (section 6.3).
   base_id        TEXT REFERENCES deploys(id),
   held_by        TEXT,
+  -- plan is a planned version's description (design 2026-11-11 section 6.3): its target file list,
+  -- what it still needs sent, and where each unsent file is copied from. publish_wanted is whether
+  -- it asked to go live when committed.
+  plan           JSONB,
+  publish_wanted BOOLEAN NOT NULL DEFAULT FALSE,
   -- A pending deploy holds its drop's single pending slot and is reclaimable only through a lapsed
   -- lease, so a pending row with no lease would block the drop forever.
   CHECK (status <> 'pending' OR lease_until IS NOT NULL)
@@ -115,8 +120,8 @@ CREATE UNIQUE INDEX deploys_one_pending ON deploys(drop_id) WHERE status = 'pend
 CREATE INDEX deploys_status_lease ON deploys(status, lease_until);
 CREATE INDEX deploys_drop ON deploys(drop_id, created_at);
 -- The guarantee, not the serialisation: deploys_one_pending already allows one pending deploy per
--- drop, so this fires only if that property is ever broken.
-CREATE UNIQUE INDEX deploys_drop_version ON deploys(drop_id, version);
+-- drop, so this fires only if that property is ever broken. A planned row has no number yet (0).
+CREATE UNIQUE INDEX deploys_drop_version ON deploys(drop_id, version) WHERE version > 0;
 -- base_id references deploys, so a deleted row looks for rows built on it.
 CREATE INDEX deploys_base ON deploys(base_id) WHERE base_id IS NOT NULL;
 

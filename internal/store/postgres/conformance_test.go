@@ -95,6 +95,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("DropClaims", func(t *testing.T) { testDropClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployVersions", func(t *testing.T) { testDeployVersions(t, open) })
+	t.Run("DeployPlanned", func(t *testing.T) { testDeployPlanned(t, open) })
 	t.Run("DeployRoot", func(t *testing.T) { testDeployRoot(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
 	t.Run("DeployTransitionUnleased", func(t *testing.T) { testDeployTransitionUnleased(t, open) })
@@ -3964,4 +3965,57 @@ func testDeployRoot(t *testing.T, open Opener) {
 	got, err = s.Deploys().Get(ctx, d3.ID)
 	require.NoError(t, err)
 	require.Equal(t, d1.ID, *got.HeldBy)
+}
+
+// testDeployPlanned pins the planned status (design 2026-11-11 section 6.3): a plan has no number
+// until it is committed, holds no pending slot, is not a version in the drop's list, and a plan
+// abandoned in between leaves no gap in the numbers.
+func testDeployPlanned(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("dp@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	d := newDrop(u.ID, "dplan")
+	require.NoError(t, s.Drops().Create(ctx, d))
+
+	planned := func() *store.Deploy {
+		p := deploy(d.ID, u.ID)
+		p.Status, p.LeaseUntil, p.PublishWanted, p.Plan = store.DeployPlanned, nil, true, []byte(`{"files":{}}`)
+		require.NoError(t, s.Deploys().Create(ctx, p))
+		require.Equal(t, 0, p.Version, "a planned row has no number")
+		return p
+	}
+	a, b := planned(), planned()
+	pending := deploy(d.ID, u.ID)
+	require.NoError(t, s.Deploys().Create(ctx, pending), "two plans hold no pending slot")
+	require.Equal(t, 1, pending.Version)
+
+	got, err := s.Deploys().Get(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPlanned, got.Status)
+	require.True(t, got.PublishWanted)
+	require.JSONEq(t, `{"files":{}}`, string(got.Plan))
+
+	list, err := s.Deploys().ListByDrop(ctx, d.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "a plan is not a version yet")
+	require.Equal(t, pending.ID, list[0].ID)
+
+	// b is abandoned; a is committed after it. The number a takes is the next one, with no gap.
+	fin := T.Add(time.Minute)
+	b.Status, b.FinishedAt = store.DeployFailed, &fin
+	require.NoError(t, s.Deploys().Update(ctx, b))
+	n, err := s.Deploys().AssignVersion(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, n)
+	n, err = s.Deploys().AssignVersion(ctx, a.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, n, "assigning again keeps the number")
+	next := deploy(d.ID, u.ID)
+	pending.Status, pending.FinishedAt, pending.LeaseUntil = store.DeployReady, &fin, nil
+	require.NoError(t, s.Deploys().Update(ctx, pending))
+	require.NoError(t, s.Deploys().Create(ctx, next))
+	require.Equal(t, 3, next.Version)
+	_, err = s.Deploys().AssignVersion(ctx, "nope")
+	require.ErrorIs(t, err, store.ErrNotFound)
 }

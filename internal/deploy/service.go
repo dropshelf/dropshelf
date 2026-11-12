@@ -570,32 +570,8 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		if budget, err = s.checkLimits(ctx, tx, req.Principal, c, true); err != nil {
 			return err
 		}
-		created := false
-		for attempt := 0; attempt < slugAttempts; attempt++ {
-			drop.Slug = name
-			if drop.Slug == "" {
-				drop.Slug = slug.Generate(rand.Reader)
-			}
-			// The insert runs inside a savepoint, because on Postgres a failed statement aborts the
-			// transaction around it: without a boundary to roll back to, every attempt after the
-			// first fails with "current transaction is aborted" rather than taking the free name it
-			// just generated, and the whole retry is dead code on that driver. That is a plain
-			// functional bug rather than a race, and it was invisible because the only driver any
-			// suite exercised was the one where a failed statement leaves the transaction usable.
-			err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Drops().Create(ctx, drop) })
-			if err == nil {
-				created = true
-				break
-			}
-			if !errors.Is(err, store.ErrConflict) {
-				return err
-			}
-			if name != "" {
-				return ErrSlugTaken
-			}
-		}
-		if !created {
-			return fmt.Errorf("deploy: no free generated slug after %d attempts", slugAttempts)
+		if err := insertDrop(ctx, tx, drop, name); err != nil {
+			return err
 		}
 		if err := tx.Deploys().Create(ctx, dep); err != nil {
 			if errors.Is(err, store.ErrConflict) {
@@ -615,6 +591,39 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 	ok = true
 	s.launch(*drop, *dep, f, t, insp, true, req.Draft, budget)
 	return &Result{Drop: drop, Deploy: dep, Queries: states}, nil
+}
+
+// insertDrop inserts drop under name, or under a generated name when name is empty, retrying a
+// generated name that is taken. A taken name the caller chose is ErrSlugTaken.
+func insertDrop(ctx context.Context, tx store.Store, drop *store.Drop, name string) error {
+	created := false
+	for attempt := 0; attempt < slugAttempts; attempt++ {
+		drop.Slug = name
+		if drop.Slug == "" {
+			drop.Slug = slug.Generate(rand.Reader)
+		}
+		// The insert runs inside a savepoint, because on Postgres a failed statement aborts the
+		// transaction around it: without a boundary to roll back to, every attempt after the
+		// first fails with "current transaction is aborted" rather than taking the free name it
+		// just generated, and the whole retry is dead code on that driver. That is a plain
+		// functional bug rather than a race, and it was invisible because the only driver any
+		// suite exercised was the one where a failed statement leaves the transaction usable.
+		err := tx.Savepoint(ctx, func(sp store.Store) error { return sp.Drops().Create(ctx, drop) })
+		if err == nil {
+			created = true
+			break
+		}
+		if !errors.Is(err, store.ErrConflict) {
+			return err
+		}
+		if name != "" {
+			return ErrSlugTaken
+		}
+	}
+	if !created {
+		return fmt.Errorf("deploy: no free generated slug after %d attempts", slugAttempts)
+	}
+	return nil
 }
 
 // pendingDeploy is the row Create and Redeploy insert. A publishing upload reserves its declared

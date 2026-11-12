@@ -122,7 +122,11 @@ type Drop struct {
 type DeployStatus string
 
 const (
-	DeployPending    DeployStatus = "pending"
+	DeployPending DeployStatus = "pending"
+	// DeployPlanned is a version described by its changes and not yet committed (design 2026-11-11
+	// section 6.3). It has no number (Version 0), holds no pending slot, and is not listed as a
+	// version; committing it moves it to pending and gives it its number.
+	DeployPlanned    DeployStatus = "planned"
 	DeployLive       DeployStatus = "live"
 	DeployReady      DeployStatus = "ready" // finished and never live: a draft, publishable like a superseded one
 	DeploySuperseded DeployStatus = "superseded"
@@ -164,6 +168,10 @@ type Deploy struct {
 	BaseID *string
 	// HeldBy is the live version that kept this one a draft when it was asked to go live (section 6.3).
 	HeldBy *string
+	// Plan is a planned version's description as JSON (package deploy's storedPlan), nil otherwise.
+	Plan []byte
+	// PublishWanted says a planned version asked to go live when it is committed.
+	PublishWanted bool
 }
 
 // ListOptions paginate and filter list calls. Cursor is opaque; an empty cursor starts at the newest row.
@@ -470,6 +478,9 @@ type DeployRepo interface {
 	// such version, which is also the answer for a version of some other drop: the lookup is scoped
 	// rather than filtered afterwards.
 	DeployByVersion(ctx context.Context, dropID string, version int) (*Deploy, error)
+	// AssignVersion gives a planned deploy its number, the next within its drop, and answers it; a
+	// deploy that already has one keeps it. ErrNotFound when there is no such row.
+	AssignVersion(ctx context.Context, id string) (int, error)
 	// Waiting answers, for each of these drops that has one, the version waiting to be made live:
 	// its newest ready version newer than the live one, or its newest ready version when nothing is
 	// live, leaving out any purged or being purged. A drop with none is absent from the map. One
