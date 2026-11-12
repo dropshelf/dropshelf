@@ -234,7 +234,11 @@ func (s *Server) dropRepr(d *Drop) map[string]any {
 	if vis == "" {
 		vis = "public"
 	}
-	out := map[string]any{"slug": d.Slug, "type": d.Type, "url": "https://" + d.Slug + ".drop.example.com", "visibility": vis, "retention": "30d",
+	u := "https://" + d.Slug + ".drop.example.com"
+	if s.LocalHosts {
+		u = s.Host.URL
+	}
+	out := map[string]any{"slug": d.Slug, "type": d.Type, "url": u, "visibility": vis, "retention": "30d",
 		"owner": map[string]any{"id": d.Owner.ID, "email": d.Owner.Email, "name": d.Owner.Name}, "name": d.Name, "description": d.Description}
 	if live := d.version(d.Live); live != nil {
 		out["currentDeploy"] = map[string]any{"id": live.ID, "version": live.Number}
@@ -249,6 +253,7 @@ func init() {
 		s.routeDrops()
 		s.routeDropList()
 		s.routeDB()
+		s.routeAssets()
 		s.routePlans()
 	}
 }

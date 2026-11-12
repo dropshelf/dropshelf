@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 // A drop's documents (design 2026-10-04, drop data migration) and uploaded assets.
@@ -178,4 +180,93 @@ func (c *Client) DeleteDocs(ctx context.Context, slug, coll string, ids []string
 // Wipe deletes every document of a collection.
 func (c *Client) Wipe(ctx context.Context, slug, coll string) error {
 	return c.Do(ctx, http.MethodDelete, collPath(slug, coll), nil, "", nil)
+}
+
+// Asset is one uploaded asset of a drop.
+type Asset struct {
+	ID        string    `json:"id"`
+	URL       string    `json:"url"`
+	Name      string    `json:"name"`
+	Type      string    `json:"type"`
+	Size      int64     `json:"size"`
+	CreatedBy string    `json:"createdBy"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// AssetUsage is a drop's assets against its caps.
+type AssetUsage struct {
+	UsedBytes    int64 `json:"usedBytes"`
+	MaxBytes     int64 `json:"maxBytes"`
+	MaxFileBytes int64 `json:"maxFileBytes"`
+}
+
+// Assets lists every uploaded asset of a drop, page after page, and its usage.
+func (c *Client) Assets(ctx context.Context, slug string) ([]Asset, *AssetUsage, error) {
+	var all []Asset
+	var usage *AssetUsage
+	after := ""
+	for {
+		path := dropPath(slug) + "/assets?limit=100"
+		if after != "" {
+			path += "&after=" + url.QueryEscape(after)
+		}
+		var page struct {
+			Items []Asset     `json:"items"`
+			Next  *string     `json:"next"`
+			Usage *AssetUsage `json:"usage"`
+		}
+		if err := c.Do(ctx, http.MethodGet, path, nil, "", &page); err != nil {
+			return nil, nil, err
+		}
+		all = append(all, page.Items...)
+		usage = page.Usage
+		if page.Next == nil || *page.Next == "" {
+			return all, usage, nil
+		}
+		after = *page.Next
+	}
+}
+
+// DeleteAsset deletes one uploaded asset.
+func (c *Client) DeleteAsset(ctx context.Context, slug, id string) error {
+	return c.Do(ctx, http.MethodDelete, dropPath(slug)+"/assets/"+url.PathEscape(id), nil, "", nil)
+}
+
+// AssetBytes reads an asset from the drop's own host, dropURL plus the asset's relative url, with
+// the client's token. The caller closes it.
+func (c *Client) AssetBytes(ctx context.Context, dropURL, assetURL string) (io.ReadCloser, error) {
+	base, err := url.Parse(dropURL)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := url.Parse(assetURL)
+	if err != nil {
+		return nil, err
+	}
+	u := base.ResolveReference(ref)
+	if u.Host != base.Host {
+		return nil, fmt.Errorf("the asset's address %q is not on the drop's host", assetURL)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	if c.Token != nil {
+		tok, err := c.Token(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+	}
+	res, err := c.http().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if res.StatusCode != http.StatusOK {
+		defer func() { _ = res.Body.Close() }()
+		return nil, ProblemOf(res)
+	}
+	return res.Body, nil
 }

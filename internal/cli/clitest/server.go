@@ -55,6 +55,14 @@ type Server struct {
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
 	LoseCommitAnswer bool
 
+	assets   map[string][]Asset
+	hostAuth []string
+	// Host is the drops' own address; LocalHosts makes drop answers name it as each drop's url.
+	Host       *httptest.Server
+	LocalHosts bool
+	// AssetsOff answers the asset routes as an instance with uploaded assets off.
+	AssetsOff bool
+
 	docs map[string]map[string][]Doc
 	// DBOff answers every db route as an instance with the drop database off.
 	DBOff bool
@@ -90,7 +98,12 @@ func New(t *testing.T) *Server {
 		s.mu.Unlock()
 		s.Mux.ServeHTTP(w, r)
 	}))
-	t.Cleanup(s.Close)
+	t.Cleanup(func() {
+		s.Close()
+		if s.Host != nil {
+			s.Host.Close()
+		}
+	})
 	if setupDrops != nil {
 		setupDrops(s)
 	}

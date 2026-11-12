@@ -117,14 +117,13 @@ type command struct {
 	summary string
 }
 
-var commands map[string]command
+// commands is every command; each file of the package adds its own in an init.
+var commands = map[string]command{}
 
 func init() {
-	commands = map[string]command{
-		"login":  {(*app).login, "sign in to an instance: login [instance] [--token]"},
-		"logout": {(*app).logout, "sign out of the instance"},
-		"whoami": {(*app).whoami, "the member and instance you are signed in as"},
-	}
+	commands["login"] = command{(*app).login, "sign in to an instance: login [instance] [--token]"}
+	commands["logout"] = command{(*app).logout, "sign out of the instance"}
+	commands["whoami"] = command{(*app).whoami, "the member and instance you are signed in as"}
 }
 
 // Run runs one command line and answers its exit code.
