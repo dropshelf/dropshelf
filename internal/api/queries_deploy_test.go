@@ -20,6 +20,9 @@ func (answeringChecker) Check(context.Context, auth.Principal, string, string, [
 func (answeringChecker) Record(context.Context, store.Store, string, string, string, []connector.CheckedQuery, time.Time) ([]connector.QueryState, error) {
 	return []connector.QueryState{{Name: "signups", Source: "sales", State: store.QueryPending}}, nil
 }
+func (answeringChecker) Carry(context.Context, store.Store, string, string, []store.DropQuery, time.Time) ([]connector.QueryState, error) {
+	return nil, nil
+}
 func (answeringChecker) PublishAllowed(context.Context, *store.Drop, string) error { return nil }
 
 func TestADeployAnswersItsQueries(t *testing.T) {

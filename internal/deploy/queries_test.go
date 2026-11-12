@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/blob"
 	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -20,6 +22,7 @@ type stubChecker struct {
 	mu        sync.Mutex
 	checked   []string // dropID|visibility|file
 	recorded  []string // dropID|deployID|by
+	carried   []string // dropID|deployID
 	refuse    error
 	inTx      bool
 	publishOK error
@@ -45,6 +48,13 @@ func (s *stubChecker) Record(ctx context.Context, tx store.Store, dropID, deploy
 	return []connector.QueryState{{Name: "signups", Source: "sales", State: store.QueryPending}}, nil
 }
 
+func (s *stubChecker) Carry(_ context.Context, _ store.Store, dropID, deployID string, rows []store.DropQuery, _ time.Time) ([]connector.QueryState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.carried = append(s.carried, dropID+"|"+deployID)
+	return []connector.QueryState{{Name: "signups", Source: "sales", State: store.QueryApproved}}, nil
+}
+
 func (s *stubChecker) PublishAllowed(context.Context, *store.Drop, string) error { return s.publishOK }
 
 func TestADeployChecksAndRecordsItsQueries(t *testing.T) {
@@ -60,8 +70,8 @@ func TestADeployChecksAndRecordsItsQueries(t *testing.T) {
 	e.svc.Wait()
 
 	m := e.manifest(t, res.Drop.ID, res.Deploy.ID)
-	_, served := m.Files["_dropshelf/queries.yaml"]
-	require.False(t, served, "the queries file is never stored as a file of the site")
+	_, stored := m.Files["_dropshelf/queries.yaml"]
+	require.True(t, stored, "the queries file is stored with its version (design 2026-11-11 section 6.4)")
 
 	res2, err := e.redeploy(t, e.user, res.Drop, false, zfile{name: "index.html", body: "y"}, zfile{name: "_dropshelf/queries.yaml", body: "v2"})
 	require.NoError(t, err)
@@ -135,4 +145,68 @@ func TestAnUploadGoingLiveRespectsTheVisibilityRule(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.DeployFailed, got.Status)
 	require.Contains(t, got.Error, "restricted or private")
+}
+
+// TestQueriesFileIsStoredAndListed: the queries file is a file of its version, marked reserved, with
+// its bytes under the version's prefix (design 2026-11-11 section 6.4).
+func TestQueriesFileIsStoredAndListed(t *testing.T) {
+	e := newEnv(t, 4)
+	e.svc.Queries = &stubChecker{}
+	res, err := e.create(t, e.user, "stored", "", zfile{name: "index.html", body: "x"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {}"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	m := e.manifest(t, res.Drop.ID, res.Deploy.ID)
+	fe, ok := m.Files[connector.QueriesPath]
+	require.True(t, ok)
+	require.True(t, fe.Reserved)
+	require.False(t, m.Files["index.html"].Reserved)
+	require.Equal(t, int64(len("queries: {}")), fe.Size)
+	o, err := e.blob.Get(context.Background(), ObjectKey(res.Drop.ID, res.Deploy.ID, connector.QueriesPath), blob.GetOptions{})
+	require.NoError(t, err)
+	b, _ := io.ReadAll(o.Body)
+	_ = o.Body.Close()
+	require.Equal(t, "queries: {}", string(b))
+}
+
+// TestUnchangedQueriesAreCarriedByAWriterWithNoGrant: a version whose queries file is the one the
+// version it is built on carries keeps that version's queries without checking them as its writer,
+// so an editor with no grant on the owner's source can still fix the page (design 2026-11-11
+// section 6.4).
+func TestUnchangedQueriesAreCarriedByAWriterWithNoGrant(t *testing.T) {
+	e := newEnv(t, 4)
+	stub := &stubChecker{}
+	e.svc.Queries = stub
+	res, err := e.create(t, e.user, "carry", "", zfile{name: "index.html", body: "x"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {a: 1}"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().Get(context.Background(), res.Drop.ID)
+	require.NoError(t, err)
+
+	stub.refuse = &connector.CheckError{Msg: "query a uses source sales, which you may not use"}
+	res2, err := e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: "y"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {a: 1}"})
+	require.NoError(t, err, "an unchanged queries file is not checked again")
+	require.Len(t, stub.checked, 1, "only the first version was checked")
+	require.Equal(t, []string{drop.ID + "|" + res2.Deploy.ID}, stub.carried)
+	require.Equal(t, []connector.QueryState{{Name: "signups", Source: "sales", State: store.QueryApproved}}, res2.Queries)
+	e.svc.Wait()
+}
+
+// TestChangedQueriesAreCheckedAsTheWriter: one byte of difference and the file is checked in full,
+// as whoever makes the version.
+func TestChangedQueriesAreCheckedAsTheWriter(t *testing.T) {
+	e := newEnv(t, 4)
+	stub := &stubChecker{}
+	e.svc.Queries = stub
+	res, err := e.create(t, e.user, "recheck", "", zfile{name: "index.html", body: "x"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {a: 1}"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	drop, err := e.st.Drops().Get(context.Background(), res.Drop.ID)
+	require.NoError(t, err)
+
+	stub.refuse = &connector.CheckError{Msg: "query a uses source sales, which you may not use"}
+	_, err = e.redeploy(t, e.user, drop, false, zfile{name: "index.html", body: "y"}, zfile{name: "_dropshelf/queries.yaml", body: "queries: {a: 2}"})
+	var ve *ValidationError
+	require.ErrorAs(t, err, &ve)
+	require.Contains(t, ve.Msg, "which you may not use")
+	require.Empty(t, stub.carried)
 }

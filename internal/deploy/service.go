@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -223,19 +225,59 @@ type QueryChecker interface {
 	// Record stores the version's queries and creates the approvals they lack, inside the deploy's
 	// transaction; by is the deployer.
 	Record(ctx context.Context, tx store.Store, dropID, deployID, by string, qs []connector.CheckedQuery, now time.Time) ([]connector.QueryState, error)
+	// Carry gives a new version the queries of the version it is built on, unchanged, inside the
+	// deploy's transaction, and answers their states. Nothing is checked again: the rows keep the
+	// grants and the member they were deployed under (design 2026-11-11 section 6.4).
+	Carry(ctx context.Context, tx store.Store, dropID, deployID string, rows []store.DropQuery, now time.Time) ([]connector.QueryState, error)
 	// PublishAllowed refuses publishing a version that runs a query under a restricted-only grant
 	// while the drop is visible to everyone.
 	PublishAllowed(ctx context.Context, drop *store.Drop, deployID string) error
 }
 
-// checkQueries reads and checks the version's queries file, if it carries one.
-func (s *Service) checkQueries(ctx context.Context, t Tree, insp *Inspection, p auth.Principal, dropID, visibility string) ([]connector.CheckedQuery, error) {
+// queriesFor decides what a version's queries file means. A version without one has no queries.
+// One whose file is byte for byte the file of base, the version it is built on, carries base's
+// queries as they are, checked nothing (carried is non-nil, possibly empty). Any other is checked in
+// full as p (design 2026-11-11 section 6.4).
+func (s *Service) queriesFor(ctx context.Context, t Tree, insp *Inspection, p auth.Principal, drop *store.Drop, base *store.Deploy, visibility string) (checked []connector.CheckedQuery, carried []store.DropQuery, err error) {
 	if !insp.HasQueries {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if s.Queries == nil {
-		return nil, invalid("%s declares queries, but connectors are off on this instance; remove the file or ask an admin", connector.QueriesPath)
+		return nil, nil, invalid("%s declares queries, but connectors are off on this instance; remove the file or ask an admin", connector.QueriesPath)
 	}
+	file, err := readQueries(ctx, t)
+	if err != nil {
+		return nil, nil, err
+	}
+	if drop != nil && base != nil {
+		if m, err := ReadManifest(ctx, s.Blob, drop.ID, base.ID); err == nil {
+			sum := sha256.Sum256(file)
+			if fe, ok := m.Files[connector.QueriesPath]; ok && fe.SHA256 == hex.EncodeToString(sum[:]) {
+				rows, err := s.Store.Connectors().DeployQueries(ctx, base.ID)
+				if err != nil {
+					return nil, nil, err
+				}
+				if rows == nil {
+					rows = []store.DropQuery{}
+				}
+				return nil, rows, nil
+			}
+		}
+	}
+	dropID := ""
+	if drop != nil {
+		dropID = drop.ID
+	}
+	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file)
+	var ce *connector.CheckError
+	if errors.As(err, &ce) {
+		return nil, nil, invalid("%s", ce.Msg)
+	}
+	return qs, nil, err
+}
+
+// readQueries reads the version's queries file, refusing one over the size the connectors allow.
+func readQueries(ctx context.Context, t Tree) ([]byte, error) {
 	rc, err := t.Open(ctx, connector.QueriesPath)
 	if err != nil {
 		return nil, invalid("%s could not be read: %v", connector.QueriesPath, err)
@@ -248,12 +290,19 @@ func (s *Service) checkQueries(ctx context.Context, t Tree, insp *Inspection, p 
 	if len(file) > connector.MaxQueriesBytes {
 		return nil, invalid("%s is larger than 256 KiB", connector.QueriesPath)
 	}
-	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file)
-	var ce *connector.CheckError
-	if errors.As(err, &ce) {
-		return nil, invalid("%s", ce.Msg)
+	return file, nil
+}
+
+// recordQueries stores a new version's queries inside its transaction: the checked ones through
+// Record, or the carried ones through Carry.
+func (s *Service) recordQueries(ctx context.Context, tx store.Store, dropID, deployID, by string, checked []connector.CheckedQuery, carried []store.DropQuery, now time.Time) ([]connector.QueryState, error) {
+	switch {
+	case len(checked) > 0:
+		return s.Queries.Record(ctx, tx, dropID, deployID, by, checked, now)
+	case carried != nil:
+		return s.Queries.Carry(ctx, tx, dropID, deployID, carried, now)
 	}
-	return qs, err
+	return nil, nil
 }
 
 // Wait blocks until every admitted deploy is over: the background runs, and any request that has
@@ -463,7 +512,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 		discard(f)
 		return nil, err
 	}
-	queries, err := s.checkQueries(ctx, t, insp, req.Principal, "", visibility)
+	queries, carried, err := s.queriesFor(ctx, t, insp, req.Principal, nil, nil, visibility)
 	if err != nil {
 		discard(f)
 		return nil, err
@@ -520,10 +569,8 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 			}
 			return err
 		}
-		if len(queries) > 0 {
-			if states, err = s.Queries.Record(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, now); err != nil {
-				return err
-			}
+		if states, err = s.recordQueries(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, carried, now); err != nil {
+			return err
 		}
 		return nil
 	})
@@ -615,7 +662,15 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 		discard(f)
 		return nil, err
 	}
-	queries, err := s.checkQueries(ctx, t, insp, req.Principal, drop.ID, drop.Visibility)
+	// Until a write names what it was built on, a version is built on the live one.
+	var base *store.Deploy
+	if drop.CurrentDeployID != nil {
+		if base, err = s.Store.Deploys().Get(ctx, *drop.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			discard(f)
+			return nil, err
+		}
+	}
+	queries, carried, err := s.queriesFor(ctx, t, insp, req.Principal, drop, base, drop.Visibility)
 	if err != nil {
 		discard(f)
 		return nil, err
@@ -637,10 +692,8 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 			}
 			return err
 		}
-		if len(queries) > 0 {
-			if states, err = s.Queries.Record(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, now); err != nil {
-				return err
-			}
+		if states, err = s.recordQueries(ctx, tx, drop.ID, dep.ID, req.Principal.UserID, queries, carried, now); err != nil {
+			return err
 		}
 		return nil
 	})

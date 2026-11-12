@@ -486,3 +486,38 @@ func whoOnly(refs []store.GrantRef) []store.GrantRef {
 	}
 	return out
 }
+
+// TestCarryKeepsTheQueriesAndTheirApprovals: a version built on another with the same queries file
+// takes that version's rows as they are and answers the approvals the drop already has, checking
+// nothing (design 2026-11-11 section 6.4).
+func TestCarryKeepsTheQueriesAndTheirApprovals(t *testing.T) {
+	e := newCheckEnv(t)
+	ctx := context.Background()
+	d, _ := e.drop(t, "carry", store.VisibilityPublic)
+	first := e.deployFile(t, e.owner, d, signups)
+	require.Len(t, first, 1)
+	var base string
+	{
+		deps, err := e.st.Deploys().ListByDrop(ctx, d.ID)
+		require.NoError(t, err)
+		base = deps[0].ID
+	}
+	rows, err := e.st.Connectors().DeployQueries(ctx, base)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+
+	next := e.deploy(t, d)
+	var states []connector.QueryState
+	require.NoError(t, e.st.Tx(ctx, func(tx store.Store) error {
+		var err error
+		states, err = e.c.Carry(ctx, tx, d.ID, next.ID, rows, t0)
+		return err
+	}))
+	require.Equal(t, first, states, "the same states, from the same approvals")
+	got, err := e.st.Connectors().DeployQueries(ctx, next.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	require.Equal(t, next.ID, got[0].DeployID)
+	require.Equal(t, rows[0].SQLHash, got[0].SQLHash)
+	require.Equal(t, rows[0].BoundTo, got[0].BoundTo, "still bound to the grants it was deployed under")
+}

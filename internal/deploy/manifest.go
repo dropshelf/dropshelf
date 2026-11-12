@@ -1,7 +1,13 @@
 // Package deploy turns an uploaded zip into an immutable deploy (spec section 9.1).
 package deploy
 
-import "github.com/dropshelf/dropshelf/internal/blob"
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/dropshelf/dropshelf/internal/blob"
+)
 
 // ReservedPrefix is never accepted in uploads and never served.
 const ReservedPrefix = "_dropshelf/"
@@ -10,6 +16,9 @@ type FileEntry struct {
 	Size        int64  `json:"size"`
 	SHA256      string `json:"sha256"`
 	ContentType string `json:"contentType"`
+	// Reserved marks the one file under the reserved prefix a version carries, its queries file: it
+	// is stored, listed and copied with the version and never served (design 2026-11-11 section 6.4).
+	Reserved bool `json:"reserved,omitempty"`
 }
 
 type Manifest struct {
@@ -46,3 +55,18 @@ func ManifestKey(dropID, deployID string) string {
 // maxPathBytes leaves room for "drops/<26>/<26>/" inside blob.MaxKeyBytes. Identifiers are ULIDs as
 // 26 characters of text, so the prefix an entry path has to live inside is a fixed 60 bytes.
 const maxPathBytes = blob.MaxKeyBytes - len("drops/") - 26 - 1 - 26 - 1
+
+// ReadManifest reads a version's manifest from the store. A version whose objects are gone answers
+// blob.ErrNotFound.
+func ReadManifest(ctx context.Context, b blob.Store, dropID, deployID string) (*Manifest, error) {
+	o, err := b.Get(ctx, ManifestKey(dropID, deployID), blob.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = o.Body.Close() }()
+	var m Manifest
+	if err := json.NewDecoder(o.Body).Decode(&m); err != nil {
+		return nil, fmt.Errorf("deploy: manifest of %s: %w", deployID, err)
+	}
+	return &m, nil
+}

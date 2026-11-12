@@ -339,6 +339,45 @@ func (c *Checker) Record(ctx context.Context, tx store.Store, dropID, deployID, 
 	return states, nil
 }
 
+// Carry gives deployID the queries rows of the version it is built on, as they are, and answers
+// each one's approval in this drop. Nothing is checked: a version whose queries file is unchanged
+// keeps the grants and the member it was deployed under (design 2026-11-11 section 6.4). It runs
+// inside the deploy's transaction.
+func (c *Checker) Carry(ctx context.Context, tx store.Store, dropID, deployID string, rows []store.DropQuery, now time.Time) ([]QueryState, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	next := make([]store.DropQuery, len(rows))
+	for i, q := range rows {
+		next[i] = q
+		next[i].DeployID = deployID
+	}
+	if err := tx.Connectors().PutDeployQueries(ctx, deployID, next); err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	states := make([]QueryState, 0, len(next))
+	for _, q := range next {
+		name, ok := names[q.SourceID]
+		if !ok {
+			src, err := tx.Connectors().GetSource(ctx, q.SourceID)
+			if err != nil {
+				return nil, err
+			}
+			name, names[q.SourceID] = src.Name, src.Name
+		}
+		// An approval is the drop's and outlives versions; one that is gone is asked for again,
+		// pending, the conservative state, rather than leaving a query no admin can decide.
+		a := &store.QueryApproval{DropID: dropID, SourceID: q.SourceID, SQLHash: q.SQLHash, State: store.QueryPending, DecidedAt: now, FirstName: q.Name}
+		if _, err := tx.Connectors().EnsureApproval(ctx, a); err != nil {
+			return nil, err
+		}
+		state := a.State
+		states = append(states, QueryState{Name: q.Name, Source: name, State: state, BoundTo: nonNilRefs(q.BoundTo)})
+	}
+	return states, nil
+}
+
 // PublishAllowed refuses publishing a version to a drop everyone may see while a query of it runs
 // under a grant for restricted and private drops only (grants addendum 10): the rule a deploy and a
 // visibility change already keep.

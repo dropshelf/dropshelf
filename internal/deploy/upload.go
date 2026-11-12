@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/obs"
 )
 
@@ -135,7 +136,15 @@ func (u *Uploader) Upload(ctx context.Context, t Tree, insp *Inspection, dropID,
 		limit = defaultConcurrency
 	}
 	g.SetLimit(limit)
-	for _, e := range insp.Entries {
+	entries := insp.Entries
+	if insp.HasQueries {
+		for _, e := range t.Entries() {
+			if e.Path == connector.QueriesPath {
+				entries = append(append([]Entry(nil), entries...), e)
+			}
+		}
+	}
+	for _, e := range entries {
 		g.Go(func() error {
 			// Not every driver's Put consults the context, so an abandoned deploy would otherwise keep
 			// inflating entries after the caller has gone.
@@ -146,6 +155,7 @@ func (u *Uploader) Upload(ctx context.Context, t Tree, insp *Inspection, dropID,
 			if err != nil {
 				return err
 			}
+			fe.Reserved = e.Path == connector.QueriesPath
 			mu.Lock()
 			defer mu.Unlock()
 			total += n

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -454,4 +455,20 @@ func TestUnpublishedIsOnlyForADraft(t *testing.T) {
 	rr = newest(t, "running", store.DeployPending).get("GET", "running", "/", nil)
 	require.Equal(t, 503, rr.Code)
 	require.NotContains(t, rr.Body.String(), "not published yet")
+}
+
+// TestAStoredQueriesFileIsNeverServed: a version's queries file is stored with it (design 2026-11-11
+// section 6.4) and still never served, on the drop's address or on a version host, to anyone.
+func TestAStoredQueriesFileIsNeverServed(t *testing.T) {
+	f := newFixture(t, asUser{"U"}, 5<<20)
+	f.publish(t, "q", map[string]string{"index.html": "live", "_dropshelf/queries.yaml": "queries: {secret: 1}"})
+	_, err := f.blob.Head(context.Background(), deploy.ObjectKey(f.drop.ID, f.live.ID, "_dropshelf/queries.yaml"))
+	require.NoError(t, err, "the file is stored with its version")
+
+	rr := f.get("GET", "q", "/_dropshelf/queries.yaml", nil)
+	require.NotEqual(t, 200, rr.Code)
+	require.NotContains(t, rr.Body.String(), "secret")
+	rr = f.onVersion("GET", "q", f.live.Version, "/_dropshelf/queries.yaml", nil)
+	require.NotEqual(t, 200, rr.Code)
+	require.NotContains(t, rr.Body.String(), "secret")
 }
