@@ -492,3 +492,11 @@ func TestRealWithoutASignInNothingIsSent(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status)
 	require.True(t, strings.HasPrefix(s.URL, "http://"+realDomain))
 }
+
+func TestRealVersionReadsTheInstancesVersion(t *testing.T) {
+	s := newRealServer(t)
+	a := newTEnv(t)
+	s.signIn(a, s.alice())
+	require.Equal(t, ExitOK, a.run("version"), a.err.String())
+	require.Contains(t, a.out.String(), s.URL+" runs dev", "a test build of the server is version dev")
+}

@@ -108,7 +108,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
+.PHONY: build cli-dist test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -118,6 +118,28 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf-server ./cmd/dropshelf-server
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
+
+# The CLI as a release ships it, for every platform below: stripped, with paths trimmed, stamped with
+# VERSION and COMMIT like the image. Each archive holds the binary and the licence in a folder named
+# dropshelf_<version>_<os>_<arch>, a zip for Windows and a tar.gz elsewhere, and SHA256SUMS lists
+# them all. Each is put together under dist/cli/.stage, the one folder the recipe removes. The
+# release workflow attaches dist/cli/ to the tag's release; a person can run it by hand too.
+CLI_PLATFORMS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64
+cli-dist:
+	rm -rf dist/cli
+	mkdir -p dist/cli
+	@set -e; for p in $(CLI_PLATFORMS); do \
+		os=$${p%/*}; arch=$${p#*/}; ext=; [ "$$os" = windows ] && ext=.exe; \
+		name=dropshelf_$(VERSION)_$${os}_$${arch}; \
+		mkdir -p dist/cli/.stage/$$name; \
+		echo "building $$name"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath -ldflags "-s -w $(LDFLAGS)" -o dist/cli/.stage/$$name/dropshelf$$ext ./cmd/dropshelf; \
+		cp LICENSE dist/cli/.stage/$$name/; \
+		if [ "$$os" = windows ]; then (cd dist/cli/.stage && zip -qr ../$$name.zip $$name); \
+		else tar -C dist/cli/.stage -czf dist/cli/$$name.tar.gz $$name; fi; \
+	done
+	rm -rf dist/cli/.stage
+	cd dist/cli && shasum -a 256 dropshelf_* > SHA256SUMS && cat SHA256SUMS
 
 # The Compose stack's Postgres, which every store-backed test runs on, each on a schema of its own
 # (internal/lifecycletest). It is defaulted here so a laptop with the stack up needs nothing else;

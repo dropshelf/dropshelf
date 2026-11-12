@@ -91,6 +91,15 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	return c.http().Do(req)
 }
 
+// Instance is the instance's public description, its version among it.
+func (c *Client) Instance(ctx context.Context) (*Instance, error) {
+	var i Instance
+	if err := c.Do(ctx, http.MethodGet, "/api/v1/instance", nil, "", &i); err != nil {
+		return nil, err
+	}
+	return &i, nil
+}
+
 // ErrNotSignedIn is a write the client refused to send because it holds no credential.
 var ErrNotSignedIn = errors.New("not signed in: run dropshelf login <instance>, or set DROPSHELF_TOKEN")
 

@@ -52,6 +52,8 @@ type Server struct {
 	MismatchOnce, QuotaFull bool
 	// FailFiles makes every file download a 500.
 	FailFiles bool
+	// InstanceVersion is the version GET /api/v1/instance answers; "test" when empty.
+	InstanceVersion string
 	// MaxZipBytes, when set, refuses a larger zip send with 413, as the instance's cap does.
 	MaxZipBytes int
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
@@ -115,6 +117,17 @@ func New(t *testing.T) *Server {
 	s.Mux.HandleFunc("GET /oauth/authorize", s.authorize)
 	s.Mux.HandleFunc("POST /oauth/token", s.token)
 	s.Mux.HandleFunc("POST /oauth/revoke", s.revoke)
+	s.Mux.HandleFunc("GET /api/v1/instance", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.Member(r); !ok {
+			Problem(w, http.StatusUnauthorized, "Unauthorized", "Log in or present a bearer token.", nil)
+			return
+		}
+		v := s.InstanceVersion
+		if v == "" {
+			v = "test"
+		}
+		JSON(w, http.StatusOK, map[string]any{"version": v})
+	})
 	s.Mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		m, ok := s.Member(r)
 		if !ok {

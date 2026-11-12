@@ -82,7 +82,8 @@ in this repository. A fourth is for agents that cannot run a shell.
   documents with a live stream, behind `platform.db.enabled`. The platform guide at
   `GET /docs/platform.md` is the reference, rendered with the instance's switch and limits.
 - `dropshelf` is the command-line client, built beside the server (`make build` writes
-  `bin/dropshelf`). In a site's folder, `dropshelf push --note "..."` sends only the files that
+  `bin/dropshelf`) and attached to each release for macOS, Linux and Windows, with `SHA256SUMS`. It
+  carries the same version as the server, from the same tag; `dropshelf version` prints both. In a site's folder, `dropshelf push --note "..."` sends only the files that
   changed as a new version, `dropshelf publish` makes it live, and `dropshelf pull` brings in what
   others published, listing any file both sides changed. `dropshelf db` and `dropshelf assets` read,
   export, import and delete a drop's documents and uploaded assets.
@@ -283,6 +284,7 @@ run `make web`, so a checkout where nobody has ever run Node still builds, tests
 | `make dev` | The Go server on 8080 against the Compose Postgres (`make compose-backends` first) with local files, plus Vite on 5173. Open <http://drop.localhost:5173>; Vite proxies `/api`, `/auth`, `/docs`, `/openapi.json` and `/llms.txt` to the Go side and rewrites `Origin` so the CSRF rule holds. |
 | `make test` | `go test ./... -race`, using Go's test cache, so only packages whose code changed run again; `go clean -testcache` forces a full run. Needs the Compose stack's Postgres, `make compose-backends` first; every store-backed test runs on a schema of its own there. No browser. |
 | `make lint` | `golangci-lint` at the version the Makefile pins, installed if missing. |
+| `make cli-dist` | The CLI's release archives in `dist/cli/`, for every platform a release ships, with `SHA256SUMS`. |
 | `make web-test` | The dashboard's Vitest suite. |
 | `make web-lint` | `oxlint --deny-warnings` with the `jsx-a11y` plugin, then `tsc -b --noEmit`. |
 | `make e2e` | Playwright against a running `dex` stack, on Chromium and Firefox. Run `make compose-dex` first. |

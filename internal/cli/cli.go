@@ -45,8 +45,8 @@ type Env struct {
 	// HTTP and Now are the network and the clock; nil is http.DefaultClient and time.Now.
 	HTTP *http.Client
 	Now  func() time.Time
-	// Version is the build's version, for the User-Agent.
-	Version string
+	// Version and Commit are the build's, for dropshelf version and the User-Agent.
+	Version, Commit string
 }
 
 // exitError ends a command with a code and a message for the person.
@@ -161,6 +161,10 @@ func Run(ctx context.Context, env Env, args []string) int {
 		if len(args) == 0 {
 			return ExitUsage
 		}
+		return ExitOK
+	}
+	if args[0] == "--version" {
+		_, _ = fmt.Fprintln(env.Stdout, a.versionLine())
 		return ExitOK
 	}
 	cmd, ok := commands[args[0]]

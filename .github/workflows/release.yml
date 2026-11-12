@@ -1,7 +1,8 @@
 name: release
 
-# A v* tag publishes the image and then the chart that names it. This is the only workflow in the
-# repository that pushes anything.
+# A v* tag publishes the image and then the chart that names it, and attaches the dropshelf CLI's
+# archives to the tag's GitHub release. This is the only workflow in the repository that pushes
+# anything.
 #
 # It pushes through make image-push, the same target a person runs by hand, so the multi-architecture
 # build has one definition: the platforms, the build args and the Dockerfile stages are the target's
@@ -169,3 +170,50 @@ jobs:
         run: make chart-verify VERSION="$VERSION" IMAGE="$IMAGE" CHART_REGISTRY="$CHART_REGISTRY"
         env:
           VERSION: ${{ github.ref_name }}
+
+  # The dropshelf CLI, attached to the tag's GitHub release: an archive per platform and SHA256SUMS,
+  # built by make cli-dist, the same target a person runs by hand, so the platforms and the build
+  # flags have one definition. The CLI carries the same version as the image, from the same tag:
+  # they are released together, and the CLI of an instance's version is the one tested against it.
+  #
+  # The release is created when this job is the first to need it, and marked a pre-release by the
+  # same rule the image job uses for :latest. A release that exists already, rerun or created by
+  # hand, has the archives replaced rather than the job failing.
+  cli:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: make cli-dist VERSION="$VERSION" COMMIT="$COMMIT"
+        env:
+          VERSION: ${{ github.ref_name }}
+          COMMIT: ${{ github.sha }}
+      - name: attach the CLI to the release
+        run: |
+          prerelease=--prerelease
+          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then prerelease=; fi
+          if gh release view "$VERSION" > /dev/null 2>&1; then
+            gh release upload "$VERSION" dist/cli/* --clobber
+          else
+            gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" --generate-notes $prerelease
+          fi
+        env:
+          VERSION: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+      # Reads the published checksums back and checks every archive the release now carries against
+      # them, rather than trusting the upload.
+      - name: the release carries every archive, and each matches SHA256SUMS
+        run: |
+          mkdir published
+          gh release download "$VERSION" --dir published --pattern 'dropshelf_*' --pattern SHA256SUMS
+          cd published && sha256sum -c SHA256SUMS
+          set -- dropshelf_*
+          test "$#" -eq "$(wc -l < SHA256SUMS)"
+        env:
+          VERSION: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}

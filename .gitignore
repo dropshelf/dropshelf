@@ -31,3 +31,6 @@ test/pins/playwright-report/
 
 # make image-save
 dropshelf-image.tar
+
+# make cli-dist writes the release archives here.
+/dist/

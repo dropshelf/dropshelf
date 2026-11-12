@@ -29,6 +29,7 @@ type tenv struct {
 	terminal bool
 	browser  func(string) error
 	http     *http.Client // nil for Go's default; the real server's tests route every host to it
+	version  string       // the build's version; "test" when empty
 }
 
 func newTEnv(t *testing.T) *tenv {
@@ -55,7 +56,14 @@ func (e *tenv) run(args ...string) int {
 	e.err.Reset()
 	return Run(context.Background(), Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
 		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
-		Now: func() time.Time { return e.now }, Version: "test", HTTP: e.http}, args)
+		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http}, args)
+}
+
+func (e *tenv) buildVersion() string {
+	if e.version == "" {
+		return "test"
+	}
+	return e.version
 }
 
 // signedIn stores a personal access token for the fake instance, as login --token would.
