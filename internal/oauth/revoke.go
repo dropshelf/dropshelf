@@ -35,26 +35,42 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 	if g, _, err := s.cfg.Store.OAuthGrants().GetByRefreshHash(ctx, hash); err == nil {
 		grantID = g.ID
 	} else if !errors.Is(err, store.ErrNotFound) {
-		s.serverFail(w, ep, "find grant", err)
+		s.unavailable(w, ep, "find grant", err)
 		return
 	}
 	if grantID == "" {
 		if t, err := s.cfg.Store.Tokens().GetByHash(ctx, hash); err == nil && t.GrantID != nil {
 			grantID = *t.GrantID
 		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.serverFail(w, ep, "find token", err)
+			s.unavailable(w, ep, "find token", err)
 			return
 		}
 	}
 	if grantID != "" {
-		if g, err := s.cfg.Store.OAuthGrants().Get(ctx, grantID); err == nil {
-			s.revoke(r, g, "revoked")
-		} else if !errors.Is(err, store.ErrNotFound) {
-			s.serverFail(w, ep, "read grant", err)
+		g, err := s.cfg.Store.OAuthGrants().Get(ctx, grantID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.unavailable(w, ep, "read grant", err)
 			return
+		}
+		if err == nil {
+			// The delete must land before the answer says it did: a CLI that is told 200 throws its
+			// credentials away (RFC 7009 section 2.2.1 has the client retry a 503).
+			if err := s.cfg.Store.OAuthGrants().Delete(ctx, g.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				s.unavailable(w, ep, "revoke grant", err)
+				return
+			}
+			s.event(r, "oauth.grant.revoke", g.UserID, g.ID, map[string]any{"client": g.ClientName, "reason": "revoked", "kind": g.Kind})
 		}
 	}
 	s.metrics.OAuthRequest(ep, "ok")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
+}
+
+// unavailable answers a revocation the store could not complete: 503, which tells the client to
+// retry (RFC 7009 section 2.2.1).
+func (s *Server) unavailable(w http.ResponseWriter, ep, what string, err error) {
+	s.cfg.Log.Error("oauth revoke: "+what, "error", err)
+	w.Header().Set("Retry-After", "5")
+	s.tokenFail(w, ep, http.StatusServiceUnavailable, "temporarily_unavailable", "the token could not be revoked; try again")
 }

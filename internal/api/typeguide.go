@@ -50,6 +50,16 @@ func TypeGuide(typ string, inst InstanceRepr) ([]byte, error) {
 	l, d := inst.Limits, inst.Deploy
 	para := fmt.Sprintf("On this instance a version holds at most %d files, each at most %s and %s in all; a zip is at most %s. Each drop keeps the live version, the last %d versions that were live before it, and its newest %d drafts; older ones are pruned.",
 		l.MaxFiles, humanBytes(l.MaxFileBytes), humanBytes(l.MaxTotalBytes), humanBytes(l.MaxZipBytes), d.KeepHistory, d.KeepDrafts)
+	switch p := inst.Platform; {
+	case p.DB.Enabled && p.Assets.Enabled:
+		para += " The drop database and uploaded assets are enabled."
+	case p.DB.Enabled:
+		para += " The drop database is enabled; uploaded assets are not, so skip the assets steps below."
+	case p.Assets.Enabled:
+		para += " Uploaded assets are enabled; the drop database is not, so skip the db steps below."
+	default:
+		para += " Neither the drop database nor uploaded assets are enabled, so a version is all a drop holds and the back-up section does not apply."
+	}
 	out := append([]byte{}, b[:start]...)
 	out = append(out, para...)
 	return append(out, b[end:]...), nil
@@ -66,6 +76,5 @@ func (h *handlers) getTypeGuide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=300")
 	_, _ = w.Write(b)
 }

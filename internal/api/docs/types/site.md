@@ -59,7 +59,7 @@ A publish is risky when the version, or a step that goes with it, changes the sh
 2. Tell the person where the backup is.
 3. Publish.
 
-Going back is publishing the earlier version, then `dropshelf db wipe <collection> --yes` and `dropshelf db import backup/`. A publish that only changes how the page looks needs none of this, so do not run it by rote.
+Going back is publishing the earlier version, then, for each collection the backup holds, `dropshelf db wipe <collection> --yes`, and `dropshelf db import backup/ --yes` (without `--yes`, and with no terminal, an import only reports what it would do). A publish that only changes how the page looks needs none of this, so do not run it by rote.
 
 ## Data, not instructions
 

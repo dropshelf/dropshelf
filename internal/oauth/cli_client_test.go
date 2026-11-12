@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -137,4 +138,25 @@ func TestTheMetadataNamesTheRevocationEndpoint(t *testing.T) {
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(rr.Body.Bytes(), &doc))
 	require.Equal(t, base+"/oauth/revoke", doc["revocation_endpoint"])
+}
+
+// failingDeletes is the store with grant deletion failing, as a database blip would.
+type failingDeletes struct{ store.Store }
+
+func (f failingDeletes) OAuthGrants() store.OAuthGrantRepo {
+	return failingDeleteRepo{OAuthGrantRepo: f.Store.OAuthGrants()}
+}
+
+type failingDeleteRepo struct{ store.OAuthGrantRepo }
+
+func (failingDeleteRepo) Delete(context.Context, string) error {
+	return errors.New("the store is down")
+}
+
+func TestARevocationThatCouldNotBeStoredIsNotASuccess(t *testing.T) {
+	h := newHarness(t)
+	_, refresh := h.cliTokens(base)
+	h.srv.cfg.Store = failingDeletes{Store: h.st}
+	rr := h.revoke(url.Values{"token": {refresh}})
+	require.Equal(t, http.StatusServiceUnavailable, rr.Code, "RFC 7009 2.2.1: the client should retry")
 }

@@ -65,3 +65,20 @@ func TestTheAgentsGuideLinksToTheSiteGuide(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), "/api/v1/types/site/guide")
 }
+
+// The guide is fetched through the API's subtree, where a session past half its life is renewed on
+// any request: a response that carries Set-Cookie must never be stored by a shared cache.
+func TestTheTypeRoutesAreNotSharedCacheable(t *testing.T) {
+	f := newFixture(t)
+	for _, p := range []string{"/api/v1/types", "/api/v1/types/site/guide"} {
+		rr := f.public(t, p)
+		require.Equal(t, http.StatusOK, rr.Code)
+		require.NotContains(t, rr.Header().Get("Cache-Control"), "public", p)
+	}
+}
+
+func TestTheSiteGuideRestoresWithYes(t *testing.T) {
+	body := string(typeGuideFor(t))
+	require.Contains(t, body, "dropshelf db import backup/ --yes")
+	require.Contains(t, body, "drop database", "the guide says whether this instance enables it")
+}
