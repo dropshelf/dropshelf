@@ -253,15 +253,15 @@ func toJSON(t *testing.T, v any) any {
 	return out
 }
 
-// deploy_site's files is a plain optional array of file objects, as the SDK would infer it save for
-// the null it adds to a slice.
-func TestDeploySiteDeclaresFilesAsAPlainArray(t *testing.T) {
+// write_drop_files's files is a plain optional array of file objects, as the SDK would infer it save
+// for the null it adds to a slice.
+func TestWriteDropFilesDeclaresFilesAsAPlainArray(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
 	res, err := s.ListTools(context.Background(), nil)
 	require.NoError(t, err)
 	for _, tool := range res.Tools {
-		if tool.Name != "deploy_site" {
+		if tool.Name != "write_drop_files" {
 			continue
 		}
 		schema := tool.InputSchema.(map[string]any)
@@ -274,5 +274,5 @@ func TestDeploySiteDeclaresFilesAsAPlainArray(t *testing.T) {
 		require.NotContains(t, required, "files")
 		return
 	}
-	t.Fatal("deploy_site is not served")
+	t.Fatal("write_drop_files is not served")
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 
@@ -277,6 +278,19 @@ func (s *server) publishVersionTool(srv *mcp.Server) {
 			return noVersion(in.Slug, in.Version), nil, nil
 		}
 		if res.StatusCode >= 300 {
+			// Something was published after this draft was started (design 2026-11-11 section 6.6):
+			// the refusal says who, when, and which files, which is what the agent needs to bring
+			// those changes in and write again.
+			if res.StatusCode == http.StatusConflict {
+				b, _ := io.ReadAll(res.Body)
+				var refusal map[string]any
+				if json.Unmarshal(b, &refusal) == nil && refusal["title"] == "Live version moved on" {
+					detail, _ := refusal["detail"].(string)
+					return toolError(fmt.Sprintf("v%d of %s was not published: %s. Read the files under changed with read_drop_files as the live version has them, adapt, and write again with base set to the live version; after two refusals, tell the person",
+						in.Version, in.Slug, detail), refusal), nil, nil
+				}
+				res.Body = io.NopCloser(bytes.NewReader(b))
+			}
 			fail, err := s.fail(ctx, hdr, tok, res, "")
 			return fail, nil, err
 		}

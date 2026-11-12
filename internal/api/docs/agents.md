@@ -45,13 +45,13 @@ curl -sS "$DROPSHELF_URL/api/v1/deploys/$DEPLOY_ID?wait=30s" \
 ## Redeploy
 
 ```bash
-curl -sS -X POST "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys" \
+curl -sS -X POST "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys?base=$BASE_ID&note=Fixed%20the%20header" \
   -H "Authorization: Bearer $DROPSHELF_TOKEN" \
   -H "Content-Type: application/zip" \
   --data-binary @site.zip
 ```
 
-Same `202`, same polling. The old version keeps serving until the new one is live. A redeploy needs no `type`; if you send one it must be the drop's own.
+Same `202`, same polling. The old version keeps serving until the new one is live. A redeploy needs no `type`; if you send one it must be the drop's own. `base` is the id of the version your files are built on, the one you last uploaded or read; it is required once the drop has been live. `note` is one line on what the version changes. To send only the files that changed, post a JSON plan to the same route instead: the site guide says how.
 
 ## Drafts, versions and preview
 
@@ -61,7 +61,7 @@ Add `publish=false` to either upload and the deploy finishes as `ready` instead 
 curl -sS "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys" -H "Authorization: Bearer $DROPSHELF_TOKEN"
 ```
 
-Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: that version's own address, `v<version>--<slug>` under the base domain. Opening it in a browser signed in as the drop's owner, an editor or an admin serves that version there, and browsing around stays on it. The drop's own address is never affected and always serves the live version. A version carries no `previewUrl` when its objects have been purged, when it never finished, or when the address would not fit in a DNS label. Then make any `ready` or `superseded` version the live one, older or newer than the current:
+Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: that version's own address, `v<version>--<slug>` under the base domain. Opening it in a browser signed in as the drop's owner, an editor or an admin serves that version there, and browsing around stays on it. The drop's own address is never affected and always serves the live version. A version carries no `previewUrl` when its objects have been purged, when it never finished, or when the address would not fit in a DNS label. Then make a `ready` or `superseded` version the live one, older or newer than the current. A version that was live before always may be (a rollback). A draft goes live only if nothing was published after the version it was built on; otherwise the answer is `409` "Live version moved on", naming who published, when, and which files changed, and the site guide says what to do:
 
 ```bash
 curl -sS -X POST "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys/$DEPLOY_ID/publish" -H "Authorization: Bearer $DROPSHELF_TOKEN"
@@ -177,18 +177,19 @@ With a shell as well, it uses both: MCP for control and curl, with an upload tic
   member adds the endpoint to Claude Code or Codex and approves in a browser, and the client renews
   its own token. `$DROPSHELF_URL/.well-known/oauth-protected-resource` names the authorization
   server. The dashboard's Connect an agent page has the commands for each client.
-- Tools: `list_drops`, `get_drop`, `list_versions`, `deploy_site`, `create_upload`,
-  `publish_version`, `rename_drop`, `set_retention`, `set_visibility`, `list_people`, `add_person`,
+- Tools: `list_drops`, `get_drop`, `list_versions`, `write_drop_files`, `list_drop_files`,
+  `read_drop_files`, `get_type_guide`, `create_upload`, `publish_version`, `rename_drop`, `set_retention`, `set_visibility`, `list_people`, `add_person`,
   `remove_person`, `delete_drop`, `list_comments`, `reply_to_comment`, `resolve_comment`, and `get_platform_guide`; where the instance enables the drop
   database, also `list_collections`, `list_documents`, `import_collection`, `delete_documents` and
   `wipe_collection`; where it enables connectors, also `list_sources`, `describe_source` and
   `run_query`. They do what the routes above do, with
   the same rules and the same refusals; `get_platform_guide` hands over the platform guide rendered
-  for this instance, as the `dropshelf://docs/platform` resource. `deploy_site` and `create_upload`
-  create a drop of type `site` or upload a new version of one; every other tool works on any drop by
-  its slug.
+  for this instance, as the `dropshelf://docs/platform` resource, and `get_type_guide` a type's guide,
+  as `dropshelf://types/{type}/guide`. `write_drop_files` and `create_upload` create a drop or make a
+  new version of one; every other tool works on any drop by its slug.
 - **With a shell, upload with a ticket.** Build the site on disk first. When it is finished, and not
-  before, call `create_upload` with the slug (and for a new drop its `retention` and `visibility`).
+  before, call `create_upload` with the slug, a `note`, and for a drop that has been live the `base`
+  your files are built on (for a new drop, its `retention` and `visibility`).
   It answers a ticket and the exact command; run it from the site's folder:
 
   ```sh
@@ -207,11 +208,10 @@ With a shell as well, it uses both: MCP for control and curl, with an upload tic
   changed" (the drop was deleted, renamed or is no longer yours) or "Slug taken" (someone took a new
   drop's name first) spends the ticket: ask for a new one. This sends the zip from disk, so the model
   never writes the site's bytes into a tool call, and a change is a local edit and another upload.
-- **Without a shell, `deploy_site`.** It takes the files inline or a base64 zip, at most 5 MB after
-  decoding, and waits for the deploy. Put the content straight into the call rather than writing
-  files first. On a drop that already exists it uploads a new version and leaves `retention` and
-  `visibility` as they are; the answer lists them under `notApplied`, and `set_retention` and
-  `set_visibility` change them.
+- **Without a shell, `write_drop_files`.** It takes the files that changed, at most 5 MB inline, and
+  copies every other file from the version you name as `base`; a file a kept version already holds
+  can be given by `sha256` and `size` from `list_drop_files`. It waits for the version and answers it:
+  live for a new drop, a draft otherwise unless you pass `publish`. One call per round of fixes.
 - Resources: `dropshelf://docs/agents` is this guide, `dropshelf://docs/platform` is the platform
   guide rendered for this instance, `dropshelf://instance` is the instance's limits, rules and
   platform switches, and `dropshelf://drops/{slug}` is one drop.

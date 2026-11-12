@@ -82,7 +82,7 @@ func TestDeployAndGetMentionUnresolved(t *testing.T) {
 	require.True(t, strings.HasSuffix(text(res), " 1 open change request on this drop; list_comments reads them."), text(res))
 
 	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"two","changeRequest":true}`), "application/json", 201)
-	res = call(t, alice, "deploy_site", map[string]any{"slug": "board", "files": []map[string]any{{"path": "index.html", "content": "b"}}})
+	res = call(t, alice, "write_drop_files", map[string]any{"slug": "board", "base": liveVersionID(t, h, "board"), "note": "b", "files": []map[string]any{{"path": "index.html", "content": "b"}}})
 	require.False(t, res.IsError, text(res))
 	require.True(t, strings.HasSuffix(text(res), " 2 open change requests on this drop; list_comments reads them."), text(res))
 }

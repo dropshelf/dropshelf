@@ -139,7 +139,7 @@ func (s *server) resolveCommentTool(srv *mcp.Server) {
 	})
 }
 
-// unresolvedNote is the sentence deploy_site and get_drop end with when the drop has unresolved
+// unresolvedNote is the sentence write_drop_files and get_drop end with when the drop has unresolved
 // comments, so an agent that touches a drop learns there is feedback waiting (design 2026-10-24
 // section 7.1), and nothing when there is none.
 func unresolvedNote(drop map[string]any) string {

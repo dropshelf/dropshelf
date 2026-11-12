@@ -2,10 +2,9 @@ package mcpserver
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -17,7 +16,9 @@ type createUploadIn struct {
 	Slug       string `json:"slug" jsonschema:"the drop to create, or an existing site you may edit (as its owner, an editor or an admin) to upload a new version of"`
 	Retention  string `json:"retention,omitempty" jsonschema:"for a new drop: whole days as Nd, or forever; the instance default when omitted"`
 	Visibility string `json:"visibility,omitempty" jsonschema:"for a new drop: public, restricted or private; public when omitted"`
-	Base       string `json:"base,omitempty" jsonschema:"for an existing drop: the version id your files are built on, the live one from get_drop or list_versions"`
+	Base       string `json:"base,omitempty" jsonschema:"for an existing drop that has been live: the id of the version your files are built on, the one you last wrote or read"`
+	Note       string `json:"note" jsonschema:"one line, at most 200 characters: what this version changes and which comment or request it answers"`
+	Type       string `json:"type,omitempty" jsonschema:"for a new drop: its type, site when omitted"`
 }
 
 // uploadTicketOutput is create_upload's answer. It carries the ticket and, because a host may show
@@ -39,17 +40,17 @@ func uploadTicketOutput() map[string]any {
 }
 
 // createUploadTool is the fast path for an agent with a shell (design 2026-10-03, uploads). A tool
-// call carries only what the model writes into it, so deploy_site costs the model every byte of the
+// call carries only what the model writes into it, so write_drop_files costs the model every byte of the
 // site; with a ticket the zip goes from disk with curl, and the call is a few hundred bytes.
 //
 // The description says to ask for a ticket only once the site is built, because a ticket lives ten
 // minutes: an agent that asked first and built afterwards would find it expired.
 func (s *server) createUploadTool(srv *mcp.Server) {
 	t := &mcp.Tool{Name: "create_upload",
-		Description: "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into deploy_site. " +
+		Description: "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into write_drop_files. " +
 			"Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. " +
 			"Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to publish it. " +
-			"If you cannot run a shell, use deploy_site instead.",
+			"note says what the version changes; base, for a drop that has been live, is the version your files are built on. If you cannot run a shell, use write_drop_files instead.",
 		Annotations: write, OutputSchema: uploadTicketOutput()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in createUploadIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -57,19 +58,20 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		hdr := outer(req.Extra)
-		base := in.Base
-		if base == "" {
-			// Until the agent names its base, the upload is built on what is live now.
-			base = s.liveVersion(ctx, hdr, tok, in.Slug)
+		if strings.TrimSpace(in.Note) == "" {
+			return invalidInput("note is required: say in one line what this version changes and which comment or request it answers"), nil, nil
 		}
-		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/upload-tickets",
-			jsonBody(map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": base}), "application/json")
+		body := map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": in.Base, "note": in.Note}
+		if in.Type != "" {
+			body["type"] = in.Type
+		}
+		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/upload-tickets", jsonBody(body), "application/json")
 		if err != nil {
 			return nil, nil, err
 		}
 		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode >= 300 {
-			// A taken name comes back with free alternatives, as from deploy_site.
+			// A taken name comes back with free alternatives, as from write_drop_files.
 			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
 			return fail, nil, err
 		}
@@ -92,29 +94,4 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 			ticket.Slug, ticket.ExpiresAt.Format("15:04:05 MST"), command, next)
 		return ok(summary, out), out, nil
 	})
-}
-
-// liveVersion answers the id of the drop's live version, or "" when there is none or the drop cannot
-// be read: the API then answers for itself.
-func (s *server) liveVersion(ctx context.Context, hdr http.Header, tok, slug string) string {
-	if slug == "" {
-		return ""
-	}
-	res, err := s.c.do(ctx, hdr, tok, "GET", dropPath(slug), nil, "")
-	if err != nil {
-		return ""
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return ""
-	}
-	var d struct {
-		CurrentDeploy *struct {
-			ID string `json:"id"`
-		} `json:"currentDeploy"`
-	}
-	if json.NewDecoder(res.Body).Decode(&d) != nil || d.CurrentDeploy == nil {
-		return ""
-	}
-	return d.CurrentDeploy.ID
 }

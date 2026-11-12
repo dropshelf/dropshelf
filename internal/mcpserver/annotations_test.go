@@ -24,7 +24,6 @@ var wantAnnotations = map[string]hints{
 	"list_versions":      {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"list_people":        {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"get_platform_guide": {readOnly: true, destructive: false, idempotent: true, openWorld: false},
-	"deploy_site":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"create_upload":      {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"publish_version":    {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"rename_drop":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
@@ -97,12 +96,10 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 30)
+	require.Len(t, res.Tools, 29)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.
-// deploy_site answers a drop when it publishes and a draft otherwise, so its Drop is the oneOf
-// branch that is not the draft.
 func TestDropToolsDeclareTheDropSchema(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
@@ -114,25 +111,6 @@ func TestDropToolsDeclareTheDropSchema(t *testing.T) {
 		case "get_drop", "rename_drop", "set_retention", "set_visibility", "describe_drop", "publish_version":
 			require.NotNil(t, tool.OutputSchema, tool.Name)
 			requireDropSchema(t, tool.Name, tool.OutputSchema.(map[string]any))
-		case "deploy_site":
-			require.NotNil(t, tool.OutputSchema, tool.Name)
-			schema := tool.OutputSchema.(map[string]any)
-			require.Equal(t, "object", schema["type"], tool.Name)
-			branches := schema["oneOf"].([]any)
-			require.Len(t, branches, 2, tool.Name)
-			var drop, draft map[string]any
-			for _, b := range branches {
-				branch := b.(map[string]any)
-				if _, isDraft := branch["properties"].(map[string]any)["previewUrl"]; isDraft {
-					draft = branch
-				} else {
-					drop = branch
-				}
-			}
-			require.NotNil(t, drop, "deploy_site: a oneOf branch is the Drop")
-			require.NotNil(t, draft, "deploy_site: a oneOf branch is the draft")
-			requireDropSchema(t, "deploy_site's published branch", drop)
-			requireDropSchema(t, "deploy_site's draft drop", draft["properties"].(map[string]any)["drop"].(map[string]any))
 		default:
 			continue
 		}
@@ -141,7 +119,7 @@ func TestDropToolsDeclareTheDropSchema(t *testing.T) {
 		require.NotContains(t, string(b), "$ref", "%s: references must be inlined", tool.Name)
 		checked[tool.Name] = true
 	}
-	require.Len(t, checked, 7, "every tool that answers a drop is served: %v", checked)
+	require.Len(t, checked, 6, "every tool that answers a drop is served: %v", checked)
 }
 
 func requireDropSchema(t *testing.T, name string, schema map[string]any) {
@@ -163,5 +141,5 @@ func TestDataToolsFollowTheSwitch(t *testing.T) {
 	}
 	res, err := newHarness(t).session(t, "alice").ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 22)
+	require.Len(t, res.Tools, 21)
 }

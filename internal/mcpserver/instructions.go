@@ -41,14 +41,14 @@ func Instructions(inst api.InstanceRepr) string {
 	if inst.Platform.Connectors.Enabled {
 		connectors = connectorsSentence
 	}
-	return fmt.Sprintf("dropshelf hosts drops, static sites, for one organisation; drops live at <name>.%s and only signed-in members open them. deploy_site creates a site or a new version of one; the other tools take a drop's slug. "+
+	return fmt.Sprintf("dropshelf hosts drops, static sites, for one organisation; drops live at <name>.%s and only signed-in members open them. Read get_type_guide before creating or changing a drop. write_drop_files makes a version from changed files on the base you name; other tools take a drop's slug. "+
 		"Tools also publish, share, rename, set retention of and delete drops, each acting as the token's owner. "+
 		"A site's page can use platform APIs on its own host under /_dropshelf/: %s "+
 		"Before writing a site that uses them, call get_platform_guide and follow it; it has this instance's limits. "+
 		"add_person adds a viewer or an editor, who may deploy too; only the owner or an admin sets who sees a drop. "+
 		"A taken name's tool error lists free alternatives. "+
 		"To deploy a site you built on disk, with a shell: call create_upload once it is finished (its ticket lasts ten minutes), run the curl command it returns, then publish_version. "+
-		"Without a shell, deploy_site takes the files inline, at most 5 MB; the agents guide (dropshelf://docs/agents) has the HTTP API. "+
+		"The agents guide (dropshelf://docs/agents) has the HTTP API. "+
 		"Before changing a drop, read its open change requests (list_comments); reply to and resolve those you fix.%s",
 		inst.BaseDomain, platform, connectors)
 }

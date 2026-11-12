@@ -147,7 +147,7 @@ func TestRetentionInputsDescribeForever(t *testing.T) {
 	require.NoError(t, err)
 	seen := 0
 	for _, tool := range tools.Tools {
-		if tool.Name != "set_retention" && tool.Name != "deploy_site" {
+		if tool.Name != "set_retention" && tool.Name != "write_drop_files" {
 			continue
 		}
 		b, err := json.Marshal(tool.InputSchema)

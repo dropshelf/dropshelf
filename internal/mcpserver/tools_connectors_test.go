@@ -81,12 +81,12 @@ func TestRunQueryAnswersAndRefusesAsTheAPIDoes(t *testing.T) {
 
 const queriesYAML = "queries:\n  signups:\n    source: sales\n    sql: SELECT day, signups FROM marketing.daily_signups\n"
 
-// deploy_site and get_drop carry the version's queries and their states, so an agent sees a query
+// write_drop_files and get_drop carry the version's queries and their states, so an agent sees a query
 // waiting for an admin without opening the dashboard.
 func TestDeployAndGetDropListTheQueries(t *testing.T) {
 	h := newHarnessConnectors(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "deploy_site", map[string]any{"slug": "board", "files": []map[string]any{
+	res := call(t, s, "write_drop_files", map[string]any{"slug": "board", "type": "site", "note": "First", "files": []map[string]any{
 		{"path": "index.html", "content": "<p>hi</p>"}, {"path": "_dropshelf/queries.yaml", "content": queriesYAML}}})
 	require.False(t, res.IsError, text(res))
 	require.Contains(t, text(res), "1 query approved")
@@ -99,7 +99,7 @@ func TestDeployAndGetDropListTheQueries(t *testing.T) {
 	qs = res.StructuredContent.(map[string]any)["queries"].([]any)
 	require.Equal(t, "signups", qs[0].(map[string]any)["name"])
 
-	res = call(t, s, "deploy_site", map[string]any{"slug": "board", "files": []map[string]any{{"path": "index.html", "content": "<p>hi</p>"},
+	res = call(t, s, "write_drop_files", map[string]any{"slug": "board", "base": liveVersionID(t, h, "board"), "note": "Bad", "publish": true, "files": []map[string]any{{"path": "index.html", "content": "<p>hi</p>"},
 		{"path": "_dropshelf/queries.yaml", "content": "queries:\n  bad:\n    source: sales\n    sql: SELECT * FROM sales.revenue_by_region\n"}}})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "sales.revenue_by_region", "a refused queries file is the tool error, with the API's reason")

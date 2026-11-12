@@ -7,8 +7,8 @@ import (
 )
 
 func TestOffendersFindsSiteInAnyCase(t *testing.T) {
-	got := Offenders([]string{"listDrops", "listSites", "SiteDB", "/api/v1/sites", "deploy_site", "SameSite", "maxDropsPerUser"})
-	require.Equal(t, []string{"/api/v1/sites", "SiteDB", "listSites"}, got)
+	got := Offenders([]string{"listDrops", "listSites", "SiteDB", "/api/v1/sites", "upload_site", "SameSite", "maxDropsPerUser"})
+	require.Equal(t, []string{"/api/v1/sites", "SiteDB", "listSites", "upload_site"}, got)
 }
 
 func TestOffendersLeavesCookieAndWebWordsAlone(t *testing.T) {
@@ -26,4 +26,8 @@ func TestPropertyNamesWalksEveryDepth(t *testing.T) {
 		"additionalProperties": map[string]any{"properties": map[string]any{"extra": map[string]any{}}},
 	}
 	require.ElementsMatch(t, []string{"drop", "siteUrl", "items", "site", "extra"}, PropertyNames(schema))
+}
+
+func TestNoPerTypeNameIsAllowed(t *testing.T) {
+	require.Empty(t, Allowed)
 }

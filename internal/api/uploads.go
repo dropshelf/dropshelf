@@ -21,7 +21,7 @@ import (
 )
 
 // Upload tickets (design 2026-10-03, uploads). An MCP tool call can only carry what the model writes
-// into it, so a site deployed through deploy_site is every byte of it generated twice: once into a
+// into it, so a site written through write_drop_files is every byte of it generated twice: once into a
 // file and once into the call. A ticket lets an agent with a shell send the zip with curl instead:
 // it asks for a ticket once the site is built, uploads with it, and publishes the draft through MCP.
 //
@@ -128,7 +128,7 @@ func (h *handlers) createUploadTicket(w http.ResponseWriter, r *http.Request) {
 			base := body.Base
 			t.BaseID = &base
 		}
-		// An upload never changes an existing drop's retention or visibility, as with deploy_site.
+		// An upload never changes an existing drop's retention or visibility, as with write_drop_files.
 		if body.Retention != "" {
 			notApplied = append(notApplied, "retention")
 		}

@@ -583,7 +583,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 	mcpHandler := mcpserver.New(mcpserver.Config{API: apiHandler, PublicBaseURL: base, Version: version.Version,
 		AgentsGuide: api.AgentsGuide(), PlatformGuide: api.RenderPlatformGuide(instance), Instance: instance, Log: mcpLog})
-	// A tool call can carry a whole site inline (deploy_site, up to 8 MB on the wire), so its body
+	// A tool call can carry a whole site inline (write_drop_files, up to 8 MB on the wire), so its body
 	// reads under the upload budget rather than the default one the listener applies.
 	controlMux.Handle("/mcp", BodyDeadline(cfg.Server.Timeouts.Upload.D(),
 		api.SecurityHeaders(auth.Require(authn.bearer, mcpFail)(mcpHandler))))

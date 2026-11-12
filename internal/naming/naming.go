@@ -8,8 +8,9 @@ import (
 	"strings"
 )
 
-// Allowed are the public names that say "site" because they are about uploading a site.
-var Allowed = map[string]bool{"deploy_site": true}
+// Allowed are the public names that may say "site". None does: the upload tool that did is gone
+// (design 2026-11-11 section 4.1), and the tools that replace it name no type.
+var Allowed = map[string]bool{}
 
 // unrelated are words that contain "site" and never name a drop type: the cookie attribute and the
 // security vocabulary decision 0002 tells the rename to leave alone, and a person's web address.

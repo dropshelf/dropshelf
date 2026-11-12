@@ -108,7 +108,7 @@ func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	checker := slug.NewChecker([]string{"admin", "mcp"})
 	rules := retention.Rules{Default: 7, MaxCustom: 365, AllowForever: true}
-	// A file may be as large as the inline cap, so deploy_site's own limit is the one its tests meet.
+	// A file may be as large as the inline cap, so write_drop_files's own limit is the one its tests meet.
 	limits := deploy.Limits{MaxFiles: 100, MaxFileBytes: 5 << 20, MaxTotalBytes: 8 << 20}
 	inst := api.InstanceRepr{Version: "t", BaseDomain: "drop.example.com", Deploy: api.DeployRulesRepr{KeepHistory: 5},
 		Limits: api.LimitsRepr{MaxZipBytes: 6 << 20, MaxFiles: limits.MaxFiles, MaxFileBytes: limits.MaxFileBytes, MaxTotalBytes: limits.MaxTotalBytes}}

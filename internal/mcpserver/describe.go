@@ -49,7 +49,7 @@ type ResourceTemplateDesc struct {
 // toolRequires is the instance switch each tool needs. Every registered tool has an entry, which a
 // test holds, so a new tool cannot reach the documentation without saying what it needs.
 var toolRequires = map[string]string{
-	"list_drops": "", "get_drop": "", "list_versions": "", "deploy_site": "", "create_upload": "",
+	"list_drops": "", "get_drop": "", "list_versions": "", "create_upload": "",
 	"publish_version": "", "rename_drop": "", "set_retention": "", "set_visibility": "",
 	"describe_drop": "", "list_people": "", "get_platform_guide": "", "add_person": "",
 	"remove_person": "", "delete_drop": "", "list_comments": "", "reply_to_comment": "",

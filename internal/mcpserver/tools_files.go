@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -207,8 +208,17 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id
 		return fail, nil, err
 	}
 	out := map[string]any{"drop": drop, "deploy": id, "version": int(version), "published": status == "live"}
+	tail := unresolvedNote(drop)
 	if status == "live" {
-		return ok(fmt.Sprintf("v%d of %s is live at %s", int(version), slugName, drop["url"]), out), out, nil
+		if s.cfg.Instance.Platform.Connectors.Enabled {
+			if qs, fail, err := s.getJSON(ctx, hdr, tok, dropPath(slugName)+"/queries"); err == nil && fail == nil {
+				if items, _ := qs["queries"].([]any); len(items) > 0 {
+					out["queries"] = items
+					tail = queriesNote(items) + tail
+				}
+			}
+		}
+		return ok(fmt.Sprintf("v%d of %s is live at %s", int(version), slugName, drop["url"])+tail, out), out, nil
 	}
 	preview, fail, err := s.draftPreview(ctx, hdr, tok, slugName, id, int(version))
 	if err != nil || fail != nil {
@@ -222,13 +232,13 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id
 			who = fmt.Sprintf(" (v%v)", live["version"])
 		}
 		return ok(fmt.Sprintf("v%d of %s was kept as a draft because a version was published since base%s; preview at %s. Read the files under held.changed, adapt, and write again with base set to the live version",
-			int(version), slugName, who, preview), out), out, nil
+			int(version), slugName, who, preview)+tail, out), out, nil
 	}
 	msg := fmt.Sprintf("v%d of %s is a draft; preview at %s", int(version), slugName, preview)
 	if !askedToPublish {
 		msg += "; publish_version makes it live"
 	}
-	return ok(msg, out), out, nil
+	return ok(msg+tail, out), out, nil
 }
 
 // needContent is a write that named files by hash that no kept version holds.
@@ -420,4 +430,72 @@ func (s *server) typeGuideResources(srv *mcp.Server) {
 			}
 			return contents(uri, "text/markdown", string(b)), nil
 		})
+}
+
+func toolError(msg string, structured map[string]any) *mcp.CallToolResult {
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}, StructuredContent: structured}
+}
+
+func invalidInput(msg string) *mcp.CallToolResult {
+	return toolError(msg, map[string]any{"status": http.StatusBadRequest, "title": "invalid input"})
+}
+
+// await long-polls the deploy until it is no longer pending or the context ends. Each poll asks
+// the API to hold for up to 30 seconds, which the API caps at its own long-poll maximum.
+func (s *server) await(ctx context.Context, hdr http.Header, tok, id string) (map[string]any, *mcp.CallToolResult, error) {
+	for {
+		dep, fail, err := s.getJSON(ctx, hdr, tok, "/api/v1/deploys/"+url.PathEscape(id)+"?wait=30s")
+		if err != nil || fail != nil {
+			return nil, fail, err
+		}
+		if st, _ := dep["status"].(string); st != "pending" {
+			return dep, nil, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// draftPreview reads a draft's own address from the versions list, where the API puts it, from the
+// entry whose id is the draft's deploy id, so a list read by a name another drop has taken since
+// cannot lend it another drop's address. The draft is already uploaded when this runs, so a list that cannot be read, or that gives the version
+// no address, is a tool error saying the draft exists and naming it, and never a success carrying an
+// address the tool does not have.
+func (s *server) draftPreview(ctx context.Context, hdr http.Header, tok, slugName, deployID string, version int) (string, *mcp.CallToolResult, error) {
+	uploaded := fmt.Sprintf("v%d of %s was uploaded as a draft (deploy %s)", version, slugName, deployID)
+	reported := func(status int, title, detail string) *mcp.CallToolResult {
+		return toolError(uploaded+" but "+detail, map[string]any{"status": status, "title": title, "detail": detail,
+			"slug": slugName, "version": version, "deploy": deployID})
+	}
+	page, fail, err := s.readJSON(ctx, hdr, tok, dropPath(slugName)+"/deploys", slugName)
+	if err != nil {
+		return "", nil, fmt.Errorf("%s but its preview address could not be read: %w", uploaded, err)
+	}
+	if fail != nil {
+		status, _ := fail.StructuredContent.(map[string]any)["status"].(int)
+		return "", reported(status, "preview lookup failed", "its preview address could not be read: "+resultText(fail)), nil
+	}
+	items, _ := page["items"].([]any)
+	for _, it := range items {
+		v, _ := it.(map[string]any)
+		if id, _ := v["id"].(string); id == deployID {
+			if u, _ := v["previewUrl"].(string); u != "" {
+				return u, nil, nil
+			}
+		}
+	}
+	return "", reported(http.StatusNotFound, "no preview address", "the versions list gives it no preview address"), nil
+}
+
+// resultText is the text of a tool result's first text block, whole.
+func resultText(res *mcp.CallToolResult) string {
+	for _, c := range res.Content {
+		if tc, ok := c.(*mcp.TextContent); ok {
+			return tc.Text
+		}
+	}
+	return ""
 }

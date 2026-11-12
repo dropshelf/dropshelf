@@ -24,7 +24,7 @@ import (
 func TestAnAgentUploadsWithATicketAndPublishes(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "fast", "retention": "30d"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "fast", "retention": "30d", "note": "First"})
 	require.False(t, res.IsError, text(res))
 	out := res.StructuredContent.(map[string]any)
 	ticket := out["ticket"].(string)
@@ -86,13 +86,13 @@ func (h *harness) uploadWithTicket(t *testing.T, ticket string, files map[string
 func TestPublishVersionReportsAnUploadThatFailedWhileItWaited(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "doomed"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "doomed", "note": "First"})
 	require.False(t, res.IsError, text(res))
 	v1 := h.uploadWithTicket(t, res.StructuredContent.(map[string]any)["ticket"].(string), map[string]string{"index.html": "v1"})
 	res = call(t, s, "publish_version", map[string]any{"slug": "doomed", "version": v1})
 	require.False(t, res.IsError, text(res))
 
-	res = call(t, s, "create_upload", map[string]any{"slug": "doomed"})
+	res = call(t, s, "create_upload", map[string]any{"slug": "doomed", "note": "Second", "base": liveVersionID(t, h, "doomed")})
 	require.False(t, res.IsError, text(res))
 	release := h.held.Hold("")
 	h.held.Fail(errors.New("disk full"), "")
@@ -116,13 +116,13 @@ func TestPublishVersionReportsAnUploadThatFailedWhileItWaited(t *testing.T) {
 	require.Equal(t, v1, live.Version, "the version that was live stays live")
 }
 
-// A ticket for a name that is not the caller's is refused the way deploy_site refuses it, with free
+// A ticket for a name that is not the caller's is refused the way write_drop_files refuses it, with free
 // alternatives, before anything is uploaded.
 func TestCreateUploadRefusesATakenName(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "bob", "bobs", map[string]string{"index.html": "x"})
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "bobs"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "bobs", "note": "Mine"})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "bobs")
 	sc, _ := res.StructuredContent.(map[string]any)

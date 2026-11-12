@@ -73,7 +73,7 @@ func newServer(cfg Config) *mcp.Server {
 func wrap(srv *mcp.Server) http.Handler {
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{
 		Stateless: true,
-		// Above deploy_site's 5 MB decoded cap plus base64 and JSON overhead, so an inline payload
+		// Above write_drop_files's 5 MB decoded cap plus base64 and JSON overhead, so an inline payload
 		// near the cap reaches the tool and the refusal an agent reads is the tool's, which names the
 		// instance's limits, rather than the transport's bare 413. The SDK's default is 4 MiB.
 		MaxRequestBodyBytes: 8 << 20,
@@ -83,7 +83,7 @@ func wrap(srv *mcp.Server) http.Handler {
 		// rebound page has nothing to send.
 		DisableLocalhostProtection: true,
 		// A tool's context ends when the agent's HTTP request does, so an agent that hangs up while
-		// deploy_site waits cancels the in-process API request and the poll stops, rather than
+		// write_drop_files waits cancels the in-process API request and the poll stops, rather than
 		// running on for a caller who is gone. The SDK leaves this off by default and applies it only
 		// to requests on the 2026-07-28 protocol or newer, where the POST is the whole call. A client
 		// that negotiated an older protocol is unaffected: in stateless mode its hang-up reaches no
@@ -106,7 +106,6 @@ func (s *server) tools() []toolSpec {
 		{"list_drops", s.listDropsTool},
 		{"get_drop", s.getDropTool},
 		{"list_versions", s.listVersionsTool},
-		{"deploy_site", s.deploySiteTool},
 		{"create_upload", s.createUploadTool},
 		{"publish_version", s.publishVersionTool},
 		{"rename_drop", s.renameDropTool},
