@@ -294,9 +294,11 @@ run `make web`, so a checkout where nobody has ever run Node still builds, tests
 | `make chart-package` | Packages the chart for `VERSION`, a git tag, with `IMAGE` as its `image.repository`, into `CHART_DIST`. |
 | `make chart-push` | Packages the chart, then pushes it to the OCI registry beside the image. The release workflow's target. |
 | `make chart-verify` | Reads a chart back, the published one or `CHART_REF`, and fails unless its version, `appVersion` and `image.repository` match `VERSION` and `IMAGE`. |
-| `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. After `make openapi`, run `make web-api-types` too. |
+| `make openapi-check` | Regenerates `api/openapi.yaml` and fails if the checked-in copy moved. After `make openapi`, run `make web-api-types` and `make client-types` too. |
 | `make web-api-types` | Regenerates the dashboard's API types, `web/src/api/schema.d.ts`, from `api/openapi.yaml` with openapi-typescript. |
 | `make web-api-types-check` | Regenerates those types and fails if the checked-in copy moved. |
+| `make client-types` | Regenerates the CLI client's API types, `internal/client/types.gen.go`, from `api/openapi.yaml`. |
+| `make client-types-check` | Regenerates those types and fails if the checked-in copy moved. |
 
 Two toolchains are pinned, and the pin is the point in both cases.
 

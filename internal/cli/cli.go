@@ -80,6 +80,9 @@ func exitFor(err error) int {
 	if errors.As(err, &xe) {
 		return xe.code
 	}
+	if errors.Is(err, client.ErrNotSignedIn) {
+		return ExitSignIn
+	}
 	var p *client.Problem
 	if errors.As(err, &p) {
 		switch {

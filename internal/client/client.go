@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -74,17 +75,24 @@ func (c *Client) request(ctx context.Context, method, path string, body io.Reade
 	if c.UserAgent != "" {
 		req.Header.Set("User-Agent", c.UserAgent)
 	}
+	tok := ""
 	if c.Token != nil {
-		tok, err := c.Token(ctx)
-		if err != nil {
+		if tok, err = c.Token(ctx); err != nil {
 			return nil, err
 		}
-		if tok != "" {
-			req.Header.Set("Authorization", "Bearer "+tok)
-		}
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	} else if method != http.MethodGet && method != http.MethodHead {
+		// A write is never sent without a sign-in: the server would refuse it, and as a request with
+		// no credential it is refused by the cross-origin check rather than as not signed in.
+		return nil, ErrNotSignedIn
 	}
 	return c.http().Do(req)
 }
+
+// ErrNotSignedIn is a write the client refused to send because it holds no credential.
+var ErrNotSignedIn = errors.New("not signed in: run dropshelf login <instance>, or set DROPSHELF_TOKEN")
 
 // Do sends one request and decodes a 2xx answer into out (nil discards it). Any other answer is a
 // *Problem.

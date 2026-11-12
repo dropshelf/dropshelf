@@ -15,7 +15,7 @@ import (
 // dropshelf assets (design 2026-11-11 section 7.8): what a drop's visitors uploaded.
 
 func init() {
-	commands["assets"] = command{(*app).assets, "a drop's uploaded assets: assets [get <id> [-o PATH] | pull [-o DIR] | rm <id>... --yes]"}
+	commands["assets"] = command{(*app).assets, "a drop's uploaded assets: assets [get <id> [-o PATH] | pull -o DIR | rm <id>... --yes]"}
 }
 
 func (a *app) assets(args []string) error {
