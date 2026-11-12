@@ -86,17 +86,24 @@ func (s *Service) openPlan(ctx context.Context, p auth.Principal, deployID strin
 	if err != nil {
 		return nil, nil, err
 	}
+	// A deploy of a drop the caller may not see is as unknown as an id that does not exist, whatever
+	// its status, as getDeploy answers it.
+	drop, err := s.Store.Drops().Get(ctx, d.DropID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && drop.DeletedAt != nil) {
+		return nil, nil, ErrDropDeleted
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if seen, err := access.CanView(ctx, s.Store.Grants(), p, drop); err != nil {
+		return nil, nil, err
+	} else if !seen {
+		return nil, nil, store.ErrNotFound
+	}
 	if author {
 		// The author, and still an editor: a grant removed since the plan ends the author's hold on it.
 		if d.CreatedBy != p.UserID {
 			return nil, nil, ErrForbidden
-		}
-		drop, err := s.Store.Drops().Get(ctx, d.DropID)
-		if errors.Is(err, store.ErrNotFound) || (err == nil && drop.DeletedAt != nil) {
-			return nil, nil, ErrDropDeleted
-		}
-		if err != nil {
-			return nil, nil, err
 		}
 		can, err := access.CanEdit(ctx, s.Store.Grants(), p, drop)
 		if err != nil {
@@ -173,6 +180,14 @@ func (s *Service) receive(ctx context.Context, d *store.Deploy, want FileEntry, 
 	cur, err := s.Store.Deploys().Get(ctx, d.ID)
 	if err == nil && (cur.Status == store.DeployPlanned || cur.Status == store.DeployPending) {
 		return nil
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	if err == nil && cur.Status != store.DeployFailed {
+		// The version was made without this send (a retry got there first). Its file under this key
+		// holds the same bytes, which the plan's hash fixed; it stays.
+		return ErrNotPlanned
 	}
 	if derr := s.Blob.Delete(context.WithoutCancel(ctx), []string{key}); derr != nil {
 		s.Log.Warn("a send that arrived after its plan closed was left behind", "deploy", d.ID, "path", path, "error", derr)

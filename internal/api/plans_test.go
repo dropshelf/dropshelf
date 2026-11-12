@@ -250,3 +250,26 @@ func (f *fixture) planFor(t *testing.T, user, slug, page string) string {
 	require.Equal(t, http.StatusCreated, code, out)
 	return out["deploy"].(string)
 }
+
+func TestThePlanRoutesHideADropTheCallerMayNotSee(t *testing.T) {
+	f := newFixture(t)
+	v1 := f.deployDrop(t, "alice", "veiled")
+	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/drops/veiled", user: "alice", body: `{"visibility":"restricted"}`})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	plan := f.planFor(t, "alice", "veiled", "<p>x</p>")
+	for _, c := range []call{
+		{method: "PUT", path: "/api/v1/deploys/" + plan + "/files/index.html", body: "x", contentType: "application/octet-stream"},
+		{method: "POST", path: "/api/v1/deploys/" + plan + "/files", body: zipOf(t, map[string]string{"a": "b"}), contentType: "application/zip"},
+		{method: "POST", path: "/api/v1/deploys/" + plan + "/commit", contentType: "application/json"},
+		{method: "DELETE", path: "/api/v1/deploys/" + plan},
+		{method: "DELETE", path: "/api/v1/deploys/" + v1},
+	} {
+		c.user = "bob"
+		hidden, hb := f.do(t, c)
+		c.path = strings.Replace(strings.Replace(c.path, plan, "01JUNKNOWNUNKNOWNUNKNOWNUN", 1), v1, "01JUNKNOWNUNKNOWNUNKNOWNUN", 1)
+		absent, ab := f.do(t, c)
+		require.Equal(t, http.StatusNotFound, hidden.Code, "%s %s", c.method, c.path)
+		require.Equal(t, absent.Code, hidden.Code)
+		require.Equal(t, ab["detail"], hb["detail"])
+	}
+}

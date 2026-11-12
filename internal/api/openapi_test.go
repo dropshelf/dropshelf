@@ -23,7 +23,7 @@ func TestOpenAPICoversEveryRouteAndNothingElse(t *testing.T) {
 	routes := (&handlers{}).routes()
 	total := 0
 	for _, rt := range routes {
-		item, ok := paths[rt.path].(map[string]any)
+		item, ok := paths[docPath(rt.path)].(map[string]any)
 		require.True(t, ok, "no path item for %s", rt.path)
 		op, ok := item[strings.ToLower(rt.method)].(map[string]any)
 		require.True(t, ok, "no operation for %s %s", rt.method, rt.path)
@@ -126,7 +126,7 @@ func TestOpenAPIDescribesTheAuthenticationOutage(t *testing.T) {
 	paths := doc["paths"].(map[string]any)
 	uploads := map[string]bool{"createDrop": true, "redeployDrop": true}
 	for _, rt := range (&handlers{}).routes() {
-		op := paths[rt.path].(map[string]any)[strings.ToLower(rt.method)].(map[string]any)
+		op := paths[docPath(rt.path)].(map[string]any)[strings.ToLower(rt.method)].(map[string]any)
 		if sec, ok := op["security"].([]object); ok && len(sec) == 0 {
 			continue // public: no credential is checked
 		}
@@ -215,4 +215,14 @@ func TestTheDropTypeInAnswersIsAPlainString(t *testing.T) {
 	typ := drop["properties"].(map[string]any)["type"].(map[string]any)
 	require.Equal(t, "string", typ["type"])
 	require.NotContains(t, typ, "enum", "the enum belongs to the request parameters")
+}
+
+// A path template names its parameters as the parameters list does: the ServeMux's {path...}
+// wildcard is written {path} in the document.
+func TestOpenAPIPathTemplatesHaveNoWildcards(t *testing.T) {
+	doc, err := OpenAPI("https://drop.example.com")
+	require.NoError(t, err)
+	for p := range doc["paths"].(map[string]any) {
+		require.NotContains(t, p, "...", p)
+	}
 }

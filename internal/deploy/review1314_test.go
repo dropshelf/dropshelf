@@ -135,3 +135,34 @@ func TestReceiveZipRefusesADuplicateAndSkipsWhatAZipLeavesOut(t *testing.T) {
 	body, n = zipBody(t, zfile{name: "a.bin", body: "aa"}, zfile{name: "__MACOSX/._a.bin", body: "x"}, zfile{name: ".DS_Store", body: "x"})
 	require.NoError(t, e.svc.ReceiveZip(ctx, e.user, res.Deploy.ID, body, n))
 }
+
+// From the review of Tasks 15 and 16.
+
+func TestALateDuplicateSendLeavesTheFinishedVersionWhole(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	drop, v1 := e.liveDrop(t, "duplicate", site...)
+	res := e.plan(t, drop, v1.ID, map[string]PlanChange{"big.bin": byHash("big")})
+	planned, sp := e.stored(t, res.Deploy.ID)
+	e.send(t, res, "big.bin", "big")
+	d := e.commit(t, res)
+	require.Equal(t, store.DeployReady, d.Status, d.Error)
+	// A first send that stalled lands only now, after a retry made the version.
+	err := e.svc.receive(ctx, planned, sp.Files["big.bin"], "big.bin", strings.NewReader("big"), 3)
+	require.ErrorIs(t, err, ErrNotPlanned)
+	require.True(t, e.has(t, ObjectKey(drop.ID, d.ID, "big.bin")), "the finished version keeps its file")
+}
+
+func TestAPlanOfADropTheCallerMayNotSeeIsUnknown(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	drop, v1 := e.liveDrop(t, "hidden", site...)
+	require.NoError(t, e.st.Drops().SetVisibility(ctx, drop.ID, store.VisibilityRestricted, e.now))
+	res := e.plan(t, drop, v1.ID, map[string]PlanChange{"big.bin": byHash("big")})
+	stranger := member(t, e, "outsider@example.com")
+	require.ErrorIs(t, e.svc.Receive(ctx, stranger, res.Deploy.ID, "big.bin", strings.NewReader("big"), 3), store.ErrNotFound)
+	_, err := e.svc.Commit(ctx, stranger, res.Deploy.ID)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	require.ErrorIs(t, e.svc.Abandon(ctx, stranger, res.Deploy.ID), store.ErrNotFound)
+	require.ErrorIs(t, e.svc.Abandon(ctx, stranger, v1.ID), store.ErrNotFound, "a finished version of a hidden drop is as unknown as a plan")
+}

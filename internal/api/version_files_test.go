@@ -117,3 +117,13 @@ func TestAPathThatIsNotInTheVersionIs404(t *testing.T) {
 	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/missing/deploys/" + other + "/files", user: "alice"})
 	require.Equal(t, http.StatusNotFound, rr.Code, "a version of another drop")
 }
+
+func TestAFileGoneFromStorageIsGoneNotAFault(t *testing.T) {
+	f := newFixture(t)
+	id := f.deployDrop(t, "alice", "vanished")
+	drop, err := f.st.Drops().GetBySlug(context.Background(), "vanished")
+	require.NoError(t, err)
+	require.NoError(t, f.bl.Delete(context.Background(), []string{deploy.ObjectKey(drop.ID, id, "index.html")}))
+	rr, _ := f.do(t, call{method: "GET", path: "/api/v1/drops/vanished/deploys/" + id + "/files/index.html", user: "alice"})
+	require.Equal(t, http.StatusGone, rr.Code, rr.Body.String())
+}

@@ -105,6 +105,11 @@ func (h *handlers) getVersionFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	o, err := h.Deploys.Blob.Get(r.Context(), deploy.ObjectKey(drop.ID, d.ID, p), blob.GetOptions{})
+	if errors.Is(err, blob.ErrNotFound) {
+		// Pruned between the manifest read and this one.
+		WriteProblem(w, r, http.StatusGone, "Version gone", "That version's files are no longer kept.")
+		return
+	}
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -129,8 +134,12 @@ func (h *handlers) getVersionArchive(w http.ResponseWriter, r *http.Request) {
 	zw := zip.NewWriter(w)
 	for _, p := range sortedPaths(m) {
 		if err := h.archiveOne(r, zw, deploy.ObjectKey(drop.ID, d.ID, p), p); err != nil {
-			h.logger().Warn("version archive cut short", "drop", drop.Slug, "deploy", d.ID, "path", p, "error", err)
-			return
+			if r.Context().Err() == nil {
+				h.logger().Warn("version archive cut short", "drop", drop.Slug, "deploy", d.ID, "path", p, "error", err)
+			}
+			// Abort the response, so the client sees a broken transfer rather than a short zip that
+			// ended cleanly.
+			panic(http.ErrAbortHandler)
 		}
 	}
 	_ = zw.Close()

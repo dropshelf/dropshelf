@@ -3909,7 +3909,7 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Send the files a plan needs as one zip
-    /api/v1/deploys/{id}/files/{path...}:
+    /api/v1/deploys/{id}/files/{path}:
         put:
             description: Only the plan's author. The body is the file's bytes; they must match the sha256 and size the plan declared, and the path must be one the plan's need lists. Sending a path again replaces it.
             operationId: sendPlanFile
@@ -5597,7 +5597,7 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: A version's files
-    /api/v1/drops/{slug}/deploys/{id}/files/{path...}:
+    /api/v1/drops/{slug}/deploys/{id}/files/{path}:
         get:
             description: 'Owner, editor or admin. The file''s bytes, always as an attachment (application/octet-stream, nosniff, Content-Security-Policy: sandbox), so the control plane never renders what a drop holds.'
             operationId: getVersionFile

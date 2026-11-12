@@ -162,6 +162,7 @@ func (h *handlers) writePlanError(w http.ResponseWriter, r *http.Request, drop *
 
 // sendPlanFile takes one needed file's bytes.
 func (h *handlers) sendPlanFile(w http.ResponseWriter, r *http.Request) {
+	h.uploadDeadlines(w)
 	p := principal(r)
 	body := http.MaxBytesReader(w, r.Body, h.Deploys.Limits.MaxFileBytes+1)
 	if err := h.Deploys.Receive(r.Context(), p, r.PathValue("id"), r.PathValue("path"), body, r.ContentLength); err != nil {
@@ -176,6 +177,7 @@ func (h *handlers) sendPlanFiles(w http.ResponseWriter, r *http.Request) {
 	if !h.requireZip(w, r) {
 		return
 	}
+	h.uploadDeadlines(w)
 	p := principal(r)
 	if err := h.Deploys.ReceiveZip(r.Context(), p, r.PathValue("id"), http.MaxBytesReader(w, r.Body, h.MaxZipBytes), r.ContentLength); err != nil {
 		h.writeDeployError(w, r, err)
@@ -223,4 +225,13 @@ func (h *handlers) abandonPlan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// uploadDeadlines gives a send the upload's time, as the zip routes have, rather than the default
+// body deadline: a large file on a slow link takes longer than it. Socket deadlines are the wall
+// clock's, never h.Now's.
+func (h *handlers) uploadDeadlines(w http.ResponseWriter) {
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(h.UploadTimeout))
+	_ = rc.SetWriteDeadline(time.Now().Add(h.UploadTimeout))
 }

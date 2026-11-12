@@ -1210,10 +1210,10 @@ func buildOpenAPI(serverURL string, routes []route, ops map[string]operation) (m
 		if !ok {
 			return nil, fmt.Errorf("openapi: route %s %s has no operation %q", rt.method, rt.path, rt.operationID)
 		}
-		item, _ := paths[rt.path].(object)
+		item, _ := paths[docPath(rt.path)].(object)
 		if item == nil {
 			item = object{}
-			paths[rt.path] = item
+			paths[docPath(rt.path)] = item
 		}
 		o := object{"operationId": rt.operationID, "summary": op.summary, "responses": op.responses}
 		if op.description != "" {
@@ -1280,3 +1280,7 @@ func OpenAPIYAML(serverURL string) ([]byte, error) {
 	}
 	return yaml.Marshal(doc)
 }
+
+// docPath is a route's path as the document writes it: the ServeMux's {name...} wildcard, which
+// spans slashes, is {name} there, matching the parameter of that name.
+func docPath(p string) string { return strings.ReplaceAll(p, "...}", "}") }

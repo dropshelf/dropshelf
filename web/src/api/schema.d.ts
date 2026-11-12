@@ -480,7 +480,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/deploys/{id}/files/{path...}": {
+    "/api/v1/deploys/{id}/files/{path}": {
         parameters: {
             query?: never;
             header?: never;
@@ -876,7 +876,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/drops/{slug}/deploys/{id}/files/{path...}": {
+    "/api/v1/drops/{slug}/deploys/{id}/files/{path}": {
         parameters: {
             query?: never;
             header?: never;
