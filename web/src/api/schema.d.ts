@@ -1701,7 +1701,9 @@ export interface components {
             /** @description Drops are served at <slug>.<baseDomain>. */
             baseDomain: string;
             deploy: {
-                /** @description How many finished, non-live versions each drop keeps besides the live one. 0 keeps none. */
+                /** @description How many drafts, versions that were never live, each drop keeps, counted apart. A draft its own author built on again goes. 0 keeps none. */
+                keepDrafts: number;
+                /** @description How many versions that were live before each drop keeps besides the live one, newest to stop being live first. 0 keeps none. */
                 keepHistory: number;
             };
             features: string[];

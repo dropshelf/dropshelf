@@ -638,6 +638,7 @@ themselves keep serving.
 | `deploy.leaseTTL` | `2m` | `DROPSHELF_DEPLOY_LEASE_TTL` |
 | `deploy.supersededGracePeriod` | `1m` | `DROPSHELF_DEPLOY_SUPERSEDED_GRACE_PERIOD` |
 | `deploy.keepHistory` | `5` | `DROPSHELF_DEPLOY_KEEP_HISTORY` |
+| `deploy.keepDrafts` | `5` | `DROPSHELF_DEPLOY_KEEP_DRAFTS` |
 | `limits.maxDropsPerUser` | `100` | `DROPSHELF_LIMITS_MAX_DROPS_PER_USER` |
 | `limits.maxLiveBytesPerUser` | `0` (unlimited) | `DROPSHELF_LIMITS_MAX_LIVE_BYTES_PER_USER` |
 | `tokens.defaultTTL` | `90d` | `DROPSHELF_TOKENS_DEFAULT_TTL` |
@@ -657,14 +658,16 @@ refused space they appear to have. Both token lifetimes must be positive and `de
 exceed `maxTTL`; a request asking for longer than `maxTTL` is capped silently, not refused, so the
 response's `expiresAt` is the authority.
 
-`keepHistory` is how many finished versions each drop keeps besides the live one, drafts included,
-ranked by upload time. Beyond that count a version's objects are purged once `supersededGracePeriod`
-has passed and it can no longer be previewed or published; its row stays so the dashboard can say so.
-`0` keeps no version history at all, which is the way to get the old storage profile back if that is
-what you want. Be aware of what it costs: the ranking covers drafts and superseded versions together,
-so with `0` a draft is purged as soon as `supersededGracePeriod` has passed since it finished
-uploading. A draft not published inside that window is gone, which in practice turns drafts off. It
-is not the pre-versions behaviour, which never touched a draft, because drafts did not exist then.
+`keepHistory` is how many versions that were live before each drop keeps besides the live one,
+ranked by when each stopped being live, so the version you rolled back from stays a rollback target.
+`keepDrafts` is how many drafts, versions that were never live, each drop keeps, ranked by upload
+time and counted apart, so a run of drafts never pushes a published version out. A draft whose own
+author has since built a newer version on it is replaced and goes regardless, and a version that a
+kept draft was started from stays, so the draft can still be compared with what is live. Beyond
+those counts a version's objects are purged once `supersededGracePeriod` has passed and it can no
+longer be previewed or published; its row stays so the dashboard can say so. `0` keeps none of that
+kind: with `keepDrafts: 0` a draft is purged as soon as `supersededGracePeriod` has passed since it
+finished uploading, which in practice turns drafts off.
 
 Unlike retention, a token lifetime is not held to whole days. `12h` is a legitimate value, and the
 server then renders it in Go's own duration format, `12h0m0s`, wherever it reports it.

@@ -454,6 +454,13 @@ type DropRepo interface {
 // path, and the janitor when a lease lapses. Each of them reads the row before it writes, so each of
 // them needs the write to be conditional on what it read, which is what Transition is for and why
 // nothing here moves a status without it.
+// PruneQuery is what ClaimPrunable keeps and claims.
+type PruneQuery struct {
+	KeepHistory, KeepDrafts int
+	Cutoff, Now, LeaseUntil time.Time
+	Limit                   int
+}
+
 type DeployRepo interface {
 	// Create inserts the deploy and assigns d.Version, the next number within the drop, writing it
 	// back into d. ErrConflict when the drop already has a pending deploy.
@@ -553,6 +560,12 @@ type DeployRepo interface {
 	// first version reached through base_id that is or was live; nil when there is none (design
 	// 2026-11-11 section 6.2). Rows outlive their objects, so the walk never ends early on a purge.
 	Root(ctx context.Context, id string) (*Deploy, error)
+	// ClaimPrunable leases and answers the finished versions the reaper may purge now (design
+	// 2026-11-11 section 6.11): per drop, superseded versions beyond the newest KeepHistory by when
+	// they stopped being live, except one a kept draft is rooted on; drafts beyond the newest
+	// KeepDrafts by creation; and any draft a finished version by the same member was built on. Only
+	// rows whose end is at or before Cutoff, unpurged and unleased, at most Limit.
+	ClaimPrunable(ctx context.Context, q PruneQuery) ([]Deploy, error)
 }
 
 // Token is a personal access token. The plaintext is never stored; TokenHash is its hex SHA-256.

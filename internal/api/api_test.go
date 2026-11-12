@@ -115,7 +115,7 @@ func newFixture(t *testing.T) *fixture {
 			Retention: RetentionRulesRepr{Default: "7d", Presets: []string{"1d", "7d"}, MaxCustom: "365d", AllowForever: true},
 			Limits:    LimitsRepr{MaxZipBytes: 1 << 20, MaxFiles: 100, MaxFileBytes: 1 << 20, MaxTotalBytes: 4 << 20, MaxDropsPerUser: 10},
 			Tokens:    TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"},
-			Deploy:    DeployRulesRepr{KeepHistory: 5},
+			Deploy:    DeployRulesRepr{KeepHistory: 5, KeepDrafts: 5},
 			Social:    SocialRulesRepr{MaxCommentBytes: 4096},
 			Profiles:  ProfileRulesRepr{MaxAvatarBytes: 2 << 20, MaxBioBytes: 1024},
 			Platform:  PlatformRepr{DB: PlatformDBRepr{Enabled: true, Limits: &PlatformDBLimitsRepr{MaxDocsPerDrop: 20000}}}},

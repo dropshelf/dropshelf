@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http/httptest"
@@ -668,7 +669,9 @@ func TestMarkPurgedRefusesALiveDeploy(t *testing.T) {
 // their status, the live one is never a candidate, and a draft newer than the live one is kept.
 func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
 	e := newEnv(t)
-	e.r.KeepHistory = 2
+	// Drafts and versions that were live are counted apart (design 2026-11-11 section 6.11): one of
+	// each is kept here.
+	e.r.KeepHistory, e.r.KeepDrafts = 1, 1
 	ctx := context.Background()
 	future := e.now.Add(time.Hour)
 	s := e.drop(t, "kh", &future)
@@ -694,7 +697,7 @@ func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
 
 	require.NoError(t, e.r.RunOnce(ctx))
 	got, _ := e.st.Deploys().Get(ctx, v1.ID)
-	require.NotNil(t, got.PurgedAt, "the third-newest version is beyond keepHistory 2")
+	require.NotNil(t, got.PurgedAt, "the second-newest superseded version is beyond keepHistory 1")
 	require.Equal(t, 0, e.count(t, deploy.DeployPrefix(s.ID, v1.ID)))
 	for _, kept := range []*store.Deploy{v2, draft, live} {
 		got, _ = e.st.Deploys().Get(ctx, kept.ID)
@@ -706,7 +709,7 @@ func TestKeepHistoryKeepsTheNewestVersions(t *testing.T) {
 
 	// keepHistory 0 keeps none: every superseded or ready version past the grace goes, the draft
 	// with them, which is the cost of that setting.
-	e.r.KeepHistory = 0
+	e.r.KeepHistory, e.r.KeepDrafts = 0, 0
 	require.NoError(t, e.r.RunOnce(ctx))
 	for _, gone := range []*store.Deploy{v2, draft} {
 		got, _ = e.st.Deploys().Get(ctx, gone.ID)
@@ -1027,4 +1030,135 @@ func TestAPurgedVersionIsTold(t *testing.T) {
 	e.r.OnServingChange = func(dropID string) { told = append(told, dropID) }
 	require.NoError(t, e.r.RunOnce(ctx))
 	require.Equal(t, []string{s.ID}, told)
+}
+
+// pruneEnv makes versions of one drop with given statuses, times and authors for the history tests
+// of design 2026-11-11 section 6.11.
+type pruneEnv struct {
+	*env
+	s *store.Drop
+}
+
+func newPruneEnv(t *testing.T) pruneEnv {
+	e := newEnv(t)
+	future := e.now.Add(time.Hour)
+	return pruneEnv{e, e.drop(t, "prune", &future)}
+}
+
+func (p pruneEnv) mk(t *testing.T, id string, status store.DeployStatus, created, ended time.Time, by string, base *store.Deploy) *store.Deploy {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := p.st.Users().Get(ctx, by); err != nil {
+		require.NoError(t, p.st.Users().Create(ctx, &store.User{ID: by, Email: strings.ToLower(by) + "@example.com", CreatedAt: p.now, LastLoginAt: p.now}))
+	}
+	require.NoError(t, p.bl.Put(ctx, deploy.ObjectKey(p.s.ID, id, "index.html"), strings.NewReader("x"), 1, blob.PutOptions{}))
+	d := &store.Deploy{ID: id, DropID: p.s.ID, Status: status, Source: "api", CreatedBy: by, CreatedAt: created, FinishedAt: &ended}
+	if status == store.DeploySuperseded {
+		d.SupersededAt = &ended
+	}
+	if base != nil {
+		d.BaseID = &base.ID
+	}
+	require.NoError(t, p.st.Deploys().Create(ctx, d))
+	return d
+}
+
+func (p pruneEnv) purged(t *testing.T, d *store.Deploy) bool {
+	t.Helper()
+	got, err := p.st.Deploys().Get(context.Background(), d.ID)
+	require.NoError(t, err)
+	return got.PurgedAt != nil
+}
+
+func TestHistoryIsRankedByWhenAVersionStoppedBeingLive(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 5, 5
+	at := func(m int) time.Time { return p.now.Add(time.Duration(m-100) * time.Minute) }
+	// v1..v7 published in turn, then v2 published again (a rollback), then v8: v2 is the version
+	// that stopped being live most recently, though it was made second.
+	v := map[int]*store.Deploy{}
+	for i := 1; i <= 7; i++ {
+		ended := at(10*i + 9)
+		if i == 2 {
+			ended = at(85)
+		}
+		v[i] = p.mk(t, fmt.Sprintf("V%d", i), store.DeploySuperseded, at(10*i), ended, "U", nil)
+	}
+	live := p.mk(t, "V8", store.DeployLive, at(86), at(86), "U", nil)
+	p.serving(t, p.s, live)
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	require.False(t, p.purged(t, v[2]), "the version live a minute ago is a rollback target")
+	for _, i := range []int{4, 5, 6, 7} {
+		require.False(t, p.purged(t, v[i]), "v%d is among the five newest to stop being live", i)
+	}
+	require.True(t, p.purged(t, v[1]))
+	require.True(t, p.purged(t, v[3]))
+}
+
+func TestSixDraftsLeaveEveryKeptPublishedVersion(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 5, 5
+	at := func(m int) time.Time { return p.now.Add(time.Duration(m-100) * time.Minute) }
+	var sup []*store.Deploy
+	for i := 1; i <= 5; i++ {
+		sup = append(sup, p.mk(t, fmt.Sprintf("S%d", i), store.DeploySuperseded, at(i), at(i), "U", nil))
+	}
+	live := p.mk(t, "LIVE", store.DeployLive, at(6), at(6), "U", nil)
+	p.serving(t, p.s, live)
+	var drafts []*store.Deploy
+	for i := 1; i <= 6; i++ {
+		drafts = append(drafts, p.mk(t, fmt.Sprintf("D%d", i), store.DeployReady, at(10+i), at(10+i), fmt.Sprintf("W%d", i), nil))
+	}
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	for _, d := range sup {
+		require.False(t, p.purged(t, d), "%s is a kept published version", d.ID)
+	}
+	require.True(t, p.purged(t, drafts[0]), "the sixth-newest draft goes")
+	for _, d := range drafts[1:] {
+		require.False(t, p.purged(t, d), "%s is among the five newest drafts", d.ID)
+	}
+}
+
+func TestADraftBuiltOnTheSameMembersDraftReplacesIt(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 5, 5
+	at := func(m int) time.Time { return p.now.Add(time.Duration(m-100) * time.Minute) }
+	live := p.mk(t, "LIVE", store.DeployLive, at(1), at(1), "U", nil)
+	p.serving(t, p.s, live)
+	d1 := p.mk(t, "D1", store.DeployReady, at(2), at(2), "U", live)
+	d2 := p.mk(t, "D2", store.DeployReady, at(3), at(3), "U", d1)
+	d3 := p.mk(t, "D3", store.DeployReady, at(4), at(4), "OTHER", d2)
+	only := p.mk(t, "ONLY", store.DeployReady, at(5), at(5), "SOLO", live)
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	require.True(t, p.purged(t, d1), "a draft built on its author's own draft replaces it")
+	require.False(t, p.purged(t, d2), "a draft another member built on replaces nothing")
+	require.False(t, p.purged(t, d3))
+	require.False(t, p.purged(t, only), "another writer's only draft is kept through a run of pushes")
+}
+
+func TestAVersionAKeptDraftIsRootedOnIsNotPruned(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 0, 5
+	at := func(m int) time.Time { return p.now.Add(time.Duration(m-100) * time.Minute) }
+	root := p.mk(t, "ROOT", store.DeploySuperseded, at(1), at(2), "U", nil)
+	other := p.mk(t, "OTHER", store.DeploySuperseded, at(2), at(3), "U", nil)
+	live := p.mk(t, "LIVE", store.DeployLive, at(3), at(3), "U", nil)
+	p.serving(t, p.s, live)
+	d1 := p.mk(t, "D1", store.DeployReady, at(4), at(4), "U", root)
+	p.mk(t, "D2", store.DeployReady, at(5), at(5), "V", d1)
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	require.False(t, p.purged(t, root), "a version a kept draft is rooted on stays, so the draft can be compared")
+	require.True(t, p.purged(t, other), "keepHistory 0 takes every other")
+}
+
+func TestKeepDraftsZero(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 5, 0
+	at := func(m int) time.Time { return p.now.Add(time.Duration(m-100) * time.Minute) }
+	live := p.mk(t, "LIVE", store.DeployLive, at(1), at(1), "U", nil)
+	p.serving(t, p.s, live)
+	d := p.mk(t, "D", store.DeployReady, at(2), at(2), "U", live)
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	require.True(t, p.purged(t, d))
+	require.False(t, p.purged(t, live))
 }

@@ -28,7 +28,7 @@ func TestInstanceFromConfig(t *testing.T) {
 	c.Limits.MaxLiveBytesPerUser = config.Bytes(5 << 30)
 	require.Equal(t, int64(5<<30), InstanceFromConfig(c, "1.2.3").Limits.MaxLiveBytesPerUser, "the storage quota the deploy service enforces")
 	require.Equal(t, TokenRulesRepr{DefaultTTL: "90d", MaxTTL: "365d"}, got.Tokens)
-	require.Equal(t, DeployRulesRepr{KeepHistory: 5}, got.Deploy)
+	require.Equal(t, DeployRulesRepr{KeepHistory: 5, KeepDrafts: 5}, got.Deploy)
 	require.Equal(t, SocialRulesRepr{MaxCommentBytes: 4096}, got.Social)
 	// Private waits for the operator by default (the N-1 rule): the dashboard offers it only once on.
 	require.False(t, got.Visibility.AllowPrivate)

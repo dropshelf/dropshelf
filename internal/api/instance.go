@@ -99,7 +99,8 @@ type SocialRulesRepr struct {
 }
 
 type DeployRulesRepr struct {
-	KeepHistory int `json:"keepHistory"` // versions kept per drop besides the live one
+	KeepHistory int `json:"keepHistory"` // versions that were live kept per drop besides the live one
+	KeepDrafts  int `json:"keepDrafts"`  // drafts kept per drop
 }
 
 type RetentionRulesRepr struct {
@@ -156,7 +157,7 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 			MaxFileBytes: int64(cfg.Deploy.MaxFileBytes), MaxTotalBytes: int64(cfg.Deploy.MaxTotalBytes),
 			MaxDropsPerUser: cfg.Limits.MaxDropsPerUser, MaxLiveBytesPerUser: int64(cfg.Limits.MaxLiveBytesPerUser)},
 		Tokens:     TokenRulesRepr{DefaultTTL: cfg.Tokens.DefaultTTL.String(), MaxTTL: cfg.Tokens.MaxTTL.String()},
-		Deploy:     DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory},
+		Deploy:     DeployRulesRepr{KeepHistory: cfg.Deploy.KeepHistory, KeepDrafts: cfg.Deploy.KeepDrafts},
 		Social:     SocialRulesRepr{MaxCommentBytes: cfg.Social.MaxCommentBytes},
 		Visibility: VisibilityRulesRepr{AllowPrivate: cfg.Visibility.AllowPrivate},
 		Profiles:   ProfileRulesRepr{MaxAvatarBytes: int64(cfg.Profiles.MaxAvatarBytes), MaxBioBytes: cfg.Profiles.MaxBioBytes},

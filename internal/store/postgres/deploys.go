@@ -393,3 +393,44 @@ func (r *deploys) Root(ctx context.Context, id string) (*store.Deploy, error) {
 	}
 	return d, err
 }
+
+// ClaimPrunable is store.DeployRepo's. The rows it may take are found first, then leased with the
+// same skip-locked, lease-checked update ClaimUnpurged uses.
+func (r *deploys) ClaimPrunable(ctx context.Context, q store.PruneQuery) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `WITH RECURSIVE walk(cur, depth) AS (
+			SELECT base_id, 0 FROM deploys WHERE status = 'ready' AND purged_at IS NULL AND base_id IS NOT NULL
+			UNION
+			SELECT x.base_id, w.depth + 1 FROM walk w JOIN deploys x ON x.id = w.cur
+			WHERE x.status NOT IN ('live', 'superseded') AND x.base_id IS NOT NULL AND w.depth < 1000
+		), roots AS (
+			SELECT x.id FROM walk w JOIN deploys x ON x.id = w.cur WHERE x.status IN ('live', 'superseded')
+		), candidates AS (
+			SELECT id FROM (
+				SELECT id, ROW_NUMBER() OVER (PARTITION BY drop_id ORDER BY COALESCE(superseded_at, finished_at, created_at) DESC, id DESC) AS rank
+				FROM deploys WHERE status = 'superseded' AND purged_at IS NULL
+			) s WHERE rank > $1 AND id NOT IN (SELECT id FROM roots)
+			UNION
+			SELECT id FROM (
+				SELECT id, ROW_NUMBER() OVER (PARTITION BY drop_id ORDER BY created_at DESC, id DESC) AS rank
+				FROM deploys WHERE status = 'ready' AND purged_at IS NULL
+			) d WHERE rank > $2
+			UNION
+			SELECT d.id FROM deploys d JOIN deploys n ON n.base_id = d.id AND n.drop_id = d.drop_id AND n.created_by = d.created_by
+			WHERE d.status = 'ready' AND d.purged_at IS NULL AND n.status IN ('ready', 'live', 'superseded') AND n.finished_at <= $3
+		)
+		UPDATE deploys SET lease_until = $4
+		WHERE id IN (
+			SELECT id FROM deploys WHERE id IN (SELECT id FROM candidates)
+			AND purged_at IS NULL AND status IN ('ready', 'superseded')
+			AND COALESCE(superseded_at, finished_at, created_at) <= $3
+			AND (lease_until IS NULL OR lease_until < $5)
+			ORDER BY COALESCE(superseded_at, finished_at, created_at) LIMIT $6
+			FOR UPDATE SKIP LOCKED
+		) AND (lease_until IS NULL OR lease_until < $5)
+		RETURNING `+deployCols,
+		q.KeepHistory, q.KeepDrafts, ms(q.Cutoff), ms(q.LeaseUntil), ms(q.Now), q.Limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}

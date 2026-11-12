@@ -231,6 +231,9 @@ func Validate(c *Config) error {
 	if c.Deploy.KeepHistory < 0 {
 		ve.add("deploy.keepHistory must be 0 or more")
 	}
+	if c.Deploy.KeepDrafts < 0 {
+		ve.add("deploy.keepDrafts must be 0 or more")
+	}
 	// The file and the environment cannot produce a negative size, since Bytes refuses one; this
 	// guards a Config built in code, where the quota check would read a negative limit as full.
 	if c.Limits.MaxLiveBytesPerUser < 0 {

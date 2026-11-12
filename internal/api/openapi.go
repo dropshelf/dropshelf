@@ -1078,8 +1078,9 @@ func components(sessionCookie string) object {
 					"defaultTTL": str("A token lifetime: whole days as Nd (e.g. 90d), or a Go duration when it is not a whole number of days (e.g. 12h0m0s)."),
 					"maxTTL":     str("A token lifetime: whole days as Nd (e.g. 365d), or a Go duration when it is not a whole number of days (e.g. 732h0m0s). A longer expiresIn is capped to this, not refused."),
 				}),
-				"deploy": schema([]string{"keepHistory"}, object{
-					"keepHistory": object{"type": "integer", "description": "How many finished, non-live versions each drop keeps besides the live one. 0 keeps none."},
+				"deploy": schema([]string{"keepHistory", "keepDrafts"}, object{
+					"keepHistory": object{"type": "integer", "description": "How many versions that were live before each drop keeps besides the live one, newest to stop being live first. 0 keeps none."},
+					"keepDrafts":  object{"type": "integer", "description": "How many drafts, versions that were never live, each drop keeps, counted apart. A draft its own author built on again goes. 0 keeps none."},
 				}),
 				"social": schema([]string{"maxCommentBytes"}, object{
 					"maxCommentBytes": object{"type": "integer", "description": "The longest comment addComment accepts, in bytes after trimming."},

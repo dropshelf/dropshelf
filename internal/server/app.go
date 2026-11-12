@@ -384,6 +384,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Interval:      cfg.Reaper.Interval.D(),
 		GracePeriod:   cfg.Deploy.SupersededGracePeriod.D(),
 		KeepHistory:   cfg.Deploy.KeepHistory,
+		KeepDrafts:    cfg.Deploy.KeepDrafts,
 		UploadTimeout: cfg.Server.Timeouts.Upload.D(),
 		// PurgeGrace is twice the slug cache TTL: every replica's cache entry has lapsed and is
 		// answering 404 for the drop before its objects are purged, rather than 503 from whichever

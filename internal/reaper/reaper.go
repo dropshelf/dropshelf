@@ -50,6 +50,10 @@ type Reaper struct {
 	// (design 2026-09-14 section 6.5). Zero keeps none: every superseded or ready deploy goes once
 	// the grace period has passed, a draft the author has not published included.
 	KeepHistory int
+	// KeepDrafts is how many drafts, finished versions that were never live, each drop keeps,
+	// counted apart from KeepHistory so drafts never push a published version out (design 2026-11-11
+	// section 6.11). A draft built on by the same member's newer version is not counted: it goes.
+	KeepDrafts int
 	// UploadTimeout is server.timeouts.upload, the longest a file upload's body may take. A pending
 	// file is swept only once it is older than that plus a margin, and never before an hour.
 	UploadTimeout time.Duration
@@ -484,8 +488,8 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 // them per drop, ranked by creation. The step keeps its name so the metric label stays stable.
 func (r *Reaper) superseded(ctx context.Context, now time.Time) error {
 	cutoff := now.Add(-r.GracePeriod)
-	deps, err := r.Store.Deploys().ClaimUnpurged(ctx, []store.DeployStatus{store.DeploySuperseded, store.DeployReady},
-		cutoff, now, now.Add(r.leaseTTL()), r.KeepHistory, r.batch())
+	deps, err := r.Store.Deploys().ClaimPrunable(ctx, store.PruneQuery{KeepHistory: r.KeepHistory, KeepDrafts: r.KeepDrafts,
+		Cutoff: cutoff, Now: now, LeaseUntil: now.Add(r.leaseTTL()), Limit: r.batch()})
 	if err != nil {
 		return err
 	}

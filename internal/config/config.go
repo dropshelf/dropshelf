@@ -173,6 +173,9 @@ type DeployConfig struct {
 	LeaseTTL              Duration `yaml:"leaseTTL"`
 	SupersededGracePeriod Duration `yaml:"supersededGracePeriod"`
 	KeepHistory           int      `yaml:"keepHistory"`
+	// KeepDrafts is how many drafts each drop keeps, counted apart from KeepHistory (design
+	// 2026-11-11 section 6.11).
+	KeepDrafts int `yaml:"keepDrafts"`
 }
 
 type LimitsConfig struct {
@@ -350,6 +353,7 @@ func Default() *Config {
 			LeaseTTL:              Duration(2 * time.Minute),
 			SupersededGracePeriod: Duration(60 * time.Second),
 			KeepHistory:           5,
+			KeepDrafts:            5,
 		},
 		Limits: LimitsConfig{MaxDropsPerUser: 100},
 		Tokens: TokensConfig{DefaultTTL: days(90), MaxTTL: days(365)},
