@@ -836,6 +836,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drops/{slug}/deploys/{id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A version as a zip
+         * @description Owner, editor or admin. Every file of the version, in path order, streamed as one zip attachment: a first pull is one request rather than one per file.
+         */
+        get: operations["getVersionArchive"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drops/{slug}/deploys/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A version's files
+         * @description Owner, editor or admin. Every file of a finished version, sorted by path, with its size, sha256 and content type; the reserved _dropshelf/queries.yaml says so. Complete, not a page.
+         */
+        get: operations["listVersionFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drops/{slug}/deploys/{id}/files/{path...}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One file of a version
+         * @description Owner, editor or admin. The file's bytes, always as an attachment (application/octet-stream, nosniff, Content-Security-Policy: sandbox), so the control plane never renders what a drop holds.
+         */
+        get: operations["getVersionFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/deploys/{id}/publish": {
         parameters: {
             query?: never;
@@ -2387,6 +2447,21 @@ export interface components {
             purged: boolean;
             /** @description The published version under this one: itself when it is or was live, otherwise the first such version reached through base. Absent when there is none. */
             root?: string;
+        };
+        VersionFile: {
+            /** @description What the drop host serves it as. */
+            contentType: string;
+            /** @description The file's path in the version. */
+            path: string;
+            /** @description True for _dropshelf/queries.yaml, which is stored with the version and never served. */
+            reserved?: boolean;
+            /** @description Hex. */
+            sha256: string;
+            /** Format: int64 */
+            size: number;
+        };
+        VersionFilePage: {
+            items: components["schemas"]["VersionFile"][];
         };
         VersionPage: {
             items: components["schemas"]["Version"][];
@@ -6177,6 +6252,218 @@ export interface operations {
                 };
             };
             /** @description This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getVersionArchive: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The version's deploy id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The archive. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/zip": string;
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or version. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version's files are no longer kept. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listVersionFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The version's deploy id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionFilePage"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, or a deploy that is not a finished version of this drop. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version's files are no longer kept. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getVersionFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The version's deploy id. */
+                id: string;
+                /** @description The file's path, slashes included. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, version or path. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version's files are no longer kept. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
             503: {
                 headers: {
                     [name: string]: unknown;
