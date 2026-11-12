@@ -4,6 +4,8 @@
 package clitest
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -157,7 +159,9 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 	}
 	switch f.Get("grant_type") {
 	case "authorization_code":
-		if _, ok := s.codes[f.Get("code")]; !ok || f.Get("code_verifier") == "" {
+		challenge, ok := s.codes[f.Get("code")]
+		sum := sha256.Sum256([]byte(f.Get("code_verifier")))
+		if !ok || base64.RawURLEncoding.EncodeToString(sum[:]) != challenge || !strings.HasPrefix(f.Get("redirect_uri"), "http://127.0.0.1:") {
 			JSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
 			return
 		}

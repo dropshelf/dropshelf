@@ -68,6 +68,11 @@ func leftOut(p string, isDir bool, patterns *ignore.GitIgnore) string {
 // base holds is carried from base as it is, so it is never a change or a removal (section 7.5). Two
 // paths equal but for case are refused: they are one file on most machines.
 func ScanTree(dir string, base FileList) (*Tree, error) {
+	// The folder itself may be reached through a symlink (a linked project folder, /tmp on macOS);
+	// the walk starts from where it really is.
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = real
+	}
 	var patterns *ignore.GitIgnore
 	if _, err := os.Stat(filepath.Join(dir, ignoreFile)); err == nil {
 		p, err := ignore.CompileIgnoreFile(filepath.Join(dir, ignoreFile))

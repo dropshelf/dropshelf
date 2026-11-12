@@ -93,11 +93,20 @@ func (f *FileStore) write(all map[string]*Credentials) error {
 	if err != nil {
 		return err
 	}
-	tmp := f.Path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	// A temporary file of its own, so two runs writing at once never rename each other's half.
+	tf, err := os.CreateTemp(filepath.Dir(f.Path), "credentials-*.json")
+	if err != nil {
 		return err
 	}
+	tmp := tf.Name()
+	_, werr := tf.Write(b)
+	cerr := tf.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(tmp)
+		return errors.Join(werr, cerr)
+	}
 	if err := os.Chmod(tmp, 0o600); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	return os.Rename(tmp, f.Path)
@@ -131,15 +140,59 @@ func (f *FileStore) Delete(instance string) error {
 	if err != nil {
 		return err
 	}
+	if _, ok := all[instance]; !ok {
+		return nil
+	}
 	delete(all, instance)
 	return f.write(all)
 }
 
 // DefaultCredStore is the OS keychain when one answers, else the credentials file under the
-// configuration directory (section 7.2).
+// configuration directory (section 7.2). Both are read, since a sign-in made over SSH lands in the
+// file and one made at the desktop in the keychain, and a sign-out clears both. The keychain is
+// probed only when a sign-in is first needed, so a run with DROPSHELF_TOKEN never touches it.
 func DefaultCredStore(getenv func(string) string) CredStore {
-	if _, err := keyring.Get(keyringService, "probe"); err == nil || errors.Is(err, keyring.ErrNotFound) {
-		return KeyringStore{}
+	return &bothStores{file: &FileStore{Path: filepath.Join(configDir(getenv), "credentials.json")}}
+}
+
+type bothStores struct {
+	once    sync.Once
+	keyring bool
+	file    *FileStore
+}
+
+func (b *bothStores) probe() bool {
+	b.once.Do(func() {
+		_, err := keyring.Get(keyringService, "probe")
+		b.keyring = err == nil || errors.Is(err, keyring.ErrNotFound)
+	})
+	return b.keyring
+}
+
+func (b *bothStores) Get(instance string) (*Credentials, error) {
+	if b.probe() {
+		if c, err := (KeyringStore{}).Get(instance); err == nil && c != nil {
+			return c, nil
+		}
 	}
-	return &FileStore{Path: filepath.Join(configDir(getenv), "credentials.json")}
+	return b.file.Get(instance)
+}
+
+func (b *bothStores) Put(instance string, c *Credentials) error {
+	if b.probe() {
+		if err := (KeyringStore{}).Put(instance, c); err == nil {
+			// The file's copy, if any, is older: it goes, so it cannot be read after a sign-out.
+			return b.file.Delete(instance)
+		}
+	}
+	return b.file.Put(instance, c)
+}
+
+func (b *bothStores) Delete(instance string) error {
+	var errs []error
+	if b.probe() {
+		errs = append(errs, (KeyringStore{}).Delete(instance))
+	}
+	errs = append(errs, b.file.Delete(instance))
+	return errors.Join(errs...)
 }

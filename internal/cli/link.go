@@ -25,6 +25,12 @@ type Link struct {
 	Base     string `json:"base,omitempty"`
 }
 
+// baseList is base.json: the base version's id and its file list.
+type baseList struct {
+	Base  string   `json:"base"`
+	Files FileList `json:"files"`
+}
+
 // FileList and FileRef are a version's files by path.
 type (
 	FileList = client.FileList
@@ -44,18 +50,29 @@ func ReadLink(dir string) (*Link, FileList, error) {
 	if err := json.Unmarshal(b, &l); err != nil {
 		return nil, nil, fmt.Errorf("%s/link.json is not readable: %w", linkDir, err)
 	}
-	base := FileList{}
+	var bl baseList
 	b, err = os.ReadFile(filepath.Join(dir, linkDir, "base.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
+		if l.Base != "" {
+			return nil, nil, failure("%s/base.json is missing, so this folder's changes cannot be told; run dropshelf pull", linkDir)
+		}
+		return &l, FileList{}, nil
 	case err != nil:
 		return nil, nil, err
-	default:
-		if err := json.Unmarshal(b, &base); err != nil {
-			return nil, nil, fmt.Errorf("%s/base.json is not readable: %w", linkDir, err)
-		}
 	}
-	return &l, base, nil
+	if err := json.Unmarshal(b, &bl); err != nil {
+		return nil, nil, fmt.Errorf("%s/base.json is not readable: %w", linkDir, err)
+	}
+	// The list names the version it is the list of, so a write interrupted between the two files
+	// is found rather than read as another version's list.
+	if bl.Base != l.Base {
+		return nil, nil, failure("%s/base.json is the list of another version than the link's base; run dropshelf pull", linkDir)
+	}
+	if bl.Files == nil {
+		bl.Files = FileList{}
+	}
+	return &l, bl.Files, nil
 }
 
 // WriteLink writes a folder's link and base file list, each atomically: a temporary file, then a
@@ -69,7 +86,7 @@ func WriteLink(dir string, l *Link, base FileList) error {
 	if base == nil {
 		base = FileList{}
 	}
-	if err := writeAtomic(filepath.Join(d, "base.json"), base); err != nil {
+	if err := writeAtomic(filepath.Join(d, "base.json"), baseList{Base: l.Base, Files: base}); err != nil {
 		return err
 	}
 	return writeAtomic(filepath.Join(d, "link.json"), l)
@@ -106,12 +123,18 @@ func init() {
 // link links the folder to a drop, its base the live version, which the caller must be able to edit.
 func (a *app) link(args []string) error {
 	fs := a.flags("link")
+	force := fs.Bool("force", false, "replace this folder's link, and with it its base")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) != 1 {
 		return usage("link takes the drop's slug: dropshelf link <slug>")
+	}
+	if l, _, err := ReadLink(a.env.Dir); (l != nil || err != nil) && !*force {
+		// A new link would make the folder's old files read as edits on the live version, which a
+		// push --publish would then put over what was published since.
+		return usage("this folder is already linked; dropshelf pull brings it up to date, and link --force replaces the link")
 	}
 	slug := pos[0]
 	c, instance, err := a.client()

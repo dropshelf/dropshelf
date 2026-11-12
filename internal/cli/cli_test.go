@@ -85,8 +85,9 @@ func TestLoginRefusesAStateMismatch(t *testing.T) {
 	s := clitest.New(t)
 	s.StateOverride = "forged"
 	e := newTEnv(t)
-	require.Equal(t, ExitFailure, e.run("login", s.URL))
-	require.Contains(t, e.err.String(), "state")
+	defer func(d time.Duration) { loginTimeout = d }(loginTimeout)
+	loginTimeout = time.Second
+	require.Equal(t, ExitFailure, e.run("login", s.URL), "the forged answer is refused and the login waits for its own")
 	c, err := e.creds.Get(s.URL)
 	require.NoError(t, err)
 	require.Nil(t, c)

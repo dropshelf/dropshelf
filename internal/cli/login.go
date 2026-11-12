@@ -13,8 +13,8 @@ import (
 	"github.com/dropshelf/dropshelf/internal/client"
 )
 
-// loginTimeout is how long login waits for the browser to come back.
-const loginTimeout = 5 * time.Minute
+// loginTimeout is how long login waits for the browser to come back; a variable for tests.
+var loginTimeout = 5 * time.Minute
 
 // login signs in: in a browser through the instance's OAuth server, or with a personal access token
 // read from stdin (section 7.2).
@@ -102,10 +102,14 @@ func (a *app) browserLogin(instance string) (*Credentials, error) {
 			return
 		}
 		q := r.URL.Query()
+		if q.Get("state") != state {
+			// Not this login's answer: a stray request, or a page probing local ports. It is refused
+			// and the login keeps waiting for its own.
+			http.Error(w, "This is not the sign-in this login started.", http.StatusBadRequest)
+			return
+		}
 		var res result
 		switch {
-		case q.Get("state") != state:
-			res.err = failure("the sign-in came back with a state this login did not send; run dropshelf login again")
 		case q.Get("error") != "":
 			res.err = failure("the sign-in was refused: %s %s", q.Get("error"), q.Get("error_description"))
 		case q.Get("code") == "":
@@ -114,7 +118,7 @@ func (a *app) browserLogin(instance string) (*Credentials, error) {
 			res.code = q.Get("code")
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		msg := "Signed in. You can close this tab and go back to the terminal."
+		msg := "You can close this tab; the terminal finishes signing in."
 		if res.err != nil {
 			msg = "The sign-in did not complete: " + res.err.Error()
 		}

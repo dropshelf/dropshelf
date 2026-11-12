@@ -161,8 +161,9 @@ func (d *Drop) publishable(v *Version) bool {
 	if live == nil {
 		return true
 	}
+	// As the server decides it: the root is live, or holds exactly the live version's files.
 	r := d.root(v)
-	return (r != nil && r.ID == live.ID) || sameFiles(v.Files, live.Files)
+	return r != nil && (r.ID == live.ID || (!r.Purged && sameFiles(r.Files, live.Files)))
 }
 
 // refusal is the 409 body for publishing v.

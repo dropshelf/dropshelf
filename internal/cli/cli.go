@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -200,6 +201,13 @@ func (a *app) flags(name string) *flag.FlagSet {
 func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
 	for {
+		dd := -1
+		for i, x := range args {
+			if x == "--" {
+				dd = i
+				break
+			}
+		}
 		if err := fs.Parse(args); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				return nil, err
@@ -207,11 +215,12 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 			return nil, usage("%v", err)
 		}
 		rest := fs.Args()
+		// The parse stopped at "--" and consumed it: everything after it is positional.
+		if dd >= 0 && len(rest) == len(args)-dd-1 {
+			return append(pos, rest...), nil
+		}
 		if len(rest) == 0 {
 			return pos, nil
-		}
-		if rest[0] == "--" {
-			return append(pos, rest[1:]...), nil
 		}
 		pos = append(pos, rest[0])
 		args = rest[1:]
@@ -271,13 +280,21 @@ func (a *app) writeConfig(c config) error {
 	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
 }
 
-// normalInstance is an instance URL as the CLI keys it: a scheme, no trailing slash.
+// normalInstance is an instance URL as the CLI keys it: a scheme and host in lower case, no query,
+// no trailing slash.
 func normalInstance(s string) string {
-	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	s = strings.TrimSpace(s)
 	if s != "" && !strings.Contains(s, "://") {
 		s = "https://" + s
 	}
-	return s
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" {
+		return strings.TrimRight(s, "/")
+	}
+	u.Scheme, u.Host = strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	u.RawQuery, u.Fragment, u.User = "", "", nil
+	u.Path = strings.TrimRight(u.Path, "/")
+	return u.String()
 }
 
 // instanceURL is the instance this run talks to: --instance, then the folder's link, then
@@ -286,7 +303,11 @@ func (a *app) instanceURL() (string, error) {
 	if a.instance != "" {
 		return normalInstance(a.instance), nil
 	}
-	if l, err := a.folderLink(); err == nil && l != nil && l.Instance != "" {
+	l, err := a.folderLink()
+	if err != nil {
+		return "", err
+	}
+	if l != nil && l.Instance != "" {
 		return normalInstance(l.Instance), nil
 	}
 	if u := a.env.Getenv("DROPSHELF_URL"); u != "" {
@@ -323,6 +344,15 @@ func (a *app) client() (*client.Client, string, error) {
 // refreshed once when its access token has expired.
 func (a *app) token(ctx context.Context, c *client.Client, instance string) (string, error) {
 	if t := a.env.Getenv("DROPSHELF_TOKEN"); t != "" {
+		// An environment token goes only to the instance it was given for, never to one a folder's
+		// link names: a checked-out link.json could otherwise name any host.
+		bound := normalInstance(a.env.Getenv("DROPSHELF_URL"))
+		if a.instance != "" {
+			bound = normalInstance(a.instance)
+		}
+		if bound == "" || bound != instance {
+			return "", usage("DROPSHELF_TOKEN is sent only to the instance DROPSHELF_URL or --instance names, and %s is not it", instance)
+		}
 		return t, nil
 	}
 	cred, err := a.env.Creds.Get(instance)
