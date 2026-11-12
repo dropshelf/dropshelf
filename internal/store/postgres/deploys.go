@@ -263,6 +263,14 @@ func (r *deploys) RenewLeaseHeld(ctx context.Context, id string, now, until time
 	return affected(res)
 }
 
+func (r *deploys) Reserve(ctx context.Context, id string, bytes int64) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET reserved_bytes = $1 WHERE id = $2 AND status IN ('pending', 'planned')`, bytes, id)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
 // AssignVersion numbers a planned deploy as Create numbers an insert, in one statement whose
 // subquery reads the drop's highest number, retried once on a lost race (retryOnVersionConflict says
 // why once). A row that already has a number keeps it.
@@ -293,12 +301,12 @@ func (r *deploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy
 	return scanDeploys(rows)
 }
 
-func (r *deploys) ClaimExpiredPlans(ctx context.Context, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+func (r *deploys) ClaimExpiredPlans(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
 	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
-		WHERE id IN (SELECT id FROM deploys WHERE status = 'planned' AND created_at <= $2
-			AND (lease_until IS NULL OR lease_until < $3)
-			ORDER BY created_at LIMIT $4 FOR UPDATE SKIP LOCKED)
-		RETURNING `+deployCols, ms(leaseUntil), ms(cutoff), ms(now), limit)
+		WHERE id IN (SELECT id FROM deploys WHERE status = 'planned' AND (plan->>'expiresAt')::timestamptz <= $2
+			AND (lease_until IS NULL OR lease_until < $2)
+			ORDER BY created_at LIMIT $3 FOR UPDATE SKIP LOCKED)
+		RETURNING `+deployCols, ms(leaseUntil), ms(now), limit)
 	if err != nil {
 		return nil, err
 	}

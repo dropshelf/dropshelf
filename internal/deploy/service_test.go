@@ -174,9 +174,9 @@ type unknownOutcomeDrops struct {
 	owner *unknownOutcome
 }
 
-func (s *unknownOutcomeDrops) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+func (s *unknownOutcomeDrops) SoftDeleteUnpublished(ctx context.Context, id, failing, reason string, at time.Time) (bool, error) {
 	s.owner.dropWrites.Add(1)
-	return s.DropRepo.SoftDeleteUnpublished(ctx, id, reason, at)
+	return s.DropRepo.SoftDeleteUnpublished(ctx, id, failing, reason, at)
 }
 
 type env struct {

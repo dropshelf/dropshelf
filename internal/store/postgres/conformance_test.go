@@ -794,7 +794,7 @@ func testDropPublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	// A drop with nothing serving is what a failed first deploy frees, and the condition is met.
 	unpublished := newDrop(u.ID, "unpublished")
 	require.NoError(t, s.Drops().Create(ctx, unpublished))
-	freed, err := s.Drops().SoftDeleteUnpublished(ctx, unpublished.ID, store.ReasonFailedFirstDeploy, T.Add(time.Minute))
+	freed, err := s.Drops().SoftDeleteUnpublished(ctx, unpublished.ID, "", store.ReasonFailedFirstDeploy, T.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, freed, "a drop that never published is a drop a failed first deploy frees")
 	gone, err := s.Drops().Get(ctx, unpublished.ID)
@@ -802,7 +802,7 @@ func testDropPublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	require.NotNil(t, gone.DeletedAt)
 	require.Equal(t, store.ReasonFailedFirstDeploy, gone.DeletedReason)
 	// And a second call finds nothing left to free rather than rewriting the timestamp.
-	again, err := s.Drops().SoftDeleteUnpublished(ctx, unpublished.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
+	again, err := s.Drops().SoftDeleteUnpublished(ctx, unpublished.ID, "", store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
 	require.NoError(t, err)
 	require.False(t, again, "a row that is already deleted has nothing left to free")
 
@@ -814,7 +814,7 @@ func testDropPublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	fin := T.Add(time.Minute)
 	draft.FinishedAt = &fin
 	require.NoError(t, s.Deploys().Create(ctx, draft))
-	freed, err = s.Drops().SoftDeleteUnpublished(ctx, drafted.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
+	freed, err = s.Drops().SoftDeleteUnpublished(ctx, drafted.ID, "", store.ReasonFailedFirstDeploy, T.Add(2*time.Minute))
 	require.NoError(t, err)
 	require.False(t, freed, "a drop holding a ready deploy is not freed")
 	kept, err := s.Drops().Get(ctx, drafted.ID)
@@ -824,7 +824,7 @@ func testDropPublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	// still freed while this one stands, which is what the correlation in the condition buys.
 	bare := newDrop(u.ID, "bare")
 	require.NoError(t, s.Drops().Create(ctx, bare))
-	freed, err = s.Drops().SoftDeleteUnpublished(ctx, bare.ID, store.ReasonFailedFirstDeploy, T.Add(3*time.Minute))
+	freed, err = s.Drops().SoftDeleteUnpublished(ctx, bare.ID, "", store.ReasonFailedFirstDeploy, T.Add(3*time.Minute))
 	require.NoError(t, err)
 	require.True(t, freed, "another drop's draft does not hold this one open")
 
@@ -849,7 +849,7 @@ func testDropPublishAndUnpublishedDelete(t *testing.T, open Opener) {
 	// The drop has published now, so the failure path's delete refuses it. This is the interleaving
 	// that made the condition a statement: a flip commits, and the first deploy's cleanup then asks
 	// to free the slug of a drop somebody is serving.
-	freed, err = s.Drops().SoftDeleteUnpublished(ctx, a.ID, store.ReasonFailedFirstDeploy, T.Add(2*time.Hour))
+	freed, err = s.Drops().SoftDeleteUnpublished(ctx, a.ID, "", store.ReasonFailedFirstDeploy, T.Add(2*time.Hour))
 	require.NoError(t, err)
 	require.False(t, freed, "a drop that has published is not a drop a failed first deploy may delete")
 	served, err := s.Drops().Get(ctx, a.ID)

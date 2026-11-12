@@ -955,6 +955,9 @@ func (s *Service) run(drop store.Drop, dep store.Deploy, assemble assembler, isN
 		// files (design 2026-11-11 section 6.5). Nothing failed.
 		if rerr := s.reopen(context.WithoutCancel(ctx), dep.ID, need.Paths); rerr == nil {
 			log.Info("plan reopened: copy sources were pruned", "need", need.Paths)
+			if s.OnChange != nil {
+				s.OnChange(drop.Slug)
+			}
 			return
 		} else {
 			err = fmt.Errorf("%w; and the plan could not be reopened: %v", err, rerr)
@@ -1540,7 +1543,7 @@ func (s *Service) fail(parent context.Context, dropID, deployID string, isNew bo
 		// waits and then evaluates its condition against the row the flip left. There is no
 		// interleaving that ends with a soft-deleted drop pointing at a live deploy.
 		slugCtx, slugCancel := context.WithTimeout(parent, rowTimeout)
-		freed, err := s.Store.Drops().SoftDeleteUnpublished(slugCtx, dropID, store.ReasonFailedFirstDeploy, now)
+		freed, err := s.Store.Drops().SoftDeleteUnpublished(slugCtx, dropID, deployID, store.ReasonFailedFirstDeploy, now)
 		slugCancel()
 		if err != nil {
 			s.Log.Error("could not soft-delete drop after failed first deploy", "drop", dropID, "error", err)

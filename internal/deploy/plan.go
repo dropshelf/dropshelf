@@ -77,6 +77,8 @@ type PlanResult struct {
 type copySource struct {
 	Deploy string `json:"deploy"`
 	Path   string `json:"path"`
+	// Size is the held file's, from its version's manifest; a plan's declared size must equal it.
+	Size int64 `json:"-"`
 }
 
 // storedPlan is a planned deploy's Plan column. Files is the version to be: every path with its
@@ -222,7 +224,11 @@ func (s *Service) Plan(ctx context.Context, req PlanRequest) (*PlanResult, error
 		case c.Content != nil:
 			sp.Sent[p] = true
 		case held[fe.SHA256] != copySource{}:
-			sp.From[p] = held[fe.SHA256]
+			src := held[fe.SHA256]
+			if src.Size != fe.Size {
+				return nil, &HashMismatchError{Path: p}
+			}
+			sp.From[p] = src
 		default:
 			sp.Need = append(sp.Need, p)
 		}
@@ -362,7 +368,7 @@ func (s *Service) heldHashes(ctx context.Context, drop *store.Drop, kept []store
 		sort.Strings(paths)
 		for _, p := range paths {
 			if _, ok := held[m.Files[p].SHA256]; !ok {
-				held[m.Files[p].SHA256] = copySource{Deploy: d.ID, Path: p}
+				held[m.Files[p].SHA256] = copySource{Deploy: d.ID, Path: p, Size: m.Files[p].Size}
 			}
 		}
 	}

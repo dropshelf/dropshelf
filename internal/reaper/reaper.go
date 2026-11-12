@@ -377,11 +377,10 @@ func (r *Reaper) deleteRows(ctx context.Context, dropID string) (bool, error) {
 }
 
 // janitor is step 3: lapsed pending deploys become failed, and failed deploys lose their objects.
-// expiredPlans closes the plans nobody committed within deploy.PlanTTL (design 2026-11-11 section
-// 6.3): each becomes failed, and a drop the plan created goes with it, freeing the name. It runs
+// expiredPlans closes the plans nobody committed by their deadline (design 2026-11-11 section 6.3): each becomes failed, and a drop the plan created goes with it, freeing the name. It runs
 // before the janitor, whose purge pass removes the plan's objects in the same tick.
 func (r *Reaper) expiredPlans(ctx context.Context, now time.Time) error {
-	plans, err := r.Store.Deploys().ClaimExpiredPlans(ctx, now.Add(-deploy.PlanTTL), now, now.Add(r.leaseTTL()), r.batch())
+	plans, err := r.Store.Deploys().ClaimExpiredPlans(ctx, now, now.Add(r.leaseTTL()), r.batch())
 	if err != nil {
 		return err
 	}
@@ -389,7 +388,7 @@ func (r *Reaper) expiredPlans(ctx context.Context, now time.Time) error {
 	done := 0
 	for i := range plans {
 		d := &plans[i]
-		err := deploy.ClosePlan(ctx, r.Store, d, deploy.PlanIsNew(d), "The plan expired before it was committed.", now)
+		err := deploy.ClosePlan(ctx, r.Store, d, true, "The plan expired before it was committed.", now)
 		if errors.Is(err, deploy.ErrNotPlanned) {
 			continue // committed or abandoned since the claim
 		}
@@ -497,7 +496,7 @@ func (r *Reaper) failAbandoned(ctx context.Context, now time.Time, id string) (s
 		// statement's own condition, evaluated where it is written: a flip committing between this
 		// read and this write would otherwise have the drop soft-deleted behind a deploy that had
 		// just published it, and the whole-drop purge then empties it.
-		deleted, err := tx.Drops().SoftDeleteUnpublished(ctx, drop.ID, store.ReasonFailedFirstDeploy, now)
+		deleted, err := tx.Drops().SoftDeleteUnpublished(ctx, drop.ID, d.ID, store.ReasonFailedFirstDeploy, now)
 		if err != nil {
 			return err
 		}

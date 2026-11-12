@@ -340,11 +340,14 @@ func (r *drops) SoftDelete(ctx context.Context, id, reason string, at time.Time)
 // SoftDeleteUnpublished is SoftDelete with the never-published condition in the same statement, so
 // a flip that commits while a failure path is deciding cannot have its drop deleted underneath it.
 // A draft counts as something to lose as much as a live deploy does, so a drop holding a ready
-// deploy is refused here too, and by the same statement for the same reason.
-func (r *drops) SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error) {
+// deploy is refused here too, and by the same statement for the same reason. So is one with a deploy
+// still pending or planned: another writer's version of the drop is on its way (design 2026-11-11
+// section 6.3).
+func (r *drops) SoftDeleteUnpublished(ctx context.Context, id, failing, reason string, at time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE drops SET deleted_at = $1, deleted_reason = $2, updated_at = $1
 		WHERE id = $3 AND deleted_at IS NULL AND current_deploy_id IS NULL
-		AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.drop_id = drops.id AND d.status = 'ready')`, ms(at), reason, id)
+		AND NOT EXISTS (SELECT 1 FROM deploys d WHERE d.drop_id = drops.id
+			AND (d.status = 'ready' OR (d.status IN ('pending', 'planned') AND d.id <> $4)))`, ms(at), reason, id, failing)
 	if err != nil {
 		return false, err
 	}

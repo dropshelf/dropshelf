@@ -442,11 +442,14 @@ type DropRepo interface {
 	//
 	// A drop holding a ready deploy is not unpublished in the sense this frees: the condition also
 	// requires that no deploy of the drop is ready, evaluated in the same statement, so a later
-	// upload that lapses cannot take a draft with it (design 6.2).
+	// upload that lapses cannot take a draft with it (design 6.2). Nor is one with another deploy
+	// pending or planned: a version of it is on its way (design 2026-11-11 section 6.3). failing is
+	// the deploy whose failure asks, which may still read as pending when its own write's outcome is
+	// unknown, so it does not count.
 	//
 	// False means there was nothing for a failure path to free: the drop had published, or it was
 	// already deleted, or the row is gone. Both callers pass ReasonFailedFirstDeploy.
-	SoftDeleteUnpublished(ctx context.Context, id, reason string, at time.Time) (bool, error)
+	SoftDeleteUnpublished(ctx context.Context, id, failing, reason string, at time.Time) (bool, error)
 	// ClaimExpired atomically marks up to limit expired live drops as deleted with ReasonExpired and returns them.
 	ClaimExpired(ctx context.Context, now time.Time, limit int) ([]Drop, error)
 	// ClaimForPurge atomically leases up to limit soft-deleted drops whose deleted_at is at or before
@@ -478,6 +481,9 @@ type DeployRepo interface {
 	// such version, which is also the answer for a version of some other drop: the lookup is scoped
 	// rather than filtered afterwards.
 	DeployByVersion(ctx context.Context, dropID string, version int) (*Deploy, error)
+	// Reserve sets what a pending or planned deploy holds against its owner's storage quota, the one
+	// column the whole-row writes leave alone. ErrNotFound when there is no such row in either status.
+	Reserve(ctx context.Context, id string, bytes int64) error
 	// AssignVersion gives a planned deploy its number, the next within its drop, and answers it; a
 	// deploy that already has one keeps it. ErrNotFound when there is no such row.
 	AssignVersion(ctx context.Context, id string) (int, error)
@@ -556,9 +562,11 @@ type DeployRepo interface {
 	// renewed by the run that owns the row rather than by a pass that claimed it.
 	RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error)
 	ListByDrop(ctx context.Context, dropID string) ([]Deploy, error) // newest first
-	// ClaimExpiredPlans leases planned deploys created at or before cutoff that hold no live lease at
-	// now, oldest first, up to limit, so one reaper closes each (design 2026-11-11 section 6.3).
-	ClaimExpiredPlans(ctx context.Context, cutoff, now, leaseUntil time.Time, limit int) ([]Deploy, error)
+	// ClaimExpiredPlans leases planned deploys whose plan's own expiresAt is at or before now and
+	// that hold no live lease, oldest first, up to limit, so one reaper closes each (design
+	// 2026-11-11 section 6.3). The plan's deadline, not its creation, decides: a plan reopened by its
+	// commit has a new one.
+	ClaimExpiredPlans(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
 	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
 	// ClaimUnpurged leases deploys whose status is one of statuses, whose purged_at is null, whose

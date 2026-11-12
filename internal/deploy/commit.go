@@ -86,8 +86,25 @@ func (s *Service) openPlan(ctx context.Context, p auth.Principal, deployID strin
 	if err != nil {
 		return nil, nil, err
 	}
-	if author && d.CreatedBy != p.UserID {
-		return nil, nil, ErrForbidden
+	if author {
+		// The author, and still an editor: a grant removed since the plan ends the author's hold on it.
+		if d.CreatedBy != p.UserID {
+			return nil, nil, ErrForbidden
+		}
+		drop, err := s.Store.Drops().Get(ctx, d.DropID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && drop.DeletedAt != nil) {
+			return nil, nil, ErrDropDeleted
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		can, err := access.CanEdit(ctx, s.Store.Grants(), p, drop)
+		if err != nil {
+			return nil, nil, err
+		}
+		if !can {
+			return nil, nil, ErrForbidden
+		}
 	}
 	if d.Status != store.DeployPlanned {
 		return nil, nil, ErrNotPlanned
@@ -147,7 +164,23 @@ func (s *Service) receive(ctx context.Context, d *store.Deploy, want FileEntry, 
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return s.Blob.Put(ctx, ObjectKey(d.DropID, d.ID, path), f, n, blob.PutOptions{ContentType: ContentTypeFor(path, sniff)})
+	key := ObjectKey(d.DropID, d.ID, path)
+	if err := s.Blob.Put(ctx, key, f, n, blob.PutOptions{ContentType: ContentTypeFor(path, sniff)}); err != nil {
+		return err
+	}
+	// The plan may have closed while the bytes arrived, and its objects been removed already. What
+	// landed after that belongs to nothing, so it goes, and the send is refused.
+	cur, err := s.Store.Deploys().Get(ctx, d.ID)
+	if err == nil && (cur.Status == store.DeployPlanned || cur.Status == store.DeployPending) {
+		return nil
+	}
+	if derr := s.Blob.Delete(context.WithoutCancel(ctx), []string{key}); derr != nil {
+		s.Log.Warn("a send that arrived after its plan closed was left behind", "deploy", d.ID, "path", path, "error", derr)
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	return ErrNotPlanned
 }
 
 // ReceiveZip stores the needed files sent as one zip of just those paths, named as the plan names
@@ -163,10 +196,15 @@ func (s *Service) ReceiveZip(ctx context.Context, p auth.Principal, deployID str
 	}
 	defer discard(f)
 	var files []*zip.File
+	seen := map[string]bool{}
 	for _, zf := range zr.File {
-		if strings.HasSuffix(zf.Name, "/") || zf.FileInfo().IsDir() {
+		if strings.HasSuffix(zf.Name, "/") || zf.FileInfo().IsDir() || ignored(zf.Name) {
 			continue
 		}
+		if seen[zf.Name] {
+			return invalid("path %q appears twice in the zip", zf.Name)
+		}
+		seen[zf.Name] = true
 		if !needs(sp, zf.Name) {
 			return fmt.Errorf("%w: %s", ErrNotNeeded, zf.Name)
 		}
@@ -240,7 +278,7 @@ func (s *Service) Commit(ctx context.Context, p auth.Principal, deployID string)
 		defer s.release()
 		s.run(*drop, dep, func(ctx context.Context, limits Limits) (*Manifest, error) {
 			return s.assemble(ctx, p, drop, &dep, sp, limits)
-		}, sp.New, !dep.PublishWanted, budget)
+		}, drop.CurrentDeployID == nil, !dep.PublishWanted, budget)
 	}()
 	return &Result{Drop: drop, Deploy: d, Sent: len(sp.Files) - len(sp.From), Copied: len(sp.From), New: sp.New}, nil
 }
@@ -313,6 +351,11 @@ func (s *Service) reopen(ctx context.Context, id string, paths []string) error {
 		if d.Plan, err = json.Marshal(sp); err != nil {
 			return err
 		}
+		if from == store.DeployPending && d.ReservedBytes != 0 {
+			if err := tx.Deploys().Reserve(ctx, d.ID, 0); err != nil {
+				return err
+			}
+		}
 		d.Status, d.LeaseUntil, d.ReservedBytes = store.DeployPlanned, nil, 0
 		fired, err := tx.Deploys().Transition(ctx, d, from)
 		if err != nil {
@@ -335,6 +378,7 @@ func (s *Service) takeSlot(ctx context.Context, p auth.Principal, d *store.Deplo
 	deadline := time.Now().Add(wait)
 	for {
 		var budget int64
+		var next store.Deploy
 		err := s.Store.Tx(ctx, func(tx store.Store) error {
 			var err error
 			if budget, err = s.checkLimits(ctx, tx, p, c, true); err != nil {
@@ -342,11 +386,8 @@ func (s *Service) takeSlot(ctx context.Context, p auth.Principal, d *store.Deplo
 			}
 			now := s.Now()
 			lease := now.Add(s.LeaseTTL)
-			next := *d
+			next = *d
 			next.Status, next.LeaseUntil = store.DeployPending, &lease
-			if c.countBytes {
-				next.ReservedBytes = c.bytes
-			}
 			fired, err := tx.Deploys().Transition(ctx, &next, store.DeployPlanned)
 			if err != nil {
 				return err
@@ -354,12 +395,21 @@ func (s *Service) takeSlot(ctx context.Context, p auth.Principal, d *store.Deplo
 			if !fired {
 				return ErrNotPlanned
 			}
-			if next.Version, err = tx.Deploys().AssignVersion(ctx, d.ID); err != nil {
-				return err
+			// A version that will publish holds its bytes against the owner's quota while it runs,
+			// as a zip upload's pending row does.
+			if c.countBytes {
+				if err := tx.Deploys().Reserve(ctx, d.ID, c.bytes); err != nil {
+					return err
+				}
+				next.ReservedBytes = c.bytes
 			}
-			*d = next
-			return nil
+			next.Version, err = tx.Deploys().AssignVersion(ctx, d.ID)
+			return err
 		})
+		if err == nil {
+			*d = next
+			return budget, nil
+		}
 		if !errors.Is(err, store.ErrConflict) {
 			return budget, err
 		}
@@ -390,7 +440,7 @@ func (s *Service) assemble(ctx context.Context, p auth.Principal, drop *store.Dr
 			var ct string
 			var err error
 			if src, ok := sp.From[path]; ok {
-				ct, err = s.copyFile(gctx, d.DropID, src, d.ID, path)
+				ct, err = s.copyFile(gctx, d.DropID, src, d.ID, path, f.Size)
 				if errors.Is(err, blob.ErrNotFound) {
 					mu.Lock()
 					gone = append(gone, path)
@@ -477,10 +527,11 @@ func (s *Service) assemble(ctx context.Context, p auth.Principal, drop *store.Dr
 // copyFile copies one file from a kept version into this one and answers its content type, worked
 // out from the new path as the zip path does, sniffing the source only when the extension does not
 // decide it.
-func (s *Service) copyFile(ctx context.Context, dropID string, src copySource, deployID, path string) (string, error) {
+func (s *Service) copyFile(ctx context.Context, dropID string, src copySource, deployID, path string, size int64) (string, error) {
 	from := ObjectKey(dropID, src.Deploy, src.Path)
 	ct := ContentTypeFor(path, nil)
-	if ct == "application/octet-stream" {
+	// An empty file has nothing to sniff, as the zip path finds, and a range read of it is refused.
+	if ct == "application/octet-stream" && size > 0 {
 		obj, err := s.Blob.Get(ctx, from, blob.GetOptions{Range: &blob.ByteRange{Start: 0, End: sniffBytes - 1}})
 		if err != nil {
 			return "", err
@@ -498,7 +549,7 @@ func (s *Service) copyFile(ctx context.Context, dropID string, src copySource, d
 // Abandon closes an open plan at once and removes what it stored. Its author, an editor or an admin
 // may. A plan that created its drop takes the drop with it, freeing the name.
 func (s *Service) Abandon(ctx context.Context, p auth.Principal, deployID string) error {
-	d, sp, err := s.openPlan(ctx, p, deployID, false)
+	d, _, err := s.openPlan(ctx, p, deployID, false)
 	if err != nil {
 		return err
 	}
@@ -515,7 +566,7 @@ func (s *Service) Abandon(ctx context.Context, p auth.Principal, deployID string
 			return ErrForbidden
 		}
 	}
-	if err := ClosePlan(ctx, s.Store, d, sp.New, "The plan was abandoned.", s.Now()); err != nil {
+	if err := ClosePlan(ctx, s.Store, d, true, "The plan was abandoned.", s.Now()); err != nil {
 		return err
 	}
 	if err := DeleteDeployObjects(ctx, s.Blob, d.DropID, d.ID); err != nil {
@@ -529,10 +580,11 @@ func (s *Service) Abandon(ctx context.Context, p auth.Principal, deployID string
 	return nil
 }
 
-// ClosePlan fails an open plan, Abandon's and the reaper's: the planned row becomes failed, and a
-// drop the plan created is soft-deleted when nothing of it was ever published. The janitor's purge
+// ClosePlan fails an open plan, Abandon's and the reaper's: the planned row becomes failed, and, when
+// freeDrop is set, the drop is soft-deleted if nothing of it was ever published and no other version
+// of it is on its way. The janitor's purge
 // pass removes any object left behind.
-func ClosePlan(ctx context.Context, st store.Store, d *store.Deploy, isNew bool, why string, now time.Time) error {
+func ClosePlan(ctx context.Context, st store.Store, d *store.Deploy, freeDrop bool, why string, now time.Time) error {
 	return st.Tx(ctx, func(tx store.Store) error {
 		next := *d
 		next.Status, next.Error, next.FinishedAt, next.LeaseUntil = store.DeployFailed, why, &now, nil
@@ -543,17 +595,13 @@ func ClosePlan(ctx context.Context, st store.Store, d *store.Deploy, isNew bool,
 		if !fired {
 			return ErrNotPlanned
 		}
-		if isNew {
-			if _, err := tx.Drops().SoftDeleteUnpublished(ctx, d.DropID, store.ReasonFailedFirstDeploy, now); err != nil {
+		// Whether the drop goes is decided by its rows, not by which plan created it: another
+		// writer's plan, pending version or draft keeps it (store.DropRepo.SoftDeleteUnpublished).
+		if freeDrop {
+			if _, err := tx.Drops().SoftDeleteUnpublished(ctx, d.DropID, d.ID, store.ReasonFailedFirstDeploy, now); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-}
-
-// PlanIsNew says whether a planned row's plan created its drop.
-func PlanIsNew(d *store.Deploy) bool {
-	var sp storedPlan
-	return json.Unmarshal(d.Plan, &sp) == nil && sp.New
 }
