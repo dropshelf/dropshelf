@@ -1,0 +1,152 @@
+package cli
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/cli/clitest"
+)
+
+// dropshelf db (design 2026-11-11 section 7.7).
+
+func dbEnv(t *testing.T) (*clitest.Server, *tenv) {
+	t.Helper()
+	s := clitest.New(t)
+	s.AddDrop("votes", clitest.Alice, map[string]string{"index.html": "x"})
+	s.SetDocs("votes", "ballots", clitest.Doc{"id": "b1", "rev": int64(1), "choice": "pizza"}, clitest.Doc{"id": "b2", "rev": int64(3), "choice": "tacos"})
+	s.SetDocs("votes", "rooms", clitest.Doc{"id": "r1", "rev": int64(1), "name": "Fjord"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	return s, e
+}
+
+func TestDbListsCollections(t *testing.T) {
+	_, e := dbEnv(t)
+	require.Equal(t, ExitOK, e.run("db", "-d", "votes"), e.err.String())
+	require.Contains(t, e.out.String(), "COLLECTION  DOCS  BYTES\nballots     2     20\nrooms       1     10\n")
+	require.Contains(t, e.out.String(), "In all: 3 documents")
+}
+
+func TestFindPagesWithAll(t *testing.T) {
+	s, e := dbEnv(t)
+	var many []clitest.Doc
+	for i := range 450 {
+		many = append(many, clitest.Doc{"id": fmt.Sprintf("d%03d", i), "rev": int64(1)})
+	}
+	s.SetDocs("votes", "many", many...)
+	require.Equal(t, ExitOK, e.run("db", "find", "many", "-d", "votes", "--all"), e.err.String())
+	require.Equal(t, 450, strings.Count(e.out.String(), "\n"))
+	require.Equal(t, ExitOK, e.run("db", "find", "many", "-d", "votes", "--limit", "5"))
+	require.Equal(t, 5, strings.Count(e.out.String(), "\n"))
+	require.Equal(t, ExitOK, e.run("db", "find", "ballots", "-d", "votes", "--where", "choice==tacos", "--json"))
+	require.Contains(t, e.out.String(), `"b2"`)
+	require.NotContains(t, e.out.String(), `"b1"`)
+}
+
+func TestGetOneDocument(t *testing.T) {
+	s, e := dbEnv(t)
+	require.Equal(t, ExitOK, e.run("db", "get", "ballots", "b2", "-d", "votes"), e.err.String())
+	require.Equal(t, `{"choice":"tacos","id":"b2","rev":3}`+"\n", e.out.String())
+	sawWhere := false
+	for _, u := range s.SawURLs() {
+		sawWhere = sawWhere || strings.Contains(u, "where=id%3Aeq%3Ab2")
+	}
+	require.True(t, sawWhere, "the fake saw where=id:eq:b2")
+	require.Equal(t, ExitFailure, e.run("db", "get", "ballots", "nope", "-d", "votes"))
+}
+
+func TestPutWithRevIsRefusedWhenTheDocumentChanged(t *testing.T) {
+	s, e := dbEnv(t)
+	e.stdin = `{"choice":"sushi"}`
+	require.Equal(t, ExitConflict, e.run("db", "put", "ballots", "b2", "--rev", "2", "-d", "votes"))
+	require.Equal(t, "tacos", s.Docs("votes", "ballots")[1]["choice"], "nothing written")
+	e.stdin = `{"choice":"sushi"}`
+	require.Equal(t, ExitOK, e.run("db", "put", "ballots", "b2", "--rev", "3", "-d", "votes"), e.err.String())
+	require.Equal(t, "sushi", s.Docs("votes", "ballots")[1]["choice"])
+}
+
+func TestExportAllWritesOneFilePerCollection(t *testing.T) {
+	_, e := dbEnv(t)
+	require.Equal(t, ExitOK, e.run("db", "export", "--all", "-o", "backup", "-d", "votes"), e.err.String())
+	b, err := os.ReadFile(filepath.Join(e.dir, "backup", "ballots.jsonl"))
+	require.NoError(t, err)
+	require.Equal(t, 2, strings.Count(string(b), "\n"))
+	_, err = os.Stat(filepath.Join(e.dir, "backup", "rooms.jsonl"))
+	require.NoError(t, err)
+	require.Equal(t, ExitOK, e.run("db", "export", "rooms", "-d", "votes"))
+	require.Contains(t, e.out.String(), `"Fjord"`)
+}
+
+func TestImportDryRunsFirstAndAsks(t *testing.T) {
+	s, e := dbEnv(t)
+	write(t, e.dir, map[string]string{"new.jsonl": `{"id":"b3","choice":"curry"}` + "\n"})
+	e.terminal, e.stdin = true, "n\n"
+	require.Equal(t, ExitOK, e.run("db", "import", "ballots", "new.jsonl", "-d", "votes"), e.err.String())
+	require.Equal(t, []string{"dryRun=true"}, s.Imports, "one request, a dry run")
+	require.Contains(t, e.out.String(), "1 created")
+	require.Len(t, s.Docs("votes", "ballots"), 2)
+	e.stdin = "y\n"
+	require.Equal(t, ExitOK, e.run("db", "import", "ballots", "new.jsonl", "-d", "votes"), e.err.String())
+	require.Len(t, s.Docs("votes", "ballots"), 3)
+}
+
+func TestImportWithoutATerminalNeedsYes(t *testing.T) {
+	s, e := dbEnv(t)
+	write(t, e.dir, map[string]string{"new.jsonl": `{"id":"b3","choice":"curry"}` + "\n"})
+	require.Equal(t, ExitOK, e.run("db", "import", "ballots", "new.jsonl", "-d", "votes"), e.err.String())
+	require.Contains(t, e.err.String(), "--yes")
+	require.Len(t, s.Docs("votes", "ballots"), 2)
+	require.Equal(t, ExitOK, e.run("db", "import", "ballots", "new.jsonl", "-d", "votes", "--yes"), e.err.String())
+	require.Len(t, s.Docs("votes", "ballots"), 3)
+}
+
+func TestImportConflictExits4(t *testing.T) {
+	s, e := dbEnv(t)
+	write(t, e.dir, map[string]string{"old.jsonl": `{"id":"b2","rev":2,"choice":"stale"}` + "\n"})
+	require.Equal(t, ExitConflict, e.run("db", "import", "ballots", "old.jsonl", "-d", "votes", "--yes"))
+	require.Equal(t, "tacos", s.Docs("votes", "ballots")[1]["choice"])
+	write(t, e.dir, map[string]string{"bad.jsonl": "not json\n"})
+	require.Equal(t, ExitFailure, e.run("db", "import", "ballots", "bad.jsonl", "-d", "votes", "--yes"))
+	require.Contains(t, e.out.String(), "line 1")
+}
+
+func TestImportDirStopsAtTheFirstFailure(t *testing.T) {
+	s, e := dbEnv(t)
+	write(t, e.dir, map[string]string{"dump/a.jsonl": `{"id":"a1"}` + "\n", "dump/b.jsonl": "broken\n", "dump/c.jsonl": `{"id":"c1"}` + "\n"})
+	require.Equal(t, ExitFailure, e.run("db", "import", "dump", "-d", "votes", "--yes"))
+	require.Contains(t, e.err.String(), "Already applied before this stop: a.")
+	require.Len(t, s.Docs("votes", "a"), 1)
+	require.Empty(t, s.Docs("votes", "c"), "it stopped at b")
+}
+
+func TestRmFromAFileSendsRevs(t *testing.T) {
+	s, e := dbEnv(t)
+	write(t, e.dir, map[string]string{"gone.jsonl": `{"id":"b1","rev":1,"choice":"pizza"}` + "\n"})
+	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "--from", "gone.jsonl", "-d", "votes"), e.err.String())
+	require.Len(t, s.Deletes, 1)
+	require.Equal(t, "b1", s.Deletes[0].ID)
+	require.Equal(t, int64(1), s.Deletes[0].Rev)
+	require.Len(t, s.Docs("votes", "ballots"), 1)
+	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "b2", "-d", "votes"), e.err.String())
+	require.Empty(t, s.Docs("votes", "ballots"))
+}
+
+func TestWipeNeedsYes(t *testing.T) {
+	s, e := dbEnv(t)
+	require.Equal(t, ExitUsage, e.run("db", "wipe", "rooms", "-d", "votes"))
+	require.Len(t, s.Docs("votes", "rooms"), 1)
+	require.Equal(t, ExitOK, e.run("db", "wipe", "rooms", "-d", "votes", "--yes"), e.err.String())
+	require.Empty(t, s.Docs("votes", "rooms"))
+}
+
+func TestDatabaseOffExits6(t *testing.T) {
+	s, e := dbEnv(t)
+	s.DBOff = true
+	require.Equal(t, ExitFeatureOff, e.run("db", "-d", "votes"))
+	require.Contains(t, e.err.String(), "does not enable the drop database")
+}

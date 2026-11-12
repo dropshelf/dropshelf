@@ -52,6 +52,16 @@ type Server struct {
 	MismatchOnce, QuotaFull bool
 	// FailFiles makes every file download a 500.
 	FailFiles bool
+
+	docs map[string]map[string][]Doc
+	// DBOff answers every db route as an instance with the drop database off.
+	DBOff bool
+	// Imports is the query of every import; Deletes every document named for deletion with a rev.
+	Imports []string
+	Deletes []struct {
+		ID  string `json:"id"`
+		Rev int64  `json:"rev"`
+	}
 	// Archives counts archive downloads.
 	Archives int
 }

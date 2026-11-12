@@ -247,6 +247,7 @@ func init() {
 	setupDrops = func(s *Server) {
 		s.routeDrops()
 		s.routeDropList()
+		s.routeDB()
 		s.routePlans()
 	}
 }
