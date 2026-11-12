@@ -1,0 +1,413 @@
+package cli
+
+import (
+	"archive/zip"
+	"bufio"
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// push saves what the folder holds as a version (design 2026-11-11 section 7.4): it sends what
+// changed since the folder's base, as changes built on it, the bytes the server asks for, and
+// commits.
+
+const (
+	// inlineFileMax and inlineTotal decide which files go inside the plan: text files up to 256 KB,
+	// until the plan carries 4 MB; the rest go by hash and are sent when asked for.
+	inlineFileMax = 256 << 10
+	inlineTotal   = 4 << 20
+	// zipAbove is how many needed files make one zip rather than one request each.
+	zipAbove = 20
+)
+
+func init() {
+	commands["push"] = command{(*app).push, "save the folder as a version: push [dir] [--note TEXT] [--publish | --draft] [--dry-run]"}
+}
+
+type pushOpts struct {
+	note, typ, slug, name, visibility, retention string
+	publish, draft, dryRun                       bool
+}
+
+// folderArg makes a positional folder the one the command works in.
+func (a *app) folderArg(pos []string) error {
+	if len(pos) > 1 {
+		return usage("give at most one folder")
+	}
+	if len(pos) == 1 {
+		dir := pos[0]
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(a.env.Dir, dir)
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return usage("%s is not a folder", pos[0])
+		}
+		a.env.Dir = dir
+	}
+	return nil
+}
+
+func (a *app) push(args []string) error {
+	fs := a.flags("push")
+	var o pushOpts
+	fs.StringVar(&o.note, "note", "", "one line on what this version changes")
+	fs.BoolVar(&o.publish, "publish", false, "go live when made, if nothing was published since the folder's base")
+	fs.BoolVar(&o.draft, "draft", false, "on a first push, make a draft instead of going live")
+	fs.BoolVar(&o.dryRun, "dry-run", false, "list what would be sent and what is left out, and send nothing")
+	fs.StringVar(&o.typ, "type", "", "a new drop's type, such as site")
+	fs.StringVar(&o.slug, "slug", "", "a new drop's address")
+	fs.StringVar(&o.name, "name", "", "a new drop's name")
+	fs.StringVar(&o.visibility, "visibility", "", "a new drop's visibility: public, restricted or private")
+	fs.StringVar(&o.retention, "retention", "", "a new drop's retention: 1d to 365d, or forever")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := a.folderArg(pos); err != nil {
+		return err
+	}
+	if o.publish && o.draft {
+		return usage("--publish and --draft cannot both be given")
+	}
+	err = a.pushOnce(o, true)
+	return err
+}
+
+// errChangedWhileSending is a file that changed between the scan and its send: scan and try again.
+var errChangedWhileSending = errors.New("a file changed while it was sent")
+
+func (a *app) pushOnce(o pushOpts, retry bool) error {
+	l, base, err := ReadLink(a.env.Dir)
+	if err != nil {
+		return err
+	}
+	tree, err := ScanTree(a.env.Dir, base)
+	if err != nil {
+		return err
+	}
+	if len(tree.Files) == 0 {
+		return failure("nothing to push: the folder holds no files, or every file is left out (dropshelf push --dry-run lists them)")
+	}
+	if l == nil && a.drop != "" {
+		return usage("-d names a drop for commands that read one; to push to it, run dropshelf link %s first", a.drop)
+	}
+	c, instance, err := a.client()
+	if err != nil {
+		return err
+	}
+	var diff Diff
+	if l != nil {
+		diff = Compare(base, tree.Files)
+	} else {
+		diff = Compare(nil, tree.Files)
+	}
+	if o.dryRun {
+		return a.dryRun(diff, tree)
+	}
+	if l != nil && l.Base != "" && diff.Empty() {
+		return a.out(map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base}, "Nothing changed since the folder's base; nothing was pushed.")
+	}
+
+	body := client.PlanBody{Note: o.note, Changes: map[string]*client.PlanFile{}}
+	if l != nil {
+		body.Base = l.Base
+		if o.publish {
+			t := true
+			body.Publish = &t
+		}
+		// What was published since the base was started: a draft push says so, a publishing push
+		// is refused before anything is sent (section 7.4).
+		versions, err := c.Versions(a.ctx, l.Slug)
+		if err != nil {
+			return err
+		}
+		if _, live := published(versions, l.Base); live != nil {
+			msg := a.publishedSinceLine(live)
+			if o.publish {
+				return conflict("%s Run dropshelf pull, look at the result, then dropshelf push --publish. Nothing was sent.", msg)
+			}
+			a.note("%s Pull before publishing.", msg)
+		}
+	} else {
+		if err := a.newDropFields(&body, o); err != nil {
+			return err
+		}
+	}
+	if err := a.addChanges(&body, diff, tree.Files); err != nil {
+		return err
+	}
+
+	slug := ""
+	if l != nil {
+		slug = l.Slug
+	}
+	plan, err := c.Plan(a.ctx, slug, body)
+	if err != nil {
+		var p *client.Problem
+		if errors.As(err, &p) && p.Status == http.StatusConflict && p.Title == "Base gone" {
+			return conflict("the version this folder is built on is no longer kept: run dropshelf pull, then push again")
+		}
+		return err
+	}
+	if plan.Unchanged {
+		return a.out(map[string]any{"unchanged": true, "slug": slug}, "Nothing changed: the folder already holds what its base holds.")
+	}
+	if err := a.sendNeeded(c, plan.Deploy, plan.Need); err != nil {
+		_ = c.Abandon(a.ctx, plan.Deploy)
+		if errors.Is(err, errChangedWhileSending) && retry {
+			a.note("A file changed while it was sent; scanning the folder again.")
+			return a.pushOnce(o, false)
+		}
+		return err
+	}
+	dep, err := c.Commit(a.ctx, plan.Deploy)
+	var p *client.Problem
+	if errors.As(err, &p) && p.Status == http.StatusConflict {
+		var need []string
+		if p.Field("need", &need) && len(need) > 0 {
+			// A file to be copied was pruned since the plan: send it from the folder and commit once more.
+			if err = a.sendNeeded(c, plan.Deploy, need); err == nil {
+				dep, err = c.Commit(a.ctx, plan.Deploy)
+			}
+		}
+	}
+	if err != nil {
+		_ = c.Abandon(a.ctx, plan.Deploy)
+		return err
+	}
+
+	// The folder's base moves as soon as the commit is accepted, before waiting, so a lost answer
+	// still leaves the folder built on what it sent (plan Review Focus 5).
+	prevLink, prevBase := l, base
+	next := &Link{Instance: instance, Slug: plan.Slug, Base: plan.Deploy}
+	if err := WriteLink(a.env.Dir, next, tree.Files); err != nil {
+		return err
+	}
+	final, err := c.WaitDeploy(a.ctx, plan.Deploy)
+	if err != nil {
+		return failure("v%d of %s was accepted, but its outcome could not be read: %v; dropshelf versions shows it", dep.Version, plan.Slug, err)
+	}
+	switch final.Status {
+	case "failed", "planned":
+		if prevLink != nil {
+			_ = WriteLink(a.env.Dir, prevLink, prevBase)
+		} else {
+			_ = os.RemoveAll(filepath.Join(a.env.Dir, linkDir))
+		}
+		if final.Status == "planned" {
+			return failure("a file the version was to copy is no longer kept; push again")
+		}
+		return failure("the version was refused: %s", final.Error)
+	case "live":
+		url := plan.Slug
+		if final.Drop != nil && final.Drop.URL != "" {
+			url = final.Drop.URL
+		}
+		return a.out(map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true},
+			fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url))
+	}
+	preview := a.previewOf(c, plan.Slug, final.ID)
+	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview}
+	if final.Held != nil {
+		out["held"] = final.Held
+		_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
+			final.Version, plan.Slug, a.refusalLines(final.Held)))
+		return &exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}
+	}
+	text := fmt.Sprintf("v%d of %s is a draft", final.Version, plan.Slug)
+	if preview != "" {
+		text += "; preview at " + preview
+	}
+	return a.out(out, text+". dropshelf publish makes it live.")
+}
+
+// newDropFields fills in what a first push needs to create the drop.
+func (a *app) newDropFields(body *client.PlanBody, o pushOpts) error {
+	typ := o.typ
+	if typ == "" {
+		_, err := os.Stat(filepath.Join(a.env.Dir, "index.html"))
+		if !a.env.IsTerminal || err != nil {
+			return usage("this folder is not linked to a drop; to create one, name its type: dropshelf push --type site")
+		}
+		_, _ = fmt.Fprint(a.env.Stderr, "This folder is not linked to a drop. Create a new site from it? [y/N] ")
+		answer, _ := bufio.NewReader(a.env.Stdin).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
+			return usage("nothing was pushed; dropshelf push --type site creates the drop")
+		}
+		typ = "site"
+	}
+	body.Type, body.Slug, body.Visibility, body.Retention = typ, o.slug, o.visibility, o.retention
+	if o.name != "" {
+		body.Name = &o.name
+	}
+	if o.draft {
+		f := false
+		body.Publish = &f
+	}
+	return nil
+}
+
+// addChanges puts every added and modified file in the plan, inline or by hash, and every removal.
+func (a *app) addChanges(body *client.PlanBody, d Diff, files FileList) error {
+	changed := append(append([]string{}, d.Added...), d.Modified...)
+	sort.Strings(changed)
+	var inline int64
+	for _, p := range changed {
+		ref := files[p]
+		f := &client.PlanFile{SHA256: ref.SHA256, Size: ref.Size}
+		if ref.Size <= inlineFileMax && inline+ref.Size <= inlineTotal {
+			b, err := os.ReadFile(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
+			if err != nil {
+				return err
+			}
+			if int64(len(b)) == ref.Size && utf8.Valid(b) {
+				s := string(b)
+				f = &client.PlanFile{Content: &s, SHA256: ref.SHA256, Size: ref.Size}
+				inline += ref.Size
+			} else if int64(len(b)) == ref.Size && ref.Size <= inlineFileMax/4 {
+				s := base64.StdEncoding.EncodeToString(b)
+				f = &client.PlanFile{Content: &s, Encoding: "base64", SHA256: ref.SHA256, Size: ref.Size}
+				inline += int64(len(s))
+			}
+		}
+		body.Changes[p] = f
+	}
+	for _, p := range d.Removed {
+		body.Changes[p] = nil
+	}
+	return nil
+}
+
+// sendNeeded sends the files the server asked for: one zip when there are many, else one each.
+func (a *app) sendNeeded(c *client.Client, deployID string, need []string) error {
+	if len(need) == 0 {
+		return nil
+	}
+	check := func(err error) error {
+		var p *client.Problem
+		if errors.As(err, &p) && p.Status == http.StatusUnprocessableEntity {
+			return fmt.Errorf("%w: %s", errChangedWhileSending, p.Detail)
+		}
+		return err
+	}
+	if len(need) > zipAbove {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for _, p := range need {
+			w, err := zw.Create(p)
+			if err != nil {
+				return err
+			}
+			f, err := os.Open(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
+			if err != nil {
+				return err
+			}
+			_, err = io.Copy(w, f)
+			_ = f.Close()
+			if err != nil {
+				return err
+			}
+		}
+		if err := zw.Close(); err != nil {
+			return err
+		}
+		return check(c.SendZip(a.ctx, deployID, bytes.NewReader(buf.Bytes()), int64(buf.Len())))
+	}
+	for _, p := range need {
+		f, err := os.Open(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
+		if err != nil {
+			return err
+		}
+		info, err := f.Stat()
+		if err != nil {
+			_ = f.Close()
+			return err
+		}
+		err = c.SendFile(a.ctx, deployID, p, f, info.Size())
+		_ = f.Close()
+		if err != nil {
+			return check(err)
+		}
+	}
+	return nil
+}
+
+func (a *app) dryRun(d Diff, tree *Tree) error {
+	var b strings.Builder
+	for _, p := range d.Added {
+		fmt.Fprintf(&b, "would add      %s\n", p)
+	}
+	for _, p := range d.Modified {
+		fmt.Fprintf(&b, "would change   %s\n", p)
+	}
+	for _, p := range d.Removed {
+		fmt.Fprintf(&b, "would remove   %s\n", p)
+	}
+	for _, s := range tree.Skipped {
+		fmt.Fprintf(&b, "left out       %s (%s)\n", s.Path, s.Reason)
+	}
+	if d.Empty() {
+		b.WriteString("Nothing would change.\n")
+	}
+	b.WriteString("Nothing was sent.\n")
+	return a.out(map[string]any{"changes": d, "leftOut": tree.Skipped}, b.String())
+}
+
+// publishedSinceLine names what was published since: who, when, their note.
+func (a *app) publishedSinceLine(live *client.Version) string {
+	at := live.CreatedAt
+	if live.FinishedAt != nil {
+		at = *live.FinishedAt
+	}
+	s := fmt.Sprintf("v%d was published since this folder's base, by %s, %s", live.Version, live.CreatedBy.Display(), ago(a.env.Now(), at))
+	if live.Note != "" {
+		s += fmt.Sprintf(": %q", live.Note)
+	}
+	return s + "."
+}
+
+// refusalLines is a refused publish as sentences: who, when, the note and the files that changed.
+func (a *app) refusalLines(r *client.Refusal) string {
+	s := fmt.Sprintf("v%d was published since by %s, %s", r.Live.Version, r.Live.By, ago(a.env.Now(), r.Live.At))
+	if r.Live.Note != "" {
+		s += fmt.Sprintf(": %q", r.Live.Note)
+	}
+	s += "."
+	if r.RootGone {
+		return s + " The version this one was started from is no longer kept, so the files that changed cannot be listed."
+	}
+	var paths []string
+	for _, c := range r.Changed {
+		paths = append(paths, c.Path+" ("+c.Change+")")
+	}
+	if len(paths) > 0 {
+		s += " Changed since: " + strings.Join(paths, ", ") + "."
+	}
+	return s
+}
+
+// previewOf is a version's preview address from the versions list, "" when it has none.
+func (a *app) previewOf(c *client.Client, slug, id string) string {
+	vs, err := c.Versions(a.ctx, slug)
+	if err != nil {
+		return ""
+	}
+	for _, v := range vs {
+		if v.ID == id {
+			return v.PreviewURL
+		}
+	}
+	return ""
+}

@@ -39,6 +39,15 @@ type Server struct {
 
 	drops map[string]*Drop
 	seq   int
+
+	plans      map[string]*plan
+	planBodies []map[string]any
+	// Sends counts single-file sends, Zips zip sends, Abandoned abandoned plans.
+	Sends, Zips, Abandoned int
+	// HoldWait, when set, holds every GET /api/v1/deploys/{id} until it is closed.
+	HoldWait chan struct{}
+	// MismatchOnce makes the next single-file send a 422; QuotaFull makes every plan a 403.
+	MismatchOnce, QuotaFull bool
 	// Archives counts archive downloads.
 	Archives int
 }

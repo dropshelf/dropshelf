@@ -54,9 +54,18 @@ func (c *Client) http() *http.Client {
 
 // Request sends one request and answers the response, whatever its status. The caller closes it.
 func (c *Client) Request(ctx context.Context, method, path string, body io.Reader, contentType string) (*http.Response, error) {
+	return c.request(ctx, method, path, body, contentType, -1)
+}
+
+// request is Request with the body's length when the caller knows it (-1 when not), so a stream is
+// sent with Content-Length, which the API's limits check before reading it.
+func (c *Client) request(ctx context.Context, method, path string, body io.Reader, contentType string, size int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(c.BaseURL, "/")+path, body)
 	if err != nil {
 		return nil, err
+	}
+	if size >= 0 {
+		req.ContentLength = size
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

@@ -226,11 +226,17 @@ func (s *Server) dropRepr(d *Drop) map[string]any {
 
 func (d *Drop) canEdit(m Member) bool { return m.ID == d.Owner.ID || d.Editors[m.ID] }
 
-func init() { setupDrops = (*Server).routeDrops }
+func init() {
+	setupDrops = func(s *Server) {
+		s.routeDrops()
+		s.routePlans()
+	}
+}
 
 // routeDrops mounts the drop routes the CLI reads.
 func (s *Server) routeDrops() {
 	s.Members["pat-bob"] = Bob
+	s.drops = map[string]*Drop{}
 	s.Mux.HandleFunc("GET /api/v1/drops/{slug}", func(w http.ResponseWriter, r *http.Request) {
 		d, _, ok := s.dropFor(w, r, false)
 		if ok {
