@@ -24,6 +24,9 @@ var typeGuides = []TypeRepr{
 	{Type: "site", Title: "Site", Summary: "A static website: an index.html and the files it uses.", Guide: "/api/v1/types/site/guide"},
 }
 
+// TypeGuides is every type with a guide.
+func TypeGuides() []TypeRepr { return append([]TypeRepr(nil), typeGuides...) }
+
 // TypeGuide renders a type's guide for this instance: its marked paragraph becomes the instance's
 // own limits and kept history. An unknown type is an error.
 func TypeGuide(typ string, inst InstanceRepr) ([]byte, error) {

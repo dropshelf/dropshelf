@@ -72,9 +72,10 @@ func TestResourcesAreListed(t *testing.T) {
 		"skill://dropshelf/references/platform.md": "text/markdown"}, uris)
 	tmpl, err := s.ListResourceTemplates(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, tmpl.ResourceTemplates, 1)
+	require.Len(t, tmpl.ResourceTemplates, 2)
 	require.Equal(t, "dropshelf://drops/{slug}", tmpl.ResourceTemplates[0].URITemplate)
 	require.Equal(t, "application/json", tmpl.ResourceTemplates[0].MIMEType)
+	require.Equal(t, "dropshelf://types/{type}/guide", tmpl.ResourceTemplates[1].URITemplate)
 }
 
 // A drop the caller may not see reads as missing, the same answer get_drop gives, with the

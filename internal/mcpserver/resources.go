@@ -43,6 +43,7 @@ func (s *server) resources(srv *mcp.Server) {
 		})
 	srv.AddResourceTemplate(&mcp.ResourceTemplate{URITemplate: dropsURIPrefix + "{slug}", Name: "drop", MIMEType: "application/json",
 		Description: "One drop's metadata, as get_drop answers it."}, s.readDrop)
+	s.typeGuideResources(srv)
 }
 
 // platformGuideURI names the platform guide wherever this server hands it over: the resource, and
