@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -131,6 +132,10 @@ func TestTokenLoginAtATerminalCanBeCancelledOrLeftEmpty(t *testing.T) {
 	e.secret = func() (string, error) { return "", io.EOF }
 	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token"))
 	require.Contains(t, e.err.String(), "no token was entered")
+	e.secret = func() (string, error) { return "", errors.New("the terminal could not be set up") }
+	require.NotEqual(t, ExitOK, e.run("login", s.URL, "--token"))
+	require.Contains(t, e.err.String(), "the terminal could not be set up", "a read that failed says why")
+	require.NotContains(t, e.err.String(), "no token was entered")
 	e.secret = func() (string, error) { return "  ", nil }
 	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token"))
 	require.Contains(t, e.err.String(), "no token was entered")
@@ -143,6 +148,13 @@ func TestTokenLoginAtATerminalCanBeCancelledOrLeftEmpty(t *testing.T) {
 // line, Backspace deletes, Ctrl-C cancels, and Ctrl-D on an empty line is the end of input.
 func TestReadHiddenLine(t *testing.T) {
 	for in, want := range map[string]string{"abc\r": "abc", "abc\n": "abc", "ab\x7fc\r": "ac", "ab\bc\r": "ac", "\x7f\x7fx\r": "x", "abc": "abc", "ab\x04c\r": "abc"} {
+		got, err := ReadHiddenLine(strings.NewReader(in))
+		require.NoError(t, err, "%q", in)
+		require.Equal(t, want, got, "%q", in)
+	}
+	// Keys that edited the line before raw mode still do, and no other control key or arrow key
+	// ends up in the token.
+	for in, want := range map[string]string{"bad\x15good\r": "good", "one two\x17three\r": "one three", "ab\x1b[Dc\r": "abc", "a\x1a\x0cb\r": "ab", "pat-\xc3\xa9\x7f\r": "pat-", "x\x1bOAy\r": "xy"} {
 		got, err := ReadHiddenLine(strings.NewReader(in))
 		require.NoError(t, err, "%q", in)
 		require.Equal(t, want, got, "%q", in)

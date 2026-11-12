@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -48,6 +49,9 @@ func (a *app) login(args []string) error {
 			line, err = a.env.ReadSecret()
 			if errors.Is(err, ErrCancelled) {
 				return usage("login cancelled; nothing was stored")
+			}
+			if err != nil && !errors.Is(err, io.EOF) {
+				return fmt.Errorf("the token could not be read: %w", err)
 			}
 			if line = strings.TrimSpace(line); line == "" {
 				return usage("no token was entered; nothing was stored")
