@@ -88,3 +88,45 @@ func TestStartGuideIsServedTheSameToEveryone(t *testing.T) {
 	h.ServeHTTP(miss, httptest.NewRequest("GET", "https://drop.example.com/nope", nil))
 	require.Contains(t, miss.Body.String(), "/start.md")
 }
+
+// From the branch review: start.md describes only what the CLI does.
+
+// Step 1 is local: `dropshelf version` asks the last instance the CLI knew, which can be slow or
+// fail and read as "not installed".
+func TestStartGuideChecksTheCLIWithoutTheNetwork(t *testing.T) {
+	g := startGuide(t, "v1.4.2", true)
+	require.Contains(t, g, "`dropshelf --version`")
+	require.NotContains(t, g, "`dropshelf version`")
+}
+
+// The upgrade step stops the agent only on a failed check; any other refusal (a newer CLI from
+// another instance's line, no signing key yet, a package manager's install) is told to the member
+// and the setup goes on, and a downgrade is never forced.
+func TestStartGuideTreatsOnlyAFailedCheckInTheUpgradeAsAStop(t *testing.T) {
+	g := startGuide(t, "v1.4.2", true)
+	require.Contains(t, g, "dropshelf upgrade --instance https://drop.example.com")
+	require.Contains(t, g, "signature or checksum")
+	require.Contains(t, g, "Never add `--yes`")
+	require.Contains(t, g, "go on to step 5")
+}
+
+// A development build names no release line, so upgrade would refuse it: the step is not there.
+func TestStartGuideForADevelopmentBuildSkipsTheUpgrade(t *testing.T) {
+	g := startGuide(t, "dev", true)
+	require.NotContains(t, g, "dropshelf upgrade --instance")
+}
+
+// The type guide needs a type outside a linked folder.
+func TestStartGuideNamesAGuideThatRuns(t *testing.T) {
+	g := startGuide(t, "v1.4.2", true)
+	require.Contains(t, g, "`dropshelf guide <type>`")
+	require.NotContains(t, g, "`dropshelf guide`,")
+}
+
+// The member runs the token login in their own terminal, where ~/.local/bin may not be on the PATH.
+func TestStartGuideGivesTheMemberTheFullPath(t *testing.T) {
+	for _, oauth := range []bool{true, false} {
+		g := startGuide(t, "v1.4.2", oauth)
+		require.Contains(t, g, "with the full path to `dropshelf`", oauth)
+	}
+}

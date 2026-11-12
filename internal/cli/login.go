@@ -40,7 +40,16 @@ func (a *app) login(args []string) error {
 	}
 	var cred *Credentials
 	if *withToken {
-		line, err := a.input().ReadString('\n')
+		var line string
+		if a.env.IsTerminal {
+			// A person at a terminal is told what the command waits for, and the token is not shown.
+			a.note("Paste your personal access token and press Enter. It is not shown as you type.")
+		}
+		if a.env.IsTerminal && a.env.ReadSecret != nil {
+			line, err = a.env.ReadSecret()
+		} else {
+			line, err = a.input().ReadString('\n')
+		}
 		line = strings.TrimSpace(line)
 		if line == "" {
 			if err != nil {

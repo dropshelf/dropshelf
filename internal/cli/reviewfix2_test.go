@@ -94,3 +94,27 @@ func TestAssetsSubcommandAfterFlags(t *testing.T) {
 	require.NotContains(t, e.out.String(), `"A1"`)
 	require.Equal(t, ExitUsage, e.run("assets", "-d", "board", "frobnicate"))
 }
+
+// At a terminal, login --token says what it waits for and reads the token without showing it: a
+// member typing it into their own terminal, as start.md asks, must not face a silent prompt they
+// may take for a hang, or see the token on screen (agent onboarding review).
+func TestTokenLoginAtATerminalPromptsAndHidesTheToken(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.terminal = true
+	read := false
+	e.secret = func() (string, error) { read = true; return "pat-alice", nil }
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.True(t, read, "the token was read without echo")
+	require.Contains(t, e.err.String(), "Paste your personal access token and press Enter")
+}
+
+// Piped, it stays silent and reads stdin, as scripts and CI use it.
+func TestTokenLoginFromAPipeReadsStdinWithoutAPrompt(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.stdin = "pat-alice\n"
+	e.secret = func() (string, error) { t.Fatal("not a terminal: stdin is read"); return "", nil }
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.NotContains(t, e.err.String(), "Paste your personal access token")
+}

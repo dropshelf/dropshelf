@@ -1,14 +1,18 @@
 import type { ReactNode } from 'react'
+import { cn } from '../ui/cn'
 import CopyButton from '../ui/CopyButton'
 
 // The pieces both setups in the Connect dialog are built from: a numbered step, and a line to paste
 // with a copy button.
 
-/** Command is one line to paste into a terminal, with a copy button that names what it copies. */
-export function Command({ text, label }: { text: string; label: string }) {
+/**
+ * Command is one line to paste, with a copy button that names what it copies. A terminal command
+ * stays on one line and scrolls; wrap is for a sentence, which is read whole before it is pasted.
+ */
+export function Command({ text, label, wrap = false }: { text: string; label: string; wrap?: boolean }) {
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-code px-3 py-2 font-mono text-xs leading-5 text-code-fg">
+      <pre className={cn('min-w-0 flex-1 rounded-md bg-code px-3 py-2 font-mono text-xs leading-5 text-code-fg', wrap ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto')}>
         <code>{text}</code>
       </pre>
       <CopyButton text={text} label={label} />

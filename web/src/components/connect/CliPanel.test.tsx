@@ -43,3 +43,17 @@ test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s
   expect(screen.getByRole('link', { name: /releases/i })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases')
   expect(screen.getByText('dropshelf login https://drop.example.com --token')).toBeInTheDocument()
 })
+
+// From the branch review: the CLI asks for the token, and the line for the agent is read whole.
+test('without OAuth the member pastes the token when the login asks for it', () => {
+  renderApp(<CliPanel instance={inst(false)} />)
+  expect(screen.getByText(/paste the token when it asks, never into the chat/i)).toBeInTheDocument()
+})
+
+test('the line for the agent wraps, so it reads whole; commands stay on one line', async () => {
+  renderApp(<CliPanel instance={inst(true)} />)
+  const line = 'Fetch https://drop.example.com/start.md with curl and follow it to set me up on dropshelf.'
+  expect(screen.getByText(line).closest('pre')).toHaveClass('whitespace-pre-wrap')
+  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
+  expect(screen.getByText('dropshelf login https://drop.example.com').closest('pre')).not.toHaveClass('whitespace-pre-wrap')
+})

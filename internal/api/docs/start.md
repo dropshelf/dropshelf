@@ -26,7 +26,7 @@ archive. Later upgrades are checked against the project's signature as well.
 
 ## 1. Check for the CLI
 
-Run `dropshelf version`. If it prints a version, the CLI is installed: go to step 4.
+Run `dropshelf --version`. If it prints a version, the CLI is installed: go to step 4.
 
 ## 2. Install on macOS or Linux
 
@@ -98,6 +98,7 @@ Windows). There is one Windows build, `windows_amd64`; it runs on x64 and on Arm
    `dropshelf.exe`.
 
 ## 4. Upgrade to the newest patch
+{{- if .Released}}
 
 Bring the CLI to the newest release of this instance's line. This one checks the project's
 signature:
@@ -106,9 +107,15 @@ signature:
 dropshelf upgrade --instance {{.BaseURL}}
 ```
 
-It needs no sign-in. "already" in its answer means the CLI is the newest of the line. If it refuses
-because this build trusts no release signing key, or says it does nothing in CI, that is not a
-failure: go on to step 5.
+It needs no sign-in. "already" in its answer means the CLI is the newest of the line. Only a failed
+signature or checksum check is a reason to stop. Any other refusal is not a failure: tell the member
+what it said and go on to step 5. That covers a CLI newer than this instance's line (it may serve
+another instance), a build that trusts no release signing key yet, a CLI a package manager
+installed, and CI. Never add `--yes`: it would install an older CLI over the member's.
+{{- else}}
+
+Skip this step: a development build has no release line to upgrade to. Go on to step 5.
+{{- end}}
 
 ## 5. Sign in
 {{- if .OAuth}}
@@ -123,17 +130,21 @@ URL: show it to the member and ask them to open it if no browser opened.
 
 On a remote machine (over SSH, in a container or a cloud workspace) the browser cannot reach the
 CLI, so use a token instead: ask the member to create one at {{.BaseURL}}/tokens, then to run
-`dropshelf login {{.BaseURL}} --token` in their own terminal and type the token at its prompt.
+`dropshelf login {{.BaseURL}} --token` in their own terminal on that machine and paste the token when
+it asks; it is not shown as they type. If `dropshelf` is not on their PATH, give them the command
+with the full path to `dropshelf`.
 {{- else}}
 
 This instance signs the CLI in with a personal access token. Ask the member to create one at
-{{.BaseURL}}/tokens, then to run this in their own terminal and type the token at its prompt:
+{{.BaseURL}}/tokens, then to run this in their own terminal and paste the token when it asks; it is
+not shown as they type:
 
 ```
 dropshelf login {{.BaseURL}} --token
 ```
 
-Wait for them to say it is done. The token never goes through the chat.
+If `dropshelf` is not on their PATH, give them the command with the full path to `dropshelf`. Wait
+for them to say it is done. The token never goes through the chat.
 {{- end}}
 
 ## 6. Check it
@@ -146,4 +157,5 @@ It names the member and {{.BaseURL}}. If it does, tell the member dropshelf is s
 
 ## 7. Next
 
-To learn how to use it, read `dropshelf --help`, `dropshelf guide`, and {{.BaseURL}}/docs/agents.md.
+To learn how to use it, read `dropshelf --help`, then `dropshelf types` and `dropshelf guide <type>`
+for the kind of drop you are making, and {{.BaseURL}}/docs/agents.md.

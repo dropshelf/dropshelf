@@ -32,6 +32,8 @@ type tenv struct {
 	version  string       // the build's version; "test" when empty
 	// executable is the path the running CLI was started from, for upgrade.
 	executable string
+	// secret reads a line without echo, as a terminal does for a token; nil leaves Env's unset.
+	secret func() (string, error)
 }
 
 func newTEnv(t *testing.T) *tenv {
@@ -59,7 +61,7 @@ func (e *tenv) run(args ...string) int {
 	return Run(context.Background(), Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
 		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
 		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http,
-		Executable: func() (string, error) { return e.executable, nil }}, args)
+		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret}, args)
 }
 
 func (e *tenv) buildVersion() string {

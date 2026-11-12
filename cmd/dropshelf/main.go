@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -21,8 +22,16 @@ func main() {
 	dir, _ := os.Getwd()
 	env := cli.Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Dir: dir, Getenv: os.Getenv,
 		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
-		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable}
+		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable,
+		ReadSecret: readSecret}
 	os.Exit(cli.Run(ctx, env, os.Args[1:]))
+}
+
+// readSecret reads a line from the terminal without echo, then ends the line the typing did not.
+func readSecret() (string, error) {
+	b, err := term.ReadPassword(int(os.Stdin.Fd()))
+	_, _ = fmt.Fprintln(os.Stderr)
+	return string(b), err
 }
 
 // openBrowser opens a URL in the person's browser.

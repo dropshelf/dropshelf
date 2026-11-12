@@ -34,7 +34,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
   const paste = (
     <>
       <p>Paste this into your agent: Claude Code, Codex, or any agent that can run commands in a terminal.</p>
-      <Command text={line} label="Copy the line for your agent" />
+      <Command text={line} label="Copy the line for your agent" wrap />
     </>
   )
   return (
@@ -59,7 +59,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
           </Step>
           <Step n={2}>{paste}</Step>
           <Step n={3}>
-            <p>When your agent asks, run the login command it gives you in your own terminal and type the token there, never into the chat.</p>
+            <p>When your agent asks, run the login command it gives you in your own terminal and paste the token when it asks, never into the chat.</p>
           </Step>
         </ol>
       )}
@@ -83,7 +83,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
               , unpack it and put <code>dropshelf</code> on your PATH. On macOS, a downloaded file is quarantined; lift that with:
             </p>
             <Command text="xattr -d com.apple.quarantine dropshelf" label="Copy the macOS command" />
-            <p>{oauth ? 'Then sign in:' : 'Then sign in with your token, typed at the prompt:'}</p>
+            <p>{oauth ? 'Then sign in:' : 'Then sign in, and paste your token when it asks:'}</p>
             <Command text={login} label="Copy the login command" />
           </div>
         )}
