@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -133,6 +134,38 @@ func (s *Store) Put(ctx context.Context, key string, r io.Reader, size int64, op
 		return fmt.Errorf("s3: put %s: %w", key, err)
 	}
 	return nil
+}
+
+// Copy is one CopyObject inside the bucket. The metadata is replaced rather than copied, so the
+// destination takes the content type it is given. A key escapes per segment in the copy source.
+func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions) error {
+	if err := blob.ValidateKey(from); err != nil {
+		return err
+	}
+	if err := blob.ValidateKey(to); err != nil {
+		return err
+	}
+	in := &s3.CopyObjectInput{Bucket: aws.String(s.bucket), Key: aws.String(s.full(to)),
+		CopySource: aws.String(s.bucket + "/" + escapeKey(s.full(from))), MetadataDirective: types.MetadataDirectiveReplace}
+	if opts.ContentType != "" {
+		in.ContentType = aws.String(opts.ContentType)
+	}
+	if _, err := s.c.CopyObject(ctx, in); err != nil {
+		if isNotFound(err) {
+			return blob.ErrNotFound
+		}
+		return fmt.Errorf("s3: copy %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
+// escapeKey URL-escapes each segment of a key and keeps the slashes, which is what CopySource takes.
+func escapeKey(key string) string {
+	parts := strings.Split(key, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
 }
 
 // Health answers only for a bucket that exists and that this client may read. HeadBucket is the one

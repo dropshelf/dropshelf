@@ -1117,10 +1117,11 @@ func (f failingBlob) Put(context.Context, string, io.Reader, int64, blob.PutOpti
 func (f failingBlob) Get(context.Context, string, blob.GetOptions) (*blob.Object, error) {
 	return nil, f.err
 }
-func (f failingBlob) Head(context.Context, string) (*blob.Info, error)          { return nil, f.err }
-func (f failingBlob) Delete(context.Context, []string) error                    { return f.err }
-func (f failingBlob) List(context.Context, string, func(blob.Info) error) error { return f.err }
-func (f failingBlob) Health(context.Context) error                              { return f.err }
+func (f failingBlob) Head(context.Context, string) (*blob.Info, error)            { return nil, f.err }
+func (f failingBlob) Delete(context.Context, []string) error                      { return f.err }
+func (f failingBlob) List(context.Context, string, func(blob.Info) error) error   { return f.err }
+func (f failingBlob) Health(context.Context) error                                { return f.err }
+func (f failingBlob) Copy(context.Context, string, string, blob.PutOptions) error { return f.err }
 
 // TestServeBrandedErrorAnswers pins that a visitor never meets a bare browser error string on a drop
 // host. Every answer here is a person who followed a link, so every one of them is a page from

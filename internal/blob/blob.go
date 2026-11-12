@@ -44,6 +44,11 @@ type Store interface {
 	Put(ctx context.Context, key string, r io.Reader, size int64, opts PutOptions) error
 	Get(ctx context.Context, key string, opts GetOptions) (*Object, error)
 	Head(ctx context.Context, key string) (*Info, error)
+	// Copy writes the object at from to the key to inside the same store, without the bytes passing
+	// through this process where the backend can copy on its own side, and gives the copy the content
+	// type in opts (design 2026-11-11 section 6.5). An existing destination is replaced. A missing
+	// source is ErrNotFound and leaves no destination.
+	Copy(ctx context.Context, from, to string, opts PutOptions) error
 	Delete(ctx context.Context, keys []string) error
 	List(ctx context.Context, prefix string, fn func(Info) error) error
 	// Health establishes that the container the objects live in is there and answers this client. It

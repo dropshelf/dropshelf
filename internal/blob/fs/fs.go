@@ -179,6 +179,28 @@ func (f *FS) Health(ctx context.Context) error {
 	return nil
 }
 
+// Copy reads the source object and writes it through Put, so the destination appears whole or not
+// at all, as every write here does.
+func (f *FS) Copy(ctx context.Context, from, to string, opts blob.PutOptions) error {
+	obj, _, err := f.paths(from)
+	if err != nil {
+		return err
+	}
+	src, err := os.Open(obj)
+	if errors.Is(err, fs.ErrNotExist) {
+		return blob.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	st, err := src.Stat()
+	if err != nil {
+		return err
+	}
+	return f.Put(ctx, to, src, st.Size(), opts)
+}
+
 func (f *FS) Head(ctx context.Context, key string) (*blob.Info, error) {
 	info, _, err := f.stat(key)
 	return info, err

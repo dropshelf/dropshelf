@@ -57,6 +57,41 @@ func Run(t *testing.T, open Opener) {
 		require.False(t, h.ModTime.IsZero())
 	})
 
+	t.Run("Copy", func(t *testing.T) {
+		s := open(t)
+		put(t, s, "drops/a/1/page", "<p>one</p>", "text/plain")
+		require.NoError(t, s.Copy(ctx, "drops/a/1/page", "drops/a/2/page.html", blob.PutOptions{ContentType: "text/html; charset=utf-8"}))
+		o, err := s.Get(ctx, "drops/a/2/page.html", blob.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "<p>one</p>", readAll(t, o))
+		h, err := s.Head(ctx, "drops/a/2/page.html")
+		require.NoError(t, err)
+		require.Equal(t, int64(10), h.Size)
+		require.Equal(t, "text/html; charset=utf-8", h.ContentType, "the copy takes the content type it is given")
+		src, err := s.Head(ctx, "drops/a/1/page")
+		require.NoError(t, err)
+		require.Equal(t, "text/plain", src.ContentType, "the source is left as it was")
+	})
+
+	t.Run("CopyMissing", func(t *testing.T) {
+		s := open(t)
+		err := s.Copy(ctx, "missing/key", "drops/x/y", blob.PutOptions{ContentType: "text/plain"})
+		require.ErrorIs(t, err, blob.ErrNotFound)
+		_, err = s.Head(ctx, "drops/x/y")
+		require.ErrorIs(t, err, blob.ErrNotFound, "a failed copy leaves no destination")
+	})
+
+	t.Run("CopyOverwrites", func(t *testing.T) {
+		s := open(t)
+		put(t, s, "src", "new", "text/plain")
+		put(t, s, "dst", "old and longer", "text/css")
+		require.NoError(t, s.Copy(ctx, "src", "dst", blob.PutOptions{ContentType: "text/plain"}))
+		o, err := s.Get(ctx, "dst", blob.GetOptions{})
+		require.NoError(t, err)
+		require.Equal(t, "new", readAll(t, o))
+		require.Equal(t, "text/plain", o.ContentType)
+	})
+
 	t.Run("Overwrite", func(t *testing.T) {
 		s := open(t)
 		put(t, s, "k", "one", "text/plain")

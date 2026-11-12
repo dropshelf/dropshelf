@@ -12,6 +12,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore"
 	"github.com/Azure/azure-sdk-for-go/sdk/azidentity"
@@ -172,6 +173,57 @@ func (s *Store) Head(ctx context.Context, key string) (*blob.Info, error) {
 	}
 	return &blob.Info{Key: key, Size: deref(p.ContentLength), ContentType: deref(p.ContentType),
 		ETag: strings.Trim(string(deref(p.ETag)), `"`), ModTime: deref(p.LastModified)}, nil
+}
+
+// copyPoll is how often Copy asks whether the service has finished a copy.
+var copyPoll = 100 * time.Millisecond
+
+// Copy starts the service's asynchronous copy inside the account and waits for it. The synchronous
+// Copy From URL would need its source authorised separately and stops at 256 MiB, which a version's
+// largest file may pass. The content type is set once the copy has landed.
+func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions) error {
+	if err := blob.ValidateKey(from); err != nil {
+		return err
+	}
+	if err := blob.ValidateKey(to); err != nil {
+		return err
+	}
+	src := s.c.NewBlobClient(s.full(from))
+	if _, err := src.GetProperties(ctx, nil); notFound(err) {
+		return blob.ErrNotFound
+	} else if err != nil {
+		return fmt.Errorf("azure: copy %s: %w", from, err)
+	}
+	dst := s.c.NewBlobClient(s.full(to))
+	if _, err := dst.StartCopyFromURL(ctx, src.URL(), nil); err != nil {
+		if notFound(err) {
+			return blob.ErrNotFound
+		}
+		return fmt.Errorf("azure: copy %s to %s: %w", from, to, err)
+	}
+	for {
+		p, err := dst.GetProperties(ctx, nil)
+		if err != nil {
+			return fmt.Errorf("azure: copy %s to %s: %w", from, to, err)
+		}
+		st := deref(p.CopyStatus)
+		if st == azblobblob.CopyStatusTypeSuccess {
+			break
+		}
+		if st != azblobblob.CopyStatusTypePending && st != "" {
+			return fmt.Errorf("azure: copy %s to %s ended %s: %s", from, to, st, deref(p.CopyStatusDescription))
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(copyPoll):
+		}
+	}
+	ct := opts.ContentType
+	if _, err := dst.SetHTTPHeaders(ctx, azblobblob.HTTPHeaders{BlobContentType: &ct}, nil); err != nil {
+		return fmt.Errorf("azure: copy %s to %s: content type: %w", from, to, err)
+	}
+	return nil
 }
 
 func (s *Store) Delete(ctx context.Context, keys []string) error {

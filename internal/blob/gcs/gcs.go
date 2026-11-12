@@ -151,6 +151,25 @@ func (s *Store) Get(ctx context.Context, key string, opts blob.GetOptions) (*blo
 		ETag: strconv.FormatInt(a.Generation, 10), ModTime: a.LastModified}, Body: rd}, nil
 }
 
+// Copy is one server-side rewrite inside the bucket, with the content type set on the copy.
+func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions) error {
+	if err := blob.ValidateKey(from); err != nil {
+		return err
+	}
+	if err := blob.ValidateKey(to); err != nil {
+		return err
+	}
+	c := s.b.Object(s.full(to)).CopierFrom(s.b.Object(s.full(from)))
+	c.ContentType = opts.ContentType
+	if _, err := c.Run(ctx); err != nil {
+		if errors.Is(err, storage.ErrObjectNotExist) {
+			return blob.ErrNotFound
+		}
+		return fmt.Errorf("gcs: copy %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
 func (s *Store) Head(ctx context.Context, key string) (*blob.Info, error) {
 	if err := blob.ValidateKey(key); err != nil {
 		return nil, err
