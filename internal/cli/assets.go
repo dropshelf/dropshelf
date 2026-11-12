@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -69,19 +70,44 @@ func (a *app) assetSource() (*client.Client, string, []client.Asset, error) {
 	return c, d.URL, list, err
 }
 
-// saveAsset writes one asset's bytes, from the drop's own host, to path.
-func (a *app) saveAsset(c *client.Client, dropURL string, x client.Asset, path string) error {
+// saveAsset writes one asset's bytes, from the drop's own host, to path: into a temporary file beside
+// it first, so a failed download leaves nothing behind. With replace false, an existing path is kept
+// and the save fails.
+func (a *app) saveAsset(c *client.Client, dropURL string, x client.Asset, path string, replace bool) error {
+	if !replace {
+		if _, err := os.Lstat(path); err == nil {
+			return failure("%s already exists; name another path with -o", path)
+		}
+	}
 	rc, err := c.AssetBytes(a.ctx, dropURL, x.URL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rc.Close() }()
-	f, err := os.Create(path)
+	f, err := os.CreateTemp(filepath.Dir(path), ".dropshelf-download-*")
 	if err != nil {
 		return err
 	}
-	_, err = io.Copy(f, rc)
-	return errors.Join(err, f.Close())
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if _, err := io.Copy(f, rc); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if replace {
+		return os.Rename(tmp, path)
+	}
+	// A link fails when the path appeared meanwhile, where a rename would replace it.
+	if err := os.Link(tmp, path); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return failure("%s already exists; name another path with -o", path)
+		}
+		return err
+	}
+	return nil
 }
 
 func (a *app) abs(p string) string {
@@ -93,7 +119,7 @@ func (a *app) abs(p string) string {
 
 func (a *app) assetsGet(args []string) error {
 	fs := a.flags("assets get")
-	out := fs.String("o", "", "where to write it; the asset's name when omitted, - for stdout")
+	out := fs.String("o", "", "where to write it; <id>-<name> in this folder when omitted, - for stdout")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -120,9 +146,9 @@ func (a *app) assetsGet(args []string) error {
 		}
 		path := *out
 		if path == "" {
-			path = filepath.Base(x.Name)
+			path = x.ID + "-" + filepath.Base(x.Name)
 		}
-		if err := a.saveAsset(c, dropURL, x, a.abs(path)); err != nil {
+		if err := a.saveAsset(c, dropURL, x, a.abs(path), false); err != nil {
 			return err
 		}
 		return a.out(map[string]any{"id": x.ID, "path": a.abs(path)}, "Wrote "+path+".")
@@ -132,9 +158,12 @@ func (a *app) assetsGet(args []string) error {
 
 func (a *app) assetsPull(args []string) error {
 	fs := a.flags("assets pull")
-	out := fs.String("o", "assets", "the folder to write into")
+	out := fs.String("o", "", "the folder to write into, outside the site's folder so a push does not publish it")
 	if _, err := parse(fs, args); err != nil {
 		return err
+	}
+	if *out == "" {
+		return usage("assets pull needs -o DIR, a folder outside the site's folder, so the next push does not publish the assets")
 	}
 	c, dropURL, list, err := a.assetSource()
 	if err != nil {
@@ -147,7 +176,7 @@ func (a *app) assetsPull(args []string) error {
 	for _, x := range list {
 		// The id first, so two assets with one name do not overwrite each other.
 		name := x.ID + "-" + filepath.Base(x.Name)
-		if err := a.saveAsset(c, dropURL, x, filepath.Join(dir, name)); err != nil {
+		if err := a.saveAsset(c, dropURL, x, filepath.Join(dir, name), true); err != nil {
 			return fmt.Errorf("%s: %w", x.ID, err)
 		}
 	}
@@ -171,10 +200,15 @@ func (a *app) assetsRm(args []string) error {
 	if err != nil {
 		return err
 	}
+	var deleted []string
 	for _, id := range pos {
 		if err := c.DeleteAsset(a.ctx, slug, id); err != nil {
+			if len(deleted) > 0 {
+				a.note("Deleted %s before this stop.", strings.Join(deleted, ", "))
+			}
 			return fmt.Errorf("%s: %w", id, err)
 		}
+		deleted = append(deleted, id)
 	}
 	return a.out(map[string]any{"deleted": pos}, fmt.Sprintf("Deleted %d assets.", len(pos)))
 }

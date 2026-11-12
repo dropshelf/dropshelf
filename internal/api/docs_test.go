@@ -241,7 +241,8 @@ func TestEveryDiscoveryPathIsServed(t *testing.T) {
 func TestTheAgentsGuideTeachesTheCLIAndTheBackup(t *testing.T) {
 	b, err := os.ReadFile("docs/agents.md")
 	require.NoError(t, err)
-	for _, want := range []string{"dropshelf push", "dropshelf pull", "--note", "dropshelf db export --all", "base="} {
+	for _, want := range []string{"dropshelf push", "dropshelf pull", "--note", "dropshelf db export --all", "base=", "--theirs"} {
 		require.Contains(t, string(b), want)
 	}
+	require.NotContains(t, string(b), "-o backup/", "a backup inside the site's folder would be published by the next push")
 }

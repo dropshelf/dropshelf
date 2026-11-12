@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -243,13 +245,17 @@ func (c *Client) AssetBytes(ctx context.Context, dropURL, assetURL string) (io.R
 	if err != nil {
 		return nil, err
 	}
-	u := base.ResolveReference(ref)
-	if u.Host != base.Host {
-		return nil, fmt.Errorf("the asset's address %q is not on the drop's host", assetURL)
+	// Only a path under the drop's assets, so the token goes to nothing else the drop serves.
+	if ref.IsAbs() || ref.Host != "" || !strings.HasPrefix(ref.Path, "/_dropshelf/assets/") || path.Clean(ref.Path) != ref.Path {
+		return nil, fmt.Errorf("the asset's address %q is not under the drop's /_dropshelf/assets/", assetURL)
 	}
+	u := base.ResolveReference(ref)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
 	}
 	if c.Token != nil {
 		tok, err := c.Token(ctx)
@@ -260,9 +266,16 @@ func (c *Client) AssetBytes(ctx context.Context, dropURL, assetURL string) (io.R
 			req.Header.Set("Authorization", "Bearer "+tok)
 		}
 	}
-	res, err := c.http().Do(req)
+	// A redirect is not followed: it could carry the token somewhere else.
+	hc := *c.http()
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := hc.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if res.StatusCode >= 300 && res.StatusCode < 400 {
+		_ = res.Body.Close()
+		return nil, fmt.Errorf("the drop's host answered %s for the asset; a redirect is not followed", res.Status)
 	}
 	if res.StatusCode != http.StatusOK {
 		defer func() { _ = res.Body.Close() }()

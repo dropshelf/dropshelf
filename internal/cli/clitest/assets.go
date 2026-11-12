@@ -3,14 +3,18 @@ package clitest
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// Asset is one uploaded asset on the fake.
+// Asset is one uploaded asset on the fake. URL replaces the listed address; Redirect makes the drop
+// host answer with a redirect there; Truncate makes it promise more bytes than it sends.
 type Asset struct {
 	ID, Name, Type, By string
 	Bytes              []byte
+	URL, Redirect      string
+	Truncate           bool
 }
 
 // AddAsset stores an uploaded asset on slug.
@@ -21,6 +25,13 @@ func (s *Server) AddAsset(slug string, a Asset) {
 		s.assets = map[string][]Asset{}
 	}
 	s.assets[slug] = append(s.assets[slug], a)
+}
+
+// HostAgents is every User-Agent header the drop host saw.
+func (s *Server) HostAgents() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.hostAgents...)
 }
 
 // HostAuth is every Authorization header the drop host saw.
@@ -36,6 +47,7 @@ func (s *Server) routeAssets() {
 	s.Host = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.hostAuth = append(s.hostAuth, r.Header.Get("Authorization"))
+		s.hostAgents = append(s.hostAgents, r.Header.Get("User-Agent"))
 		s.mu.Unlock()
 		if _, ok := s.Member(r); !ok {
 			http.Error(w, "sign in", http.StatusUnauthorized)
@@ -46,11 +58,19 @@ func (s *Server) routeAssets() {
 		defer s.mu.Unlock()
 		for _, list := range s.assets {
 			for _, a := range list {
-				if a.ID == id {
-					w.Header().Set("Content-Type", a.Type)
-					_, _ = w.Write(a.Bytes)
+				if a.ID != id {
+					continue
+				}
+				if a.Redirect != "" {
+					http.Redirect(w, r, a.Redirect, http.StatusFound)
 					return
 				}
+				w.Header().Set("Content-Type", a.Type)
+				if a.Truncate {
+					w.Header().Set("Content-Length", strconv.Itoa(len(a.Bytes)+100))
+				}
+				_, _ = w.Write(a.Bytes)
+				return
 			}
 		}
 		http.NotFound(w, r)
@@ -69,7 +89,11 @@ func (s *Server) routeAssets() {
 		items := []any{}
 		var used int64
 		for _, a := range s.assets[d.Slug] {
-			items = append(items, map[string]any{"id": a.ID, "url": "/_dropshelf/assets/" + a.ID, "name": a.Name, "type": a.Type,
+			u := "/_dropshelf/assets/" + a.ID
+			if a.URL != "" {
+				u = a.URL
+			}
+			items = append(items, map[string]any{"id": a.ID, "url": u, "name": a.Name, "type": a.Type,
 				"size": len(a.Bytes), "createdBy": a.By, "createdAt": Now.Add(-time.Hour)})
 			used += int64(len(a.Bytes))
 		}
@@ -87,6 +111,10 @@ func (s *Server) routeAssets() {
 			if a.ID != r.PathValue("id") {
 				keep = append(keep, a)
 			}
+		}
+		if len(keep) == len(s.assets[d.Slug]) {
+			Problem(w, http.StatusNotFound, "Not found", "No such asset.", nil)
+			return
 		}
 		s.assets[d.Slug] = keep
 		w.WriteHeader(http.StatusNoContent)

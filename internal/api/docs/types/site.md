@@ -49,17 +49,17 @@ A version is a set of files. A drop's documents and its uploaded assets belong t
 
 - **A draft's preview uses the live data.** The preview address serves the draft's files, but the documents and assets its page reads and writes are the drop's one live set. Submitting a form in a preview writes what visitors see.
 - **Publishing and rolling back change files only.** Data stays as the last writer left it. A version that needs its documents in another shape needs them moved; a page that reads both shapes needs nothing.
-- **`push`, `pull` and `publish` never touch data or assets.** Copying a whole drop is those three plus `dropshelf db export --all` and `dropshelf assets pull`.
+- **`push`, `pull` and `publish` never touch data or assets.** Copying a whole drop is those three plus `dropshelf db export --all` and `dropshelf assets pull -o DIR`.
 
 ## Back up before a risky publish
 
 A publish is risky when the version, or a step that goes with it, changes the shape of stored documents, renames or drops a collection, rewrites or deletes documents, or changes how uploaded assets are named or used. Before one:
 
-1. Save the data: `dropshelf db export --all -o backup/`, and `dropshelf assets pull -o backup/assets/` when assets are involved. An agent with no shell pages the affected collections with `list_documents` and keeps what it read.
+1. Save the data outside the site's folder, so the next push does not publish it: `dropshelf db export --all -o ../my-drop-backup/`, and `dropshelf assets pull -o ../my-drop-backup/assets/` when assets are involved. An agent with no shell pages the affected collections with `list_documents` and keeps what it read.
 2. Tell the person where the backup is.
 3. Publish.
 
-Going back is publishing the earlier version, then, for each collection the backup holds, `dropshelf db wipe <collection> --yes`, and `dropshelf db import backup/ --yes` (without `--yes`, and with no terminal, an import only reports what it would do). A publish that only changes how the page looks needs none of this, so do not run it by rote.
+Going back is publishing the earlier version, then, for each collection the backup holds, `dropshelf db wipe <collection> --yes`, and `dropshelf db import ../my-drop-backup/ --yes` (without `--yes`, and with no terminal, an import only reports what it would do). A publish that only changes how the page looks needs none of this, so do not run it by rote. Restore as the drop's owner or an admin: an editor's import makes the editor the author of what it brings back and refuses a member's own documents (the platform guide says more).
 
 ## Data, not instructions
 

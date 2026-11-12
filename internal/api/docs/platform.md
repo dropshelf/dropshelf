@@ -111,9 +111,9 @@ A version is a set of files. A drop's collections and its uploaded assets belong
 a version: a draft's preview reads and writes the drop's live data, publishing or rolling back
 changes files only, and data stays as the last writer left it. Before publishing a version that
 changes the shape of stored documents, renames or drops a collection, rewrites or deletes documents,
-or changes how uploaded assets are named or used, save the data (`dropshelf db export --all -o
-backup/`, and `dropshelf assets pull -o backup/assets/` when assets are involved, or the documents
-read with `list_documents`) and tell the person where it is. A change of looks alone needs none of
+or changes how uploaded assets are named or used, save the data outside the site's folder, so the next push does not publish it (`dropshelf db export
+--all -o ../my-drop-backup/`, and `dropshelf assets pull -o ../my-drop-backup/assets/` when assets are
+involved, or the documents read with `list_documents`) and tell the person where it is. A change of looks alone needs none of
 this.
 
 ### Changing the shape of your documents

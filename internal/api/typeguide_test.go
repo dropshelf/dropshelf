@@ -79,6 +79,7 @@ func TestTheTypeRoutesAreNotSharedCacheable(t *testing.T) {
 
 func TestTheSiteGuideRestoresWithYes(t *testing.T) {
 	body := string(typeGuideFor(t))
-	require.Contains(t, body, "dropshelf db import backup/ --yes")
+	require.Contains(t, body, "dropshelf db import ../my-drop-backup/ --yes")
+	require.NotContains(t, body, "-o backup/", "a backup inside the site's folder would be published by the next push")
 	require.Contains(t, body, "drop database", "the guide says whether this instance enables it")
 }

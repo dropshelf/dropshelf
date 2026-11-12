@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -34,7 +37,7 @@ func TestAssetsListsWithUsage(t *testing.T) {
 func TestAssetsGetSendsTheTokenToTheDropHost(t *testing.T) {
 	s, e := assetsEnv(t)
 	require.Equal(t, ExitOK, e.run("assets", "get", "A1", "-d", "board"), e.err.String())
-	b, err := os.ReadFile(filepath.Join(e.dir, "photo.jpg"))
+	b, err := os.ReadFile(filepath.Join(e.dir, "A1-photo.jpg"))
 	require.NoError(t, err)
 	require.Equal(t, "jpeg-one", string(b))
 	require.Equal(t, []string{"Bearer pat-alice"}, s.HostAuth())
@@ -62,4 +65,71 @@ func TestAssetsOffExits6(t *testing.T) {
 	s, e := assetsEnv(t)
 	s.AssetsOff = true
 	require.Equal(t, ExitFeatureOff, e.run("assets", "-d", "board"))
+}
+
+func TestAssetsPullNeedsAnOutputFolder(t *testing.T) {
+	_, e := assetsEnv(t)
+	require.Equal(t, ExitUsage, e.run("assets", "pull", "-d", "board"))
+	require.Contains(t, e.err.String(), "-o")
+	_, err := os.Stat(filepath.Join(e.dir, "assets"))
+	require.True(t, os.IsNotExist(err), "nothing written into the folder")
+}
+
+func TestAssetsGetDoesNotOverwrite(t *testing.T) {
+	_, e := assetsEnv(t)
+	write(t, e.dir, map[string]string{"A1-photo.jpg": "mine"})
+	require.Equal(t, ExitFailure, e.run("assets", "get", "A1", "-d", "board"))
+	b, err := os.ReadFile(filepath.Join(e.dir, "A1-photo.jpg"))
+	require.NoError(t, err)
+	require.Equal(t, "mine", string(b))
+}
+
+func TestAssetsGetRefusesARedirect(t *testing.T) {
+	s, e := assetsEnv(t)
+	var elsewhere []string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere = append(elsewhere, r.Header.Get("Authorization"))
+		_, _ = w.Write([]byte("other"))
+	}))
+	defer other.Close()
+	s.AddAsset("board", clitest.Asset{ID: "A3", Name: "x.txt", Type: "text/plain", Bytes: []byte("x"), Redirect: other.URL + "/steal"})
+	require.Equal(t, ExitFailure, e.run("assets", "get", "A3", "-d", "board"))
+	require.Empty(t, elsewhere, "the token went nowhere else")
+	_, err := os.Stat(filepath.Join(e.dir, "A3-x.txt"))
+	require.True(t, os.IsNotExist(err))
+}
+
+func TestAssetsGetReadsOnlyTheAssetsPath(t *testing.T) {
+	s, e := assetsEnv(t)
+	s.AddAsset("board", clitest.Asset{ID: "A3", Name: "x.txt", Type: "text/plain", Bytes: []byte("x"), URL: "/index.html"})
+	require.Equal(t, ExitFailure, e.run("assets", "get", "A3", "-d", "board"))
+	require.Len(t, s.HostAuth(), 0, "no request was sent")
+}
+
+func TestAssetsGetSendsTheCLIsUserAgent(t *testing.T) {
+	s, e := assetsEnv(t)
+	require.Equal(t, ExitOK, e.run("assets", "get", "A1", "-o", "-", "-d", "board"), e.err.String())
+	require.Equal(t, "jpeg-one", e.out.String())
+	require.Len(t, s.HostAgents(), 1)
+	require.True(t, strings.HasPrefix(s.HostAgents()[0], "dropshelf-cli/"), s.HostAgents()[0])
+}
+
+func TestAFailedDownloadLeavesNoFile(t *testing.T) {
+	s, e := assetsEnv(t)
+	s.AddAsset("board", clitest.Asset{ID: "A3", Name: "x.txt", Type: "text/plain", Bytes: []byte("half"), Truncate: true})
+	require.Equal(t, ExitFailure, e.run("assets", "get", "A3", "-d", "board"))
+	left, err := os.ReadDir(e.dir)
+	require.NoError(t, err)
+	for _, f := range left {
+		require.NotContains(t, f.Name(), "x.txt", "no partial or temporary file")
+	}
+}
+
+func TestAssetsRmReportsWhatItDeletedBeforeAFailure(t *testing.T) {
+	_, e := assetsEnv(t)
+	require.Equal(t, ExitFailure, e.run("assets", "rm", "A1", "NOPE", "A2", "-d", "board", "--yes"))
+	require.Contains(t, e.err.String(), "Deleted A1 before this stop")
+	require.Equal(t, ExitOK, e.run("assets", "-d", "board", "--json"))
+	require.NotContains(t, e.out.String(), `"A1"`)
+	require.Contains(t, e.out.String(), `"A2"`, "it stopped at the failure")
 }

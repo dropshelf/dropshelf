@@ -450,7 +450,7 @@ func (s *Service) assemble(ctx context.Context, p auth.Principal, drop *store.Dr
 	var gone []string
 	g, gctx := errgroup.WithContext(ctx)
 	g.SetLimit(defaultConcurrency)
-	for path, f := range files {
+	for path, f := range sp.Files {
 		g.Go(func() error {
 			var ct string
 			var err error

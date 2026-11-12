@@ -55,8 +55,9 @@ type Server struct {
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
 	LoseCommitAnswer bool
 
-	assets   map[string][]Asset
-	hostAuth []string
+	assets     map[string][]Asset
+	hostAuth   []string
+	hostAgents []string
 	// Host is the drops' own address; LocalHosts makes drop answers name it as each drop's url.
 	Host       *httptest.Server
 	LocalHosts bool
