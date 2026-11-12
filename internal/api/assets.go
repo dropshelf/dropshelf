@@ -31,7 +31,7 @@ type AssetRepr struct {
 }
 
 // DropAssetsRepr is a page of a drop's files and the drop's usage against its effective caps, for the
-// Files panel (design 2026-10-04 section 19).
+// Assets panel (design 2026-10-04 section 19).
 type DropAssetsRepr struct {
 	Items []AssetRepr    `json:"items"`
 	Next  *string        `json:"next"`
@@ -110,7 +110,7 @@ func (h *handlers) deleteDropAsset(w http.ResponseWriter, r *http.Request) {
 		err = h.Store.Assets().Release(r.Context(), drop.ID, id)
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		WriteProblem(w, r, http.StatusNotFound, "Not found", "No file with this id on this drop.")
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "No asset with this id on this drop.")
 		return
 	}
 	if err != nil {

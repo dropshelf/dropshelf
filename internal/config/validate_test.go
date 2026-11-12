@@ -706,7 +706,7 @@ func TestFilesDefaultsAndValidation(t *testing.T) {
 	require.Equal(t, Bytes(25<<20), d.Platform.Assets.MaxFileBytes)
 	require.Equal(t, Bytes(500<<20), d.Platform.Assets.MaxBytesPerDrop)
 	require.Equal(t, 30, d.Platform.Assets.WritesPerMinutePerMember)
-	require.Equal(t, "DROPSHELF_PLATFORM_FILES_MAX_BYTES_PER_DROP", EnvName("platform", "files", "maxBytesPerDrop"))
+	require.Equal(t, "DROPSHELF_PLATFORM_ASSETS_MAX_BYTES_PER_DROP", EnvName("platform", "assets", "maxBytesPerDrop"))
 
 	c := valid()
 	c.Platform.Assets.MaxFileBytes = Bytes(600 << 20)

@@ -19,7 +19,7 @@ function serve() {
 test('at rest the box says what goes, with Delete… at its right', () => {
   serve()
   renderApp(<DeleteSection drop={drop('demo-sales')} onDeleted={() => {}} />)
-  expect(screen.getByText('This drop, all versions, all its saved data and its uploaded files will be deleted forever.')).toBeInTheDocument()
+  expect(screen.getByText('This drop, all versions, all its saved data and its uploaded assets will be deleted forever.')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Delete…' })).toBeInTheDocument()
 })
 

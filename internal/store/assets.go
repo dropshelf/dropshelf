@@ -41,13 +41,13 @@ type AssetRepo interface {
 	// conditional update that refuses with *QuotaExceeded{Quota: "assets"} when usage + f.Size > maxBytes.
 	Reserve(ctx context.Context, f *Asset, maxBytes int64) error
 	// MarkReady sets a pending row ready with its hash. ErrNotFound when there is no pending row: the
-	// reaper released it, so the upload abandons its object rather than answer for a asset that is gone.
+	// reaper released it, so the upload abandons its object rather than answer for an asset that is gone.
 	MarkReady(ctx context.Context, dropID, id, sha256 string) error
 	// Release deletes the row, pending or ready, and subtracts its size from usage in one
 	// transaction. ErrNotFound when there is no row, so a second release frees nothing.
 	Release(ctx context.Context, dropID, id string) error
 	// ReleasePending is Release for a row that is still pending, and ErrNotFound for any other, so the
-	// reaper sweeping a stale reservation can never take a asset whose upload has just finished.
+	// reaper sweeping a stale reservation can never take an asset whose upload has just finished.
 	ReleasePending(ctx context.Context, dropID, id string) error
 	// Get answers the row whatever its status. ErrNotFound when missing.
 	Get(ctx context.Context, dropID, id string) (*Asset, error)

@@ -72,14 +72,14 @@ test('an asset someone else deleted first leaves the list, with the refusal show
   let gone = false
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
-    if (init?.method === 'DELETE') { gone = true; return new Response(JSON.stringify({ title: 'Not found', detail: 'No file with this id on this drop.', status: 404 }), { status: 404 }) }
+    if (init?.method === 'DELETE') { gone = true; return new Response(JSON.stringify({ title: 'Not found', detail: 'No asset with this id on this drop.', status: 404 }), { status: 404 }) }
     if (url.startsWith('/api/v1/drops/lunch/assets')) return new Response(JSON.stringify({ items: gone ? [] : [file('f1', 'menu.png', 10)], next: null, usage: { usedBytes: 10, maxBytes: 100, maxFileBytes: 10 } }))
     return new Response(JSON.stringify({ id: 'BOB', name: 'Bob' }))
   }))
   renderApp(<AssetsCard drop={drop} />)
   await userEvent.click(await screen.findByRole('button', { name: 'Delete menu.png' }))
   await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete menu.png' })).getByRole('button', { name: 'Delete' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('No file with this id on this drop.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('No asset with this id on this drop.')
   expect(await screen.findByText(/No assets yet/)).toBeInTheDocument()
 })
 

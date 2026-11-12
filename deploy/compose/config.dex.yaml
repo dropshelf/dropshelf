@@ -38,7 +38,7 @@ log:
   level: info
   format: text
 # The development stacks run with the drop database on, so the Q&A demo and the browser suite
-# work, and this dex stack turns file uploads on too for the browser suite; the chart leaves
+# work, and this dex stack turns uploaded assets on too for the browser suite; the chart leaves
 # both off.
 platform:
   db:

@@ -45,7 +45,7 @@ type PlatformConfig struct {
 	WritesPerMinutePerMember int
 	PublicBaseURL            string
 	Version                  string
-	// File uploads (design 2026-10-04 section 14): the switch, its own write rate, the instance
+	// Uploaded assets (design 2026-10-04 section 14): the switch, its own write rate, the instance
 	// defaults package limits answers a drop's limits from (limits.For), and how long one upload's body
 	// may take, the control plane's zip upload timeout. SpoolDir is where a body is written before it
 	// is stored, server.spoolDir; empty is the system's temporary directory.
@@ -101,7 +101,7 @@ type Platform struct {
 type PlatformMetrics interface {
 	PlatformWrite(op, result string)
 	PlatformRefusal(status int)
-	// PlatformAssetBytes counts the bytes of a file upload the platform accepted.
+	// PlatformAssetBytes counts the bytes of an asset upload the platform accepted.
 	PlatformAssetBytes(n int64)
 }
 

@@ -143,7 +143,7 @@ func (m *Metrics) ConnectorInFlight(source string, delta int) {
 	m.connInFlight.WithLabelValues(source).Add(float64(delta))
 }
 
-// PlatformAssetBytes counts the bytes of an accepted file upload (design 2026-10-04 section 19).
+// PlatformAssetBytes counts the bytes of an accepted asset upload (design 2026-10-04 section 19).
 func (m *Metrics) PlatformAssetBytes(n int64) { m.platAssetBytes.Add(float64(n)) }
 func (m *Metrics) PlatformRefusal(status int) {
 	m.platRefusals.WithLabelValues(strconv.Itoa(status)).Inc()

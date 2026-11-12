@@ -34,9 +34,9 @@ func (m *Manifest) Lookup(path string) (FileEntry, bool) {
 
 func DropPrefix(dropID string) string { return "drops/" + dropID + "/" }
 
-// AssetKey is where an uploaded file lives (design 2026-10-04 section 15). Deploy ids are ULIDs, so
-// "_files" cannot collide with a deploy prefix, and the purge's DeleteDropObjects takes it with the drop.
-func AssetKey(dropID, fileID string) string          { return DropPrefix(dropID) + "_assets/" + fileID }
+// AssetKey is where an uploaded asset lives (design 2026-10-04 section 15). Deploy ids are ULIDs, so
+// "_assets" cannot collide with a deploy prefix, and the purge's DeleteDropObjects takes it with the drop.
+func AssetKey(dropID, assetID string) string         { return DropPrefix(dropID) + "_assets/" + assetID }
 func DeployPrefix(dropID, deployID string) string    { return DropPrefix(dropID) + deployID + "/" }
 func ObjectKey(dropID, deployID, path string) string { return DeployPrefix(dropID, deployID) + path }
 func ManifestKey(dropID, deployID string) string {

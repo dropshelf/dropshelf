@@ -277,20 +277,20 @@ func Validate(c *Config) error {
 	if db.MaxImportBytes <= 0 {
 		ve.add("platform.db.maxImportBytes must be positive")
 	}
-	files := c.Platform.Assets
-	if files.MaxFileBytes < 1 {
+	assets := c.Platform.Assets
+	if assets.MaxFileBytes < 1 {
 		ve.add("platform.assets.maxFileBytes must be at least 1 byte")
 	}
-	if files.MaxBytesPerDrop < 1 {
+	if assets.MaxBytesPerDrop < 1 {
 		ve.add("platform.assets.maxBytesPerDrop must be at least 1 byte")
 	}
-	if files.MaxFileBytes > files.MaxBytesPerDrop {
-		ve.add("platform.assets.maxFileBytes must not exceed platform.assets.maxBytesPerDrop, got %s and %s", files.MaxFileBytes, files.MaxBytesPerDrop)
+	if assets.MaxFileBytes > assets.MaxBytesPerDrop {
+		ve.add("platform.assets.maxFileBytes must not exceed platform.assets.maxBytesPerDrop, got %s and %s", assets.MaxFileBytes, assets.MaxBytesPerDrop)
 	}
-	if files.WritesPerMinutePerMember < 1 {
+	if assets.WritesPerMinutePerMember < 1 {
 		ve.add("platform.assets.writesPerMinutePerMember must be at least 1")
 	}
-	if files.Enabled && c.Server.Timeouts.Upload.D() <= 0 {
+	if assets.Enabled && c.Server.Timeouts.Upload.D() <= 0 {
 		// It is the one deadline on a file's body: without it a trickled body holds its reservation
 		// for as long as the connection lives.
 		ve.add("server.timeouts.upload must be positive when platform.assets.enabled is true")

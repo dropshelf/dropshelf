@@ -1,6 +1,6 @@
 package serve
 
-// File uploads (design 2026-10-04 sections 16 and 17). Every visitor who can open a drop can upload,
+// Uploaded assets (design 2026-10-04 sections 16 and 17). Every visitor who can open a drop can upload,
 // and files are served from the drop's own origin, so what is stored is decided with that in mind:
 // the type is sniffed when it would render inline, the name is only ever written into a header
 // through RFC 5987 encoding, and every response is sandboxed.
@@ -193,7 +193,7 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.ContentLength > lim.MaxAssetSize {
 		p.refused(http.StatusRequestEntityTooLarge)
-		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "File too large", "A file on this drop is at most "+strconv.FormatInt(lim.MaxAssetSize, 10)+" bytes.")
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "File too large", "An asset on this drop is at most "+strconv.FormatInt(lim.MaxAssetSize, 10)+" bytes.")
 		return
 	}
 	in, bodyDone := p.deadlines(w, r.Body, r.ContentLength)
@@ -213,11 +213,11 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 			p.refused(http.StatusInsufficientStorage)
 			p.wrote("asset.upload", err)
 			used, uerr := p.Store.Assets().Usage(r.Context(), f.DropID)
-			detail := "This drop's files quota is full."
+			detail := "This drop's assets quota is full."
 			if uerr == nil {
-				detail = "This drop's files use " + strconv.FormatInt(used, 10) + " of " + strconv.FormatInt(lim.MaxAssetBytes, 10) + " bytes, and this file is " + strconv.FormatInt(size, 10) + "."
+				detail = "This drop's assets use " + strconv.FormatInt(used, 10) + " of " + strconv.FormatInt(lim.MaxAssetBytes, 10) + " bytes, and this one is " + strconv.FormatInt(size, 10) + "."
 			}
-			WriteProblem(w, r, http.StatusInsufficientStorage, "Quota full", detail+" Delete files, or ask an admin to raise the drop's limit.")
+			WriteProblem(w, r, http.StatusInsufficientStorage, "Quota full", detail+" Delete assets, or ask an admin to raise the drop's limit.")
 			return
 		}
 		p.storeFailure(w, r, err)
@@ -411,7 +411,7 @@ func (p *Platform) readyAsset(w http.ResponseWriter, r *http.Request) *store.Ass
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
-		WriteProblem(w, r, http.StatusNotFound, "Not found", "No file with this id.")
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "No asset with this id.")
 		return nil
 	}
 	if err != nil {
@@ -557,7 +557,7 @@ func (p *Platform) deleteAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	err := p.Store.Assets().Release(r.Context(), f.DropID, f.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		WriteProblem(w, r, http.StatusNotFound, "Not found", "No file with this id.")
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "No asset with this id.")
 		return
 	}
 	p.wrote("asset.delete", err)

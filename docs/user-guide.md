@@ -396,12 +396,13 @@ drop's owner and its editors resolve change requests but cannot delete other peo
 Deleting a comment also deletes the replies under it. That is the same rule the server applies, so a Delete on screen is
 never one that would be refused. A deleted comment is gone rather than hidden.
 
-When your instance lets drops accept files, the owner, an editor and an admin also see a **Files**
-section on the page: the files the drop's visitors uploaded through its page, with how much room they
-take against the drop's cap and how large one file may be. Each row names the file, who uploaded it,
-its size and when, with **Open**, which opens it on the drop's own address, and **Delete**, which asks
-first in a dialog named "Delete `<file>`". A deleted file frees its room at once, and the drop's pages
-find it gone. Files belong to the drop: a new version keeps them, and they go when the drop does.
+When your instance lets drops accept uploads, the owner, an editor and an admin also see an
+**Uploaded assets** row under Data on the page: the assets the drop's visitors uploaded through its
+page, with how much room they take against the drop's cap and how large one asset may be. Each row
+names the asset, who uploaded it, its size and when, with **Open**, which opens it on the drop's own
+address, and **Delete**, which asks first in a dialog named "Delete `<name>`". A deleted asset frees
+its room at once, and the drop's pages find it gone. Assets belong to the drop: a new version keeps
+them, and they go when the drop does.
 
 ### Company data
 

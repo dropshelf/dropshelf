@@ -85,7 +85,7 @@ func TestLimitsRouteAnswersTheDropsEffectiveLimits(t *testing.T) {
 	f.plat.Cfg.AssetsEnabled = false
 	rr = f.platform("GET", "lunch", "/_dropshelf/limits", "BOB", "", nil)
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.NotContains(t, rr.Body.String(), "files", "a capability that is off is not described")
+	require.NotContains(t, rr.Body.String(), "assets", "a capability that is off is not described")
 }
 
 func TestDatabaseWritesHonourTheDropsDocOverride(t *testing.T) {
@@ -184,7 +184,7 @@ func TestUploadRefusals(t *testing.T) {
 	f.setDropLimits(t, store.DropLimits{MaxAssetBytes: ptr64(int64(len(pngBytes)) + 10)})
 	rr = f.uploadFile(t, "BOB", "x", "image/png", pngBytes)
 	require.Equal(t, http.StatusInsufficientStorage, rr.Code, "the drop is full")
-	require.Contains(t, rr.Body.String(), "files")
+	require.Contains(t, rr.Body.String(), "This drop's assets use")
 	require.Contains(t, rr.Body.String(), strconv.Itoa(len(pngBytes))+" of "+strconv.Itoa(len(pngBytes)+10)+" bytes", "the cap and the usage are named")
 	f.setDropLimits(t, store.DropLimits{})
 

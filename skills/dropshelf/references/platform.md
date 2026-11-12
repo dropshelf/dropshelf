@@ -242,7 +242,7 @@ el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 - `GET` and `HEAD` for pages; any method under `/_dropshelf/`. A request whose `Sec-Fetch-Site` is
   not `same-origin`, a write whose `Origin` is not the drop's, or a write whose body is not
   `application/json`, is refused: the platform is for the drop's own page, never for another drop.
-  There is no CORS on `/_dropshelf/`. Two exceptions: a file upload's body is the file, and opening
+  There is no CORS on `/_dropshelf/`. Two exceptions: an asset upload's body is the file, and opening
   a file's link from another site in a tab is allowed.
 - A visitor who may not see the drop gets a 404 on every route, as for the drop's pages.
 - On a version host (`v3--<name>`) only the drop's owner, editors and admins reach the platform,
