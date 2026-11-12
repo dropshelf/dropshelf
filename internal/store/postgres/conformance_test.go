@@ -3941,4 +3941,11 @@ func testDeployRoot(t *testing.T, open Opener) {
 	d1.PurgedAt = &now
 	require.NoError(t, s.Deploys().Update(ctx, d1))
 	require.Equal(t, d1.ID, root(d2))
+
+	// held_by round-trips through Update.
+	d3.HeldBy = &d1.ID
+	require.NoError(t, s.Deploys().Update(ctx, d3))
+	got, err = s.Deploys().Get(ctx, d3.ID)
+	require.NoError(t, err)
+	require.Equal(t, d1.ID, *got.HeldBy)
 }

@@ -491,6 +491,8 @@ func (s *Service) prepare(req Request) (*os.File, Tree, *Inspection, error) {
 // Create validates, spools, inspects and records a new drop plus its pending deploy, then runs the
 // upload in the background. Errors before the return leave no rows behind.
 func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
+	// A drop's first version is built on nothing (design 2026-11-11 section 6.2).
+	req.Base = ""
 	note, err := CheckNote(req.Note)
 	if err != nil {
 		return nil, err

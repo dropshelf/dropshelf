@@ -20,6 +20,13 @@ func TestCheckNote(t *testing.T) {
 		{strings.Repeat("a", 201), "", false},
 		{"a\nb", "", false},
 		{"a\rb", "", false},
+		{"a\x00b", "", false},
+		{"a\xffb", "", false},
+		{"a\u2028b", "", false},
+		{"a\u2029b", "", false},
+		{"a\u0085b", "", false},
+		{"a\tb", "", false},
+		{"a\vb", "", false},
 	}
 	for _, c := range cases {
 		got, err := CheckNote(c.in)

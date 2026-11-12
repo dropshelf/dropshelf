@@ -117,6 +117,8 @@ CREATE INDEX deploys_drop ON deploys(drop_id, created_at);
 -- The guarantee, not the serialisation: deploys_one_pending already allows one pending deploy per
 -- drop, so this fires only if that property is ever broken.
 CREATE UNIQUE INDEX deploys_drop_version ON deploys(drop_id, version);
+-- base_id references deploys, so a deleted row looks for rows built on it.
+CREATE INDEX deploys_base ON deploys(base_id) WHERE base_id IS NOT NULL;
 
 -- One OAuth sign-in by one member in one MCP client (design 2026-10-03). The id is the authorization
 -- code's jti, so the primary key is what makes a code single-use. The current refresh token is held

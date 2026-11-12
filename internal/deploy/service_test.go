@@ -2426,9 +2426,26 @@ func TestRedeployRefusesABaseThatIsNotAFinishedVersionOfTheDrop(t *testing.T) {
 	b, err := e.create(t, e.user, "base-b", "", zfile{name: "index.html", body: "b"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	for _, base := range []string{b.Deploy.ID, "01NOSUCHDEPLOYNOSUCHDEPLOY"} {
+	failed := &store.Deploy{ID: ulid.Make().String(), DropID: a.Drop.ID, Status: store.DeployFailed, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now}
+	require.NoError(t, e.st.Deploys().Create(context.Background(), failed))
+	for _, base := range []string{b.Deploy.ID, "01NOSUCHDEPLOYNOSUCHDEPLOY", failed.ID} {
 		body, n := zipBody(t, zfile{name: "index.html", body: "c"})
 		_, err = e.svc.Redeploy(context.Background(), a.Drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Base: base})
 		require.ErrorIs(t, err, ErrUnknownBase, "base %s", base)
 	}
+}
+
+// TestCreateRecordsNoBase: a drop's first version is built on nothing, whatever the request says.
+func TestCreateRecordsNoBase(t *testing.T) {
+	e := newEnv(t, 4)
+	other, err := e.create(t, e.user, "other-drop", "", zfile{name: "index.html", body: "o"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	body, n := zipBody(t, zfile{name: "index.html", body: "a"})
+	res, err := e.svc.Create(context.Background(), Request{Type: store.TypeSite, Principal: e.user, Slug: "nobase", Body: body, ContentLength: n, Source: "api", Base: other.Deploy.ID})
+	require.NoError(t, err)
+	e.svc.Wait()
+	d, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Nil(t, d.BaseID)
 }
