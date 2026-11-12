@@ -293,6 +293,18 @@ func (r *deploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy
 	return scanDeploys(rows)
 }
 
+func (r *deploys) ClaimExpiredPlans(ctx context.Context, cutoff, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
+	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
+		WHERE id IN (SELECT id FROM deploys WHERE status = 'planned' AND created_at <= $2
+			AND (lease_until IS NULL OR lease_until < $3)
+			ORDER BY created_at LIMIT $4 FOR UPDATE SKIP LOCKED)
+		RETURNING `+deployCols, ms(leaseUntil), ms(cutoff), ms(now), limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanDeploys(rows)
+}
+
 func (r *deploys) ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]store.Deploy, error) {
 	rows, err := r.q.QueryContext(ctx, `UPDATE deploys SET lease_until = $1
 		WHERE id IN (SELECT id FROM deploys WHERE status = 'pending' AND lease_until IS NOT NULL AND lease_until < $2

@@ -556,6 +556,9 @@ type DeployRepo interface {
 	// renewed by the run that owns the row rather than by a pass that claimed it.
 	RenewLeaseHeld(ctx context.Context, id string, now, until time.Time) (bool, error)
 	ListByDrop(ctx context.Context, dropID string) ([]Deploy, error) // newest first
+	// ClaimExpiredPlans leases planned deploys created at or before cutoff that hold no live lease at
+	// now, oldest first, up to limit, so one reaper closes each (design 2026-11-11 section 6.3).
+	ClaimExpiredPlans(ctx context.Context, cutoff, now, leaseUntil time.Time, limit int) ([]Deploy, error)
 	// ClaimLapsedPending leases pending deploys whose lease_until is before now.
 	ClaimLapsedPending(ctx context.Context, now, leaseUntil time.Time, limit int) ([]Deploy, error)
 	// ClaimUnpurged leases deploys whose status is one of statuses, whose purged_at is null, whose

@@ -81,8 +81,8 @@ type copySource struct {
 
 // storedPlan is a planned deploy's Plan column. Files is the version to be: every path with its
 // hash and size (and the content type of a file already in this deploy's prefix). Sent is the paths
-// whose bytes are in this deploy's prefix; Need the ones still to be sent; From where each other
-// path is copied from.
+// whose bytes came inline with the plan; Need every path whose bytes its writer sends, whether or not
+// they have arrived (a commit checks what has); From where each other path is copied from.
 type storedPlan struct {
 	Files     map[string]FileEntry  `json:"files"`
 	Sent      map[string]bool       `json:"sent,omitempty"`

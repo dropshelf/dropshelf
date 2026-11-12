@@ -153,11 +153,13 @@ type Service struct {
 	// MaxLiveBytesPerUser is the instance's storage quota per member, zero meaning unlimited.
 	// Package limits answers what applies to one member, starting from it.
 	MaxLiveBytesPerUser int64
-	SpoolDir            string
-	Now                 func() time.Time
-	Log                 *slog.Logger
-	Metrics             *obs.Metrics
-	OnChange            func(slug string)
+	// PendingWait is how long a commit waits for its drop's pending slot; zero is ten seconds.
+	PendingWait time.Duration
+	SpoolDir    string
+	Now         func() time.Time
+	Log         *slog.Logger
+	Metrics     *obs.Metrics
+	OnChange    func(slug string)
 	// OnServingChange, when set, is told after a version of a drop starts serving: a deploy going
 	// live or a kept version published, so its queries are re-checked (grants addendum 5).
 	OnServingChange func(dropID string)
@@ -901,11 +903,17 @@ func (s *Service) launch(drop store.Drop, dep store.Deploy, f *os.File, t Tree, 
 		// reported. The spool directory is emptied at startup, which bounds the leak.
 		defer func() { _ = os.Remove(f.Name()) }()
 		defer func() { _ = f.Close() }()
-		s.run(drop, dep, t, insp, isNew, draft, budget)
+		s.run(drop, dep, func(ctx context.Context, limits Limits) (*Manifest, error) {
+			return s.Uploader.Upload(ctx, t, insp, drop.ID, dep.ID, limits)
+		}, isNew, draft, budget)
 	}()
 }
 
-func (s *Service) run(drop store.Drop, dep store.Deploy, t Tree, insp *Inspection, isNew, draft bool, budget int64) {
+// assembler writes a version's objects and manifest under its prefix: the upload of a zip, or the
+// copies and inspection of a committed plan.
+type assembler func(ctx context.Context, limits Limits) (*Manifest, error)
+
+func (s *Service) run(drop store.Drop, dep store.Deploy, assemble assembler, isNew, draft bool, budget int64) {
 	start := s.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), s.RunTimeout)
 	defer cancel()
@@ -916,7 +924,7 @@ func (s *Service) run(drop store.Drop, dep store.Deploy, t Tree, insp *Inspectio
 	stopHeartbeat := s.heartbeat(ctx, cancel, dep.ID)
 	limits := s.Limits
 	limits.QuotaBytes = budget
-	m, err := s.Uploader.Upload(ctx, t, insp, drop.ID, dep.ID, limits)
+	m, err := assemble(ctx, limits)
 	// The lease vouches for work in progress, so it stops before the flip decides the outcome and
 	// long before this function can return: no renewal outlives the goroutine doing the uploading.
 	if lostLease := stopHeartbeat(); lostLease {
@@ -936,6 +944,17 @@ func (s *Service) run(drop store.Drop, dep store.Deploy, t Tree, insp *Inspectio
 	status := store.DeployLive
 	if draft {
 		status = store.DeployReady
+	}
+	var need *NeedError
+	if errors.As(err, &need) {
+		// A copy's source went while the run copied: the plan is open again, asking for those
+		// files (design 2026-11-11 section 6.5). Nothing failed.
+		if rerr := s.reopen(context.WithoutCancel(ctx), dep.ID, need.Paths); rerr == nil {
+			log.Info("plan reopened: copy sources were pruned", "need", need.Paths)
+			return
+		} else {
+			err = fmt.Errorf("%w; and the plan could not be reopened: %v", err, rerr)
+		}
 	}
 	if err != nil {
 		status = store.DeployFailed

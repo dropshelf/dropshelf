@@ -134,7 +134,7 @@ func (r *Reaper) RunOnce(ctx context.Context) error {
 	for _, step := range []struct {
 		name string
 		fn   func(context.Context, time.Time) error
-	}{{"expire", r.expire}, {"purge", r.purge}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"assets", r.stalePendingAssets}, {"notifications", r.readNotifications}} {
+	}{{"expire", r.expire}, {"purge", r.purge}, {"plans", r.expiredPlans}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"assets", r.stalePendingAssets}, {"notifications", r.readNotifications}} {
 		if err := step.fn(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.name, err))
 			if r.Metrics != nil {
@@ -377,6 +377,35 @@ func (r *Reaper) deleteRows(ctx context.Context, dropID string) (bool, error) {
 }
 
 // janitor is step 3: lapsed pending deploys become failed, and failed deploys lose their objects.
+// expiredPlans closes the plans nobody committed within deploy.PlanTTL (design 2026-11-11 section
+// 6.3): each becomes failed, and a drop the plan created goes with it, freeing the name. It runs
+// before the janitor, whose purge pass removes the plan's objects in the same tick.
+func (r *Reaper) expiredPlans(ctx context.Context, now time.Time) error {
+	plans, err := r.Store.Deploys().ClaimExpiredPlans(ctx, now.Add(-deploy.PlanTTL), now, now.Add(r.leaseTTL()), r.batch())
+	if err != nil {
+		return err
+	}
+	var errs []error
+	done := 0
+	for i := range plans {
+		d := &plans[i]
+		err := deploy.ClosePlan(ctx, r.Store, d, deploy.PlanIsNew(d), "The plan expired before it was committed.", now)
+		if errors.Is(err, deploy.ErrNotPlanned) {
+			continue // committed or abandoned since the claim
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("plan %s: %w", d.ID, err))
+			continue
+		}
+		done++
+		if s, err := r.Store.Drops().Get(ctx, d.DropID); err == nil {
+			r.changed(s.Slug)
+		}
+	}
+	r.processed("plans_expired", done)
+	return errors.Join(errs...)
+}
+
 func (r *Reaper) janitor(ctx context.Context, now time.Time) error {
 	var errs []error
 	lapsed, err := r.Store.Deploys().ClaimLapsedPending(ctx, now, now.Add(r.leaseTTL()), r.batch())

@@ -1180,3 +1180,58 @@ func TestARunOfPushesInsideTheGraceKeepsAnotherWritersOnlyDraft(t *testing.T) {
 	require.NoError(t, p.r.RunOnce(context.Background()))
 	require.False(t, p.purged(t, only), "another writer's only draft outlives a burst of pushes")
 }
+
+// planned makes an open plan on s, created at, with one inline object stored.
+func (e *env) planned(t *testing.T, s *store.Drop, id string, at time.Time, isNew bool) *store.Deploy {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, e.bl.Put(ctx, deploy.ObjectKey(s.ID, id, "index.html"), strings.NewReader("x"), 1, blob.PutOptions{}))
+	plan := `{"files":{},"expiresAt":"` + at.Add(deploy.PlanTTL).Format(time.RFC3339Nano) + `"`
+	if isNew {
+		plan += `,"new":true`
+	}
+	d := &store.Deploy{ID: id, DropID: s.ID, Status: store.DeployPlanned, Source: "cli", CreatedBy: "U", CreatedAt: at, Plan: []byte(plan + "}")}
+	require.NoError(t, e.st.Deploys().Create(ctx, d))
+	return d
+}
+
+func (e *env) object(t *testing.T, key string) bool {
+	t.Helper()
+	_, err := e.bl.Head(context.Background(), key)
+	return err == nil
+}
+
+func TestAnExpiredPlanIsFailedAndItsObjectsRemoved(t *testing.T) {
+	e := newEnv(t)
+	future := e.now.Add(time.Hour)
+	s := e.drop(t, "plans", &future)
+	live := &store.Deploy{ID: "LIVE", DropID: s.ID, Status: store.DeployLive, Source: "api", CreatedBy: "U", CreatedAt: e.now.Add(-time.Hour)}
+	require.NoError(t, e.st.Deploys().Create(context.Background(), live))
+	e.serving(t, s, live)
+	old := e.planned(t, s, "OLD", e.now.Add(-deploy.PlanTTL-time.Second), false)
+	open := e.planned(t, s, "OPEN", e.now.Add(-time.Minute), false)
+
+	require.NoError(t, e.r.RunOnce(context.Background()))
+	d, err := e.st.Deploys().Get(context.Background(), old.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, d.Status)
+	require.Equal(t, "The plan expired before it was committed.", d.Error)
+	require.False(t, e.object(t, deploy.ObjectKey(s.ID, old.ID, "index.html")), "its objects are removed")
+	d, err = e.st.Deploys().Get(context.Background(), open.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployPlanned, d.Status, "a plan inside its ten minutes stays open")
+	require.True(t, e.object(t, deploy.ObjectKey(s.ID, open.ID, "index.html")))
+	got, err := e.st.Drops().Get(context.Background(), s.ID)
+	require.NoError(t, err)
+	require.Nil(t, got.DeletedAt, "a drop with a live version is not touched")
+}
+
+func TestAnExpiredPlanOnANewDropDeletesTheDrop(t *testing.T) {
+	e := newEnv(t)
+	future := e.now.Add(time.Hour)
+	s := e.drop(t, "newplan", &future)
+	e.planned(t, s, "FIRST", e.now.Add(-deploy.PlanTTL-time.Second), true)
+	require.NoError(t, e.r.RunOnce(context.Background()))
+	_, err := e.st.Drops().GetBySlug(context.Background(), "newplan")
+	require.ErrorIs(t, err, store.ErrNotFound, "the name is free again")
+}
