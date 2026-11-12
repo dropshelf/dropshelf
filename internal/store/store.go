@@ -673,6 +673,11 @@ type UploadTicket struct {
 	ExpiresAt  time.Time
 	UsedAt     *time.Time
 	CreatedAt  time.Time
+	// Type, BaseID and Note are what the admitted upload is made with (design 2026-11-11 section
+	// 6.9): the type of a new drop, the version an existing drop's upload is built on, its note.
+	Type   string
+	BaseID *string
+	Note   string
 }
 
 type UploadTicketRepo interface {

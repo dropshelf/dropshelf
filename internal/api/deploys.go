@@ -65,6 +65,12 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 					s := h.repr(r).drop(r.Context(), drop)
 					repr.Drop = &s
 				}
+				if d.HeldBy != nil && h.Deploys != nil {
+					if _, moved, err := h.Deploys.Publishable(r.Context(), drop, d); err == nil && moved != nil {
+						held := liveMovedRepr(moved)
+						repr.Held = &held
+					}
+				}
 			case !errors.Is(err, store.ErrNotFound):
 				// A store that cannot answer is a fault, not "this deploy has no drop". Omitting the
 				// field under a 200 would tell the CLI a deploy went live with nowhere to visit.

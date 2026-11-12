@@ -482,6 +482,9 @@ components:
                     type:
                         - string
                         - "null"
+                held:
+                    $ref: '#/components/schemas/LiveMoved'
+                    description: Present on a version asked to go live and kept as a draft because something was published after it was started, while that is still so.
                 id:
                     description: ULID.
                     type: string
@@ -1181,6 +1184,64 @@ components:
                 - platform
                 - mcp
                 - features
+            type: object
+        LiveMoved:
+            properties:
+                changed:
+                    items:
+                        properties:
+                            change:
+                                enum:
+                                    - added
+                                    - modified
+                                    - removed
+                                type: string
+                            path:
+                                description: A file's path.
+                                type: string
+                        required:
+                            - path
+                            - change
+                        type: object
+                    type: array
+                live:
+                    properties:
+                        at:
+                            description: When it finished.
+                            format: date-time
+                            type: string
+                        by:
+                            description: The member who made it.
+                            type: string
+                        deploy:
+                            description: The live version's id.
+                            type: string
+                        note:
+                            description: Its note, when it has one.
+                            type: string
+                        version:
+                            type: integer
+                    required:
+                        - deploy
+                        - version
+                        - by
+                        - at
+                    type: object
+                root:
+                    description: The published version the refused one was started from.
+                    type: string
+                rootGone:
+                    description: The root's files are no longer kept, so nothing could be compared; changed and yours are empty.
+                    type: boolean
+                yours:
+                    items:
+                        description: A path the refused version changed against its root.
+                        type: string
+                    type: array
+            required:
+                - live
+                - changed
+                - yours
             type: object
         Me:
             properties:
@@ -2017,11 +2078,21 @@ components:
             type: object
         UploadTicketCreate:
             properties:
+                base:
+                    description: 'For an existing drop with a live version: required, the version the upload is built on.'
+                    type: string
+                note:
+                    description: One line on what the upload changes; the version carries it.
+                    maxLength: 200
+                    type: string
                 retention:
                     description: 'For a new drop: whole days as Nd, or forever. Defaults to the instance default.'
                     type: string
                 slug:
                     description: The drop to create, or an existing site of yours to upload a new version of.
+                    type: string
+                type:
+                    description: 'For a new drop: its type; site when omitted.'
                     type: string
                 visibility:
                     description: 'For a new drop: public (default), restricted, or private.'
@@ -2074,6 +2145,9 @@ components:
             allOf:
                 - $ref: '#/components/schemas/Deploy'
                 - properties:
+                    base:
+                        description: The version this one was built on. Absent for a drop's first version.
+                        type: string
                     createdBy:
                         $ref: '#/components/schemas/Owner'
                     live:
@@ -2081,9 +2155,15 @@ components:
                     previewUrl:
                         description: This version's own address, v<version>--<slug> under the base domain. The owner, an editor or an admin who opens it is served this version there; the drop's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label.
                         type: string
+                    publishable:
+                        description: 'Whether publishVersion would make it live now without force: a version that was live before always is; a draft is when the version it was started from is still live, or holds the live one''s files.'
+                        type: boolean
                     purged:
                         description: The objects are gone; the row stays as history and the version cannot be previewed or published.
                         type: boolean
+                    root:
+                        description: 'The published version under this one: itself when it is or was live, otherwise the first such version reached through base. Absent when there is none.'
+                        type: string
                   required:
                     - createdBy
                     - purged
@@ -4915,6 +4995,12 @@ paths:
                   schema:
                     maxLength: 200
                     type: string
+                - description: 'Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read.'
+                  in: query
+                  name: base
+                  required: false
+                  schema:
+                    type: string
             requestBody:
                 content:
                     application/zip:
@@ -5002,6 +5088,12 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: Optional. true publishes a draft even though something was published after it was started, replacing that.
+                  in: query
+                  name: force
+                  required: false
+                  schema:
+                    type: boolean
             responses:
                 "200":
                     content:
@@ -5032,7 +5124,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Already live, not a version (pending or failed), a deploy in progress, or the drop changed while publishing.
+                    description: Already live, not a version (pending or failed), a deploy in progress, the drop changed while publishing, or, titled Live version moved on with the members of LiveMoved, something was published after this draft was started.
                 "410":
                     content:
                         application/problem+json:

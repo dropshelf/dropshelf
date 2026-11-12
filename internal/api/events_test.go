@@ -311,7 +311,7 @@ func TestPublishVersionEventNamesTheDeployAndItsVersion(t *testing.T) {
 	got = events(buf)
 	require.Len(t, got, 1)
 	require.Equal(t, "drop.publish", got[0]["event"])
-	require.Equal(t, map[string]any{"type": "site", "deploy": first, "version": float64(1)}, got[0]["details"])
+	require.Equal(t, map[string]any{"type": "site", "deploy": first, "version": float64(1), "root": first}, got[0]["details"], "a version that was live is its own root")
 
 	// A refused publish writes nothing, so it says nothing: one already live, an id that does not
 	// exist, and a deploy of a drop the caller does not name.

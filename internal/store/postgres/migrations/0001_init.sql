@@ -178,6 +178,11 @@ CREATE TABLE upload_tickets (
   token_hash  TEXT NOT NULL UNIQUE,
   slug        TEXT NOT NULL,
   drop_id     TEXT REFERENCES drops(id) ON DELETE CASCADE,
+  -- type, base_id and note are what the upload the ticket admits is made with (design 2026-11-11
+  -- section 6.9): the drop type for a new drop, the version an existing drop's upload is built on.
+  type        TEXT NOT NULL DEFAULT 'site',
+  base_id     TEXT,
+  note        TEXT NOT NULL DEFAULT '',
   retention   TEXT NOT NULL,
   visibility  TEXT NOT NULL,
   source      TEXT NOT NULL,

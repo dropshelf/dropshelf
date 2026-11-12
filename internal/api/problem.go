@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/dropshelf/dropshelf/internal/admin"
 	"github.com/dropshelf/dropshelf/internal/auth"
@@ -52,6 +53,22 @@ func WriteDropsProblem(w http.ResponseWriter, r *http.Request, status int, title
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(Problem{Type: "about:blank", Title: title, Status: status, Detail: detail, Instance: r.URL.Path, Drops: drops})
+}
+
+// WriteProblemWith is WriteProblem with members of its own beside the standard ones (RFC 9457
+// section 3.2), for a refusal a client acts on rather than only shows.
+func WriteProblemWith(w http.ResponseWriter, r *http.Request, status int, title, detail string, extra map[string]any) {
+	body := map[string]any{"type": "about:blank", "title": title, "status": status, "instance": r.URL.Path}
+	if detail != "" {
+		body["detail"] = detail
+	}
+	for k, v := range extra {
+		body[k] = v
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // MapError converts domain errors to HTTP status, title and detail. Every detail here is either a
@@ -149,6 +166,11 @@ func MapError(err error) (int, string, string) {
 }
 
 func writeErr(w http.ResponseWriter, r *http.Request, err error) {
+	var moved *deploy.LiveMovedError
+	if errors.As(err, &moved) {
+		WriteProblemWith(w, r, http.StatusConflict, "Live version moved on", moved.Error(), liveMovedExtra(moved))
+		return
+	}
 	status, title, detail := MapError(err)
 	if status == http.StatusInternalServerError {
 		detail = ""
@@ -193,4 +215,54 @@ func WriteMCPChallenge(w http.ResponseWriter, r *http.Request, oauth bool, metad
 		detail = "The bearer token is invalid, expired or revoked. " + detail
 	}
 	WriteProblem(w, r, http.StatusUnauthorized, "Unauthorized", detail)
+}
+
+// LiveMovedRepr is what a refused publish says (design 2026-11-11 section 6.6): the live version, who
+// made it, when and its note; the published version the refused one was started from; the paths
+// changed since, and the paths the refused version changed itself. It is the problem's own members
+// on a 409, and DeployRepr.held on a version kept as a draft.
+type LiveMovedRepr struct {
+	Live     LiveVersionRepr `json:"live"`
+	Root     string          `json:"root,omitempty"`
+	Changed  []ChangeRepr    `json:"changed"`
+	Yours    []string        `json:"yours"`
+	RootGone bool            `json:"rootGone,omitempty"`
+}
+
+type LiveVersionRepr struct {
+	Deploy  string    `json:"deploy"`
+	Version int       `json:"version"`
+	By      string    `json:"by"`
+	At      time.Time `json:"at"`
+	Note    string    `json:"note,omitempty"`
+}
+
+type ChangeRepr struct {
+	Path   string `json:"path"`
+	Change string `json:"change"`
+}
+
+func liveMovedRepr(e *deploy.LiveMovedError) LiveMovedRepr {
+	at := e.Live.CreatedAt
+	if e.Live.FinishedAt != nil {
+		at = *e.Live.FinishedAt
+	}
+	out := LiveMovedRepr{Live: LiveVersionRepr{Deploy: e.Live.ID, Version: e.Live.Version, By: e.Live.CreatedBy, At: at, Note: e.Live.Note},
+		Root: e.RootID, Changed: make([]ChangeRepr, 0, len(e.Changed)), Yours: append([]string{}, e.Yours...), RootGone: e.RootGone}
+	for _, c := range e.Changed {
+		out.Changed = append(out.Changed, ChangeRepr{Path: c.Path, Change: c.Change})
+	}
+	return out
+}
+
+func liveMovedExtra(e *deploy.LiveMovedError) map[string]any {
+	r := liveMovedRepr(e)
+	extra := map[string]any{"live": r.Live, "changed": r.Changed, "yours": r.Yours}
+	if r.Root != "" {
+		extra["root"] = r.Root
+	}
+	if r.RootGone {
+		extra["rootGone"] = true
+	}
+	return extra
 }

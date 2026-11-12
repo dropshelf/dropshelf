@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/retention"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -138,8 +139,11 @@ type DeployRepr struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
 	// Note is one line on what the version changes (design 2026-11-11 section 6.10).
-	Note string    `json:"note,omitempty"`
-	Drop *DropRepr `json:"drop,omitempty"`
+	Note string `json:"note,omitempty"`
+	// Held says, for a version asked to go live and kept as a draft, what was published since it was
+	// started; absent once it could be published again (design 2026-11-11 section 6.3).
+	Held *LiveMovedRepr `json:"held,omitempty"`
+	Drop *DropRepr      `json:"drop,omitempty"`
 }
 
 // SocialRepr is what a drop says about reactions: the counts everyone who can see the drop sees, and
@@ -271,7 +275,9 @@ func deployRepr(d *store.Deploy) *DeployRepr {
 // forgetting to pass it: newReprBuilder takes it, so a handler that renders a drop has to say who is
 // looking.
 type reprBuilder struct {
-	st         store.Store
+	st store.Store
+	// deploys answers what a version could do now (Publishable); nil where no service is wired.
+	deploys    *deploy.Service
 	dropURL    func(string) string
 	previewURL func(slug string, version int) string
 	viewerID   string
@@ -299,7 +305,9 @@ func newReprBuilder(st store.Store, dropURL func(string) string, previewURL func
 // repr is the builder for this request: the store, the drop URL function, the caller, who is the
 // viewer every social block is answered for, and the logger a degraded rendering reports through.
 func (h *handlers) repr(r *http.Request) *reprBuilder {
-	return newReprBuilder(h.Store, h.DropURL, h.PreviewURL, principal(r).UserID, h.logger())
+	b := newReprBuilder(h.Store, h.DropURL, h.PreviewURL, principal(r).UserID, h.logger())
+	b.deploys = h.Deploys
+	return b
 }
 
 // loadUsers reads the users these ids name that the builder has not read yet, in one query, so an

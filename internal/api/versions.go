@@ -11,10 +11,15 @@ import (
 // objects are gone, whether it is the live one, and where to preview it when it can be.
 type VersionRepr struct {
 	DeployRepr
-	CreatedBy  OwnerRepr `json:"createdBy"`
-	Purged     bool      `json:"purged"`
-	Live       bool      `json:"live"`
-	PreviewURL string    `json:"previewUrl,omitempty"`
+	// Base is the version this one was built on, Root the published version under it, and
+	// Publishable whether a publish would go through now without force (design 2026-11-11 section 6.6).
+	Base        *string   `json:"base,omitempty"`
+	Root        *string   `json:"root,omitempty"`
+	Publishable bool      `json:"publishable"`
+	CreatedBy   OwnerRepr `json:"createdBy"`
+	Purged      bool      `json:"purged"`
+	Live        bool      `json:"live"`
+	PreviewURL  string    `json:"previewUrl,omitempty"`
 }
 
 // previewable reports whether a deploy has objects an editor can look at. A purged one has none,
@@ -29,7 +34,18 @@ func previewable(d *store.Deploy) bool {
 
 func (b *reprBuilder) version(ctx context.Context, drop *store.Drop, d *store.Deploy) VersionRepr {
 	v := VersionRepr{DeployRepr: *deployRepr(d), CreatedBy: b.owner(ctx, d.CreatedBy), Purged: d.PurgedAt != nil,
-		Live: drop.CurrentDeployID != nil && *drop.CurrentDeployID == d.ID}
+		Live: drop.CurrentDeployID != nil && *drop.CurrentDeployID == d.ID, Base: d.BaseID}
+	if root, err := b.st.Deploys().Root(ctx, d.ID); err == nil && root != nil {
+		v.Root = &root.ID
+	}
+	if b.deploys != nil {
+		ok, moved, err := b.deploys.Publishable(ctx, drop, d)
+		v.Publishable = err == nil && ok
+		if moved != nil && d.HeldBy != nil {
+			held := liveMovedRepr(moved)
+			v.Held = &held
+		}
+	}
 	if previewable(d) {
 		// A version has an address of its own, "v<n>--<slug>.<baseDomain>". The drop's own address is
 		// deliberately not it: that one always serves the live version, so nothing an editor opens
@@ -101,11 +117,24 @@ func (h *handlers) publishVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, store.ErrNotFound)
 		return
 	}
-	if err := h.Deploys.Publish(r.Context(), principal(r), drop, target.ID, false); err != nil {
+	force := r.URL.Query().Get("force") == "true"
+	root, err := h.Store.Deploys().Root(r.Context(), target.ID)
+	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	h.dropEvent(r, "drop.publish", drop, drop.Slug, map[string]any{"deploy": target.ID, "version": target.Version})
+	if err := h.Deploys.Publish(r.Context(), principal(r), drop, target.ID, force); err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	detail := map[string]any{"deploy": target.ID, "version": target.Version}
+	if root != nil {
+		detail["root"] = root.ID
+	}
+	if force {
+		detail["force"] = true
+	}
+	h.dropEvent(r, "drop.publish", drop, drop.Slug, detail)
 	// By id, not by slug, for the reason patchDrop reads it that way: the answer has to describe the
 	// drop this request changed, and a slug is only that drop's name for as long as the row lives.
 	fresh, err := h.Store.Drops().Get(r.Context(), drop.ID)

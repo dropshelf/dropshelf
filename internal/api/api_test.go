@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,10 +156,55 @@ func (f *fixture) principalLike(t *testing.T, from, id, email string) *auth.Prin
 type call struct {
 	method, path, user, body, contentType string
 	noOrigin                              bool
+	// noBase leaves an upload of a new version, or a ticket for one, without the base the fixture
+	// otherwise fills in from the drop's live version (design 2026-11-11 section 6.9).
+	noBase bool
 }
+
+// withBase names the drop's live version as the base of a new version's upload or ticket that names
+// none, as every client now has to, so a test about something else need not.
+func (f *fixture) withBase(t *testing.T, c call) call {
+	t.Helper()
+	if c.noBase || c.method != "POST" {
+		return c
+	}
+	live := func(slug string) string {
+		d, err := f.st.Drops().GetBySlug(context.Background(), slug)
+		if err != nil || d.CurrentDeployID == nil {
+			return ""
+		}
+		return *d.CurrentDeployID
+	}
+	if m := redeployPath.FindStringSubmatch(c.path); m != nil && !strings.Contains(c.path, "base=") {
+		if id := live(m[1]); id != "" {
+			sep := "?"
+			if strings.Contains(c.path, "?") {
+				sep = "&"
+			}
+			c.path += sep + "base=" + id
+		}
+		return c
+	}
+	if c.path == "/api/v1/upload-tickets" && c.body != "" && !strings.Contains(c.body, `"base"`) {
+		var b map[string]any
+		if json.Unmarshal([]byte(c.body), &b) == nil {
+			if slug, _ := b["slug"].(string); slug != "" {
+				if id := live(slug); id != "" {
+					b["base"] = id
+					out, _ := json.Marshal(b)
+					c.body = string(out)
+				}
+			}
+		}
+	}
+	return c
+}
+
+var redeployPath = regexp.MustCompile(`^/api/v1/drops/([^/?]+)/deploys(\?|$)`)
 
 func (f *fixture) do(t *testing.T, c call) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
+	c = f.withBase(t, c)
 	var body io.Reader
 	if c.body != "" {
 		body = bytes.NewReader([]byte(c.body))
@@ -186,6 +232,7 @@ func (f *fixture) do(t *testing.T, c call) (*httptest.ResponseRecorder, map[stri
 // does not carry.
 func (f *fixture) doWithHeaders(t *testing.T, c call, hdr map[string]string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
+	c = f.withBase(t, c)
 	var body io.Reader
 	if c.body != "" {
 		body = bytes.NewReader([]byte(c.body))

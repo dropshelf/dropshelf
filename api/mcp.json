@@ -38,6 +38,10 @@
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "base": {
+            "description": "for an existing drop: the version id your files are built on, the live one from get_drop or list_versions",
+            "type": "string"
+          },
           "retention": {
             "description": "for a new drop: whole days as Nd, or forever; the instance default when omitted",
             "type": "string"
@@ -299,6 +303,86 @@
                           }
                         ],
                         "description": "When it became live or failed."
+                      },
+                      "held": {
+                        "properties": {
+                          "changed": {
+                            "items": {
+                              "properties": {
+                                "change": {
+                                  "enum": [
+                                    "added",
+                                    "modified",
+                                    "removed"
+                                  ],
+                                  "type": "string"
+                                },
+                                "path": {
+                                  "description": "A file's path.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "change"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "live": {
+                            "properties": {
+                              "at": {
+                                "description": "When it finished.",
+                                "format": "date-time",
+                                "type": "string"
+                              },
+                              "by": {
+                                "description": "The member who made it.",
+                                "type": "string"
+                              },
+                              "deploy": {
+                                "description": "The live version's id.",
+                                "type": "string"
+                              },
+                              "note": {
+                                "description": "Its note, when it has one.",
+                                "type": "string"
+                              },
+                              "version": {
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "deploy",
+                              "version",
+                              "by",
+                              "at"
+                            ],
+                            "type": "object"
+                          },
+                          "root": {
+                            "description": "The published version the refused one was started from.",
+                            "type": "string"
+                          },
+                          "rootGone": {
+                            "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                            "type": "boolean"
+                          },
+                          "yours": {
+                            "items": {
+                              "description": "A path the refused version changed against its root.",
+                              "type": "string"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "live",
+                          "changed",
+                          "yours"
+                        ],
+                        "type": "object"
                       },
                       "id": {
                         "description": "ULID.",
@@ -645,6 +729,86 @@
                               }
                             ],
                             "description": "When it became live or failed."
+                          },
+                          "held": {
+                            "properties": {
+                              "changed": {
+                                "items": {
+                                  "properties": {
+                                    "change": {
+                                      "enum": [
+                                        "added",
+                                        "modified",
+                                        "removed"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "path": {
+                                      "description": "A file's path.",
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path",
+                                    "change"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "live": {
+                                "properties": {
+                                  "at": {
+                                    "description": "When it finished.",
+                                    "format": "date-time",
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "description": "The member who made it.",
+                                    "type": "string"
+                                  },
+                                  "deploy": {
+                                    "description": "The live version's id.",
+                                    "type": "string"
+                                  },
+                                  "note": {
+                                    "description": "Its note, when it has one.",
+                                    "type": "string"
+                                  },
+                                  "version": {
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "deploy",
+                                  "version",
+                                  "by",
+                                  "at"
+                                ],
+                                "type": "object"
+                              },
+                              "root": {
+                                "description": "The published version the refused one was started from.",
+                                "type": "string"
+                              },
+                              "rootGone": {
+                                "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                                "type": "boolean"
+                              },
+                              "yours": {
+                                "items": {
+                                  "description": "A path the refused version changed against its root.",
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "live",
+                              "changed",
+                              "yours"
+                            ],
+                            "type": "object"
                           },
                           "id": {
                             "description": "ULID.",
@@ -1038,6 +1202,86 @@
                     ],
                     "description": "When it became live or failed."
                   },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
+                  },
                   "id": {
                     "description": "ULID.",
                     "type": "string"
@@ -1348,6 +1592,86 @@
                       }
                     ],
                     "description": "When it became live or failed."
+                  },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
                   },
                   "id": {
                     "description": "ULID.",
@@ -1961,6 +2285,86 @@
                           ],
                           "description": "When it became live or failed."
                         },
+                        "held": {
+                          "properties": {
+                            "changed": {
+                              "items": {
+                                "properties": {
+                                  "change": {
+                                    "enum": [
+                                      "added",
+                                      "modified",
+                                      "removed"
+                                    ],
+                                    "type": "string"
+                                  },
+                                  "path": {
+                                    "description": "A file's path.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "path",
+                                  "change"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "live": {
+                              "properties": {
+                                "at": {
+                                  "description": "When it finished.",
+                                  "format": "date-time",
+                                  "type": "string"
+                                },
+                                "by": {
+                                  "description": "The member who made it.",
+                                  "type": "string"
+                                },
+                                "deploy": {
+                                  "description": "The live version's id.",
+                                  "type": "string"
+                                },
+                                "note": {
+                                  "description": "Its note, when it has one.",
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "deploy",
+                                "version",
+                                "by",
+                                "at"
+                              ],
+                              "type": "object"
+                            },
+                            "root": {
+                              "description": "The published version the refused one was started from.",
+                              "type": "string"
+                            },
+                            "rootGone": {
+                              "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                              "type": "boolean"
+                            },
+                            "yours": {
+                              "items": {
+                                "description": "A path the refused version changed against its root.",
+                                "type": "string"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "live",
+                            "changed",
+                            "yours"
+                          ],
+                          "type": "object"
+                        },
                         "id": {
                           "description": "ULID.",
                           "type": "string"
@@ -2460,6 +2864,86 @@
                     ],
                     "description": "When it became live or failed."
                   },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
+                  },
                   "id": {
                     "description": "ULID.",
                     "type": "string"
@@ -2783,6 +3267,86 @@
                       }
                     ],
                     "description": "When it became live or failed."
+                  },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
                   },
                   "id": {
                     "description": "ULID.",
@@ -3239,6 +3803,86 @@
                     ],
                     "description": "When it became live or failed."
                   },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
+                  },
                   "id": {
                     "description": "ULID.",
                     "type": "string"
@@ -3530,6 +4174,86 @@
                       }
                     ],
                     "description": "When it became live or failed."
+                  },
+                  "held": {
+                    "properties": {
+                      "changed": {
+                        "items": {
+                          "properties": {
+                            "change": {
+                              "enum": [
+                                "added",
+                                "modified",
+                                "removed"
+                              ],
+                              "type": "string"
+                            },
+                            "path": {
+                              "description": "A file's path.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "path",
+                            "change"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "live": {
+                        "properties": {
+                          "at": {
+                            "description": "When it finished.",
+                            "format": "date-time",
+                            "type": "string"
+                          },
+                          "by": {
+                            "description": "The member who made it.",
+                            "type": "string"
+                          },
+                          "deploy": {
+                            "description": "The live version's id.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "Its note, when it has one.",
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "deploy",
+                          "version",
+                          "by",
+                          "at"
+                        ],
+                        "type": "object"
+                      },
+                      "root": {
+                        "description": "The published version the refused one was started from.",
+                        "type": "string"
+                      },
+                      "rootGone": {
+                        "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty.",
+                        "type": "boolean"
+                      },
+                      "yours": {
+                        "items": {
+                          "description": "A path the refused version changed against its root.",
+                          "type": "string"
+                        },
+                        "type": "array"
+                      }
+                    },
+                    "required": [
+                      "live",
+                      "changed",
+                      "yours"
+                    ],
+                    "type": "object"
                   },
                   "id": {
                     "description": "ULID.",

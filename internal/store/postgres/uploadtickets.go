@@ -10,11 +10,12 @@ import (
 
 type uploadTickets struct{ q querier }
 
-const uploadTicketCols = "id, user_id, token_hash, slug, drop_id, retention, visibility, source, expires_at, used_at, created_at"
+const uploadTicketCols = "id, user_id, token_hash, slug, drop_id, retention, visibility, source, expires_at, used_at, created_at, type, base_id, note"
 
 func (r *uploadTickets) Create(ctx context.Context, t *store.UploadTicket) error {
-	_, err := r.q.ExecContext(ctx, `INSERT INTO upload_tickets (`+uploadTicketCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-		t.ID, t.UserID, t.TokenHash, t.Slug, nullStrPtr(t.DropID), t.Retention, t.Visibility, t.Source, ms(t.ExpiresAt), msPtr(t.UsedAt), ms(t.CreatedAt))
+	_, err := r.q.ExecContext(ctx, `INSERT INTO upload_tickets (`+uploadTicketCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+		t.ID, t.UserID, t.TokenHash, t.Slug, nullStrPtr(t.DropID), t.Retention, t.Visibility, t.Source, ms(t.ExpiresAt), msPtr(t.UsedAt), ms(t.CreatedAt),
+		ticketType(t.Type), nullStrPtr(t.BaseID), t.Note)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -24,11 +25,12 @@ func (r *uploadTickets) Create(ctx context.Context, t *store.UploadTicket) error
 func (r *uploadTickets) Redeem(ctx context.Context, hash string, now time.Time) (*store.UploadTicket, error) {
 	var t store.UploadTicket
 	var used sql.NullTime
-	var dropID sql.NullString
+	var dropID, baseID sql.NullString
 	err := r.q.QueryRowContext(ctx, `UPDATE upload_tickets SET used_at = $2
 WHERE token_hash = $1 AND used_at IS NULL AND expires_at > $2
 RETURNING `+uploadTicketCols, hash, ms(now)).
-		Scan(&t.ID, &t.UserID, &t.TokenHash, &t.Slug, &dropID, &t.Retention, &t.Visibility, &t.Source, &t.ExpiresAt, &used, &t.CreatedAt)
+		Scan(&t.ID, &t.UserID, &t.TokenHash, &t.Slug, &dropID, &t.Retention, &t.Visibility, &t.Source, &t.ExpiresAt, &used, &t.CreatedAt,
+			&t.Type, &baseID, &t.Note)
 	if err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
@@ -36,6 +38,9 @@ RETURNING `+uploadTicketCols, hash, ms(now)).
 	t.UsedAt = timePtr(used)
 	if dropID.Valid {
 		t.DropID = &dropID.String
+	}
+	if baseID.Valid {
+		t.BaseID = &baseID.String
 	}
 	return &t, nil
 }
@@ -64,4 +69,12 @@ func (r *uploadTickets) DeleteExpired(ctx context.Context, cutoff time.Time, lim
 	}
 	n, err := res.RowsAffected()
 	return int(n), err
+}
+
+// ticketType is the type a ticket's upload is made with, site when none was named.
+func ticketType(t string) string {
+	if t == "" {
+		return store.TypeSite
+	}
+	return t
 }

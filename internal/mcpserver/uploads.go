@@ -2,7 +2,9 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"strconv"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -15,6 +17,7 @@ type createUploadIn struct {
 	Slug       string `json:"slug" jsonschema:"the drop to create, or an existing site you may edit (as its owner, an editor or an admin) to upload a new version of"`
 	Retention  string `json:"retention,omitempty" jsonschema:"for a new drop: whole days as Nd, or forever; the instance default when omitted"`
 	Visibility string `json:"visibility,omitempty" jsonschema:"for a new drop: public, restricted or private; public when omitted"`
+	Base       string `json:"base,omitempty" jsonschema:"for an existing drop: the version id your files are built on, the live one from get_drop or list_versions"`
 }
 
 // uploadTicketOutput is create_upload's answer. It carries the ticket and, because a host may show
@@ -54,8 +57,13 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 			return nil, nil, err
 		}
 		hdr := outer(req.Extra)
+		base := in.Base
+		if base == "" {
+			// Until the agent names its base, the upload is built on what is live now.
+			base = s.liveVersion(ctx, hdr, tok, in.Slug)
+		}
 		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/upload-tickets",
-			jsonBody(map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility}), "application/json")
+			jsonBody(map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": base}), "application/json")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -84,4 +92,29 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 			ticket.Slug, ticket.ExpiresAt.Format("15:04:05 MST"), command, next)
 		return ok(summary, out), out, nil
 	})
+}
+
+// liveVersion answers the id of the drop's live version, or "" when there is none or the drop cannot
+// be read: the API then answers for itself.
+func (s *server) liveVersion(ctx context.Context, hdr http.Header, tok, slug string) string {
+	if slug == "" {
+		return ""
+	}
+	res, err := s.c.do(ctx, hdr, tok, "GET", dropPath(slug), nil, "")
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return ""
+	}
+	var d struct {
+		CurrentDeploy *struct {
+			ID string `json:"id"`
+		} `json:"currentDeploy"`
+	}
+	if json.NewDecoder(res.Body).Decode(&d) != nil || d.CurrentDeploy == nil {
+		return ""
+	}
+	return d.CurrentDeploy.ID
 }

@@ -222,7 +222,13 @@ func (h *harness) seed(t *testing.T, who, slugName string, files map[string]stri
 // seed2 redeploys an existing drop of who through the API, and waits for the new version to go live.
 func (h *harness) seed2(t *testing.T, who, slugName string, files map[string]string) {
 	t.Helper()
-	h.apiCall(t, who, "POST", "/api/v1/drops/"+url.PathEscape(slugName)+"/deploys", bytesReader(zipBytes(t, files)), "application/zip", 202)
+	d, err := h.st.Drops().GetBySlug(context.Background(), slugName)
+	require.NoError(t, err)
+	path := "/api/v1/drops/" + url.PathEscape(slugName) + "/deploys"
+	if d.CurrentDeployID != nil {
+		path += "?base=" + *d.CurrentDeployID
+	}
+	h.apiCall(t, who, "POST", path, bytesReader(zipBytes(t, files)), "application/zip", 202)
 	h.svc.Wait()
 }
 

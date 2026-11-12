@@ -275,7 +275,8 @@ func operations() map[string]operation {
 				"409": problem("A deploy is in progress."), "503": authUnavailable}},
 		"redeployDrop": {summary: "Redeploy a drop from a zip",
 			description: "Same contract as createDrop. The current version keeps serving until the new one is live.",
-			params:      []object{pathParam("slug", "The drop."), typeParam("Optional. When given it must be the drop's own type, which cannot change.", false), draftParam, noteParam},
+			params: []object{pathParam("slug", "The drop."), typeParam("Optional. When given it must be the drop's own type, which cannot change.", false), draftParam, noteParam,
+				queryParam("base", "Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read.", object{"type": "string"})},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("A type other than the drop's."), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
 				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
@@ -309,9 +310,10 @@ func operations() map[string]operation {
 		"publishVersion": {summary: "Make a version the live one",
 			description: "Owner, editor or admin. The version must be ready or superseded with its objects still present. The live version becomes superseded, the retention clock restarts, and the answer is the drop as it now stands. Refused while a deploy is pending, and when the version's bytes would take the owner past their storage quota. " +
 				"There is no body; a caller using the session cookie must still send Content-Type: application/json, because the CSRF check requires a declared media type on POST, PUT and PATCH.",
-			params: []object{pathParam("slug", "The drop."), pathParam("id", "The deploy id from listVersions.")},
+			params: []object{pathParam("slug", "The drop."), pathParam("id", "The deploy id from listVersions."),
+				queryParam("force", "Optional. true publishes a draft even though something was published after it was started, replacing that.", object{"type": "boolean"})},
 			responses: object{"200": response("The drop, now serving that version.", ref("Drop")), "401": unauthorized, "403": forbiddenOwnerOrQuota,
-				"404": problem("Unknown slug, or a deploy that is not this drop's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, or the drop changed while publishing."),
+				"404": problem("Unknown slug, or a deploy that is not this drop's."), "409": problem("Already live, not a version (pending or failed), a deploy in progress, the drop changed while publishing, or, titled Live version moved on with the members of LiveMoved, something was published after this draft was started."),
 				"410": problem("The version's objects have been purged."), "415": problem("Sent from a session without Content-Type: application/json."),
 				"503": authUnavailable}},
 		// The four reaction routes carry no body. A caller on the session cookie still declares
@@ -652,6 +654,7 @@ func components(sessionCookie string) object {
 		"createdAt":  timestamp("When the deploy was accepted."),
 		"finishedAt": nullable(timestamp("When it became live or failed.")),
 		"note":       str("One line on what this version changes, when its writer gave one."),
+		"held":       described(ref("LiveMoved"), "Present on a version asked to go live and kept as a draft because something was published after it was started, while that is still so."),
 		"drop":       object{"$ref": "#/components/schemas/Drop", "description": "Present when the deploy is live, ready or superseded."},
 	})
 	return object{
@@ -725,10 +728,13 @@ func components(sessionCookie string) object {
 			"Owner":  schema([]string{"id", "email", "name"}, object{"id": str("ULID."), "email": str(""), "name": str("")}),
 			"Deploy": deploy,
 			"Version": object{"allOf": []object{ref("Deploy"), schema([]string{"createdBy", "purged", "live"}, object{
-				"createdBy":  ref("Owner"),
-				"purged":     object{"type": "boolean", "description": "The objects are gone; the row stays as history and the version cannot be previewed or published."},
-				"live":       object{"type": "boolean"},
-				"previewUrl": str("This version's own address, v<version>--<slug> under the base domain. The owner, an editor or an admin who opens it is served this version there; the drop's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label."),
+				"createdBy":   ref("Owner"),
+				"purged":      object{"type": "boolean", "description": "The objects are gone; the row stays as history and the version cannot be previewed or published."},
+				"live":        object{"type": "boolean"},
+				"base":        str("The version this one was built on. Absent for a drop's first version."),
+				"root":        str("The published version under this one: itself when it is or was live, otherwise the first such version reached through base. Absent when there is none."),
+				"publishable": object{"type": "boolean", "description": "Whether publishVersion would make it live now without force: a version that was live before always is; a draft is when the version it was started from is still live, or holds the live one's files."},
+				"previewUrl":  str("This version's own address, v<version>--<slug> under the base domain. The owner, an editor or an admin who opens it is served this version there; the drop's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label."),
 			})}},
 			"VersionPage": schema([]string{"items"}, object{"items": arrayOf(ref("Version"))}),
 			"Social": schema([]string{"likes", "comments", "likedByMe", "bookmarkedByMe", "openChangeRequests"}, object{
@@ -937,10 +943,23 @@ func components(sessionCookie string) object {
 				}),
 			}),
 			"TokenPage": schema([]string{"items"}, object{"items": arrayOf(ref("Token"))}),
+			"LiveMoved": schema([]string{"live", "changed", "yours"}, object{
+				"live": schema([]string{"deploy", "version", "by", "at"}, object{
+					"deploy": str("The live version's id."), "version": object{"type": "integer"}, "by": str("The member who made it."),
+					"at": timestamp("When it finished."), "note": str("Its note, when it has one."),
+				}),
+				"root":     str("The published version the refused one was started from."),
+				"changed":  arrayOf(schema([]string{"path", "change"}, object{"path": str("A file's path."), "change": object{"type": "string", "enum": []string{"added", "modified", "removed"}}})),
+				"yours":    arrayOf(str("A path the refused version changed against its root.")),
+				"rootGone": object{"type": "boolean", "description": "The root's files are no longer kept, so nothing could be compared; changed and yours are empty."},
+			}),
 			"UploadTicketCreate": schema([]string{"slug"}, object{
 				"slug":       str("The drop to create, or an existing site of yours to upload a new version of."),
 				"retention":  str("For a new drop: whole days as Nd, or forever. Defaults to the instance default."),
 				"visibility": described(object{"type": "string", "enum": []string{"public", "restricted", "private"}}, "For a new drop: public (default), restricted, or private."),
+				"type":       str("For a new drop: its type; site when omitted."),
+				"base":       str("For an existing drop with a live version: required, the version the upload is built on."),
+				"note":       object{"type": "string", "maxLength": 200, "description": "One line on what the upload changes; the version carries it."},
 			}),
 			"UploadTicket": schema([]string{"ticket", "header", "uploadUrl", "slug", "newDrop", "expiresAt"}, object{
 				"ticket":     str("The secret, odu_ followed by 43 characters. Send it in the header named by header; it is shown once."),

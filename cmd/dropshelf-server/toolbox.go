@@ -34,7 +34,7 @@ import (
 // Exit codes: 0 done, 1 failure, 2 usage, 4 conflict.
 
 const usageToolbox = `usage: dropshelf-server list [--type site] [--owner EMAIL] [--expiring 7d] [--larger 100MB] | get <slug> | versions <slug>
-                           | publish <slug> <version> | retention <slug> <7d|forever> | visibility <slug> <public|restricted|private>
+                           | publish <slug> <version> [--force] | retention <slug> <7d|forever> | visibility <slug> <public|restricted|private>
                            | transfer <slug> <email> | rm <slug> --yes | backfill-names [--dry-run]
        dropshelf-server users  list | disable <email> | enable <email> | transfer <from-email> <to-email>
        dropshelf-server tokens list [--user EMAIL] | revoke <id>
@@ -101,7 +101,7 @@ func (w teeWriter) Write(p []byte) (int, error) {
 type toolFlags struct {
 	owner, expiring, larger, user, typ string
 	state, source, reason              string
-	dryRun                             bool
+	dryRun, force                      bool
 }
 
 // toolVerb is one verb: how many positional arguments it takes, which of the flags above it
@@ -122,8 +122,8 @@ var toolVerbs = map[string]toolVerb{
 	"versions": {1, nil, func(t *tool, ctx context.Context, pos []string, _ toolFlags) error {
 		return t.dropVersions(ctx, pos[0])
 	}},
-	"publish": {2, nil, func(t *tool, ctx context.Context, pos []string, _ toolFlags) error {
-		return t.dropPublish(ctx, pos[0], pos[1])
+	"publish": {2, []string{"force"}, func(t *tool, ctx context.Context, pos []string, f toolFlags) error {
+		return t.dropPublish(ctx, pos[0], pos[1], f.force)
 	}},
 	"retention": {2, nil, func(t *tool, ctx context.Context, pos []string, _ toolFlags) error {
 		return t.dropRetention(ctx, pos[0], pos[1])
@@ -220,6 +220,7 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&f.source, "source", "", "")
 	fs.StringVar(&f.reason, "reason", "", "")
 	fs.BoolVar(&f.dryRun, "dry-run", false, "")
+	fs.BoolVar(&f.force, "force", false, "")
 	var pos []string
 	rest := args[1:]
 	for len(rest) > 0 {
@@ -298,12 +299,19 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 		events = teeWriter{primary: stderr, second: cl}
 	}
 	eventLog := obs.NewLogger(cfg.Log.Level, cfg.Log.Format, events)
-	// The deploy service is here for Publish and Delete, which read and write rows alone; nothing in
-	// the toolbox uploads, so it has no blob store, uploader or spool. The limits are the instance's
-	// so that the service is configured as the server's is, though an operator's publish is exempt
-	// from them as an admin's is. OnChange stays nil: there is no slug cache in this process.
+	// The deploy service is here for Publish and Delete. Publish reads the manifests of the versions
+	// it compares (design 2026-11-11 section 6.6), so the store's objects are opened too; nothing is
+	// uploaded from here, so there is no uploader or spool. The limits are the instance's so that the
+	// service is configured as the server's is, though an operator's publish is exempt from them as an
+	// admin's is. OnChange stays nil: there is no slug cache in this process.
+	objects, err := server.OpenBlob(context.Background(), cfg)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "storage:", err)
+		return 1
+	}
 	dep := &deploy.Service{
 		Store:               st,
+		Blob:                objects,
 		Retention:           retention.RulesFrom(cfg.Retention),
 		MaxDropsPerUser:     cfg.Limits.MaxDropsPerUser,
 		AllowPrivate:        cfg.Visibility.AllowPrivate,
@@ -569,7 +577,7 @@ func (t *tool) dropVersions(ctx context.Context, slug string) error {
 	})
 }
 
-func (t *tool) dropPublish(ctx context.Context, slug, version string) error {
+func (t *tool) dropPublish(ctx context.Context, slug, version string, force bool) error {
 	n, err := strconv.Atoi(strings.TrimPrefix(version, "v"))
 	if err != nil || n < 1 {
 		return usagef("version %q: want a number such as 7 or v7", version)
@@ -578,7 +586,7 @@ func (t *tool) dropPublish(ctx context.Context, slug, version string) error {
 	if _, err := t.dropBySlug(ctx, slug); err != nil {
 		return err
 	}
-	d, err := t.admin.Publish(ctx, t.actor, slug, n, false)
+	d, err := t.admin.Publish(ctx, t.actor, slug, n, force)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("drop %s has no version %d", slug, n)
 	}

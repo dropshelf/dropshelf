@@ -57,21 +57,22 @@ func (s *Service) publishable(ctx context.Context, tx store.Store, drop *store.D
 			return err
 		}
 	}
-	var live *store.Deploy
-	for i := range deps {
-		if deps[i].Status == store.DeployLive && deps[i].ID != target.ID {
-			live = &deps[i]
-			break
-		}
-	}
+	live := liveOf(deps, target.ID)
 	if live == nil {
 		return nil
 	}
-	liveID := live.ID
 	root, err := tx.Deploys().Root(ctx, target.ID)
 	if err != nil {
 		return err
 	}
+	return s.movedSince(ctx, drop, root, live, target)
+}
+
+// movedSince compares root, the published version a write started from, with live. It answers nil
+// when root is the live version or holds exactly its files, and a *LiveMovedError otherwise; target,
+// when not nil, is the draft whose own changes the refusal lists.
+func (s *Service) movedSince(ctx context.Context, drop *store.Drop, root, live, target *store.Deploy) error {
+	liveID := live.ID
 	if root != nil && root.ID == liveID {
 		return nil
 	}
@@ -81,6 +82,11 @@ func (s *Service) publishable(ctx context.Context, tx store.Store, drop *store.D
 		return refusal
 	}
 	refusal.RootID = root.ID
+	if s.Blob == nil {
+		// A service with no object store cannot compare files, so it cannot say a draft is safe.
+		refusal.RootGone = true
+		return refusal
+	}
 	rm, err := ReadManifest(ctx, s.Blob, drop.ID, root.ID)
 	if errors.Is(err, blob.ErrNotFound) {
 		refusal.RootGone = true
@@ -97,11 +103,14 @@ func (s *Service) publishable(ctx context.Context, tx store.Store, drop *store.D
 	if len(changed) == 0 {
 		return nil
 	}
+	refusal.Changed = changed
+	if target == nil {
+		return refusal
+	}
 	tm, err := ReadManifest(ctx, s.Blob, drop.ID, target.ID)
 	if err != nil {
 		return err
 	}
-	refusal.Changed = changed
 	for _, c := range changesBetween(rm, tm) {
 		refusal.Yours = append(refusal.Yours, c.Path)
 	}
@@ -127,4 +136,59 @@ func changesBetween(a, b *Manifest) []Change {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// liveOf answers the drop's live version, the row whose status says so, or nil.
+func liveOf(deps []store.Deploy, except string) *store.Deploy {
+	for i := range deps {
+		if deps[i].Status == store.DeployLive && deps[i].ID != except {
+			return &deps[i]
+		}
+	}
+	return nil
+}
+
+// Preflight is the check an upload asking to go live gets before its body is read: a version built
+// on baseID would be held as a draft, so the upload is refused with what was published since (design
+// 2026-11-11 section 6.9). A base that is not a finished version of the drop is ErrUnknownBase.
+func (s *Service) Preflight(ctx context.Context, drop *store.Drop, baseID string) error {
+	base, err := s.resolveBase(ctx, drop, baseID)
+	if err != nil {
+		return err
+	}
+	deps, err := s.Store.Deploys().ListByDrop(ctx, drop.ID)
+	if err != nil {
+		return err
+	}
+	live := liveOf(deps, "")
+	if live == nil {
+		return nil
+	}
+	root, err := s.Store.Deploys().Root(ctx, base.ID)
+	if err != nil {
+		return err
+	}
+	return s.movedSince(ctx, drop, root, live, nil)
+}
+
+// Publishable answers whether d may be published now without force: a kept version that was live
+// before always may; a kept draft may when the check of section 6.6 passes. The live version, a
+// pending, failed or purged one may not. A draft that may not answers why.
+func (s *Service) Publishable(ctx context.Context, drop *store.Drop, d *store.Deploy) (bool, *LiveMovedError, error) {
+	if d.PurgedAt != nil || d.PurgingAt != nil {
+		return false, nil, nil
+	}
+	switch d.Status {
+	case store.DeploySuperseded:
+		return true, nil, nil
+	case store.DeployReady:
+	default:
+		return false, nil, nil
+	}
+	err := s.publishable(ctx, s.Store, drop, d, nil)
+	var moved *LiveMovedError
+	if errors.As(err, &moved) {
+		return false, moved, nil
+	}
+	return err == nil, nil, err
 }

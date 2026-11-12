@@ -1450,6 +1450,8 @@ export interface components {
              * @description When it became live or failed.
              */
             finishedAt?: string | null;
+            /** @description Present on a version asked to go live and kept as a draft because something was published after it was started, while that is still so. */
+            held?: components["schemas"]["LiveMoved"];
             /** @description ULID. */
             id: string;
             /** @description One line on what this version changes, when its writer gave one. */
@@ -1778,6 +1780,33 @@ export interface components {
                 /** @description Whether a drop may be made private here (visibility.allowPrivate). Off until the operator turns it on; a private drop is still read as private either way. */
                 allowPrivate: boolean;
             };
+        };
+        LiveMoved: {
+            changed: {
+                /** @enum {string} */
+                change: "added" | "modified" | "removed";
+                /** @description A file's path. */
+                path: string;
+            }[];
+            live: {
+                /**
+                 * Format: date-time
+                 * @description When it finished.
+                 */
+                at: string;
+                /** @description The member who made it. */
+                by: string;
+                /** @description The live version's id. */
+                deploy: string;
+                /** @description Its note, when it has one. */
+                note?: string;
+                version: number;
+            };
+            /** @description The published version the refused one was started from. */
+            root?: string;
+            /** @description The root's files are no longer kept, so nothing could be compared; changed and yours are empty. */
+            rootGone?: boolean;
+            yours: string[];
         };
         Me: {
             admin: boolean;
@@ -2192,10 +2221,16 @@ export interface components {
             uploadUrl: string;
         };
         UploadTicketCreate: {
+            /** @description For an existing drop with a live version: required, the version the upload is built on. */
+            base?: string;
+            /** @description One line on what the upload changes; the version carries it. */
+            note?: string;
             /** @description For a new drop: whole days as Nd, or forever. Defaults to the instance default. */
             retention?: string;
             /** @description The drop to create, or an existing site of yours to upload a new version of. */
             slug: string;
+            /** @description For a new drop: its type; site when omitted. */
+            type?: string;
             /**
              * @description For a new drop: public (default), restricted, or private.
              * @enum {string}
@@ -2219,12 +2254,18 @@ export interface components {
             disabled: boolean;
         };
         Version: components["schemas"]["Deploy"] & {
+            /** @description The version this one was built on. Absent for a drop's first version. */
+            base?: string;
             createdBy: components["schemas"]["Owner"];
             live: boolean;
             /** @description This version's own address, v<version>--<slug> under the base domain. The owner, an editor or an admin who opens it is served this version there; the drop's own address always serves the live one. Absent when purged, pending or failed, or when the address would not fit in a DNS label. */
             previewUrl?: string;
+            /** @description Whether publishVersion would make it live now without force: a version that was live before always is; a draft is when the version it was started from is still live, or holds the live one's files. */
+            publishable?: boolean;
             /** @description The objects are gone; the row stays as history and the version cannot be previewed or published. */
             purged: boolean;
+            /** @description The published version under this one: itself when it is or was live, otherwise the first such version reached through base. Absent when there is none. */
+            root?: string;
         };
         VersionPage: {
             items: components["schemas"]["Version"][];
@@ -5556,6 +5597,8 @@ export interface operations {
                 publish?: boolean;
                 /** @description Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers. */
                 note?: string;
+                /** @description Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read. */
+                base?: string;
             };
             header?: never;
             path: {
@@ -5665,7 +5708,10 @@ export interface operations {
     };
     publishVersion: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Optional. true publishes a draft even though something was published after it was started, replacing that. */
+                force?: boolean;
+            };
             header?: never;
             path: {
                 /** @description The drop. */
@@ -5713,7 +5759,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Already live, not a version (pending or failed), a deploy in progress, or the drop changed while publishing. */
+            /** @description Already live, not a version (pending or failed), a deploy in progress, the drop changed while publishing, or, titled Live version moved on with the members of LiveMoved, something was published after this draft was started. */
             409: {
                 headers: {
                     [name: string]: unknown;

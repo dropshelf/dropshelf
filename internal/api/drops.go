@@ -332,6 +332,20 @@ func (h *handlers) redeployDrop(w http.ResponseWriter, r *http.Request, drop *st
 		return
 	}
 	req.Type = typ
+	// A new version names the version it was built on (design 2026-11-11 section 6.9), and one that
+	// asks to go live on a version no longer live is refused before its body is read.
+	req.Base = r.URL.Query().Get("base")
+	if req.Base == "" && drop.CurrentDeployID != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "Missing base",
+			"Name the version this upload was built on: base="+*drop.CurrentDeployID+" is the live one.")
+		return
+	}
+	if req.Base != "" && !req.Draft {
+		if err := h.Deploys.Preflight(r.Context(), drop, req.Base); err != nil {
+			writeErr(w, r, err)
+			return
+		}
+	}
 	res, err := h.Deploys.Redeploy(r.Context(), drop, req)
 	if err != nil {
 		h.writeDeployError(w, r, err)

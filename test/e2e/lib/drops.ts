@@ -39,7 +39,10 @@ export async function createDrop(req: APIRequestContext, slug: string, zip: Buff
 
 /** deployVersion publishes a zip as the next version of an existing drop through the API and waits until it is live. */
 export async function deployVersion(req: APIRequestContext, slug: string, zip: Buffer) {
-  const res = await write(req, 'POST', `/api/v1/drops/${slug}/deploys`, zip, 'application/zip')
+  // A new version names the version it was built on: here, the live one.
+  const drop = await (await req.get(`${baseURL}/api/v1/drops/${slug}`)).json()
+  const base = drop.currentDeploy?.id ? `?base=${drop.currentDeploy.id}` : ''
+  const res = await write(req, 'POST', `/api/v1/drops/${slug}/deploys${base}`, zip, 'application/zip')
   expect(res.status(), `deploying to ${slug}: ${await res.text()}`).toBe(202)
   await waitLive(req, (await res.json()).deploy.id)
 }

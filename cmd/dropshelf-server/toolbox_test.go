@@ -776,3 +776,32 @@ func TestToolboxKeepsTheRestrictedGrantRule(t *testing.T) {
 	require.Equal(t, 4, run([]string{"publish", "lunch", "2", "--config", cfg}, &out, &errb), errb.String())
 	require.Contains(t, errb.String(), "restricted or private drops only")
 }
+
+// TestPublishForce: an operator's publish is held to the publish check, and --force replaces what
+// was published since (design 2026-11-11 section 6.6).
+func TestPublishForce(t *testing.T) {
+	cfg := toolboxConfig(t)
+	ctx := context.Background()
+	st := openToolboxStore(t, cfg)
+	now := time.Now().UTC()
+	v1 := "D1"
+	require.NoError(t, st.Deploys().Create(ctx, &store.Deploy{ID: "D3", DropID: "S1", Status: store.DeployReady, BaseID: &v1, FileCount: 1, TotalBytes: 1, Source: "api", CreatedBy: "BOB", CreatedAt: now, FinishedAt: &now}))
+	var out, errb bytes.Buffer
+	require.Equal(t, 0, run([]string{"publish", "lunch", "v2", "--config", cfg}, &out, &errb), errb.String())
+	errb.Reset()
+	require.Equal(t, 1, run([]string{"publish", "lunch", "v3", "--config", cfg}, &out, &errb), "v3 was started on v1, and v2 is live now")
+	require.Contains(t, errb.String(), "was published after this version was started")
+	errb.Reset()
+	require.Equal(t, 0, run([]string{"publish", "lunch", "v3", "--force", "--config", cfg}, &out, &errb), errb.String())
+}
+
+// openToolboxStore opens the store a toolbox config names, closed when the test ends.
+func openToolboxStore(t *testing.T, cfg string) store.Store {
+	t.Helper()
+	c, err := config.Load(cfg, os.LookupEnv)
+	require.NoError(t, err)
+	st, err := server.OpenStore(c)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	return st
+}

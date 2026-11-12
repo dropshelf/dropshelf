@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -259,6 +260,16 @@ func (s *server) uploadPath(ctx context.Context, hdr http.Header, tok string, in
 		switch res.StatusCode {
 		case http.StatusOK:
 			exists = true
+			// A new version names what it was built on (design 2026-11-11 section 6.9); deploy_site
+			// builds on what is live now.
+			var d struct {
+				CurrentDeploy *struct {
+					ID string `json:"id"`
+				} `json:"currentDeploy"`
+			}
+			if err := json.NewDecoder(res.Body).Decode(&d); err == nil && d.CurrentDeploy != nil {
+				q.Set("base", d.CurrentDeploy.ID)
+			}
 		case http.StatusNotFound:
 		default:
 			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)

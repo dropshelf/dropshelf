@@ -69,6 +69,9 @@ func (h *handlers) createUploadTicket(w http.ResponseWriter, r *http.Request) {
 		Slug       string `json:"slug"`
 		Retention  string `json:"retention"`
 		Visibility string `json:"visibility"`
+		Type       string `json:"type"`
+		Base       string `json:"base"`
+		Note       string `json:"note"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"slug": "lunch-vote", "retention": "30d", "visibility": "public"}.`)
@@ -81,7 +84,16 @@ func (h *handlers) createUploadTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principal(r)
 	ctx := r.Context()
-	t := &store.UploadTicket{ID: ulid.Make().String(), UserID: p.UserID, Slug: name, Source: clientSource(r, p)}
+	note, err := deploy.CheckNote(body.Note)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	typ := body.Type
+	if typ == "" {
+		typ = store.TypeSite
+	}
+	t := &store.UploadTicket{ID: ulid.Make().String(), UserID: p.UserID, Slug: name, Source: clientSource(r, p), Type: typ, Note: note}
 	var notApplied []string
 	drop, err := h.Store.Drops().GetBySlug(ctx, name)
 	switch {
@@ -102,6 +114,20 @@ func (h *handlers) createUploadTicket(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.DropID = &drop.ID
+		// An existing drop's upload names the version it is built on (design 2026-11-11 section 6.9).
+		if body.Base == "" && drop.CurrentDeployID != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "Missing base",
+				"Name the version this upload will be built on: base="+*drop.CurrentDeployID+" is the live one.")
+			return
+		}
+		if body.Base != "" {
+			if err := h.Deploys.Preflight(ctx, drop, body.Base); err != nil && !errors.Is(err, deploy.ErrLiveMoved) {
+				writeErr(w, r, err)
+				return
+			}
+			base := body.Base
+			t.BaseID = &base
+		}
 		// An upload never changes an existing drop's retention or visibility, as with deploy_site.
 		if body.Retention != "" {
 			notApplied = append(notApplied, "retention")
@@ -219,7 +245,13 @@ func (h *handlers) uploadWithTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	p := &auth.Principal{UserID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, Kind: auth.KindToken}
 	r = r.WithContext(context.WithValue(auth.WithPrincipal(ctx, p), ticketUploadKey{}, ticketUpload{ticketID: t.ID, source: t.Source}))
-	q := url.Values{"publish": {"false"}, "type": {store.TypeSite}}
+	q := url.Values{"publish": {"false"}, "type": {ticketTypeOf(t)}}
+	if t.BaseID != nil {
+		q.Set("base", *t.BaseID)
+	}
+	if t.Note != "" {
+		q.Set("note", t.Note)
+	}
 	var run func(http.ResponseWriter, *http.Request)
 	if t.DropID != nil {
 		// Bound to a drop: it must still be that drop, live, under the ticket's name, and the member's
@@ -320,3 +352,11 @@ func (s *statusRecorder) Write(b []byte) (int, error) {
 }
 
 func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
+
+// ticketTypeOf is the drop type a ticket's upload is made with.
+func ticketTypeOf(t *store.UploadTicket) string {
+	if t.Type == "" {
+		return store.TypeSite
+	}
+	return t.Type
+}
