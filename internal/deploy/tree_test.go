@@ -30,34 +30,41 @@ func TestZipTreeMatchesInspect(t *testing.T) {
 		{name: "dist/_dropshelf/queries.yaml", body: "queries: {}"}}, lim)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []string{"index.html", "css/x.css"}, paths(insp))
-	require.Equal(t, int64(3), insp.TotalDeclared)
+	require.Equal(t, int64(3+len("queries: {}")), insp.TotalDeclared, "the queries file is stored, so it counts")
 	require.Equal(t, "dist", insp.StrippedRoot)
 	require.True(t, insp.HasQueries, "the queries file is found after the root is stripped")
+
+	insp, err = inspect(t, []zfile{{name: "site/index.html", body: "a"}, {name: "site/c:/x.html", body: "b"}}, lim)
+	require.NoError(t, err, "a name checked as it is in the zip is not checked again once its root is stripped")
+	require.ElementsMatch(t, []string{"index.html", "c:/x.html"}, paths(insp))
+
+	insp, err = inspect(t, []zfile{{name: "index.html", body: "1234567"}, {name: "_dropshelf/queries.yaml", body: "q"}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 8})
+	require.NoError(t, err)
+	require.Equal(t, int64(8), insp.TotalDeclared, "the queries file is stored, so its bytes count")
 
 	refusals := map[string]struct {
 		files []zfile
 		lim   Limits
 		want  string
 	}{
-		"traversal":            {[]zfile{{name: "a/../b.txt", body: "x"}}, lim, `"a/../b.txt": .. segments are not allowed`},
-		"reserved after strip": {[]zfile{{name: "root/_dropshelf/x", body: "x"}}, lim, "the _dropshelf/ prefix is reserved"},
+		"traversal":            {[]zfile{{name: "a/../b.txt", body: "x"}}, lim, `entry "a/../b.txt": .. segments are not allowed`},
+		"reserved after strip": {[]zfile{{name: "root/_dropshelf/x", body: "x"}}, lim, `entry "root/_dropshelf/x": the _dropshelf/ prefix is reserved`},
 		"file over directory":  {[]zfile{{name: "a", body: "x"}, {name: "a/b", body: "y"}}, lim, `path "a" is both a file and a directory holding "a/b"`},
-		"symlink":              {[]zfile{{name: "link", body: "target", mode: 0o777 | 1<<27}}, lim, "is a symlink; symlinks are not allowed"},
+		"symlink":              {[]zfile{{name: "link", body: "target", mode: 0o777 | 1<<27}}, lim, `entry "link" is a symlink; symlinks are not allowed`},
 		"too many files":       {[]zfile{{name: "a", body: "x"}, {name: "b", body: "x"}}, Limits{MaxFiles: 1, MaxFileBytes: 100, MaxTotalBytes: 100}, "2 files exceeds the limit of 1"},
-		"file too big":         {[]zfile{{name: "a", body: strings.Repeat("x", 11)}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 100}, "exceeds the per-file limit of 10 bytes"},
+		"file too big":         {[]zfile{{name: "a", body: strings.Repeat("x", 11)}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 100}, `entry "a" is 11 bytes, which exceeds the per-file limit of 10 bytes`},
 		"total too big":        {[]zfile{{name: "a", body: "12345"}, {name: "b", body: "12345"}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 8}, "uncompressed total exceeds the limit of 8 bytes"},
 		"duplicate":            {[]zfile{{name: "a", body: "x"}, {name: "a", body: "y"}}, lim, `path "a" appears twice in the zip`},
 		"empty zip":            {nil, lim, "zip contains no files"},
 		"only queries":         {[]zfile{{name: "_dropshelf/queries.yaml", body: "queries: {}"}}, lim, "zip contains no files besides _dropshelf/queries.yaml"},
+		"queries over total":   {[]zfile{{name: "index.html", body: "12345678"}, {name: "_dropshelf/queries.yaml", body: "q"}}, Limits{MaxFiles: 10, MaxFileBytes: 10, MaxTotalBytes: 8}, "uncompressed total exceeds the limit of 8 bytes"},
 	}
 	for name, c := range refusals {
 		t.Run(name, func(t *testing.T) {
-			_, viaTree := inspect(t, c.files, c.lim)
-			_, direct := Inspect(buildZip(t, c.files...), c.lim)
+			_, err := inspect(t, c.files, c.lim)
 			var ve *ValidationError
-			require.ErrorAs(t, viaTree, &ve)
-			require.Contains(t, ve.Msg, c.want)
-			require.Equal(t, direct.Error(), viaTree.Error(), "the same refusal either way")
+			require.ErrorAs(t, err, &ve)
+			require.Equal(t, c.want, ve.Msg)
 		})
 	}
 }
@@ -140,4 +147,19 @@ func mustTree(t *testing.T, zr *zip.Reader) Tree {
 	tree, err := ZipTree(zr, Limits{MaxFiles: math.MaxInt, MaxFileBytes: math.MaxInt64, MaxTotalBytes: math.MaxInt64})
 	require.NoError(t, err)
 	return tree
+}
+
+// sliceTree is a tree that may list one path twice, which a map cannot.
+type sliceTree []Entry
+
+func (s sliceTree) Entries() []Entry { return s }
+func (s sliceTree) Open(context.Context, string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader("")), nil
+}
+
+func TestInspectTreeRefusesAPathTwiceAndTheQueriesFileTwice(t *testing.T) {
+	_, err := InspectTree(sliceTree{{Path: "index.html", DeclaredSize: 1}, {Path: "index.html", DeclaredSize: 1}}, lim)
+	require.EqualError(t, err, `path "index.html" appears twice in the version`)
+	_, err = InspectTree(sliceTree{{Path: "index.html", DeclaredSize: 1}, {Path: "_dropshelf/queries.yaml", DeclaredSize: 1}, {Path: "_dropshelf/queries.yaml", DeclaredSize: 1}}, lim)
+	require.EqualError(t, err, `path "_dropshelf/queries.yaml" appears twice in the version`)
 }

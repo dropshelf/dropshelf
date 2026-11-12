@@ -9,7 +9,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/blob"
 )
 
-// ReservedPrefix is never accepted in uploads and never served.
+// ReservedPrefix is never served, and accepted in an upload only for the version's queries file.
 const ReservedPrefix = "_dropshelf/"
 
 type FileEntry struct {

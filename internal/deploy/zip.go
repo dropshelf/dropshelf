@@ -48,8 +48,9 @@ type Inspection struct {
 	TotalDeclared int64
 	StrippedRoot  string
 	// HasQueries says the version carries _dropshelf/queries.yaml, the one path under the reserved
-	// prefix a deploy may carry. It is never one of Entries: it is read through the tree, never
-	// stored or served (connectors design 2026-10-26 section 8.1).
+	// prefix a deploy may carry. It is not one of Entries, which are the site's files; its bytes count
+	// in TotalDeclared, and the upload stores it with the version, never served (design 2026-11-11
+	// section 6.4).
 	HasQueries bool
 }
 

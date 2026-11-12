@@ -252,7 +252,11 @@ func (s *Service) queriesFor(ctx context.Context, t Tree, insp *Inspection, p au
 		return nil, nil, err
 	}
 	if drop != nil && base != nil {
-		if m, err := ReadManifest(ctx, s.Blob, drop.ID, base.ID); err == nil {
+		m, err := ReadManifest(ctx, s.Blob, drop.ID, base.ID)
+		if err != nil && !errors.Is(err, blob.ErrNotFound) {
+			return nil, nil, err
+		}
+		if err == nil {
 			sum := sha256.Sum256(file)
 			if fe, ok := m.Files[connector.QueriesPath]; ok && fe.SHA256 == hex.EncodeToString(sum[:]) {
 				rows, err := s.Store.Connectors().DeployQueries(ctx, base.ID)

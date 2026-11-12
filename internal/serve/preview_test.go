@@ -466,9 +466,9 @@ func TestAStoredQueriesFileIsNeverServed(t *testing.T) {
 	require.NoError(t, err, "the file is stored with its version")
 
 	rr := f.get("GET", "q", "/_dropshelf/queries.yaml", nil)
-	require.NotEqual(t, 200, rr.Code)
+	require.Equal(t, 404, rr.Code)
 	require.NotContains(t, rr.Body.String(), "secret")
 	rr = f.onVersion("GET", "q", f.live.Version, "/_dropshelf/queries.yaml", nil)
-	require.NotEqual(t, 200, rr.Code)
+	require.Equal(t, 404, rr.Code)
 	require.NotContains(t, rr.Body.String(), "secret")
 }

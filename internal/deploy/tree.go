@@ -161,19 +161,20 @@ func InspectTree(t Tree, limits Limits) (*Inspection, error) {
 	if len(all) > limits.MaxFiles {
 		return nil, invalid("%d files exceeds the limit of %d", len(all), limits.MaxFiles)
 	}
+	_, isZip := t.(*zipTree)
 	seen := make(map[string]bool, len(all))
 	for _, e := range all {
-		if err := checkPath(e.Path); err != nil {
-			return nil, err
+		// A zip's names were checked as they are in the archive; once its root is stripped a segment
+		// can read differently ("c:" under "site/"), and the zip path never refused that.
+		if !isZip {
+			if err := checkPath(e.Path); err != nil {
+				return nil, err
+			}
 		}
 		if e.DeclaredSize < 0 || e.DeclaredSize > limits.MaxFileBytes {
 			return nil, invalid("entry %q is %d bytes, which exceeds the per-file limit of %d bytes", e.Path, e.DeclaredSize, limits.MaxFileBytes)
 		}
-		if e.Path == connector.QueriesPath {
-			insp.HasQueries = true
-			continue
-		}
-		if usesReservedName(e.Path) {
+		if e.Path != connector.QueriesPath && usesReservedName(e.Path) {
 			return nil, invalid("entry %q: the %s prefix is reserved", e.Path, ReservedPrefix)
 		}
 		if seen[e.Path] {
@@ -183,11 +184,16 @@ func InspectTree(t Tree, limits Limits) (*Inspection, error) {
 		// Subtract rather than add: the declared sizes are attacker controlled and the limits are
 		// operator configuration with no ceiling, so `TotalDeclared + size` can wrap past the limit
 		// into a negative number. Both operands are non-negative and the running total never exceeds
-		// MaxTotalBytes, so the difference below cannot overflow either.
+		// MaxTotalBytes, so the difference below cannot overflow either. The queries file counts: it
+		// is stored with the version (design 2026-11-11 section 6.4).
 		if e.DeclaredSize > limits.MaxTotalBytes-insp.TotalDeclared {
 			return nil, invalid("uncompressed total exceeds the limit of %d bytes", limits.MaxTotalBytes)
 		}
 		insp.TotalDeclared += e.DeclaredSize
+		if e.Path == connector.QueriesPath {
+			insp.HasQueries = true
+			continue
+		}
 		insp.Entries = append(insp.Entries, e)
 	}
 
