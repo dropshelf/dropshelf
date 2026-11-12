@@ -292,6 +292,13 @@ up to one `reaper.interval` (one minute), so about three minutes at the defaults
 redeploy is accepted. `dropshelf_reaper_processed_total{step="janitor_failed"}` moves when the janitor
 does the work.
 
+**A plan nobody committed.** A version made from changed files starts as a plan (status `planned`),
+which holds no slot and blocks nothing. One that is not committed within ten minutes is closed by the
+reaper's `plans` step: it is marked `failed` with "The plan expired before it was committed.", its
+objects go in the same tick, and a drop that plan created, with nothing else of it published or on
+its way, is soft-deleted, which frees the name. `dropshelf_reaper_processed_total{step="plans_expired"}`
+moves when it does.
+
 **When to look at the replica that held it.** If the 409 outlives the window by a wide margin, the
 reaper is not running or is failing. Check `dropshelf_reaper_last_run_timestamp` against now on every
 replica: a value that stops advancing says the loop is stuck, and `dropshelf_reaper_errors_total`
@@ -784,3 +791,12 @@ message on the version's preview address. Test connection on the Connectors page
 the catalog afresh. A wrong credential, a database that refuses the pods' network, or a role whose
 grants changed are the usual causes. `connector_runs_total{result="error"}` rising on one source while
 others are healthy says it is that source.
+
+## Publishing over a refusal
+
+A draft goes live only if nothing was published after the version it was built on; otherwise the
+publish is refused with 409 "Live version moved on", naming who published what. The writer's own
+answer is to pull those changes in and publish again. When a person has decided to replace what was
+published since, the dashboard's dialog offers "Publish anyway", the CLI has `dropshelf publish
+--force`, and the operator's toolbox has `dropshelf-server publish <slug> <version> --force`, which
+exits 4 on the refusal without it. Rolling back to a version that was live before is never refused.

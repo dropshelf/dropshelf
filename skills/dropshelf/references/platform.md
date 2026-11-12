@@ -105,6 +105,17 @@ await votes.delete(id);
   an `id` so a retried call cannot duplicate it; a larger collection takes several calls, each one
   transaction.
 
+### What a version covers
+
+A version is a set of files. A drop's collections and its uploaded assets belong to the drop, not to
+a version: a draft's preview reads and writes the drop's live data, publishing or rolling back
+changes files only, and data stays as the last writer left it. Before publishing a version that
+changes the shape of stored documents, renames or drops a collection, rewrites or deletes documents,
+or changes how uploaded assets are named or used, save the data (`dropshelf db export --all -o
+backup/`, and `dropshelf assets pull -o backup/assets/` when assets are involved, or the documents
+read with `list_documents`) and tell the person where it is. A change of looks alone needs none of
+this.
+
 ### Changing the shape of your documents
 
 The data belongs to the drop, so publishing an older version does not bring old documents back.

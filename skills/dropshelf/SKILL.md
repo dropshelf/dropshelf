@@ -17,7 +17,21 @@ Every error is `application/problem+json` with `status` and `title`, plus a `det
 
 Each kind of drop has a guide: `GET /api/v1/types` lists the types, and a site's is at `$DROPSHELF_URL/api/v1/types/site/guide` (over MCP, `get_type_guide`). It says what the folder holds, what is checked, how to make a version from only the files that changed, when a draft may be published and what to do when it may not, what a version covers, and when to back up the drop's data before publishing. Read it before you create or change a drop. Both routes are public.
 
+## With the CLI
+
+With a shell, the `dropshelf` CLI is the shortest path. Sign in once (`dropshelf login https://drop.example.com`, or set `DROPSHELF_URL` and `DROPSHELF_TOKEN`), then work in the site's folder:
+
+```bash
+dropshelf push --type site --slug lunch-votes --note "First version"   # creates the drop and goes live
+dropshelf push --note "Fixed the header typo from Kari's comment"        # a draft: only what changed is sent
+dropshelf publish                                                        # makes this folder's last push live
+```
+
+Pass `--note` on every push: one line on what the version changes and which comment or request it answers. A later push is a draft unless you add `--publish`. When something was published since the folder's last push, `dropshelf push --publish` and `dropshelf publish` are refused (exit 4) and say who published what; run `dropshelf pull`, which brings those changes into the folder and lists any file both sides changed, look at the result, then `dropshelf push --publish`. `dropshelf status` shows what the folder changed and what was published since. A version is a set of files: `push`, `pull` and `publish` never touch the drop's documents or uploaded assets, and a draft's preview uses the live data. Before a risky publish (one that changes the shape of stored documents, renames or drops a collection, rewrites or deletes documents, or changes how uploaded assets are named or used) back up with `dropshelf db export --all -o backup/` (and `dropshelf assets pull -o backup/assets/` when assets are involved) and tell the person where the backup is; a change of looks alone needs none. The site guide has the rest.
+
 ## Deploy a folder
+
+Without the CLI, upload a zip:
 
 1. Build the site so that `index.html` is at the top of the output folder.
 2. Zip the folder's contents, not the folder itself:

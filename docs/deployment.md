@@ -544,6 +544,12 @@ not be inside `server.spoolDir`.
 of them verify, which is what makes rotation a prepend. `ttl` must be positive, and renewal happens
 past half of it.
 
+The `dropshelf` CLI signs in through the same server as a client the instance serves itself, at
+`/oauth/clients/dropshelf-cli.json`: it is always allowed, needs no entry below, and is never
+fetched. Its sign-ins are kept apart from agents' (they do not count as a connected agent), and
+`dropshelf logout` revokes one through `POST /oauth/revoke`. Where OAuth is off, `dropshelf login
+--token` takes a personal access token instead.
+
 `auth.oauth.clients` is the allowlist of MCP clients that may sign in. An entry names one client by
 the URL of its metadata document (`id`), or every document under a URL prefix (`idPrefix`, ending in
 `/`). The default is:

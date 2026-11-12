@@ -235,3 +235,13 @@ func TestEveryDiscoveryPathIsServed(t *testing.T) {
 		require.Equal(t, 200, rr.Code, p)
 	}
 }
+
+// The agents guide teaches the CLI and the backup before a risky publish (design 2026-11-11
+// sections 6.12 and 7).
+func TestTheAgentsGuideTeachesTheCLIAndTheBackup(t *testing.T) {
+	b, err := os.ReadFile("docs/agents.md")
+	require.NoError(t, err)
+	for _, want := range []string{"dropshelf push", "dropshelf pull", "--note", "dropshelf db export --all", "base="} {
+		require.Contains(t, string(b), want)
+	}
+}

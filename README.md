@@ -81,10 +81,16 @@ in this repository. A fourth is for agents that cannot run a shell.
 - A drop can know who its visitor is, and store and sync data with no backend: collections of JSON
   documents with a live stream, behind `platform.db.enabled`. The platform guide at
   `GET /docs/platform.md` is the reference, rendered with the instance's switch and limits.
+- `dropshelf` is the command-line client, built beside the server (`make build` writes
+  `bin/dropshelf`). In a site's folder, `dropshelf push --note "..."` sends only the files that
+  changed as a new version, `dropshelf publish` makes it live, and `dropshelf pull` brings in what
+  others published, listing any file both sides changed. `dropshelf db` and `dropshelf assets` read,
+  export, import and delete a drop's documents and uploaded assets.
 - `/mcp` is a Model Context Protocol server over Streamable HTTP. Its tools cover the guide's
   lifecycle, a drop's comments and data, and company data sources, and hand over the platform guide.
   An agent with a shell asks it for a one-time upload ticket and sends the zip with curl; one
-  without a shell puts the files in the tool call.
+  without a shell writes the files that changed with `write_drop_files`, and every other file is
+  copied on the server.
   Claude Code and Codex sign in to it with OAuth, a browser approval and no token to paste;
   anything else uses the same personal access token. The dashboard's Connect an agent page has the
   commands. Its instructions say what this instance enables, and it serves the skill itself through
