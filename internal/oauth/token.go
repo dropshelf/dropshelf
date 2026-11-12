@@ -45,11 +45,11 @@ func (s *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := r.PostForm
-	if _, ok := s.cfg.Clients.allowed(f.Get("client_id")); !ok {
+	if !s.clientAllowed(f.Get("client_id")) {
 		s.tokenFail(w, "token", http.StatusUnauthorized, "invalid_client", "client_id is not an allowed client")
 		return
 	}
-	if res := f.Get("resource"); res != "" && !s.resourceMatches(res) {
+	if res := f.Get("resource"); res != "" && !s.resourceAllowed(f.Get("client_id"), res) {
 		s.tokenFail(w, "token", http.StatusBadRequest, "invalid_target", "this server issues tokens for "+s.resource+" only")
 		return
 	}
@@ -98,7 +98,10 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 	expires := now.Add(s.cfg.MaxTTL)
 	g := &store.OAuthGrant{ID: c.JTI, UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName,
 		RefreshHash: auth.HashToken(refresh), RefreshSealed: sealed, IdleExpiresAt: earlier(now.Add(s.cfg.IdleTTL), expires),
-		ExpiresAt: expires, CreatedAt: now}
+		ExpiresAt: expires, CreatedAt: now, Kind: store.GrantKindMCP}
+	if c.ClientID == s.CLIClientID() {
+		g.Kind = store.GrantKindCLI
+	}
 	access, tok, err := s.accessToken(g, now)
 	if err != nil {
 		s.serverFail(w, ep, "mint access token", err)

@@ -102,6 +102,8 @@ func (s *Server) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /oauth/authorize", s.authorize)
 	mux.HandleFunc("POST /oauth/authorize", s.consent)
 	mux.HandleFunc("POST /oauth/token", s.token)
+	mux.HandleFunc("POST /oauth/revoke", s.revokeToken)
+	mux.HandleFunc("GET "+CLIClientPath, s.serveCLIClient)
 }
 
 // Issuer is the authorization server's identifier, for the protected-resource metadata.

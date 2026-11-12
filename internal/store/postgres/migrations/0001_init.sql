@@ -140,7 +140,10 @@ CREATE TABLE oauth_grants (
   rotated_at        TIMESTAMPTZ,
   idle_expires_at   TIMESTAMPTZ NOT NULL,
   expires_at        TIMESTAMPTZ NOT NULL,
-  created_at        TIMESTAMPTZ NOT NULL
+  created_at        TIMESTAMPTZ NOT NULL,
+  -- kind is mcp for an agent's sign-in and cli for the dropshelf CLI's (design 2026-11-11 section
+  -- 7.2); only an agent's counts as an agent connection.
+  kind              TEXT NOT NULL DEFAULT 'mcp'
 );
 CREATE INDEX oauth_grants_user ON oauth_grants(user_id, created_at);
 CREATE INDEX oauth_grants_expiry ON oauth_grants(LEAST(idle_expires_at, expires_at));

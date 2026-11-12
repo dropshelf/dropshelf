@@ -13,14 +13,14 @@ import (
 // because three of its writes are a grant and a token together, and have to land or fail as one.
 type oauthGrants struct{ db *DB }
 
-const oauthGrantCols = "id, user_id, client_id, client_name, refresh_hash, refresh_sealed, prev_refresh_hash, rotated_at, idle_expires_at, expires_at, created_at"
+const oauthGrantCols = "id, user_id, client_id, client_name, refresh_hash, refresh_sealed, prev_refresh_hash, rotated_at, idle_expires_at, expires_at, created_at, kind"
 
 func scanOAuthGrant(r scanner) (*store.OAuthGrant, error) {
 	var g store.OAuthGrant
 	var prev sql.NullString
 	var rotated sql.NullTime
 	if err := r.Scan(&g.ID, &g.UserID, &g.ClientID, &g.ClientName, &g.RefreshHash, &g.RefreshSealed, &prev, &rotated,
-		&g.IdleExpiresAt, &g.ExpiresAt, &g.CreatedAt); err != nil {
+		&g.IdleExpiresAt, &g.ExpiresAt, &g.CreatedAt, &g.Kind); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	if prev.Valid {
@@ -37,9 +37,9 @@ func (r *oauthGrants) tx(ctx context.Context, fn func(q querier) error) error {
 
 func (r *oauthGrants) Create(ctx context.Context, g *store.OAuthGrant, first *store.Token) error {
 	return r.tx(ctx, func(q querier) error {
-		_, err := q.ExecContext(ctx, `INSERT INTO oauth_grants (`+oauthGrantCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		_, err := q.ExecContext(ctx, `INSERT INTO oauth_grants (`+oauthGrantCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
 			g.ID, g.UserID, g.ClientID, g.ClientName, g.RefreshHash, g.RefreshSealed, nullStrPtr(g.PrevRefreshHash), msPtr(g.RotatedAt),
-			ms(g.IdleExpiresAt), ms(g.ExpiresAt), ms(g.CreatedAt))
+			ms(g.IdleExpiresAt), ms(g.ExpiresAt), ms(g.CreatedAt), grantKind(g.Kind))
 		if isUnique(err) {
 			return store.ErrConflict
 		}
@@ -164,5 +164,13 @@ func (r *oauthGrants) Get(ctx context.Context, id string) (*store.OAuthGrant, er
 
 func (r *oauthGrants) NewestLive(ctx context.Context, userID string, now time.Time) (*store.OAuthGrant, error) {
 	return scanOAuthGrant(r.db.q.QueryRowContext(ctx, `SELECT `+oauthGrantCols+` FROM oauth_grants
-		WHERE user_id = $1 AND idle_expires_at > $2 AND expires_at > $2 ORDER BY created_at DESC, id DESC LIMIT 1`, userID, ms(now)))
+		WHERE user_id = $1 AND kind = 'mcp' AND idle_expires_at > $2 AND expires_at > $2 ORDER BY created_at DESC, id DESC LIMIT 1`, userID, ms(now)))
+}
+
+// grantKind is the kind a grant is written with: MCP unless it says otherwise.
+func grantKind(k string) string {
+	if k == "" {
+		return store.GrantKindMCP
+	}
+	return k
 }

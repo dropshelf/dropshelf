@@ -15,6 +15,7 @@ type serverMetadata struct {
 	Issuer                          string   `json:"issuer"`
 	AuthorizationEndpoint           string   `json:"authorization_endpoint"`
 	TokenEndpoint                   string   `json:"token_endpoint"`
+	RevocationEndpoint              string   `json:"revocation_endpoint"`
 	ResponseTypes                   []string `json:"response_types_supported"`
 	GrantTypes                      []string `json:"grant_types_supported"`
 	CodeChallengeMethods            []string `json:"code_challenge_methods_supported"`
@@ -29,6 +30,7 @@ func metadataDocument(base string) ([]byte, error) {
 		Issuer:                          base,
 		AuthorizationEndpoint:           base + "/oauth/authorize",
 		TokenEndpoint:                   base + "/oauth/token",
+		RevocationEndpoint:              base + "/oauth/revoke",
 		ResponseTypes:                   []string{"code"},
 		GrantTypes:                      []string{"authorization_code", "refresh_token"},
 		CodeChallengeMethods:            []string{"S256"},

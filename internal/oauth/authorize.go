@@ -71,7 +71,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		s.errorPage(w, r, http.StatusBadRequest, "authorize", "invalid_request", "This sign-in link is incomplete. Start the sign-in again from your app.")
 		return
 	}
-	client, err := s.cfg.Clients.Get(r.Context(), clientID)
+	client, err := s.client(r.Context(), clientID)
 	switch {
 	case errors.Is(err, errClientNotAllowed):
 		s.errorPage(w, r, http.StatusBadRequest, "authorize", "unauthorized_client",
@@ -99,7 +99,7 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resource := q.Get("resource")
-	if resource != "" && !s.resourceMatches(resource) {
+	if resource != "" && !s.resourceAllowed(clientID, resource) {
 		s.redirectError(w, r, redirectURI, state, "invalid_target", "this server issues tokens for "+s.resource+" only")
 		return
 	}

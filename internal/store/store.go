@@ -647,7 +647,15 @@ type OAuthGrant struct {
 	IdleExpiresAt   time.Time
 	ExpiresAt       time.Time
 	CreatedAt       time.Time
+	// Kind is GrantKindMCP for an agent's sign-in or GrantKindCLI for the CLI's; empty is MCP.
+	Kind string
 }
+
+// The kinds of OAuth grant (design 2026-11-11 section 7.2).
+const (
+	GrantKindMCP = "mcp"
+	GrantKindCLI = "cli"
+)
 
 // OAuthRotation is one refresh: the refresh token moves on, the grant's live access tokens are cut
 // short at SupersedeAt, and Next is added.
@@ -681,8 +689,9 @@ type OAuthGrantRepo interface {
 	AddToken(ctx context.Context, id string, idleExpiresAt, now time.Time, next *Token) error
 	Delete(ctx context.Context, id string) error             // ErrNotFound when gone; its access tokens go with it
 	Get(ctx context.Context, id string) (*OAuthGrant, error) // ErrNotFound when gone
-	// NewestLive is the member's most recently created sign-in that has passed neither its idle nor
-	// its absolute expiry at now. ErrNotFound when there is none.
+	// NewestLive is the member's most recently created agent (MCP) sign-in that has passed neither
+	// its idle nor its absolute expiry at now; the CLI's sign-ins are not agents. ErrNotFound when
+	// there is none.
 	NewestLive(ctx context.Context, userID string, now time.Time) (*OAuthGrant, error)
 	// ConsumeCode records that the authorization code with this jti has been exchanged, until
 	// expiresAt, the code's own expiry. ErrConflict when it already was: a replay. The record is kept
