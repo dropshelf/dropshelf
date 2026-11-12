@@ -24,6 +24,8 @@ type Version struct {
 	Files  map[string][]byte
 	At     time.Time
 	HeldBy string
+	// Purged says the version's files are no longer kept.
+	Purged bool
 }
 
 // Drop is a fake drop.
@@ -83,6 +85,13 @@ func (s *Server) Publish(slug, id string) {
 	defer s.mu.Unlock()
 	d := s.drops[slug]
 	s.goLiveLocked(d, d.version(id))
+}
+
+// Purge marks a version's files as no longer kept.
+func (s *Server) Purge(slug, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drops[slug].version(id).Purged = true
 }
 
 // Drop answers a fake drop by slug.
@@ -203,7 +212,7 @@ func (d *Drop) refusal(v *Version) map[string]any {
 func (s *Server) versionRepr(d *Drop, v *Version) map[string]any {
 	out := map[string]any{"id": v.ID, "version": v.Number, "status": v.Status, "note": v.Note, "live": v.ID == d.Live,
 		"publishable": d.publishable(v), "createdAt": v.At, "finishedAt": v.At,
-		"createdBy": map[string]any{"id": v.By.ID, "email": v.By.Email, "name": v.By.Name}, "fileCount": len(v.Files), "purged": false}
+		"createdBy": map[string]any{"id": v.By.ID, "email": v.By.Email, "name": v.By.Name}, "fileCount": len(v.Files), "purged": v.Purged}
 	if v.Base != "" {
 		out["base"] = v.Base
 	}
@@ -277,6 +286,10 @@ func (s *Server) routeDrops() {
 		if !ok {
 			return
 		}
+		if s.FailFiles {
+			Problem(w, http.StatusInternalServerError, "Internal error", "", nil)
+			return
+		}
 		b, ok := v.Files[r.PathValue("path")]
 		if !ok {
 			Problem(w, http.StatusNotFound, "Not found", "That version has no such file.", nil)
@@ -339,6 +352,10 @@ func (s *Server) versionFor(w http.ResponseWriter, r *http.Request) (*Drop, *Ver
 	s.mu.Unlock()
 	if v == nil {
 		Problem(w, http.StatusNotFound, "Not found", "No such version.", nil)
+		return nil, nil, false
+	}
+	if v.Purged {
+		Problem(w, http.StatusGone, "Version gone", "That version's files are no longer kept.", nil)
 		return nil, nil, false
 	}
 	return d, v, true

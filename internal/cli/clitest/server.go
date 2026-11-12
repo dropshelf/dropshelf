@@ -48,6 +48,8 @@ type Server struct {
 	HoldWait chan struct{}
 	// MismatchOnce makes the next single-file send a 422; QuotaFull makes every plan a 403.
 	MismatchOnce, QuotaFull bool
+	// FailFiles makes every file download a 500.
+	FailFiles bool
 	// Archives counts archive downloads.
 	Archives int
 }
