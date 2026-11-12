@@ -14,11 +14,16 @@ import { fixtureDir, runId } from '../lib/zip'
 
 const bin = join(__dirname, '../../../bin/dropshelf')
 
+/** Every token this file mints, revoked when it ends. */
+const minted: { id: string; token: string }[] = []
+
 /** token mints a personal access token for the signed-in member of page. */
 async function token(page: Page): Promise<string> {
   const res = await write(page.request, 'POST', '/api/v1/tokens', { name: `e2e cli ${runId}` })
   expect(res.status(), await res.text()).toBe(201)
-  return (await res.json()).token
+  const got = await res.json()
+  minted.push({ id: got.id, token: got.token })
+  return got.token
 }
 
 /** folder is a copy of the fixture site with its title set, to push from. */
@@ -50,9 +55,23 @@ test.describe.serial('the CLI', () => {
   const slug = `e2e-${runId}-cli`
   const pair = `e2e-${runId}-cli2`
 
-  test.afterAll(async ({ browser }) => {
+  test.afterAll(async ({ browser, playwright }) => {
     await deleteDropIfPresent(browser, slug)
     await deleteDropIfPresent(browser, pair)
+    // No minted token outlives the run: the admin revokes each, the member's included.
+    const admin = await browser.newPage()
+    await login(admin, 'admin@example.com')
+    for (const t of minted) {
+      const res = await write(admin.request, 'DELETE', `/api/v1/admin/tokens/${t.id}`)
+      expect(res.status(), await res.text()).toBe(204)
+    }
+    await admin.close()
+    const bare = await playwright.request.newContext()
+    for (const t of minted) {
+      const res = await bare.get(`${baseURL}/api/v1/drops`, { headers: { Authorization: `Bearer ${t.token}` } })
+      expect(res.status(), `token ${t.id} still works`).toBe(401)
+    }
+    await bare.dispose()
   })
 
   test("an agent's loop with the CLI", async ({ page, browser }) => {
