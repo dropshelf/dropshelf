@@ -85,7 +85,7 @@ func (d *DB) Notifications() store.NotificationRepo { return &notifications{q: d
 func (d *DB) Quotas() store.QuotaRepo               { return &quotas{q: d.q} }
 
 func (d *DB) Docs() store.DocRepo              { return &docs{db: d} }
-func (d *DB) Files() store.FileRepo            { return &files{db: d} }
+func (d *DB) Assets() store.AssetRepo          { return &assets{db: d} }
 func (d *DB) DropLimits() store.DropLimitsRepo { return &dropLimits{q: d.q} }
 func (d *DB) Connectors() store.ConnectorRepo  { return &connectors{q: d.q, channel: d.connChannel} }
 

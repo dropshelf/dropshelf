@@ -123,7 +123,7 @@ func TestInstanceReportsTheRegisteredFeatures(t *testing.T) {
 	RegisterFeature(Feature{Name: "badges", Active: on.Load})
 	RegisterFeature(Feature{Name: "badges"})
 	got := InstanceFromConfig(config.Default(), "test").Features
-	require.Subset(t, got, []string{"badges", "connectors", "db", "files"})
+	require.Subset(t, got, []string{"assets", "badges", "connectors", "db"})
 	require.Equal(t, 1, strings.Count(strings.Join(got, ","), "badges"), "registered twice, listed once")
 	require.True(t, slices.IsSorted(got))
 
@@ -154,19 +154,19 @@ func TestInstanceReportsThePlatformSwitch(t *testing.T) {
 	require.Equal(t, int64(64<<10), on.Limits.MaxDocBytes)
 	b, err := json.Marshal(InstanceFromConfig(config.Default(), "1"))
 	require.NoError(t, err)
-	require.Contains(t, string(b), `"platform":{"db":{"enabled":false},"files":{"enabled":false},"connectors":{"enabled":false}}`)
+	require.Contains(t, string(b), `"platform":{"db":{"enabled":false},"assets":{"enabled":false},"connectors":{"enabled":false}}`)
 }
 
-// TestInstanceReportsFiles: file uploads are off unless switched on, said so rather than left out, and
+// TestInstanceReportsAssets: uploaded assets are off unless switched on, said so rather than left out, and
 // carry the instance's defaults when on (design 2026-10-04 section 14.1).
 func TestInstanceReportsFiles(t *testing.T) {
 	c := config.Default()
-	require.False(t, InstanceFromConfig(c, "1").Platform.Files.Enabled)
-	require.Nil(t, InstanceFromConfig(c, "1").Platform.Files.Limits)
-	c.Platform.Files.Enabled = true
-	on := InstanceFromConfig(c, "1").Platform.Files
+	require.False(t, InstanceFromConfig(c, "1").Platform.Assets.Enabled)
+	require.Nil(t, InstanceFromConfig(c, "1").Platform.Assets.Limits)
+	c.Platform.Assets.Enabled = true
+	on := InstanceFromConfig(c, "1").Platform.Assets
 	require.True(t, on.Enabled)
-	require.Equal(t, &PlatformFilesLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}, on.Limits)
+	require.Equal(t, &PlatformAssetsLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}, on.Limits)
 }
 
 func TestInstanceSpellsTheForeverSwitch(t *testing.T) {

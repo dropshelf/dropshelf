@@ -15,7 +15,7 @@ RUN npm ci --no-audit --no-fund
 COPY web/ ./
 # The site hosts' client module lives in the Go tree, where it is embedded, and the dashboard's type
 # check reaches it: web/src/platform tests the module the site hosts serve rather than a copy.
-COPY internal/serve/platform_assets/ /src/internal/serve/platform_assets/
+COPY internal/serve/platform_runtime/ /src/internal/serve/platform_runtime/
 # vite.config.ts writes to ../internal/web/dist and empties it first, so the directory has to exist
 # under /src rather than under the Vite root.
 RUN mkdir -p /src/internal/web/dist && npm run build

@@ -24,7 +24,7 @@ func TestEveryDemoZipsWithIndexAtTheTop(t *testing.T) {
 	require.True(t, All[1].NeedsDB)
 	require.Equal(t, "demo-photo-wall", All[2].Slug)
 	require.True(t, All[2].NeedsDB)
-	require.True(t, All[2].NeedsFiles)
+	require.True(t, All[2].NeedsAssets)
 	for _, d := range All {
 		require.Regexp(t, slugRe, d.Slug)
 		require.NotContains(t, d.Slug, "--")
@@ -73,7 +73,7 @@ func TestThePhotoWallWritesOnlyText(t *testing.T) {
 		require.NotContains(t, string(b), sink)
 	}
 	require.Contains(t, string(b), "dropshelf.users(")
-	require.Contains(t, string(b), "dropshelf.files.upload(")
+	require.Contains(t, string(b), "dropshelf.assets.upload(")
 	zb, err := Zip(All[2])
 	require.NoError(t, err)
 	zr, err := zip.NewReader(bytes.NewReader(zb), int64(len(zb)))

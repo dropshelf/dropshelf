@@ -434,7 +434,7 @@ type recordedMetrics struct{ writes, refusals []string }
 func (m *recordedMetrics) PlatformWrite(op, result string) {
 	m.writes = append(m.writes, op+" "+result)
 }
-func (m *recordedMetrics) PlatformFileBytes(int64) {}
+func (m *recordedMetrics) PlatformAssetBytes(int64) {}
 
 func (m *recordedMetrics) PlatformRefusal(status int) {
 	m.refusals = append(m.refusals, strconv.Itoa(status))

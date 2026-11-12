@@ -401,8 +401,8 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		Limits: store.DocLimits{MaxCollectionsPerDrop: cfg.Platform.DB.MaxCollectionsPerDrop, MaxDocsPerDrop: cfg.Platform.DB.MaxDocsPerDrop,
 			MaxDocsPerMember: cfg.Platform.DB.MaxDocsPerMemberPerDrop, MaxBytesPerDrop: int64(cfg.Platform.DB.MaxBytesPerDrop), MaxDocBytes: int64(cfg.Platform.DB.MaxDocBytes)},
 		WritesPerMinutePerMember: cfg.Platform.DB.WritesPerMinutePerMember, PublicBaseURL: base, Version: version.Version,
-		FilesEnabled: cfg.Platform.Files.Enabled, FileWritesPerMinutePerMember: cfg.Platform.Files.WritesPerMinutePerMember,
-		Defaults: limits.Defaults{MaxFileSize: int64(cfg.Platform.Files.MaxFileBytes), MaxFileBytes: int64(cfg.Platform.Files.MaxBytesPerDrop),
+		AssetsEnabled: cfg.Platform.Assets.Enabled, AssetWritesPerMinutePerMember: cfg.Platform.Assets.WritesPerMinutePerMember,
+		Defaults: limits.Defaults{MaxAssetSize: int64(cfg.Platform.Assets.MaxFileBytes), MaxAssetBytes: int64(cfg.Platform.Assets.MaxBytesPerDrop),
 			MaxDocBytes: int64(cfg.Platform.DB.MaxBytesPerDrop)},
 		UploadTimeout: cfg.Server.Timeouts.Upload.D(), SpoolDir: cfg.Server.SpoolDir,
 	}, st, now, log.With("component", "platform"))

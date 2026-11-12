@@ -66,9 +66,9 @@ type Reaper struct {
 	lastRun atomic.Int64 // UnixNano of the last tick's clock; zero before the first
 }
 
-// staleFileAge is how old a pending file must be before it is swept: an hour, or the upload timeout
+// staleAssetAge is how old a pending file must be before it is swept: an hour, or the upload timeout
 // and five minutes when that is longer, so a body still arriving keeps its reservation.
-func (r *Reaper) staleFileAge() time.Duration {
+func (r *Reaper) staleAssetAge() time.Duration {
 	return max(time.Hour, r.UploadTimeout+5*time.Minute)
 }
 
@@ -130,7 +130,7 @@ func (r *Reaper) RunOnce(ctx context.Context) error {
 	for _, step := range []struct {
 		name string
 		fn   func(context.Context, time.Time) error
-	}{{"expire", r.expire}, {"purge", r.purge}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"files", r.stalePendingFiles}, {"notifications", r.readNotifications}} {
+	}{{"expire", r.expire}, {"purge", r.purge}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"assets", r.stalePendingAssets}, {"notifications", r.readNotifications}} {
 		if err := step.fn(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.name, err))
 			if r.Metrics != nil {
@@ -225,21 +225,21 @@ func (r *Reaper) uploadTickets(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// stalePendingFiles sweeps reservations whose upload never finished: a replica that died between the
+// stalePendingAssets sweeps reservations whose upload never finished: a replica that died between the
 // reservation and the ready flag leaves a pending row holding bytes (design 2026-10-04 section 16.1).
 // The row and its bytes go first, with ReleasePending, and the object only once that worked: an upload
 // that finishes just as it is swept either marked its row ready first, so the release finds nothing
 // and the file is kept, or finds its row gone and abandons. A failed object delete leaves an object no
 // row points at, which the drop's purge removes.
-func (r *Reaper) stalePendingFiles(ctx context.Context, now time.Time) error {
-	stale, err := r.Store.Files().ListStalePending(ctx, now.Add(-r.staleFileAge()), r.batch())
+func (r *Reaper) stalePendingAssets(ctx context.Context, now time.Time) error {
+	stale, err := r.Store.Assets().ListStalePending(ctx, now.Add(-r.staleAssetAge()), r.batch())
 	if err != nil {
 		return err
 	}
 	var errs []error
 	done := 0
 	for _, f := range stale {
-		err := r.Store.Files().ReleasePending(ctx, f.DropID, f.ID)
+		err := r.Store.Assets().ReleasePending(ctx, f.DropID, f.ID)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
 		}
@@ -248,11 +248,11 @@ func (r *Reaper) stalePendingFiles(ctx context.Context, now time.Time) error {
 			continue
 		}
 		done++
-		if err := r.Blob.Delete(ctx, []string{deploy.FileKey(f.DropID, f.ID)}); err != nil {
+		if err := r.Blob.Delete(ctx, []string{deploy.AssetKey(f.DropID, f.ID)}); err != nil {
 			errs = append(errs, fmt.Errorf("file %s/%s object: %w", f.DropID, f.ID, err))
 		}
 	}
-	r.processed("files_pending", done)
+	r.processed("assets_pending", done)
 	return errors.Join(errs...)
 }
 
@@ -349,7 +349,7 @@ func (r *Reaper) deleteRows(ctx context.Context, dropID string) (bool, error) {
 		}
 		// The drop's files, their usage row and its stored limits (design 2026-10-04 section 19), the
 		// same way. Their objects went with the drop prefix above.
-		if err := tx.Files().DeleteByDrop(ctx, dropID); err != nil {
+		if err := tx.Assets().DeleteByDrop(ctx, dropID); err != nil {
 			return err
 		}
 		if err := tx.DropLimits().DeleteByDrop(ctx, dropID); err != nil {

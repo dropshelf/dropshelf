@@ -328,11 +328,11 @@ CREATE TABLE db_usage (
 
 CREATE SEQUENCE docs_events_seq;
 
--- Files a drop's visitors upload (design 2026-10-04 section 15). The object is at
--- drops/<drop_id>/_files/<id>; a pending row is a reservation whose bytes already count in
--- file_usage, so two concurrent uploads cannot both pass the drop's cap. The reaper releases pending
+-- Assets a drop's visitors upload (design 2026-10-04 section 15). The object is at
+-- drops/<drop_id>/_assets/<id>; a pending row is a reservation whose bytes already count in
+-- asset_usage, so two concurrent uploads cannot both pass the drop's cap. The reaper releases pending
 -- rows older than an hour, or than the upload timeout and a margin, and then deletes their objects.
-CREATE TABLE drop_files (
+CREATE TABLE drop_assets (
   drop_id      TEXT        NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
   id           TEXT        NOT NULL,
   name         TEXT        NOT NULL,
@@ -345,12 +345,12 @@ CREATE TABLE drop_files (
   created_at   TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (drop_id, id)
 );
-CREATE INDEX drop_files_listing ON drop_files (drop_id, status, created_at DESC, id DESC);
-CREATE INDEX drop_files_pending ON drop_files (created_at) WHERE status = 'pending';
+CREATE INDEX drop_assets_listing ON drop_assets (drop_id, status, created_at DESC, id DESC);
+CREATE INDEX drop_assets_pending ON drop_assets (created_at) WHERE status = 'pending';
 
--- A drop's file bytes, reserved and stored. Separate from db_usage, which is also the database's
+-- A drop's asset bytes, reserved and stored. Separate from db_usage, which is also the database's
 -- per-drop write lock, so an upload's reservation never queues behind document writes.
-CREATE TABLE file_usage (
+CREATE TABLE asset_usage (
   drop_id TEXT   PRIMARY KEY REFERENCES drops(id) ON DELETE CASCADE,
   bytes   BIGINT NOT NULL DEFAULT 0 CHECK (bytes >= 0)
 );
@@ -358,8 +358,8 @@ CREATE TABLE file_usage (
 -- One drop's own limits; a null column is the instance default.
 CREATE TABLE drop_limits (
   drop_id        TEXT PRIMARY KEY REFERENCES drops(id) ON DELETE CASCADE,
-  max_file_size  BIGINT CHECK (max_file_size > 0),
-  max_file_bytes BIGINT CHECK (max_file_bytes > 0),
+  max_asset_size  BIGINT CHECK (max_asset_size > 0),
+  max_asset_bytes BIGINT CHECK (max_asset_bytes > 0),
   max_doc_bytes  BIGINT CHECK (max_doc_bytes > 0)
 );
 

@@ -81,7 +81,7 @@ func TestMetricsNamesAndLabels(t *testing.T) {
 		"dropshelf_http_requests_total":                {"code", "host_class", "method"},
 		"dropshelf_platform_db_refusals_total":         {"status"},
 		"dropshelf_platform_db_writes_total":           {"op", "result"},
-		"dropshelf_platform_file_bytes_total":          nil,
+		"dropshelf_platform_asset_bytes_total":         nil,
 		"dropshelf_platform_event_lag_seconds":         nil,
 		"dropshelf_platform_events_total":              {"type"},
 		"dropshelf_platform_listener_reconnects_total": nil,

@@ -54,17 +54,17 @@ export type SyncOptions = {
 }
 
 /** A file a visitor uploaded. url is relative, so it works on the drop's host and its version hosts. */
-export type DropshelfFile = { id: string; url: string; name: string; type: string; size: number; createdBy: string; createdAt: string }
+export type DropshelfAsset = { id: string; url: string; name: string; type: string; size: number; createdBy: string; createdAt: string }
 
-export type FilePage = { items: DropshelfFile[]; next: string | null }
+export type AssetPage = { items: DropshelfAsset[]; next: string | null }
 
-export type FileListParams = { createdBy?: string; limit?: number; after?: string; signal?: AbortSignal }
+export type AssetListParams = { createdBy?: string; limit?: number; after?: string; signal?: AbortSignal }
 
-export interface FilesApi {
-  upload(file: Blob, opts?: Opts & { name?: string; onProgress?: (fraction: number) => void }): Promise<DropshelfFile>
-  list(params?: FileListParams): Promise<FilePage>
-  all(params?: Omit<FileListParams, 'limit' | 'after'>): Promise<DropshelfFile[]>
-  info(id: string, opts?: Opts): Promise<DropshelfFile>
+export interface AssetsApi {
+  upload(file: Blob, opts?: Opts & { name?: string; onProgress?: (fraction: number) => void }): Promise<DropshelfAsset>
+  list(params?: AssetListParams): Promise<AssetPage>
+  all(params?: Omit<AssetListParams, 'limit' | 'after'>): Promise<DropshelfAsset[]>
+  info(id: string, opts?: Opts): Promise<DropshelfAsset>
   delete(id: string, opts?: Opts): Promise<null>
   url(id: string): string
 }
@@ -72,7 +72,7 @@ export interface FilesApi {
 /** The drop's effective limits and usage; a capability the instance does not enable is absent. */
 export type Limits = {
   db?: { maxBytes: number; usedBytes: number }
-  files?: { maxFileBytes: number; maxBytes: number; usedBytes: number }
+  assets?: { maxFileBytes: number; maxBytes: number; usedBytes: number }
 }
 
 /** A column of a query's answer, with the source's type name. */
@@ -97,7 +97,7 @@ declare const dropshelf: {
   me(opts?: Opts): Promise<Me>
   users(ids: string[]): Promise<Record<string, Person>>
   db: { collection(name: string): Collection }
-  files: FilesApi
+  assets: AssetsApi
   limits(opts?: Opts): Promise<Limits>
   connect(source: string): Connection
 }

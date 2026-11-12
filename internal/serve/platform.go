@@ -23,7 +23,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-//go:embed platform_assets/dropshelf.js
+//go:embed platform_runtime/dropshelf.js
 var platformAssets embed.FS
 
 const (
@@ -49,11 +49,11 @@ type PlatformConfig struct {
 	// defaults package limits answers a drop's limits from (limits.For), and how long one upload's body
 	// may take, the control plane's zip upload timeout. SpoolDir is where a body is written before it
 	// is stored, server.spoolDir; empty is the system's temporary directory.
-	FilesEnabled                 bool
-	FileWritesPerMinutePerMember int
-	Defaults                     limits.Defaults
-	UploadTimeout                time.Duration
-	SpoolDir                     string
+	AssetsEnabled                 bool
+	AssetWritesPerMinutePerMember int
+	Defaults                      limits.Defaults
+	UploadTimeout                 time.Duration
+	SpoolDir                      string
 }
 
 // Platform serves every route under PlatformPrefix that needs a credential: the identity routes and
@@ -85,10 +85,10 @@ type Platform struct {
 	// nothing.
 	Metrics PlatformMetrics
 
-	mux         *http.ServeMux
-	scheme      string
-	limiter     *writeLimiter
-	fileLimiter *writeLimiter
+	mux          *http.ServeMux
+	scheme       string
+	limiter      *writeLimiter
+	assetLimiter *writeLimiter
 	// uploadSlots bounds this replica's uploads in flight; inFlight counts each member's, by drop.
 	uploadSlots chan struct{}
 	inFlightMu  sync.Mutex
@@ -101,8 +101,8 @@ type Platform struct {
 type PlatformMetrics interface {
 	PlatformWrite(op, result string)
 	PlatformRefusal(status int)
-	// PlatformFileBytes counts the bytes of a file upload the platform accepted.
-	PlatformFileBytes(n int64)
+	// PlatformAssetBytes counts the bytes of a file upload the platform accepted.
+	PlatformAssetBytes(n int64)
 }
 
 // platformRequest is what the drop host established before dispatching. check re-decides, on a
@@ -135,14 +135,14 @@ func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *
 		p.scheme = u.Scheme
 	}
 	p.limiter = newWriteLimiter(cfg.WritesPerMinutePerMember, now)
-	p.fileLimiter = newWriteLimiter(cfg.FileWritesPerMinutePerMember, now)
+	p.assetLimiter = newWriteLimiter(cfg.AssetWritesPerMinutePerMember, now)
 	p.uploadSlots = make(chan struct{}, maxUploadsPerReplica)
 	p.inFlight = map[string]int{}
 	// The database's default byte cap is the instance's one, whoever built the config.
 	if p.Cfg.Defaults.MaxDocBytes == 0 {
 		p.Cfg.Defaults.MaxDocBytes = cfg.Limits.MaxBytesPerDrop
 	}
-	b, err := platformAssets.ReadFile("platform_assets/dropshelf.js")
+	b, err := platformAssets.ReadFile("platform_runtime/dropshelf.js")
 	if err != nil {
 		panic("serve: embedded client module: " + err.Error()) // the go:embed directive names the file
 	}
@@ -157,11 +157,11 @@ func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *
 	p.mux.HandleFunc("PATCH /_dropshelf/db/{collection}/{id}", p.db(p.patch))
 	p.mux.HandleFunc("PUT /_dropshelf/db/{collection}/{id}", p.db(p.put))
 	p.mux.HandleFunc("DELETE /_dropshelf/db/{collection}/{id}", p.db(p.delete))
-	p.mux.HandleFunc("POST /_dropshelf/files", p.files(p.upload))
-	p.mux.HandleFunc("GET /_dropshelf/files", p.files(p.listFiles))
-	p.mux.HandleFunc("GET /_dropshelf/files/{id}", p.files(p.fileContent))
-	p.mux.HandleFunc("GET /_dropshelf/files/{id}/info", p.files(p.fileInfo))
-	p.mux.HandleFunc("DELETE /_dropshelf/files/{id}", p.files(p.deleteFile))
+	p.mux.HandleFunc("POST /_dropshelf/assets", p.assets(p.upload))
+	p.mux.HandleFunc("GET /_dropshelf/assets", p.assets(p.listAssets))
+	p.mux.HandleFunc("GET /_dropshelf/assets/{id}", p.assets(p.assetContent))
+	p.mux.HandleFunc("GET /_dropshelf/assets/{id}/info", p.assets(p.assetInfo))
+	p.mux.HandleFunc("DELETE /_dropshelf/assets/{id}", p.assets(p.deleteAsset))
 	p.mux.HandleFunc("GET /_dropshelf/limits", p.limitsRoute)
 	p.mux.HandleFunc("GET /_dropshelf/connect/{source}/{query}", p.connect)
 	p.mux.HandleFunc("/_dropshelf/", func(w http.ResponseWriter, r *http.Request) {
@@ -184,11 +184,11 @@ var routeLabels = map[string]string{
 	"DELETE /_dropshelf/db/{collection}/{id}":  "platform.db.delete",
 	"GET /_dropshelf/limits":                   "platform.limits",
 	"GET /_dropshelf/connect/{source}/{query}": "platform.connect",
-	"POST /_dropshelf/files":                   "platform.files.upload",
-	"GET /_dropshelf/files":                    "platform.files.list",
-	"GET /_dropshelf/files/{id}":               "platform.files.get",
-	"GET /_dropshelf/files/{id}/info":          "platform.files.info",
-	"DELETE /_dropshelf/files/{id}":            "platform.files.delete",
+	"POST /_dropshelf/assets":                  "platform.assets.upload",
+	"GET /_dropshelf/assets":                   "platform.assets.list",
+	"GET /_dropshelf/assets/{id}":              "platform.assets.get",
+	"GET /_dropshelf/assets/{id}/info":         "platform.assets.info",
+	"DELETE /_dropshelf/assets/{id}":           "platform.assets.delete",
 }
 
 // RouteLabel is the drop host's metrics route: the constant drop for every static request, and one
@@ -214,7 +214,7 @@ func RouteLabel(r *http.Request) string {
 func (p *Platform) serve(w http.ResponseWriter, r *http.Request, pr platformRequest) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" && !fileNavigation(r) {
+	if sfs := r.Header.Get("Sec-Fetch-Site"); sfs != "" && sfs != "same-origin" && sfs != "none" && !assetNavigation(r) {
 		WriteProblem(w, r, http.StatusForbidden, "Cross-origin request rejected", "Platform routes are same-origin only.")
 		return
 	}
@@ -227,7 +227,7 @@ func (p *Platform) serve(w http.ResponseWriter, r *http.Request, pr platformRequ
 		// The one write whose body is not JSON is an upload, whose body is the file (design 2026-10-04
 		// section 16). The Origin and Sec-Fetch-Site checks above are what stop a cross-site form, and
 		// they have already run.
-		if r.Method != http.MethodDelete && (r.Method != http.MethodPost || r.URL.Path != filesPath) {
+		if r.Method != http.MethodDelete && (r.Method != http.MethodPost || r.URL.Path != assetsPath) {
 			if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 				WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "A write's body is application/json.")
 				return
@@ -239,12 +239,12 @@ func (p *Platform) serve(w http.ResponseWriter, r *http.Request, pr platformRequ
 	r.Pattern = r2.Pattern
 }
 
-// fileNavigation is a top-level navigation to a file's bytes (a frame or an embed navigates too, but
+// assetNavigation is a top-level navigation to a file's bytes (a frame or an embed navigates too, but
 // to another destination), a link followed from a chat or an
 // email. It is let past the cross-site check: the visitor's own browser asked for the page, another
 // site can read nothing of the answer, and the answer is sandboxed (design 2026-10-04 section 17).
-func fileNavigation(r *http.Request) bool {
-	id, ok := strings.CutPrefix(r.URL.Path, filesPath+"/")
+func assetNavigation(r *http.Request) bool {
+	id, ok := strings.CutPrefix(r.URL.Path, assetsPath+"/")
 	return ok && id != "" && !strings.Contains(id, "/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
 		r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document"
 }
@@ -447,9 +447,9 @@ func (l *writeLimiter) allow(key string) (bool, time.Duration) {
 // resetLimiter forgets every count; a test that changes the allowance calls it.
 func (p *Platform) resetLimiter() { p.limiter = newWriteLimiter(p.Cfg.WritesPerMinutePerMember, p.Now) }
 
-// resetFileLimiter is resetLimiter for file uploads and deletes.
-func (p *Platform) resetFileLimiter() {
-	p.fileLimiter = newWriteLimiter(p.Cfg.FileWritesPerMinutePerMember, p.Now)
+// resetAssetLimiter is resetLimiter for asset uploads and deletes.
+func (p *Platform) resetAssetLimiter() {
+	p.assetLimiter = newWriteLimiter(p.Cfg.AssetWritesPerMinutePerMember, p.Now)
 }
 
 // limitsRoute answers the drop's effective limits and usage (design 2026-10-04 section 14.1), so a
@@ -470,13 +470,13 @@ func (p *Platform) limitsRoute(w http.ResponseWriter, r *http.Request) {
 		}
 		out["db"] = map[string]any{"maxBytes": e.MaxDocBytes, "usedBytes": u.Bytes}
 	}
-	if p.Cfg.FilesEnabled {
-		used, err := p.Store.Files().Usage(r.Context(), pr.drop.ID)
+	if p.Cfg.AssetsEnabled {
+		used, err := p.Store.Assets().Usage(r.Context(), pr.drop.ID)
 		if err != nil {
 			p.storeFailure(w, r, err)
 			return
 		}
-		out["files"] = map[string]any{"maxFileBytes": e.MaxFileSize, "maxBytes": e.MaxFileBytes, "usedBytes": used}
+		out["assets"] = map[string]any{"maxFileBytes": e.MaxAssetSize, "maxBytes": e.MaxAssetBytes, "usedBytes": used}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

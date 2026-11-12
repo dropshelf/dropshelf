@@ -928,7 +928,7 @@ type Store interface {
 	Notifications() NotificationRepo
 	Quotas() QuotaRepo
 	Docs() DocRepo
-	Files() FileRepo
+	Assets() AssetRepo
 	DropLimits() DropLimitsRepo
 	Connectors() ConnectorRepo
 	Tx(ctx context.Context, fn func(tx Store) error) error

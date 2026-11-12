@@ -19,6 +19,10 @@ var renamed = []struct{ old, new string }{
 	{"platform.db.maxBytesPerSite", "platform.db.maxBytesPerDrop"},
 	{"platform.db.maxSubscribersPerSite", "platform.db.maxSubscribersPerDrop"},
 	{"retention.allowPinned", "retention.allowForever"},
+	{"platform.files.enabled", "platform.assets.enabled"},
+	{"platform.files.maxFileBytes", "platform.assets.maxFileBytes"},
+	{"platform.files.maxBytesPerDrop", "platform.assets.maxBytesPerDrop"},
+	{"platform.files.writesPerMinutePerMember", "platform.assets.writesPerMinutePerMember"},
 }
 
 // checkRenamed refuses a configuration that names a renamed key in the YAML text or in the

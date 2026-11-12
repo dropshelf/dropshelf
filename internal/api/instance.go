@@ -43,7 +43,7 @@ type MCPRepr struct {
 // instance" (design section 11).
 type PlatformRepr struct {
 	DB         PlatformDBRepr         `json:"db"`
-	Files      PlatformFilesRepr      `json:"files"`
+	Assets     PlatformAssetsRepr     `json:"assets"`
 	Connectors PlatformConnectorsRepr `json:"connectors"`
 }
 
@@ -53,14 +53,14 @@ type PlatformConnectorsRepr struct {
 	Enabled bool `json:"enabled"`
 }
 
-// PlatformFilesRepr is file uploads (design 2026-10-04 section 14). The limits are the instance's
+// PlatformAssetsRepr is uploaded assets (design 2026-10-04 section 14). The limits are the instance's
 // defaults; an admin may set others for one drop, and /_dropshelf/limits answers the drop's own.
-type PlatformFilesRepr struct {
-	Enabled bool                     `json:"enabled"`
-	Limits  *PlatformFilesLimitsRepr `json:"limits,omitempty"`
+type PlatformAssetsRepr struct {
+	Enabled bool                      `json:"enabled"`
+	Limits  *PlatformAssetsLimitsRepr `json:"limits,omitempty"`
 }
 
-type PlatformFilesLimitsRepr struct {
+type PlatformAssetsLimitsRepr struct {
 	MaxFileBytes             int64 `json:"maxFileBytes"`
 	MaxBytesPerDrop          int64 `json:"maxBytesPerDrop"`
 	WritesPerMinutePerMember int   `json:"writesPerMinutePerMember"`
@@ -134,10 +134,10 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 	for _, p := range cfg.Retention.Presets {
 		presets = append(presets, p.String())
 	}
-	platform := PlatformRepr{DB: PlatformDBRepr{Enabled: cfg.Platform.DB.Enabled}, Files: PlatformFilesRepr{Enabled: cfg.Platform.Files.Enabled},
+	platform := PlatformRepr{DB: PlatformDBRepr{Enabled: cfg.Platform.DB.Enabled}, Assets: PlatformAssetsRepr{Enabled: cfg.Platform.Assets.Enabled},
 		Connectors: PlatformConnectorsRepr{Enabled: cfg.Connectors.Enabled}}
-	if fl := cfg.Platform.Files; fl.Enabled {
-		platform.Files.Limits = &PlatformFilesLimitsRepr{MaxFileBytes: int64(fl.MaxFileBytes), MaxBytesPerDrop: int64(fl.MaxBytesPerDrop),
+	if fl := cfg.Platform.Assets; fl.Enabled {
+		platform.Assets.Limits = &PlatformAssetsLimitsRepr{MaxFileBytes: int64(fl.MaxFileBytes), MaxBytesPerDrop: int64(fl.MaxBytesPerDrop),
 			WritesPerMinutePerMember: fl.WritesPerMinutePerMember}
 	}
 	if d := cfg.Platform.DB; d.Enabled {

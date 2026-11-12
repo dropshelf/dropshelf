@@ -813,11 +813,11 @@ func TestUploadTicketsAreSweptOnlyOnceExpired(t *testing.T) {
 func (e *env) file(t *testing.T, s *store.Drop, id string, size int64, at time.Time, ready bool) {
 	t.Helper()
 	ctx := context.Background()
-	require.NoError(t, e.st.Files().Reserve(ctx, &store.File{DropID: s.ID, ID: id, Name: id, ContentType: "application/octet-stream",
-		Size: size, Status: store.FilePending, CreatedBy: "U", CreatedAt: at}, 1<<20))
-	require.NoError(t, e.bl.Put(ctx, deploy.FileKey(s.ID, id), bytes.NewReader(make([]byte, size)), size, blob.PutOptions{}))
+	require.NoError(t, e.st.Assets().Reserve(ctx, &store.Asset{DropID: s.ID, ID: id, Name: id, ContentType: "application/octet-stream",
+		Size: size, Status: store.AssetPending, CreatedBy: "U", CreatedAt: at}, 1<<20))
+	require.NoError(t, e.bl.Put(ctx, deploy.AssetKey(s.ID, id), bytes.NewReader(make([]byte, size)), size, blob.PutOptions{}))
 	if ready {
-		require.NoError(t, e.st.Files().MarkReady(ctx, s.ID, id, strings.Repeat("0", 64)))
+		require.NoError(t, e.st.Assets().MarkReady(ctx, s.ID, id, strings.Repeat("0", 64)))
 	}
 }
 
@@ -834,23 +834,23 @@ func TestStalePendingFilesAreSwept(t *testing.T) {
 	e.file(t, s, "01OLDREADY", 7, e.now.Add(-2*time.Hour), true)
 
 	require.NoError(t, e.r.RunOnce(ctx))
-	_, err := e.st.Files().Get(ctx, s.ID, "01OLDPENDING")
+	_, err := e.st.Assets().Get(ctx, s.ID, "01OLDPENDING")
 	require.ErrorIs(t, err, store.ErrNotFound)
-	_, err = e.bl.Head(ctx, deploy.FileKey(s.ID, "01OLDPENDING"))
+	_, err = e.bl.Head(ctx, deploy.AssetKey(s.ID, "01OLDPENDING"))
 	require.ErrorIs(t, err, blob.ErrNotFound)
 	for _, id := range []string{"01FRESHPENDING", "01OLDREADY"} {
-		_, err = e.st.Files().Get(ctx, s.ID, id)
+		_, err = e.st.Assets().Get(ctx, s.ID, id)
 		require.NoError(t, err, id)
-		_, err = e.bl.Head(ctx, deploy.FileKey(s.ID, id))
+		_, err = e.bl.Head(ctx, deploy.AssetKey(s.ID, id))
 		require.NoError(t, err, id)
 	}
-	used, err := e.st.Files().Usage(ctx, s.ID)
+	used, err := e.st.Assets().Usage(ctx, s.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(12), used)
 
 	rec := httptest.NewRecorder()
 	e.r.Metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-	require.Contains(t, rec.Body.String(), `dropshelf_reaper_processed_total{step="files_pending"} 1`)
+	require.Contains(t, rec.Body.String(), `dropshelf_reaper_processed_total{step="assets_pending"} 1`)
 }
 
 // TestAStaleFileThatCannotBeReleasedKeepsItsObject: the row goes first and the object only after it,
@@ -863,15 +863,15 @@ func TestAStaleFileThatCannotBeReleasedKeepsItsObject(t *testing.T) {
 	e.file(t, s, "01OLDPENDING", 10, e.now.Add(-2*time.Hour), false)
 	e.r.Store = releaseFails{e.st}
 	require.Error(t, e.r.RunOnce(ctx))
-	_, err := e.bl.Head(ctx, deploy.FileKey(s.ID, "01OLDPENDING"))
+	_, err := e.bl.Head(ctx, deploy.AssetKey(s.ID, "01OLDPENDING"))
 	require.NoError(t, err, "the object stays while its row does")
 }
 
 type releaseFails struct{ store.Store }
 
-func (s releaseFails) Files() store.FileRepo { return releaseFailsFiles{s.Store.Files()} }
+func (s releaseFails) Assets() store.AssetRepo { return releaseFailsFiles{s.Store.Assets()} }
 
-type releaseFailsFiles struct{ store.FileRepo }
+type releaseFailsFiles struct{ store.AssetRepo }
 
 func (releaseFailsFiles) ReleasePending(context.Context, string, string) error {
 	return errors.New("database down")
@@ -886,18 +886,18 @@ func TestPurgeTakesFilesUsageAndLimits(t *testing.T) {
 	s := e.drop(t, "gone", &past)
 	e.file(t, s, "01READY", 10, e.now, true)
 	cap := int64(1000)
-	require.NoError(t, e.st.DropLimits().Set(ctx, &store.DropLimits{DropID: s.ID, MaxFileBytes: &cap}))
+	require.NoError(t, e.st.DropLimits().Set(ctx, &store.DropLimits{DropID: s.ID, MaxAssetBytes: &cap}))
 
 	require.NoError(t, e.r.RunOnce(ctx))
-	require.Zero(t, e.count(t, deploy.DropPrefix(s.ID)+"_files/"))
-	_, err := e.st.Files().Get(ctx, s.ID, "01READY")
+	require.Zero(t, e.count(t, deploy.DropPrefix(s.ID)+"_assets/"))
+	_, err := e.st.Assets().Get(ctx, s.ID, "01READY")
 	require.ErrorIs(t, err, store.ErrNotFound)
-	used, err := e.st.Files().Usage(ctx, s.ID)
+	used, err := e.st.Assets().Usage(ctx, s.ID)
 	require.NoError(t, err)
 	require.Zero(t, used)
 	l, err := e.st.DropLimits().Get(ctx, s.ID)
 	require.NoError(t, err)
-	require.Nil(t, l.MaxFileBytes)
+	require.Nil(t, l.MaxAssetBytes)
 }
 
 // TestAnUploadLongerThanAnHourIsNotSwept: the stale window follows the upload timeout, so a body
@@ -911,9 +911,9 @@ func TestAnUploadLongerThanAnHourIsNotSwept(t *testing.T) {
 	e.file(t, s, "01SLOW", 10, e.now.Add(-90*time.Minute), false)
 	e.file(t, s, "01DEAD", 5, e.now.Add(-3*time.Hour), false)
 	require.NoError(t, e.r.RunOnce(ctx))
-	_, err := e.st.Files().Get(ctx, s.ID, "01SLOW")
+	_, err := e.st.Assets().Get(ctx, s.ID, "01SLOW")
 	require.NoError(t, err, "inside the upload timeout")
-	_, err = e.st.Files().Get(ctx, s.ID, "01DEAD")
+	_, err = e.st.Assets().Get(ctx, s.ID, "01DEAD")
 	require.ErrorIs(t, err, store.ErrNotFound, "past it")
 }
 
@@ -921,12 +921,12 @@ func TestAnUploadLongerThanAnHourIsNotSwept(t *testing.T) {
 // finishes just as it is swept does.
 type readyAfterListing struct{ store.Store }
 
-func (s readyAfterListing) Files() store.FileRepo { return readyAfterListingFiles{s.Store.Files()} }
+func (s readyAfterListing) Assets() store.AssetRepo { return readyAfterListingAssets{s.Store.Assets()} }
 
-type readyAfterListingFiles struct{ store.FileRepo }
+type readyAfterListingAssets struct{ store.AssetRepo }
 
-func (f readyAfterListingFiles) ListStalePending(ctx context.Context, cutoff time.Time, limit int) ([]store.File, error) {
-	rows, err := f.FileRepo.ListStalePending(ctx, cutoff, limit)
+func (f readyAfterListingAssets) ListStalePending(ctx context.Context, cutoff time.Time, limit int) ([]store.Asset, error) {
+	rows, err := f.AssetRepo.ListStalePending(ctx, cutoff, limit)
 	for _, r := range rows {
 		if err := f.MarkReady(ctx, r.DropID, r.ID, strings.Repeat("0", 64)); err != nil {
 			return nil, err
@@ -946,14 +946,14 @@ func TestAFileThatTurnsReadyAsItIsSweptKeepsItsBytes(t *testing.T) {
 	e.file(t, s, "01LATE", 10, e.now.Add(-2*time.Hour), false)
 	e.r.Store = readyAfterListing{e.st}
 	require.NoError(t, e.r.RunOnce(ctx))
-	f, err := e.st.Files().Get(ctx, s.ID, "01LATE")
+	f, err := e.st.Assets().Get(ctx, s.ID, "01LATE")
 	require.NoError(t, err)
-	require.Equal(t, store.FileReady, f.Status)
-	_, err = e.bl.Head(ctx, deploy.FileKey(s.ID, "01LATE"))
+	require.Equal(t, store.AssetReady, f.Status)
+	_, err = e.bl.Head(ctx, deploy.AssetKey(s.ID, "01LATE"))
 	require.NoError(t, err, "the object stays")
 	rec := httptest.NewRecorder()
 	e.r.Metrics.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-	require.NotContains(t, rec.Body.String(), `dropshelf_reaper_processed_total{step="files_pending"} 1`)
+	require.NotContains(t, rec.Body.String(), `dropshelf_reaper_processed_total{step="assets_pending"} 1`)
 }
 
 // TestReaperDeletesOldReadNotifications: a notification read more than 30 days ago is removed, one

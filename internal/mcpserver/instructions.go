@@ -17,17 +17,17 @@ const connectorsSentence = " Company data: list_sources and describe_source show
 
 // platformSentence names what a drop's page can use, and names an off capability as off rather than
 // leaving it out, so an agent does not guess it is there.
-func platformSentence(db, files bool) string {
+func platformSentence(db, assets bool) string {
 	const identity = "identity (the signed-in visitor)"
 	switch {
-	case db && files:
-		return identity + ", the drop database with realtime sync, and file uploads."
+	case db && assets:
+		return identity + ", the drop database with realtime sync, and uploaded assets."
 	case db:
-		return identity + " and the drop database with realtime sync. File uploads are not enabled on this instance."
-	case files:
-		return identity + " and file uploads. The drop database is not enabled on this instance."
+		return identity + " and the drop database with realtime sync. Uploaded assets are not enabled on this instance."
+	case assets:
+		return identity + " and uploaded assets. The drop database is not enabled on this instance."
 	}
-	return identity + ". The drop database and file uploads are not enabled on this instance."
+	return identity + ". The drop database and uploaded assets are not enabled on this instance."
 }
 
 // Instructions renders the server's instructions field from the instance representation, in the
@@ -36,7 +36,7 @@ func platformSentence(db, files bool) string {
 // as off rather than omitted, which is the database spec's rule for the instance field applied to
 // the one surface every host reads. The inputs are configuration, so this runs once at startup.
 func Instructions(inst api.InstanceRepr) string {
-	platform := platformSentence(inst.Platform.DB.Enabled, inst.Platform.Files.Enabled)
+	platform := platformSentence(inst.Platform.DB.Enabled, inst.Platform.Assets.Enabled)
 	connectors := ""
 	if inst.Platform.Connectors.Enabled {
 		connectors = connectorsSentence

@@ -109,8 +109,8 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("VisibleToCountsGrantsOnEveryVisibility", func(t *testing.T) { testVisibleToCountsGrantsOnEveryVisibility(t, open) })
 	t.Run("SharedWith", func(t *testing.T) { testSharedWith(t, open) })
 	t.Run("PrivateVisibility", func(t *testing.T) { testPrivateVisibility(t, open) })
-	t.Run("Files", func(t *testing.T) { testFiles(t, open) })
-	t.Run("FilesConcurrentReservations", func(t *testing.T) { testFilesConcurrentReservations(t, open) })
+	t.Run("Assets", func(t *testing.T) { testAssets(t, open) })
+	t.Run("AssetsConcurrentReservations", func(t *testing.T) { testAssetsConcurrentReservations(t, open) })
 	t.Run("DropLimits", func(t *testing.T) { testDropLimits(t, open) })
 	t.Run("OAuthGrants", func(t *testing.T) { testOAuthGrants(t, open) })
 	t.Run("OAuthGrantRevokeAndExpiry", func(t *testing.T) { testOAuthGrantRevokeAndExpiry(t, open) })
@@ -2441,10 +2441,10 @@ func testSharedWith(t *testing.T, open Opener) {
 	require.Equal(t, []string{"theirs-shared"}, slugsOf(p), "a grant on one's own drop is not sharing")
 }
 
-// testFiles is one drop's files from reservation to release (design 2026-10-04 section 15): a pending
+// testAssets is one drop's files from reservation to release (design 2026-10-04 section 15): a pending
 // row's bytes count at once, a refused reservation leaves nothing, listing shows ready files newest
 // first, and a release frees the bytes exactly once.
-func testFiles(t *testing.T, open Opener) {
+func testAssets(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
 	owner := user("fo@example.com")
@@ -2458,82 +2458,82 @@ func testFiles(t *testing.T, open Opener) {
 	for _, n := range []string{"A", "B", "C", "X", "OLD"} {
 		ids[n] = newID()
 	}
-	mk := func(drop *store.Drop, name string, size int64, at time.Time) *store.File {
-		return &store.File{DropID: drop.ID, ID: ids[name], Name: name + ".png", ContentType: "image/png", Size: size, Status: store.FilePending, CreatedBy: owner.ID, CreatedAt: at}
+	mk := func(drop *store.Drop, name string, size int64, at time.Time) *store.Asset {
+		return &store.Asset{DropID: drop.ID, ID: ids[name], Name: name + ".png", ContentType: "image/png", Size: size, Status: store.AssetPending, CreatedBy: owner.ID, CreatedAt: at}
 	}
 
-	require.NoError(t, s.Files().Reserve(ctx, mk(d, "A", 60, T), 100))
+	require.NoError(t, s.Assets().Reserve(ctx, mk(d, "A", 60, T), 100))
 	var qe *store.QuotaExceeded
-	require.ErrorAs(t, s.Files().Reserve(ctx, mk(d, "B", 41, T), 100), &qe, "60 + 41 is over 100")
-	require.Equal(t, "files", qe.Quota)
-	_, err := s.Files().Get(ctx, d.ID, ids["B"])
+	require.ErrorAs(t, s.Assets().Reserve(ctx, mk(d, "B", 41, T), 100), &qe, "60 + 41 is over 100")
+	require.Equal(t, "assets", qe.Quota)
+	_, err := s.Assets().Get(ctx, d.ID, ids["B"])
 	require.ErrorIs(t, err, store.ErrNotFound, "a refused reservation leaves no row")
-	require.NoError(t, s.Files().Reserve(ctx, mk(d, "C", 40, T.Add(time.Second)), 100), "60 + 40 fits exactly")
-	require.NoError(t, s.Files().Reserve(ctx, mk(other, "X", 90, T), 100), "another drop's cap is its own")
-	used, err := s.Files().Usage(ctx, d.ID)
+	require.NoError(t, s.Assets().Reserve(ctx, mk(d, "C", 40, T.Add(time.Second)), 100), "60 + 40 fits exactly")
+	require.NoError(t, s.Assets().Reserve(ctx, mk(other, "X", 90, T), 100), "another drop's cap is its own")
+	used, err := s.Assets().Usage(ctx, d.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(100), used, "pending bytes are reserved")
-	got, err := s.Files().Get(ctx, d.ID, ids["A"])
+	got, err := s.Assets().Get(ctx, d.ID, ids["A"])
 	require.NoError(t, err)
-	require.Equal(t, store.FilePending, got.Status)
+	require.Equal(t, store.AssetPending, got.Status)
 	require.Equal(t, "A.png", got.Name)
 	require.True(t, got.CreatedAt.Equal(T))
 
-	page, err := s.Files().List(ctx, d.ID, store.FileQuery{Limit: 10})
+	page, err := s.Assets().List(ctx, d.ID, store.AssetQuery{Limit: 10})
 	require.NoError(t, err)
 	require.Empty(t, page.Items, "pending files are not listed")
-	require.NoError(t, s.Files().MarkReady(ctx, d.ID, ids["A"], "aa"))
-	require.NoError(t, s.Files().MarkReady(ctx, d.ID, ids["C"], "cc"))
-	require.ErrorIs(t, s.Files().MarkReady(ctx, d.ID, "nope", "zz"), store.ErrNotFound)
-	page, err = s.Files().List(ctx, d.ID, store.FileQuery{Limit: 1})
+	require.NoError(t, s.Assets().MarkReady(ctx, d.ID, ids["A"], "aa"))
+	require.NoError(t, s.Assets().MarkReady(ctx, d.ID, ids["C"], "cc"))
+	require.ErrorIs(t, s.Assets().MarkReady(ctx, d.ID, "nope", "zz"), store.ErrNotFound)
+	page, err = s.Assets().List(ctx, d.ID, store.AssetQuery{Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
 	require.Equal(t, ids["C"], page.Items[0].ID, "newest first")
 	require.NotEmpty(t, page.Next)
-	page, err = s.Files().List(ctx, d.ID, store.FileQuery{Limit: 1, After: page.Next})
+	page, err = s.Assets().List(ctx, d.ID, store.AssetQuery{Limit: 1, After: page.Next})
 	require.NoError(t, err)
 	require.Equal(t, ids["A"], page.Items[0].ID)
 	require.Equal(t, "aa", page.Items[0].SHA256)
 	require.Empty(t, page.Next, "last page")
-	page, err = s.Files().List(ctx, d.ID, store.FileQuery{Limit: 10, CreatedBy: "nobody"})
+	page, err = s.Assets().List(ctx, d.ID, store.AssetQuery{Limit: 10, CreatedBy: "nobody"})
 	require.NoError(t, err)
 	require.Empty(t, page.Items)
-	_, err = s.Files().List(ctx, d.ID, store.FileQuery{Limit: 10, After: "not a cursor"})
+	_, err = s.Assets().List(ctx, d.ID, store.AssetQuery{Limit: 10, After: "not a cursor"})
 	require.ErrorIs(t, err, store.ErrInvalidCursor)
 
-	require.NoError(t, s.Files().Release(ctx, d.ID, ids["A"]))
-	require.ErrorIs(t, s.Files().Release(ctx, d.ID, ids["A"]), store.ErrNotFound, "a second release frees nothing")
-	used, err = s.Files().Usage(ctx, d.ID)
+	require.NoError(t, s.Assets().Release(ctx, d.ID, ids["A"]))
+	require.ErrorIs(t, s.Assets().Release(ctx, d.ID, ids["A"]), store.ErrNotFound, "a second release frees nothing")
+	used, err = s.Assets().Usage(ctx, d.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(40), used)
 
-	require.NoError(t, s.Files().Reserve(ctx, mk(d, "OLD", 1, T.Add(-2*time.Hour)), 100))
-	stale, err := s.Files().ListStalePending(ctx, T.Add(-time.Hour), 10)
+	require.NoError(t, s.Assets().Reserve(ctx, mk(d, "OLD", 1, T.Add(-2*time.Hour)), 100))
+	stale, err := s.Assets().ListStalePending(ctx, T.Add(-time.Hour), 10)
 	require.NoError(t, err)
 	require.Len(t, stale, 1)
 	require.Equal(t, ids["OLD"], stale[0].ID)
 
 	// The reaper and a late upload race for a stale reservation: the reaper releases only a pending row,
 	// and a ready flag only lands on one, so exactly one of them wins and a stored file is never lost.
-	require.NoError(t, s.Files().ReleasePending(ctx, d.ID, ids["OLD"]))
-	require.ErrorIs(t, s.Files().MarkReady(ctx, d.ID, ids["OLD"], "late"), store.ErrNotFound, "the upload lost; it abandons")
-	require.ErrorIs(t, s.Files().ReleasePending(ctx, d.ID, ids["C"]), store.ErrNotFound, "a ready file is not the reaper's")
-	require.ErrorIs(t, s.Files().MarkReady(ctx, d.ID, ids["C"], "again"), store.ErrNotFound, "ready once")
-	_, err = s.Files().Get(ctx, d.ID, ids["C"])
+	require.NoError(t, s.Assets().ReleasePending(ctx, d.ID, ids["OLD"]))
+	require.ErrorIs(t, s.Assets().MarkReady(ctx, d.ID, ids["OLD"], "late"), store.ErrNotFound, "the upload lost; it abandons")
+	require.ErrorIs(t, s.Assets().ReleasePending(ctx, d.ID, ids["C"]), store.ErrNotFound, "a ready file is not the reaper's")
+	require.ErrorIs(t, s.Assets().MarkReady(ctx, d.ID, ids["C"], "again"), store.ErrNotFound, "ready once")
+	_, err = s.Assets().Get(ctx, d.ID, ids["C"])
 	require.NoError(t, err, "and the ready file is still there")
 
-	require.NoError(t, s.Files().DeleteByDrop(ctx, d.ID))
-	used, err = s.Files().Usage(ctx, d.ID)
+	require.NoError(t, s.Assets().DeleteByDrop(ctx, d.ID))
+	used, err = s.Assets().Usage(ctx, d.ID)
 	require.NoError(t, err)
 	require.Zero(t, used)
-	used, err = s.Files().Usage(ctx, other.ID)
+	used, err = s.Assets().Usage(ctx, other.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(90), used, "and the other drop's are untouched")
 }
 
-// testFilesConcurrentReservations is the reason the cap is a conditional update: eight uploads racing
+// testAssetsConcurrentReservations is the reason the cap is a conditional update: eight uploads racing
 // for 100 bytes in 30-byte pieces, and exactly three fit.
-func testFilesConcurrentReservations(t *testing.T, open Opener) {
+func testAssetsConcurrentReservations(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()
 	owner := user("fc@example.com")
@@ -2546,8 +2546,8 @@ func testFilesConcurrentReservations(t *testing.T, open Opener) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			errs[i] = s.Files().Reserve(ctx, &store.File{DropID: d.ID, ID: fmt.Sprintf("R%d", i), Name: "x", ContentType: "image/png",
-				Size: 30, Status: store.FilePending, CreatedBy: owner.ID, CreatedAt: T}, 100)
+			errs[i] = s.Assets().Reserve(ctx, &store.Asset{DropID: d.ID, ID: fmt.Sprintf("R%d", i), Name: "x", ContentType: "image/png",
+				Size: 30, Status: store.AssetPending, CreatedBy: owner.ID, CreatedAt: T}, 100)
 		}()
 	}
 	wg.Wait()
@@ -2558,7 +2558,7 @@ func testFilesConcurrentReservations(t *testing.T, open Opener) {
 		}
 	}
 	require.Equal(t, 3, ok, "exactly three 30-byte reservations fit in 100")
-	used, err := s.Files().Usage(ctx, d.ID)
+	used, err := s.Assets().Usage(ctx, d.ID)
 	require.NoError(t, err)
 	require.Equal(t, int64(90), used)
 }
@@ -2572,19 +2572,19 @@ func testDropLimits(t *testing.T, open Opener) {
 	require.NoError(t, s.Drops().Create(ctx, d))
 	l, err := s.DropLimits().Get(ctx, d.ID)
 	require.NoError(t, err)
-	require.Nil(t, l.MaxFileSize)
+	require.Nil(t, l.MaxAssetSize)
 	require.Equal(t, d.ID, l.DropID)
 	n := int64(100 << 20)
-	require.NoError(t, s.DropLimits().Set(ctx, &store.DropLimits{DropID: d.ID, MaxFileSize: &n}))
+	require.NoError(t, s.DropLimits().Set(ctx, &store.DropLimits{DropID: d.ID, MaxAssetSize: &n}))
 	l, err = s.DropLimits().Get(ctx, d.ID)
 	require.NoError(t, err)
-	require.Equal(t, n, *l.MaxFileSize)
+	require.Equal(t, n, *l.MaxAssetSize)
 	require.Nil(t, l.MaxDocBytes)
 	m := int64(7)
 	require.NoError(t, s.DropLimits().Set(ctx, &store.DropLimits{DropID: d.ID, MaxDocBytes: &m}), "a set replaces the row")
 	l, err = s.DropLimits().Get(ctx, d.ID)
 	require.NoError(t, err)
-	require.Nil(t, l.MaxFileSize)
+	require.Nil(t, l.MaxAssetSize)
 	require.Equal(t, m, *l.MaxDocBytes)
 	require.NoError(t, s.DropLimits().Set(ctx, &store.DropLimits{DropID: d.ID}), "every field nil deletes the row")
 	l, err = s.DropLimits().Get(ctx, d.ID)

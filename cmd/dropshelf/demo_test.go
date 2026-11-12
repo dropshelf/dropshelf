@@ -24,7 +24,7 @@ import (
 
 // demoConfig is a migrated Postgres schema of its own, an fs blob root and a spool in a temporary
 // directory, with the drop database on or off.
-// demoConfig turns the drop database and file uploads on together, or both off.
+// demoConfig turns the drop database and uploaded assets on together, or both off.
 func demoConfig(t *testing.T, dbOn bool, extra ...string) string {
 	t.Helper()
 	return demoConfigWith(t, dbOn, dbOn, extra...)
@@ -47,7 +47,7 @@ database: { driver: postgres, url: "`+lifecycletest.PostgresURL(t)+`" }
 storage: { driver: fs, fs: { root: `+dir+`/blobs } }
 cache: { dir: `+dir+`/cache }
 auth: { provider: none }
-platform: { db: { enabled: `+on+` }, files: { enabled: `+files+` } }
+platform: { db: { enabled: `+on+` }, assets: { enabled: `+files+` } }
 log: { level: info, format: json }
 `+strings.Join(extra, "\n")+"\n"), 0o600))
 	c, err := config.Load(cfg, os.LookupEnv)
@@ -233,9 +233,9 @@ func TestDemoInstallSkipsTheDatabaseDemoWhenTheSwitchIsOff(t *testing.T) {
 	require.ErrorIs(t, err, store.ErrNotFound)
 }
 
-// The photo wall needs file uploads as well as the database: with only the database on, the Q&A
+// The photo wall needs uploaded assets as well as the database: with only the database on, the Q&A
 // board installs and the wall is skipped, saying why.
-func TestDemoInstallSkipsThePhotoWallWithoutFiles(t *testing.T) {
+func TestDemoInstallSkipsThePhotoWallWithoutAssets(t *testing.T) {
 	cfg := demoConfigWith(t, true, false)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, errs)
@@ -243,7 +243,7 @@ func TestDemoInstallSkipsThePhotoWallWithoutFiles(t *testing.T) {
 	require.Equal(t, "installed", rep.Drops[1].Status)
 	require.Equal(t, "demo-photo-wall", rep.Drops[2].Slug)
 	require.Equal(t, "skipped", rep.Drops[2].Status)
-	require.Equal(t, "file uploads not enabled", rep.Drops[2].Reason)
+	require.Equal(t, "uploaded assets not enabled", rep.Drops[2].Reason)
 }
 
 func TestDemoInstallUsage(t *testing.T) {

@@ -702,29 +702,29 @@ func TestAzureConnectionStringIsRedactedAndHasItsEnvName(t *testing.T) {
 
 func TestFilesDefaultsAndValidation(t *testing.T) {
 	d := Default()
-	require.False(t, d.Platform.Files.Enabled)
-	require.Equal(t, Bytes(25<<20), d.Platform.Files.MaxFileBytes)
-	require.Equal(t, Bytes(500<<20), d.Platform.Files.MaxBytesPerDrop)
-	require.Equal(t, 30, d.Platform.Files.WritesPerMinutePerMember)
+	require.False(t, d.Platform.Assets.Enabled)
+	require.Equal(t, Bytes(25<<20), d.Platform.Assets.MaxFileBytes)
+	require.Equal(t, Bytes(500<<20), d.Platform.Assets.MaxBytesPerDrop)
+	require.Equal(t, 30, d.Platform.Assets.WritesPerMinutePerMember)
 	require.Equal(t, "DROPSHELF_PLATFORM_FILES_MAX_BYTES_PER_DROP", EnvName("platform", "files", "maxBytesPerDrop"))
 
 	c := valid()
-	c.Platform.Files.MaxFileBytes = Bytes(600 << 20)
-	require.ErrorContains(t, Validate(c), "platform.files.maxFileBytes must not exceed platform.files.maxBytesPerDrop")
+	c.Platform.Assets.MaxFileBytes = Bytes(600 << 20)
+	require.ErrorContains(t, Validate(c), "platform.assets.maxFileBytes must not exceed platform.assets.maxBytesPerDrop")
 	c = valid()
-	c.Platform.Files.WritesPerMinutePerMember = 0
-	require.ErrorContains(t, Validate(c), "platform.files.writesPerMinutePerMember must be at least 1")
+	c.Platform.Assets.WritesPerMinutePerMember = 0
+	require.ErrorContains(t, Validate(c), "platform.assets.writesPerMinutePerMember must be at least 1")
 	c = valid()
-	c.Platform.Files.MaxFileBytes = 0
-	require.ErrorContains(t, Validate(c), "platform.files.maxFileBytes must be at least 1")
+	c.Platform.Assets.MaxFileBytes = 0
+	require.ErrorContains(t, Validate(c), "platform.assets.maxFileBytes must be at least 1")
 
 	// The upload timeout is the one deadline on a file's body; without it a trickled body holds its
 	// reservation for as long as the connection lives.
 	c = valid()
 	c.Server.Timeouts.Upload = 0
 	require.NoError(t, Validate(c), "files are off")
-	c.Platform.Files.Enabled = true
-	require.ErrorContains(t, Validate(c), "server.timeouts.upload must be positive when platform.files.enabled is true")
+	c.Platform.Assets.Enabled = true
+	require.ErrorContains(t, Validate(c), "server.timeouts.upload must be positive when platform.assets.enabled is true")
 }
 
 func TestPlatformDBImportCapMustBePositive(t *testing.T) {

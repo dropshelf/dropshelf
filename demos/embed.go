@@ -29,11 +29,11 @@ const (
 
 // Demo is one demo drop.
 type Demo struct {
-	Slug       string // the drop's name
-	Dir        string // the folder under demos/
-	Title      string
-	NeedsDB    bool // installed only when platform.db.enabled is true
-	NeedsFiles bool // installed only when platform.files.enabled is true
+	Slug        string // the drop's name
+	Dir         string // the folder under demos/
+	Title       string
+	NeedsDB     bool // installed only when platform.db.enabled is true
+	NeedsAssets bool // installed only when platform.assets.enabled is true
 	// NeedsConnectors installs it only when connectors.enabled is true and a demo warehouse is named.
 	NeedsConnectors bool
 	// Docs are written to the drop's database as its owner once it is live, so only the owner, an
@@ -52,7 +52,7 @@ type Doc struct {
 var All = []Demo{
 	{Slug: "demo-welcome", Dir: "welcome", Title: "Welcome"},
 	{Slug: "demo-all-hands", Dir: "all-hands", Title: "All-hands Q&A", NeedsDB: true},
-	{Slug: "demo-photo-wall", Dir: "photo-wall", Title: "Photo wall", NeedsDB: true, NeedsFiles: true,
+	{Slug: "demo-photo-wall", Dir: "photo-wall", Title: "Photo wall", NeedsDB: true, NeedsAssets: true,
 		Docs: []Doc{{Collection: "board", ID: "title", Data: `{"title":"Our photo wall"}`}}},
 	{Slug: "demo-sales", Dir: "demo-sales", Title: "Signups", NeedsConnectors: true},
 }

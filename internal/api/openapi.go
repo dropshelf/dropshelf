@@ -246,14 +246,14 @@ func operations() map[string]operation {
 			description: "Owner, editor or admin. Every document in the collection is deleted in one transaction, every open stream on it is reset, and the wipe is an audit event.",
 			params:      []object{pathParam("slug", "The drop."), pathParam("collection", "The collection.")},
 			responses:   object{"204": response("Wiped.", nil), "400": problem("Not a collection name."), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "503": authUnavailable}},
-		"listDropFiles": {summary: "A drop's uploaded files",
-			description: "Owner, editor or admin. The files the drop's visitors uploaded, newest first, and the drop's usage against its effective caps. 404 when the instance does not enable file uploads.",
+		"listDropAssets": {summary: "A drop's uploaded assets",
+			description: "Owner, editor or admin. The assets the drop's visitors uploaded, newest first, and the drop's usage against its effective caps. 404 when the instance does not enable uploaded assets.",
 			params: []object{pathParam("slug", "The drop."), queryParam("limit", "Optional. 1 to 100, default 50.", object{"type": "integer"}),
 				queryParam("after", "Optional. The next cursor of the previous page.", object{"type": "string"})},
-			responses: object{"200": response("A page of files.", ref("DropFilePage")), "400": problem("A limit out of range or a cursor this API did not issue."), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "503": authUnavailable}},
-		"deleteDropFile": {summary: "Delete an uploaded file",
-			description: "Owner, editor or admin. Frees the file's bytes at once and deletes its object; the delete is an audit event.",
-			params:      []object{pathParam("slug", "The drop."), pathParam("id", "The file.")},
+			responses: object{"200": response("A page of assets.", ref("DropAssetPage")), "400": problem("A limit out of range or a cursor this API did not issue."), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "503": authUnavailable}},
+		"deleteDropAsset": {summary: "Delete an uploaded asset",
+			description: "Owner, editor or admin. Frees the asset's bytes at once and deletes its object; the delete is an audit event.",
+			params:      []object{pathParam("slug", "The drop."), pathParam("id", "The asset.")},
 			responses:   object{"204": response("Deleted.", nil), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "503": authUnavailable}},
 		"getDrop": {summary: "Drop metadata",
 			description: "Any member may read a public drop. A restricted drop the caller may not see is a 404, the same as an unknown name.",
@@ -1000,9 +1000,9 @@ func components(sessionCookie string) object {
 				"maxSubscribersPerDrop":    object{"type": "integer", "description": "Open streams per drop, per replica."},
 				"maxSubscribersPerMember":  object{"type": "integer", "description": "Open streams per member per drop, per replica."},
 			}),
-			"PlatformFilesLimits": schema([]string{"maxFileBytes", "maxBytesPerDrop", "writesPerMinutePerMember"}, object{
-				"maxFileBytes":             object{"type": "integer", "format": "int64", "description": "The largest file one upload may be."},
-				"maxBytesPerDrop":          object{"type": "integer", "format": "int64", "description": "All files on a drop together."},
+			"PlatformAssetsLimits": schema([]string{"maxFileBytes", "maxBytesPerDrop", "writesPerMinutePerMember"}, object{
+				"maxFileBytes":             object{"type": "integer", "format": "int64", "description": "The largest asset one upload may be."},
+				"maxBytesPerDrop":          object{"type": "integer", "format": "int64", "description": "All assets on a drop together."},
 				"writesPerMinutePerMember": object{"type": "integer", "description": "Per drop, per replica."},
 			}),
 			"DropDB": schema([]string{"docs", "bytes", "limits", "collections"}, object{
@@ -1010,17 +1010,17 @@ func components(sessionCookie string) object {
 				"limits":      described(ref("PlatformDBLimits"), "The instance's platform.db limits, as getInstance reports them, with maxBytesPerDrop replaced by the drop's own cap."),
 				"collections": arrayOf(ref("CollectionStat")),
 			}),
-			"DropFile": schema([]string{"id", "url", "name", "type", "size", "createdBy", "createdAt"}, object{
-				"id": str("ULID."), "url": str("The file's path on the drop's own address, /_dropshelf/files/<id>."),
-				"name": str("The sanitised file name."), "type": str("The type the file is stored and served with."),
+			"DropAsset": schema([]string{"id", "url", "name", "type", "size", "createdBy", "createdAt"}, object{
+				"id": str("ULID."), "url": str("The asset's path on the drop's own address, /_dropshelf/assets/<id>."),
+				"name": str("The sanitised file name."), "type": str("The type the asset is stored and served with."),
 				"size": object{"type": "integer", "format": "int64"}, "createdBy": str("The uploader's user id."), "createdAt": timestamp(""),
 			}),
-			"DropFilePage": schema([]string{"items", "next", "usage"}, object{
-				"items": arrayOf(ref("DropFile")), "next": nullable(str("The cursor of the next page; null on the last.")),
+			"DropAssetPage": schema([]string{"items", "next", "usage"}, object{
+				"items": arrayOf(ref("DropAsset")), "next": nullable(str("The cursor of the next page; null on the last.")),
 				"usage": schema([]string{"usedBytes", "maxBytes", "maxFileBytes"}, object{
 					"usedBytes":    object{"type": "integer", "format": "int64", "description": "Stored and reserved bytes."},
-					"maxBytes":     object{"type": "integer", "format": "int64", "description": "The drop's cap on all its files."},
-					"maxFileBytes": object{"type": "integer", "format": "int64", "description": "The drop's cap on one file."},
+					"maxBytes":     object{"type": "integer", "format": "int64", "description": "The drop's cap on all its assets."},
+					"maxFileBytes": object{"type": "integer", "format": "int64", "description": "The drop's cap on one asset."},
 				}),
 			}),
 			"TransferDropBody": schema([]string{"email"}, object{"email": str("The recipient's address.")}),
@@ -1066,14 +1066,14 @@ func components(sessionCookie string) object {
 					"maxAvatarBytes": object{"type": "integer", "format": "int64", "description": "The largest avatar putAvatar accepts, in bytes."},
 					"maxBioBytes":    object{"type": "integer", "description": "The longest bio updateMe accepts, in bytes after trimming."},
 				}),
-				"platform": schema([]string{"db", "files", "connectors"}, object{
+				"platform": schema([]string{"db", "assets", "connectors"}, object{
 					"db": schema([]string{"enabled"}, object{
 						"enabled": object{"type": "boolean", "description": "Whether this instance serves the drop database at /_dropshelf/db on every drop host. Off means the routes answer 404; read this before offering a drop any data."},
 						"limits":  described(ref("PlatformDBLimits"), "Present when enabled is true."),
 					}),
-					"files": schema([]string{"enabled"}, object{
-						"enabled": object{"type": "boolean", "description": "Whether this instance serves file uploads at /_dropshelf/files on every drop host. Off means the routes answer 404."},
-						"limits":  described(ref("PlatformFilesLimits"), "Present when enabled is true. The instance defaults; an admin may set others for one drop."),
+					"assets": schema([]string{"enabled"}, object{
+						"enabled": object{"type": "boolean", "description": "Whether this instance serves uploaded assets at /_dropshelf/assets on every drop host. Off means the routes answer 404."},
+						"limits":  described(ref("PlatformAssetsLimits"), "Present when enabled is true. The instance defaults; an admin may set others for one drop."),
 					}),
 					"connectors": schema([]string{"enabled"}, object{
 						"enabled": object{"type": "boolean", "description": "Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404."},

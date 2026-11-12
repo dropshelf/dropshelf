@@ -2,14 +2,14 @@
 
 Every drop host serves a small platform under `/_dropshelf/` on the drop's own origin, for the
 page's own JavaScript: who the visitor is, and, when the instance enables them, a document database
-with a live stream and file uploads. `/_dropshelf/` is reserved; a deploy can never occupy it. This is the reference
+with a live stream and uploaded assets. `/_dropshelf/` is reserved; a deploy can never occupy it. This is the reference
 for those routes; the agents guide (`$DROPSHELF_URL/docs/agents.md`) is how a drop gets deployed.
 
 <!-- instance -->
 Check `platform.db.enabled` on `GET $DROPSHELF_URL/api/v1/instance` before using the database:
 when it is `false`, the sections "Store data in a drop" and "Keep tabs in sync" do not apply to
-that instance. Check `platform.files.enabled` the same way before accepting files: when it is
-`false`, the section "Accept files" does not apply. `me` and `users` work on every instance.
+that instance. Check `platform.assets.enabled` the same way before accepting uploads: when it is
+`false`, the section "Accept uploaded assets" does not apply. `me` and `users` work on every instance.
 <!-- /instance -->
 
 Everything below is same-origin: the page loads `/_dropshelf/dropshelf.js` from its own host and the
@@ -145,37 +145,37 @@ const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelet
 collection; keep the number small, since a browser allows about six connections per host on
 HTTP/1.1.
 
-## Accept files
+## Accept uploaded assets
 
-A drop can take files from its visitors, screenshots, photos, audio, video and documents, with no
+A drop can take assets from its visitors, screenshots, photos, audio, video and documents, with no
 backend:
 
 ```js
-const f = await dropshelf.files.upload(input.files[0], { onProgress: (p) => bar.value = p });
+const f = await dropshelf.assets.upload(input.files[0], { onProgress: (p) => bar.value = p });
 // -> { id, url, name, type, size, createdBy, createdAt }
 img.src = f.url;                                   // same origin, follows the drop's visibility
-await votes.create({ place: 'Pho', photo: f.id }); // keep the id in a document; files have no stream
-const mine = await dropshelf.files.list({ createdBy: me.id });
-await dropshelf.files.delete(f.id);
-const { files } = await dropshelf.limits();         // { maxFileBytes, maxBytes, usedBytes }
+await votes.create({ place: 'Pho', photo: f.id }); // keep the id in a document; assets have no stream
+const mine = await dropshelf.assets.list({ createdBy: me.id });
+await dropshelf.assets.delete(f.id);
+const { assets } = await dropshelf.limits();        // { maxFileBytes, maxBytes, usedBytes }
 ```
 
-- The body is the file itself. A file is at most `maxFileBytes` and the drop holds at most `maxBytes`
+- The body is the file itself. An asset is at most `maxFileBytes` and the drop holds at most `maxBytes`
   in all; one drop's limits may differ from the instance's defaults, so read `dropshelf.limits()`
   rather than assuming them. A full drop is a 507, too large a file a 413, too many uploads a 429,
   and a server taking all the uploads it can a 503.
-- A member uploads at most two files to a drop at once, and four across drops. `upload` waits its
-  turn so a page never sends more than two, and checks the drop's limits first, so a file too large
+- A member uploads at most two assets to a drop at once, and four across drops. `upload` waits its
+  turn so a page never sends more than two, and checks the drop's limits first, so an asset too large
   or a full drop is thrown before a byte is sent. Retry a 429 or a 503 after its `Retry-After`.
-- PNG, JPEG, GIF, WebP and AVIF images, audio and video open in the page. Every other file,
-  including SVG, HTML and PDF, downloads when opened in a tab, and every file is served sandboxed,
-  because the drop's files share the drop's origin. An SVG in an `<img>` still shows, as a static
+- PNG, JPEG, GIF, WebP and AVIF images, audio and video open in the page. Every other asset,
+  including SVG, HTML and PDF, downloads when opened in a tab, and every asset is served sandboxed,
+  because the drop's assets share the drop's origin. An SVG in an `<img>` still shows, as a static
   image with no script. A PNG, JPEG, GIF or WebP whose bytes are not that image is
   stored as a download.
-- Anyone who can open the drop can upload, list and open files. The uploader, the drop's owner, an
-  editor or an admin can delete one. A file's link opens from a chat or an email for anyone who can
+- Anyone who can open the drop can upload, list and open assets. The uploader, the drop's owner, an
+  editor or an admin can delete one. An asset's link opens from a chat or an email for anyone who can
   open the drop.
-- Files belong to the drop: a redeploy keeps them, and they are deleted with the drop.
+- Assets belong to the drop: a redeploy keeps them, and they are deleted with the drop.
 
 ## Read company data
 

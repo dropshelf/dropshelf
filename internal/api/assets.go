@@ -12,15 +12,15 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-func init() { RegisterFeature(Feature{Name: "files"}) }
+func init() { RegisterFeature(Feature{Name: "assets"}) }
 
-// fileDeleteTimeout bounds the object delete after a file's row is released, which runs on past a
+// assetDeleteTimeout bounds the object delete after a file's row is released, which runs on past a
 // client that hangs up.
-const fileDeleteTimeout = 30 * time.Second
+const assetDeleteTimeout = 30 * time.Second
 
-// FileRepr is one file a drop's visitor uploaded, as the drop host answers it: url is the drop-host
+// AssetRepr is one file a drop's visitor uploaded, as the drop host answers it: url is the drop-host
 // path, relative to the drop's address.
-type FileRepr struct {
+type AssetRepr struct {
 	ID        string    `json:"id"`
 	URL       string    `json:"url"`
 	Name      string    `json:"name"`
@@ -30,31 +30,31 @@ type FileRepr struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-// DropFilesRepr is a page of a drop's files and the drop's usage against its effective caps, for the
+// DropAssetsRepr is a page of a drop's files and the drop's usage against its effective caps, for the
 // Files panel (design 2026-10-04 section 19).
-type DropFilesRepr struct {
-	Items []FileRepr    `json:"items"`
-	Next  *string       `json:"next"`
-	Usage FileUsageRepr `json:"usage"`
+type DropAssetsRepr struct {
+	Items []AssetRepr    `json:"items"`
+	Next  *string        `json:"next"`
+	Usage AssetUsageRepr `json:"usage"`
 }
 
-type FileUsageRepr struct {
+type AssetUsageRepr struct {
 	UsedBytes    int64 `json:"usedBytes"`
 	MaxBytes     int64 `json:"maxBytes"`
 	MaxFileBytes int64 `json:"maxFileBytes"`
 }
 
-// filesDrop is editedDrop behind the switch.
-func (h *handlers) filesDrop(w http.ResponseWriter, r *http.Request) (*store.Drop, bool) {
-	if !h.Instance.Platform.Files.Enabled {
-		WriteProblem(w, r, http.StatusNotFound, "Not found", "this instance does not enable file uploads")
+// assetsDrop is editedDrop behind the switch.
+func (h *handlers) assetsDrop(w http.ResponseWriter, r *http.Request) (*store.Drop, bool) {
+	if !h.Instance.Platform.Assets.Enabled {
+		WriteProblem(w, r, http.StatusNotFound, "Not found", "this instance does not enable uploaded assets")
 		return nil, false
 	}
 	return h.editedDrop(w, r)
 }
 
-func (h *handlers) listDropFiles(w http.ResponseWriter, r *http.Request) {
-	drop, ok := h.filesDrop(w, r)
+func (h *handlers) listDropAssets(w http.ResponseWriter, r *http.Request) {
+	drop, ok := h.assetsDrop(w, r)
 	if !ok {
 		return
 	}
@@ -67,12 +67,12 @@ func (h *handlers) listDropFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	page, err := h.Store.Files().List(r.Context(), drop.ID, store.FileQuery{Limit: limit, After: r.URL.Query().Get("after")})
+	page, err := h.Store.Assets().List(r.Context(), drop.ID, store.AssetQuery{Limit: limit, After: r.URL.Query().Get("after")})
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
-	used, err := h.Store.Files().Usage(r.Context(), drop.ID)
+	used, err := h.Store.Assets().Usage(r.Context(), drop.ID)
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -82,9 +82,9 @@ func (h *handlers) listDropFiles(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	out := DropFilesRepr{Items: make([]FileRepr, 0, len(page.Items)), Usage: FileUsageRepr{UsedBytes: used, MaxBytes: e.MaxFileBytes, MaxFileBytes: e.MaxFileSize}}
+	out := DropAssetsRepr{Items: make([]AssetRepr, 0, len(page.Items)), Usage: AssetUsageRepr{UsedBytes: used, MaxBytes: e.MaxAssetBytes, MaxFileBytes: e.MaxAssetSize}}
 	for _, f := range page.Items {
-		out.Items = append(out.Items, FileRepr{ID: f.ID, URL: "/_dropshelf/files/" + f.ID, Name: f.Name, Type: f.ContentType,
+		out.Items = append(out.Items, AssetRepr{ID: f.ID, URL: "/_dropshelf/assets/" + f.ID, Name: f.Name, Type: f.ContentType,
 			Size: f.Size, CreatedBy: f.CreatedBy, CreatedAt: f.CreatedAt.UTC()})
 	}
 	if page.Next != "" {
@@ -93,21 +93,21 @@ func (h *handlers) listDropFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// deleteDropFile removes a file in the drop host's order: the row and its bytes first, then the
+// deleteDropAsset removes a file in the drop host's order: the row and its bytes first, then the
 // object on a context the client cannot cancel. A failure in between leaves an object no row points
 // at, which the drop's purge removes, never a listed file without bytes.
-func (h *handlers) deleteDropFile(w http.ResponseWriter, r *http.Request) {
-	drop, ok := h.filesDrop(w, r)
+func (h *handlers) deleteDropAsset(w http.ResponseWriter, r *http.Request) {
+	drop, ok := h.assetsDrop(w, r)
 	if !ok {
 		return
 	}
 	id := r.PathValue("id")
-	f, err := h.Store.Files().Get(r.Context(), drop.ID, id)
-	if err == nil && f.Status != store.FileReady {
+	f, err := h.Store.Assets().Get(r.Context(), drop.ID, id)
+	if err == nil && f.Status != store.AssetReady {
 		err = store.ErrNotFound
 	}
 	if err == nil {
-		err = h.Store.Files().Release(r.Context(), drop.ID, id)
+		err = h.Store.Assets().Release(r.Context(), drop.ID, id)
 	}
 	if errors.Is(err, store.ErrNotFound) {
 		WriteProblem(w, r, http.StatusNotFound, "Not found", "No file with this id on this drop.")
@@ -117,11 +117,11 @@ func (h *handlers) deleteDropFile(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), fileDeleteTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), assetDeleteTimeout)
 	defer cancel()
-	if err := h.Blob.Delete(ctx, []string{deploy.FileKey(drop.ID, id)}); err != nil {
+	if err := h.Blob.Delete(ctx, []string{deploy.AssetKey(drop.ID, id)}); err != nil {
 		h.logger().Warn("deleted file's object could not be deleted; the drop's purge will", "slug", drop.Slug, "file", id, "error", err)
 	}
-	h.dropEvent(r, "drop.file.delete", drop, drop.Slug, map[string]any{"file": id, "name": f.Name, "size": f.Size})
+	h.dropEvent(r, "drop.asset.delete", drop, drop.Slug, map[string]any{"asset": id, "name": f.Name, "size": f.Size})
 	w.WriteHeader(http.StatusNoContent)
 }

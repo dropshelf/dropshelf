@@ -107,9 +107,9 @@ func TestDeployAndGetDropListTheQueries(t *testing.T) {
 
 // The connectors flow is in the instructions only where connectors are on, and both forms fit.
 func TestInstructionsNameTheConnectorFlowWhenOn(t *testing.T) {
-	on := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Files: api.PlatformFilesRepr{Enabled: true},
+	on := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Assets: api.PlatformAssetsRepr{Enabled: true},
 		Connectors: api.PlatformConnectorsRepr{Enabled: true}}})
-	off := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Files: api.PlatformFilesRepr{Enabled: true}}})
+	off := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Assets: api.PlatformAssetsRepr{Enabled: true}}})
 	require.Less(t, len(on), maxInstructions)
 	for _, want := range []string{"list_sources", "describe_source", "run_query", "_dropshelf/queries.yaml", "dropshelf.connect", "pending"} {
 		require.Contains(t, on, want)

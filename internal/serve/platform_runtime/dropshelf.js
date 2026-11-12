@@ -112,22 +112,22 @@ function giveUploadSlot() {
   else uploadSlots.free++
 }
 
-// refusalFor is the refusal the drop's limits would give a file of size, or null. Firefox and WebKit
+// refusalFor is the refusal the drop's limits would give an asset of size, or null. Firefox and WebKit
 // report a refusal the server answers before reading a large body as a network error, so the module
 // checks first, and again after a network error to name its cause. A limits read that fails says
 // nothing: the server decides.
 async function refusalFor(size, signal) {
-  let files
-  try { files = (await call('GET', '/_dropshelf/limits', undefined, signal))?.files } catch (err) {
+  let assets
+  try { assets = (await call('GET', '/_dropshelf/limits', undefined, signal))?.assets } catch (err) {
     if (err?.name === 'AbortError') throw err
     return null
   }
-  if (!files) return null
-  if (size > files.maxFileBytes) {
-    return new DropshelfError({ title: 'File too large', detail: `A file on this drop is at most ${files.maxFileBytes} bytes.` }, 413)
+  if (!assets) return null
+  if (size > assets.maxFileBytes) {
+    return new DropshelfError({ title: 'File too large', detail: `An asset on this drop is at most ${assets.maxFileBytes} bytes.` }, 413)
   }
-  if (files.usedBytes + size > files.maxBytes) {
-    return new DropshelfError({ title: 'Quota full', detail: `This drop's files use ${files.usedBytes} of ${files.maxBytes} bytes, and this file is ${size}. Delete files, or ask an admin to raise the drop's limit.` }, 507)
+  if (assets.usedBytes + size > assets.maxBytes) {
+    return new DropshelfError({ title: 'Quota full', detail: `This drop's assets use ${assets.usedBytes} of ${assets.maxBytes} bytes, and this one is ${size}. Delete assets, or ask an admin to raise the drop's limit.` }, 507)
   }
   return null
 }
@@ -165,7 +165,7 @@ async function send(file, opts) {
   const headers = { 'Content-Type': file.type || 'application/octet-stream', 'X-Dropshelf-Filename': encoded }
   const signal = opts.signal
   if (!opts.onProgress) {
-    const res = await fetch('/_dropshelf/files', { method: 'POST', credentials: 'same-origin', signal, body: file, headers })
+    const res = await fetch('/_dropshelf/assets', { method: 'POST', credentials: 'same-origin', signal, body: file, headers })
     const text = await res.text()
     if (!res.ok) throw problemFrom(text, res.status, res.statusText)
     return parseAnswer(text, res.status)
@@ -175,7 +175,7 @@ async function send(file, opts) {
     const xhr = new XMLHttpRequest()
     const onAbort = () => xhr.abort()
     const settle = (fn, value) => { signal?.removeEventListener('abort', onAbort); fn(value) }
-    xhr.open('POST', '/_dropshelf/files')
+    xhr.open('POST', '/_dropshelf/assets')
     for (const [k, v] of Object.entries(headers)) xhr.setRequestHeader(k, v)
     xhr.upload.onprogress = (e) => { if (e.lengthComputable) opts.onProgress(e.loaded / e.total) }
     xhr.onload = () => {
@@ -189,7 +189,7 @@ async function send(file, opts) {
   })
 }
 
-const files = {
+const assets = {
   /** upload a File or Blob: { id, url, name, type, size, createdBy, createdAt } */
   upload,
   list(params = {}) {
@@ -198,22 +198,22 @@ const files = {
     if (params.limit) q.set('limit', String(params.limit))
     if (params.after) q.set('after', params.after)
     const s = q.toString()
-    return call('GET', '/_dropshelf/files' + (s ? `?${s}` : ''), undefined, params.signal)
+    return call('GET', '/_dropshelf/assets' + (s ? `?${s}` : ''), undefined, params.signal)
   },
   /** every page of a list, concatenated, at the largest page the server allows */
   async all(params = {}) {
     const items = []
     let after
     do {
-      const page = await files.list({ ...params, after, limit: 100 })
+      const page = await assets.list({ ...params, after, limit: 100 })
       items.push(...page.items)
       after = page.next || undefined
     } while (after)
     return items
   },
-  info: (id, opts = {}) => call('GET', `/_dropshelf/files/${encodeURIComponent(id)}/info`, undefined, opts.signal),
-  delete: (id, opts = {}) => call('DELETE', `/_dropshelf/files/${encodeURIComponent(id)}`, undefined, opts.signal),
-  url: (id) => `/_dropshelf/files/${encodeURIComponent(id)}`,
+  info: (id, opts = {}) => call('GET', `/_dropshelf/assets/${encodeURIComponent(id)}/info`, undefined, opts.signal),
+  delete: (id, opts = {}) => call('DELETE', `/_dropshelf/assets/${encodeURIComponent(id)}`, undefined, opts.signal),
+  url: (id) => `/_dropshelf/assets/${encodeURIComponent(id)}`,
 }
 
 // connect reads company data through a connector source an admin set up (connectors design
@@ -254,9 +254,9 @@ const dropshelf = {
     return out
   },
   db: { collection: (name) => new Collection(name) },
-  files,
+  assets,
   connect,
-  /** the drop's effective limits and usage: { db?: { maxBytes, usedBytes }, files?: { maxFileBytes, maxBytes, usedBytes } } */
+  /** the drop's effective limits and usage: { db?: { maxBytes, usedBytes }, assets?: { maxFileBytes, maxBytes, usedBytes } } */
   limits: (opts = {}) => call('GET', '/_dropshelf/limits', undefined, opts.signal),
 }
 

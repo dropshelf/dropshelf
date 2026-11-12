@@ -210,11 +210,11 @@ func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
 	require.Contains(t, off, "## Who the visitor is")
 	require.Contains(t, off, "$DROPSHELF_URL/docs/agents.md")
 
-	on.Platform.Files = PlatformFilesRepr{Enabled: true, Limits: &PlatformFilesLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}}
+	on.Platform.Assets = PlatformAssetsRepr{Enabled: true, Limits: &PlatformAssetsLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}}
 	got = string(RenderPlatformGuide(on))
-	require.Contains(t, got, "This instance enables file uploads. Limits: a file is at most 25 MB and a drop holds at most 500 MB of files, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most 30 file uploads or deletes per minute.")
+	require.Contains(t, got, "This instance enables uploaded assets. Limits: an asset is at most 25 MB and a drop holds at most 500 MB of assets, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most 30 asset uploads or deletes per minute.")
 	require.Contains(t, got, "This instance enables the drop database.", "one paragraph carries both")
-	require.Contains(t, off, "This instance does not enable file uploads: skip the section \"Accept files\".")
+	require.Contains(t, off, "This instance does not enable uploaded assets: skip the section \"Accept uploaded assets\".")
 	require.Equal(t, 1, strings.Count(string(PlatformGuide()), "<!-- instance -->"))
 
 	require.Contains(t, off, "This instance does not enable connectors: skip the section \"Read company data\".")

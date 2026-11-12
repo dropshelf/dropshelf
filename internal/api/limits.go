@@ -8,8 +8,8 @@ import (
 // the API and the drop host start from the same numbers. A capability that is off contributes zero.
 func (h *handlers) limitDefaults() limits.Defaults {
 	var d limits.Defaults
-	if fl := h.Instance.Platform.Files.Limits; fl != nil {
-		d.MaxFileSize, d.MaxFileBytes = fl.MaxFileBytes, fl.MaxBytesPerDrop
+	if fl := h.Instance.Platform.Assets.Limits; fl != nil {
+		d.MaxAssetSize, d.MaxAssetBytes = fl.MaxFileBytes, fl.MaxBytesPerDrop
 	}
 	if db := h.Instance.Platform.DB.Limits; db != nil {
 		d.MaxDocBytes = db.MaxBytesPerDrop

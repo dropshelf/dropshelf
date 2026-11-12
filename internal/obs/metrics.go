@@ -42,7 +42,7 @@ type Metrics struct {
 	platNotifyQ    prometheus.Gauge
 	platWrites     *prometheus.CounterVec
 	platRefusals   *prometheus.CounterVec
-	platFileBytes  prometheus.Counter
+	platAssetBytes prometheus.Counter
 	// Connectors (design 2026-10-26 section 13), labelled by source name, which an admin chooses
 	// and so stays a small set.
 	connRuns      *prometheus.CounterVec
@@ -90,11 +90,11 @@ func NewMetrics(reg *prometheus.Registry) *Metrics {
 		platReconnects: prometheus.NewCounter(prometheus.CounterOpts{Name: "dropshelf_platform_listener_reconnects_total"}),
 		platLag: prometheus.NewHistogram(prometheus.HistogramOpts{Name: "dropshelf_platform_event_lag_seconds",
 			Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5}}),
-		platNotifyQ:   prometheus.NewGauge(prometheus.GaugeOpts{Name: "dropshelf_platform_notify_queue_usage"}),
-		platWrites:    prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_platform_db_writes_total"}, []string{"op", "result"}),
-		platRefusals:  prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_platform_db_refusals_total"}, []string{"status"}),
-		platFileBytes: prometheus.NewCounter(prometheus.CounterOpts{Name: "dropshelf_platform_file_bytes_total"}),
-		connRuns:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_connector_runs_total"}, []string{"source", "result"}),
+		platNotifyQ:    prometheus.NewGauge(prometheus.GaugeOpts{Name: "dropshelf_platform_notify_queue_usage"}),
+		platWrites:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_platform_db_writes_total"}, []string{"op", "result"}),
+		platRefusals:   prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_platform_db_refusals_total"}, []string{"status"}),
+		platAssetBytes: prometheus.NewCounter(prometheus.CounterOpts{Name: "dropshelf_platform_asset_bytes_total"}),
+		connRuns:       prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_connector_runs_total"}, []string{"source", "result"}),
 		connDur: prometheus.NewHistogramVec(prometheus.HistogramOpts{Name: "dropshelf_connector_run_duration_seconds",
 			Buckets: []float64{.01, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60}}, []string{"source"}),
 		connHits:     prometheus.NewCounterVec(prometheus.CounterOpts{Name: "dropshelf_connector_cache_hits_total"}, []string{"source"}),
@@ -109,7 +109,7 @@ func NewMetrics(reg *prometheus.Registry) *Metrics {
 	reg.MustRegister(m.requests, m.latency, m.cacheHits, m.cacheMiss, m.cacheBy, m.cacheObj, m.cacheErr, m.blobDur, m.blobErr, m.blobOps,
 		m.deploys, m.deployDur, m.inFlight, m.dropsLive, m.reaper, m.reaperErr, m.reaperRan, build,
 		m.platSubs, m.platEvents, m.platReplay, m.platEvictions, m.platOverflow, m.platListener, m.platReconnects,
-		m.platLag, m.platNotifyQ, m.platWrites, m.platRefusals, m.platFileBytes, m.oauthRequests, m.oauthFetches,
+		m.platLag, m.platNotifyQ, m.platWrites, m.platRefusals, m.platAssetBytes, m.oauthRequests, m.oauthFetches,
 		m.connRuns, m.connDur, m.connHits, m.connInFlight)
 	return m
 }
@@ -143,8 +143,8 @@ func (m *Metrics) ConnectorInFlight(source string, delta int) {
 	m.connInFlight.WithLabelValues(source).Add(float64(delta))
 }
 
-// PlatformFileBytes counts the bytes of an accepted file upload (design 2026-10-04 section 19).
-func (m *Metrics) PlatformFileBytes(n int64) { m.platFileBytes.Add(float64(n)) }
+// PlatformAssetBytes counts the bytes of an accepted file upload (design 2026-10-04 section 19).
+func (m *Metrics) PlatformAssetBytes(n int64) { m.platAssetBytes.Add(float64(n)) }
 func (m *Metrics) PlatformRefusal(status int) {
 	m.platRefusals.WithLabelValues(strconv.Itoa(status)).Inc()
 }

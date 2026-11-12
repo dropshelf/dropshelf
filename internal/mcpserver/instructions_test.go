@@ -12,10 +12,10 @@ import (
 // The bounds of design section 8: under 1,200 bytes in both forms, the platform sentence inside the
 // first 512, and an off capability named as off rather than left out.
 func TestInstructionsNameThePlatformAndFitTheHosts(t *testing.T) {
-	on := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Files: api.PlatformFilesRepr{Enabled: true}}})
+	on := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Assets: api.PlatformAssetsRepr{Enabled: true}}})
 	off := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com"})
 	dbOnly := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}}})
-	filesOnly := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{Files: api.PlatformFilesRepr{Enabled: true}}})
+	filesOnly := Instructions(api.InstanceRepr{BaseDomain: "drop.example.com", Platform: api.PlatformRepr{Assets: api.PlatformAssetsRepr{Enabled: true}}})
 	for _, s := range []string{on, off, dbOnly, filesOnly} {
 		require.Less(t, len(s), maxInstructions)
 		require.Contains(t, s, "<name>.drop.example.com")
@@ -28,12 +28,12 @@ func TestInstructionsNameThePlatformAndFitTheHosts(t *testing.T) {
 		require.Greater(t, i, 0)
 		require.Less(t, i, 512, "the platform sentence starts inside the first 512 bytes")
 	}
-	require.Contains(t, on, "identity (the signed-in visitor), the drop database with realtime sync, and file uploads.")
+	require.Contains(t, on, "identity (the signed-in visitor), the drop database with realtime sync, and uploaded assets.")
 	require.NotContains(t, on, "not enabled")
-	require.Contains(t, off, "identity (the signed-in visitor). The drop database and file uploads are not enabled on this instance.")
+	require.Contains(t, off, "identity (the signed-in visitor). The drop database and uploaded assets are not enabled on this instance.")
 	require.NotContains(t, off, "realtime")
-	require.Contains(t, dbOnly, "identity (the signed-in visitor) and the drop database with realtime sync. File uploads are not enabled on this instance.")
-	require.Contains(t, filesOnly, "identity (the signed-in visitor) and file uploads. The drop database is not enabled on this instance.")
+	require.Contains(t, dbOnly, "identity (the signed-in visitor) and the drop database with realtime sync. Uploaded assets are not enabled on this instance.")
+	require.Contains(t, filesOnly, "identity (the signed-in visitor) and uploaded assets. The drop database is not enabled on this instance.")
 }
 
 // The SDK returns ServerOptions.Instructions from server/discover and from initialize; the client

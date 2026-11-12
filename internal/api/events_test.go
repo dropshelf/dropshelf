@@ -55,7 +55,7 @@ func eventFixture(t *testing.T) (*fixture, *bytes.Buffer) {
 // is in neither list fails, so nobody adds one without deciding.
 func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	f, buf := eventFixture(t)
-	f.withFiles()
+	f.withAssets()
 	withConnectors(t, f)
 
 	exempt := map[string]string{
@@ -156,9 +156,9 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "wipeCollection", call: func() call {
 			return call{method: "DELETE", path: "/api/v1/drops/ev-one/db/votes", user: "alice"}
 		}, event: "drop.db.wipe", target: func() string { return "ev-one" }},
-		{op: "deleteDropFile", setup: func() { f.seedFile(t, "ev-one", "01EVFILEEVFILEEVFILEEVFILE", "ALICE", 3, f.now) }, call: func() call {
-			return call{method: "DELETE", path: "/api/v1/drops/ev-one/files/01EVFILEEVFILEEVFILEEVFILE", user: "alice"}
-		}, event: "drop.file.delete", target: func() string { return "ev-one" }},
+		{op: "deleteDropAsset", setup: func() { f.seedAsset(t, "ev-one", "01EVFILEEVFILEEVFILEEVFILE", "ALICE", 3, f.now) }, call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/assets/01EVFILEEVFILEEVFILEEVFILE", user: "alice"}
+		}, event: "drop.asset.delete", target: func() string { return "ev-one" }},
 		{op: "createConnectorSource", call: func() call {
 			return call{method: "POST", path: "/api/v1/admin/connectors", user: "admin", body: sourceBody(t, "ev-src", nil), contentType: "application/json"}
 		}, event: "connector.source.create", target: func() string { return "ev-src" },

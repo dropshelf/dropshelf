@@ -585,7 +585,7 @@
     for (const d of state.photos) {
       if (typeof d.file !== 'string' || !/^[0-9A-Z]{26}$/.test(d.file) || !validMonth(d.month)) continue
       out.push({ key: 'f-' + d.file, kind: 'photo', id: d.id, file: d.file, createdBy: d.createdBy, month: d.month, stamp: d.updatedAt,
-        src: dropshelf.files.url(d.file), x: d.x, y: d.y, w: d.w, rot: num(d.rot) ?? tilt(d.id), ar: clamp(num(d.ar) ?? 0.75, 0.45, 1.7),
+        src: dropshelf.assets.url(d.file), x: d.x, y: d.y, w: d.w, rot: num(d.rot) ?? tilt(d.id), ar: clamp(num(d.ar) ?? 0.75, 0.45, 1.7),
         caption: typeof d.caption === 'string' ? d.caption : '', date: validDate(d.date) ? d.date : ymd(new Date(d.createdAt)) })
     }
     for (const d of state.notes) {
@@ -1053,7 +1053,7 @@
       if (it.kind === 'photo') {
         await photos.delete(it.id)
         // The file goes with its photo; one already gone is the outcome wanted.
-        await dropshelf.files.delete(it.file).catch((err) => { if (err?.status !== 404) throw err })
+        await dropshelf.assets.delete(it.file).catch((err) => { if (err?.status !== 404) throw err })
       } else await notes.delete(it.id)
       edits.delete(editId(it.key)).catch(() => {})
     } catch (err) {
@@ -1109,13 +1109,13 @@
     try {
       const { blob, ar, name } = await prepare(file)
       it.ar = clamp(ar, 0.45, 1.7)
-      uploaded = await dropshelf.files.upload(blob, { name: name ?? file.name, onProgress: (p) => { it.progress = p; schedule() } })
+      uploaded = await dropshelf.assets.upload(blob, { name: name ?? file.name, onProgress: (p) => { it.progress = p; schedule() } })
       it.file = uploaded.id
       const doc = await photos.create({ file: uploaded.id, month: state.month, date: it.date, x: Math.round(it.x), y: Math.round(it.y), w, rot: Math.round(it.rot * 10) / 10, ar: it.ar, caption: '' })
       upsert('photos', doc)
       // The upload's element becomes the photo's, and develops in place.
       const el = els.get(key)
-      if (el) { els.delete(key); els.set('f-' + uploaded.id, el); el.querySelector('img').dataset.src = dropshelf.files.url(uploaded.id) }
+      if (el) { els.delete(key); els.set('f-' + uploaded.id, el); el.querySelector('img').dataset.src = dropshelf.assets.url(uploaded.id) }
       state.pending.delete(key)
       render()
       setTimeout(() => URL.revokeObjectURL(preview), 3000)
@@ -1123,7 +1123,7 @@
     } catch (err) {
       state.pending.delete(key)
       URL.revokeObjectURL(preview)
-      if (uploaded) dropshelf.files.delete(uploaded.id).catch(() => {})
+      if (uploaded) dropshelf.assets.delete(uploaded.id).catch(() => {})
       failed(err)
       schedule()
     }

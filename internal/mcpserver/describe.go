@@ -64,7 +64,7 @@ var toolRequires = map[string]string{
 func DescribeConfig() Config {
 	inst := api.InstanceRepr{BaseDomain: "drop.example.com"}
 	inst.Platform.DB.Enabled = true
-	inst.Platform.Files.Enabled = true
+	inst.Platform.Assets.Enabled = true
 	inst.Platform.Connectors.Enabled = true
 	return Config{API: http.NotFoundHandler(), PublicBaseURL: "https://drop.example.com", Instance: inst}
 }

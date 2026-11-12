@@ -165,7 +165,7 @@ func TestAnswersMatchTheDocument(t *testing.T) {
 	// fixture's hand-made one: what is held to the document has to be what a server sends.
 	f := newFixture(t)
 	c := config.Default()
-	c.Platform.DB.Enabled, c.Platform.Files.Enabled = true, true
+	c.Platform.DB.Enabled, c.Platform.Assets.Enabled = true, true
 	f.deps.Instance = InstanceFromConfig(c, "test")
 	f.h = New(f.deps)
 	doc := contractDoc(t)
@@ -180,7 +180,7 @@ func TestAnswersMatchTheDocument(t *testing.T) {
 	requireAnswerMatches(t, doc, "POST", "/api/v1/drops/{slug}/deploys", 202, rr)
 	f.svc.Wait()
 	f.seedDocs(t, "lunch", "votes", 2)
-	f.seedFile(t, "lunch", "FILE1", "ALICE", 10, f.now)
+	f.seedAsset(t, "lunch", "FILE1", "ALICE", 10, f.now)
 
 	steps := []struct {
 		method, template, path, user, body string
@@ -208,7 +208,7 @@ func TestAnswersMatchTheDocument(t *testing.T) {
 		{"POST", "/api/v1/tokens", "/api/v1/tokens", "alice", `{"name":"ci"}`, 201},
 		{"GET", "/api/v1/tokens", "/api/v1/tokens", "alice", "", 200},
 		{"GET", "/api/v1/drops/{slug}/db", "/api/v1/drops/lunch/db", "alice", "", 200},
-		{"GET", "/api/v1/drops/{slug}/files", "/api/v1/drops/lunch/files", "alice", "", 200},
+		{"GET", "/api/v1/drops/{slug}/assets", "/api/v1/drops/lunch/assets", "alice", "", 200},
 		{"GET", "/api/v1/admin/drops", "/api/v1/admin/drops", "admin", "", 200},
 		{"GET", "/api/v1/admin/users", "/api/v1/admin/users", "admin", "", 200},
 		{"GET", "/api/v1/users/{id}", "/api/v1/users/ALICE", "bob", "", 200},
@@ -258,7 +258,7 @@ func TestAnswersMatchTheDocument(t *testing.T) {
 	// An instance with both platform APIs off reports them as off, with no limits, and that answer is
 	// held to the document too.
 	t.Run("GET /api/v1/instance with the platform off", func(t *testing.T) {
-		c.Platform.DB.Enabled, c.Platform.Files.Enabled = false, false
+		c.Platform.DB.Enabled, c.Platform.Assets.Enabled = false, false
 		f.deps.Instance = InstanceFromConfig(c, "test")
 		f.h = New(f.deps)
 		rr, out := f.do(t, call{method: "GET", path: "/api/v1/instance", user: "alice"})

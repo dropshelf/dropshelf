@@ -129,7 +129,7 @@ A drop is `public` unless you say otherwise: pass `visibility=restricted` on the
 ## Build a site that uses the platform
 
 A site's page can ask who its visitor is and, when the instance enables them, store and sync JSON
-documents and accept file uploads with no backend, through `/_dropshelf/dropshelf.js` on the drop's
+documents and accept uploaded assets with no backend, through `/_dropshelf/dropshelf.js` on the drop's
 own host. Before writing
 such a site, read `references/platform.md`, served at `$DROPSHELF_URL/docs/platform.md`;
 over MCP it is the `get_platform_guide` tool. It carries the instance's switches and limits.

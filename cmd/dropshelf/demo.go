@@ -182,8 +182,8 @@ func (d *demoInstaller) run(ctx context.Context) (int, error) {
 		switch drop, err := d.st.Drops().GetBySlug(ctx, dm.Slug); {
 		case dm.NeedsDB && !d.cfg.Platform.DB.Enabled:
 			line.Status, line.Reason = "skipped", "drop database not enabled"
-		case dm.NeedsFiles && !d.cfg.Platform.Files.Enabled:
-			line.Status, line.Reason = "skipped", "file uploads not enabled"
+		case dm.NeedsAssets && !d.cfg.Platform.Assets.Enabled:
+			line.Status, line.Reason = "skipped", "uploaded assets not enabled"
 		case dm.NeedsConnectors && !d.cfg.Connectors.Enabled:
 			line.Status, line.Reason = "skipped", "connectors not enabled"
 		case dm.NeedsConnectors && (os.Getenv(demoWarehouseEnv) == "" || os.Getenv(demoSecretEnv) == ""):

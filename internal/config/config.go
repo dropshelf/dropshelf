@@ -225,14 +225,14 @@ type ProfilesConfig struct {
 // capability is a block of its own with its own switch, so an instance that wants only hosting
 // keeps every switch off and serves none of them.
 type PlatformConfig struct {
-	DB    PlatformDBConfig    `yaml:"db"`
-	Files PlatformFilesConfig `yaml:"files"`
+	DB     PlatformDBConfig     `yaml:"db"`
+	Assets PlatformAssetsConfig `yaml:"assets"`
 }
 
-// PlatformFilesConfig is file uploads (design 2026-10-04 section 14). Every limit is validated whether
+// PlatformAssetsConfig is uploaded assets (design 2026-10-04 section 14). Every limit is validated whether
 // or not the switch is on, as platform.db's are. An admin can raise or lower the two byte limits for
 // one drop; these are the instance defaults.
-type PlatformFilesConfig struct {
+type PlatformAssetsConfig struct {
 	Enabled                  bool  `yaml:"enabled"`
 	MaxFileBytes             Bytes `yaml:"maxFileBytes"`
 	MaxBytesPerDrop          Bytes `yaml:"maxBytesPerDrop"`
@@ -367,7 +367,7 @@ func Default() *Config {
 			MaxSubscribersPerDrop: 500, MaxSubscribersPerMember: 20, MaxSubscribers: 5000,
 			Heartbeat: Duration(25 * time.Second), ReplayBufferBytes: Bytes(32 << 20), SubscriberQueue: 256,
 		},
-			Files: PlatformFilesConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30}},
+			Assets: PlatformAssetsConfig{MaxFileBytes: Bytes(25 << 20), MaxBytesPerDrop: Bytes(500 << 20), WritesPerMinutePerMember: 30}},
 		Connectors: ConnectorsConfig{CacheBytes: Bytes(64 << 20), RunsPerMinutePerDrop: 120, Defaults: ConnectorDefaults{
 			Cache: Duration(15 * time.Minute), MinCache: Duration(time.Minute), Timeout: Duration(30 * time.Second),
 			MaxRows: 10000, MaxConcurrent: 4, MaxBytes: Bytes(5 << 20)}},

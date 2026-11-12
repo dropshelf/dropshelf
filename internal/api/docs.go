@@ -116,13 +116,13 @@ func RenderPlatformGuide(inst InstanceRepr) []byte {
 	} else {
 		para = "This instance does not enable the drop database: skip the sections \"Store data in a drop\" and \"Keep tabs in sync\". `me` and `users` work regardless."
 	}
-	// Files join the same paragraph, so the markers still enclose one.
-	if inst.Platform.Files.Enabled && inst.Platform.Files.Limits != nil {
-		l := inst.Platform.Files.Limits
-		para += fmt.Sprintf(" This instance enables file uploads. Limits: a file is at most %s and a drop holds at most %s of files, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most %d file uploads or deletes per minute.",
+	// Assets join the same paragraph, so the markers still enclose one.
+	if inst.Platform.Assets.Enabled && inst.Platform.Assets.Limits != nil {
+		l := inst.Platform.Assets.Limits
+		para += fmt.Sprintf(" This instance enables uploaded assets. Limits: an asset is at most %s and a drop holds at most %s of assets, unless an admin changed them for this drop: `dropshelf.limits()` answers the drop's own. A member may make at most %d asset uploads or deletes per minute.",
 			humanBytes(l.MaxFileBytes), humanBytes(l.MaxBytesPerDrop), l.WritesPerMinutePerMember)
 	} else {
-		para += " This instance does not enable file uploads: skip the section \"Accept files\"."
+		para += " This instance does not enable uploaded assets: skip the section \"Accept uploaded assets\"."
 	}
 	if inst.Platform.Connectors.Enabled {
 		para += " This instance enables connectors: `list_sources` names the sources you may use."

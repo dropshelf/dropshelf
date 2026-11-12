@@ -32,7 +32,7 @@ import (
 )
 
 const (
-	filesPath        = "/_dropshelf/files"
+	assetsPath       = "/_dropshelf/assets"
 	sniffBytes       = 512
 	filenameMaxBytes = 255
 	// abandonTimeout bounds the cleanup of a failed upload, which runs after the request's own
@@ -137,26 +137,26 @@ func sanitizeName(raw string) string {
 	return raw
 }
 
-// fileRepr is the representation every files route answers. url is relative, so it works on the
+// assetRepr is the representation every files route answers. url is relative, so it works on the
 // drop's own host and on a version host alike.
-func fileRepr(f *store.File) map[string]any {
-	return map[string]any{"id": f.ID, "url": filesPath + "/" + f.ID, "name": f.Name, "type": f.ContentType,
+func assetRepr(f *store.Asset) map[string]any {
+	return map[string]any{"id": f.ID, "url": assetsPath + "/" + f.ID, "name": f.Name, "type": f.ContentType,
 		"size": f.Size, "createdBy": f.CreatedBy, "createdAt": f.CreatedAt.UTC().Format(time.RFC3339Nano)}
 }
 
 // files wraps a files route with the switch.
-func (p *Platform) files(h http.HandlerFunc) http.HandlerFunc {
+func (p *Platform) assets(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !p.Cfg.FilesEnabled {
-			WriteProblem(w, r, http.StatusNotFound, "Not found", "this instance does not enable file uploads")
+		if !p.Cfg.AssetsEnabled {
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "this instance does not enable uploaded assets")
 			return
 		}
 		h(w, r)
 	}
 }
 
-func (p *Platform) fileRateLimited(w http.ResponseWriter, r *http.Request, pr platformRequest) bool {
-	ok, wait := p.fileLimiter.allow(pr.drop.ID + "|" + pr.principal.UserID)
+func (p *Platform) assetRateLimited(w http.ResponseWriter, r *http.Request, pr platformRequest) bool {
+	ok, wait := p.assetLimiter.allow(pr.drop.ID + "|" + pr.principal.UserID)
 	if ok {
 		return false
 	}
@@ -178,7 +178,7 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The refusals that cost nothing come first, so a client hammering the route costs no query.
-	if p.fileRateLimited(w, r, pr) {
+	if p.assetRateLimited(w, r, pr) {
 		return
 	}
 	done, ok := p.takeUploadSlot(w, r, pr)
@@ -191,9 +191,9 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 		p.storeFailure(w, r, err)
 		return
 	}
-	if r.ContentLength > lim.MaxFileSize {
+	if r.ContentLength > lim.MaxAssetSize {
 		p.refused(http.StatusRequestEntityTooLarge)
-		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "File too large", "A file on this drop is at most "+strconv.FormatInt(lim.MaxFileSize, 10)+" bytes.")
+		WriteProblem(w, r, http.StatusRequestEntityTooLarge, "File too large", "A file on this drop is at most "+strconv.FormatInt(lim.MaxAssetSize, 10)+" bytes.")
 		return
 	}
 	in, bodyDone := p.deadlines(w, r.Body, r.ContentLength)
@@ -204,18 +204,18 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusBadRequest, "Incomplete body", "The body ended before Content-Length bytes.")
 		return
 	}
-	f := &store.File{DropID: pr.drop.ID, ID: ulid.Make().String(), Name: sanitizeName(r.Header.Get("X-Dropshelf-Filename")),
-		ContentType: storedType(r.Header.Get("Content-Type"), head), Size: size, Status: store.FilePending,
+	f := &store.Asset{DropID: pr.drop.ID, ID: ulid.Make().String(), Name: sanitizeName(r.Header.Get("X-Dropshelf-Filename")),
+		ContentType: storedType(r.Header.Get("Content-Type"), head), Size: size, Status: store.AssetPending,
 		CreatedBy: pr.principal.UserID, CreatedAt: p.Now()}
-	if err := p.Store.Files().Reserve(r.Context(), f, lim.MaxFileBytes); err != nil {
+	if err := p.Store.Assets().Reserve(r.Context(), f, lim.MaxAssetBytes); err != nil {
 		var qe *store.QuotaExceeded
 		if errors.As(err, &qe) {
 			p.refused(http.StatusInsufficientStorage)
-			p.wrote("file.upload", err)
-			used, uerr := p.Store.Files().Usage(r.Context(), f.DropID)
+			p.wrote("asset.upload", err)
+			used, uerr := p.Store.Assets().Usage(r.Context(), f.DropID)
 			detail := "This drop's files quota is full."
 			if uerr == nil {
-				detail = "This drop's files use " + strconv.FormatInt(used, 10) + " of " + strconv.FormatInt(lim.MaxFileBytes, 10) + " bytes, and this file is " + strconv.FormatInt(size, 10) + "."
+				detail = "This drop's files use " + strconv.FormatInt(used, 10) + " of " + strconv.FormatInt(lim.MaxAssetBytes, 10) + " bytes, and this file is " + strconv.FormatInt(size, 10) + "."
 			}
 			WriteProblem(w, r, http.StatusInsufficientStorage, "Quota full", detail+" Delete files, or ask an admin to raise the drop's limit.")
 			return
@@ -223,7 +223,7 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 		p.storeFailure(w, r, err)
 		return
 	}
-	key := deploy.FileKey(f.DropID, f.ID)
+	key := deploy.AssetKey(f.DropID, f.ID)
 	spool, err := os.CreateTemp(p.Cfg.SpoolDir, "file-*")
 	if err != nil {
 		p.abandon(f, key)
@@ -255,12 +255,12 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	swept := false
 	if err == nil {
-		err = p.Store.Files().MarkReady(r.Context(), f.DropID, f.ID, hex.EncodeToString(hash.Sum(nil)))
+		err = p.Store.Assets().MarkReady(r.Context(), f.DropID, f.ID, hex.EncodeToString(hash.Sum(nil)))
 		swept = errors.Is(err, store.ErrNotFound)
 	}
 	if err != nil {
 		p.abandon(f, key)
-		p.wrote("file.upload", err)
+		p.wrote("asset.upload", err)
 		if swept {
 			// The reaper released the reservation as stale while the body was still arriving.
 			WriteProblem(w, r, http.StatusConflict, "Upload too slow", "The upload took longer than the server keeps a reservation. Upload it again.")
@@ -269,12 +269,12 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 		p.storeFailure(w, r, err)
 		return
 	}
-	p.wrote("file.upload", nil)
+	p.wrote("asset.upload", nil)
 	if p.Metrics != nil {
-		p.Metrics.PlatformFileBytes(size)
+		p.Metrics.PlatformAssetBytes(size)
 	}
-	f.Status = store.FileReady
-	writeJSON(w, http.StatusCreated, fileRepr(f))
+	f.Status = store.AssetReady
+	writeJSON(w, http.StatusCreated, assetRepr(f))
 }
 
 // deadlines bounds the upload on its connection: the whole of it by server.timeouts.upload, and each
@@ -378,12 +378,12 @@ func (c *countingBody) Read(b []byte) (int, error) {
 // lost, and keeps its object; or was taken by the reaper, and the object this upload may have written
 // after the reaper's delete goes now. It runs on a fresh context, because the request's is usually
 // what failed. If the release fails, the row stays pending and the reaper's files step sweeps it.
-func (p *Platform) abandon(f *store.File, key string) {
+func (p *Platform) abandon(f *store.Asset, key string) {
 	ctx, cancel := context.WithTimeout(context.Background(), abandonTimeout)
 	defer cancel()
-	err := p.Store.Files().ReleasePending(ctx, f.DropID, f.ID)
+	err := p.Store.Assets().ReleasePending(ctx, f.DropID, f.ID)
 	if errors.Is(err, store.ErrNotFound) {
-		if _, gerr := p.Store.Files().Get(ctx, f.DropID, f.ID); !errors.Is(gerr, store.ErrNotFound) {
+		if _, gerr := p.Store.Assets().Get(ctx, f.DropID, f.ID); !errors.Is(gerr, store.ErrNotFound) {
 			return // ready after all, or unknown: the object stays
 		}
 		err = nil
@@ -397,17 +397,17 @@ func (p *Platform) abandon(f *store.File, key string) {
 	}
 }
 
-// fileCSP is sent on every file response. sandbox gives a document opened straight from the URL an
+// assetCSP is sent on every file response. sandbox gives a document opened straight from the URL an
 // opaque origin, so an HTML or SVG file a visitor uploaded can run nothing as the drop; the rest lets
 // an image, audio or video file render on its own; frame-ancestors keeps another drop from framing it.
-const fileCSP = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
+const assetCSP = "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'self'"
 
-// readyFile answers the ready file the path names, or writes the 404 and answers nil. A pending file
+// readyAsset answers the ready file the path names, or writes the 404 and answers nil. A pending file
 // is not there yet.
-func (p *Platform) readyFile(w http.ResponseWriter, r *http.Request) *store.File {
+func (p *Platform) readyAsset(w http.ResponseWriter, r *http.Request) *store.Asset {
 	pr := platformRequestFrom(r.Context())
-	f, err := p.Store.Files().Get(r.Context(), pr.drop.ID, r.PathValue("id"))
-	if err == nil && f.Status != store.FileReady {
+	f, err := p.Store.Assets().Get(r.Context(), pr.drop.ID, r.PathValue("id"))
+	if err == nil && f.Status != store.AssetReady {
 		err = store.ErrNotFound
 	}
 	if errors.Is(err, store.ErrNotFound) {
@@ -447,11 +447,11 @@ func asciiName(name string) string {
 	}, name)
 }
 
-// fileContent serves the bytes (design 2026-10-04 section 17). Access was decided for this request, so
+// assetContent serves the bytes (design 2026-10-04 section 17). Access was decided for this request, so
 // a revalidation from a visitor who has lost the drop is refused like any other: no-cache rather than
 // a max-age, and the 304 is answered only after the check.
-func (p *Platform) fileContent(w http.ResponseWriter, r *http.Request) {
-	f := p.readyFile(w, r)
+func (p *Platform) assetContent(w http.ResponseWriter, r *http.Request) {
+	f := p.readyAsset(w, r)
 	if f == nil {
 		return
 	}
@@ -459,13 +459,13 @@ func (p *Platform) fileContent(w http.ResponseWriter, r *http.Request) {
 	etag := `"` + f.SHA256 + `"`
 	h.Set("Cache-Control", "private, no-cache")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", fileCSP)
+	h.Set("Content-Security-Policy", assetCSP)
 	if etagMatches(r.Header.Get("If-None-Match"), etag) {
 		h.Set("ETag", etag)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
-	key := deploy.FileKey(f.DropID, f.ID)
+	key := deploy.AssetKey(f.DropID, f.ID)
 	var body io.ReadSeekCloser
 	if p.OpenFile != nil {
 		rd, err := p.OpenFile(r.Context(), key, f.Size, f.SHA256)
@@ -500,13 +500,13 @@ func (p *Platform) blobFailure(w http.ResponseWriter, r *http.Request, key strin
 	WriteProblem(w, r, http.StatusServiceUnavailable, "Unavailable", "The file could not be read; try again.")
 }
 
-func (p *Platform) fileInfo(w http.ResponseWriter, r *http.Request) {
-	if f := p.readyFile(w, r); f != nil {
-		writeJSON(w, http.StatusOK, fileRepr(f))
+func (p *Platform) assetInfo(w http.ResponseWriter, r *http.Request) {
+	if f := p.readyAsset(w, r); f != nil {
+		writeJSON(w, http.StatusOK, assetRepr(f))
 	}
 }
 
-func (p *Platform) listFiles(w http.ResponseWriter, r *http.Request) {
+func (p *Platform) listAssets(w http.ResponseWriter, r *http.Request) {
 	pr := platformRequestFrom(r.Context())
 	q := r.URL.Query()
 	limit := 50
@@ -518,7 +518,7 @@ func (p *Platform) listFiles(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	page, err := p.Store.Files().List(r.Context(), pr.drop.ID, store.FileQuery{CreatedBy: q.Get("createdBy"), Limit: limit, After: q.Get("after")})
+	page, err := p.Store.Assets().List(r.Context(), pr.drop.ID, store.AssetQuery{CreatedBy: q.Get("createdBy"), Limit: limit, After: q.Get("after")})
 	if errors.Is(err, store.ErrInvalidCursor) {
 		WriteProblem(w, r, http.StatusBadRequest, "Bad cursor", "after is not a cursor this drop issued.")
 		return
@@ -529,7 +529,7 @@ func (p *Platform) listFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]map[string]any, 0, len(page.Items))
 	for i := range page.Items {
-		items = append(items, fileRepr(&page.Items[i]))
+		items = append(items, assetRepr(&page.Items[i]))
 	}
 	var next any
 	if page.Next != "" {
@@ -538,13 +538,13 @@ func (p *Platform) listFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next": next})
 }
 
-// deleteFile removes a file for its uploader, or for anyone who can edit the drop, in the order
+// deleteAsset removes a file for its uploader, or for anyone who can edit the drop, in the order
 // abandon and the reaper use: the row and its bytes first, then the object. A failure in between
 // leaves an object nothing points at, which the drop's purge removes, never a listed file without
 // bytes; and of two racing deletes only one releases, so the bytes are freed once.
-func (p *Platform) deleteFile(w http.ResponseWriter, r *http.Request) {
+func (p *Platform) deleteAsset(w http.ResponseWriter, r *http.Request) {
 	pr := platformRequestFrom(r.Context())
-	f := p.readyFile(w, r)
+	f := p.readyAsset(w, r)
 	if f == nil {
 		return
 	}
@@ -552,15 +552,15 @@ func (p *Platform) deleteFile(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Only the uploader, the drop's owner, an editor or an admin can delete this file.")
 		return
 	}
-	if p.fileRateLimited(w, r, pr) {
+	if p.assetRateLimited(w, r, pr) {
 		return
 	}
-	err := p.Store.Files().Release(r.Context(), f.DropID, f.ID)
+	err := p.Store.Assets().Release(r.Context(), f.DropID, f.ID)
 	if errors.Is(err, store.ErrNotFound) {
 		WriteProblem(w, r, http.StatusNotFound, "Not found", "No file with this id.")
 		return
 	}
-	p.wrote("file.delete", err)
+	p.wrote("asset.delete", err)
 	if err != nil {
 		p.storeFailure(w, r, err)
 		return
@@ -569,7 +569,7 @@ func (p *Platform) deleteFile(w http.ResponseWriter, r *http.Request) {
 	// stay stored and counted nowhere.
 	dctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), abandonTimeout)
 	defer cancel()
-	key := deploy.FileKey(f.DropID, f.ID)
+	key := deploy.AssetKey(f.DropID, f.ID)
 	if err := p.Blob.Delete(dctx, []string{key}); err != nil {
 		p.Log.Warn("deleted file's object could not be deleted; the drop's purge will", "key", key, "error", err)
 	}

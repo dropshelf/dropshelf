@@ -13,12 +13,12 @@ import (
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
-// Defaults are the instance's drop limits: platform.files.maxFileBytes, platform.files.maxBytesPerDrop
+// Defaults are the instance's drop limits: platform.assets.maxFileBytes, platform.assets.maxBytesPerDrop
 // and platform.db.maxBytesPerDrop.
-type Defaults struct{ MaxFileSize, MaxFileBytes, MaxDocBytes int64 }
+type Defaults struct{ MaxAssetSize, MaxAssetBytes, MaxDocBytes int64 }
 
 // Effective are one drop's limits.
-type Effective struct{ MaxFileSize, MaxFileBytes, MaxDocBytes int64 }
+type Effective struct{ MaxAssetSize, MaxAssetBytes, MaxDocBytes int64 }
 
 // Member is one member's caps: limits.maxDropsPerUser and limits.maxLiveBytesPerUser, 0 meaning
 // unlimited as the configuration keys read.

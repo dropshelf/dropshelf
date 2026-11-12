@@ -1,6 +1,7 @@
 package api
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -47,4 +48,22 @@ func restNames(doc map[string]any) []string {
 		names = append(names, naming.PropertyNames(s)...)
 	}
 	return names
+}
+
+// TestNoPublicNameSaysFilesForUploads is design 2026-11-11 section 5: what visitors upload are
+// assets everywhere, and "files" is left to a version's content.
+func TestNoPublicNameSaysFilesForUploads(t *testing.T) {
+	b, err := OpenAPIYAML("https://drop.example.com")
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, yaml.Unmarshal(b, &doc))
+	for path := range doc["paths"].(map[string]any) {
+		if strings.Contains(path, "{slug}/files") {
+			t.Errorf("path %s names uploads files; they are assets", path)
+		}
+	}
+	schemas := doc["components"].(map[string]any)["schemas"].(map[string]any)
+	for _, old := range []string{"DropFile", "DropFilePage", "PlatformFilesLimits"} {
+		require.NotContains(t, schemas, old, "schema %s names uploads files; they are assets", old)
+	}
 }

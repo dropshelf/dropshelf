@@ -35,6 +35,11 @@ func TestAnOldEnvVariableFailsNamingTheNewOne(t *testing.T) {
 	require.ErrorContains(t, err, "DROPSHELF_LIMITS_MAX_SITES_PER_USER was renamed to DROPSHELF_LIMITS_MAX_DROPS_PER_USER")
 }
 
+func TestTheOldPlatformFilesKeyNamesTheNewOne(t *testing.T) {
+	_, err := Parse([]byte("platform:\n  files:\n    enabled: true\n"), noEnv)
+	require.ErrorContains(t, err, "platform.files.enabled was renamed to platform.assets.enabled")
+}
+
 func TestTheNewKeyIsRead(t *testing.T) {
 	head := "server:\n  baseDomain: drop.example.com\n  publicBaseURL: https://drop.example.com\ndatabase: { url: \"postgres://dropshelf@localhost/dropshelf\" }\nstorage: { driver: fs }\nauth: { provider: none }\n"
 	c, err := Parse([]byte(head+"limits:\n  maxDropsPerUser: 7\n"), noEnv)
@@ -46,9 +51,13 @@ func TestTheNewKeyIsRead(t *testing.T) {
 // leave an old key falling back to the decoder's generic error or, from the environment, to nothing.
 func TestEveryRenamedKeyIsRefusedInFileAndEnvironment(t *testing.T) {
 	for _, r := range renamed {
-		// Every rename is site to drop or pinned to forever and nothing else, which pins the old
+		// Every rename is site to drop, pinned to forever or files to assets and nothing else, which pins the old
 		// column independently of itself: the new one is checked against the struct below.
-		require.Equal(t, strings.NewReplacer("Drop", "Site", "Forever", "Pinned").Replace(r.new), r.old)
+		if strings.Contains(r.new, ".assets.") {
+			require.Equal(t, strings.Replace(r.new, ".assets.", ".files.", 1), r.old)
+		} else {
+			require.Equal(t, strings.NewReplacer("Drop", "Site", "Forever", "Pinned").Replace(r.new), r.old)
+		}
 		oldPath, newPath := strings.Split(r.old, "."), strings.Split(r.new, ".")
 		require.True(t, tagPathExists(reflect.TypeOf(Config{}), newPath), "%s names a real key", r.new)
 		require.False(t, tagPathExists(reflect.TypeOf(Config{}), oldPath), "%s is no longer a key", r.old)
