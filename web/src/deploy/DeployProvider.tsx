@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { api } from '../api/client'
+import { api, liveMovedOf, type LiveMoved } from '../api/client'
 import { invalidateListings } from '../api/queries'
 import type { Instance, User } from '../api/types'
 import type { CardState } from '../components/drops/state'
@@ -11,6 +11,7 @@ import { checkCollection, folderName, narrowToRoot } from '../lib/checks'
 import { collectFromFileList, type Collection } from '../lib/collect'
 import { hostOf } from '../lib/drops'
 import { formatBytes, formatCount } from '../lib/format'
+import LiveMovedDialog from '../components/drop/LiveMovedDialog'
 import DeployDialog from './DeployDialog'
 import OutcomeDialog from './OutcomeDialog'
 
@@ -48,6 +49,11 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   const [offered, setOffered] = useState(0)
   // The folder the pickers were opened for: a new version of that drop, or null for a new drop.
   const pickFor = useRef<string | null>(null)
+  // baseFor is, per drop, the live version the page showed when a new version of it was asked for:
+  // what that version is built on (design 2026-11-11 section 6.9).
+  const baseFor = useRef(new Map<string, string>())
+  // refused is the toast's Publish refused because something was published since.
+  const [refused, setRefused] = useState<{ refusal: LiveMoved; url: string; again: () => void } | null>(null)
   void me
 
   const refuse = useCallback(() => {
@@ -57,7 +63,8 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   }, [flow.phase, current, toast])
 
   const offer = useCallback(
-    (c: Collection, forSlug: string | null) => {
+    (c: Collection, forSlug: string | null, base?: string) => {
+      if (forSlug && base) baseFor.current.set(forSlug, base)
       if (guarded(flow.phase)) {
         refuse()
         return
@@ -72,7 +79,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
         setCurrent({ slug: forSlug, forSlug, folder: name })
         setAsked(forSlug)
         setPending(null)
-        void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug })
+        void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
         return
       }
       // A new drop starts from the folder's name, never from the last name asked for.
@@ -84,7 +91,8 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   )
 
   const chooseFolder = useCallback(
-    (forSlug?: string) => {
+    (forSlug?: string, base?: string) => {
+      if (forSlug && base) baseFor.current.set(forSlug, base)
       if (guarded(flow.phase)) {
         refuse()
         return
@@ -137,7 +145,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       setCurrent({ slug: forSlug, forSlug, folder: folderName(c) })
       setAsked(forSlug)
       setPending(null)
-      void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug })
+      void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
       return
     }
     setPending({ collection: c, forSlug: pending.forSlug, check })
@@ -152,7 +160,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
     if (held && forSlug) {
       // A version tries again as a version: the same folder, the same drop, no dialog.
       setCurrent({ slug: forSlug, forSlug, folder: folderName(held) })
-      void flow.start({ collection: held, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug })
+      void flow.start({ collection: held, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
       return
     }
     if (held) setPending({ collection: held, forSlug: null, check: checkCollection(held, instance.limits) })
@@ -196,16 +204,27 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       const slug = p.drop.slug
       if (p.deploy.status === 'ready') {
         // Publish publishes that deploy and refreshes what shows it.
-        const publish = () => {
-          void api<unknown>(`/api/v1/drops/${encodeURIComponent(slug)}/deploys/${encodeURIComponent(p.deploy.id)}/publish`, { method: 'POST' }).then(
+        const publish = (force = false) => {
+          void api<unknown>(`/api/v1/drops/${encodeURIComponent(slug)}/deploys/${encodeURIComponent(p.deploy.id)}/publish${force ? '?force=true' : ''}`, { method: 'POST' }).then(
             () => {
+              setRefused(null)
               toast.show(`v${p.deploy.version} of ${slug} is published`)
               return Promise.all([invalidateListings(qc), qc.invalidateQueries({ queryKey: ['drop'] }), qc.invalidateQueries({ queryKey: ['versions'] })])
             },
-            (e: Error) => toast.show(e.message, [], { role: 'alert' }),
+            (e: Error) => {
+              // Something published since this version was started: say who and what, the same
+              // dialog every Publish shows (design 2026-11-11 section 6.9).
+              const refusal = liveMovedOf(e)
+              if (refusal && !force) {
+                setRefused({ refusal, url: p.drop.url, again: () => publish(true) })
+                return
+              }
+              setRefused(null)
+              toast.show(e.message, [], { role: 'alert' })
+            },
           )
         }
-        toast.show(`v${p.deploy.version} of ${slug} is a draft`, [{ label: 'Publish', onClick: publish }])
+        toast.show(`v${p.deploy.version} of ${slug} is a draft`, [{ label: 'Publish', onClick: () => publish() }])
         return
       }
       toast.show(`${slug} is online`, [
@@ -315,6 +334,17 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
         />
       )}
       <OutcomeDialog open={outcomeOpen && !refusedBefore} onOpenChange={setOutcomeOpen} />
+      {refused && (
+        <LiveMovedDialog
+          refusal={refused.refusal}
+          onCancel={() => setRefused(null)}
+          onOpenLive={() => {
+            setRefused(null)
+            window.open(refused.url, '_blank', 'noopener')
+          }}
+          onPublishAnyway={refused.again}
+        />
+      )}
     </DeployContext.Provider>
   )
 }

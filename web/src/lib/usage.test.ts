@@ -10,7 +10,7 @@ const instance: Instance = {
   retention: { default: '30d', presets: ['1d', '7d', '30d', '90d'], maxCustom: '365d', allowForever: true },
   limits: { maxZipBytes: 100 * 2 ** 20, maxFiles: 5000, maxFileBytes: 25 * 2 ** 20, maxTotalBytes: 500 * 2 ** 20, maxDropsPerUser: 100, maxLiveBytesPerUser: 2 ** 30 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
-  deploy: { keepHistory: 5 },
+  deploy: { keepHistory: 5, keepDrafts: 5 },
   visibility: { allowPrivate: true },
   social: { maxCommentBytes: 4096 },
   profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },
@@ -71,7 +71,7 @@ test('usage reads the own listing and the instance limits, and admins have no li
 
 test('limitLines prints the configured numbers in the design words', () => {
   expect(limitLines(instance)).toEqual(['100 MB zipped · 500 MB unpacked', '5,000 files · 25 MB per file', 'Last 5 versions kept · only the published one counts toward storage'])
-  expect(limitLines({ ...instance, deploy: { keepHistory: 0 } })[2]).toBe('Only the published version is kept · it is what counts toward storage')
+  expect(limitLines({ ...instance, deploy: { keepHistory: 0, keepDrafts: 5 } })[2]).toBe('Only the published version is kept · it is what counts toward storage')
 })
 
 // The rings read the member's own limits from the me answer (design 2026-10-18 section 5): the

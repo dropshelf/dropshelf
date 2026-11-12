@@ -62,7 +62,8 @@ export default function Stage({ drop, width, preview, onBackToLive, onCopy, fram
       {/* A version being previewed says so under the address bar, over the page it is about. */}
       {preview && (
         <div className="flex items-center gap-3 border-b border-warning-line bg-warning-soft px-4 py-2 text-sm text-warning">
-          <span className="font-semibold">Previewing v{preview.version}, which is not published.</span>
+          {/* A version is files; the drop's data and uploaded assets are the live ones (design 2026-11-11 section 6.12). */}
+          <span className="font-semibold">Previewing v{preview.version}, which is not published. It uses this drop's live data and assets.</span>
           <Button variant="outline" size="sm" onClick={onBackToLive} className="ml-auto">
             Back to published
           </Button>

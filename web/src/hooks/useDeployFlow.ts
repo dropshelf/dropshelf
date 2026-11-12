@@ -77,6 +77,8 @@ export type StartOptions = {
   visibility?: Visibility
   publish: boolean
   redeploySlug?: string
+  /** base is the version a new version is built on: the live one the page showed (design 2026-11-11 section 6.9). */
+  base?: string
   /** name is sent as it is, "" included ("" is none); undefined leaves the page's title to the server. */
   name?: string
   /** description is a PATCH after the 202: the create's body is the zip and its query is no place for a sentence. */
@@ -161,6 +163,15 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
     }
     signal.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+/** redeployPath is a new version's upload: a draft unless asked to go live, built on base when the page knows it. */
+function redeployPath(slug: string, publish: boolean, base?: string): string {
+  const params = new URLSearchParams()
+  if (!publish) params.set('publish', 'false')
+  if (base) params.set('base', base)
+  const q = params.toString()
+  return `/api/v1/drops/${encodeURIComponent(slug)}/deploys${q ? `?${q}` : ''}`
 }
 
 function newDropPath(slug: string, retention: string, visibility: Visibility | undefined, publish: boolean, name?: string): string {
@@ -413,9 +424,7 @@ export function useDeployFlow() {
           body = await zipFiles(o.collection.files, { signal: work.signal, onProgress: (p) => set({ name: 'zipping', done: p.done, total: p.total }) })
         }
         set({ name: 'uploading', sent: 0, total: body.size })
-        const path = o.redeploySlug
-          ? `/api/v1/drops/${encodeURIComponent(o.redeploySlug)}/deploys${o.publish ? '' : '?publish=false'}`
-          : newDropPath(o.slug, o.retention, o.visibility, o.publish, o.name)
+        const path = o.redeploySlug ? redeployPath(o.redeploySlug, o.publish, o.base) : newDropPath(o.slug, o.retention, o.visibility, o.publish, o.name)
         let accepted
         try {
           accepted = await upload({ path, body, signal: work.signal, onProgress: (sent, total) => set({ name: 'uploading', sent, total }) })

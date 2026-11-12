@@ -65,3 +65,30 @@ test('a row: compact time, who, from where and size, with Preview and Publish in
   expect(preview).toHaveTextContent('Preview')
   expect(publish).toHaveTextContent('Publish')
 })
+
+test('a refused publish opens the dialog, and Publish anyway sends force', async () => {
+  const calls: string[] = []
+  const refused = { title: 'Live version moved on', status: 409, detail: 'v7 was published after this version was started; bring its changes in first',
+    live: { deploy: 'D3', version: 3, by: 'A', at: at(1), note: 'Theirs' }, root: 'D2', changed: [{ path: 'data.js', change: 'modified' }], yours: ['chart.js'] }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    calls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.includes('/publish?force=true')) return new Response(JSON.stringify({ slug: 'lunch' }))
+    if (url.includes('/publish')) return new Response(JSON.stringify(refused), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })
+    if (url.startsWith('/api/v1/users/')) return new Response(JSON.stringify(alice))
+    return new Response(JSON.stringify({ items: [{ ...draftV, publishable: false, note: 'Mine' }, liveV] }))
+  }))
+  renderApp(<Harness open />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Publish version v4' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Something was published since' })
+  expect(dialog).toHaveTextContent('These files changed: data.js')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish anyway' }))
+  await vi.waitFor(() => expect(calls).toContain('POST /api/v1/drops/lunch/deploys/D4/publish?force=true'))
+})
+
+test('each version shows its note, and a draft that cannot go live now still has Publish', async () => {
+  server([{ ...draftV, publishable: false, note: 'Fixed the header' } as Version, liveV])
+  renderApp(<Harness open />)
+  expect(await screen.findByText('Fixed the header')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+})

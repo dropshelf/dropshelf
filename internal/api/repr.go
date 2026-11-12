@@ -421,7 +421,7 @@ func (b *reprBuilder) loadWaiting(ctx context.Context, ids []string) {
 	if len(missing) == 0 {
 		return
 	}
-	got, err := b.st.Deploys().Waiting(ctx, missing)
+	got, err := b.st.Deploys().Waiting(ctx, missing, b.viewerID)
 	if err != nil {
 		b.log.Error("waiting versions could not be read; rendering without them", "drops", len(missing), "error", err)
 	}

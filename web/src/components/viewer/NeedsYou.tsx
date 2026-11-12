@@ -1,6 +1,7 @@
 import { CalendarPlus, Eye, Hourglass, PenLine, Radio } from 'lucide-react'
 import { detailOf } from '../../api/client'
-import { usePublishVersion, useUpdateRetention } from '../../api/queries'
+import { useUpdateRetention } from '../../api/queries'
+import { usePublishWithDialog } from '../drop/usePublishWithDialog'
 import type { Drop, Instance, Version } from '../../api/types'
 import { useToast } from '../../hooks/useToast'
 import { timeBadge } from '../../lib/expiry'
@@ -14,7 +15,7 @@ import { waitingVersion } from '../../lib/versions'
  * and Other lengths. Gone once handled.
  */
 export default function NeedsYou({ drop, instance, versions, onPreview, onOtherLengths }: { drop: Drop; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onOtherLengths: () => void }) {
-  const publish = usePublishVersion(drop.slug)
+  const publish = usePublishWithDialog(drop.slug, () => window.open(drop.url, '_blank', 'noopener'))
   const extend = useUpdateRetention(drop.slug)
   const toast = useToast()
   const waiting = waitingVersion(drop, versions)
@@ -37,7 +38,7 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
                 Preview
               </a>
             )}
-            <Button size="sm" loading={publish.isPending} onClick={() => publish.mutate(waiting.id, { onSuccess: () => toast.show(`v${waiting.version} of ${drop.slug} is published`), onError: refused })}>
+            <Button size="sm" loading={publish.isPending} onClick={() => publish.publish(waiting.id, { onSuccess: () => toast.show(`v${waiting.version} of ${drop.slug} is published`), onError: refused })}>
               <Radio aria-hidden="true" />
               Publish v{waiting.version}
             </Button>
@@ -63,6 +64,7 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
           </>
         )
       )}
+      {publish.dialog}
     </section>
   )
 }

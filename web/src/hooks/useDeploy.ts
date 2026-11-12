@@ -21,9 +21,10 @@ export type DeployApi = {
   pending: Pending | null
   /** asked is the name the last attempt asked for, which Try again puts back in the field. */
   asked: string
-  chooseFolder: (forSlug?: string) => void
+  /** base is the live version the page shows for that drop, what a new version is built on. */
+  chooseFolder: (forSlug?: string, base?: string) => void
   chooseZip: () => void
-  offer: (c: Collection, forSlug: string | null) => void
+  offer: (c: Collection, forSlug: string | null, base?: string) => void
   applyRoot: () => void
   discard: () => void
   put: (req: PutRequest) => void

@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
 import { versionRow, viewer } from '../lib/deploy'
-import { createDrop, deleteDropIfPresent, deployVersion } from '../lib/drops'
-import { dropURL } from '../lib/urls'
+import { createDrop, deleteDropIfPresent, deployVersion, waitDraft, write } from '../lib/drops'
+import { baseURL, dropURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
 const slug = `e2e-${runId}-versions`
@@ -109,5 +109,36 @@ test.describe.serial('versions and their preview addresses', () => {
     const rolled = await page.request.get(`${url}/`)
     expect(rolled.status()).toBe(200)
     expect(await rolled.text()).toContain('version one')
+  })
+})
+
+const movedSlug = `e2e-${runId}-moved`
+
+test.describe.serial('a draft whose base moved on', () => {
+  test.afterAll(async ({ browser }) => {
+    await deleteDropIfPresent(browser, movedSlug)
+  })
+
+  // Design 2026-11-11 section 6.9: a draft started on v1 is refused when v3 was published since,
+  // and the dialog says who and what, with Publish anyway.
+  test('Publish names what was published since, and Publish anyway makes the draft live', async ({ page }) => {
+    test.setTimeout(180_000)
+    await login(page, 'admin@example.com')
+    await createDrop(page.request, movedSlug, zipOf('one'))
+    const drop = await (await page.request.get(`${baseURL}/api/v1/drops/${movedSlug}`)).json()
+    const v1 = drop.currentDeploy.id as string
+    const mine = await write(page.request, 'POST', `/api/v1/drops/${movedSlug}/deploys?publish=false&base=${v1}`, zipOf('mine'), 'application/zip')
+    expect(mine.status(), await mine.text()).toBe(202)
+    await waitDraft(page.request, (await mine.json()).deploy.id)
+    await deployVersion(page.request, movedSlug, zipOf('theirs'))
+
+    await page.goto(`/drops/${movedSlug}#versions`)
+    const v = viewer(page, movedSlug)
+    await versionRow(v, 2).getByRole('button', { name: 'Publish version v2' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Something was published since' })
+    await expect(dialog).toContainText('published v3')
+    await expect(dialog).toContainText('These files changed: index.html')
+    await dialog.getByRole('button', { name: 'Publish anyway' }).click()
+    await expect(versionRow(v, 2)).toContainText('Published')
   })
 })

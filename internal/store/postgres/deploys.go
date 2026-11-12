@@ -349,7 +349,7 @@ func (r *deploys) DeleteByDrop(ctx context.Context, dropID string) error {
 // Waiting reads every listed drop's waiting version in one statement: DISTINCT ON keeps the newest
 // qualifying row per drop, and the live version is read through the drop's pointer, so a draft older
 // than what is live does not qualify.
-func (r *deploys) Waiting(ctx context.Context, dropIDs []string) (map[string]store.WaitingVersion, error) {
+func (r *deploys) Waiting(ctx context.Context, dropIDs []string, viewerID string) (map[string]store.WaitingVersion, error) {
 	out := map[string]store.WaitingVersion{}
 	if len(dropIDs) == 0 {
 		return out, nil
@@ -359,8 +359,8 @@ func (r *deploys) Waiting(ctx context.Context, dropIDs []string) (map[string]sto
 		JOIN drops dr ON dr.id = d.drop_id
 		LEFT JOIN deploys cur ON cur.id = dr.current_deploy_id
 		WHERE d.drop_id = ANY($1) AND d.status = 'ready' AND d.purged_at IS NULL AND d.purging_at IS NULL
-			AND (cur.id IS NULL OR d.version > cur.version)
-		ORDER BY d.drop_id, d.version DESC`, dropIDs)
+			AND d.created_by = $2 AND (cur.id IS NULL OR d.version > cur.version)
+		ORDER BY d.drop_id, d.version DESC`, dropIDs, viewerID)
 	if err != nil {
 		return nil, err
 	}

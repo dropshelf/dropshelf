@@ -314,7 +314,7 @@ function VersionsProbe() {
   return (
     <div>
       <p>{versions.data ? `preview ${versions.data.items[0]?.previewUrl ?? 'none'} ${versions.data.items[0]?.live ? 'live' : 'draft'}` : 'waiting'}</p>
-      <button type="button" onClick={() => publish.mutate('D 1')}>
+      <button type="button" onClick={() => publish.mutate({ id: 'D 1' })}>
         {publish.isSuccess ? 'published' : 'publish'}
       </button>
     </div>

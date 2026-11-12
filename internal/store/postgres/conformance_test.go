@@ -3248,14 +3248,30 @@ func testDeployWaiting(t *testing.T, open Opener) {
 	d := newDrop(u.ID, "wait-d")
 	require.NoError(t, s.Drops().Create(ctx, d))
 
-	got, err := s.Deploys().Waiting(ctx, []string{a.ID, b.ID, c.ID, d.ID})
+	got, err := s.Deploys().Waiting(ctx, []string{a.ID, b.ID, c.ID, d.ID}, u.ID)
 	require.NoError(t, err)
 	require.Equal(t, map[string]store.WaitingVersion{
 		a.ID: {ID: v2.ID, Version: 2},
 		b.ID: {ID: b1.ID, Version: 1},
 	}, got)
 
-	none, err := s.Deploys().Waiting(ctx, nil)
+	// Each member is offered their own newest draft (design 2026-11-11 section 6.9): another member's
+	// draft on b waits for them, not for u.
+	o := user("waiter@example.com")
+	require.NoError(t, s.Users().Create(ctx, o))
+	theirs := deploy(b.ID, o.ID)
+	require.NoError(t, s.Deploys().Create(ctx, theirs))
+	fin := T.Add(time.Minute)
+	theirs.Status, theirs.FinishedAt, theirs.LeaseUntil = store.DeployReady, &fin, nil
+	require.NoError(t, s.Deploys().Update(ctx, theirs))
+	mine, err := s.Deploys().Waiting(ctx, []string{b.ID}, u.ID)
+	require.NoError(t, err)
+	require.Equal(t, b1.ID, mine[b.ID].ID, "u's own draft, though another member's is newer")
+	other, err := s.Deploys().Waiting(ctx, []string{b.ID}, o.ID)
+	require.NoError(t, err)
+	require.Equal(t, theirs.ID, other[b.ID].ID)
+
+	none, err := s.Deploys().Waiting(ctx, nil, u.ID)
 	require.NoError(t, err)
 	require.Empty(t, none)
 }

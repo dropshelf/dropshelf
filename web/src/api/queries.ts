@@ -291,7 +291,9 @@ export function invalidateListings(qc: QueryClient) {
 export function usePublishVersion(slug: string) {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (deployId: string) => api<Drop>(`/api/v1/drops/${enc(slug)}/deploys/${enc(deployId)}/publish`, { method: 'POST' }),
+    // force publishes a draft over what was published since it was started (design 2026-11-11 section 6.6).
+    mutationFn: ({ id, force = false }: { id: string; force?: boolean }) =>
+      api<Drop>(`/api/v1/drops/${enc(slug)}/deploys/${enc(id)}/publish${force ? '?force=true' : ''}`, { method: 'POST' }),
     onSuccess: async () => {
       await Promise.all([
         qc.invalidateQueries({ queryKey: keys.drop(slug) }),

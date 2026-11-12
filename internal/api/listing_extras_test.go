@@ -54,8 +54,10 @@ func TestDropWaitingVersion(t *testing.T) {
 	require.Equal(t, want, out["waitingVersion"])
 	_, out = f.do(t, call{method: "GET", path: "/api/v1/drops?all=true", user: "bob"})
 	items := out["items"].([]any)
-	require.Len(t, items, 1)
-	require.Equal(t, want, items[0].(map[string]any)["waitingVersion"], "the listing carries it, for any reader of the drop")
+	require.Nil(t, items[0].(map[string]any)["waitingVersion"], "a draft waits for the member who made it, not for every reader (design 2026-11-11 section 6.9)")
+	_, out = f.do(t, call{method: "GET", path: "/api/v1/drops", user: "alice"})
+	items = out["items"].([]any)
+	require.Equal(t, want, items[0].(map[string]any)["waitingVersion"], "the listing carries it for its author")
 
 	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/wv/deploys/" + draftID + "/publish", user: "alice", contentType: publishContentType})
 	require.Equal(t, 200, rr.Code, rr.Body.String())

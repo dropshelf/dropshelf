@@ -25,6 +25,16 @@ export async function waitLive(req: APIRequestContext, deployId: string) {
   throw new Error(`deploy ${deployId} did not go live within a minute`)
 }
 
+/** waitDraft follows one deploy until it is a finished draft (ready). */
+export async function waitDraft(req: APIRequestContext, deployId: string) {
+  for (let i = 0; i < 12; i++) {
+    const d = await (await req.get(`${baseURL}/api/v1/deploys/${deployId}?wait=10s`)).json()
+    if (d.status === 'ready') return
+    if (d.status === 'failed') throw new Error(`deploy ${deployId} failed: ${d.error}`)
+  }
+  throw new Error(`deploy ${deployId} did not finish within a minute`)
+}
+
 /**
  * createDrop puts a zip online as a new drop through the API and waits until it is live. It is for
  * the specs whose subject is not the dashboard's deploy flow, so a change to the drop zone does not

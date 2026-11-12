@@ -95,7 +95,9 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     await expect(viewer.getByRole('button', { name: 'Show pin 2 on the page' })).toBeVisible()
 
     // The owner deploys a version without the churn figure.
-    const redeployed = await write(owner.request, 'POST', `/api/v1/drops/${slug}/deploys`, zipDir(fixtureDir, { 'index.html': v2 }), 'application/zip')
+    // A new version names the version it was built on: the live one (design 2026-11-11 section 6.9).
+    const base = (await liveVersion(owner.request))?.id
+    const redeployed = await write(owner.request, 'POST', `/api/v1/drops/${slug}/deploys?base=${base}`, zipDir(fixtureDir, { 'index.html': v2 }), 'application/zip')
     expect(redeployed.status()).toBe(202)
     await expect.poll(async () => (await liveVersion(owner.request))?.version, { timeout: 60_000 }).toBe(2)
 

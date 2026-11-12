@@ -69,7 +69,7 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
             canManage
             keepHistory={instance.deploy.keepHistory}
             onPreview={onPreview}
-            onNewVersion={() => deploy.chooseFolder(drop.slug)}
+            onNewVersion={() => deploy.chooseFolder(drop.slug, drop.currentDeploy?.id)}
             outcome={deploy.current?.slug === drop.slug ? inFlight ? <UploadRow next={next} /> : <OutcomeCard /> : undefined}
           />
         </section>

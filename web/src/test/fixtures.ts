@@ -9,7 +9,7 @@ export const instance: Instance = {
   retention: { default: '30d', presets: ['1d', '7d', '30d'], maxCustom: '365d', allowForever: true },
   limits: { maxZipBytes: 100 * 2 ** 20, maxFiles: 5000, maxFileBytes: 25 * 2 ** 20, maxTotalBytes: 500 * 2 ** 20, maxDropsPerUser: 100, maxLiveBytesPerUser: 2 ** 30 },
   tokens: { defaultTTL: '90d', maxTTL: '365d' },
-  deploy: { keepHistory: 5 },
+  deploy: { keepHistory: 5, keepDrafts: 5 },
   visibility: { allowPrivate: true },
   social: { maxCommentBytes: 4096 },
   profiles: { maxAvatarBytes: 2097152, maxBioBytes: 1024 },

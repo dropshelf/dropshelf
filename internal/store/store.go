@@ -474,7 +474,7 @@ type DeployRepo interface {
 	// its newest ready version newer than the live one, or its newest ready version when nothing is
 	// live, leaving out any purged or being purged. A drop with none is absent from the map. One
 	// query for the whole list, so a page of drops costs one read.
-	Waiting(ctx context.Context, dropIDs []string) (map[string]WaitingVersion, error)
+	Waiting(ctx context.Context, dropIDs []string, viewerID string) (map[string]WaitingVersion, error)
 	// Update writes the mutable columns of d by id, whatever the row holds now, and returns
 	// ErrNotFound when there is no such row.
 	//

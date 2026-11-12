@@ -49,14 +49,14 @@ function extendTo(instance: Instance): string {
  * version: the drag state and the bind handlers from the drop-target provider, and the V key on a
  * focused card or row of theirs, which opens the folder picker for that drop.
  */
-function Targets({ me, render }: { me: User; render: (targets: { possible: boolean; over: string | null }, bind: (slug: string) => Record<string, unknown>) => ReactNode }) {
+function Targets({ me, render, baseOf }: { me: User; render: (targets: { possible: boolean; over: string | null }, bind: (slug: string) => Record<string, unknown>) => ReactNode; baseOf: (slug: string) => string | undefined }) {
   const { dragging, over, bind } = useFolderDrop()
   const deploy = useDeploy()
   useKey('v', () => {
     const active = document.activeElement
     const host = active?.closest<HTMLElement>('[data-own-slug]')
     const slug = host?.dataset.ownSlug
-    if (slug) deploy.chooseFolder(slug)
+    if (slug) deploy.chooseFolder(slug, baseOf(slug))
   })
   void me
   return <>{render({ possible: dragging, over }, (slug) => ({ ...bind(slug), 'data-own-slug': slug }))}</>
@@ -137,6 +137,8 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     // re-order what is on screen each time Load more appends, so Home is not sorted in the browser.
     return page === 'home' ? out : sortDrops(out, sort.key, me.id, now, sort.desc)
   }, [base, q, page, chip, sort, me.id, now])
+  // baseOf is the live version a card shows, what a new version dropped on it is built on.
+  const baseOf = (slug: string) => shown.find((d) => d.slug === slug)?.currentDeploy?.id
 
   // Which card wears which badge: the one upload's state, keyed by its drop.
   const states = useMemo<Record<string, CardState>>(() => {
@@ -323,6 +325,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   } else if (view === 'list') {
     results = (
       <Targets
+        baseOf={baseOf}
         me={me}
         render={(targets, bind) => (
           <>
@@ -333,11 +336,11 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       />
     )
   } else {
-    results = <Targets me={me} render={(targets, bind) => <DropGrid drops={shown} me={me} page={page} states={states} pending={pendingCard} onOpen={open} dragTargets={targets} bind={bind} />} />
+    results = <Targets me={me} baseOf={baseOf} render={(targets, bind) => <DropGrid drops={shown} me={me} page={page} states={states} pending={pendingCard} onOpen={open} dragTargets={targets} bind={bind} />} />
   }
 
   return (
-    <FolderDropProvider enabled={dropZone || page === 'expiring'} onDrop={(c, target) => deploy.offer(c, target)}>
+    <FolderDropProvider enabled={dropZone || page === 'expiring'} onDrop={(c, target) => deploy.offer(c, target, target ? baseOf(target) : undefined)}>
       {/* Home shows no title or description (design system 1.15.0): the breadcrumb and the sidebar
           already say where you are, so the drop zone leads the page. The heading stays for screen
           readers and as the focus target after navigation. No page repeats its count beside the

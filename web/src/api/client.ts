@@ -32,7 +32,9 @@ function problemFrom(text: string, status: number, statusText: string): Problem 
   try {
     const p = JSON.parse(text) as Partial<Problem>
     if (typeof p.title === 'string') {
-      return { type: p.type ?? 'about:blank', title: p.title, status: p.status ?? status, detail: p.detail, instance: p.instance, ...(Array.isArray(p.drops) ? { drops: p.drops } : {}) }
+      // A problem's own members (RFC 9457 section 3.2) travel with it: a refusal a client acts on, such as
+      // Live version moved on, says more than its title and detail.
+      return { ...p, type: p.type ?? 'about:blank', title: p.title, status: p.status ?? status, detail: p.detail, instance: p.instance, ...(Array.isArray(p.drops) ? { drops: p.drops } : {}) }
     }
   } catch {
     // not JSON: a proxy or gateway answered
@@ -172,4 +174,21 @@ export function upload(opts: UploadOptions): Promise<DeployAccepted> {
     opts.signal?.addEventListener('abort', () => xhr.abort(), { once: true })
     xhr.send(opts.body)
   })
+}
+
+/** LiveMoved is a refused publish (design 2026-11-11 section 6.6): what was published since, and which files. */
+export type LiveMoved = {
+  live: { deploy: string; version: number; by: string; at: string; note?: string }
+  root?: string
+  changed: { path: string; change: 'added' | 'modified' | 'removed' }[]
+  yours: string[]
+  rootGone?: boolean
+}
+
+/** liveMovedOf is the refusal in e when e is a 409 Live version moved on, and null otherwise. */
+export function liveMovedOf(e: unknown): LiveMoved | null {
+  if (!(e instanceof ApiError) || e.status !== 409) return null
+  const p = e.problem as unknown as Partial<LiveMoved> & { title?: string }
+  if (p.title !== 'Live version moved on' || !p.live) return null
+  return { live: p.live, root: p.root, changed: p.changed ?? [], yours: p.yours ?? [], rootGone: p.rootGone }
 }

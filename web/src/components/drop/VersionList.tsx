@@ -1,7 +1,8 @@
 import { ChevronRight, Plus } from 'lucide-react'
 import { useId, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
-import { usePublishVersion, useDropVersions } from '../../api/queries'
+import { useDropVersions } from '../../api/queries'
+import { usePublishWithDialog } from './usePublishWithDialog'
 import type { Version } from '../../api/types'
 import { agoCompact } from '../../lib/expiry'
 import { formatBytes, formatCount, titleCountName } from '../../lib/format'
@@ -75,8 +76,11 @@ export default function VersionList({
 }) {
   const id = useId()
   const versions = useDropVersions(slug)
-  const publish = usePublishVersion(slug)
   const items = versions.data?.items ?? []
+  const liveUrl = items.find((v) => v.live)?.previewUrl
+  const publish = usePublishWithDialog(slug, () => {
+    if (liveUrl) window.open(liveUrl, '_blank', 'noopener')
+  })
   return (
     <section aria-labelledby="versions-heading" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -104,7 +108,8 @@ export default function VersionList({
         )}
       </div>
       {outcome}
-      {publish.isError && <p role="alert" className="text-sm text-danger">{detailOf(publish.error)}</p>}
+      {publish.error && <p role="alert" className="text-sm text-danger">{detailOf(publish.error)}</p>}
+      {publish.dialog}
       <div id={`${id}-list`} hidden={!open} className="space-y-2">
       <p className="text-xs text-muted-foreground">
         {keepHistory === 0 ? 'Only the published version is kept.' : `The published version and the newest ${keepHistory} other${keepHistory === 1 ? ' is' : 's are'} kept.`}
@@ -125,6 +130,7 @@ export default function VersionList({
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {[agoCompact(new Date(v.createdAt)), v.createdBy.name || v.createdBy.email, sourceWord[v.source] ?? v.source, `${formatCount(v.fileCount, 'file')}, ${formatBytes(v.totalBytes)}`].filter(Boolean).join(' · ')}
                   </p>
+                  {v.note && <p className="mt-0.5 text-xs">{v.note}</p>}
                   {v.status === 'failed' && v.error && <p className="mt-0.5 text-xs text-danger">{v.error}</p>}
                 </div>
                 {/* Every action names its version: a history of ten rows otherwise announces ten
@@ -151,7 +157,7 @@ export default function VersionList({
                   )}
                   {/* A waiting draft gets the filled button; going back to a previous version is the outline one. */}
                   {canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded') && (
-                    <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Publish version v${v.version}`} disabled={publish.isPending} onClick={() => publish.mutate(v.id)}>
+                    <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Publish version v${v.version}`} disabled={publish.isPending} onClick={() => publish.publish(v.id)}>
                       Publish
                     </Button>
                   )}
