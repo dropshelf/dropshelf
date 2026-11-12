@@ -87,6 +87,13 @@ func zipBody() object {
 		"content": object{"application/zip": object{"schema": object{"type": "string", "format": "binary"}}}}
 }
 
+// zipOrPlanBody is createDrop's and redeployDrop's body: a zip of every file, or a JSON plan of the
+// files that changed (design 2026-11-11 section 6.3).
+func zipOrPlanBody() object {
+	return object{"required": true, "description": "The version as a zip archive (its top level is the site root), or, as application/json, a Plan of the files that changed since its base. A plan answers 201 with PlanAccepted, or 200 with {\"unchanged\": true} when it changes nothing; send the files it needs and call commitPlan.",
+		"content": object{"application/zip": object{"schema": object{"type": "string", "format": "binary"}}, "application/json": object{"schema": ref("Plan")}}}
+}
+
 // ndjsonBody is an import's body: JSON Lines, one document per line.
 func ndjsonBody() object {
 	return object{"required": true, "description": "JSON Lines, one document per line, as exportCollection writes them. Blank lines are skipped.",
@@ -201,8 +208,9 @@ func operations() map[string]operation {
 				queryParam("name", "Optional. The drop's name, at most 120 characters. Absent, the page's title names the drop when the version goes live; present and blank, the drop has no name. A description is set with updateDrop once the drop exists.", object{"type": "string"}),
 				draftParam, noteParam,
 			},
-			requestBody: zipBody(),
-			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Missing or unknown type, or an invalid slug, retention or visibility."), "401": unauthorized,
+			requestBody: zipOrPlanBody(),
+			responses: object{"201": response("A plan was recorded (a JSON body). The query parameters do not apply; the plan carries them.", ref("PlanAccepted")),
+				"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Missing or unknown type, or an invalid slug, retention, visibility or plan."), "401": unauthorized,
 				"403": problem("Per-user drop limit or storage quota reached (the quota's detail names the quota and the bytes in use), or CSRF."), "409": problem("Slug taken or reserved."), "413": problem("Zip larger than deploy.maxZipBytes."),
 				"415": problem("Content-Type is not application/zip."), "422": problem("The zip was rejected by the structural checks; detail names the entry."),
 				"503": deployUnavailable}},
@@ -276,9 +284,10 @@ func operations() map[string]operation {
 		"redeployDrop": {summary: "Redeploy a drop from a zip",
 			description: "Same contract as createDrop. The current version keeps serving until the new one is live.",
 			params: []object{pathParam("slug", "The drop."), typeParam("Optional. When given it must be the drop's own type, which cannot change.", false), draftParam, noteParam,
-				queryParam("base", "Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read.", object{"type": "string"})},
-			requestBody: zipBody(),
-			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("A type other than the drop's."), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
+				queryParam("base", "Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read. A plan names its base in its body.", object{"type": "string"})},
+			requestBody: zipOrPlanBody(),
+			responses: object{"200": response("The plan changes nothing; no version was made.", ref("PlanUnchanged")), "201": response("A plan was recorded (a JSON body).", ref("PlanAccepted")),
+				"202": response("Accepted.", ref("DeployAccepted")), "400": problem("A type other than the drop's."), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
 				"409": problem("A deploy is already in progress, or, titled Live version moved on with the members of LiveMoved, the upload asks to go live on a base that is no longer the live version."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
 				"422": problem("Zip rejected."), "503": deployUnavailable}},
 		"createUploadTicket": {summary: "Get a ticket to upload a site with curl",
@@ -465,6 +474,28 @@ func operations() map[string]operation {
 				queryParam("wait", "How long to wait for a terminal status, e.g. 30s.", object{"type": "string"})},
 			responses: object{"200": response("The deploy.", ref("Deploy")), "400": problem("Bad wait value."), "401": unauthorized,
 				"404": notFound, "503": authUnavailable}},
+		"sendPlanFile": {summary: "Send one file a plan needs",
+			description: "Only the plan's author. The body is the file's bytes; they must match the sha256 and size the plan declared, and the path must be one the plan's need lists. Sending a path again replaces it.",
+			params:      []object{pathParam("id", "The planned deploy."), pathParam("path", "The file's path in the version, slashes included.")},
+			requestBody: object{"required": true, "content": object{"application/octet-stream": object{"schema": object{"type": "string", "format": "binary"}}}},
+			responses: object{"204": response("Stored.", nil), "400": problem("A path the plan does not need."), "401": unauthorized, "403": problem("Not the plan's author."),
+				"404": notFound, "409": problem("Not an open plan: committed, abandoned or expired."), "422": problem("The bytes do not match the declared sha256 and size; detail names the path."), "503": authUnavailable}},
+		"sendPlanFiles": {summary: "Send the files a plan needs as one zip",
+			description: "Only the plan's author. A zip of just the needed paths, named as the plan names them. Any other path refuses the whole zip.",
+			params:      []object{pathParam("id", "The planned deploy.")},
+			requestBody: zipBody(),
+			responses: object{"204": response("Stored.", nil), "400": problem("A path the plan does not need."), "401": unauthorized, "403": problem("Not the plan's author."),
+				"404": notFound, "409": problem("Not an open plan."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."), "422": problem("A file does not match its declared sha256 and size."), "503": authUnavailable}},
+		"commitPlan": {summary: "Make the version a plan describes",
+			description: "Only the plan's author. Takes the drop's one pending slot, waiting up to ten seconds for a running deploy, then assembles the version in the background: every file not sent is copied from the base or another kept version of the drop, and the result is inspected as a zip would be. It finishes as a draft unless the plan asked to publish, and a version asked to go live is kept as a draft when something was published after its base. Poll getDeploy for the outcome. " +
+				"There is no body; a caller using the session cookie must still send Content-Type: application/json.",
+			params: []object{pathParam("id", "The planned deploy.")},
+			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
+				"409": problem("Not an open plan; a deploy in progress after ten seconds; or, titled Files needed with need listing the paths, files that must be sent first."), "503": deployUnavailable}},
+		"abandonPlan": {summary: "Abandon a plan",
+			description: "The plan's author, an editor or an admin. Removes what it stored. A plan that created its drop takes the drop with it, freeing the name.",
+			params:      []object{pathParam("id", "The planned deploy.")},
+			responses:   object{"204": response("Abandoned.", nil), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "409": problem("Not an open plan."), "503": authUnavailable}},
 		"listTokens": {summary: "My personal access tokens",
 			description: "Never returns plaintext. The list is complete and is not paged: every token of the caller is in items, and there is no cursor to follow.",
 			responses:   object{"200": response("Every token of the caller, newest first. Complete, not a page.", ref("TokenPage")), "401": unauthorized, "503": authUnavailable}},
@@ -645,7 +676,7 @@ func sessionCookieName(serverURL string) string {
 func components(sessionCookie string) object {
 	deploy := schema([]string{"id", "status", "fileCount", "totalBytes", "source", "version", "createdAt"}, object{
 		"id":         str("ULID."),
-		"status":     object{"type": "string", "enum": []string{"pending", "live", "ready", "superseded", "failed"}},
+		"status":     object{"type": "string", "enum": []string{"planned", "pending", "live", "ready", "superseded", "failed"}},
 		"version":    object{"type": "integer", "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes."},
 		"fileCount":  object{"type": "integer"},
 		"totalBytes": object{"type": "integer", "format": "int64"},
@@ -666,7 +697,7 @@ func components(sessionCookie string) object {
 				"description": "The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, " +
 					"because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the " +
 					"control plane's origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. " +
-					"POST, PUT and PATCH must declare Content-Type: application/json, application/zip, application/x-ndjson or, for an avatar, a PNG, JPEG or WebP image, on top of that, whether or not " +
+					"POST, PUT and PATCH must declare Content-Type: application/json, application/zip, application/x-ndjson, application/octet-stream (one file of a plan) or, for an avatar, a PNG, JPEG or WebP image, on top of that, whether or not " +
 					"they carry a body; DELETE is held to the Origin rule alone."},
 		},
 		"schemas": object{
@@ -821,6 +852,25 @@ func components(sessionCookie string) object {
 				"reason":      object{"type": "string", "enum": []string{"taken", "reserved", "invalid"}, "description": "Present when available is false."},
 				"suggestions": arrayOf(str("Free alternatives, the name with a number on the end. Present when reason is taken; may be empty.")),
 			}),
+			"Plan": described(schema([]string{"changes"}, object{
+				"type": str("A new drop only: its type."), "slug": str("A new drop only: its address, generated when omitted."),
+				"name": str("A new drop only: its name; blank for none."), "visibility": str("A new drop only."), "retention": str("A new drop only."),
+				"base":    str("The version this write was built on. Required once the drop has been live."),
+				"note":    str("One line on what the version changes, at most 200 characters."),
+				"publish": object{"type": "boolean", "description": "Go live when committed, if nothing was published since base. Defaults to true for a new drop, false otherwise."},
+				"changes": object{"type": "object", "description": "Every changed path. null removes it; any other path stays as base has it.",
+					"additionalProperties": object{"nullable": true, "allOf": []object{ref("PlanFile")}}},
+			}), "The files that differ from base."),
+			"PlanFile": schema(nil, object{
+				"content":  str("The file inline, at most 5 MB in all per plan after decoding."),
+				"encoding": object{"type": "string", "enum": []string{"utf8", "base64"}, "description": "How content is encoded; utf8 when omitted."},
+				"sha256":   str("Without content: the file's sha256 as 64 lowercase hex characters, its bytes sent after the plan or copied from a kept version."),
+				"size":     object{"type": "integer", "format": "int64", "description": "Without content: the file's size in bytes."},
+			}),
+			"PlanAccepted": schema([]string{"deploy", "slug", "need", "expiresAt"}, object{"deploy": str("The planned deploy."), "slug": str("The drop."),
+				"need":      object{"type": "array", "items": object{"type": "string"}, "description": "Paths to send with sendPlanFile or sendPlanFiles before commitPlan."},
+				"expiresAt": object{"type": "string", "format": "date-time", "description": "When an uncommitted plan is closed: ten minutes after it was made."}}),
+			"PlanUnchanged": schema([]string{"unchanged"}, object{"unchanged": object{"type": "boolean"}}),
 			"DeployAccepted": schema([]string{"deploy", "drop", "queries"}, object{"deploy": ref("Deploy"), "drop": ref("Drop"),
 				"queries": object{"type": "array", "items": ref("QueryState"), "description": "The version's queries from _dropshelf/queries.yaml and their approvals; empty without the file."}}),
 			"ConnectorSource": schema([]string{"id", "name", "kind", "driver", "config", "secret", "grants", "grantsVersion", "cacheDefault", "cacheMin", "timeout", "maxRows", "maxBytes", "maxConcurrent", "createdAt", "updatedAt"}, object{

@@ -404,6 +404,7 @@
                       },
                       "status": {
                         "enum": [
+                          "planned",
                           "pending",
                           "live",
                           "ready",
@@ -830,6 +831,7 @@
                           },
                           "status": {
                             "enum": [
+                              "planned",
                               "pending",
                               "live",
                               "ready",
@@ -1302,6 +1304,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",
@@ -1693,6 +1696,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",
@@ -2385,6 +2389,7 @@
                         },
                         "status": {
                           "enum": [
+                            "planned",
                             "pending",
                             "live",
                             "ready",
@@ -2964,6 +2969,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",
@@ -3368,6 +3374,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",
@@ -3903,6 +3910,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",
@@ -4275,6 +4283,7 @@
                   },
                   "status": {
                     "enum": [
+                      "planned",
                       "pending",
                       "live",
                       "ready",

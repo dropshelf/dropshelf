@@ -223,6 +223,10 @@ type Result struct {
 	Deploy *store.Deploy
 	// Queries is the version's queries and their approvals; empty without a queries file.
 	Queries []connector.QueryState
+	// For a committed plan: how many files its writer sent (inline or after the plan) and how many
+	// are copied from kept versions, and whether the plan created the drop.
+	Sent, Copied int
+	New          bool
 }
 
 // QueryChecker is what a deploy asks about a version's queries. connector.Checker implements it.

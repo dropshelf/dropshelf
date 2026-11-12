@@ -93,6 +93,7 @@ func TestSameOrigin(t *testing.T) {
 	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/json"}))
 	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/zip"}))
 	require.Equal(t, 200, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/x-ndjson"}), "an import body, which no form can send")
+	require.Equal(t, 200, do("PUT", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/octet-stream"}), "one file of a plan, which no form can send")
 	require.Equal(t, 200, do("POST", map[string]string{"Sec-Fetch-Site": "same-origin", "Content-Type": "application/json; charset=utf-8"}))
 	require.Equal(t, 403, do("POST", map[string]string{"Origin": "https://drop.example.com", "Content-Type": "application/x-www-form-urlencoded"}), "form posts are rejected")
 	require.Equal(t, "content-type", reason)

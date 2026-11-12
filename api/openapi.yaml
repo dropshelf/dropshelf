@@ -501,6 +501,7 @@ components:
                     type: string
                 status:
                     enum:
+                        - planned
                         - pending
                         - live
                         - ready
@@ -1484,6 +1485,92 @@ components:
                 - drops
                 - liveBytes
             type: object
+        Plan:
+            description: The files that differ from base.
+            properties:
+                base:
+                    description: The version this write was built on. Required once the drop has been live.
+                    type: string
+                changes:
+                    additionalProperties:
+                        allOf:
+                            - $ref: '#/components/schemas/PlanFile'
+                        nullable: true
+                    description: Every changed path. null removes it; any other path stays as base has it.
+                    type: object
+                name:
+                    description: 'A new drop only: its name; blank for none.'
+                    type: string
+                note:
+                    description: One line on what the version changes, at most 200 characters.
+                    type: string
+                publish:
+                    description: Go live when committed, if nothing was published since base. Defaults to true for a new drop, false otherwise.
+                    type: boolean
+                retention:
+                    description: A new drop only.
+                    type: string
+                slug:
+                    description: 'A new drop only: its address, generated when omitted.'
+                    type: string
+                type:
+                    description: 'A new drop only: its type.'
+                    type: string
+                visibility:
+                    description: A new drop only.
+                    type: string
+            required:
+                - changes
+            type: object
+        PlanAccepted:
+            properties:
+                deploy:
+                    description: The planned deploy.
+                    type: string
+                expiresAt:
+                    description: 'When an uncommitted plan is closed: ten minutes after it was made.'
+                    format: date-time
+                    type: string
+                need:
+                    description: Paths to send with sendPlanFile or sendPlanFiles before commitPlan.
+                    items:
+                        type: string
+                    type: array
+                slug:
+                    description: The drop.
+                    type: string
+            required:
+                - deploy
+                - slug
+                - need
+                - expiresAt
+            type: object
+        PlanFile:
+            properties:
+                content:
+                    description: The file inline, at most 5 MB in all per plan after decoding.
+                    type: string
+                encoding:
+                    description: How content is encoded; utf8 when omitted.
+                    enum:
+                        - utf8
+                        - base64
+                    type: string
+                sha256:
+                    description: 'Without content: the file''s sha256 as 64 lowercase hex characters, its bytes sent after the plan or copied from a kept version.'
+                    type: string
+                size:
+                    description: 'Without content: the file''s size in bytes.'
+                    format: int64
+                    type: integer
+            type: object
+        PlanUnchanged:
+            properties:
+                unchanged:
+                    type: boolean
+            required:
+                - unchanged
+            type: object
         PlatformAssetsLimits:
             properties:
                 maxBytesPerDrop:
@@ -2200,7 +2287,7 @@ components:
             scheme: bearer
             type: http
         session:
-            description: 'The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the control plane''s origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. POST, PUT and PATCH must declare Content-Type: application/json, application/zip, application/x-ndjson or, for an avatar, a PNG, JPEG or WebP image, on top of that, whether or not they carry a body; DELETE is held to the Origin rule alone.'
+            description: 'The dashboard session cookie. Its name has no __Host- prefix on an instance served over plain http, because browsers refuse prefixed cookies there. Unsafe methods must also send an Origin header equal to the control plane''s origin; a request that sends no Origin at all passes instead on Sec-Fetch-Site: same-origin. POST, PUT and PATCH must declare Content-Type: application/json, application/zip, application/x-ndjson, application/octet-stream (one file of a plan) or, for an avatar, a PNG, JPEG or WebP image, on top of that, whether or not they carry a body; DELETE is held to the Origin rule alone.'
             in: cookie
             name: __Host-dropshelf_session
             type: apiKey
@@ -3544,6 +3631,50 @@ paths:
                     description: Too slow.
             summary: Try a query
     /api/v1/deploys/{id}:
+        delete:
+            description: The plan's author, an editor or an admin. Removes what it stored. A plan that created its drop takes the drop with it, freeing the name.
+            operationId: abandonPlan
+            parameters:
+                - description: The planned deploy.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: Abandoned.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an open plan.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Abandon a plan
         get:
             description: With wait=, long-polls until the deploy is terminal or the wait elapses (capped at the instance's longPollMax), then answers 200 with whatever the status is. Includes drop when the deploy is live. A deploy of a drop the caller may not see is a 404, the same as an unknown id.
             operationId: getDeploy
@@ -3592,6 +3723,202 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Deploy status
+    /api/v1/deploys/{id}/commit:
+        post:
+            description: 'Only the plan''s author. Takes the drop''s one pending slot, waiting up to ten seconds for a running deploy, then assembles the version in the background: every file not sent is copied from the base or another kept version of the drop, and the result is inspected as a zip would be. It finishes as a draft unless the plan asked to publish, and a version asked to go live is kept as a draft when something was published after its base. Poll getDeploy for the outcome. There is no body; a caller using the session cookie must still send Content-Type: application/json.'
+            operationId: commitPlan
+            parameters:
+                - description: The planned deploy.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "202":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DeployAccepted'
+                    description: Accepted.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is not the drop's owner, an editor or an admin, the owner's storage quota would be exceeded (the detail names the quota and the bytes in use), or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an open plan; a deploy in progress after ten seconds; or, titled Files needed with need listing the paths, files that must be sent first.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment.
+            summary: Make the version a plan describes
+    /api/v1/deploys/{id}/files:
+        post:
+            description: Only the plan's author. A zip of just the needed paths, named as the plan names them. Any other path refuses the whole zip.
+            operationId: sendPlanFiles
+            parameters:
+                - description: The planned deploy.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/zip:
+                        schema:
+                            format: binary
+                            type: string
+                description: The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder.
+                required: true
+            responses:
+                "204":
+                    description: Stored.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: A path the plan does not need.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not the plan's author.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an open plan.
+                "413":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Zip too large.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Content-Type is not application/zip.
+                "422":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: A file does not match its declared sha256 and size.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Send the files a plan needs as one zip
+    /api/v1/deploys/{id}/files/{path...}:
+        put:
+            description: Only the plan's author. The body is the file's bytes; they must match the sha256 and size the plan declared, and the path must be one the plan's need lists. Sending a path again replaces it.
+            operationId: sendPlanFile
+            parameters:
+                - description: The planned deploy.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+                - description: The file's path in the version, slashes included.
+                  in: path
+                  name: path
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/octet-stream:
+                        schema:
+                            format: binary
+                            type: string
+                required: true
+            responses:
+                "204":
+                    description: Stored.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: A path the plan does not need.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not the plan's author.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Not an open plan: committed, abandoned or expired.'
+                "422":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The bytes do not match the declared sha256 and size; detail names the path.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Send one file a plan needs
     /api/v1/drops:
         get:
             description: Drops the caller owns, newest update first. all=true lists every drop the caller may see, their own among them; for an admin that is every drop.
@@ -3719,13 +4046,22 @@ paths:
                     type: string
             requestBody:
                 content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/Plan'
                     application/zip:
                         schema:
                             format: binary
                             type: string
-                description: The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder.
+                description: 'The version as a zip archive (its top level is the site root), or, as application/json, a Plan of the files that changed since its base. A plan answers 201 with PlanAccepted, or 200 with {"unchanged": true} when it changes nothing; send the files it needs and call commitPlan.'
                 required: true
             responses:
+                "201":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanAccepted'
+                    description: A plan was recorded (a JSON body). The query parameters do not apply; the plan carries them.
                 "202":
                     content:
                         application/json:
@@ -3737,7 +4073,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Missing or unknown type, or an invalid slug, retention or visibility.
+                    description: Missing or unknown type, or an invalid slug, retention, visibility or plan.
                 "401":
                     content:
                         application/problem+json:
@@ -4999,7 +5335,7 @@ paths:
                   schema:
                     maxLength: 200
                     type: string
-                - description: 'Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read.'
+                - description: 'Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read. A plan names its base in its body.'
                   in: query
                   name: base
                   required: false
@@ -5007,13 +5343,28 @@ paths:
                     type: string
             requestBody:
                 content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/Plan'
                     application/zip:
                         schema:
                             format: binary
                             type: string
-                description: The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder.
+                description: 'The version as a zip archive (its top level is the site root), or, as application/json, a Plan of the files that changed since its base. A plan answers 201 with PlanAccepted, or 200 with {"unchanged": true} when it changes nothing; send the files it needs and call commitPlan.'
                 required: true
             responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanUnchanged'
+                    description: The plan changes nothing; no version was made.
+                "201":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/PlanAccepted'
+                    description: A plan was recorded (a JSON body).
                 "202":
                     content:
                         application/json:

@@ -412,14 +412,14 @@ func TestAvatarMediaTypeRule(t *testing.T) {
 	rr, out := f.do(t, call{method: "PUT", path: "/api/v1/me/avatar", user: "alice", body: svg, contentType: "image/svg+xml"})
 	require.Equal(t, 415, rr.Code, "svg is refused by the media-type rule")
 	require.Equal(t, "Unsupported media type", out["title"])
-	require.Equal(t, "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.", out["detail"],
+	require.Equal(t, "Use application/json, application/zip, application/x-ndjson, application/octet-stream or a PNG, JPEG or WebP image.", out["detail"],
 		"the CSRF gate is what refused it, so the refusal is in front of the handler")
 
 	// A multipart upload stays refused: it is what an HTML form can send without a preflight, which is
 	// the whole reason the media-type rule exists.
 	rr, out = f.do(t, call{method: "PUT", path: "/api/v1/me/avatar", user: "alice", body: "--x--", contentType: "multipart/form-data; boundary=x"})
 	require.Equal(t, 415, rr.Code)
-	require.Equal(t, "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.", out["detail"])
+	require.Equal(t, "Use application/json, application/zip, application/x-ndjson, application/octet-stream or a PNG, JPEG or WebP image.", out["detail"])
 
 	// A bearer token skips the CSRF gate by design, so the same bodies reach the handler. The handler
 	// refuses them itself, which is what keeps the rule from resting on the middleware alone: an

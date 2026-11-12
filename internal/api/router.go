@@ -134,6 +134,10 @@ func (h *handlers) routes() []route {
 		{"POST", "/api/v1/drops/{slug}/people", "addPerson", h.addPerson},
 		{"DELETE", "/api/v1/drops/{slug}/people/{email}", "removePerson", h.removePerson},
 		{"GET", "/api/v1/deploys/{id}", "getDeploy", h.getDeploy},
+		{"PUT", "/api/v1/deploys/{id}/files/{path...}", "sendPlanFile", h.sendPlanFile},
+		{"POST", "/api/v1/deploys/{id}/files", "sendPlanFiles", h.sendPlanFiles},
+		{"POST", "/api/v1/deploys/{id}/commit", "commitPlan", h.commitPlan},
+		{"DELETE", "/api/v1/deploys/{id}", "abandonPlan", h.abandonPlan},
 		{"GET", "/api/v1/tokens", "listTokens", h.listTokens},
 		{"POST", "/api/v1/tokens", "createToken", h.createToken},
 		{"DELETE", "/api/v1/tokens/{id}", "deleteToken", h.deleteToken},
@@ -195,7 +199,7 @@ func New(d Deps) http.Handler {
 	}
 	csrfFail := func(w http.ResponseWriter, r *http.Request, reason string) {
 		if reason == "content-type" {
-			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.")
+			WriteProblem(w, r, http.StatusUnsupportedMediaType, "Unsupported media type", "Use application/json, application/zip, application/x-ndjson, application/octet-stream or a PNG, JPEG or WebP image.")
 			return
 		}
 		WriteProblem(w, r, http.StatusForbidden, "Cross-origin request rejected", "Origin must match the control plane.")

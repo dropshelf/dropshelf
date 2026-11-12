@@ -703,8 +703,10 @@ func TestDeployErrors(t *testing.T) {
 	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops?type=site", user: "bob", body: "not a zip", contentType: "application/zip"})
 	require.Equal(t, 422, rr.Code)
 
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops?type=site", user: "bob", body: "x", contentType: "application/x-ndjson"})
+	require.Equal(t, 415, rr.Code, "uploads must be a zip or a plan")
 	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops?type=site", user: "bob", body: `{"x":1}`, contentType: "application/json"})
-	require.Equal(t, 415, rr.Code, "uploads must be application/zip")
+	require.Equal(t, 400, rr.Code, "a JSON body is a plan, and this one is not")
 
 	big := bytes.Repeat([]byte("a"), 2<<20)
 	req := httptest.NewRequest("POST", origin+"/api/v1/drops", bytes.NewReader(big))
@@ -754,7 +756,7 @@ func TestCSRFRules(t *testing.T) {
 	rr, out = f.do(t, call{method: "POST", path: "/api/v1/drops?type=site", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
 	require.Equal(t, 415, rr.Code)
 	require.Equal(t, "Unsupported media type", out["title"])
-	require.Equal(t, "Use application/json, application/zip, application/x-ndjson or a PNG, JPEG or WebP image.", out["detail"])
+	require.Equal(t, "Use application/json, application/zip, application/x-ndjson, application/octet-stream or a PNG, JPEG or WebP image.", out["detail"])
 
 	rr, _ = f.do(t, call{method: "PATCH", path: "/api/v1/drops/x", user: "alice", body: "a=b", contentType: "application/x-www-form-urlencoded"})
 	require.Equal(t, 415, rr.Code)

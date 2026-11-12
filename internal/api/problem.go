@@ -141,6 +141,18 @@ func MapError(err error) (int, string, string) {
 		return http.StatusConflict, "Already live", err.Error()
 	case errors.Is(err, deploy.ErrNotAVersion):
 		return http.StatusConflict, "Not a version", err.Error()
+	case errors.Is(err, deploy.ErrBaseRequired):
+		return http.StatusBadRequest, "Missing base", "Name the version this write was built on."
+	case errors.Is(err, deploy.ErrBaseGone):
+		return http.StatusConflict, "Base gone", "The files of the version this write was built on are no longer kept. Build on the live version."
+	case errors.Is(err, deploy.ErrInlineTooLarge):
+		return http.StatusRequestEntityTooLarge, "Plan too large", "Send at most 5 MB of content inline; give larger files by sha256 and size and send them after the plan."
+	case errors.Is(err, deploy.ErrHashMismatch):
+		return http.StatusUnprocessableEntity, "Hash mismatch", hashMismatchDetail(err)
+	case errors.Is(err, deploy.ErrNotNeeded):
+		return http.StatusBadRequest, "Not needed", "Send only the paths the plan's need lists."
+	case errors.Is(err, deploy.ErrNotPlanned):
+		return http.StatusConflict, "Not an open plan", "That deploy is not an open plan: it was committed, abandoned or has expired."
 	case errors.Is(err, deploy.ErrUnknownBase):
 		return http.StatusBadRequest, "Unknown base", "base names no finished version of this drop."
 	case errors.Is(err, deploy.ErrMoved):
@@ -265,4 +277,13 @@ func liveMovedExtra(e *deploy.LiveMovedError) map[string]any {
 		extra["rootGone"] = true
 	}
 	return extra
+}
+
+// hashMismatchDetail names the path whose bytes did not match, which the client sent.
+func hashMismatchDetail(err error) string {
+	var hm *deploy.HashMismatchError
+	if errors.As(err, &hm) {
+		return fmt.Sprintf("%q does not match the sha256 and size the plan declared for it.", hm.Path)
+	}
+	return "The bytes do not match the sha256 and size the plan declared."
 }

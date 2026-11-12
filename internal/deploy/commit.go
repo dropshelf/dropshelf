@@ -242,7 +242,7 @@ func (s *Service) Commit(ctx context.Context, p auth.Principal, deployID string)
 			return s.assemble(ctx, p, drop, &dep, sp, limits)
 		}, sp.New, !dep.PublishWanted, budget)
 	}()
-	return &Result{Drop: drop, Deploy: d}, nil
+	return &Result{Drop: drop, Deploy: d, Sent: len(sp.Files) - len(sp.From), Copied: len(sp.From), New: sp.New}, nil
 }
 
 // missing is the paths a commit cannot assemble yet: needed files that have not arrived, and files

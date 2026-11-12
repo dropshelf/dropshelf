@@ -64,6 +64,8 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		"bookmarkDrop": "private to the member", "unbookmarkDrop": "same",
 		"addComment": "content, listed on the drop itself", "markNotificationsRead": "private to the member", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
 		"uploadWithTicket":       "runs createDrop or redeployDrop, whose drop.draft is its event; uploads_test checks it",
+		"sendPlanFile":           "bytes for an open plan; commitPlan's event is the version's (plans_test checks it)",
+		"sendPlanFiles":          "same",
 		"testConnectorSource":    "signs in and reads the catalog; it changes nothing",
 		"testConnectorFields":    "signs in with typed fields and reads the catalog; it stores nothing",
 		"runQuery":               "a read; it is counted in the query stats, not the event log",
@@ -72,7 +74,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	drop := zipOf(t, map[string]string{"index.html": "<h1>hi</h1>"})
 	// Later cases name ids that earlier answers carried: the draft to publish, the token to revoke,
 	// the comment to delete.
-	var draftID, tokenID, memberTokenID, commentID, resolveID, sourceID, decidePath string
+	var draftID, tokenID, memberTokenID, commentID, resolveID, sourceID, decidePath, planID string
 	cases := []struct {
 		op     string
 		setup  func() // runs before the buffer is reset, so its own writes are not counted
@@ -183,6 +185,16 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "deleteConnectorSource", call: func() call {
 			return call{method: "DELETE", path: "/api/v1/admin/connectors/" + sourceID, user: "admin"}
 		}, event: "connector.source.delete", target: func() string { return "ev-src" }},
+		{op: "commitPlan", setup: func() {
+			planID = f.planFor(t, "alice", "ev-one", "<p>planned</p>")
+		}, call: func() call {
+			return call{method: "POST", path: "/api/v1/deploys/" + planID + "/commit", user: "alice", contentType: "application/json"}
+		}, event: "drop.draft", target: func() string { return "ev-one" }},
+		{op: "abandonPlan", setup: func() {
+			planID = f.planFor(t, "alice", "ev-one", "<p>abandoned</p>")
+		}, call: func() call {
+			return call{method: "DELETE", path: "/api/v1/deploys/" + planID, user: "alice"}
+		}, event: "drop.plan.abandon", target: func() string { return "ev-one" }},
 		{op: "deleteDrop", call: func() call {
 			return call{method: "DELETE", path: "/api/v1/drops/ev-one", user: "alice"}
 		}, event: "drop.delete", target: func() string { return "ev-one" }},
@@ -303,7 +315,7 @@ func TestPublishVersionEventNamesTheDeployAndItsVersion(t *testing.T) {
 	got := events(buf)
 	require.Len(t, got, 1)
 	require.Equal(t, "drop.deploy", got[0]["event"])
-	require.Equal(t, map[string]any{"type": "site", "deploy": out["deploy"].(map[string]any)["id"], "version": float64(2)}, got[0]["details"])
+	require.Equal(t, map[string]any{"type": "site", "deploy": out["deploy"].(map[string]any)["id"], "version": float64(2), "via": "zip"}, got[0]["details"])
 	buf.Reset()
 
 	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/ev-p/deploys/" + first + "/publish", user: "alice", contentType: publishContentType})

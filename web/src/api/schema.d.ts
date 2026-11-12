@@ -430,6 +430,70 @@ export interface paths {
         get: operations["getDeploy"];
         put?: never;
         post?: never;
+        /**
+         * Abandon a plan
+         * @description The plan's author, an editor or an admin. Removes what it stored. A plan that created its drop takes the drop with it, freeing the name.
+         */
+        delete: operations["abandonPlan"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deploys/{id}/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Make the version a plan describes
+         * @description Only the plan's author. Takes the drop's one pending slot, waiting up to ten seconds for a running deploy, then assembles the version in the background: every file not sent is copied from the base or another kept version of the drop, and the result is inspected as a zip would be. It finishes as a draft unless the plan asked to publish, and a version asked to go live is kept as a draft when something was published after its base. Poll getDeploy for the outcome. There is no body; a caller using the session cookie must still send Content-Type: application/json.
+         */
+        post: operations["commitPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deploys/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send the files a plan needs as one zip
+         * @description Only the plan's author. A zip of just the needed paths, named as the plan names them. Any other path refuses the whole zip.
+         */
+        post: operations["sendPlanFiles"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deploys/{id}/files/{path...}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Send one file a plan needs
+         * @description Only the plan's author. The body is the file's bytes; they must match the sha256 and size the plan declared, and the path must be one the plan's need lists. Sending a path again replaces it.
+         */
+        put: operations["sendPlanFile"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1462,7 +1526,7 @@ export interface components {
              */
             source: "web" | "api" | "mcp" | "demo";
             /** @enum {string} */
-            status: "pending" | "live" | "ready" | "superseded" | "failed";
+            status: "planned" | "pending" | "live" | "ready" | "superseded" | "failed";
             /** Format: int64 */
             totalBytes: number;
             /** @description This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes. */
@@ -1916,6 +1980,61 @@ export interface components {
              * @description The bytes of those drops' live deploys. Kept versions and drafts do not count.
              */
             liveBytes: number;
+        };
+        /** @description The files that differ from base. */
+        Plan: {
+            /** @description The version this write was built on. Required once the drop has been live. */
+            base?: string;
+            /** @description Every changed path. null removes it; any other path stays as base has it. */
+            changes: {
+                [key: string]: components["schemas"]["PlanFile"] | null;
+            };
+            /** @description A new drop only: its name; blank for none. */
+            name?: string;
+            /** @description One line on what the version changes, at most 200 characters. */
+            note?: string;
+            /** @description Go live when committed, if nothing was published since base. Defaults to true for a new drop, false otherwise. */
+            publish?: boolean;
+            /** @description A new drop only. */
+            retention?: string;
+            /** @description A new drop only: its address, generated when omitted. */
+            slug?: string;
+            /** @description A new drop only: its type. */
+            type?: string;
+            /** @description A new drop only. */
+            visibility?: string;
+        };
+        PlanAccepted: {
+            /** @description The planned deploy. */
+            deploy: string;
+            /**
+             * Format: date-time
+             * @description When an uncommitted plan is closed: ten minutes after it was made.
+             */
+            expiresAt: string;
+            /** @description Paths to send with sendPlanFile or sendPlanFiles before commitPlan. */
+            need: string[];
+            /** @description The drop. */
+            slug: string;
+        };
+        PlanFile: {
+            /** @description The file inline, at most 5 MB in all per plan after decoding. */
+            content?: string;
+            /**
+             * @description How content is encoded; utf8 when omitted.
+             * @enum {string}
+             */
+            encoding?: "utf8" | "base64";
+            /** @description Without content: the file's sha256 as 64 lowercase hex characters, its bytes sent after the plan or copied from a kept version. */
+            sha256?: string;
+            /**
+             * Format: int64
+             * @description Without content: the file's size in bytes.
+             */
+            size?: number;
+        };
+        PlanUnchanged: {
+            unchanged: boolean;
         };
         PlatformAssetsLimits: {
             /**
@@ -3963,6 +4082,337 @@ export interface operations {
             };
         };
     };
+    abandonPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The planned deploy. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Abandoned. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an open plan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    commitPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The planned deploy. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeployAccepted"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, the owner's storage quota would be exceeded (the detail names the quota and the bytes in use), or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an open plan; a deploy in progress after ten seconds; or, titled Files needed with need listing the paths, files that must be sent first. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description This replica has too many deploys in flight, or is shutting down, or the credential could not be checked. Retry after Retry-After seconds when the response carries one, otherwise in a moment. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendPlanFiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The planned deploy. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder. */
+        requestBody: {
+            content: {
+                "application/zip": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A path the plan does not need. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the plan's author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an open plan. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Zip too large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Content-Type is not application/zip. */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A file does not match its declared sha256 and size. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    sendPlanFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The planned deploy. */
+                id: string;
+                /** @description The file's path in the version, slashes included. */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A path the plan does not need. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the plan's author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an open plan: committed, abandoned or expired. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The bytes do not match the declared sha256 and size; detail names the path. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listDrops: {
         parameters: {
             query?: {
@@ -4045,13 +4495,23 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        /** @description The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder. */
+        /** @description The version as a zip archive (its top level is the site root), or, as application/json, a Plan of the files that changed since its base. A plan answers 201 with PlanAccepted, or 200 with {"unchanged": true} when it changes nothing; send the files it needs and call commitPlan. */
         requestBody: {
             content: {
+                "application/json": components["schemas"]["Plan"];
                 "application/zip": string;
             };
         };
         responses: {
+            /** @description A plan was recorded (a JSON body). The query parameters do not apply; the plan carries them. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanAccepted"];
+                };
+            };
             /** @description Accepted. */
             202: {
                 headers: {
@@ -4061,7 +4521,7 @@ export interface operations {
                     "application/json": components["schemas"]["DeployAccepted"];
                 };
             };
-            /** @description Missing or unknown type, or an invalid slug, retention or visibility. */
+            /** @description Missing or unknown type, or an invalid slug, retention, visibility or plan. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5599,7 +6059,7 @@ export interface operations {
                 publish?: boolean;
                 /** @description Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers. */
                 note?: string;
-                /** @description Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read. */
+                /** @description Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read. A plan names its base in its body. */
                 base?: string;
             };
             header?: never;
@@ -5609,13 +6069,32 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description The drop as a zip archive. Its top level is the site root, so index.html belongs there and not inside a folder. */
+        /** @description The version as a zip archive (its top level is the site root), or, as application/json, a Plan of the files that changed since its base. A plan answers 201 with PlanAccepted, or 200 with {"unchanged": true} when it changes nothing; send the files it needs and call commitPlan. */
         requestBody: {
             content: {
+                "application/json": components["schemas"]["Plan"];
                 "application/zip": string;
             };
         };
         responses: {
+            /** @description The plan changes nothing; no version was made. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanUnchanged"];
+                };
+            };
+            /** @description A plan was recorded (a JSON body). */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanAccepted"];
+                };
+            };
             /** @description Accepted. */
             202: {
                 headers: {

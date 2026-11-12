@@ -277,6 +277,11 @@ func (h *handlers) writeDeployError(w http.ResponseWriter, r *http.Request, err 
 // createDrop takes a zip and answers 202: the rows exist and the upload runs in the background, so the
 // client polls GET /deploys/{id} for the outcome rather than being told the drop is already live.
 func (h *handlers) createDrop(w http.ResponseWriter, r *http.Request) {
+	// A JSON body is a plan of the files, not a zip of them (design 2026-11-11 section 6.3).
+	if isJSON(r) {
+		h.planDrop(w, r, nil)
+		return
+	}
 	if !h.requireZip(w, r) {
 		return
 	}
@@ -304,7 +309,7 @@ func (h *handlers) createDrop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed(res.Drop.Slug)
-	h.dropEvent(r, eventForUpload(req.Draft, true), res.Drop, res.Drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version}, res.Deploy.Note))
+	h.dropEvent(r, eventForUpload(req.Draft, true), res.Drop, res.Drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version, "via": "zip"}, res.Deploy.Note))
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "drop": b.drop(r.Context(), res.Drop), "queries": queryStates(res.Queries)})
 }
@@ -314,6 +319,10 @@ func (h *handlers) createDrop(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) redeploy(w http.ResponseWriter, r *http.Request) {
 	drop, ok := h.editedDrop(w, r)
 	if !ok {
+		return
+	}
+	if isJSON(r) {
+		h.planDrop(w, r, drop)
 		return
 	}
 	h.redeployDrop(w, r, drop)
@@ -351,7 +360,7 @@ func (h *handlers) redeployDrop(w http.ResponseWriter, r *http.Request, drop *st
 		h.writeDeployError(w, r, err)
 		return
 	}
-	h.dropEvent(r, eventForUpload(req.Draft, false), drop, drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version}, res.Deploy.Note))
+	h.dropEvent(r, eventForUpload(req.Draft, false), drop, drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version, "via": "zip"}, res.Deploy.Note))
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "drop": b.drop(r.Context(), drop), "queries": queryStates(res.Queries)})
 }
