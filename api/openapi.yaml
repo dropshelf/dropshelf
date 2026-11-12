@@ -1076,7 +1076,7 @@ components:
                                     type: boolean
                                 limits:
                                     $ref: '#/components/schemas/PlatformAssetsLimits'
-                                    description: Present when enabled is true. The instance defaults; an admin may set others for one drop.
+                                    description: Present when enabled is true. The instance defaults; one drop's limits may differ from them.
                             required:
                                 - enabled
                             type: object

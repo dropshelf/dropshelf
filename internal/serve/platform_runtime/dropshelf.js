@@ -127,7 +127,7 @@ async function refusalFor(size, signal) {
     return new DropshelfError({ title: 'File too large', detail: `An asset on this drop is at most ${assets.maxFileBytes} bytes.` }, 413)
   }
   if (assets.usedBytes + size > assets.maxBytes) {
-    return new DropshelfError({ title: 'Quota full', detail: `This drop's assets use ${assets.usedBytes} of ${assets.maxBytes} bytes, and this one is ${size}. Delete assets, or ask an admin to raise the drop's limit.` }, 507)
+    return new DropshelfError({ title: 'Quota full', detail: `This drop's assets use ${assets.usedBytes} of ${assets.maxBytes} bytes, and this one is ${size}. Delete assets to make room.` }, 507)
   }
   return null
 }

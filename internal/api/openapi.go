@@ -1179,7 +1179,7 @@ func components(sessionCookie string) object {
 					}),
 					"assets": schema([]string{"enabled"}, object{
 						"enabled": object{"type": "boolean", "description": "Whether this instance serves uploaded assets at /_dropshelf/assets on every drop host. Off means the routes answer 404."},
-						"limits":  described(ref("PlatformAssetsLimits"), "Present when enabled is true. The instance defaults; an admin may set others for one drop."),
+						"limits":  described(ref("PlatformAssetsLimits"), "Present when enabled is true. The instance defaults; one drop's limits may differ from them."),
 					}),
 					"connectors": schema([]string{"enabled"}, object{
 						"enabled": object{"type": "boolean", "description": "Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404."},

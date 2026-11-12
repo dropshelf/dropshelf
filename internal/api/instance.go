@@ -54,7 +54,7 @@ type PlatformConnectorsRepr struct {
 }
 
 // PlatformAssetsRepr is uploaded assets (design 2026-10-04 section 14). The limits are the instance's
-// defaults; an admin may set others for one drop, and /_dropshelf/limits answers the drop's own.
+// defaults; one drop's limits may differ from them, and /_dropshelf/limits answers the drop's own.
 type PlatformAssetsRepr struct {
 	Enabled bool                      `json:"enabled"`
 	Limits  *PlatformAssetsLimitsRepr `json:"limits,omitempty"`

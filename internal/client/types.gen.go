@@ -548,7 +548,7 @@ type InstanceVisibility struct {
 type InstancePlatformAssets struct {
 	// Whether this instance serves uploaded assets at /_dropshelf/assets on every drop host. Off means the routes answer 404.
 	Enabled bool `json:"enabled"`
-	// Present when enabled is true. The instance defaults; an admin may set others for one drop.
+	// Present when enabled is true. The instance defaults; one drop's limits may differ from them.
 	Limits *PlatformAssetsLimits `json:"limits,omitempty"`
 }
 

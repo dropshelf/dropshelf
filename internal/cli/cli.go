@@ -118,8 +118,10 @@ type app struct {
 	drop     string
 	refresh  bool // whether this run has refreshed its access token already
 	linked   bool // whether the instance came from the folder's link
-	seen     seenVersion
-	stdin    *bufio.Reader
+	// replacingLink is link --force over a link that cannot be read: only its instance is read.
+	replacingLink bool
+	seen          seenVersion
+	stdin         *bufio.Reader
 }
 
 // input is stdin read line by line, one reader for the whole run, so a second question reads the
@@ -220,6 +222,33 @@ func (a *app) flags(name string) *flag.FlagSet {
 	fs.StringVar(&a.instance, "instance", "", "the instance's URL")
 	fs.StringVar(&a.drop, "d", "", "the drop, by its slug, instead of the folder's link")
 	return fs
+}
+
+// subcommand finds a command's subcommand, the first argument that is not a global flag or its
+// value, so flags may come before it as they may everywhere else: "db -d votes find ballots" is a
+// find. It answers "" when there is none, and the arguments without it.
+func (a *app) subcommand(args []string) (string, []string) {
+	// a.flags binds the global flags' values; defining them resets those, so they are put back.
+	json, instance, drop := a.json, a.instance, a.drop
+	globals := a.flags("")
+	a.json, a.instance, a.drop = json, instance, drop
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "--" {
+			break
+		}
+		if strings.HasPrefix(x, "-") {
+			name := strings.TrimLeft(x, "-")
+			if f := globals.Lookup(name); f != nil && !strings.Contains(name, "=") {
+				if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+					i++ // its value is the next argument
+				}
+			}
+			continue
+		}
+		return x, append(append([]string{}, args[:i]...), args[i+1:]...)
+	}
+	return "", args
 }
 
 // parse parses flags wherever they appear among the arguments, and answers the positional ones.

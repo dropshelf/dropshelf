@@ -135,6 +135,9 @@ func (s *Service) Receive(ctx context.Context, p auth.Principal, deployID, path 
 	if !needs(sp, path) {
 		return ErrNotNeeded
 	}
+	if err := s.keepOpen(ctx, d.ID); err != nil {
+		return err
+	}
 	if err := s.receive(ctx, d, sp.Files[path], path, body, size); err != nil {
 		return err
 	}
@@ -143,7 +146,9 @@ func (s *Service) Receive(ctx context.Context, p auth.Principal, deployID, path 
 
 // keepOpen moves an open plan's expiry to PlanTTL from now once less than half of it is left, so
 // a push whose sends take longer than one PlanTTL is still committed: the plan expires PlanTTL
-// after the last thing it heard, not after it was made. At most one write per half PlanTTL.
+// after the last thing it heard, not after it was made. It runs when a send starts and when it
+// ends, so one slow send has at least half a PlanTTL to arrive whatever was left when it began.
+// At most one write per half PlanTTL.
 func (s *Service) keepOpen(ctx context.Context, id string) error {
 	now := s.Now()
 	return s.Store.Tx(ctx, func(tx store.Store) error {
@@ -232,6 +237,9 @@ func (s *Service) receive(ctx context.Context, d *store.Deploy, want FileEntry, 
 func (s *Service) ReceiveZip(ctx context.Context, p auth.Principal, deployID string, body io.Reader, size int64) error {
 	d, sp, err := s.openPlan(ctx, p, deployID, true)
 	if err != nil {
+		return err
+	}
+	if err := s.keepOpen(ctx, d.ID); err != nil {
 		return err
 	}
 	f, zr, err := s.spool(Request{Body: body, ContentLength: size})
@@ -478,7 +486,13 @@ func (s *Service) assemble(ctx context.Context, p auth.Principal, drop *store.Dr
 	var mu sync.Mutex
 	var gone []string
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(defaultConcurrency)
+	// Copies run as many at once as the uploader's puts: a large drop's commit is mostly copies, and
+	// it holds an admission slot while they run.
+	limit := defaultConcurrency
+	if s.Uploader != nil && s.Uploader.Concurrency > 0 {
+		limit = s.Uploader.Concurrency
+	}
+	g.SetLimit(limit)
 	for path, f := range sp.Files {
 		g.Go(func() error {
 			var ct string
@@ -587,7 +601,13 @@ func (s *Service) copyFile(ctx context.Context, dropID string, src copySource, d
 		}
 		ct = ContentTypeFor(path, head)
 	}
-	return ct, s.Blob.Copy(ctx, from, ObjectKey(dropID, deployID, path), blob.PutOptions{ContentType: ct})
+	start := time.Now()
+	err := s.Blob.Copy(ctx, from, ObjectKey(dropID, deployID, path), blob.PutOptions{ContentType: ct})
+	// Counted as the uploader counts its puts, so a bucket refusing copies shows in the blob metrics.
+	if s.Uploader != nil && s.Uploader.Metrics != nil {
+		s.Uploader.Metrics.ObserveBlob("copy", time.Since(start), err)
+	}
+	return ct, err
 }
 
 // Abandon closes an open plan at once and removes what it stored. Its author, an editor or an admin

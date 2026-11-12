@@ -62,7 +62,7 @@ func TestAMissingOrMismatchedBaseListIsRefused(t *testing.T) {
 	require.NoError(t, writeAtomic(filepath.Join(dir, linkDir, "link.json"), &Link{Instance: "https://x", Slug: "s", Base: "D2"}))
 	_, _, err := ReadLink(dir)
 	require.Error(t, err, "a list written for another base")
-	require.Contains(t, err.Error(), "pull")
+	require.Contains(t, err.Error(), "dropshelf link s --force", "pull reads the link too, so the repair is a new link")
 	require.NoError(t, os.Remove(filepath.Join(dir, linkDir, "base.json")))
 	_, _, err = ReadLink(dir)
 	require.Error(t, err, "a base with no list")

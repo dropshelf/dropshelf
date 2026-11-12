@@ -1897,7 +1897,7 @@ export interface components {
                 assets: {
                     /** @description Whether this instance serves uploaded assets at /_dropshelf/assets on every drop host. Off means the routes answer 404. */
                     enabled: boolean;
-                    /** @description Present when enabled is true. The instance defaults; an admin may set others for one drop. */
+                    /** @description Present when enabled is true. The instance defaults; one drop's limits may differ from them. */
                     limits?: components["schemas"]["PlatformAssetsLimits"];
                 };
                 connectors: {

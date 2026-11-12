@@ -31,21 +31,7 @@ dropshelf db rm <coll> <id>... | --from FILE [--force]
 dropshelf db wipe <coll> --yes`
 
 func (a *app) db(args []string) error {
-	// The subcommand is the first argument that is not a global flag or its value, so
-	// "db -d votes find ballots" is a find.
-	sub, rest := "", args
-	for i := 0; i < len(args); i++ {
-		x := args[i]
-		if x == "-d" || x == "--d" || x == "-instance" || x == "--instance" {
-			i++
-			continue
-		}
-		if strings.HasPrefix(x, "-") {
-			continue
-		}
-		sub, rest = x, append(append([]string{}, args[:i]...), args[i+1:]...)
-		break
-	}
+	sub, rest := a.subcommand(args)
 	if sub == "" {
 		return a.dbUsage(args)
 	}

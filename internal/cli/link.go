@@ -48,31 +48,47 @@ func ReadLink(dir string) (*Link, FileList, error) {
 	}
 	var l Link
 	if err := json.Unmarshal(b, &l); err != nil {
-		return nil, nil, fmt.Errorf("%s/link.json is not readable: %w", linkDir, err)
+		return nil, nil, failure("%s/link.json is not readable (%v); dropshelf unlink removes the link, and dropshelf link <slug> --force replaces it", linkDir, err)
 	}
 	var bl baseList
 	b, err = os.ReadFile(filepath.Join(dir, linkDir, "base.json"))
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		if l.Base != "" {
-			return nil, nil, failure("%s/base.json is missing, so this folder's changes cannot be told; run dropshelf pull", linkDir)
+			return nil, nil, failure("%s/base.json is missing, so this folder's changes cannot be told; %s", linkDir, relink(l.Slug))
 		}
 		return &l, FileList{}, nil
 	case err != nil:
 		return nil, nil, err
 	}
 	if err := json.Unmarshal(b, &bl); err != nil {
-		return nil, nil, fmt.Errorf("%s/base.json is not readable: %w", linkDir, err)
+		return nil, nil, failure("%s/base.json is not readable (%v); %s", linkDir, err, relink(l.Slug))
 	}
 	// The list names the version it is the list of, so a write interrupted between the two files
 	// is found rather than read as another version's list.
 	if bl.Base != l.Base {
-		return nil, nil, failure("%s/base.json is the list of another version than the link's base; run dropshelf pull", linkDir)
+		return nil, nil, failure("%s/base.json is the list of another version than the link's base; %s", linkDir, relink(l.Slug))
 	}
 	if bl.Files == nil {
 		bl.Files = FileList{}
 	}
 	return &l, bl.Files, nil
+}
+
+// relink is the repair for a link whose base list cannot be read: a pull reads the link as well, so
+// only a new link runs, on the live version, after which status shows what the folder changed.
+func relink(slug string) string {
+	return fmt.Sprintf("dropshelf link %s --force links the folder again, its base the live version", slug)
+}
+
+// linkInstance is the instance a link names, read on its own: a link whose base list is broken
+// still names where to link again.
+func linkInstance(dir string) string {
+	var l Link
+	if b, err := os.ReadFile(filepath.Join(dir, linkDir, "link.json")); err == nil && json.Unmarshal(b, &l) == nil {
+		return l.Instance
+	}
+	return ""
 }
 
 // WriteLink writes a folder's link and base file list, each atomically: a temporary file, then a
@@ -113,6 +129,14 @@ func writeAtomic(path string, v any) error {
 
 func init() {
 	folderLinkHook = func(a *app) (*Link, error) {
+		if a.replacingLink {
+			// The link being replaced cannot be read whole: only the instance it names counts, and
+			// it counts as the link's, never as one the person named.
+			if inst := linkInstance(a.env.Dir); inst != "" {
+				return &Link{Instance: inst}, nil
+			}
+			return nil, nil
+		}
 		l, _, err := ReadLink(a.env.Dir)
 		return l, err
 	}
@@ -131,11 +155,14 @@ func (a *app) link(args []string) error {
 	if len(pos) != 1 {
 		return usage("link takes the drop's slug: dropshelf link <slug>")
 	}
-	if l, _, err := ReadLink(a.env.Dir); (l != nil || err != nil) && !*force {
+	l, _, err := ReadLink(a.env.Dir)
+	if (l != nil || err != nil) && !*force {
 		// A new link would make the folder's old files read as edits on the live version, which a
 		// push --publish would then put over what was published since.
 		return usage("this folder is already linked; dropshelf pull brings it up to date, and link --force replaces the link")
 	}
+	// A link being replaced that cannot be read decides nothing but the instance it names.
+	a.replacingLink = err != nil
 	slug := pos[0]
 	c, instance, err := a.client()
 	if err != nil {
@@ -145,7 +172,7 @@ func (a *app) link(args []string) error {
 	if err != nil {
 		return err
 	}
-	l := &Link{Instance: instance, Slug: d.Slug}
+	l = &Link{Instance: instance, Slug: d.Slug}
 	base := FileList{}
 	if d.CurrentDeploy != nil {
 		l.Base = d.CurrentDeploy.ID
@@ -171,7 +198,11 @@ func (a *app) unlink(args []string) error {
 	}
 	l, _, err := ReadLink(a.env.Dir)
 	if err != nil {
-		return err
+		// A link that cannot be read is still removed: that is the repair the error names.
+		if err := os.RemoveAll(filepath.Join(a.env.Dir, linkDir)); err != nil {
+			return err
+		}
+		return a.out(map[string]any{"unlinked": true}, "Removed this folder's link, which could not be read.")
 	}
 	if l == nil {
 		return a.out(map[string]any{"unlinked": false}, "This folder is not linked.")

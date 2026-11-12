@@ -241,6 +241,10 @@ func (a *app) pull(args []string) error {
 			}
 			root = nil
 		}
+	case bv != nil:
+		// A draft made while nothing was live, as the folder's first push to a drafts-only drop is:
+		// it is built on no files at all, not on a version that is gone.
+		root = FileList{}
 	}
 	liveList, err := c.VersionFiles(a.ctx, l.Slug, live.ID)
 	if err != nil {
@@ -288,7 +292,8 @@ func mustScan(dir string, base FileList) FileList {
 // files are fetched into a temporary folder inside .dropshelf/ and checked against the version's
 // hashes first, so a failed download changes nothing; then removals go first, emptied folders with
 // them, so a path that turned from a file into a folder or back can take its place. Every write goes
-// through an os.Root on the folder, so nothing is written outside it or through a symlink in it.
+// through an os.Root on the folder, so nothing is written outside it; keptOut has already dropped
+// every path that runs through a symlink inside it.
 func (a *app) download(c *client.Client, slug, deployID string, paths, remove []string, want FileList) error {
 	root, err := os.OpenRoot(a.env.Dir)
 	if err != nil {

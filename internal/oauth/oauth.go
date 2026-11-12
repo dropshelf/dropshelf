@@ -14,7 +14,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
@@ -110,17 +109,10 @@ func (s *Server) Routes(mux *http.ServeMux) {
 func (s *Server) Issuer() string { return s.issuer }
 
 // resourceMatches reports whether a resource parameter names this instance's MCP endpoint. Both
-// clients send the URL the member configured (design section 4), so scheme and host are compared
-// without case and one trailing slash is forgiven.
-func (s *Server) resourceMatches(raw string) bool {
-	u, err := url.Parse(raw)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return false
-	}
-	want, _ := url.Parse(s.resource)
-	return strings.EqualFold(u.Scheme, want.Scheme) && strings.EqualFold(u.Host, want.Host) &&
-		strings.TrimSuffix(u.Path, "/") == want.Path
-}
+// clients send the URL the member configured (design section 4), so it is compared as sameAddress
+// compares the CLI's: scheme and host without case, a default port the same as none, and one
+// trailing slash forgiven.
+func (s *Server) resourceMatches(raw string) bool { return sameAddress(raw, s.resource) }
 
 // newRefreshToken mints a refresh token: the prefix and 32 random bytes.
 func newRefreshToken() (string, error) {

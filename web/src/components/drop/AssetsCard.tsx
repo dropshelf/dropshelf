@@ -56,7 +56,7 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
               <span className="min-w-0 flex-1">
                 <b className="block truncate text-label font-semibold">{f.name}</b>
                 <span className="block truncate text-xs text-muted-foreground">
-                  {bytes(f.size)} · <Uploader id={f.createdBy} /> · {relative(new Date(f.createdAt), now)}
+                  {bytes(f.size)} · <Uploader id={f.createdBy} /> · {relative(now, new Date(f.createdAt))}
                 </span>
               </span>
               <a

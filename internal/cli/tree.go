@@ -295,9 +295,31 @@ func keptOut(dir string, paths []string) []string {
 	patterns, _ := ignorePatterns(dir)
 	var out []string
 	for _, p := range paths {
-		if leftOut(p, false, patterns) == "" {
+		if leftOut(p, false, patterns) == "" && !throughLink(dir, p) {
 			out = append(out, p)
 		}
 	}
 	return out
+}
+
+// throughLink says whether p, in the folder, runs through something a scan does not walk: a
+// symlink, or anything else that is neither a folder nor a regular file. A push never reads through
+// one, so a pull never writes through one, wherever it points. A file where a folder is to go, or
+// the other way round, is not one: the pull replaces it.
+func throughLink(dir, p string) bool {
+	full := dir
+	for _, s := range strings.Split(p, "/") {
+		full = filepath.Join(full, s)
+		fi, err := os.Lstat(full)
+		if err != nil {
+			return false // nothing there yet: what is written is a new folder or file
+		}
+		if !fi.IsDir() && !fi.Mode().IsRegular() {
+			return true
+		}
+		if !fi.IsDir() {
+			return false // a file on the way is removed before the folder is made
+		}
+	}
+	return false
 }

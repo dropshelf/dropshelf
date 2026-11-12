@@ -100,3 +100,11 @@ test('the first five show, then Show all; the summary counts assets against the 
   expect(assetsSummary([page], true)).toBe('7+ assets · 7 MB of 100 MB')
   expect(assetsSummary([{ ...page, items: [] }], false)).toBe('No assets yet')
 })
+
+test('says how long ago each asset was uploaded, not how long until', async () => {
+  server()
+  renderApp(<AssetsCard drop={drop} />)
+  const row = await screen.findByRole('listitem', { name: 'menu.png' })
+  expect(row).toHaveTextContent(/ago/)
+  expect(row).not.toHaveTextContent(/\bin \d+ days?\b/)
+})

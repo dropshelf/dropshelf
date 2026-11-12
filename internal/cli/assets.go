@@ -19,16 +19,16 @@ func init() {
 }
 
 func (a *app) assets(args []string) error {
-	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
-		switch args[0] {
-		case "get":
-			return a.assetsGet(args[1:])
-		case "pull":
-			return a.assetsPull(args[1:])
-		case "rm":
-			return a.assetsRm(args[1:])
-		}
-		return usage("unknown assets command %q: assets, assets get <id>, assets pull, assets rm <id>... --yes", args[0])
+	switch sub, rest := a.subcommand(args); sub {
+	case "":
+	case "get":
+		return a.assetsGet(rest)
+	case "pull":
+		return a.assetsPull(rest)
+	case "rm":
+		return a.assetsRm(rest)
+	default:
+		return usage("unknown assets command %q: assets, assets get <id>, assets pull, assets rm <id>... --yes", sub)
 	}
 	fs := a.flags("assets")
 	if _, err := parse(fs, args); err != nil {

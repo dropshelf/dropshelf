@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -78,12 +79,28 @@ func (h *handlers) listVersions(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, err)
 		return
 	}
+	editor, err := access.CanEdit(r.Context(), h.Store.Grants(), principal(r), drop)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	b := h.repr(r)
 	out := PageRepr[VersionRepr]{Items: make([]VersionRepr, 0, len(deps))}
 	for i := range deps {
-		out.Items = append(out.Items, b.version(r.Context(), drop, &deps[i], deps))
+		v := b.version(r.Context(), drop, &deps[i], deps)
+		if !editor && unpublished(&deps[i]) {
+			v.Note, v.Held = "", nil
+		}
+		out.Items = append(out.Items, v)
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// unpublished says a deploy was never the live version: a draft, or one that never finished. Its
+// content is an editor's (its files and preview are editor-only), so a viewer reading the history
+// gets its number and status but not its note or the paths a publish since would collide with.
+func unpublished(d *store.Deploy) bool {
+	return d.Status != store.DeployLive && d.Status != store.DeploySuperseded
 }
 
 // publishVersion makes one kept version the live one (design 2026-09-14 section 6.3). The answer is

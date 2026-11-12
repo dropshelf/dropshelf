@@ -217,7 +217,7 @@ func (p *Platform) upload(w http.ResponseWriter, r *http.Request) {
 			if uerr == nil {
 				detail = "This drop's assets use " + strconv.FormatInt(used, 10) + " of " + strconv.FormatInt(lim.MaxAssetBytes, 10) + " bytes, and this one is " + strconv.FormatInt(size, 10) + "."
 			}
-			WriteProblem(w, r, http.StatusInsufficientStorage, "Quota full", detail+" Delete assets, or ask an admin to raise the drop's limit.")
+			WriteProblem(w, r, http.StatusInsufficientStorage, "Quota full", detail+" Delete assets to make room.")
 			return
 		}
 		p.storeFailure(w, r, err)

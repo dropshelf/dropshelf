@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -69,6 +70,17 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 					if _, moved, err := h.Deploys.Publishable(r.Context(), drop, d, nil); err == nil && moved != nil {
 						held := liveMovedRepr(moved)
 						repr.Held = &held
+					}
+				}
+				if unpublished(d) && (repr.Note != "" || repr.Held != nil) {
+					// A draft's note and changes are an editor's, as in listVersions.
+					editor, err := access.CanEdit(r.Context(), h.Store.Grants(), principal(r), drop)
+					if err != nil {
+						writeErr(w, r, err)
+						return
+					}
+					if !editor {
+						repr.Note, repr.Held = "", nil
 					}
 				}
 			case !errors.Is(err, store.ErrNotFound):
