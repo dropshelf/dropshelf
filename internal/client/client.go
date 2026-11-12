@@ -106,7 +106,7 @@ func (c *Client) Do(ctx context.Context, method, path string, body io.Reader, co
 
 // JSON is Do with v encoded as the body.
 func (c *Client) JSON(ctx context.Context, method, path string, v, out any) error {
-	b, err := json.Marshal(v)
+	b, err := Encode(v)
 	if err != nil {
 		return err
 	}
@@ -155,4 +155,16 @@ func (c *Client) Me(ctx context.Context) (*Me, error) {
 		return nil, err
 	}
 	return &m, nil
+}
+
+// Encode is v as the API takes it: JSON with markup left as written. Escaping < > & would grow a
+// page near the inline budget past the API's body cap.
+func Encode(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }

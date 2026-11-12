@@ -3,10 +3,13 @@ package cli
 import (
 	"archive/zip"
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -106,7 +109,7 @@ func (a *app) publishCmd(args []string) error {
 	if r := client.RefusalOf(err); r != nil {
 		_ = a.out(map[string]any{"refused": r}, "")
 		return conflict("v%d of %s was not published: %s Run dropshelf pull, look at the result, then dropshelf push --publish; or publish --force to replace it.",
-			v.Version, slug, a.refusalLines(r))
+			v.Version, slug, a.refusalLines(c, slug, r))
 	}
 	if err != nil {
 		return err
@@ -217,8 +220,10 @@ func (a *app) pull(args []string) error {
 	if live == nil {
 		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, l.Slug+" has no live version; there is nothing to pull.")
 	}
-	if l.Base == live.ID {
-		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, "Already up to date with v"+strconv.Itoa(live.Version)+".")
+	// Nothing was published since the folder's base was started: a base that is the live version,
+	// or the folder's own draft built on it, which stays its base.
+	if l.Base == live.ID || (bv != nil && bv.Root == live.ID) {
+		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, "Already up to date: nothing was published since this folder's base (v"+strconv.Itoa(live.Version)+" is live).")
 	}
 	// The root's file list: base.json when the base is or was live, else the root's, from the server.
 	var root FileList
@@ -243,6 +248,8 @@ func (a *app) pull(args []string) error {
 		return err
 	}
 	take, remove, conflicts := Merge(root, liveList, tree.Files, theirs, mine)
+	// What a push leaves out, a pull does not write either (section 7.5).
+	take, remove, conflicts = keptOut(a.env.Dir, take), keptOut(a.env.Dir, remove), keptOut(a.env.Dir, conflicts)
 	if len(conflicts) > 0 {
 		_ = a.out(map[string]any{"conflicts": conflicts}, "")
 		msg := "these files changed both here and in v" + strconv.Itoa(live.Version) + ", so nothing was written:\n  " + strings.Join(conflicts, "\n  ") +
@@ -252,13 +259,8 @@ func (a *app) pull(args []string) error {
 		}
 		return conflict("%s", msg)
 	}
-	if err := a.download(c, l.Slug, live.ID, take); err != nil {
+	if err := a.download(c, l.Slug, live.ID, take, remove, liveList); err != nil {
 		return err
-	}
-	for _, p := range remove {
-		if err := os.Remove(filepath.Join(a.env.Dir, filepath.FromSlash(p))); err != nil && !os.IsNotExist(err) {
-			return err
-		}
 	}
 	// Only now, with the files in place, does the base move.
 	if err := WriteLink(a.env.Dir, &Link{Instance: l.Instance, Slug: l.Slug, Base: live.ID}, liveList); err != nil {
@@ -279,32 +281,49 @@ func mustScan(dir string, base FileList) FileList {
 	return t.Files
 }
 
-// download writes a version's files at paths into the folder: first into a temporary folder inside
-// .dropshelf/, then moved into place, so a failed download leaves the folder as it was.
-func (a *app) download(c *client.Client, slug, deployID string, paths []string) error {
-	if len(paths) == 0 {
-		return nil
-	}
-	tmp, err := os.MkdirTemp(filepath.Join(a.env.Dir, linkDir), "pull-")
+// download writes a version's files at paths into the folder, and removes the paths in remove. The
+// files are fetched into a temporary folder inside .dropshelf/ and checked against the version's
+// hashes first, so a failed download changes nothing; then removals go first, emptied folders with
+// them, so a path that turned from a file into a folder or back can take its place. Every write goes
+// through an os.Root on the folder, so nothing is written outside it or through a symlink in it.
+func (a *app) download(c *client.Client, slug, deployID string, paths, remove []string, want FileList) error {
+	root, err := os.OpenRoot(a.env.Dir)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	want := map[string]bool{}
+	defer func() { _ = root.Close() }()
+	if err := root.MkdirAll(linkDir, 0o755); err != nil {
+		return err
+	}
+	tmp := path.Join(linkDir, fmt.Sprintf("pull-%d", os.Getpid()))
+	_ = root.RemoveAll(tmp)
+	defer func() { _ = root.RemoveAll(tmp) }()
+	need := map[string]bool{}
 	for _, p := range paths {
-		want[p] = true
+		if !client.SafePath(p) {
+			return failure("refusing to write %q, which would leave the folder", p)
+		}
+		need[p] = true
 	}
 	save := func(p string, r io.Reader) error {
-		full := filepath.Join(tmp, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		full := path.Join(tmp, p)
+		if err := root.MkdirAll(path.Dir(full), 0o755); err != nil {
 			return err
 		}
-		f, err := os.Create(full)
+		f, err := root.Create(full)
 		if err != nil {
 			return err
 		}
-		_, err = io.Copy(f, r)
-		return errors.Join(err, f.Close())
+		h := sha256.New()
+		_, err = io.Copy(io.MultiWriter(f, h), r)
+		if err = errors.Join(err, f.Close()); err != nil {
+			return err
+		}
+		if ref, ok := want[p]; ok && hex.EncodeToString(h.Sum(nil)) != ref.SHA256 {
+			return failure("%s did not arrive as the version lists it; run the command again", p)
+		}
+		delete(need, p)
+		return nil
 	}
 	if len(paths) > zipAbove {
 		rc, err := c.Archive(a.ctx, slug, deployID)
@@ -321,7 +340,7 @@ func (a *app) download(c *client.Client, slug, deployID string, paths []string) 
 			return err
 		}
 		for _, f := range zr.File {
-			if !want[f.Name] {
+			if !need[f.Name] {
 				continue
 			}
 			r, err := f.Open()
@@ -347,12 +366,27 @@ func (a *app) download(c *client.Client, slug, deployID string, paths []string) 
 			}
 		}
 	}
-	for _, p := range paths {
-		dst := filepath.Join(a.env.Dir, filepath.FromSlash(p))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	if len(need) > 0 {
+		return failure("the version's archive lacks files it lists; run the command again")
+	}
+	for _, p := range remove {
+		if !client.SafePath(p) {
+			continue
+		}
+		if err := root.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		if err := os.Rename(filepath.Join(tmp, filepath.FromSlash(p)), dst); err != nil {
+		for d := path.Dir(p); d != "."; d = path.Dir(d) {
+			if root.Remove(d) != nil {
+				break // not empty, or not there
+			}
+		}
+	}
+	for _, p := range paths {
+		if err := root.MkdirAll(path.Dir(p), 0o755); err != nil {
+			return err
+		}
+		if err := root.Rename(path.Join(tmp, p), p); err != nil {
 			return err
 		}
 	}
@@ -427,7 +461,7 @@ func (a *app) fetchInto(slug, version string) error {
 		paths = append(paths, p)
 	}
 	sort.Strings(paths)
-	if err := a.download(c, slug, v.ID, paths); err != nil {
+	if err := a.download(c, slug, v.ID, keptOut(a.env.Dir, paths), nil, list); err != nil {
 		_ = os.RemoveAll(filepath.Join(a.env.Dir, linkDir))
 		return err
 	}

@@ -2,9 +2,12 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -134,7 +137,33 @@ func (c *Client) VersionFileList(ctx context.Context, slug, deployID string) ([]
 	if err := c.Do(ctx, http.MethodGet, dropPath(slug)+"/deploys/"+url.PathEscape(deployID)+"/files", nil, "", &page); err != nil {
 		return nil, err
 	}
+	// A path is written into a folder later, so one that could leave it is refused here, whatever
+	// the instance answered.
+	for _, f := range page.Items {
+		if !SafePath(f.Path) {
+			return nil, fmt.Errorf("the instance listed a path that would leave the folder: %q", f.Path)
+		}
+	}
 	return page.Items, nil
+}
+
+// SafePath says a version path stays inside a folder: relative, forward slashes, no . or ..
+// segments, no backslash, colon or control character.
+func SafePath(p string) bool {
+	if p == "" || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\:") || !filepath.IsLocal(p) {
+		return false
+	}
+	for _, seg := range strings.Split(p, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	for _, r := range p {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // VersionFiles is a version's file list.

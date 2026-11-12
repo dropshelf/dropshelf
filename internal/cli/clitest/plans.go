@@ -130,6 +130,15 @@ func (s *Server) routePlans() {
 				v.HeldBy = d.Live
 			}
 		}
+		if s.LoseCommitAnswer {
+			s.LoseCommitAnswer = false
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+		}
 		JSON(w, http.StatusAccepted, map[string]any{"deploy": map[string]any{"id": v.ID, "version": v.Number, "status": "pending"}, "drop": s.dropRepr(d), "queries": []any{}})
 	})
 	s.Mux.HandleFunc("DELETE /api/v1/deploys/{id}", func(w http.ResponseWriter, r *http.Request) {

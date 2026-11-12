@@ -52,6 +52,8 @@ type Server struct {
 	MismatchOnce, QuotaFull bool
 	// FailFiles makes every file download a 500.
 	FailFiles bool
+	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
+	LoseCommitAnswer bool
 
 	docs map[string]map[string][]Doc
 	// DBOff answers every db route as an instance with the drop database off.

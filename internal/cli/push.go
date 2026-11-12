@@ -183,6 +183,12 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 			}
 		}
 	}
+	if err != nil && !errors.As(err, &p) {
+		// The answer was lost, not refused: the commit may have been taken. The version says.
+		if d, gerr := c.DeployStatus(a.ctx, plan.Deploy); gerr == nil && d.Status != "planned" && d.Status != "failed" {
+			dep, err = d, nil
+		}
+	}
 	if err != nil {
 		_ = c.Abandon(a.ctx, plan.Deploy)
 		return err
@@ -223,7 +229,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	if final.Held != nil {
 		out["held"] = final.Held
 		_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
-			final.Version, plan.Slug, a.refusalLines(final.Held)))
+			final.Version, plan.Slug, a.refusalLines(c, plan.Slug, final.Held)))
 		return &exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}
 	}
 	text := fmt.Sprintf("v%d of %s is a draft", final.Version, plan.Slug)
@@ -268,14 +274,21 @@ func (a *app) addChanges(body *client.PlanBody, d Diff, files FileList) error {
 		ref := files[p]
 		f := &client.PlanFile{SHA256: ref.SHA256, Size: ref.Size}
 		if ref.Size <= inlineFileMax && inline+ref.Size <= inlineTotal {
+			// The budget is what the plan carries, JSON-encoded, which is what the API's body cap
+			// counts.
 			b, err := os.ReadFile(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
 			if err != nil {
 				return err
 			}
 			if int64(len(b)) == ref.Size && utf8.Valid(b) {
 				s := string(b)
+				enc, _ := client.Encode(s)
+				if inline+int64(len(enc)) > inlineTotal {
+					body.Changes[p] = f
+					continue
+				}
 				f = &client.PlanFile{Content: &s, SHA256: ref.SHA256, Size: ref.Size}
-				inline += ref.Size
+				inline += int64(len(enc))
 			} else if int64(len(b)) == ref.Size && ref.Size <= inlineFileMax/4 {
 				s := base64.StdEncoding.EncodeToString(b)
 				f = &client.PlanFile{Content: &s, Encoding: "base64", SHA256: ref.SHA256, Size: ref.Size}
@@ -379,8 +392,17 @@ func (a *app) publishedSinceLine(live *client.Version) string {
 }
 
 // refusalLines is a refused publish as sentences: who, when, the note and the files that changed.
-func (a *app) refusalLines(r *client.Refusal) string {
-	s := fmt.Sprintf("v%d was published since by %s, %s", r.Live.Version, r.Live.By, ago(a.env.Now(), r.Live.At))
+func (a *app) refusalLines(c *client.Client, slug string, r *client.Refusal) string {
+	// The refusal names the publisher by member id; the versions list has their name.
+	by := r.Live.By
+	if vs, err := c.Versions(a.ctx, slug); err == nil {
+		for _, v := range vs {
+			if v.ID == r.Live.Deploy {
+				by = v.CreatedBy.Display()
+			}
+		}
+	}
+	s := fmt.Sprintf("v%d was published since by %s, %s", r.Live.Version, by, ago(a.env.Now(), r.Live.At))
 	if r.Live.Note != "" {
 		s += fmt.Sprintf(": %q", r.Live.Note)
 	}

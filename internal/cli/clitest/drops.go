@@ -204,7 +204,8 @@ func (d *Drop) refusal(v *Version) map[string]any {
 		}
 	}
 	sort.Strings(yours)
-	out := map[string]any{"live": map[string]any{"deploy": live.ID, "version": live.Number, "by": live.By.Name, "at": live.At, "note": live.Note},
+	// As the server answers it: the publisher's member id.
+	out := map[string]any{"live": map[string]any{"deploy": live.ID, "version": live.Number, "by": live.By.ID, "at": live.At, "note": live.Note},
 		"changed": changed, "yours": yours}
 	if r != nil {
 		out["root"] = r.ID

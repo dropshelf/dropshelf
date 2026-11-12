@@ -73,17 +73,13 @@ func ScanTree(dir string, base FileList) (*Tree, error) {
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
 		dir = real
 	}
-	var patterns *ignore.GitIgnore
-	if _, err := os.Stat(filepath.Join(dir, ignoreFile)); err == nil {
-		p, err := ignore.CompileIgnoreFile(filepath.Join(dir, ignoreFile))
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", ignoreFile, err)
-		}
-		patterns = p
+	patterns, err := ignorePatterns(dir)
+	if err != nil {
+		return nil, err
 	}
 	t := &Tree{Files: FileList{}}
 	var paths []string
-	err := filepath.WalkDir(dir, func(full string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(dir, func(full string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -235,4 +231,29 @@ func cleanPath(p string) (string, error) {
 		return "", errors.New("give a path inside the folder")
 	}
 	return p, nil
+}
+
+// ignorePatterns is the folder's .dropshelfignore, nil when it has none.
+func ignorePatterns(dir string) (*ignore.GitIgnore, error) {
+	if _, err := os.Stat(filepath.Join(dir, ignoreFile)); err != nil {
+		return nil, nil
+	}
+	p, err := ignore.CompileIgnoreFile(filepath.Join(dir, ignoreFile))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", ignoreFile, err)
+	}
+	return p, nil
+}
+
+// keptOut drops the paths a push leaves out: a pull or checkout does not write them (section 7.5),
+// and never anything under .dropshelf/.
+func keptOut(dir string, paths []string) []string {
+	patterns, _ := ignorePatterns(dir)
+	var out []string
+	for _, p := range paths {
+		if leftOut(p, false, patterns) == "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

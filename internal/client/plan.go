@@ -115,6 +115,15 @@ func (c *Client) Abandon(ctx context.Context, deployID string) error {
 	return c.Do(ctx, http.MethodDelete, deployPath(deployID), nil, "", nil)
 }
 
+// DeployStatus reads a version's state once.
+func (c *Client) DeployStatus(ctx context.Context, deployID string) (*Deploy, error) {
+	var d Deploy
+	if err := c.Do(ctx, http.MethodGet, deployPath(deployID), nil, "", &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
 // WaitDeploy waits for a version to finish: any status but pending.
 func (c *Client) WaitDeploy(ctx context.Context, deployID string) (*Deploy, error) {
 	for {
