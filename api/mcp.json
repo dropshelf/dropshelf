@@ -304,6 +304,10 @@
                         "description": "ULID.",
                         "type": "string"
                       },
+                      "note": {
+                        "description": "One line on what this version changes, when its writer gave one.",
+                        "type": "string"
+                      },
                       "source": {
                         "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.",
                         "enum": [
@@ -644,6 +648,10 @@
                           },
                           "id": {
                             "description": "ULID.",
+                            "type": "string"
+                          },
+                          "note": {
+                            "description": "One line on what this version changes, when its writer gave one.",
                             "type": "string"
                           },
                           "source": {
@@ -1034,6 +1042,10 @@
                     "description": "ULID.",
                     "type": "string"
                   },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
+                    "type": "string"
+                  },
                   "source": {
                     "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.",
                     "enum": [
@@ -1339,6 +1351,10 @@
                   },
                   "id": {
                     "description": "ULID.",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
                     "type": "string"
                   },
                   "source": {
@@ -1949,6 +1965,10 @@
                           "description": "ULID.",
                           "type": "string"
                         },
+                        "note": {
+                          "description": "One line on what this version changes, when its writer gave one.",
+                          "type": "string"
+                        },
                         "source": {
                           "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.",
                           "enum": [
@@ -2444,6 +2464,10 @@
                     "description": "ULID.",
                     "type": "string"
                   },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
+                    "type": "string"
+                  },
                   "source": {
                     "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.",
                     "enum": [
@@ -2762,6 +2786,10 @@
                   },
                   "id": {
                     "description": "ULID.",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
                     "type": "string"
                   },
                   "source": {
@@ -3215,6 +3243,10 @@
                     "description": "ULID.",
                     "type": "string"
                   },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
+                    "type": "string"
+                  },
                   "source": {
                     "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.",
                     "enum": [
@@ -3501,6 +3533,10 @@
                   },
                   "id": {
                     "description": "ULID.",
+                    "type": "string"
+                  },
+                  "note": {
+                    "description": "One line on what this version changes, when its writer gave one.",
                     "type": "string"
                   },
                   "source": {

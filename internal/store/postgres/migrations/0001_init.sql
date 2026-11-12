@@ -100,6 +100,8 @@ CREATE TABLE deploys (
   -- What a pending upload holds against its owner's byte quota while it runs: the declared total of
   -- an upload that will publish, 0 for a draft. Read only while the row is pending.
   reserved_bytes BIGINT NOT NULL DEFAULT 0,
+  -- note is one line on what the version changes (design 2026-11-11 section 6.10).
+  note           TEXT NOT NULL DEFAULT '',
   -- A pending deploy holds its drop's single pending slot and is reclaimable only through a lapsed
   -- lease, so a pending row with no lease would block the drop forever.
   CHECK (status <> 'pending' OR lease_until IS NOT NULL)

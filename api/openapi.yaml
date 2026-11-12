@@ -485,6 +485,9 @@ components:
                 id:
                     description: ULID.
                     type: string
+                note:
+                    description: One line on what this version changes, when its writer gave one.
+                    type: string
                 source:
                     description: web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.
                     enum:
@@ -3623,6 +3626,13 @@ paths:
                   required: false
                   schema:
                     type: boolean
+                - description: Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers.
+                  in: query
+                  name: note
+                  required: false
+                  schema:
+                    maxLength: 200
+                    type: string
             requestBody:
                 content:
                     application/zip:
@@ -4898,6 +4908,13 @@ paths:
                   required: false
                   schema:
                     type: boolean
+                - description: Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers.
+                  in: query
+                  name: note
+                  required: false
+                  schema:
+                    maxLength: 200
+                    type: string
             requestBody:
                 content:
                     application/zip:

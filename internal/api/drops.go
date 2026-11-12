@@ -253,7 +253,7 @@ func (h *handlers) uploadRequest(w http.ResponseWriter, r *http.Request) deploy.
 	// drop row is not touched. Anything else, the parameter's absence included, publishes as before,
 	// so a client that has never heard of drafts cannot produce one by accident.
 	return deploy.Request{Principal: p, Body: http.MaxBytesReader(w, r.Body, h.MaxZipBytes), ContentLength: r.ContentLength,
-		Source: source, Draft: r.URL.Query().Get("publish") == "false"}
+		Source: source, Draft: r.URL.Query().Get("publish") == "false", Note: r.URL.Query().Get("note")}
 }
 
 // writeDeployError renders a failed deploy attempt. The MaxBytesReader case is separate because it is
@@ -304,7 +304,7 @@ func (h *handlers) createDrop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.changed(res.Drop.Slug)
-	h.dropEvent(r, eventForUpload(req.Draft, true), res.Drop, res.Drop.Slug, map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version})
+	h.dropEvent(r, eventForUpload(req.Draft, true), res.Drop, res.Drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version}, res.Deploy.Note))
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "drop": b.drop(r.Context(), res.Drop), "queries": queryStates(res.Queries)})
 }
@@ -337,9 +337,17 @@ func (h *handlers) redeployDrop(w http.ResponseWriter, r *http.Request, drop *st
 		h.writeDeployError(w, r, err)
 		return
 	}
-	h.dropEvent(r, eventForUpload(req.Draft, false), drop, drop.Slug, map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version})
+	h.dropEvent(r, eventForUpload(req.Draft, false), drop, drop.Slug, withNote(map[string]any{"deploy": res.Deploy.ID, "version": res.Deploy.Version}, res.Deploy.Note))
 	b := h.repr(r)
 	writeJSON(w, http.StatusAccepted, map[string]any{"deploy": deployRepr(res.Deploy), "drop": b.drop(r.Context(), drop), "queries": queryStates(res.Queries)})
+}
+
+// withNote adds a version's note to an event's detail when it has one.
+func withNote(detail map[string]any, note string) map[string]any {
+	if note != "" {
+		detail["note"] = note
+	}
+	return detail
 }
 
 // eventForUpload names an upload's event: a draft is drop.draft whether the drop is new or not, a

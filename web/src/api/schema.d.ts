@@ -1452,6 +1452,8 @@ export interface components {
             finishedAt?: string | null;
             /** @description ULID. */
             id: string;
+            /** @description One line on what this version changes, when its writer gave one. */
+            note?: string;
             /**
              * @description web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.
              * @enum {string}
@@ -3993,6 +3995,8 @@ export interface operations {
                 name?: string;
                 /** @description Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published. */
                 publish?: boolean;
+                /** @description Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers. */
+                note?: string;
             };
             header?: never;
             path?: never;
@@ -5550,6 +5554,8 @@ export interface operations {
                 type?: "site";
                 /** @description Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published. */
                 publish?: boolean;
+                /** @description Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers. */
+                note?: string;
             };
             header?: never;
             path: {

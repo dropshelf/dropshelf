@@ -167,6 +167,8 @@ func operations() map[string]operation {
 	// drift apart.
 	draftParam := queryParam("publish", "Optional. false uploads a draft: the deploy finishes as ready and nothing changes for visitors until it is published.",
 		object{"type": "boolean"})
+	noteParam := queryParam("note", "Optional. One line, at most 200 characters, on what this version changes and which comment or request it answers.",
+		object{"type": "string", "maxLength": 200})
 	return map[string]operation{
 		"getMe": {summary: "Current user",
 			responses: object{"200": response("The caller, with the limits that apply to them.", ref("Me")), "401": unauthorized, "503": authUnavailable}},
@@ -197,7 +199,7 @@ func operations() map[string]operation {
 				queryParam("retention", "Optional. 1d to the instance maximum (365d by default), or forever when the instance allows it. Defaults to the instance default.", object{"type": "string"}),
 				queryParam("visibility", "Optional. public (default), restricted, or private (the owner and admins alone).", object{"type": "string", "enum": []string{"public", "restricted", "private"}}),
 				queryParam("name", "Optional. The drop's name, at most 120 characters. Absent, the page's title names the drop when the version goes live; present and blank, the drop has no name. A description is set with updateDrop once the drop exists.", object{"type": "string"}),
-				draftParam,
+				draftParam, noteParam,
 			},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("Missing or unknown type, or an invalid slug, retention or visibility."), "401": unauthorized,
@@ -273,7 +275,7 @@ func operations() map[string]operation {
 				"409": problem("A deploy is in progress."), "503": authUnavailable}},
 		"redeployDrop": {summary: "Redeploy a drop from a zip",
 			description: "Same contract as createDrop. The current version keeps serving until the new one is live.",
-			params:      []object{pathParam("slug", "The drop."), typeParam("Optional. When given it must be the drop's own type, which cannot change.", false), draftParam},
+			params:      []object{pathParam("slug", "The drop."), typeParam("Optional. When given it must be the drop's own type, which cannot change.", false), draftParam, noteParam},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("A type other than the drop's."), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
 				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
@@ -649,6 +651,7 @@ func components(sessionCookie string) object {
 		"error":      str("Why the deploy failed. Present only when status is failed."),
 		"createdAt":  timestamp("When the deploy was accepted."),
 		"finishedAt": nullable(timestamp("When it became live or failed.")),
+		"note":       str("One line on what this version changes, when its writer gave one."),
 		"drop":       object{"$ref": "#/components/schemas/Drop", "description": "Present when the deploy is live, ready or superseded."},
 	})
 	return object{

@@ -157,6 +157,8 @@ type Deploy struct {
 	// DropRepo.SumLiveBytesByOwner is what counts them (design 2026-09-25 section 6.3).
 	// DropRepo.SumUsedBytesByOwner counts both.
 	ReservedBytes int64
+	// Note is one line on what the version changes, set when it is made (design 2026-11-11 section 6.10).
+	Note string
 }
 
 // ListOptions paginate and filter list calls. Cursor is opaque; an empty cursor starts at the newest row.

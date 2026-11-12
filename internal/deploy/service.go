@@ -207,6 +207,8 @@ type Request struct {
 	Body          io.Reader
 	ContentLength int64
 	Source        string
+	// Note is one line on what the version changes; CheckNote's rules (design 2026-11-11 section 6.10).
+	Note string
 }
 
 type Result struct {
@@ -464,6 +466,11 @@ func (s *Service) prepare(req Request) (*os.File, Tree, *Inspection, error) {
 // Create validates, spools, inspects and records a new drop plus its pending deploy, then runs the
 // upload in the background. Errors before the return leave no rows behind.
 func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
+	note, err := CheckNote(req.Note)
+	if err != nil {
+		return nil, err
+	}
+	req.Note = note
 	if err := s.admit(); err != nil {
 		return nil, err
 	}
@@ -589,7 +596,7 @@ func (s *Service) Create(ctx context.Context, req Request) (*Result, error) {
 func (s *Service) pendingDeploy(dropID string, req Request, insp *Inspection, now time.Time) *store.Deploy {
 	lease := now.Add(s.LeaseTTL)
 	dep := &store.Deploy{ID: ulid.Make().String(), DropID: dropID, Status: store.DeployPending, Source: req.Source,
-		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease}
+		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease, Note: req.Note}
 	if !req.Draft {
 		dep.ReservedBytes = insp.TotalDeclared
 	}
@@ -618,6 +625,11 @@ func CheckVisibility(v string) error {
 
 // Redeploy records a pending deploy for an existing drop and runs it in the background.
 func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (*Result, error) {
+	note, err := CheckNote(req.Note)
+	if err != nil {
+		return nil, err
+	}
+	req.Note = note
 	can, err := access.CanEdit(ctx, s.Store.Grants(), req.Principal, drop)
 	if err != nil {
 		return nil, err

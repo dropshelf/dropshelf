@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -267,4 +268,25 @@ func TestListVersionsIsSeenButPublishIsManaged(t *testing.T) {
 	// first is the live version, so a handler that asked the service before it asked the permission
 	// rule would answer 409 "Already live" here and never reach the refusal that belongs to bob.
 	require.Equal(t, "Forbidden", out["title"], "the refusal is the permission one, decided before the service")
+}
+
+// TestANoteTravelsFromTheUploadToTheVersionList: a note given with an upload is the version's,
+// shown wherever versions are listed (design 2026-11-11 section 6.10).
+func TestANoteTravelsFromTheUploadToTheVersionList(t *testing.T) {
+	f := newFixture(t)
+	f.deployDrop(t, "alice", "noted")
+	rr, _ := f.do(t, call{method: "POST", path: "/api/v1/drops/noted/deploys?publish=false&note=Fixed+the+header", user: "alice",
+		body: zipOf(t, map[string]string{"index.html": "<h1>two</h1>"}), contentType: "application/zip"})
+	require.Equal(t, 202, rr.Code, rr.Body.String())
+	f.svc.Wait()
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/drops/noted/deploys", user: "alice"})
+	require.Equal(t, 200, rr.Code)
+	items := out["items"].([]any)
+	require.Equal(t, "Fixed the header", items[0].(map[string]any)["note"])
+	_, has := items[1].(map[string]any)["note"]
+	require.False(t, has, "a version without a note has none")
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/drops/noted/deploys?publish=false&note=" + strings.Repeat("a", 201), user: "alice",
+		body: zipOf(t, map[string]string{"index.html": "x"}), contentType: "application/zip"})
+	require.Equal(t, 422, rr.Code, "a note over 200 characters is refused")
 }

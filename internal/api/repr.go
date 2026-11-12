@@ -137,7 +137,9 @@ type DeployRepr struct {
 	Error      string     `json:"error,omitempty"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	FinishedAt *time.Time `json:"finishedAt,omitempty"`
-	Drop       *DropRepr  `json:"drop,omitempty"`
+	// Note is one line on what the version changes (design 2026-11-11 section 6.10).
+	Note string    `json:"note,omitempty"`
+	Drop *DropRepr `json:"drop,omitempty"`
 }
 
 // SocialRepr is what a drop says about reactions: the counts everyone who can see the drop sees, and
@@ -257,7 +259,7 @@ func deployRepr(d *store.Deploy) *DeployRepr {
 		return nil
 	}
 	return &DeployRepr{ID: d.ID, Status: string(d.Status), FileCount: d.FileCount, TotalBytes: d.TotalBytes, Source: d.Source,
-		Version: d.Version, Error: d.Error, CreatedAt: d.CreatedAt, FinishedAt: d.FinishedAt}
+		Version: d.Version, Error: d.Error, CreatedAt: d.CreatedAt, FinishedAt: d.FinishedAt, Note: d.Note}
 }
 
 // reprBuilder resolves owners, current deploys and social summaries with per-request memoisation, so

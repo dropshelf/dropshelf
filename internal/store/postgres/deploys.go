@@ -17,7 +17,7 @@ type deploys struct{ q querier }
 // the SET list of the writes below, so no later write can change what a pending row reserves.
 //
 // purging_at is read with the rest and inserted with none of it: MarkPurging is its only writer.
-const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, version"
+const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, note, version"
 
 const deployCols = deployInsertCols + ", purging_at"
 
@@ -27,7 +27,7 @@ func scanDeploy(r scanner) (*store.Deploy, error) {
 	var errText sql.NullString
 	var finished, superseded, purged, lease, purging sql.NullTime
 	if err := r.Scan(&d.ID, &d.DropID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
-		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Version, &purging); err != nil {
+		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Note, &d.Version, &purging); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Status = store.DeployStatus(status)
@@ -75,12 +75,12 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 // has just been beaten.
 func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
 	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployInsertCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $15))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $16))
 		RETURNING version`,
 		d.ID, d.DropID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
 		ms(d.CreatedAt), msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil),
-		d.ReservedBytes, d.DropID).Scan(&d.Version)
+		d.ReservedBytes, d.Note, d.DropID).Scan(&d.Version)
 }
 
 // retryOnVersionConflict runs attempt, and runs it a second time if the first lost the version
