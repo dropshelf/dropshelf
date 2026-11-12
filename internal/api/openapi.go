@@ -142,7 +142,8 @@ type operation struct {
 	requestBody object
 	responses   object
 	// security narrows the document's default when an operation takes fewer credentials than the API
-	// as a whole. Nil means both schemes, which is what most operations accept.
+	// as a whole. Nil means both schemes, which is what most operations accept; an empty list is a
+	// public operation.
 	security []object
 }
 
@@ -511,6 +512,16 @@ func operations() map[string]operation {
 			description: "The plan's author, an editor or an admin. Removes what it stored. A plan that created its drop takes the drop with it, freeing the name.",
 			params:      []object{pathParam("id", "The planned deploy.")},
 			responses:   object{"204": response("Abandoned.", nil), "401": unauthorized, "403": forbiddenEditor, "404": notFound, "409": problem("Not an open plan."), "503": authUnavailable}},
+		"listTypes": {summary: "The drop types and their guides",
+			description: "Public. Every type this instance accepts, with a one-line summary and where its guide is. Read the guide of a type before you create or change a drop of it.",
+			security:    []object{},
+			responses:   object{"200": response("Every type.", ref("TypePage"))}},
+		"getTypeGuide": {summary: "A drop type's guide",
+			description: "Public. Markdown: what the type is, its folder, what is checked, how to make and publish a version, what a version covers and when to back up, rendered with this instance's limits.",
+			security:    []object{},
+			params:      []object{pathParam("type", "A type from listTypes.")},
+			responses: object{"200": object{"description": "The guide.", "content": object{"text/markdown": object{"schema": object{"type": "string"}}}},
+				"404": problem("No guide for that type.")}},
 		"listTokens": {summary: "My personal access tokens",
 			description: "Never returns plaintext. The list is complete and is not paged: every token of the caller is in items, and there is no cursor to follow.",
 			responses:   object{"200": response("Every token of the caller, newest first. Complete, not a page.", ref("TokenPage")), "401": unauthorized, "503": authUnavailable}},
@@ -786,6 +797,9 @@ func components(sessionCookie string) object {
 			"VersionFile": schema([]string{"path", "size", "sha256", "contentType"}, object{"path": str("The file's path in the version."),
 				"size": object{"type": "integer", "format": "int64"}, "sha256": str("Hex."), "contentType": str("What the drop host serves it as."),
 				"reserved": object{"type": "boolean", "description": "True for _dropshelf/queries.yaml, which is stored with the version and never served."}}),
+			"Type": schema([]string{"type", "title", "summary", "guide"}, object{"type": str("The type's name, as createDrop takes it."), "title": str(""),
+				"summary": str("One line on what it is."), "guide": str("The path of its guide.")}),
+			"TypePage":        schema([]string{"items"}, object{"items": arrayOf(ref("Type"))}),
 			"VersionFilePage": schema([]string{"items"}, object{"items": arrayOf(ref("VersionFile"))}),
 			"Social": schema([]string{"likes", "comments", "likedByMe", "bookmarkedByMe", "openChangeRequests"}, object{
 				"likes":              object{"type": "integer", "description": "Everyone's likes on this drop."},
@@ -1211,7 +1225,8 @@ func buildOpenAPI(serverURL string, routes []route, ops map[string]operation) (m
 		if op.requestBody != nil {
 			o["requestBody"] = op.requestBody
 		}
-		if len(op.security) > 0 {
+		// An empty, non-nil list is a public operation: no credential at all.
+		if op.security != nil {
 			o["security"] = op.security
 		}
 		item[strings.ToLower(rt.method)] = o

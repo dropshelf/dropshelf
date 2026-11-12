@@ -89,6 +89,8 @@ func (h *handlers) routes() []route {
 	return append([]route{
 		{"GET", "/api/v1/me", "getMe", h.me},
 		{"GET", "/api/v1/instance", "getInstance", h.instance},
+		{"GET", "/api/v1/types", "listTypes", h.listTypes},
+		{"GET", "/api/v1/types/{type}/guide", "getTypeGuide", h.getTypeGuide},
 		{"GET", "/api/v1/slugs/{slug}", "checkSlug", h.slugAvailability},
 		{"GET", "/api/v1/drops", "listDrops", h.listDrops},
 		{"POST", "/api/v1/drops", "createDrop", h.createDrop},
@@ -215,6 +217,10 @@ func New(d Deps) http.Handler {
 	// a preflight. The route is in the table like any other, for the document and the metrics.
 	outer := http.NewServeMux()
 	outer.HandleFunc("POST "+UploadPath, h.uploadWithTicket)
+	// The type guides describe the instance, not any member's data, so they are public as the
+	// discovery routes are (design 2026-11-11 section 8.1).
+	outer.HandleFunc("GET /api/v1/types", h.listTypes)
+	outer.HandleFunc("GET /api/v1/types/{type}/guide", h.getTypeGuide)
 	// The catch-all is the subtree the API is mounted on, so a request the middlewares refuse keeps the
 	// /api/v1/ route label it had before this mux existed, rather than "/".
 	outer.Handle("/api/v1/", handler)

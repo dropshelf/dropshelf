@@ -7,7 +7,7 @@ import (
 	"net/http"
 )
 
-//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md
+//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/types/*.md
 var docsFS embed.FS
 
 // The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the

@@ -127,6 +127,9 @@ func TestOpenAPIDescribesTheAuthenticationOutage(t *testing.T) {
 	uploads := map[string]bool{"createDrop": true, "redeployDrop": true}
 	for _, rt := range (&handlers{}).routes() {
 		op := paths[rt.path].(map[string]any)[strings.ToLower(rt.method)].(map[string]any)
+		if sec, ok := op["security"].([]object); ok && len(sec) == 0 {
+			continue // public: no credential is checked
+		}
 		unavailable, ok := op["responses"].(map[string]any)["503"].(map[string]any)
 		require.True(t, ok, "%s describes no 503, so an outage reads as a rejected credential", rt.operationID)
 		desc := unavailable["description"].(string)

@@ -2134,6 +2134,34 @@ components:
             required:
                 - moved
             type: object
+        Type:
+            properties:
+                guide:
+                    description: The path of its guide.
+                    type: string
+                summary:
+                    description: One line on what it is.
+                    type: string
+                title:
+                    type: string
+                type:
+                    description: The type's name, as createDrop takes it.
+                    type: string
+            required:
+                - type
+                - title
+                - summary
+                - guide
+            type: object
+        TypePage:
+            properties:
+                items:
+                    items:
+                        $ref: '#/components/schemas/Type'
+                    type: array
+            required:
+                - items
+            type: object
         UploadTicket:
             properties:
                 expiresAt:
@@ -6513,6 +6541,45 @@ paths:
             security:
                 - session: []
             summary: Revoke a token
+    /api/v1/types:
+        get:
+            description: Public. Every type this instance accepts, with a one-line summary and where its guide is. Read the guide of a type before you create or change a drop of it.
+            operationId: listTypes
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/TypePage'
+                    description: Every type.
+            security: []
+            summary: The drop types and their guides
+    /api/v1/types/{type}/guide:
+        get:
+            description: 'Public. Markdown: what the type is, its folder, what is checked, how to make and publish a version, what a version covers and when to back up, rendered with this instance''s limits.'
+            operationId: getTypeGuide
+            parameters:
+                - description: A type from listTypes.
+                  in: path
+                  name: type
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        text/markdown:
+                            schema:
+                                type: string
+                    description: The guide.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No guide for that type.
+            security: []
+            summary: A drop type's guide
     /api/v1/upload-tickets:
         post:
             description: 'For an agent that has built a site on disk and can run a shell: the ticket lets it send the zip itself with uploadWithTicket, rather than writing every file into a tool call. Ask for one only when the site is ready to upload: it expires ten minutes after it is issued and works for one upload. Everything the upload would refuse that does not depend on the zip is checked now: a new drop''s name, retention, visibility and the member''s drop limit, or ownership and type for an existing one, to which the ticket is then bound. For an existing drop retention and visibility are not changed, and are listed in notApplied when given.'

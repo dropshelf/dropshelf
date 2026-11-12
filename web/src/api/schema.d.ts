@@ -1233,6 +1233,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The drop types and their guides
+         * @description Public. Every type this instance accepts, with a one-line summary and where its guide is. Read the guide of a type before you create or change a drop of it.
+         */
+        get: operations["listTypes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/types/{type}/guide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A drop type's guide
+         * @description Public. Markdown: what the type is, its folder, what is checked, how to make and publish a version, what a version covers and when to back up, rendered with this instance's limits.
+         */
+        get: operations["getTypeGuide"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/upload-tickets": {
         parameters: {
             query?: never;
@@ -2382,6 +2422,18 @@ export interface components {
         };
         TransferResult: {
             moved: string[];
+        };
+        Type: {
+            /** @description The path of its guide. */
+            guide: string;
+            /** @description One line on what it is. */
+            summary: string;
+            title: string;
+            /** @description The type's name, as createDrop takes it. */
+            type: string;
+        };
+        TypePage: {
+            items: components["schemas"]["Type"][];
         };
         UploadTicket: {
             /**
@@ -7654,6 +7706,58 @@ export interface operations {
             };
             /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listTypes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every type. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TypePage"];
+                };
+            };
+        };
+    };
+    getTypeGuide: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A type from listTypes. */
+                type: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The guide. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/markdown": string;
+                };
+            };
+            /** @description No guide for that type. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

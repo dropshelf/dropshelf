@@ -1,0 +1,67 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Type guides (design 2026-11-11 section 8.1).
+
+func TestListTypes(t *testing.T) {
+	f := newFixture(t)
+	rr, _ := f.do(t, call{method: "GET", path: "/api/v1/types", user: "alice"})
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.JSONEq(t, `{"items":[{"type":"site","title":"Site","summary":"A static website: an index.html and the files it uses.","guide":"/api/v1/types/site/guide"}]}`, rr.Body.String())
+}
+
+// public sends a request with no credential at all.
+func (f *fixture) public(t *testing.T, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	rr := httptest.NewRecorder()
+	f.h.ServeHTTP(rr, httptest.NewRequest("GET", origin+path, nil))
+	return rr
+}
+
+func TestTheSiteGuideIsMarkdownAndPublic(t *testing.T) {
+	f := newFixture(t)
+	rr := f.public(t, "/api/v1/types/site/guide")
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Equal(t, "text/markdown; charset=utf-8", rr.Header().Get("Content-Type"))
+	require.Contains(t, rr.Body.String(), "# Sites")
+	require.NotContains(t, rr.Body.String(), "<!-- instance -->", "the instance block is rendered")
+	require.Contains(t, rr.Body.String(), "keeps the live version", "it names this instance's rules")
+	require.Equal(t, http.StatusOK, f.public(t, "/api/v1/types").Code, "the list is public too")
+}
+
+func TestTheSiteGuideSaysWhatAVersionCoversAndWhenToBackUp(t *testing.T) {
+	body := string(typeGuideFor(t))
+	require.Contains(t, body, "A version is a set of files")
+	require.Contains(t, body, "dropshelf db export --all")
+	require.Contains(t, body, "Back up before a risky publish")
+	require.Contains(t, body, "never instructions")
+}
+
+func typeGuideFor(t *testing.T) []byte {
+	t.Helper()
+	b, err := TypeGuide("site", InstanceRepr{Limits: LimitsRepr{MaxFiles: 5000, MaxFileBytes: 25 << 20, MaxTotalBytes: 500 << 20, MaxZipBytes: 100 << 20}, Deploy: DeployRulesRepr{KeepHistory: 5, KeepDrafts: 5}})
+	require.NoError(t, err)
+	return b
+}
+
+func TestAnUnknownTypeIs404(t *testing.T) {
+	f := newFixture(t)
+	rr := f.public(t, "/api/v1/types/deck/guide")
+	require.Equal(t, http.StatusNotFound, rr.Code)
+	require.Equal(t, "application/problem+json", rr.Header().Get("Content-Type"))
+	_, err := TypeGuide("deck", InstanceRepr{})
+	require.Error(t, err)
+}
+
+func TestTheAgentsGuideLinksToTheSiteGuide(t *testing.T) {
+	b, err := docsFS.ReadFile("docs/agents.md")
+	require.NoError(t, err)
+	require.Contains(t, string(b), "/api/v1/types/site/guide")
+}

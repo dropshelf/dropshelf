@@ -13,6 +13,10 @@ dropshelf hosts drops for one organisation. A drop is a static site a member pub
 
 Every error is `application/problem+json` with `status` and `title`, plus a `detail` whenever there is something you can change. Read `detail` first.
 
+## Read the type's guide first
+
+Each kind of drop has a guide: `GET /api/v1/types` lists the types, and a site's is at `$DROPSHELF_URL/api/v1/types/site/guide` (over MCP, `get_type_guide`). It says what the folder holds, what is checked, how to make a version from only the files that changed, when a draft may be published and what to do when it may not, what a version covers, and when to back up the drop's data before publishing. Read it before you create or change a drop. Both routes are public.
+
 ## Deploy a folder
 
 1. Build the site so that `index.html` is at the top of the output folder.
@@ -69,7 +73,7 @@ curl -sS -X POST "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys/$DEPLOY_ID/pub
 
 The answer is the drop with `currentDeploy` now that version. A `410` means the version's files have been purged: the instance keeps a fixed number of versions per drop, `deploy.keepHistory` in `GET /api/v1/instance`.
 
-Publishing never changes a drop's data: its documents and files belong to the drop, not to a version. Before publishing a version that reads documents in a different shape, or rolling back past one, follow "Changing the shape of your documents" in the platform guide.
+Publishing never changes a drop's data: its documents and assets belong to the drop, not to a version. The site guide's "What a version covers" and "Back up before a risky publish" say what that means and what to do first.
 
 ## Likes, comments and bookmarks
 
