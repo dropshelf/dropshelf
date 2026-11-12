@@ -47,7 +47,7 @@ func (a *app) assets(args []string) error {
 		rows = append(rows, []string{x.ID, x.Name, x.Type, fmt.Sprint(x.Size), x.CreatedBy, ago(a.env.Now(), x.CreatedAt)})
 	}
 	if list == nil {
-		list = []client.Asset{}
+		list = []client.DropAsset{}
 	}
 	text := table([]string{"ID", "NAME", "TYPE", "SIZE", "BY", "AGE"}, rows)
 	if usage != nil {
@@ -57,7 +57,7 @@ func (a *app) assets(args []string) error {
 }
 
 // assetSource is the client, the drop's address and its assets.
-func (a *app) assetSource() (*client.Client, string, []client.Asset, error) {
+func (a *app) assetSource() (*client.Client, string, []client.DropAsset, error) {
 	c, slug, err := a.dbClient()
 	if err != nil {
 		return nil, "", nil, err
@@ -73,7 +73,7 @@ func (a *app) assetSource() (*client.Client, string, []client.Asset, error) {
 // saveAsset writes one asset's bytes, from the drop's own host, to path: into a temporary file beside
 // it first, so a failed download leaves nothing behind. With replace false, an existing path is kept
 // and the save fails.
-func (a *app) saveAsset(c *client.Client, dropURL string, x client.Asset, path string, replace bool) error {
+func (a *app) saveAsset(c *client.Client, dropURL string, x client.DropAsset, path string, replace bool) error {
 	if !replace {
 		if _, err := os.Lstat(path); err == nil {
 			return failure("%s already exists; name another path with -o", path)

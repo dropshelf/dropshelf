@@ -222,7 +222,7 @@ func (a *app) pull(args []string) error {
 	}
 	// Nothing was published since the folder's base was started: a base that is the live version,
 	// or the folder's own draft built on it, which stays its base.
-	if l.Base == live.ID || (bv != nil && bv.Root == live.ID) {
+	if l.Base == live.ID || (bv != nil && client.Val(bv.Root) == live.ID) {
 		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, "Already up to date: nothing was published since this folder's base (v"+strconv.Itoa(live.Version)+" is live).")
 	}
 	// The root's file list: base.json when the base is or was live, else the root's, from the server.
@@ -230,8 +230,8 @@ func (a *app) pull(args []string) error {
 	switch {
 	case bv != nil && (bv.Status == "live" || bv.Status == "superseded"):
 		root = base
-	case bv != nil && bv.Root != "":
-		if root, err = c.VersionFiles(a.ctx, l.Slug, bv.Root); err != nil {
+	case bv != nil && client.Val(bv.Root) != "":
+		if root, err = c.VersionFiles(a.ctx, l.Slug, *bv.Root); err != nil {
 			var p *client.Problem
 			if !errors.As(err, &p) || (p.Status != 404 && p.Status != 410) {
 				return err

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 // FileRef is one file of a version: its hash and size.
@@ -19,84 +18,6 @@ type FileRef struct {
 
 // FileList is a version's files by path.
 type FileList map[string]FileRef
-
-// Person is who made a version.
-type Person struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	Name  string `json:"name"`
-}
-
-// Display is a person as a line names them.
-func (p Person) Display() string {
-	if p.Name != "" {
-		return p.Name
-	}
-	return p.Email
-}
-
-// LiveVersion is the live version a refusal names.
-type LiveVersion struct {
-	Deploy  string    `json:"deploy"`
-	Version int       `json:"version"`
-	By      string    `json:"by"`
-	At      time.Time `json:"at"`
-	Note    string    `json:"note,omitempty"`
-}
-
-// Change is one path published since a version was started.
-type Change struct {
-	Path   string `json:"path"`
-	Change string `json:"change"`
-}
-
-// Refusal is a publish refused because something was published since (design 2026-11-11 6.6).
-type Refusal struct {
-	Live     LiveVersion `json:"live"`
-	Root     string      `json:"root,omitempty"`
-	Changed  []Change    `json:"changed"`
-	Yours    []string    `json:"yours"`
-	RootGone bool        `json:"rootGone,omitempty"`
-}
-
-// Version is one version of a drop as the versions list shows it.
-type Version struct {
-	ID          string     `json:"id"`
-	Version     int        `json:"version"`
-	Status      string     `json:"status"`
-	Note        string     `json:"note,omitempty"`
-	Base        string     `json:"base,omitempty"`
-	Root        string     `json:"root,omitempty"`
-	Publishable bool       `json:"publishable"`
-	Live        bool       `json:"live"`
-	Purged      bool       `json:"purged"`
-	CreatedAt   time.Time  `json:"createdAt"`
-	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
-	CreatedBy   Person     `json:"createdBy"`
-	PreviewURL  string     `json:"previewUrl,omitempty"`
-	FileCount   int        `json:"fileCount"`
-	TotalBytes  int64      `json:"totalBytes"`
-	Error       string     `json:"error,omitempty"`
-	Held        *Refusal   `json:"held,omitempty"`
-}
-
-// Drop is a drop as the CLI needs it.
-type Drop struct {
-	Slug          string     `json:"slug"`
-	Type          string     `json:"type"`
-	URL           string     `json:"url"`
-	Name          string     `json:"name,omitempty"`
-	Description   string     `json:"description,omitempty"`
-	Owner         Person     `json:"owner"`
-	Visibility    string     `json:"visibility"`
-	Retention     string     `json:"retention"`
-	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	CurrentDeploy *struct {
-		ID      string `json:"id"`
-		Version int    `json:"version"`
-	} `json:"currentDeploy,omitempty"`
-}
 
 func dropPath(slug string) string { return "/api/v1/drops/" + url.PathEscape(slug) }
 
@@ -118,15 +39,6 @@ func (c *Client) Versions(ctx context.Context, slug string) ([]Version, error) {
 		return nil, err
 	}
 	return page.Items, nil
-}
-
-// VersionFile is one file of a version as its listing shows it.
-type VersionFile struct {
-	Path        string `json:"path"`
-	Size        int64  `json:"size"`
-	SHA256      string `json:"sha256"`
-	ContentType string `json:"contentType"`
-	Reserved    bool   `json:"reserved,omitempty"`
 }
 
 // VersionFileList lists a version's files with their content types.
@@ -274,14 +186,6 @@ func (c *Client) SlugSuggestions(ctx context.Context, slug string) ([]string, er
 		return nil, err
 	}
 	return a.Suggestions, nil
-}
-
-// Type is a drop type the instance accepts.
-type Type struct {
-	Type    string `json:"type"`
-	Title   string `json:"title"`
-	Summary string `json:"summary"`
-	Guide   string `json:"guide"`
 }
 
 // Types lists the instance's drop types.

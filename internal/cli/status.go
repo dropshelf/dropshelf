@@ -48,7 +48,7 @@ func published(versions []client.Version, baseID string) (base, live *client.Ver
 	if base == nil || live == nil || base.Live {
 		return base, nil
 	}
-	root := base.Root
+	root := client.Val(base.Root)
 	if root == "" && base.Status == "superseded" {
 		root = base.ID
 	}
@@ -127,10 +127,10 @@ func (a *app) status(args []string) error {
 		if live.FinishedAt != nil {
 			at = *live.FinishedAt
 		}
-		out["publishedSince"] = map[string]any{"id": live.ID, "version": live.Version, "by": live.CreatedBy.Display(), "at": at, "note": live.Note}
+		out["publishedSince"] = map[string]any{"id": live.ID, "version": live.Version, "by": live.CreatedBy.Display(), "at": at, "note": client.Val(live.Note)}
 		fmt.Fprintf(&b, "Published since: v%d by %s, %s", live.Version, live.CreatedBy.Display(), ago(a.env.Now(), at))
-		if live.Note != "" {
-			fmt.Fprintf(&b, ": %q", live.Note)
+		if note := client.Val(live.Note); note != "" {
+			fmt.Fprintf(&b, ": %q", note)
 		}
 		b.WriteString(". Pull before publishing.\n")
 	}

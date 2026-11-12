@@ -60,6 +60,10 @@ jobs:
       # checked-in copy moved.
       - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
         run: make mcp-check
+      # Regenerates the CLI client's types from api/openapi.yaml and fails if the checked-in copy
+      # moved, so a response the server changes is a compile error in the CLI.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make client-types-check
       - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
         run: make chart-lint
 

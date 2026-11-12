@@ -108,7 +108,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check chart-lint chart-install \
+.PHONY: build test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -209,7 +209,7 @@ vulncheck:
 # Regenerates the checked-in document from the route table. A test fails when the two disagree.
 openapi:
 	$(GO) run ./internal/api/openapigen > api/openapi.yaml
-	@echo "api/openapi.yaml regenerated; run make web-api-types to carry it into the dashboard's types."
+	@echo "api/openapi.yaml regenerated; run make web-api-types and make client-types to carry it into the dashboard's and the CLI's types."
 
 # The drift gate: regenerate, then fail if the checked-in copy moved. A test already fails when the
 # document and the route table disagree, so this catches the other half, a generator change nobody
@@ -225,6 +225,17 @@ mcp:
 # The drift gate for api/mcp.json, like openapi-check: regenerate, then fail if the copy moved.
 mcp-check: mcp
 	git diff --exit-code -- api/mcp.json
+
+# The CLI client's API types, generated from api/openapi.yaml, so a response the server changes is a
+# compile error in the CLI rather than a field it quietly stops reading. Problem is left out: the
+# client's own error type carries the problem's extension members. Run it after make openapi.
+client-types:
+	$(GO) run ./internal/client/clientgen -skip Problem api/openapi.yaml > internal/client/types.gen.go
+
+# The drift gate for the file above, the CLI's half of openapi-check, as web-api-types-check is the
+# dashboard's.
+client-types-check: client-types
+	git diff --exit-code -- internal/client/types.gen.go
 
 # helm lint is the chart's syntax and schema check. The values it renders with are the defaults, so
 # a default that does not render fails here. charts/render_test.go then asserts the spec 13.2 values

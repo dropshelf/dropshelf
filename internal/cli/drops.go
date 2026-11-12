@@ -105,8 +105,8 @@ func (a *app) get(args []string) error {
 	}
 	text := fmt.Sprintf("%s (%s)\nAddress:    %s\nOwner:      %s\nVisibility: %s\nRetention:  %s\nLive:       %s\n",
 		d.Slug, d.Type, d.URL, d.Owner.Display(), d.Visibility, d.Retention, live)
-	if d.Name != "" {
-		text += "Name:       " + d.Name + "\n"
+	if name := client.Val(d.Name); name != "" {
+		text += "Name:       " + name + "\n"
 	}
 	return a.out(d, text)
 }
@@ -136,12 +136,12 @@ func (a *app) versions(args []string) error {
 		switch {
 		case v.Live:
 			can = "live"
-		case v.Publishable:
+		case client.Val(v.Publishable):
 			can = "yes"
 		case v.Status == "ready":
 			can = "pull first"
 		}
-		rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), versionWord(v), v.CreatedBy.Display(), ago(a.env.Now(), v.CreatedAt), can, v.Note})
+		rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), versionWord(v), v.CreatedBy.Display(), ago(a.env.Now(), v.CreatedAt), can, client.Val(v.Note)})
 	}
 	if vs == nil {
 		vs = []client.Version{}
@@ -193,10 +193,10 @@ func (a *app) open(args []string) error {
 		if err != nil {
 			return err
 		}
-		if v.PreviewURL == "" {
+		if client.Val(v.PreviewURL) == "" {
 			return failure("v%d has no preview address", v.Version)
 		}
-		u = v.PreviewURL
+		u = *v.PreviewURL
 	}
 	if a.env.OpenBrowser != nil {
 		if err := a.env.OpenBrowser(u); err != nil {

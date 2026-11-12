@@ -140,14 +140,6 @@ func ProblemOf(res *http.Response) *Problem {
 	return p
 }
 
-// Me is the member a credential belongs to.
-type Me struct {
-	ID    string `json:"id"`
-	Email string `json:"email"`
-	Name  string `json:"name"`
-	Admin bool   `json:"admin"`
-}
-
 // Me reads the member the client signs in as.
 func (c *Client) Me(ctx context.Context) (*Me, error) {
 	var m Me

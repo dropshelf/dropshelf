@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -11,38 +10,8 @@ import (
 
 // Making a version from changes (design 2026-11-11 section 6.3): plan, send, commit.
 
-// PlanFile is one changed path: content inline, or its sha256 and size. A nil *PlanFile removes it.
-type PlanFile struct {
-	Content  *string `json:"content,omitempty"`
-	Encoding string  `json:"encoding,omitempty"`
-	SHA256   string  `json:"sha256,omitempty"`
-	Size     int64   `json:"size,omitempty"`
-}
-
-// PlanBody is a plan. Type, Slug, Name, Visibility and Retention apply to a new drop only.
-type PlanBody struct {
-	Type       string               `json:"type,omitempty"`
-	Slug       string               `json:"slug,omitempty"`
-	Name       *string              `json:"name,omitempty"`
-	Visibility string               `json:"visibility,omitempty"`
-	Retention  string               `json:"retention,omitempty"`
-	Base       string               `json:"base,omitempty"`
-	Note       string               `json:"note,omitempty"`
-	Publish    *bool                `json:"publish,omitempty"`
-	Changes    map[string]*PlanFile `json:"changes"`
-}
-
-// PlanAnswer is an open plan, or Unchanged when the changes leave the base as it is.
-type PlanAnswer struct {
-	Deploy    string    `json:"deploy"`
-	Slug      string    `json:"slug"`
-	Need      []string  `json:"need"`
-	ExpiresAt time.Time `json:"expiresAt"`
-	Unchanged bool      `json:"unchanged"`
-}
-
 // Plan plans a version of slug, or of a new drop when slug is "".
-func (c *Client) Plan(ctx context.Context, slug string, body PlanBody) (*PlanAnswer, error) {
+func (c *Client) Plan(ctx context.Context, slug string, body Plan) (*PlanAnswer, error) {
 	path := "/api/v1/drops"
 	if slug != "" {
 		path = dropPath(slug) + "/deploys"
@@ -84,17 +53,6 @@ func (c *Client) SendZip(ctx context.Context, deployID string, body io.Reader, s
 
 func (c *Client) requestSized(ctx context.Context, method, path string, body io.Reader, size int64, contentType string) (*http.Response, error) {
 	return c.request(ctx, method, path, body, contentType, size)
-}
-
-// Deploy is a version as getDeploy answers it.
-type Deploy struct {
-	ID      string   `json:"id"`
-	Version int      `json:"version"`
-	Status  string   `json:"status"`
-	Error   string   `json:"error,omitempty"`
-	Note    string   `json:"note,omitempty"`
-	Held    *Refusal `json:"held,omitempty"`
-	Drop    *Drop    `json:"drop,omitempty"`
 }
 
 // Commit makes the version a plan describes; it runs in the background.
@@ -156,12 +114,12 @@ func (c *Client) Publish(ctx context.Context, slug, deployID string, force bool)
 }
 
 // RefusalOf is the refusal a 409 "Live version moved on" carries, or nil.
-func RefusalOf(err error) *Refusal {
+func RefusalOf(err error) *LiveMoved {
 	p, ok := err.(*Problem)
 	if !ok || p.Status != http.StatusConflict {
 		return nil
 	}
-	var r Refusal
+	var r LiveMoved
 	if !p.Field("live", &r.Live) {
 		return nil
 	}
@@ -171,6 +129,3 @@ func RefusalOf(err error) *Refusal {
 	p.Field("rootGone", &r.RootGone)
 	return &r
 }
-
-// String is a version as a line names it.
-func (d *Deploy) String() string { return fmt.Sprintf("v%d", d.Version) }

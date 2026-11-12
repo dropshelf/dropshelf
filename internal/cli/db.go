@@ -96,8 +96,8 @@ func (a *app) dbUsage(args []string) error {
 		rows = append(rows, []string{col.Name, fmt.Sprint(col.Docs), fmt.Sprint(col.Bytes)})
 	}
 	text := table([]string{"COLLECTION", "DOCS", "BYTES"}, rows) + fmt.Sprintf("In all: %d documents, %d bytes.\n", d.Docs, d.Bytes)
-	if max, ok := d.Limits["maxDocsPerDrop"]; ok {
-		text += fmt.Sprintf("Limits: %v documents, %v bytes per drop.\n", max, d.Limits["maxBytesPerDrop"])
+	if d.Limits.MaxDocsPerDrop > 0 {
+		text += fmt.Sprintf("Limits: %d documents, %d bytes per drop.\n", d.Limits.MaxDocsPerDrop, d.Limits.MaxBytesPerDrop)
 	}
 	return a.out(d, text)
 }
@@ -180,10 +180,10 @@ func (a *app) dbFind(args []string) error {
 			return err
 		}
 		docs = append(docs, p.Items...)
-		if !*all || p.NextCursor == "" {
+		if !*all || client.Val(p.NextCursor) == "" {
 			break
 		}
-		cursor = p.NextCursor
+		cursor = *p.NextCursor
 	}
 	return a.printDocs(docs)
 }
@@ -217,13 +217,13 @@ func (a *app) dbGet(args []string) error {
 }
 
 // importReport prints a report and answers the exit it calls for.
-func (a *app) importReport(coll string, r *client.ImportReport) error {
+func (a *app) importReport(coll string, r *client.ImportResult) error {
 	return a.importReportTo(coll, r, true)
 }
 
 // importReportTo prints a report (to stdout when final, else to stderr, so --json output is one
 // value per collection) and answers the exit it calls for.
-func (a *app) importReportTo(coll string, r *client.ImportReport, final bool) error {
+func (a *app) importReportTo(coll string, r *client.ImportResult, final bool) error {
 	verb := "would be"
 	if r.Applied {
 		verb = "were"
@@ -234,7 +234,7 @@ func (a *app) importReportTo(coll string, r *client.ImportReport, final bool) er
 		text += fmt.Sprintf("\n  line %d: %s", e.Line, e.Reason)
 	}
 	for _, c := range r.Conflicts {
-		text += "\n  conflict: " + string(c)
+		text += fmt.Sprintf("\n  conflict: %s, read at rev %d, now rev %d", c.ID, c.Read, c.Stored)
 	}
 	if final {
 		if err := a.out(r, text); err != nil {
@@ -249,7 +249,7 @@ func (a *app) importReportTo(coll string, r *client.ImportReport, final bool) er
 	case 422:
 		return failure("%s: invalid lines; nothing was written", coll)
 	case 507:
-		return &exitError{code: ExitLimit, msg: fmt.Sprintf("%s: over the drop's %s limit; nothing was written", coll, r.Quota)}
+		return &exitError{code: ExitLimit, msg: fmt.Sprintf("%s: over the drop's %s limit; nothing was written", coll, client.Val(r.Quota))}
 	}
 	return nil
 }
@@ -474,7 +474,7 @@ func (a *app) dbRm(args []string) error {
 	if err != nil {
 		return err
 	}
-	var r *client.DeleteReport
+	var r *client.DeleteResult
 	if *from != "" {
 		path := *from
 		if !filepath.IsAbs(path) {
@@ -484,12 +484,12 @@ func (a *app) dbRm(args []string) error {
 		if err != nil {
 			return err
 		}
-		var docs []client.DocRef
+		var docs []client.DeleteDocumentsDocuments
 		for i, line := range bytes.Split(b, []byte("\n")) {
 			if len(bytes.TrimSpace(line)) == 0 {
 				continue
 			}
-			var d client.DocRef
+			var d client.DeleteDocumentsDocuments
 			if err := json.Unmarshal(line, &d); err != nil || d.ID == "" {
 				return usage("line %d of %s names no document id", i+1, *from)
 			}

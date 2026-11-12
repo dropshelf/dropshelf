@@ -11,25 +11,9 @@ import (
 	"path"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // A drop's documents (design 2026-10-04, drop data migration) and uploaded assets.
-
-// CollectionStat is one collection's usage.
-type CollectionStat struct {
-	Name  string `json:"name"`
-	Docs  int    `json:"docs"`
-	Bytes int64  `json:"bytes"`
-}
-
-// DropDB is a drop's database usage against its limits.
-type DropDB struct {
-	Docs        int              `json:"docs"`
-	Bytes       int64            `json:"bytes"`
-	Limits      map[string]any   `json:"limits"`
-	Collections []CollectionStat `json:"collections"`
-}
 
 func dbPath(slug string) string { return dropPath(slug) + "/db" }
 
@@ -44,14 +28,8 @@ func (c *Client) DB(ctx context.Context, slug string) (*DropDB, error) {
 	return &d, nil
 }
 
-// DocPage is a page of documents.
-type DocPage struct {
-	Items      []json.RawMessage `json:"items"`
-	NextCursor string            `json:"nextCursor"`
-}
-
 // Docs reads a page of a collection: where filters as field:op:value, an order, a limit and a cursor.
-func (c *Client) Docs(ctx context.Context, slug, coll string, where []string, orderBy string, desc bool, limit int, cursor string) (*DocPage, error) {
+func (c *Client) Docs(ctx context.Context, slug, coll string, where []string, orderBy string, desc bool, limit int, cursor string) (*DocumentPage, error) {
 	q := url.Values{}
 	for _, w := range where {
 		q.Add("where", w)
@@ -72,7 +50,7 @@ func (c *Client) Docs(ctx context.Context, slug, coll string, where []string, or
 	if len(q) > 0 {
 		path += "?" + q.Encode()
 	}
-	var p DocPage
+	var p DocumentPage
 	if err := c.Do(ctx, http.MethodGet, path, nil, "", &p); err != nil {
 		return nil, err
 	}
@@ -84,29 +62,8 @@ func (c *Client) Export(ctx context.Context, slug, coll string) (io.ReadCloser, 
 	return c.stream(ctx, collPath(slug, coll)+"/export")
 }
 
-// ImportReport is what an import answers, applied or not.
-type ImportReport struct {
-	DryRun         bool              `json:"dryRun"`
-	Applied        bool              `json:"applied"`
-	Created        int               `json:"created"`
-	Recreated      int               `json:"recreated"`
-	Replaced       int               `json:"replaced"`
-	Unchanged      int               `json:"unchanged"`
-	AuthoredByYou  int               `json:"authoredByYou"`
-	Conflicts      []json.RawMessage `json:"conflicts"`
-	ConflictsTotal int               `json:"conflictsTotal"`
-	Errors         []struct {
-		Line   int    `json:"line"`
-		Reason string `json:"reason"`
-	} `json:"errors"`
-	ErrorsTotal int    `json:"errorsTotal"`
-	Quota       string `json:"quota,omitempty"`
-	// Status is the HTTP status the report came with: 200, 409, 422 or 507.
-	Status int `json:"-"`
-}
-
 // Import sends JSON Lines into a collection; a 409, 422 or 507 report is answered, not an error.
-func (c *Client) Import(ctx context.Context, slug, coll string, body []byte, dryRun, force bool) (*ImportReport, error) {
+func (c *Client) Import(ctx context.Context, slug, coll string, body []byte, dryRun, force bool) (*ImportResult, error) {
 	q := url.Values{}
 	if dryRun {
 		q.Set("dryRun", "true")
@@ -125,7 +82,7 @@ func (c *Client) Import(ctx context.Context, slug, coll string, body []byte, dry
 	defer func() { _ = res.Body.Close() }()
 	switch res.StatusCode {
 	case http.StatusOK, http.StatusConflict, http.StatusUnprocessableEntity, http.StatusInsufficientStorage:
-		var r ImportReport
+		var r ImportResult
 		b, _ := io.ReadAll(res.Body)
 		if err := json.Unmarshal(b, &r); err != nil {
 			return nil, ProblemOf(&http.Response{StatusCode: res.StatusCode, Body: io.NopCloser(bytes.NewReader(b))})
@@ -136,22 +93,8 @@ func (c *Client) Import(ctx context.Context, slug, coll string, body []byte, dry
 	return nil, ProblemOf(res)
 }
 
-// DeleteReport is what a delete answers.
-type DeleteReport struct {
-	Deleted   int               `json:"deleted"`
-	Missing   []string          `json:"missing"`
-	Conflicts []json.RawMessage `json:"conflicts"`
-	Status    int               `json:"-"`
-}
-
-// DocRef is a document named with the rev it was read with.
-type DocRef struct {
-	ID  string `json:"id"`
-	Rev int64  `json:"rev,omitempty"`
-}
-
 // DeleteDocs deletes documents by id, or with the revs they were read with; a 409 report is answered.
-func (c *Client) DeleteDocs(ctx context.Context, slug, coll string, ids []string, docs []DocRef, force bool) (*DeleteReport, error) {
+func (c *Client) DeleteDocs(ctx context.Context, slug, coll string, ids []string, docs []DeleteDocumentsDocuments, force bool) (*DeleteResult, error) {
 	body := map[string]any{}
 	if docs != nil {
 		body["documents"] = docs
@@ -169,7 +112,7 @@ func (c *Client) DeleteDocs(ctx context.Context, slug, coll string, ids []string
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusOK || res.StatusCode == http.StatusConflict {
-		var r DeleteReport
+		var r DeleteResult
 		if err := json.NewDecoder(res.Body).Decode(&r); err != nil {
 			return nil, err
 		}
@@ -184,28 +127,10 @@ func (c *Client) Wipe(ctx context.Context, slug, coll string) error {
 	return c.Do(ctx, http.MethodDelete, collPath(slug, coll), nil, "", nil)
 }
 
-// Asset is one uploaded asset of a drop.
-type Asset struct {
-	ID        string    `json:"id"`
-	URL       string    `json:"url"`
-	Name      string    `json:"name"`
-	Type      string    `json:"type"`
-	Size      int64     `json:"size"`
-	CreatedBy string    `json:"createdBy"`
-	CreatedAt time.Time `json:"createdAt"`
-}
-
-// AssetUsage is a drop's assets against its caps.
-type AssetUsage struct {
-	UsedBytes    int64 `json:"usedBytes"`
-	MaxBytes     int64 `json:"maxBytes"`
-	MaxFileBytes int64 `json:"maxFileBytes"`
-}
-
 // Assets lists every uploaded asset of a drop, page after page, and its usage.
-func (c *Client) Assets(ctx context.Context, slug string) ([]Asset, *AssetUsage, error) {
-	var all []Asset
-	var usage *AssetUsage
+func (c *Client) Assets(ctx context.Context, slug string) ([]DropAsset, *DropAssetPageUsage, error) {
+	var all []DropAsset
+	var usage *DropAssetPageUsage
 	after := ""
 	for {
 		path := dropPath(slug) + "/assets?limit=100"
@@ -213,9 +138,9 @@ func (c *Client) Assets(ctx context.Context, slug string) ([]Asset, *AssetUsage,
 			path += "&after=" + url.QueryEscape(after)
 		}
 		var page struct {
-			Items []Asset     `json:"items"`
-			Next  *string     `json:"next"`
-			Usage *AssetUsage `json:"usage"`
+			Items []DropAsset         `json:"items"`
+			Next  *string             `json:"next"`
+			Usage *DropAssetPageUsage `json:"usage"`
 		}
 		if err := c.Do(ctx, http.MethodGet, path, nil, "", &page); err != nil {
 			return nil, nil, err

@@ -122,9 +122,9 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return a.out(map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base, "leftOut": tree.Skipped}, "Nothing changed since the folder's base; nothing was pushed.")
 	}
 
-	body := client.PlanBody{Note: o.note, Changes: map[string]*client.PlanFile{}}
+	body := client.Plan{Note: client.NonZero(o.note), Changes: map[string]*client.PlanFile{}}
 	if l != nil {
-		body.Base = l.Base
+		body.Base = client.NonZero(l.Base)
 		if o.publish {
 			t := true
 			body.Publish = &t
@@ -218,7 +218,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		if final.Status == "planned" {
 			return failure("a file the version was to copy is no longer kept; push again")
 		}
-		return failure("the version was refused: %s", final.Error)
+		return failure("the version was refused: %s", client.Val(final.Error))
 	case "live":
 		url := plan.Slug
 		if final.Drop != nil && final.Drop.URL != "" {
@@ -243,7 +243,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 }
 
 // newDropFields fills in what a first push needs to create the drop.
-func (a *app) newDropFields(body *client.PlanBody, o pushOpts) error {
+func (a *app) newDropFields(body *client.Plan, o pushOpts) error {
 	typ := o.typ
 	if typ == "" {
 		_, err := os.Stat(filepath.Join(a.env.Dir, "index.html"))
@@ -257,7 +257,8 @@ func (a *app) newDropFields(body *client.PlanBody, o pushOpts) error {
 		}
 		typ = "site"
 	}
-	body.Type, body.Slug, body.Visibility, body.Retention = typ, o.slug, o.visibility, o.retention
+	body.Type, body.Slug = client.NonZero(typ), client.NonZero(o.slug)
+	body.Visibility, body.Retention = client.NonZero(o.visibility), client.NonZero(o.retention)
 	if o.name != "" {
 		body.Name = &o.name
 	}
@@ -269,13 +270,13 @@ func (a *app) newDropFields(body *client.PlanBody, o pushOpts) error {
 }
 
 // addChanges puts every added and modified file in the plan, inline or by hash, and every removal.
-func (a *app) addChanges(body *client.PlanBody, d Diff, files FileList) error {
+func (a *app) addChanges(body *client.Plan, d Diff, files FileList) error {
 	changed := append(append([]string{}, d.Added...), d.Modified...)
 	sort.Strings(changed)
 	var inline int64
 	for _, p := range changed {
 		ref := files[p]
-		f := &client.PlanFile{SHA256: ref.SHA256, Size: ref.Size}
+		f := &client.PlanFile{SHA256: client.Ptr(ref.SHA256), Size: client.Ptr(ref.Size)}
 		if ref.Size <= inlineFileMax && inline+ref.Size <= inlineTotal {
 			// The budget is what the plan carries, JSON-encoded, which is what the API's body cap
 			// counts.
@@ -290,11 +291,11 @@ func (a *app) addChanges(body *client.PlanBody, d Diff, files FileList) error {
 					body.Changes[p] = f
 					continue
 				}
-				f = &client.PlanFile{Content: &s, SHA256: ref.SHA256, Size: ref.Size}
+				f = &client.PlanFile{Content: &s, SHA256: client.Ptr(ref.SHA256), Size: client.Ptr(ref.Size)}
 				inline += int64(len(enc))
 			} else if int64(len(b)) == ref.Size && ref.Size <= inlineFileMax/4 {
 				s := base64.StdEncoding.EncodeToString(b)
-				f = &client.PlanFile{Content: &s, Encoding: "base64", SHA256: ref.SHA256, Size: ref.Size}
+				f = &client.PlanFile{Content: &s, Encoding: client.Ptr("base64"), SHA256: client.Ptr(ref.SHA256), Size: client.Ptr(ref.Size)}
 				inline += int64(len(s))
 			}
 		}
@@ -456,14 +457,14 @@ func (a *app) publishedSinceLine(live *client.Version) string {
 		at = *live.FinishedAt
 	}
 	s := fmt.Sprintf("v%d was published since this folder's base, by %s, %s", live.Version, live.CreatedBy.Display(), ago(a.env.Now(), at))
-	if live.Note != "" {
-		s += fmt.Sprintf(": %q", live.Note)
+	if note := client.Val(live.Note); note != "" {
+		s += fmt.Sprintf(": %q", note)
 	}
 	return s + "."
 }
 
 // refusalLines is a refused publish as sentences: who, when, the note and the files that changed.
-func (a *app) refusalLines(c *client.Client, slug string, r *client.Refusal) string {
+func (a *app) refusalLines(c *client.Client, slug string, r *client.LiveMoved) string {
 	// The refusal names the publisher by member id; the versions list has their name.
 	by := r.Live.By
 	if vs, err := c.Versions(a.ctx, slug); err == nil {
@@ -474,11 +475,11 @@ func (a *app) refusalLines(c *client.Client, slug string, r *client.Refusal) str
 		}
 	}
 	s := fmt.Sprintf("v%d was published since by %s, %s", r.Live.Version, by, ago(a.env.Now(), r.Live.At))
-	if r.Live.Note != "" {
-		s += fmt.Sprintf(": %q", r.Live.Note)
+	if note := client.Val(r.Live.Note); note != "" {
+		s += fmt.Sprintf(": %q", note)
 	}
 	s += "."
-	if r.RootGone {
+	if client.Val(r.RootGone) {
 		return s + " The version this one was started from is no longer kept, so the files that changed cannot be listed."
 	}
 	var paths []string
@@ -499,7 +500,7 @@ func (a *app) previewOf(c *client.Client, slug, id string) string {
 	}
 	for _, v := range vs {
 		if v.ID == id {
-			return v.PreviewURL
+			return client.Val(v.PreviewURL)
 		}
 	}
 	return ""

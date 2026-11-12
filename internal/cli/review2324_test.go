@@ -103,7 +103,7 @@ func TestInlineBudgetCountsTheEncodedBytes(t *testing.T) {
 		write(t, e.dir, map[string]string{p: page})
 		files[p] = ref(page)
 	}
-	body := client.PlanBody{Changes: map[string]*client.PlanFile{}}
+	body := client.Plan{Changes: map[string]*client.PlanFile{}}
 	require.NoError(t, a.addChanges(&body, Compare(nil, files), files))
 	raw, err := client.Encode(body)
 	require.NoError(t, err)
