@@ -1,7 +1,8 @@
 name: nightly
 
-# Two jobs: spec 15's load test, and the browser suite in Firefox. Pull requests run the browser
-# suite in Chromium only, so a difference between the two browsers is found here, within a day.
+# Three jobs: spec 15's load test, the browser suite in Firefox, and the vulnerability scan. Pull
+# requests run the browser suite in Chromium only, so a difference between the two browsers is found
+# here, within a day.
 #
 # Spec 15's load test, nightly, as a regression guard. It is not part of ci.yml because it measures,
 # so it runs on its own, on a schedule, where a regression shows up as a failed threshold rather than
@@ -88,3 +89,19 @@ jobs:
             compose.log
       - if: always()
         run: make compose-down
+
+  # ci.yml's vulncheck job, on a schedule. ci.yml scans only when something is pushed, and the
+  # vulnerability database changes when nothing here does: an advisory published on a quiet day would
+  # otherwise wait for the next push to be seen. Same target, same toolchain, so a red run here is the
+  # same finding ci.yml would report, and the fix is the same (raise the module, or go.mod's toolchain
+  # directive and the Dockerfile together).
+  vulncheck:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make vulncheck
