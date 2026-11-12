@@ -54,9 +54,9 @@ func TestGetOneDocument(t *testing.T) {
 	require.Equal(t, `{"choice":"tacos","id":"b2","rev":3}`+"\n", e.out.String())
 	sawWhere := false
 	for _, u := range s.SawURLs() {
-		sawWhere = sawWhere || strings.Contains(u, "where=id%3Aeq%3Ab2")
+		sawWhere = sawWhere || strings.Contains(u, "where=id%3Aeq%3A%22b2%22")
 	}
-	require.True(t, sawWhere, "the fake saw where=id:eq:b2")
+	require.True(t, sawWhere, `the fake saw where=id:eq:"b2"`)
 	require.Equal(t, ExitFailure, e.run("db", "get", "ballots", "nope", "-d", "votes"))
 }
 

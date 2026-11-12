@@ -2,7 +2,6 @@ package cli
 
 import (
 	"archive/zip"
-	"bufio"
 	"bytes"
 	"encoding/base64"
 	"errors"
@@ -248,7 +247,7 @@ func (a *app) newDropFields(body *client.PlanBody, o pushOpts) error {
 			return usage("this folder is not linked to a drop; to create one, name its type: dropshelf push --type site")
 		}
 		_, _ = fmt.Fprint(a.env.Stderr, "This folder is not linked to a drop. Create a new site from it? [y/N] ")
-		answer, _ := bufio.NewReader(a.env.Stdin).ReadString('\n')
+		answer, _ := a.input().ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(answer)); a != "y" && a != "yes" {
 			return usage("nothing was pushed; dropshelf push --type site creates the drop")
 		}

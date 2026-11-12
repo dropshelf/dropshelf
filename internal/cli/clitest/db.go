@@ -97,7 +97,19 @@ func (s *Server) routeDB() {
 			keep := true
 			for _, wh := range r.URL.Query()["where"] {
 				parts := strings.SplitN(wh, ":", 3)
-				if len(parts) == 3 && parts[1] == "eq" && fmt.Sprint(d[parts[0]]) != parts[2] {
+				if len(parts) != 3 {
+					continue
+				}
+				// As the server reads a value: JSON when it parses, else a string.
+				var lit any = parts[2]
+				_ = json.Unmarshal([]byte(parts[2]), &lit)
+				if parts[0] == "id" {
+					if _, ok := lit.(string); !ok {
+						Problem(w, http.StatusBadRequest, "Invalid filter", "id takes a string", nil)
+						return
+					}
+				}
+				if parts[1] == "eq" && fmt.Sprint(d[parts[0]]) != fmt.Sprint(lit) {
 					keep = false
 				}
 			}
@@ -143,6 +155,7 @@ func (s *Server) routeDB() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.Imports = append(s.Imports, r.URL.RawQuery)
+		s.ImportBodies = append(s.ImportBodies, string(body))
 		coll := r.PathValue("coll")
 		stored := map[string]Doc{}
 		var order []string
@@ -235,6 +248,10 @@ func (s *Server) routeDB() {
 			} `json:"documents"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if n := len(body.IDs) + len(body.Docs); n < 1 || n > 1000 {
+			Problem(w, http.StatusBadRequest, "Invalid request", "Name 1 to 1000 documents.", nil)
+			return
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.Deletes = append(s.Deletes, body.Docs...)

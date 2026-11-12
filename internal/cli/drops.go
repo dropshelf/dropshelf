@@ -342,7 +342,11 @@ func (a *app) ls(args []string) error {
 	}
 	rows := [][]string{}
 	for _, f := range files {
-		rows = append(rows, []string{f.Path, fmt.Sprint(f.Size), f.SHA256[:12], f.ContentType})
+		h := f.SHA256
+		if len(h) > 12 {
+			h = h[:12]
+		}
+		rows = append(rows, []string{f.Path, fmt.Sprint(f.Size), h, f.ContentType})
 	}
 	if files == nil {
 		files = []client.VersionFile{}

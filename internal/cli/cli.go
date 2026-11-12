@@ -4,6 +4,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -110,6 +111,16 @@ type app struct {
 	instance string
 	drop     string
 	refresh  bool // whether this run has refreshed its access token already
+	stdin    *bufio.Reader
+}
+
+// input is stdin read line by line, one reader for the whole run, so a second question reads the
+// second answer rather than what the first reader buffered past.
+func (a *app) input() *bufio.Reader {
+	if a.stdin == nil {
+		a.stdin = bufio.NewReader(a.env.Stdin)
+	}
+	return a.stdin
 }
 
 type command struct {

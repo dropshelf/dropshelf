@@ -66,9 +66,11 @@ type Server struct {
 	docs map[string]map[string][]Doc
 	// DBOff answers every db route as an instance with the drop database off.
 	DBOff bool
-	// Imports is the query of every import; Deletes every document named for deletion with a rev.
-	Imports []string
-	Deletes []struct {
+	// Imports is the query of every import, ImportBodies its body; Deletes every document named for
+	// deletion with a rev.
+	Imports      []string
+	ImportBodies []string
+	Deletes      []struct {
 		ID  string `json:"id"`
 		Rev int64  `json:"rev"`
 	}

@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -32,10 +31,24 @@ dropshelf db rm <coll> <id>... | --from FILE [--force]
 dropshelf db wipe <coll> --yes`
 
 func (a *app) db(args []string) error {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+	// The subcommand is the first argument that is not a global flag or its value, so
+	// "db -d votes find ballots" is a find.
+	sub, rest := "", args
+	for i := 0; i < len(args); i++ {
+		x := args[i]
+		if x == "-d" || x == "--d" || x == "-instance" || x == "--instance" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(x, "-") {
+			continue
+		}
+		sub, rest = x, append(append([]string{}, args[:i]...), args[i+1:]...)
+		break
+	}
+	if sub == "" {
 		return a.dbUsage(args)
 	}
-	sub, rest := args[0], args[1:]
 	switch sub {
 	case "find":
 		return a.dbFind(rest)
@@ -94,9 +107,13 @@ var whereOps = []struct{ cli, api string }{{"==", "eq"}, {"!=", "ne"}, {">=", "g
 
 // apiWhere turns f==v into the API's field:op:value.
 func apiWhere(expr string) (string, error) {
-	for _, op := range whereOps {
-		if i := strings.Index(expr, op.cli); i > 0 {
-			return expr[:i] + ":" + op.api + ":" + expr[i+len(op.cli):], nil
+	// The operator is the first one in the expression, the longest at that place: a value may hold
+	// = or > itself (base64 ends in ==).
+	for i := 1; i < len(expr); i++ {
+		for _, op := range whereOps {
+			if strings.HasPrefix(expr[i:], op.cli) {
+				return expr[:i] + ":" + op.api + ":" + expr[i+len(op.cli):], nil
+			}
 		}
 	}
 	return "", usage("--where %q: write field==value, or with != > >= < <=", expr)
@@ -184,7 +201,9 @@ func (a *app) dbGet(args []string) error {
 	if err != nil {
 		return err
 	}
-	p, err := c.Docs(a.ctx, slug, pos[0], []string{"id:eq:" + pos[1]}, "", false, 1, "")
+	// The id goes as a JSON string: the API reads 42 or true as a number or a boolean.
+	quoted, _ := json.Marshal(pos[1])
+	p, err := c.Docs(a.ctx, slug, pos[0], []string{"id:eq:" + string(quoted)}, "", false, 1, "")
 	if err != nil {
 		return err
 	}
@@ -199,6 +218,12 @@ func (a *app) dbGet(args []string) error {
 
 // importReport prints a report and answers the exit it calls for.
 func (a *app) importReport(coll string, r *client.ImportReport) error {
+	return a.importReportTo(coll, r, true)
+}
+
+// importReportTo prints a report (to stdout when final, else to stderr, so --json output is one
+// value per collection) and answers the exit it calls for.
+func (a *app) importReportTo(coll string, r *client.ImportReport, final bool) error {
 	verb := "would be"
 	if r.Applied {
 		verb = "were"
@@ -211,8 +236,12 @@ func (a *app) importReport(coll string, r *client.ImportReport) error {
 	for _, c := range r.Conflicts {
 		text += "\n  conflict: " + string(c)
 	}
-	if err := a.out(r, text); err != nil {
-		return err
+	if final {
+		if err := a.out(r, text); err != nil {
+			return err
+		}
+	} else if !a.json {
+		a.note("%s", text)
 	}
 	switch r.Status {
 	case 409:
@@ -239,17 +268,23 @@ func (a *app) dbPut(args []string) error {
 	if err != nil {
 		return err
 	}
-	var doc map[string]any
+	// The fields stay as written, numbers included: only id and rev are set.
+	var doc map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return usage("the document on stdin is not one JSON object: %v", err)
 	}
-	doc["id"] = pos[1]
+	id, _ := json.Marshal(pos[1])
+	doc["id"] = id
 	if *rev > 0 {
-		doc["rev"] = *rev
+		doc["rev"] = json.RawMessage(fmt.Sprint(*rev))
 	} else {
 		delete(doc, "rev")
 	}
-	line, _ := json.Marshal(doc)
+	line, err := client.Encode(doc)
+	if err != nil {
+		return err
+	}
+	line = bytes.TrimRight(line, "\n")
 	c, slug, err := a.dbClient()
 	if err != nil {
 		return err
@@ -326,7 +361,7 @@ func (a *app) dbExport(args []string) error {
 // confirm asks a yes-or-no question in a terminal.
 func (a *app) confirm(q string) bool {
 	_, _ = fmt.Fprint(a.env.Stderr, q+" [y/N] ")
-	answer, _ := bufio.NewReader(a.env.Stdin).ReadString('\n')
+	answer, _ := a.input().ReadString('\n')
 	answer = strings.ToLower(strings.TrimSpace(answer))
 	return answer == "y" || answer == "yes"
 }
@@ -385,7 +420,9 @@ func (a *app) dbImport(args []string) error {
 		if err != nil {
 			return a.stoppedAt(applied, err)
 		}
-		if err := a.importReport(j.coll, r); err != nil {
+		// The dry run's report is the answer only when nothing is applied after it.
+		willApply := *yes || a.env.IsTerminal
+		if err := a.importReportTo(j.coll, r, !a.json || !willApply || r.Status != 200); err != nil {
 			return a.stoppedAt(applied, err)
 		}
 		switch {
@@ -417,6 +454,10 @@ func (a *app) stoppedAt(applied []string, err error) error {
 	}
 	return err
 }
+
+// maxDelete is how many documents one delete names, the API's limit; a delete is all or nothing,
+// so a larger set is the caller's to split.
+const maxDelete = 1000
 
 func (a *app) dbRm(args []string) error {
 	fs := a.flags("db rm")
@@ -454,10 +495,15 @@ func (a *app) dbRm(args []string) error {
 			}
 			docs = append(docs, d)
 		}
+		if len(docs) > maxDelete {
+			return usage("%s names %d documents and one delete takes at most %d; split the file", *from, len(docs), maxDelete)
+		}
 		r, err = c.DeleteDocs(a.ctx, slug, pos[0], nil, docs, *force)
 		if err != nil {
 			return err
 		}
+	} else if len(pos)-1 > maxDelete {
+		return usage("one delete takes at most %d ids", maxDelete)
 	} else if r, err = c.DeleteDocs(a.ctx, slug, pos[0], pos[1:], nil, *force); err != nil {
 		return err
 	}

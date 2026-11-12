@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"html"
@@ -37,7 +36,7 @@ func (a *app) login(args []string) error {
 	}
 	var cred *Credentials
 	if *withToken {
-		line, err := bufio.NewReader(a.env.Stdin).ReadString('\n')
+		line, err := a.input().ReadString('\n')
 		line = strings.TrimSpace(line)
 		if line == "" {
 			if err != nil {
