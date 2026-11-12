@@ -1,0 +1,434 @@
+package cli
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"sort"
+	"strings"
+	"text/tabwriter"
+
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// Drops, versions, files, types and guides (design 2026-11-11 section 7.3).
+
+func init() {
+	commands["list"] = command{(*app).list, "your drops: list [--all] for every drop you may see"}
+	commands["get"] = command{(*app).get, "one drop: get [slug]"}
+	commands["versions"] = command{(*app).versions, "the drop's versions, newest first"}
+	commands["open"] = command{(*app).open, "open the drop, or a version's preview, in the browser: open [--version N]"}
+	commands["rm"] = command{(*app).rm, "delete a drop: rm <slug> --yes"}
+	commands["rename"] = command{(*app).rename, "change the drop's address: rename <new-slug>"}
+	commands["set"] = command{(*app).set, "change the drop: set [--name N] [--description D] [--visibility V] [--retention R]"}
+	commands["ls"] = command{(*app).ls, "a version's files: ls [--version N]"}
+	commands["cat"] = command{(*app).cat, "a file of a version: cat <path> [--version N]"}
+	commands["types"] = command{(*app).types, "the instance's drop types"}
+	commands["guide"] = command{(*app).guide, "a type's guide: guide [type]"}
+}
+
+// table writes rows as aligned columns.
+func table(header []string, rows [][]string) string {
+	var b strings.Builder
+	w := tabwriter.NewWriter(&b, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, strings.Join(header, "\t"))
+	for _, r := range rows {
+		_, _ = fmt.Fprintln(w, strings.Join(r, "\t"))
+	}
+	_ = w.Flush()
+	return b.String()
+}
+
+func (a *app) list(args []string) error {
+	fs := a.flags("list")
+	all := fs.Bool("all", false, "every drop you may see, not only yours")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	drops, err := c.Drops(a.ctx, *all)
+	if err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, d := range drops {
+		live := "-"
+		if d.CurrentDeploy != nil {
+			live = fmt.Sprintf("v%d", d.CurrentDeploy.Version)
+		}
+		rows = append(rows, []string{d.Slug, d.Type, live, d.Visibility, d.URL})
+	}
+	if drops == nil {
+		drops = []client.Drop{}
+	}
+	if len(rows) == 0 {
+		return a.out(drops, "No drops.")
+	}
+	return a.out(drops, table([]string{"SLUG", "TYPE", "LIVE", "VISIBILITY", "URL"}, rows))
+}
+
+// slugArg is the drop a command names: its argument, -d, or the folder's link.
+func (a *app) slugArg(pos []string) (string, error) {
+	if len(pos) > 0 {
+		return pos[0], nil
+	}
+	slug, _, _, err := a.target()
+	return slug, err
+}
+
+func (a *app) get(args []string) error {
+	fs := a.flags("get")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	slug, err := a.slugArg(pos)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	d, err := c.Drop(a.ctx, slug)
+	if err != nil {
+		return err
+	}
+	live := "none"
+	if d.CurrentDeploy != nil {
+		live = fmt.Sprintf("v%d", d.CurrentDeploy.Version)
+	}
+	text := fmt.Sprintf("%s (%s)\nAddress:    %s\nOwner:      %s\nVisibility: %s\nRetention:  %s\nLive:       %s\n",
+		d.Slug, d.Type, d.URL, d.Owner.Display(), d.Visibility, d.Retention, live)
+	if d.Name != "" {
+		text += "Name:       " + d.Name + "\n"
+	}
+	return a.out(d, text)
+}
+
+func (a *app) versions(args []string) error {
+	fs := a.flags("versions")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	slug, err := a.slugArg(pos)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	vs, err := c.Versions(a.ctx, slug)
+	if err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for i := range vs {
+		v := &vs[i]
+		can := "-"
+		switch {
+		case v.Live:
+			can = "live"
+		case v.Publishable:
+			can = "yes"
+		case v.Status == "ready":
+			can = "pull first"
+		}
+		rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), versionWord(v), v.CreatedBy.Display(), ago(a.env.Now(), v.CreatedAt), can, v.Note})
+	}
+	if vs == nil {
+		vs = []client.Version{}
+	}
+	return a.out(vs, table([]string{"VERSION", "STATUS", "BY", "AGE", "PUBLISHABLE", "NOTE"}, rows))
+}
+
+// versionFlag resolves --version, or the live version when it is empty.
+func (a *app) versionFlag(c *client.Client, slug, name string) (*client.Version, error) {
+	vs, err := c.Versions(a.ctx, slug)
+	if err != nil {
+		return nil, err
+	}
+	if name != "" {
+		return findVersion(vs, name)
+	}
+	for i := range vs {
+		if vs[i].Live {
+			return &vs[i], nil
+		}
+	}
+	return nil, failure("%s has no live version; name one with --version", slug)
+}
+
+func (a *app) open(args []string) error {
+	fs := a.flags("open")
+	version := fs.String("version", "", "a version's preview instead of the drop's address")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	slug, err := a.slugArg(pos)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	var u string
+	if *version == "" {
+		d, err := c.Drop(a.ctx, slug)
+		if err != nil {
+			return err
+		}
+		u = d.URL
+	} else {
+		v, err := a.versionFlag(c, slug, *version)
+		if err != nil {
+			return err
+		}
+		if v.PreviewURL == "" {
+			return failure("v%d has no preview address", v.Version)
+		}
+		u = v.PreviewURL
+	}
+	if a.env.OpenBrowser != nil {
+		if err := a.env.OpenBrowser(u); err != nil {
+			a.note("Could not open a browser: %v", err)
+		}
+	}
+	return a.out(map[string]any{"url": u}, u)
+}
+
+func (a *app) rm(args []string) error {
+	fs := a.flags("rm")
+	yes := fs.Bool("yes", false, "really delete it")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("rm takes the drop's slug: dropshelf rm <slug> --yes")
+	}
+	if !*yes {
+		return usage("rm deletes %s and frees its address; run it again with --yes", pos[0])
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	if err := c.DeleteDrop(a.ctx, pos[0]); err != nil {
+		return err
+	}
+	return a.out(map[string]any{"slug": pos[0], "deleted": true}, "Deleted "+pos[0]+".")
+}
+
+// patch changes a drop and answers a taken name with its free alternatives.
+func (a *app) patch(c *client.Client, slug string, fields map[string]string) (*client.Drop, error) {
+	d, err := c.PatchDrop(a.ctx, slug, fields)
+	var p *client.Problem
+	if errors.As(err, &p) && p.Status == http.StatusConflict && fields["slug"] != "" {
+		alts, _ := c.SlugSuggestions(a.ctx, fields["slug"])
+		msg := fmt.Sprintf("%s is taken", fields["slug"])
+		if len(alts) > 0 {
+			msg += "; free: " + strings.Join(alts, ", ")
+		}
+		return nil, conflict("%s", msg)
+	}
+	return d, err
+}
+
+func (a *app) rename(args []string) error {
+	fs := a.flags("rename")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("rename takes the new address: dropshelf rename <new-slug>")
+	}
+	slug, l, base, err := a.target()
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	d, err := a.patch(c, slug, map[string]string{"slug": pos[0]})
+	if err != nil {
+		return err
+	}
+	// The folder follows its drop to the new address.
+	if l != nil && l.Slug == slug {
+		l.Slug = d.Slug
+		if err := WriteLink(a.env.Dir, l, base); err != nil {
+			return err
+		}
+	}
+	return a.out(d, fmt.Sprintf("%s is now %s, at %s.", slug, d.Slug, d.URL))
+}
+
+func (a *app) set(args []string) error {
+	fs := a.flags("set")
+	var name, desc, vis, ret string
+	fs.StringVar(&name, "name", "", "the drop's name")
+	fs.StringVar(&desc, "description", "", "the drop's description")
+	fs.StringVar(&vis, "visibility", "", "public, restricted or private")
+	fs.StringVar(&ret, "retention", "", "1d to 365d, or forever")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	fields := map[string]string{}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	for k, v := range map[string]string{"name": name, "description": desc, "visibility": vis, "retention": ret} {
+		if given[k] {
+			fields[k] = v
+		}
+	}
+	if len(fields) == 0 {
+		return usage("set takes at least one of --name, --description, --visibility, --retention")
+	}
+	slug, err := a.slugArg(pos)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	d, err := a.patch(c, slug, fields)
+	if err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(fields))
+	for k := range fields {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return a.out(d, fmt.Sprintf("Changed %s of %s.", strings.Join(keys, ", "), d.Slug))
+}
+
+func (a *app) ls(args []string) error {
+	fs := a.flags("ls")
+	version := fs.String("version", "", "the version; the live one when omitted")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	slug, err := a.slugArg(pos)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	v, err := a.versionFlag(c, slug, *version)
+	if err != nil {
+		return err
+	}
+	files, err := c.VersionFileList(a.ctx, slug, v.ID)
+	if err != nil {
+		return err
+	}
+	rows := [][]string{}
+	for _, f := range files {
+		rows = append(rows, []string{f.Path, fmt.Sprint(f.Size), f.SHA256[:12], f.ContentType})
+	}
+	if files == nil {
+		files = []client.VersionFile{}
+	}
+	return a.out(files, table([]string{"PATH", "SIZE", "SHA256", "TYPE"}, rows))
+}
+
+func (a *app) cat(args []string) error {
+	fs := a.flags("cat")
+	version := fs.String("version", "", "the version; the live one when omitted")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("cat takes one path: dropshelf cat <path>")
+	}
+	slug, _, _, err := a.target()
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	v, err := a.versionFlag(c, slug, *version)
+	if err != nil {
+		return err
+	}
+	rc, err := c.File(a.ctx, slug, v.ID, pos[0])
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rc.Close() }()
+	// The bytes as they are, binary included.
+	_, err = io.Copy(a.env.Stdout, rc)
+	return err
+}
+
+func (a *app) types(args []string) error {
+	fs := a.flags("types")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	ts, err := c.Types(a.ctx)
+	if err != nil {
+		return err
+	}
+	var b strings.Builder
+	for _, t := range ts {
+		fmt.Fprintf(&b, "%-8s %s\n", t.Type, t.Summary)
+	}
+	return a.out(ts, b.String())
+}
+
+func (a *app) guide(args []string) error {
+	fs := a.flags("guide")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	c, _, err := a.client()
+	if err != nil {
+		return err
+	}
+	typ := ""
+	if len(pos) > 0 {
+		typ = pos[0]
+	} else {
+		slug, _, _, err := a.target()
+		if err != nil {
+			return usage("name the type: dropshelf guide site, or run it in a linked folder")
+		}
+		d, err := c.Drop(a.ctx, slug)
+		if err != nil {
+			return err
+		}
+		typ = d.Type
+	}
+	g, err := c.Guide(a.ctx, typ)
+	if err != nil {
+		return err
+	}
+	return a.out(map[string]any{"type": typ, "guide": g}, g)
+}

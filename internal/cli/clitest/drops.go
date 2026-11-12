@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"sort"
@@ -30,11 +31,12 @@ type Version struct {
 
 // Drop is a fake drop.
 type Drop struct {
-	Slug, Type string
-	Owner      Member
-	Editors    map[string]bool // member ids
-	Versions   []*Version      // oldest first
-	Live       string
+	Slug, Type                    string
+	Name, Description, Visibility string
+	Owner                         Member
+	Editors                       map[string]bool // member ids
+	Versions                      []*Version      // oldest first
+	Live                          string
 }
 
 // Now is the fake's clock.
@@ -227,7 +229,12 @@ func (s *Server) versionRepr(d *Drop, v *Version) map[string]any {
 }
 
 func (s *Server) dropRepr(d *Drop) map[string]any {
-	out := map[string]any{"slug": d.Slug, "type": d.Type, "url": "https://" + d.Slug + ".drop.example.com", "visibility": "public", "retention": "30d"}
+	vis := d.Visibility
+	if vis == "" {
+		vis = "public"
+	}
+	out := map[string]any{"slug": d.Slug, "type": d.Type, "url": "https://" + d.Slug + ".drop.example.com", "visibility": vis, "retention": "30d",
+		"owner": map[string]any{"id": d.Owner.ID, "email": d.Owner.Email, "name": d.Owner.Name}, "name": d.Name, "description": d.Description}
 	if live := d.version(d.Live); live != nil {
 		out["currentDeploy"] = map[string]any{"id": live.ID, "version": live.Number}
 	}
@@ -239,11 +246,89 @@ func (d *Drop) canEdit(m Member) bool { return m.ID == d.Owner.ID || d.Editors[m
 func init() {
 	setupDrops = func(s *Server) {
 		s.routeDrops()
+		s.routeDropList()
 		s.routePlans()
 	}
 }
 
 // routeDrops mounts the drop routes the CLI reads.
+func (s *Server) routeDropList() {
+	s.Mux.HandleFunc("GET /api/v1/drops", func(w http.ResponseWriter, r *http.Request) {
+		m, ok := s.Member(r)
+		if !ok {
+			Problem(w, http.StatusUnauthorized, "Unauthorized", "", nil)
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		slugs := make([]string, 0, len(s.drops))
+		for slug, d := range s.drops {
+			if r.URL.Query().Get("all") == "true" || d.Owner.ID == m.ID {
+				slugs = append(slugs, slug)
+			}
+		}
+		sort.Strings(slugs)
+		items := []any{}
+		for _, slug := range slugs {
+			items = append(items, s.dropRepr(s.drops[slug]))
+		}
+		JSON(w, http.StatusOK, map[string]any{"items": items})
+	})
+	s.Mux.HandleFunc("PATCH /api/v1/drops/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		d, _, ok := s.dropFor(w, r, true)
+		if !ok {
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if n := body["slug"]; n != "" && n != d.Slug {
+			if _, taken := s.drops[n]; taken {
+				Problem(w, http.StatusConflict, "Slug taken", "", nil)
+				return
+			}
+			delete(s.drops, d.Slug)
+			d.Slug = n
+			s.drops[n] = d
+		}
+		if v, ok := body["name"]; ok {
+			d.Name = v
+		}
+		if v, ok := body["description"]; ok {
+			d.Description = v
+		}
+		if v, ok := body["visibility"]; ok {
+			d.Visibility = v
+		}
+		JSON(w, http.StatusOK, s.dropRepr(d))
+	})
+	s.Mux.HandleFunc("DELETE /api/v1/drops/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		d, _, ok := s.dropFor(w, r, true)
+		if !ok {
+			return
+		}
+		s.mu.Lock()
+		delete(s.drops, d.Slug)
+		s.mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	})
+	s.Mux.HandleFunc("GET /api/v1/slugs/{slug}", func(w http.ResponseWriter, r *http.Request) {
+		JSON(w, http.StatusOK, map[string]any{"available": false, "suggestions": []string{r.PathValue("slug") + "-2", r.PathValue("slug") + "-3"}})
+	})
+	s.Mux.HandleFunc("GET /api/v1/types", func(w http.ResponseWriter, r *http.Request) {
+		JSON(w, http.StatusOK, map[string]any{"items": []any{map[string]any{"type": "site", "title": "Site", "summary": "A static website: an index.html and the files it uses.", "guide": "/api/v1/types/site/guide"}}})
+	})
+	s.Mux.HandleFunc("GET /api/v1/types/{type}/guide", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("type") != "site" {
+			Problem(w, http.StatusNotFound, "Not found", "There is no guide for that type.", nil)
+			return
+		}
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		_, _ = w.Write([]byte("# Sites\n\nA site is a static website.\n"))
+	})
+}
+
 func (s *Server) routeDrops() {
 	s.Members["pat-bob"] = Bob
 	s.drops = map[string]*Drop{}

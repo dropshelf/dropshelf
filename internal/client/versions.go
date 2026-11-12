@@ -79,12 +79,16 @@ type Version struct {
 
 // Drop is a drop as the CLI needs it.
 type Drop struct {
-	Slug          string `json:"slug"`
-	Type          string `json:"type"`
-	URL           string `json:"url"`
-	Name          string `json:"name,omitempty"`
-	Visibility    string `json:"visibility"`
-	Retention     string `json:"retention"`
+	Slug          string     `json:"slug"`
+	Type          string     `json:"type"`
+	URL           string     `json:"url"`
+	Name          string     `json:"name,omitempty"`
+	Description   string     `json:"description,omitempty"`
+	Owner         Person     `json:"owner"`
+	Visibility    string     `json:"visibility"`
+	Retention     string     `json:"retention"`
+	ExpiresAt     *time.Time `json:"expiresAt,omitempty"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
 	CurrentDeploy *struct {
 		ID      string `json:"id"`
 		Version int    `json:"version"`
@@ -190,4 +194,85 @@ func (c *Client) stream(ctx context.Context, path string) (io.ReadCloser, error)
 		return nil, ProblemOf(res)
 	}
 	return res.Body, nil
+}
+
+// Drops lists the caller's drops, or every drop they may see with all.
+func (c *Client) Drops(ctx context.Context, all bool) ([]Drop, error) {
+	path := "/api/v1/drops?limit=100"
+	if all {
+		path += "&all=true"
+	}
+	var out []Drop
+	for {
+		var page struct {
+			Items      []Drop `json:"items"`
+			NextCursor string `json:"nextCursor"`
+		}
+		if err := c.Do(ctx, http.MethodGet, path, nil, "", &page); err != nil {
+			return nil, err
+		}
+		out = append(out, page.Items...)
+		if page.NextCursor == "" {
+			return out, nil
+		}
+		path = "/api/v1/drops?limit=100&cursor=" + url.QueryEscape(page.NextCursor)
+		if all {
+			path += "&all=true"
+		}
+	}
+}
+
+// PatchDrop changes a drop's fields: slug, name, description, visibility, retention.
+func (c *Client) PatchDrop(ctx context.Context, slug string, fields map[string]string) (*Drop, error) {
+	var d Drop
+	if err := c.JSON(ctx, http.MethodPatch, dropPath(slug), fields, &d); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// DeleteDrop deletes a drop.
+func (c *Client) DeleteDrop(ctx context.Context, slug string) error {
+	return c.Do(ctx, http.MethodDelete, dropPath(slug), nil, "", nil)
+}
+
+// SlugSuggestions is free alternatives to a taken name.
+func (c *Client) SlugSuggestions(ctx context.Context, slug string) ([]string, error) {
+	var a struct {
+		Suggestions []string `json:"suggestions"`
+	}
+	if err := c.Do(ctx, http.MethodGet, "/api/v1/slugs/"+url.PathEscape(slug), nil, "", &a); err != nil {
+		return nil, err
+	}
+	return a.Suggestions, nil
+}
+
+// Type is a drop type the instance accepts.
+type Type struct {
+	Type    string `json:"type"`
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
+	Guide   string `json:"guide"`
+}
+
+// Types lists the instance's drop types.
+func (c *Client) Types(ctx context.Context) ([]Type, error) {
+	var page struct {
+		Items []Type `json:"items"`
+	}
+	if err := c.Do(ctx, http.MethodGet, "/api/v1/types", nil, "", &page); err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
+// Guide reads a type's guide, Markdown.
+func (c *Client) Guide(ctx context.Context, typ string) (string, error) {
+	rc, err := c.stream(ctx, "/api/v1/types/"+url.PathEscape(typ)+"/guide")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rc.Close() }()
+	b, err := io.ReadAll(rc)
+	return string(b), err
 }
