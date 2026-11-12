@@ -182,7 +182,7 @@ services:
       DROPSHELF_AUTH_OIDC_CLIENT_SECRET: dropshelf-dev-secret
       DROPSHELF_AUTH_SESSION_SECRETS: 0123456789abcdef0123456789abcdef-dev-only
       DROPSHELF_CONNECTORS_SECRETS: fedcba9876543210fedcba9876543210-dev-only
-      # The demo warehouse: dropshelf demo install registers it as the source demo-warehouse, whose
+      # The demo warehouse: dropshelf-server demo install registers it as the source demo-warehouse, whose
       # credential is a reference to DROPSHELF_CONNECTOR_DEMO, so the server reads it here too.
       DROPSHELF_DEMO_WAREHOUSE_URL: postgres://dropshelf_reader@warehouse:5432/warehouse?sslmode=disable
       DROPSHELF_CONNECTOR_DEMO: reader

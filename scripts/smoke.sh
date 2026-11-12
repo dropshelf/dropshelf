@@ -18,7 +18,7 @@ METRICS_PORT="${METRICS_PORT:-19090}"
 BASE="http://drop.localhost:$PORT"
 ORIGIN="$BASE"
 DROP="http://smoke.drop.localhost:$PORT"
-BIN=./bin/dropshelf
+BIN=./bin/dropshelf-server
 
 # A schema per run on the Compose stack's Postgres, created before the server starts and dropped on
 # exit, so every run meets an empty database and two runs cannot see each other. psql is not

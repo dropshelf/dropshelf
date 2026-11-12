@@ -12,7 +12,7 @@ Shape:          postgres, {{ .Values.replicaCount }} replicas behind a RollingUp
 Demo drops:     {{ $scheme }}://demo-welcome.{{ .Values.config.server.baseDomain }}
                 {{ $scheme }}://demo-all-hands.{{ .Values.config.server.baseDomain }} (when config.platform.db.enabled is true)
                 Installed once by the dropshelf-demo Job; remove one with
-                kubectl -n {{ .Release.Namespace }} exec deploy/dropshelf -- /dropshelf rm demo-welcome --yes
+                kubectl -n {{ .Release.Namespace }} exec deploy/dropshelf -- /dropshelf-server rm demo-welcome --yes
 {{- end }}
 
 {{- with .Values.secrets.existingSecret }}

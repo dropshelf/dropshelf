@@ -33,15 +33,15 @@ import (
 //
 // Exit codes: 0 done, 1 failure, 2 usage, 4 conflict.
 
-const usageToolbox = `usage: dropshelf list [--type site] [--owner EMAIL] [--expiring 7d] [--larger 100MB] | get <slug> | versions <slug>
-                    | publish <slug> <version> | retention <slug> <7d|forever> | visibility <slug> <public|restricted|private>
-                    | transfer <slug> <email> | rm <slug> --yes | backfill-names [--dry-run]
-       dropshelf users  list | disable <email> | enable <email> | transfer <from-email> <to-email>
-       dropshelf tokens list [--user EMAIL] | revoke <id>
-       dropshelf connectors list | show <name> | delete <name> | reseal
-       dropshelf queries list [--state pending|approved|denied|blocked] [--source NAME]
-                      | approve <slug> <source> <hash> | deny <slug> <source> <hash> [--reason TEXT]
-       dropshelf demo   install [--again]
+const usageToolbox = `usage: dropshelf-server list [--type site] [--owner EMAIL] [--expiring 7d] [--larger 100MB] | get <slug> | versions <slug>
+                           | publish <slug> <version> | retention <slug> <7d|forever> | visibility <slug> <public|restricted|private>
+                           | transfer <slug> <email> | rm <slug> --yes | backfill-names [--dry-run]
+       dropshelf-server users  list | disable <email> | enable <email> | transfer <from-email> <to-email>
+       dropshelf-server tokens list [--user EMAIL] | revoke <id>
+       dropshelf-server connectors list | show <name> | delete <name> | reseal
+       dropshelf-server queries list [--state pending|approved|denied|blocked] [--source NAME]
+                             | approve <slug> <source> <hash> | deny <slug> <source> <hash> [--reason TEXT]
+       dropshelf-server demo   install [--again]
        every verb takes --config path and --json`
 
 // slugCacheBound is how stale another replica's view of a drop row can be after a toolbox write:
@@ -345,9 +345,9 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 // migrateCommand is the command that migrates the database this run was configured for.
 func migrateCommand(configPath string) string {
 	if configPath == "" {
-		return "dropshelf migrate"
+		return "dropshelf-server migrate"
 	}
-	return "dropshelf migrate --config " + configPath
+	return "dropshelf-server migrate --config " + configPath
 }
 
 // schemaError is the refusal for a database whose schema this binary cannot work on, or nil. The

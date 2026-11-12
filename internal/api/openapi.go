@@ -645,7 +645,7 @@ func components(sessionCookie string) object {
 		"version":    object{"type": "integer", "description": "This deploy's number within its drop, counting from 1. It is what a preview address names; id stays the handle every other route takes."},
 		"fileCount":  object{"type": "integer"},
 		"totalBytes": object{"type": "integer", "format": "int64"},
-		"source":     object{"type": "string", "enum": []string{"web", "api", "mcp", "demo"}, "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf demo install made."},
+		"source":     object{"type": "string", "enum": []string{"web", "api", "mcp", "demo"}, "description": "web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made."},
 		"error":      str("Why the deploy failed. Present only when status is failed."),
 		"createdAt":  timestamp("When the deploy was accepted."),
 		"finishedAt": nullable(timestamp("When it became live or failed.")),

@@ -249,7 +249,7 @@ func TestDemoInstallSkipsThePhotoWallWithoutAssets(t *testing.T) {
 func TestDemoInstallUsage(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 2, run([]string{"demo"}, &out, &errb))
-	require.Contains(t, errb.String(), "usage: dropshelf demo install")
+	require.Contains(t, errb.String(), "usage: dropshelf-server demo install")
 	require.Equal(t, 2, run([]string{"demo", "remove"}, &out, &errb))
 	require.Equal(t, 2, run([]string{"demo", "install", "extra"}, &out, &errb))
 }

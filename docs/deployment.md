@@ -109,7 +109,7 @@ unpacked.
   host, so no `Host` header trick is needed.
 - **Version reporting.** `VERSION` and `COMMIT` are build arguments, because `.dockerignore` excludes
   `.git` and the build has no repository to ask. An image built without them reports `dev (none)`
-  from `dropshelf version` and in the `dropshelf_build_info` metric.
+  from `dropshelf-server version` and in the `dropshelf_build_info` metric.
 
 **Which tags a release publishes.** A `v*` tag on the repository builds and pushes the
 multi-architecture image under that tag name unchanged, so `v0.1.0` is published as `v0.1.0`. Whether
@@ -176,14 +176,14 @@ never on an upgrade: `demo-welcome`, a page that greets the visitor by name; whe
 `config.platform.db.enabled` is true, `demo-all-hands`, a live all-hands Q&A board; and when
 `config.platform.assets.enabled` is true as well, `demo-photo-wall`, a month-by-month cork photo wall
 whose visitors pin their own photos. The photo wall ships twelve photos, about 1 MB, in the binary. A `post-install`
-hook runs `dropshelf demo install` with the release's ConfigMap, Secret and ServiceAccount; the drops
+hook runs `dropshelf-server demo install` with the release's ConfigMap, Secret and ServiceAccount; the drops
 are owned by a system user, `dropshelf demo`, that is disabled from the start and can never sign in.
 Helm does not wait for the server pods before a `post-install` hook, so with `migrations.mode:
 startup` the Job migrates an empty database itself, under the same lock the servers take. The option
 is refused with `config.storage.driver: fs`, because the Job's files would land on its own pod. An
 admin removes a demo from its page in the dashboard or from inside the cluster with `kubectl -n dropshelf exec
-deploy/dropshelf -- /dropshelf rm demo-welcome --yes`; a removed demo stays removed, and
-`dropshelf demo install --again` brings a missing one back (runbook section 12).
+deploy/dropshelf -- /dropshelf-server rm demo-welcome --yes`; a removed demo stays removed, and
+`dropshelf-server demo install --again` brings a missing one back (runbook section 12).
 
 GitHub creates a package private on its first push, the chart's as well as the image's. Until the
 owner makes both public in the package settings, `helm install` needs `helm registry login ghcr.io`
@@ -794,7 +794,7 @@ plan, and the drop host runs them as the source's role and caches the answers in
 a queries file and answers the routes 404.
 
 `secrets` seal the sources' credentials in the database, at least 32 bytes each: the first seals,
-every one opens, so rotation is putting a new one first, running `dropshelf connectors reseal`, then
+every one opens, so rotation is putting a new one first, running `dropshelf-server connectors reseal`, then
 removing the old (runbook section 13). They are separate from the session secrets. A source's
 credential may instead name an environment variable, `${DROPSHELF_CONNECTOR_SALES}`, whose name must
 start with `DROPSHELF_CONNECTOR_`; set it on every replica. The `defaults` are what a new source starts
@@ -1049,7 +1049,7 @@ comments, which an admin may do on any of them.
 **Migrations.** With `database.autoMigrate: true`, the default, every replica migrates at startup
 under `pg_advisory_xact_lock`, so replicas starting at once serialise and the second finds nothing
 to do. To keep schema changes out of the serving path instead, set `autoMigrate: false` and run
-`dropshelf migrate` as a Job or an init container: it applies the schema and exits without ever
+`dropshelf-server migrate` as a Job or an init container: it applies the schema and exits without ever
 opening a listener. On the chart, `migrations.mode: job` is that Job.
 
 The schema ships as one migration, `internal/store/postgres/migrations/0001_init.sql`. From the first
@@ -1072,8 +1072,8 @@ publish that tag alone and never `:latest`; section 2 has the whole rule.
 ## What is not here
 
 Deliberately absent, and named so nobody goes looking: there is no user-facing CLI and no audit
-table. The operator toolbox is in the server binary, the drop verbs (`dropshelf list`, `get`, `rm`, ...), `dropshelf users`
-and `dropshelf tokens` run through `kubectl exec`, and the runbook's recipes use it. Every toolbox
+table. The operator toolbox is in the server binary, the drop verbs (`dropshelf-server list`, `get`, `rm`, ...), `dropshelf-server users`
+and `dropshelf-server tokens` run through `kubectl exec`, and the runbook's recipes use it. Every toolbox
 write has an API route an admin can call, which makes it through the same code, and the dashboard,
 with the admin panel whose Users, Drops and Settings screens the user guide describes, covers all of
 them but one: revoking another member's token has no screen, and is the toolbox's

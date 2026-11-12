@@ -131,7 +131,7 @@ Somebody who has left needs more than this: section 10 is the whole offboarding.
 **Do this.** From inside the cluster, with the operator toolbox in the server binary:
 
 ```bash
-kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users disable <email>
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server users disable <email>
 ```
 
 It takes the address rather than an id, prints what it did and the 30 second bound below, and exits
@@ -148,7 +148,7 @@ curl -sS -X PATCH "https://drop.example.com/api/v1/admin/users/<id>" \
 ```
 
 The token has to belong to an admin, since the admin flag comes from the owning user's row either
-way. The user id is in `GET /api/v1/admin/users`, or in `dropshelf users list --json`. The endpoint
+way. The user id is in `GET /api/v1/admin/users`, or in `dropshelf-server users list --json`. The endpoint
 refuses an admin disabling their own account with 400, and disabling the last enabled admin with 409,
 because a locked-out instance has no way back in. The dashboard does the same through **Admin**, then
 **Users**, then **Disable** on the person's row, and still offers **Disable user** beside an owner in
@@ -164,12 +164,12 @@ because a locked-out instance has no way back in. The dashboard does the same th
 | An existing visitor cookie on drop hosts | Within 30 seconds, on every replica. The member's drop cookies are refused within thirty seconds too: a disable sets `users.sessions_valid_after` beside `disabled_at`, and every drop host checks it on every request, through a per-replica cache of 30 seconds that no call invalidates. |
 | Their drops | Never. Drops stay up and keep their retention. Transfer them or delete them separately if that is what you want. |
 
-**Confirm.** `dropshelf users list` marks the line `disabled`, and the **Users** screen shows the row
+**Confirm.** `dropshelf-server users list` marks the line `disabled`, and the **Users** screen shows the row
 as **Disabled**. The PATCH answers with the member, whose `disabledAt` is a timestamp rather than
 null. In the dashboard, that person's next action answers 401. The change is an event line,
 `user.disable`, section 11.
 
-**Re-enabling** is `dropshelf users enable <email>`, **Enable** on the row in **Users**, or the same
+**Re-enabling** is `dropshelf-server users enable <email>`, **Enable** on the row in **Users**, or the same
 PATCH with `{"disabled": false}`. It clears `disabled_at`, and the member can sign in again from the
 next request, within the same 30 second bound on other replicas. They do have to sign in again: the
 disable signed them out, and `users.sessions_valid_after`, which re-enabling leaves alone, keeps
@@ -183,7 +183,7 @@ every cookie they held before it refused.
 call. From inside the cluster:
 
 ```bash
-kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf retention <slug> 1d
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server retention <slug> 1d
 ```
 
 or through the API:
@@ -197,7 +197,7 @@ curl -sS -X PATCH "https://drop.example.com/api/v1/drops/<slug>" \
 **Now.** Delete it. The toolbox asks for `--yes`, because the name is free the moment it answers:
 
 ```bash
-kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf rm <slug> --yes
+kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server rm <slug> --yes
 ```
 
 or:
@@ -434,7 +434,7 @@ your values.
 
 With `autoMigrate: true` the new pods migrate at startup under a lock, so replicas starting together
 serialise. To keep migrations off the serving path, set `autoMigrate: false` and run them first, as a
-Job or an init container. `dropshelf migrate` never opens a listener, which is what makes that safe,
+Job or an init container. `dropshelf-server migrate` never opens a listener, which is what makes that safe,
 and it prints `migrations applied`. It needs the same configuration the server does, so give the Job
 the Deployment's own ConfigMap and Secret rather than running the image bare, which would fail
 validation for a missing `server.baseDomain`:
@@ -471,7 +471,7 @@ spec:
 
 **Confirm.** `kubectl rollout status` returns, every pod is ready, and the running version is what you
 asked for: `dropshelf_build_info{version="...",commit="..."}` on `/metrics`, or
-`kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf version`. Then deploy a small drop and open
+`kubectl -n dropshelf exec deployment/dropshelf -- /dropshelf-server version`. Then deploy a small drop and open
 it, because readiness proves the dependencies answer and not that the loop works.
 
 **Rolling back** is the previous image tag, and that is all: drops are immutable, so an older binary
@@ -585,14 +585,14 @@ files and blocks held by open readers after eviction.
 Every step below is the operator toolbox, from inside the cluster. The toolbox never migrates: on a
 database with no dropshelf tables, or one at an older migration than the binary expects, it changes
 nothing and exits 1 with a message that names the database, and the fix is to start the server on it
-or to run `dropshelf migrate` with the same `--config`.
+or to run `dropshelf-server migrate` with the same `--config`.
 
 **Do this.**
 
 1. **Disable them,** which is section 2, and ends their sessions and tokens:
 
    ```bash
-   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users disable leaver@example.com
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server users disable leaver@example.com
    ```
 
 2. **Give their drops to whoever looks after them now.** Every live drop moves, addresses, versions,
@@ -602,7 +602,7 @@ or to run `dropshelf migrate` with the same `--config`.
    where a limit applies to them, only an upload that does not fit is refused.
 
    ```bash
-   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf users transfer \
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server users transfer \
      leaver@example.com keeper@example.com
    ```
 
@@ -615,8 +615,8 @@ or to run `dropshelf migrate` with the same `--config`.
    credentials that are sitting in a CI variable somewhere:
 
    ```bash
-   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf tokens list --user leaver@example.com
-   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf tokens revoke <id>
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server tokens list --user leaver@example.com
+   kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server tokens revoke <id>
    ```
 
    The first column of the listing is the id; run the second line once for each. The `odp_` and
@@ -731,20 +731,20 @@ installs `demo-welcome`, with the drop database on `demo-all-hands`, and with up
 system user `dropshelf demo` (`demo@dropshelf.invalid`). They are ordinary public drops kept forever:
 remove one from its page in the dashboard as an admin, or from inside the cluster:
 
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf rm demo-welcome --yes
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server rm demo-welcome --yes
 
 A removed demo is not reinstalled by an upgrade. To bring the demos back, run the installer with
 `--again`, which adds only what is missing and never touches a drop that exists:
 
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf demo install --again
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server demo install --again
 
 An instance installed before the all-hands board replaced the lunch poll keeps `demo-lunch-vote`
 and has no `demo-all-hands`, since the installer runs once. Remove the old demo and add the new one:
 
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf rm demo-lunch-vote --yes
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf demo install --again
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server rm demo-lunch-vote --yes
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server demo install --again
 
-The system user stays: it owns nothing else, cannot sign in, and `dropshelf users list` shows it as
+The system user stays: it owns nothing else, cannot sign in, and `dropshelf-server users list` shows it as
 disabled. Leave it; its identity row is what tells the installer the demos were installed once.
 
 ## 13. Connectors
@@ -752,9 +752,9 @@ disabled. Leave it; its identity row is what tells the installer the demos were 
 Sources are managed on the admin panel's Connectors page; the toolbox covers what an operator needs
 without a browser:
 
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors list
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors show sales
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors delete sales
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server connectors list
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server connectors show sales
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server connectors delete sales
 
 A source that kept versions of a drop still read cannot be deleted; the refusal names the drops.
 
@@ -762,7 +762,7 @@ A source that kept versions of a drop still read cannot be deleted; the refusal 
 separated) and roll the pods, so every replica opens both. Then seal every stored credential with the
 new one:
 
-    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf connectors reseal
+    kubectl -n dropshelf exec deploy/dropshelf -- /dropshelf-server connectors reseal
 
 It writes a `connector.secrets.reseal` event with the count. Once it has run, remove the old secret and
 roll again. A credential held in an `DROPSHELF_CONNECTOR_*` variable is not sealed and is rotated by

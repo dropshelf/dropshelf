@@ -93,10 +93,10 @@ jobs:
       # Postgres, on a schema of its own.
       - run: make compose-backends
       # make test without the integration and lifecycle packages, which the integration job runs.
-      # It compiles every package, cmd/dropshelf included, with no web/ build, which is the constraint
+      # It compiles every package, cmd/dropshelf-server included, with no web/ build, which is the constraint
       # above.
       #
-      # There is no separate CGO_ENABLED=0 build here: the image job's Dockerfile builds cmd/dropshelf
+      # There is no separate CGO_ENABLED=0 build here: the image job's Dockerfile builds cmd/dropshelf-server
       # with cgo off on every run, so a dependency that needs cgo fails there, and a second build here
       # shares nothing with the race-enabled test build and cost two minutes of this job.
       - run: make test-unit

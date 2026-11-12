@@ -32,7 +32,7 @@ FROM --platform=$BUILDPLATFORM golang:1.26.11 AS build
 ARG TARGETOS
 ARG TARGETARCH
 # .dockerignore excludes .git, so these are the only way the version and the commit reach the build.
-# A caller that omits them gets an image whose "dropshelf version" reports dev and none.
+# A caller that omits them gets an image whose "dropshelf-server version" reports dev and none.
 ARG VERSION=dev
 ARG COMMIT=none
 WORKDIR /src
@@ -48,7 +48,7 @@ COPY --from=web /src/internal/web/dist ./internal/web/dist
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags "-s -w -X github.com/dropshelf/dropshelf/internal/version.Version=$VERSION -X github.com/dropshelf/dropshelf/internal/version.Commit=$COMMIT" \
-    -o /out/dropshelf ./cmd/dropshelf
+    -o /out/dropshelf-server ./cmd/dropshelf-server
 
 # Stage 3: nothing but the binary, as a non-root user, with no shell. The base carries a CA bundle,
 # which OIDC discovery and S3 over HTTPS both need.
@@ -56,8 +56,8 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # The root filesystem is read-only in every deployment this plan ships, so server.spoolDir
 # (/tmp/dropshelf by default) and cache.dir (/var/cache/dropshelf by default) have to be writable mounts.
 FROM gcr.io/distroless/static:nonroot
-COPY --from=build /out/dropshelf /dropshelf
+COPY --from=build /out/dropshelf-server /dropshelf-server
 USER 65532:65532
 EXPOSE 8080 9090
-ENTRYPOINT ["/dropshelf"]
+ENTRYPOINT ["/dropshelf-server"]
 CMD ["serve"]

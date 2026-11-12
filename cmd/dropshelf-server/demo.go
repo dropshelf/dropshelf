@@ -39,7 +39,7 @@ import (
 // Exit codes: 0 done (a run that finds the demos installed and does nothing is done), 1 failure,
 // 2 usage.
 
-const usageDemo = `usage: dropshelf demo install [--again] [--config path] [--json]
+const usageDemo = `usage: dropshelf-server demo install [--again] [--config path] [--json]
        --again installs any demo that is missing although demos were installed before`
 
 func demoCommand(args []string, stdout, stderr io.Writer) int {

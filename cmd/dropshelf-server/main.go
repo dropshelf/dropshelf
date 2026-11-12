@@ -1,4 +1,4 @@
-// Command dropshelf is the dropshelf server and tooling binary.
+// Command dropshelf-server is the dropshelf server and tooling binary.
 package main
 
 import (
@@ -31,7 +31,7 @@ func main() {
 // whole output rather than a message about it, and is checked.
 func run(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "usage: dropshelf <serve|migrate|openapi|version|demo|list|get|versions|publish|retention|visibility|transfer|rm|users|tokens|connectors> [--config path] [args]")
+		_, _ = fmt.Fprintln(stderr, "usage: dropshelf-server <serve|migrate|openapi|version|demo|list|get|versions|publish|retention|visibility|transfer|rm|users|tokens|connectors> [--config path] [args]")
 		return 2
 	}
 	switch args[0] {
@@ -75,7 +75,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	case "sites":
 		// The verbs that were under sites before the rename (design 2026-10-02 section 4.6) are not
 		// aliased; an operator following an old runbook is told where they went.
-		_, _ = fmt.Fprintln(stderr, `unknown command "sites": the drop verbs are top-level now, e.g. dropshelf list, dropshelf get <slug>, dropshelf rm <slug> --yes`)
+		_, _ = fmt.Fprintln(stderr, `unknown command "sites": the drop verbs are top-level now, e.g. dropshelf-server list, dropshelf-server get <slug>, dropshelf-server rm <slug> --yes`)
 		return 2
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command %q\n", args[0])

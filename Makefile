@@ -26,7 +26,7 @@ GOLANGCI_LINT_INSTALL := $(if $(filter file,$(origin GOLANGCI_LINT)),yes,no)
 # go.mod as a tool dependency would let it, at the cost of dragging that tool's module graph into
 # the Dockerfile's "go mod download" layer, which is not a trade worth making for a monthly bump.
 GOVULNCHECK_VERSION ?= v1.7.0
-# VERSION and COMMIT are what "dropshelf version" reports. They are derived from git here so a local
+# VERSION and COMMIT are what "dropshelf-server version" reports. They are derived from git here so a local
 # build and an image built from the same checkout agree, and both are overridable: the image build
 # has no repository to ask, because .dockerignore excludes .git, so it receives them as build args.
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -116,7 +116,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
         integration-local integration-strict e2e e2e-deps load pins-test
 
 build:
-	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
+	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf-server ./cmd/dropshelf-server
 
 # The Compose stack's Postgres, which every store-backed test runs on, each on a schema of its own
 # (internal/lifecycletest). It is defaulted here so a laptop with the stack up needs nothing else;
@@ -331,12 +331,12 @@ chart-verify:
 # run and dev start the server on deploy/dev/config.yaml, whose database is the Compose stack's
 # Postgres: make compose-backends first. smoke does the same on a schema of its own.
 run: build
-	./bin/dropshelf serve --config deploy/dev/config.yaml
+	./bin/dropshelf-server serve --config deploy/dev/config.yaml
 
 # demo installs the demo sites into the make run loop's instance, once. A stack that has them is a
-# no-op; dropshelf demo install --again adds a demo an admin removed.
+# no-op; dropshelf-server demo install --again adds a demo an admin removed.
 demo: build
-	./bin/dropshelf demo install --config deploy/dev/config.yaml
+	./bin/dropshelf-server demo install --config deploy/dev/config.yaml
 
 smoke: build
 	./scripts/smoke.sh
@@ -364,7 +364,7 @@ image-load:
 
 # image-push builds both architectures and pushes; the release workflow calls this. Every caller has
 # to pass VERSION and COMMIT, this target and the release workflow alike: .dockerignore excludes .git,
-# so a build that omits them produces an image whose "dropshelf version" reports dev and none.
+# so a build that omits them produces an image whose "dropshelf-server version" reports dev and none.
 #
 # IMAGE_EXTRA_TAGS is what the release adds latest with: spec 13.1 has latest track the newest
 # release, and naming both tags on one build is what keeps them the same digest rather than two
@@ -629,7 +629,7 @@ web-api-types-check: web-api-types
 # dev runs the Go server on 8080 against the Compose Postgres (make compose-backends first) and Vite on 5173; open http://drop.localhost:5173. Vite proxies the
 # API to the Go server, so both hot reload and real responses are available. Stop with Ctrl-C.
 dev: build
-	@trap 'kill 0' EXIT; ./bin/dropshelf serve --config deploy/dev/config.yaml & cd $(WEB) && npm run dev
+	@trap 'kill 0' EXIT; ./bin/dropshelf-server serve --config deploy/dev/config.yaml & cd $(WEB) && npm run dev
 
 # The pin script's browser tests (internal/serve/pins_assets/pins.js), in Chromium, Firefox and WebKit
 # against a stand-in dashboard and drop host on local ports (test/pins/server.mjs). They need no stack.

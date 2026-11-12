@@ -126,7 +126,7 @@ func ConnectorChecker(st store.Store, rt *connector.Runtime) *connector.Checker 
 
 // NewDeployService builds the deploy service the way the server runs it: the instance's limits,
 // retention rules and reserved names, the uploader on the same blob store the service cleans up
-// with, and Init called. The server and dropshelf demo install both build theirs here, so a demo
+// with, and Init called. The server and dropshelf-server demo install both build theirs here, so a demo
 // deploy meets exactly the rules a member's does. onChange may be nil for a process with no slug
 // cache; the store and the blob store are the caller's, opened through OpenStore and OpenBlob.
 func NewDeployService(cfg *config.Config, st store.Store, bl blob.Store, now func() time.Time, log *slog.Logger, metrics *obs.Metrics, onChange func(slug string)) *deploy.Service {

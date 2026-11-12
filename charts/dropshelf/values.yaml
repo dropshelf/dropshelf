@@ -217,13 +217,13 @@ metrics:
 
 migrations:
   # startup: every replica migrates at startup under an advisory lock, the default.
-  # job: dropshelf migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
+  # job: dropshelf-server migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
   # database.autoMigrate: false, so schema changes stay out of the serving path.
   mode: startup
 
 demo:
   # Installs two public demo drops, kept forever, on the first install, through a post-install hook
-  # that runs dropshelf demo install: a welcome page that greets the visitor and, when
+  # that runs dropshelf-server demo install: a welcome page that greets the visitor and, when
   # config.platform.db.enabled is true, a live all-hands Q&A board. Never on upgrade: a demo an admin
   # deleted stays deleted. Refused with the fs storage driver, whose files would land on the Job's
   # own pod rather than the servers'. docs/deployment.md section 3 and runbook section 12.

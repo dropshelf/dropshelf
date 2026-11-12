@@ -415,7 +415,7 @@ func TestToolboxDropLinesFailWhenTheirReadsFail(t *testing.T) {
 func TestToolboxUsage(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 2, run([]string{"users"}, &out, &errb))
-	require.Contains(t, errb.String(), "usage: dropshelf list")
+	require.Contains(t, errb.String(), "usage: dropshelf-server list")
 	require.Equal(t, 2, run([]string{"rm", "lunch"}, &out, &errb), "rm without --yes is a usage error, not a prompt")
 	require.Equal(t, 2, run([]string{"bogus"}, &out, &errb), "an unknown verb")
 	require.Equal(t, 2, run([]string{"users", "disable"}, &out, &errb), "a missing argument")
@@ -435,7 +435,7 @@ func TestToolboxRefusesADatabaseWithNoTables(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 1, run([]string{"tokens", "list", "--config", cfg}, &out, &errb))
 	require.Empty(t, out.String())
-	require.Equal(t, "the database at "+db+" has no dropshelf tables: start the server once, or run: dropshelf migrate --config "+cfg+"\n", errb.String())
+	require.Equal(t, "the database at "+db+" has no dropshelf tables: start the server once, or run: dropshelf-server migrate --config "+cfg+"\n", errb.String())
 }
 
 // olderSchema is a configuration on a schema with only the first applied migrations applied, and
@@ -465,7 +465,7 @@ func TestToolboxRefusesADatabaseBehindTheBinary(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 1, run([]string{"list", "--config", cfg}, &out, &errb))
 	require.Empty(t, out.String())
-	require.Equal(t, "the database at "+db+" has no dropshelf tables: start the server once, or run: dropshelf migrate --config "+cfg+"\n", errb.String(),
+	require.Equal(t, "the database at "+db+" has no dropshelf tables: start the server once, or run: dropshelf-server migrate --config "+cfg+"\n", errb.String(),
 		"an empty schema_migrations table is no schema")
 
 	// A database part way through needs a second migration to exist. Until one does, the refusal is
@@ -474,7 +474,7 @@ func TestToolboxRefusesADatabaseBehindTheBinary(t *testing.T) {
 		c, err := config.Load(cfg, os.LookupEnv)
 		require.NoError(t, err)
 		require.EqualError(t, schemaError(c, cfg, 1, 2), fmt.Sprintf(
-			"the database at %s is at migration 1 and this binary expects 2: start the new server, or run: dropshelf migrate --config %s", db, cfg))
+			"the database at %s is at migration 1 and this binary expects 2: start the new server, or run: dropshelf-server migrate --config %s", db, cfg))
 		return
 	}
 	dir = t.TempDir()
@@ -484,7 +484,7 @@ func TestToolboxRefusesADatabaseBehindTheBinary(t *testing.T) {
 	errb.Reset()
 	require.Equal(t, 1, run([]string{"users", "list", "--config", cfg}, &out, &errb))
 	require.Empty(t, out.String())
-	require.Equal(t, fmt.Sprintf("the database at %s is at migration %d and this binary expects %d: start the new server, or run: dropshelf migrate --config %s\n",
+	require.Equal(t, fmt.Sprintf("the database at %s is at migration %d and this binary expects %d: start the new server, or run: dropshelf-server migrate --config %s\n",
 		db, known-1, known, cfg), errb.String())
 }
 
@@ -522,18 +522,18 @@ func TestSchemaErrorRedactsTheDatabasePassword(t *testing.T) {
 		require.NotContains(t, err.Error(), "hunter2")
 		require.NotContains(t, err.Error(), "hunter3")
 		require.Contains(t, err.Error(), "the database at postgres://dropshelf:[redacted]@db:5432/dropshelf?")
-		require.Contains(t, err.Error(), "run: dropshelf migrate --config /etc/dropshelf/config.yaml")
+		require.Contains(t, err.Error(), "run: dropshelf-server migrate --config /etc/dropshelf/config.yaml")
 	}
 	require.NoError(t, schemaError(c, "", 8, 8), "a database at the binary's migration")
 	require.NoError(t, schemaError(c, "", 9, 8), "a database ahead of the binary")
-	require.True(t, strings.HasSuffix(schemaError(c, "", 0, 8).Error(), "run: dropshelf migrate"), "no --config to repeat when none was given")
+	require.True(t, strings.HasSuffix(schemaError(c, "", 0, 8).Error(), "run: dropshelf-server migrate"), "no --config to repeat when none was given")
 }
 
 func TestTheOldSitesNounIsGone(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 2, run([]string{"sites", "list"}, &out, &errb), "usage error: there is no sites noun")
 	require.Contains(t, errb.String(), `unknown command "sites"`)
-	require.Contains(t, errb.String(), "dropshelf list", "an operator following an old runbook is pointed at the new verbs")
+	require.Contains(t, errb.String(), "dropshelf-server list", "an operator following an old runbook is pointed at the new verbs")
 }
 
 func TestToolboxListFiltersByType(t *testing.T) {

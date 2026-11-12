@@ -30,7 +30,7 @@ func TestRunUnknownCommand(t *testing.T) {
 func TestRunNoArguments(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 2, run(nil, &out, &errb))
-	require.Contains(t, errb.String(), "usage: dropshelf")
+	require.Contains(t, errb.String(), "usage: dropshelf-server")
 }
 
 func TestRunMigrateAndServeFlags(t *testing.T) {
@@ -110,5 +110,5 @@ func TestBackupIsNoLongerACommand(t *testing.T) {
 	require.Contains(t, errb.String(), `unknown command "backup"`)
 	errb.Reset()
 	require.Equal(t, 2, run(nil, &out, &errb))
-	require.Contains(t, errb.String(), "usage: dropshelf <serve|migrate|openapi|version|demo|list|get|versions|publish|retention|visibility|transfer|rm|users|tokens|connectors>")
+	require.Contains(t, errb.String(), "usage: dropshelf-server <serve|migrate|openapi|version|demo|list|get|versions|publish|retention|visibility|transfer|rm|users|tokens|connectors>")
 }

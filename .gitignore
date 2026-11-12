@@ -2,8 +2,8 @@
 .superpowers/
 .DS_Store
 bin/
-# go build ./cmd/dropshelf at the root writes the binary here; make build writes it under bin/.
-/dropshelf
+# go build ./cmd/dropshelf-server at the root writes the binary here; make build writes it under bin/.
+/dropshelf-server
 *.db
 *.db-wal
 *.db-shm
