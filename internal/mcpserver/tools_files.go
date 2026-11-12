@@ -82,19 +82,27 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 		}
 		changes := map[string]any{}
 		for _, f := range in.Files {
+			if _, dup := changes[f.Path]; dup {
+				return invalidInput(f.Path + " is given twice; give each path once"), nil, nil
+			}
 			c := map[string]any{}
-			switch {
-			case f.Content != "" || f.SHA256 == "":
+			if f.Content != "" || f.SHA256 == "" {
 				c["content"] = f.Content
 				if f.Encoding != "" {
 					c["encoding"] = strings.ToLower(f.Encoding)
 				}
-			default:
+			}
+			// A hash given with content is checked against it; without content it names bytes a
+			// kept version holds.
+			if f.SHA256 != "" {
 				c["sha256"], c["size"] = f.SHA256, f.Size
 			}
 			changes[f.Path] = c
 		}
 		for _, p := range in.Deleted {
+			if _, both := changes[p]; both {
+				return invalidInput(p + " is both in files and in deleted; give it in one of them"), nil, nil
+			}
 			changes[p] = nil
 		}
 		body := map[string]any{"note": in.Note, "changes": changes}
@@ -122,18 +130,31 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 		if existing {
 			path = dropPath(in.Slug) + "/deploys"
 		} else {
-			body["type"] = in.Type
-			if in.Type == "" {
-				body["type"] = "site"
+			// A base names a version of a drop that exists: a slug that finds none is a mistyped
+			// name or a drop the caller cannot see, never a new drop to create in its place.
+			if in.Base != "" {
+				return toolError("no such drop: "+in.Slug+"; to create a new drop give its type and no base",
+					map[string]any{"status": http.StatusNotFound, "title": "no such drop"}), nil, nil
 			}
+			if in.Type == "" {
+				return invalidInput("a new drop needs its type, such as site; get_type_guide describes each"), nil, nil
+			}
+			body["type"] = in.Type
 			for k, v := range map[string]string{"slug": in.Slug, "name": in.Name, "visibility": in.Visibility, "retention": in.Retention} {
 				if v != "" {
 					body[k] = v
 				}
 			}
 		}
-		raw, _ := json.Marshal(body)
-		res, err := s.c.do(ctx, hdr, tok, "POST", path, bytes.NewReader(raw), "application/json")
+		// Markup stays as written: escaping < > & would grow a page near the inline limit past the
+		// API's body cap.
+		var raw bytes.Buffer
+		enc := json.NewEncoder(&raw)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(body); err != nil {
+			return nil, nil, err
+		}
+		res, err := s.c.do(ctx, hdr, tok, "POST", path, &raw, "application/json")
 		if err != nil {
 			return nil, nil, err
 		}
@@ -144,11 +165,17 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 			return ok("nothing changed: the files given are what base already holds, so no version was made", out), out, nil
 		case http.StatusCreated:
 		default:
-			slugName := ""
-			if existing {
-				slugName = in.Slug
+			// The whole refusal goes back: a base whose files are gone carries baseGone and the live
+			// version, which is what the next call needs.
+			b, _ := io.ReadAll(res.Body)
+			var p map[string]any
+			if json.Unmarshal(b, &p) == nil && (p["baseGone"] != nil || p["live"] != nil) {
+				title, _ := p["title"].(string)
+				detail, _ := p["detail"].(string)
+				return toolError(title+": "+detail, p), nil, nil
 			}
-			fail, err := s.fail(ctx, hdr, tok, res, slugName)
+			res.Body = io.NopCloser(bytes.NewReader(b))
+			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
 			return fail, nil, err
 		}
 		var plan struct {
@@ -180,12 +207,17 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 				}
 				cres.Body = io.NopCloser(bytes.NewReader(b))
 			}
+			// The plan cannot be committed by this call; close it rather than leave it to expire.
+			s.abandon(ctx, hdr, tok, plan.Deploy)
 			fail, err := s.fail(ctx, hdr, tok, cres, plan.Slug)
 			return fail, nil, err
 		}
 		final, fail, err := s.await(ctx, hdr, tok, plan.Deploy)
 		if err != nil || fail != nil {
 			return fail, nil, err
+		}
+		if st, _ := final["status"].(string); st == "planned" {
+			s.abandon(ctx, hdr, tok, plan.Deploy)
 		}
 		return s.written(ctx, hdr, tok, plan.Slug, plan.Deploy, final, in.Publish != nil && *in.Publish)
 	})
@@ -218,7 +250,7 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id
 				}
 			}
 		}
-		return ok(fmt.Sprintf("v%d of %s is live at %s", int(version), slugName, drop["url"])+tail, out), out, nil
+		return ok(fmt.Sprintf("v%d of %s is live at %s.", int(version), slugName, drop["url"])+tail, out), out, nil
 	}
 	preview, fail, err := s.draftPreview(ctx, hdr, tok, slugName, id, int(version))
 	if err != nil || fail != nil {
@@ -231,14 +263,14 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id
 		if live, _ := held["live"].(map[string]any); live != nil {
 			who = fmt.Sprintf(" (v%v)", live["version"])
 		}
-		return ok(fmt.Sprintf("v%d of %s was kept as a draft because a version was published since base%s; preview at %s. Read the files under held.changed, adapt, and write again with base set to the live version",
+		return ok(fmt.Sprintf("v%d of %s was kept as a draft because a version was published since base%s; preview at %s. Read the files under held.changed, adapt, and write again with base set to the live version.",
 			int(version), slugName, who, preview)+tail, out), out, nil
 	}
 	msg := fmt.Sprintf("v%d of %s is a draft; preview at %s", int(version), slugName, preview)
 	if !askedToPublish {
 		msg += "; publish_version makes it live"
 	}
-	return ok(msg+tail, out), out, nil
+	return ok(msg+"."+tail, out), out, nil
 }
 
 // needContent is a write that named files by hash that no kept version holds.
@@ -370,6 +402,8 @@ func (s *server) readDropFilesTool(srv *mcp.Server) {
 			switch {
 			case rerr != nil || res.StatusCode != http.StatusOK:
 				skip(p, fmt.Sprintf("could not be read (%d)", res.StatusCode))
+			case len(b) > maxReadBytes:
+				skip(p, "larger than 256 KB")
 			case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
 				skip(p, "not UTF-8 text")
 			default:
@@ -412,8 +446,10 @@ func (s *server) typeGuideTool(srv *mcp.Server) {
 			return toolError("there is no guide for type "+in.Type+"; the types are "+strings.Join(types, ", "),
 				map[string]any{"status": http.StatusNotFound, "title": "no such type"}), nil, nil
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: typeGuideURI(in.Type), MIMEType: "text/markdown", Text: string(b)}},
-			&mcp.TextContent{Text: string(b)}}}, nil, nil
+		// The guide once, as the resource, with a line naming it, as get_platform_guide hands over its
+		// guide.
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "The " + in.Type + " guide for this instance follows, as " + typeGuideURI(in.Type) + "."},
+			&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: typeGuideURI(in.Type), MIMEType: "text/markdown", Text: string(b)}}}}, nil, nil
 	})
 }
 

@@ -24,7 +24,7 @@ import (
 func TestAnAgentUploadsWithATicketAndPublishes(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "fast", "retention": "30d", "note": "First"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "fast", "retention": "30d", "note": "First", "type": "site"})
 	require.False(t, res.IsError, text(res))
 	out := res.StructuredContent.(map[string]any)
 	ticket := out["ticket"].(string)
@@ -86,7 +86,7 @@ func (h *harness) uploadWithTicket(t *testing.T, ticket string, files map[string
 func TestPublishVersionReportsAnUploadThatFailedWhileItWaited(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "doomed", "note": "First"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "doomed", "note": "First", "type": "site"})
 	require.False(t, res.IsError, text(res))
 	v1 := h.uploadWithTicket(t, res.StructuredContent.(map[string]any)["ticket"].(string), map[string]string{"index.html": "v1"})
 	res = call(t, s, "publish_version", map[string]any{"slug": "doomed", "version": v1})
@@ -122,7 +122,7 @@ func TestCreateUploadRefusesATakenName(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "bob", "bobs", map[string]string{"index.html": "x"})
 	s := h.session(t, "alice")
-	res := call(t, s, "create_upload", map[string]any{"slug": "bobs", "note": "Mine"})
+	res := call(t, s, "create_upload", map[string]any{"slug": "bobs", "note": "Mine", "type": "site"})
 	require.True(t, res.IsError)
 	require.Contains(t, text(res), "bobs")
 	sc, _ := res.StructuredContent.(map[string]any)

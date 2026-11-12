@@ -55,7 +55,7 @@
             "type": "string"
           },
           "type": {
-            "description": "for a new drop: its type, site when omitted",
+            "description": "for a new drop: its type, such as site; required to create one",
             "type": "string"
           },
           "visibility": {
@@ -1938,7 +1938,7 @@
     },
     {
       "name": "publish_version",
-      "description": "Make a kept version the live one, older or newer than the current, such as the draft an upload ticket made. The drop's address serves it at once. A version still being uploaded is waited for first. The owner, an editor or an admin may do this.",
+      "description": "Make a kept version the live one, older or newer than the current, such as the draft an upload ticket made. The drop's address serves it at once. A version still being uploaded is waited for first. The owner, an editor or an admin may do this. A draft goes live only if nothing was published after the version it was built on; otherwise the refusal says who published, when, and which files changed: read those files with read_drop_files as the live version has them, adapt your change, and write again with base set to the live version. After two refusals, tell the person.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

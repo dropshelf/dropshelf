@@ -6,7 +6,9 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -150,8 +152,87 @@ func TestGetTypeGuide(t *testing.T) {
 	alice := h.session(t, "alice")
 	res := call(t, alice, "get_type_guide", map[string]any{"type": "site"})
 	require.False(t, res.IsError, text(res))
-	require.Contains(t, text(res), "# Sites")
-	require.Contains(t, text(res), "Back up before a risky publish")
+	require.Contains(t, text(res), "dropshelf://types/site/guide")
+	var guide *mcp.ResourceContents
+	for _, c := range res.Content {
+		if e, ok := c.(*mcp.EmbeddedResource); ok {
+			guide = e.Resource
+		}
+	}
+	require.NotNil(t, guide, "the guide is the embedded resource")
+	require.Equal(t, "dropshelf://types/site/guide", guide.URI)
+	require.Contains(t, guide.Text, "# Sites")
+	require.Contains(t, guide.Text, "Back up before a risky publish")
 	res = call(t, alice, "get_type_guide", map[string]any{"type": "deck"})
 	require.True(t, res.IsError)
+}
+
+// From the review of Tasks 19 and 20.
+
+func TestWriteDropFilesWithABaseNeverCreatesADrop(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "my-site", map[string]string{"index.html": "x"})
+	alice := h.session(t, "alice")
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "my-sit", "base": "01JD", "note": "Typo",
+		"files": []map[string]any{{"path": "index.html", "content": "y"}}})
+	require.True(t, res.IsError, "a base names an existing drop; a slug that finds none is a mistake, not a new drop")
+	require.Contains(t, text(res), "no such drop")
+	res = call(t, alice, "write_drop_files", map[string]any{"slug": "untyped", "note": "First", "files": []map[string]any{{"path": "index.html", "content": "y"}}})
+	require.True(t, res.IsError, "a new drop needs its type")
+	require.Contains(t, text(res), "type")
+	_, err := h.st.Drops().GetBySlug(context.Background(), "my-sit")
+	require.Error(t, err)
+}
+
+func TestWriteDropFilesLeavesNoOpenPlanWhenItCannotFinish(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "noplan", map[string]string{"index.html": "one"})
+	alice := h.session(t, "alice")
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "noplan", "base": liveVersionID(t, h, "noplan"), "note": "Unknown",
+		"files": []map[string]any{{"path": "other.js", "sha256": sha("never sent"), "size": 10}}})
+	require.True(t, res.IsError)
+	later := time.Now().Add(24 * time.Hour)
+	open, err := h.st.Deploys().ClaimExpiredPlans(context.Background(), later, later.Add(time.Minute), 10)
+	require.NoError(t, err)
+	require.Empty(t, open, "the plan was abandoned, not left to expire")
+}
+
+func TestWriteDropFilesPassesTheRefusalThrough(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "gonebase", map[string]string{"index.html": "one"})
+	alice := h.session(t, "alice")
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "gonebase", "base": "01JUNKNOWNUNKNOWNUNKNOWNUN", "note": "x",
+		"files": []map[string]any{{"path": "index.html", "content": "two"}}})
+	require.True(t, res.IsError)
+	require.Equal(t, float64(400), res.StructuredContent.(map[string]any)["status"])
+}
+
+func TestWriteDropFilesByHashKeepsTheHash(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "keeps", map[string]string{"index.html": "one"})
+	base := liveVersionID(t, h, "keeps")
+	alice := h.session(t, "alice")
+	big := strings.Repeat("chart data ", 100)
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "keeps", "base": base, "note": "Chart", "files": []map[string]any{{"path": "chart.js", "content": big}}})
+	require.False(t, res.IsError, text(res))
+	res = call(t, alice, "write_drop_files", map[string]any{"slug": "keeps", "base": base, "note": "Chart again", "publish": true,
+		"files": []map[string]any{{"path": "lib/chart.js", "sha256": sha(big), "size": len(big)}}})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, true, res.StructuredContent.(map[string]any)["published"])
+	res = call(t, alice, "list_drop_files", map[string]any{"slug": "keeps"})
+	files := map[string]string{}
+	for _, f := range res.StructuredContent.(map[string]any)["files"].([]any) {
+		m := f.(map[string]any)
+		files[m["path"].(string)] = m["sha256"].(string)
+	}
+	require.Equal(t, sha(big), files["lib/chart.js"])
+}
+
+func TestWriteDropFilesRefusesAPathBothWrittenAndDeleted(t *testing.T) {
+	h := newHarness(t)
+	alice := h.session(t, "alice")
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "both", "type": "site", "note": "x",
+		"files": []map[string]any{{"path": "index.html", "content": "y"}}, "deleted": []string{"index.html"}})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "index.html")
 }

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -18,7 +19,7 @@ type createUploadIn struct {
 	Visibility string `json:"visibility,omitempty" jsonschema:"for a new drop: public, restricted or private; public when omitted"`
 	Base       string `json:"base,omitempty" jsonschema:"for an existing drop that has been live: the id of the version your files are built on, the one you last wrote or read"`
 	Note       string `json:"note" jsonschema:"one line, at most 200 characters: what this version changes and which comment or request it answers"`
-	Type       string `json:"type,omitempty" jsonschema:"for a new drop: its type, site when omitted"`
+	Type       string `json:"type,omitempty" jsonschema:"for a new drop: its type, such as site; required to create one"`
 }
 
 // uploadTicketOutput is create_upload's answer. It carries the ticket and, because a host may show
@@ -60,6 +61,17 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 		hdr := outer(req.Extra)
 		if strings.TrimSpace(in.Note) == "" {
 			return invalidInput("note is required: say in one line what this version changes and which comment or request it answers"), nil, nil
+		}
+		// A new drop needs its type (design 2026-11-11 section 8.2): a ticket never makes one by default.
+		if in.Type == "" {
+			res, err := s.c.do(ctx, hdr, tok, "GET", dropPath(in.Slug), nil, "")
+			if err != nil {
+				return nil, nil, err
+			}
+			_ = res.Body.Close()
+			if res.StatusCode == http.StatusNotFound {
+				return invalidInput("no drop is named " + in.Slug + "; to create it give its type, such as site"), nil, nil
+			}
 		}
 		body := map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": in.Base, "note": in.Note}
 		if in.Type != "" {

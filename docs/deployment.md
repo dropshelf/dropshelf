@@ -240,12 +240,11 @@ Outbound, each replica fetches the allowed clients' metadata documents from `cla
 `auth.oauth.clients` instead, with its `name` and `redirectURIs`, and then fetches nothing. Chat apps
 hosted by Anthropic or OpenAI connect from those companies' networks and are not covered: they need
 the instance reachable from there. Set `auth.oauth.enabled: false` to keep personal access tokens
-as the only way in. Two limits apply to an inline upload through `deploy_site`. The tool
-takes at most 5 MB after decoding, and a payload over that which still arrives is refused by the
-tool with a message naming the instance's limits and the curl recipe. The MCP transport caps the
-whole request at 8 MiB on the wire, which leaves room for base64 and JSON around a payload near
-5 MB, and a request over that, a base64 zip well past the tool's cap or text files whose JSON
-escaping inflates them, is refused by the transport with a bare `413` before the tool runs. The
+as the only way in. Two limits apply to files written inline through `write_drop_files`. A version
+made that way carries at most 5 MB of content after decoding, and more is refused with a message
+saying to give larger files by hash or to upload with the curl recipe. The MCP transport caps the
+whole request at 8 MiB on the wire, which leaves room for base64 and JSON around content near
+5 MB, and a request over that is refused by the transport with a bare `413` before the tool runs. The
 proxy body size above is larger than both.
 
 **The grace period and the shutdown budget go together.** `terminationGracePeriodSeconds: 60` in the

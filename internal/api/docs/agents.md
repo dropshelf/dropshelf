@@ -189,7 +189,7 @@ With a shell as well, it uses both: MCP for control and curl, with an upload tic
   new version of one; every other tool works on any drop by its slug.
 - **With a shell, upload with a ticket.** Build the site on disk first. When it is finished, and not
   before, call `create_upload` with the slug, a `note`, and for a drop that has been live the `base`
-  your files are built on (for a new drop, its `retention` and `visibility`).
+  your files are built on (for a new drop, its `type` and optionally its `retention` and `visibility`).
   It answers a ticket and the exact command; run it from the site's folder:
 
   ```sh
