@@ -141,9 +141,9 @@ export function isDrop(v: unknown): v is Drop {
 /** A drop database's usage, for the Data card: totals, the limits with the drop's own byte cap, and a row per collection. */
 export type CollectionStat = Schemas['CollectionStat']
 export type DropDB = Schemas['DropDB']
-/** A file a drop's visitor uploaded, as the Files panel lists it; url is the path on the drop's address. */
-export type DropFile = Schemas['DropFile']
-export type DropFilesPage = Schemas['DropFilePage']
+/** An asset a drop's visitor uploaded, as the Assets panel lists it; url is the path on the drop's address. */
+export type DropAsset = Schemas['DropAsset']
+export type DropAssetsPage = Schemas['DropAssetPage']
 
 // Connectors (design 2026-10-26 and its grants addendum). A source is a connection with its limits;
 // grants on it say who may use it, what each may read and how their queries are approved.

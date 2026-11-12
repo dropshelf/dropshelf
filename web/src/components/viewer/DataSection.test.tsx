@@ -79,19 +79,19 @@ test('a query gone from the live version is named', async () => {
 })
 
 // Data (design system 1.16.0): one heading, one collapsed summary row per kind that applies.
-test('saved data and uploaded files each get a collapsed row with a summary, and open in place', async () => {
-  const all = { ...instance, platform: { connectors: { enabled: false }, db: { enabled: true, limits: { maxCollectionsPerDrop: 50, maxDocsPerDrop: 10000, maxDocsPerMemberPerDrop: 5000, maxDocBytes: 65536, maxBytesPerDrop: 50_000_000, maxImportBytes: 1 << 20, writesPerMinutePerMember: 300, maxSubscribersPerDrop: 500, maxSubscribersPerMember: 20 } }, files: { enabled: true } } } as typeof instance
+test('saved data and uploaded assets each get a collapsed row with a summary, and open in place', async () => {
+  const all = { ...instance, platform: { connectors: { enabled: false }, db: { enabled: true, limits: { maxCollectionsPerDrop: 50, maxDocsPerDrop: 10000, maxDocsPerMemberPerDrop: 5000, maxDocBytes: 65536, maxBytesPerDrop: 50_000_000, maxImportBytes: 1 << 20, writesPerMinutePerMember: 300, maxSubscribersPerDrop: 500, maxSubscribersPerMember: 20 } }, assets: { enabled: true } } } as typeof instance
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     if (url === '/api/v1/drops/lunch/db') return new Response(JSON.stringify({ docs: 48, bytes: 12_000, collections: [{ name: 'pins', docs: 48, bytes: 12_000 }] }))
-    if (url.startsWith('/api/v1/drops/lunch/files')) return new Response(JSON.stringify({ items: [], next: null, usage: { usedBytes: 0, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }))
+    if (url.startsWith('/api/v1/drops/lunch/assets')) return new Response(JSON.stringify({ items: [], next: null, usage: { usedBytes: 0, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }))
     return new Response('{}', { status: 404 })
   }))
   renderApp(<DataSection drop={drop('lunch')} instance={all} />)
   const saved = await screen.findByRole('button', { name: /Saved data/ })
   await vi.waitFor(() => expect(saved).toHaveTextContent('1 collection · 48 records · 12 kB of 50 MB'))
-  const files = screen.getByRole('button', { name: /Uploaded files/ })
-  await vi.waitFor(() => expect(files).toHaveTextContent('No files yet'))
+  const files = screen.getByRole('button', { name: /Uploaded assets/ })
+  await vi.waitFor(() => expect(files).toHaveTextContent('No assets yet'))
   expect(screen.queryByRole('button', { name: /Connected sources/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('listitem', { name: 'pins' })).not.toBeInTheDocument()
   await userEvent.click(saved)

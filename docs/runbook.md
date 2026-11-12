@@ -493,7 +493,7 @@ reachable through the Ingress. Everything is prefixed `dropshelf_`.
 | `deploys_total` | `status`, `source` | `source` is `web` for a session and `api` for a bearer token. |
 | `deploy_duration_seconds`, `deploys_in_flight` | | `deploys_in_flight` sitting at `deploy.maxConcurrentDeploys` is why clients are getting 503s. |
 | `drops_live` | `type` | Live drops by type, refreshed once per reaper tick. The series exists from startup, at zero. |
-| `reaper_processed_total` | `step` = `expire`, `purge`, `janitor_failed`, `janitor_purged`, `superseded`, `oauth`, `uploads`, `files_pending` | What the reaper actually did. |
+| `reaper_processed_total` | `step` = `expire`, `purge`, `janitor_failed`, `janitor_purged`, `superseded`, `oauth`, `uploads`, `assets_pending` | What the reaper actually did. |
 | `reaper_errors_total` | | One increment per failing step per tick. |
 | `reaper_last_run_timestamp` | | Unix seconds of the last tick. |
 | `build_info` | `version`, `commit` | Which build is answering. |
@@ -678,7 +678,7 @@ naming the part of the server that wrote it; query on `msg` and the fields above
 | `drop.rename` | `from`, `to`. The target is the new name. |
 | `drop.visibility`, `drop.retention` | `from`, `to`. |
 | `drop.db.wipe` | `collection` and `docs`, the number of documents deleted: an owner or admin emptying a collection of the drop database. |
-| `drop.file.delete` | `file`, `name` and `size`: an owner, editor or admin deleting a visitor's uploaded file from the dashboard. A visitor deleting their own file on the drop host is counted in metrics, not logged. |
+| `drop.asset.delete` | `asset`, `name` and `size`: an owner, editor or admin deleting a visitor's uploaded asset from the dashboard. A visitor deleting their own asset on the drop host is counted in metrics, not logged. |
 | `drop.delete` | `type` only: the owner deleting their own drop. |
 | `admin.force_delete` | `owner`, the owner's user id: an admin or the toolbox deleting a drop they do not own. |
 | `drop.transfer` | `from`, `to`, both user ids. A transfer of every drop is one of these per drop. |
@@ -726,7 +726,7 @@ pod.
 ## 12. Removing the demo drops
 
 A first install with `demo.install: true`, and every `make compose-up` or `make compose-dex`,
-installs `demo-welcome`, with the drop database on `demo-all-hands`, and with file uploads on as well
+installs `demo-welcome`, with the drop database on `demo-all-hands`, and with uploaded assets on as well
 `demo-photo-wall`, owned by the disabled
 system user `dropshelf demo` (`demo@dropshelf.invalid`). They are ordinary public drops kept forever:
 remove one from its page in the dashboard as an admin, or from inside the cluster:

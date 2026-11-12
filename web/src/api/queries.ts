@@ -2,7 +2,7 @@ import { keepPreviousData, type InfiniteData, type QueryClient, useInfiniteQuery
 import { ApiError, api, detailOf, problemOf } from './client'
 import { toggled, type ReactionName } from '../lib/reactions'
 import { useToast } from '../hooks/useToast'
-import type { AdminDropFilters, AdminUser, Anchor, Comment, Owner, Drop, DropDB, DropFilesPage, DropPatch, Instance, Me, NewToken, NotificationPage, Page, Person, Profile, Role, Settings, SlugAvailability, Token, User, Version, Visibility } from './types'
+import type { AdminDropFilters, AdminUser, Anchor, Comment, Owner, Drop, DropDB, DropAssetsPage, DropPatch, Instance, Me, NewToken, NotificationPage, Page, Person, Profile, Role, Settings, SlugAvailability, Token, User, Version, Visibility } from './types'
 
 export const keys = {
   me: ['me'] as const,
@@ -15,7 +15,7 @@ export const keys = {
   drops: (all: boolean, q: string, shared = false) => ['drops', all, q, shared] as const,
   drop: (slug: string) => ['drop', slug] as const,
   dropDB: (slug: string) => ['dropDB', slug] as const,
-  dropFiles: (slug: string) => ['dropFiles', slug] as const,
+  dropAssets: (slug: string) => ['dropAssets', slug] as const,
   tokens: ['tokens'] as const,
   slug: (slug: string) => ['slug', slug] as const,
   versions: (slug: string) => ['versions', slug] as const,
@@ -905,24 +905,24 @@ export function useWipeCollection(slug: string) {
   })
 }
 
-/** useDropFiles pages through a drop's uploaded files, newest first, with the drop's usage on every page. */
-export function useDropFiles(slug: string, enabled = true) {
+/** useDropAssets pages through a drop's uploaded assets, newest first, with the drop's usage on every page. */
+export function useDropAssets(slug: string, enabled = true) {
   return useInfiniteQuery({
-    queryKey: keys.dropFiles(slug),
+    queryKey: keys.dropAssets(slug),
     enabled,
     retry: false,
-    queryFn: ({ pageParam }) => api<DropFilesPage>(`/api/v1/drops/${enc(slug)}/files` + (pageParam ? `?after=${enc(pageParam)}` : '')),
+    queryFn: ({ pageParam }) => api<DropAssetsPage>(`/api/v1/drops/${enc(slug)}/assets` + (pageParam ? `?after=${enc(pageParam)}` : '')),
     initialPageParam: '',
     getNextPageParam: (last) => last.next ?? undefined,
   })
 }
 
-export function useDeleteDropFile(slug: string) {
+export function useDeleteDropAsset(slug: string) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (id: string) => api<null>(`/api/v1/drops/${enc(slug)}/files/${enc(id)}`, { method: 'DELETE' }),
+    mutationFn: (id: string) => api<null>(`/api/v1/drops/${enc(slug)}/assets/${enc(id)}`, { method: 'DELETE' }),
     // Settled rather than succeeded: a 404 is a file someone else deleted first, and the list drops it too.
-    onSettled: () => client.invalidateQueries({ queryKey: keys.dropFiles(slug) }),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.dropAssets(slug) }),
   })
 }
 

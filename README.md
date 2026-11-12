@@ -27,7 +27,7 @@ Two demo drops come up with the stack, and the first `make compose-up` prints th
 <http://demo-welcome.drop.localhost:8080> greets you by name (the local user, on this stack) and
 links the guides, and <http://demo-all-hands.drop.localhost:8080> is an all-hands Q&A board where
 questions and upvotes update live in every open tab. The Dex stack (`make compose-dex`) also turns
-file uploads on, and with them comes <http://demo-photo-wall.drop.localhost:8080>, a cork photo wall
+uploaded assets on, and with them comes <http://demo-photo-wall.drop.localhost:8080>, a cork photo wall
 for the month where everyone pins photos that appear live, with a face under each one. The demos are
 owned by a disabled system user, not
 by you, so the dashboard lists them only after an admin turns on "Show all drops"; delete them from

@@ -50,7 +50,7 @@ test.describe.serial('the demo drops', () => {
     await expect(cards).toHaveCount(before + 1)
     const mine = page.locator('.card:not(.falling)', { has: page.locator('.name', { hasText: '(you)' }) })
     await expect(mine).toHaveCount(1)
-    await expect(mine.locator('img')).toHaveAttribute('src', /\/_dropshelf\/files\/|^blob:/)
+    await expect(mine.locator('img')).toHaveAttribute('src', /\/_dropshelf\/assets\/|^blob:/)
 
     // A click opens it big, with its controls; Remove asks twice. A hovered photo lifts above the rest,
     // and a new one lands mid-view, so the pointer leaves whatever it rests on first.

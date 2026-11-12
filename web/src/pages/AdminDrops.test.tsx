@@ -20,7 +20,7 @@ const instance = {
   visibility: { allowPrivate: true },
   social: { maxCommentBytes: 4096 },
   profiles: { maxAvatarBytes: 1, maxBioBytes: 1 },
-  platform: { connectors: { enabled: false }, db: { enabled: false }, files: { enabled: false } },
+  platform: { connectors: { enabled: false }, db: { enabled: false }, assets: { enabled: false } },
   mcp: { url: 'https://drop.example.com/mcp', oauth: true },
   features: ['connectors'],
 } satisfies Instance

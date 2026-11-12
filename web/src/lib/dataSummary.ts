@@ -1,4 +1,4 @@
-import type { DropDB, DropFilesPage, Instance } from '../api/types'
+import type { DropDB, DropAssetsPage, Instance } from '../api/types'
 import { formatBytes as bytes, formatCount } from './format'
 
 type Limits = NonNullable<Instance['platform']['db']['limits']>
@@ -15,12 +15,12 @@ export function savedSummary(d: DropDB, limits: Limits): string {
 }
 
 /**
- * filesSummary is the Uploaded files row's line while it is closed: "12 files · 48.2 MB of 100 MB",
- * "12+ files" while more pages wait, or "No files yet".
+ * assetsSummary is the Uploaded assets row's line while it is closed: "12 assets · 48.2 MB of 100 MB",
+ * "12+ assets" while more pages wait, or "No assets yet".
  */
-export function filesSummary(pages: DropFilesPage[], more: boolean): string {
+export function assetsSummary(pages: DropAssetsPage[], more: boolean): string {
   const count = pages.reduce((n, p) => n + p.items.length, 0)
-  if (count === 0) return 'No files yet'
+  if (count === 0) return 'No assets yet'
   const usage = pages[0].usage
-  return `${more ? `${count}+ files` : formatCount(count, 'file')} · ${bytes(usage.usedBytes)} of ${bytes(usage.maxBytes)}`
+  return `${more ? `${count}+ assets` : formatCount(count, 'asset')} · ${bytes(usage.usedBytes)} of ${bytes(usage.maxBytes)}`
 }

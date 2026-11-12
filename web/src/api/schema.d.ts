@@ -488,6 +488,46 @@ export interface paths {
         patch: operations["updateDrop"];
         trace?: never;
     };
+    "/api/v1/drops/{slug}/assets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A drop's uploaded assets
+         * @description Owner, editor or admin. The assets the drop's visitors uploaded, newest first, and the drop's usage against its effective caps. 404 when the instance does not enable uploaded assets.
+         */
+        get: operations["listDropAssets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/drops/{slug}/assets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete an uploaded asset
+         * @description Owner, editor or admin. Frees the asset's bytes at once and deletes its object; the delete is an audit event.
+         */
+        delete: operations["deleteDropAsset"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/bookmark": {
         parameters: {
             query?: never;
@@ -747,46 +787,6 @@ export interface paths {
          */
         post: operations["publishVersion"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/drops/{slug}/files": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * A drop's uploaded files
-         * @description Owner, editor or admin. The files the drop's visitors uploaded, newest first, and the drop's usage against its effective caps. 404 when the instance does not enable file uploads.
-         */
-        get: operations["listDropFiles"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/drops/{slug}/files/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete an uploaded file
-         * @description Owner, editor or admin. Frees the file's bytes at once and deletes its object; the delete is an audit event.
-         */
-        delete: operations["deleteDropFile"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1528,15 +1528,7 @@ export interface components {
             /** @description The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits. */
             waitingVersion: components["schemas"]["WaitingVersion"] | null;
         };
-        DropDB: {
-            /** Format: int64 */
-            bytes: number;
-            collections: components["schemas"]["CollectionStat"][];
-            docs: number;
-            /** @description The instance's platform.db limits, as getInstance reports them, with maxBytesPerDrop replaced by the drop's own cap. */
-            limits: components["schemas"]["PlatformDBLimits"];
-        };
-        DropFile: {
+        DropAsset: {
             /** Format: date-time */
             createdAt: string;
             /** @description The uploader's user id. */
@@ -1547,24 +1539,24 @@ export interface components {
             name: string;
             /** Format: int64 */
             size: number;
-            /** @description The type the file is stored and served with. */
+            /** @description The type the asset is stored and served with. */
             type: string;
-            /** @description The file's path on the drop's own address, /_dropshelf/files/<id>. */
+            /** @description The asset's path on the drop's own address, /_dropshelf/assets/<id>. */
             url: string;
         };
-        DropFilePage: {
-            items: components["schemas"]["DropFile"][];
+        DropAssetPage: {
+            items: components["schemas"]["DropAsset"][];
             /** @description The cursor of the next page; null on the last. */
             next: string | null;
             usage: {
                 /**
                  * Format: int64
-                 * @description The drop's cap on all its files.
+                 * @description The drop's cap on all its assets.
                  */
                 maxBytes: number;
                 /**
                  * Format: int64
-                 * @description The drop's cap on one file.
+                 * @description The drop's cap on one asset.
                  */
                 maxFileBytes: number;
                 /**
@@ -1573,6 +1565,14 @@ export interface components {
                  */
                 usedBytes: number;
             };
+        };
+        DropDB: {
+            /** Format: int64 */
+            bytes: number;
+            collections: components["schemas"]["CollectionStat"][];
+            docs: number;
+            /** @description The instance's platform.db limits, as getInstance reports them, with maxBytesPerDrop replaced by the drop's own cap. */
+            limits: components["schemas"]["PlatformDBLimits"];
         };
         DropPage: {
             items: components["schemas"]["Drop"][];
@@ -1724,6 +1724,12 @@ export interface components {
                 url: string;
             };
             platform: {
+                assets: {
+                    /** @description Whether this instance serves uploaded assets at /_dropshelf/assets on every drop host. Off means the routes answer 404. */
+                    enabled: boolean;
+                    /** @description Present when enabled is true. The instance defaults; an admin may set others for one drop. */
+                    limits?: components["schemas"]["PlatformAssetsLimits"];
+                };
                 connectors: {
                     /** @description Whether a drop may read company data through connector sources: a deploy may carry _dropshelf/queries.yaml and drop hosts serve /_dropshelf/connect. Off means the queries file is refused and the routes answer 404. */
                     enabled: boolean;
@@ -1733,12 +1739,6 @@ export interface components {
                     enabled: boolean;
                     /** @description Present when enabled is true. */
                     limits?: components["schemas"]["PlatformDBLimits"];
-                };
-                files: {
-                    /** @description Whether this instance serves file uploads at /_dropshelf/files on every drop host. Off means the routes answer 404. */
-                    enabled: boolean;
-                    /** @description Present when enabled is true. The instance defaults; an admin may set others for one drop. */
-                    limits?: components["schemas"]["PlatformFilesLimits"];
                 };
             };
             profiles: {
@@ -1884,6 +1884,20 @@ export interface components {
              */
             liveBytes: number;
         };
+        PlatformAssetsLimits: {
+            /**
+             * Format: int64
+             * @description All assets on a drop together.
+             */
+            maxBytesPerDrop: number;
+            /**
+             * Format: int64
+             * @description The largest asset one upload may be.
+             */
+            maxFileBytes: number;
+            /** @description Per drop, per replica. */
+            writesPerMinutePerMember: number;
+        };
         PlatformDBLimits: {
             /** Format: int64 */
             maxBytesPerDrop: number;
@@ -1905,20 +1919,6 @@ export interface components {
             maxSubscribersPerDrop: number;
             /** @description Open streams per member per drop, per replica. */
             maxSubscribersPerMember: number;
-            /** @description Per drop, per replica. */
-            writesPerMinutePerMember: number;
-        };
-        PlatformFilesLimits: {
-            /**
-             * Format: int64
-             * @description All files on a drop together.
-             */
-            maxBytesPerDrop: number;
-            /**
-             * Format: int64
-             * @description The largest file one upload may be.
-             */
-            maxFileBytes: number;
             /** @description Per drop, per replica. */
             writesPerMinutePerMember: number;
         };
@@ -4286,6 +4286,138 @@ export interface operations {
             };
         };
     };
+    listDropAssets: {
+        parameters: {
+            query?: {
+                /** @description Optional. 1 to 100, default 50. */
+                limit?: number;
+                /** @description Optional. The next cursor of the previous page. */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of assets. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DropAssetPage"];
+                };
+            };
+            /** @description A limit out of range or a cursor this API did not issue. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    deleteDropAsset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The asset. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     bookmarkDrop: {
         parameters: {
             query?: never;
@@ -5595,138 +5727,6 @@ export interface operations {
             };
             /** @description Sent from a session without Content-Type: application/json. */
             415: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    listDropFiles: {
-        parameters: {
-            query?: {
-                /** @description Optional. 1 to 100, default 50. */
-                limit?: number;
-                /** @description Optional. The next cursor of the previous page. */
-                after?: string;
-            };
-            header?: never;
-            path: {
-                /** @description The drop. */
-                slug: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description A page of files. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DropFilePage"];
-                };
-            };
-            /** @description A limit out of range or a cursor this API did not issue. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unknown slug or id. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
-    };
-    deleteDropFile: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                /** @description The drop. */
-                slug: string;
-                /** @description The file. */
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-            /** @description Unknown slug or id. */
-            404: {
                 headers: {
                     [name: string]: unknown;
                 };

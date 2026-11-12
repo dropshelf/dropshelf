@@ -2,11 +2,11 @@ import { ChevronRight, Database, File as FileIcon, Plug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { useDropQueries } from '../../api/connectors'
-import { useDropDB, useDropFiles } from '../../api/queries'
+import { useDropDB, useDropAssets } from '../../api/queries'
 import type { Drop, DropQuery, Instance } from '../../api/types'
 import DataCard from '../drop/DataCard'
-import FilesCard from '../drop/FilesCard'
-import { filesSummary, savedSummary } from '../../lib/dataSummary'
+import AssetsCard from '../drop/AssetsCard'
+import { assetsSummary, savedSummary } from '../../lib/dataSummary'
 import { listWords, plural } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -35,7 +35,7 @@ function underWords(q: DropQuery): string {
   return `Runs under: ${listWords(q.boundTo.map((r) => (r.kind === 'everyone' ? 'Everyone' : (r.value ?? ''))))}`
 }
 
-type Kind = 'saved' | 'files' | 'src'
+type Kind = 'saved' | 'assets' | 'src'
 
 /**
  * Row is one kind of data as a summary row (design/components/drop-viewer.md, Settings 5): a tile with
@@ -47,7 +47,7 @@ function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: K
   return (
     <div className="overflow-hidden rounded-card border">
       <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-card px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
-        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', files: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
+        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
           {icon}
         </span>
         <span className="min-w-0 flex-1">
@@ -66,18 +66,18 @@ function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: K
 /**
  * DataSection is Settings 5, Data (design/components/drop-viewer.md, design system 1.16.0): one
  * heading for everything the drop keeps or reads, and one collapsed summary row per kind that
- * applies. Saved data is the drop database, when the instance has it on; Uploaded files, when file
- * uploads are on; Connected sources, the live version's queries, when connectors are on and there
+ * applies. Saved data is the drop database, when the instance has it on; Uploaded assets, when uploaded
+ * assets are on; Connected sources, the live version's queries, when connectors are on and there
  * are some. With none of them the section is absent. A notification opens it at #query-<name>,
  * which opens Connected sources and rings that query.
  */
 export default function DataSection({ drop, instance }: { drop: Drop; instance: Instance }) {
   const location = useLocation()
   const limits = instance.platform?.db?.enabled ? instance.platform.db.limits : undefined
-  const filesOn = instance.platform?.files?.enabled === true
+  const assetsOn = instance.platform?.assets?.enabled === true
   const srcOn = instance.platform?.connectors?.enabled === true && drop.currentDeploy !== null
   const db = useDropDB(drop.slug, !!limits)
-  const files = useDropFiles(drop.slug, filesOn)
+  const assets = useDropAssets(drop.slug, assetsOn)
   const queries = useDropQueries(drop.slug, srcOn)
   const asked = /^#query-(.+)$/.exec(location.hash)?.[1]
   const wanted = asked ? safeDecode(asked) : undefined
@@ -87,7 +87,7 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
 
   const srcList = queries.data ?? []
   const showSrc = srcOn && (queries.isPending || queries.isError || srcList.length > 0)
-  if (!limits && !filesOn && !showSrc) return null
+  if (!limits && !assetsOn && !showSrc) return null
 
   const waiting = srcList.filter((q) => q.state === 'pending').length
   const blocked = srcList.filter((q) => q.state === 'blocked').length
@@ -96,7 +96,7 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
       <h3 id="data-heading" className="text-base font-semibold">
         Data
       </h3>
-      <p className="text-xs text-muted-foreground">What this drop saves, the files people upload to it, and what it reads from connected sources.</p>
+      <p className="text-xs text-muted-foreground">What this drop saves, the assets people upload to it, and what it reads from connected sources.</p>
       <div className="space-y-2">
         {limits && (
           <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}
@@ -104,10 +104,10 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
             <DataCard drop={drop} />
           </Row>
         )}
-        {filesOn && (
-          <Row kind="files" icon={<FileIcon />} title="Uploaded files" open={isOpen('files')} onToggle={() => toggle('files')}
-            summary={files.isPending ? 'Loading' : files.isError ? 'Could not be loaded' : filesSummary(files.data.pages, files.hasNextPage)}>
-            <FilesCard drop={drop} />
+        {assetsOn && (
+          <Row kind="assets" icon={<FileIcon />} title="Uploaded assets" open={isOpen('assets')} onToggle={() => toggle('assets')}
+            summary={assets.isPending ? 'Loading' : assets.isError ? 'Could not be loaded' : assetsSummary(assets.data.pages, assets.hasNextPage)}>
+            <AssetsCard drop={drop} />
           </Row>
         )}
         {showSrc && (

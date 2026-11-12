@@ -174,7 +174,7 @@ test runs that way. Use `s3` for anything that has to survive a restart.
 **Demo drops.** `demo.install: true` installs public demo drops, kept forever, on the first install and
 never on an upgrade: `demo-welcome`, a page that greets the visitor by name; when
 `config.platform.db.enabled` is true, `demo-all-hands`, a live all-hands Q&A board; and when
-`config.platform.files.enabled` is true as well, `demo-photo-wall`, a month-by-month cork photo wall
+`config.platform.assets.enabled` is true as well, `demo-photo-wall`, a month-by-month cork photo wall
 whose visitors pin their own photos. The photo wall ships twelve photos, about 1 MB, in the binary. A `post-install`
 hook runs `dropshelf demo install` with the release's ConfigMap, Secret and ServiceAccount; the drops
 are owned by a system user, `dropshelf demo`, that is disabled from the start and can never sign in.
@@ -750,25 +750,25 @@ switch is on, so turning it on never meets a value nobody checked. `subscriberQu
 
 | Key | Default | Environment variable |
 | --- | --- | --- |
-| `platform.files.enabled` | `false` | `DROPSHELF_PLATFORM_FILES_ENABLED` |
-| `platform.files.maxFileBytes` | `25MB` | `DROPSHELF_PLATFORM_FILES_MAX_FILE_BYTES` |
-| `platform.files.maxBytesPerDrop` | `500MB` | `DROPSHELF_PLATFORM_FILES_MAX_BYTES_PER_DROP` |
-| `platform.files.writesPerMinutePerMember` | `30` | `DROPSHELF_PLATFORM_FILES_WRITES_PER_MINUTE_PER_MEMBER` |
+| `platform.assets.enabled` | `false` | `DROPSHELF_PLATFORM_ASSETS_ENABLED` |
+| `platform.assets.maxFileBytes` | `25MB` | `DROPSHELF_PLATFORM_ASSETS_MAX_FILE_BYTES` |
+| `platform.assets.maxBytesPerDrop` | `500MB` | `DROPSHELF_PLATFORM_ASSETS_MAX_BYTES_PER_DROP` |
+| `platform.assets.writesPerMinutePerMember` | `30` | `DROPSHELF_PLATFORM_ASSETS_WRITES_PER_MINUTE_PER_MEMBER` |
 
-File uploads (design `2026-10-04-editors-cloud-storage-and-files`, Part C): every drop host serves
-`/_dropshelf/files` when `enabled` is true, so a drop's visitors can upload files of any type, which
+Uploaded assets (design `2026-10-04-editors-cloud-storage-and-files`, Part C): every drop host serves
+`/_dropshelf/assets` when `enabled` is true, so a drop's visitors can upload files of any type, as assets, which
 the drop serves from its own origin. Off by default; an instance with it off answers those routes
-404 and reports `platform.files.enabled: false`. A file is at most `maxFileBytes` and a drop holds at
-most `maxBytesPerDrop` of files. `writesPerMinutePerMember` counts uploads and deletes together. `maxFileBytes` may not exceed `maxBytesPerDrop`.
+404 and reports `platform.assets.enabled: false`. An asset is at most `maxFileBytes` and a drop holds at
+most `maxBytesPerDrop` of assets. `writesPerMinutePerMember` counts uploads and deletes together. `maxFileBytes` may not exceed `maxBytesPerDrop`.
 
-Files stream through the drop host into the configured storage driver, under the drop's prefix, so
+Assets stream through the drop host into the configured storage driver, under the drop's prefix, so
 they need nothing of the bucket beyond what deploys already use, and they are deleted with the drop.
 Each upload is first written to `server.spoolDir`: a replica takes at most sixteen at once, and one
 member at most two per drop and four in all, so size the spool volume for sixteen of the largest file
 any drop may take on top of the deploy spool. `server.timeouts.upload` bounds each upload's body and
-must be positive when files are on, and a body that sends nothing for 30 seconds is cut off. A
+must be positive when assets are on, and a body that sends nothing for 30 seconds is cut off. A
 reservation whose upload never finished, from a replica that died mid-upload, is released by the
-reaper's files step, counted as `files_pending` in `dropshelf_reaper_processed_total`, once it is older than an hour, or than the upload timeout plus five
+reaper's assets step, counted as `assets_pending` in `dropshelf_reaper_processed_total`, once it is older than an hour, or than the upload timeout plus five
 minutes when that is longer. A proxy in front must accept request bodies as large as the largest file any drop may take.
 
 ### connectors

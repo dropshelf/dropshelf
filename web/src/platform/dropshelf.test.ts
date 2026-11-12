@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 // The module the drop hosts serve; imported from the Go tree so one file is tested and shipped.
-import dropshelf, { DropshelfError } from '../../../internal/serve/platform_assets/dropshelf.js'
+import dropshelf, { DropshelfError } from '../../../internal/serve/platform_runtime/dropshelf.js'
 
 type Listener = (ev: MessageEvent) => void
 
@@ -239,17 +239,17 @@ class FakeXHR {
   answer(status: number, body: unknown) { this.status = status; this.responseText = typeof body === 'string' ? body : JSON.stringify(body); this.onload?.() }
 }
 
-const fileRepr = (id: string) => ({ id, url: `/_dropshelf/files/${id}`, name: 'a b.png', type: 'image/png', size: 3, createdBy: 'U', createdAt: 't' })
+const fileRepr = (id: string) => ({ id, url: `/_dropshelf/assets/${id}`, name: 'a b.png', type: 'image/png', size: 3, createdBy: 'U', createdAt: 't' })
 
-describe('files', () => {
+describe('assets', () => {
   test('upload sends the file as the body, its name encoded in a header', async () => {
     const calls: Array<[string, RequestInit | undefined]> = []
     respond((url, init) => { calls.push([url, init]); return json(fileRepr('f1'), 201) })
     const file = new File(['abc'], 'a b.png', { type: 'image/png' })
-    const got = await dropshelf.files.upload(file)
-    expect(got.url).toBe('/_dropshelf/files/f1')
+    const got = await dropshelf.assets.upload(file)
+    expect(got.url).toBe('/_dropshelf/assets/f1')
     const [url, init] = calls.filter(([u]) => u !== '/_dropshelf/limits')[0]
-    expect(url).toBe('/_dropshelf/files')
+    expect(url).toBe('/_dropshelf/assets')
     expect(init?.method).toBe('POST')
     expect(init?.credentials).toBe('same-origin')
     expect(init?.body).toBe(file)
@@ -261,8 +261,8 @@ describe('files', () => {
   test('a blob without a type or a name goes as octet-stream named file, or by the given name', async () => {
     const calls: Array<RequestInit | undefined> = []
     respond((_url, init) => { if (init?.method === 'POST') calls.push(init); return json(fileRepr('f1'), 201) })
-    await dropshelf.files.upload(new Blob(['x']))
-    await dropshelf.files.upload(new Blob(['x']), { name: 'notes.txt' })
+    await dropshelf.assets.upload(new Blob(['x']))
+    await dropshelf.assets.upload(new Blob(['x']), { name: 'notes.txt' })
     expect(new Headers(calls[0]?.headers).get('Content-Type')).toBe('application/octet-stream')
     expect(new Headers(calls[0]?.headers).get('X-Dropshelf-Filename')).toBe('file')
     expect(new Headers(calls[1]?.headers).get('X-Dropshelf-Filename')).toBe('notes.txt')
@@ -270,7 +270,7 @@ describe('files', () => {
 
   test('a refused upload throws DropshelfError with the status', async () => {
     respond(() => json({ title: 'Quota full', detail: 'full', status: 507 }, 507))
-    const err = await dropshelf.files.upload(new Blob(['x'])).catch((e) => e)
+    const err = await dropshelf.assets.upload(new Blob(['x'])).catch((e) => e)
     expect(err).toBeInstanceOf(DropshelfError)
     expect(err.status).toBe(507)
     expect(err.detail).toBe('full')
@@ -280,10 +280,10 @@ describe('files', () => {
     vi.stubGlobal('XMLHttpRequest', FakeXHR)
     const seen: number[] = []
     const file = new File(['abc'], 'r.mp3', { type: 'audio/mpeg' })
-    const p = dropshelf.files.upload(file, { onProgress: (f: number) => seen.push(f) })
+    const p = dropshelf.assets.upload(file, { onProgress: (f: number) => seen.push(f) })
     await flush() // the limits read and the slot come first
     const xhr = FakeXHR.last!
-    expect([xhr.method, xhr.url, xhr.body]).toEqual(['POST', '/_dropshelf/files', file])
+    expect([xhr.method, xhr.url, xhr.body]).toEqual(['POST', '/_dropshelf/assets', file])
     expect(xhr.headers['Content-Type']).toBe('audio/mpeg')
     expect(xhr.headers['X-Dropshelf-Filename']).toBe('r.mp3')
     xhr.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 4 })
@@ -291,13 +291,13 @@ describe('files', () => {
     expect((await p).id).toBe('f2')
     expect(seen).toEqual([0.25])
 
-    const refused = dropshelf.files.upload(file, { onProgress: () => {} })
+    const refused = dropshelf.assets.upload(file, { onProgress: () => {} })
     await flush()
     FakeXHR.last!.answer(413, { title: 'File too large', status: 413 })
     await expect(refused).rejects.toMatchObject({ status: 413, title: 'File too large' })
 
     const ctl = new AbortController()
-    const aborted = dropshelf.files.upload(file, { onProgress: () => {}, signal: ctl.signal })
+    const aborted = dropshelf.assets.upload(file, { onProgress: () => {}, signal: ctl.signal })
     await flush()
     const x = FakeXHR.last!
     ctl.abort()
@@ -305,10 +305,10 @@ describe('files', () => {
     await expect(aborted).rejects.toMatchObject({ name: 'AbortError' })
 
     FakeXHR.last = null
-    await expect(dropshelf.files.upload(file, { onProgress: () => {}, signal: ctl.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(dropshelf.assets.upload(file, { onProgress: () => {}, signal: ctl.signal })).rejects.toMatchObject({ name: 'AbortError' })
     expect((FakeXHR.last as FakeXHR | null)?.sent ?? false).toBe(false)
 
-    const garbled = dropshelf.files.upload(file, { onProgress: () => {} })
+    const garbled = dropshelf.assets.upload(file, { onProgress: () => {} })
     await flush()
     FakeXHR.last!.answer(201, '<html>proxy</html>')
     await expect(garbled).rejects.toBeInstanceOf(DropshelfError)
@@ -319,16 +319,16 @@ describe('files', () => {
       if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       return new Response('<html>proxy</html>', { status: 201 })
     })
-    await expect(dropshelf.files.upload(new Blob(['x']))).rejects.toBeInstanceOf(DropshelfError)
+    await expect(dropshelf.assets.upload(new Blob(['x']))).rejects.toBeInstanceOf(DropshelfError)
     const ctl = new AbortController()
     ctl.abort()
-    await expect(dropshelf.files.upload(new Blob(['x']), { signal: ctl.signal })).rejects.toMatchObject({ name: 'AbortError' })
+    await expect(dropshelf.assets.upload(new Blob(['x']), { signal: ctl.signal })).rejects.toMatchObject({ name: 'AbortError' })
   })
 
   test('a name that cannot be encoded is sent as file', async () => {
     const calls: Array<RequestInit | undefined> = []
     respond((_url, init) => { if (init?.method === 'POST') calls.push(init); return json(fileRepr('f1'), 201) })
-    await expect(dropshelf.files.upload(new Blob(['x']), { name: 'bad\uD800' })).resolves.toMatchObject({ id: 'f1' })
+    await expect(dropshelf.assets.upload(new Blob(['x']), { name: 'bad\uD800' })).resolves.toMatchObject({ id: 'f1' })
     expect(new Headers(calls[0]?.headers).get('X-Dropshelf-Filename')).toBe('file')
   })
 
@@ -336,32 +336,32 @@ describe('files', () => {
     const urls: string[] = []
     respond((url, init) => {
       urls.push(`${init?.method ?? 'GET'} ${url}`)
-      if (url.startsWith('/_dropshelf/files?')) {
+      if (url.startsWith('/_dropshelf/assets?')) {
         return url.includes('after=p2') ? json({ items: [fileRepr('f3')], next: null }) : json({ items: [fileRepr('f1'), fileRepr('f2')], next: 'p2' })
       }
       if (url.endsWith('/info')) return json(fileRepr('f1'))
       if (init?.method === 'DELETE') return new Response(null, { status: 204 })
-      if (url === '/_dropshelf/limits') return json({ files: { maxFileBytes: 1, maxBytes: 2, usedBytes: 0 } })
+      if (url === '/_dropshelf/limits') return json({ assets: { maxFileBytes: 1, maxBytes: 2, usedBytes: 0 } })
       return undefined
     })
-    const page = await dropshelf.files.list({ createdBy: 'U', limit: 2 })
+    const page = await dropshelf.assets.list({ createdBy: 'U', limit: 2 })
     expect(page.next).toBe('p2')
-    expect(urls[0]).toBe('GET /_dropshelf/files?createdBy=U&limit=2')
-    const all = await dropshelf.files.all({ createdBy: 'U' })
+    expect(urls[0]).toBe('GET /_dropshelf/assets?createdBy=U&limit=2')
+    const all = await dropshelf.assets.all({ createdBy: 'U' })
     expect(all.map((f: { id: string }) => f.id)).toEqual(['f1', 'f2', 'f3'])
-    expect(urls.slice(1)).toEqual(['GET /_dropshelf/files?createdBy=U&limit=100', 'GET /_dropshelf/files?createdBy=U&limit=100&after=p2'])
-    expect((await dropshelf.files.info('f1')).id).toBe('f1')
-    expect(await dropshelf.files.delete('f/1')).toBeNull()
-    expect(urls.at(-1)).toBe('DELETE /_dropshelf/files/f%2F1')
-    expect(dropshelf.files.url('f1')).toBe('/_dropshelf/files/f1')
-    expect(await dropshelf.limits()).toEqual({ files: { maxFileBytes: 1, maxBytes: 2, usedBytes: 0 } })
+    expect(urls.slice(1)).toEqual(['GET /_dropshelf/assets?createdBy=U&limit=100', 'GET /_dropshelf/assets?createdBy=U&limit=100&after=p2'])
+    expect((await dropshelf.assets.info('f1')).id).toBe('f1')
+    expect(await dropshelf.assets.delete('f/1')).toBeNull()
+    expect(urls.at(-1)).toBe('DELETE /_dropshelf/assets/f%2F1')
+    expect(dropshelf.assets.url('f1')).toBe('/_dropshelf/assets/f1')
+    expect(await dropshelf.limits()).toEqual({ assets: { maxFileBytes: 1, maxBytes: 2, usedBytes: 0 } })
   })
 })
 
 // Firefox and WebKit report a refusal answered before the body is read as a network error once the
 // body is large, so the module checks what it can first and names the cause after a failure.
-describe('files limits in the client', () => {
-  const limitsOf = (files: { maxFileBytes: number; maxBytes: number; usedBytes: number }) => json({ files })
+describe('asset limits in the client', () => {
+  const limitsOf = (assets: { maxFileBytes: number; maxBytes: number; usedBytes: number }) => json({ assets })
 
   test('a file over the drop\'s largest file is refused before a byte is sent', async () => {
     const posts: string[] = []
@@ -370,7 +370,7 @@ describe('files limits in the client', () => {
       if (init?.method === 'POST') { posts.push(url); return json(fileRepr('f1'), 201) }
       return undefined
     })
-    const err = await dropshelf.files.upload(new Blob(['abc'])).catch((e) => e)
+    const err = await dropshelf.assets.upload(new Blob(['abc'])).catch((e) => e)
     expect(err).toBeInstanceOf(DropshelfError)
     expect(err.status).toBe(413)
     expect(err.detail).toContain('2 bytes')
@@ -384,7 +384,7 @@ describe('files limits in the client', () => {
       if (init?.method === 'POST') { posts.push(url); return json(fileRepr('f1'), 201) }
       return undefined
     })
-    const err = await dropshelf.files.upload(new Blob(['abc'])).catch((e) => e)
+    const err = await dropshelf.assets.upload(new Blob(['abc'])).catch((e) => e)
     expect(err).toMatchObject({ status: 507, title: 'Quota full' })
     expect(posts).toEqual([])
   })
@@ -402,7 +402,7 @@ describe('files limits in the client', () => {
       inFlight--
       return json(fileRepr(`f${init?.method}`), 201)
     }))
-    const all = [1, 2, 3].map(() => dropshelf.files.upload(new Blob(['x'])))
+    const all = [1, 2, 3].map(() => dropshelf.assets.upload(new Blob(['x'])))
     await flush()
     expect(inFlight).toBe(2)
     pending.shift()!()
@@ -424,7 +424,7 @@ describe('files limits in the client', () => {
       if (init?.method === 'POST') throw new TypeError('NetworkError when attempting to fetch resource.')
       return undefined
     })
-    await expect(dropshelf.files.upload(new Blob(['abc']))).rejects.toMatchObject({ status: 507 })
+    await expect(dropshelf.assets.upload(new Blob(['abc']))).rejects.toMatchObject({ status: 507 })
   })
 
   test('a network error the limits do not explain stays a network error', async () => {
@@ -433,7 +433,7 @@ describe('files limits in the client', () => {
       if (init?.method === 'POST') throw new TypeError('Failed to fetch')
       return undefined
     })
-    await expect(dropshelf.files.upload(new Blob(['abc']))).rejects.toBeInstanceOf(TypeError)
+    await expect(dropshelf.assets.upload(new Blob(['abc']))).rejects.toBeInstanceOf(TypeError)
   })
 })
 

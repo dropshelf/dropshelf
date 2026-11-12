@@ -86,14 +86,14 @@ config:
     level: info
     format: json
   # The platform APIs a drop's page can use on its own host, all off by default. db is the drop
-  # database with realtime sync; files lets a drop's visitors upload files. File uploads spool to
+  # database with realtime sync; assets lets a drop's visitors upload files as assets. Uploads spool to
   # server.spoolDir before they are stored, so volumes.spool below needs room for them too: up to
   # sixteen in flight per replica, each as large as the largest file any drop may take. With
   # ingress.className nginx, keep that size under ingress.nginx.proxyBodySize.
   # platform:
   #   db:
   #     enabled: true
-  #   files:
+  #   assets:
   #     enabled: true
   #     maxFileBytes: 25MB
   #     maxBytesPerDrop: 500MB

@@ -5,18 +5,18 @@ import { createDrop, deleteDropIfPresent } from '../lib/drops'
 import { dropURL } from '../lib/urls'
 import { fixtureDir, runId, zipDir } from '../lib/zip'
 
-const slug = `e2e-${runId}-files`
+const slug = `e2e-${runId}-assets`
 const url = dropURL(slug)
 
-// A page that takes a file and shows it: the platform's file uploads with no backend.
-const page = `<!doctype html><meta charset="utf-8"><title>Files</title>
+// A page that takes a file and shows it: the platform's uploaded assets with no backend.
+const page = `<!doctype html><meta charset="utf-8"><title>Assets</title>
 <input type="file" id="pick" aria-label="Pick a file">
 <div id="shown"></div>
 <script type="module">
 import dropshelf from '/_dropshelf/dropshelf.js'
 window.od = dropshelf
 document.getElementById('pick').addEventListener('change', async (e) => {
-  const f = await dropshelf.files.upload(e.target.files[0])
+  const f = await dropshelf.assets.upload(e.target.files[0])
   const img = document.createElement('img')
   img.src = f.url
   img.alt = f.name
@@ -31,9 +31,9 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 /**
  * Design 2026-10-04 Part C end to end: the owner uploads through the drop's own page and the image
  * renders; another member sees it and cannot delete it; the owner deletes it from the dashboard's
- * Files panel and its address is gone; an SVG is served as a download, never inline.
+ * Assets panel and its address is gone; an SVG is served as a download, never inline.
  */
-test.describe.serial('file uploads', () => {
+test.describe.serial('uploaded assets', () => {
   test.afterAll(async ({ browser }) => { await deleteDropIfPresent(browser, slug) })
 
   test('upload, render, a refused delete, a dashboard delete, and an SVG that downloads', async ({ page: owner, browser }) => {
@@ -56,33 +56,33 @@ test.describe.serial('file uploads', () => {
     try {
       await login(member, 'user@example.com')
       await member.goto(url + '/')
-      const list = await member.evaluate(() => (window as unknown as { od: { files: { list(): Promise<{ items: { id: string }[] }> } } }).od.files.list())
+      const list = await member.evaluate(() => (window as unknown as { od: { assets: { list(): Promise<{ items: { id: string }[] }> } } }).od.assets.list())
       expect(list.items.map((f) => f.id)).toContain(id)
       const status = await member.evaluate((fid) =>
-        (window as unknown as { od: { files: { delete(id: string): Promise<unknown> } } }).od.files.delete(fid).then(() => 204, (e: { status: number }) => e.status), id!)
+        (window as unknown as { od: { assets: { delete(id: string): Promise<unknown> } } }).od.assets.delete(fid).then(() => 204, (e: { status: number }) => e.status), id!)
       expect(status).toBe(403)
     } finally {
       await memberCtx.close()
     }
 
-    // The owner deletes it from the dashboard: Uploaded files is a collapsed row in the viewer's
-    // Settings, under Data, and the file's address answers 404 from then on.
+    // The owner deletes it from the dashboard: Uploaded assets is a collapsed row in the viewer's
+    // Settings, under Data, and the asset's address answers 404 from then on.
     await owner.goto(`/drops/${slug}#settings`)
     const v = viewer(owner, slug)
-    await v.getByRole('button', { name: /Uploaded files/ }).click()
+    await v.getByRole('button', { name: /Uploaded assets/ }).click()
     const row = v.getByRole('listitem', { name: 'dot.png' })
     await expect(row).toBeVisible()
     await row.getByRole('button', { name: 'Delete dot.png' }).click()
     await owner.getByRole('dialog', { name: 'Delete dot.png' }).getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(row).toHaveCount(0)
     await owner.goto(url + '/')
-    const after = await owner.evaluate((fid) => fetch(`/_dropshelf/files/${fid}`).then((r) => r.status), id!)
+    const after = await owner.evaluate((fid) => fetch(`/_dropshelf/assets/${fid}`).then((r) => r.status), id!)
     expect(after).toBe(404)
 
     // An SVG is stored as uploaded and always served as an attachment, sandboxed.
     const svg = await owner.evaluate(async () => {
-      const od = (window as unknown as { od: { files: { upload(b: Blob, o: { name: string }): Promise<{ url: string }> } } }).od
-      const f = await od.files.upload(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: 'image/svg+xml' }), { name: 'x.svg' })
+      const od = (window as unknown as { od: { assets: { upload(b: Blob, o: { name: string }): Promise<{ url: string }> } } }).od
+      const f = await od.assets.upload(new Blob(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], { type: 'image/svg+xml' }), { name: 'x.svg' })
       const r = await fetch(f.url)
       return { disposition: r.headers.get('Content-Disposition'), csp: r.headers.get('Content-Security-Policy') }
     })
@@ -92,9 +92,9 @@ test.describe.serial('file uploads', () => {
     // A file one byte over the drop's largest file is refused with the problem detail in every
     // browser, not a network error, because the module checks the limits before it sends anything.
     const refused = await owner.evaluate(async () => {
-      const { files } = (await (await fetch('/_dropshelf/limits')).json()) as { files: { maxFileBytes: number } }
-      const od = (window as unknown as { od: { files: { upload(b: Blob): Promise<unknown> } } }).od
-      return od.files.upload(new Blob([new Uint8Array(files.maxFileBytes + 1)])).then(() => null, (e: { status: number; title: string }) => ({ status: e.status, title: e.title }))
+      const { assets } = (await (await fetch('/_dropshelf/limits')).json()) as { assets: { maxFileBytes: number } }
+      const od = (window as unknown as { od: { assets: { upload(b: Blob): Promise<unknown> } } }).od
+      return od.assets.upload(new Blob([new Uint8Array(assets.maxFileBytes + 1)])).then(() => null, (e: { status: number; title: string }) => ({ status: e.status, title: e.title }))
     })
     expect(refused).toEqual({ status: 413, title: 'File too large' })
   })

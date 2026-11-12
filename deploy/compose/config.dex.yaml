@@ -43,7 +43,7 @@ log:
 platform:
   db:
     enabled: true
-  files:
+  assets:
     enabled: true
 
 # Connectors on, for the connectors browser suite and the demo sales drop. The sealing secret is
