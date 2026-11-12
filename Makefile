@@ -563,7 +563,7 @@ e2e-deps:
 # compose up --wait returns as soon as the app's process exists, because the image is distroless and
 # carries no healthcheck, so a suite that started on that would meet a server still running
 # migrations. A caller who came through make compose-dex has already waited, and this returns at once.
-e2e:
+e2e: build
 	@$(COMPOSE) ps --services --status running | grep -qx dropshelf-dex || { \
 		echo 'make e2e needs the dex stack: run make compose-dex first, with the same DROPSHELF_HOST_PORT.' >&2; \
 		exit 1; \
