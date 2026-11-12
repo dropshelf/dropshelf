@@ -19,7 +19,7 @@ Each kind of drop has a guide: `GET /api/v1/types` lists the types, and a site's
 
 ## With the CLI
 
-With a shell, the `dropshelf` CLI is the shortest path. Sign in once (`dropshelf login https://drop.example.com`, or set `DROPSHELF_URL` and `DROPSHELF_TOKEN`), then work in the site's folder:
+With a shell, the `dropshelf` CLI is the shortest path. If it is not installed, `https://drop.example.com/start.md` on your instance says how to install it and sign in. Sign in once (`dropshelf login https://drop.example.com`, or set `DROPSHELF_URL` and `DROPSHELF_TOKEN`), then work in the site's folder:
 
 ```bash
 dropshelf push --type site --slug lunch-votes --note "First version"   # creates the drop and goes live

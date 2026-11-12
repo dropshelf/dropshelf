@@ -37,10 +37,9 @@ func init() {
 }
 
 const (
-	// defaultDownloadURL is where releases are published: <base>/download/<tag>/<file>, and
-	// <base>/latest/download/<file> for the newest. DROPSHELF_DOWNLOAD_URL names a mirror with the
-	// same layout, for a network that cannot reach it.
-	defaultDownloadURL = "https://github.com/dropshelf/dropshelf/releases"
+	// defaultDownloadURL is where releases are published (release.DownloadURL). DROPSHELF_DOWNLOAD_URL
+	// names a mirror with the same layout, for a network that cannot reach it.
+	defaultDownloadURL = release.DownloadURL
 	maxDownloadBytes   = 100 << 20
 	maxBinaryBytes     = 200 << 20
 )

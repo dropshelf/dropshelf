@@ -25,6 +25,11 @@ import (
 	"github.com/dropshelf/dropshelf/internal/compat"
 )
 
+// DownloadURL is where releases are published: <base>/download/<tag>/<file>, and
+// <base>/latest/download/<file> for the newest. The CLI's upgrade and the instance's start.md both
+// read from it, or from a mirror with the same layout.
+const DownloadURL = "https://github.com/dropshelf/dropshelf/releases"
+
 var (
 	// ErrUntrusted is a signature file with no line from a trusted key.
 	ErrUntrusted = errors.New("SHA256SUMS is not signed by a key this CLI trusts")

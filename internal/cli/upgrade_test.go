@@ -304,3 +304,19 @@ func TestABuildThatTrustsNoKeyRefuses(t *testing.T) {
 	require.Contains(t, e.err.String(), "trusts no release signing key")
 	require.Equal(t, script("v1.2.0"), contents(t, exe))
 }
+
+// start.md upgrades a fresh install before any sign-in, naming the instance: that alone must target
+// the instance's line, not the newest release (design 2026-11-12, agent onboarding).
+func TestUpgradeNamingTheInstanceNeedsNoSignIn(t *testing.T) {
+	r := newReleases(t)
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.3.2", script("v1.3.2"), "")
+	r.publish(t, "v1.4.0", script("v1.4.0"), "")
+	s := clitest.New(t)
+	s.InstanceVersion = "v1.3.0"
+	e := newTEnv(t) // never signed in, no folder link, no DROPSHELF_URL
+	e.vars["DROPSHELF_DOWNLOAD_URL"] = r.srv.URL
+	exe := installed(t, e, "v1.2.0", filepath.Join(t.TempDir(), "bin"))
+	require.Equal(t, ExitOK, e.run("upgrade", "--instance", s.URL), e.err.String())
+	require.Equal(t, script("v1.3.2"), contents(t, exe), "the instance's line, not the newest release")
+}

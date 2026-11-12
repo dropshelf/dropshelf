@@ -5,9 +5,14 @@ import (
 	"embed"
 	"fmt"
 	"net/http"
+	"strings"
+	"text/template"
+
+	"github.com/dropshelf/dropshelf/internal/compat"
+	"github.com/dropshelf/dropshelf/internal/release"
 )
 
-//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/types/*.md
+//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/start.md docs/types/*.md
 var docsFS embed.FS
 
 // The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the
@@ -92,6 +97,32 @@ func PlatformGuide() []byte {
 
 const guideMarkerOpen, guideMarkerClose = "<!-- instance -->", "<!-- /instance -->"
 
+// startTemplate is start.md's template: what an agent reads to install the dropshelf CLI and sign in
+// (design 2026-11-12, agent onboarding). It is parsed once; a template that does not parse or render
+// is a build error the tests catch, as the platform guide's markers are.
+var startTemplate = template.Must(template.ParseFS(docsFS, "docs/start.md"))
+
+// RenderStartGuide renders start.md for this instance: its address, its version and whether it signs
+// the CLI in through OAuth. The same bytes go to every caller, so nothing here may depend on who asks.
+func RenderStartGuide(inst InstanceRepr) []byte {
+	var b bytes.Buffer
+	data := struct {
+		BaseURL, Version, Downloads string
+		Released, OAuth             bool
+	}{strings.TrimSuffix(inst.BaseURL, "/"), inst.Version, release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth}
+	if err := startTemplate.Execute(&b, data); err != nil {
+		panic("start guide: " + err.Error())
+	}
+	return b.Bytes()
+}
+
+// releasedVersion says whether a version names a published release: one compat.Parse accepts, other
+// than a build with uncommitted changes (git describe's -dirty), which Parse reads as a pre-release.
+func releasedVersion(v string) bool {
+	p, ok := compat.Parse(v)
+	return ok && p.Pre != "dirty" && !strings.HasSuffix(p.Pre, "-dirty")
+}
+
 // RenderPlatformGuide replaces the guide's marked paragraph with this instance's answer (identity
 // spec 7.1): the repository copy tells an agent to check the switch, the served copy tells it the
 // switch and the limits. The inputs are configuration, never a user's, so the wiring calls this once
@@ -150,7 +181,7 @@ func humanBytes(n int64) string {
 // DiscoveryPaths are the public routes Docs serves beside the API. The server mounts exactly these,
 // and the naming guard reads them, because they are public names that the OpenAPI document does
 // not list.
-var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/openapi.json", "/llms.txt"}
+var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/openapi.json", "/llms.txt", "/start.md"}
 
 // Docs serves the public discovery routes of spec 10.1: GET /docs (Scalar), GET /docs/agents.md,
 // GET /docs/platform.md (the platform guide rendered for this instance), GET /openapi.json and
@@ -175,7 +206,7 @@ func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 	}
 	// llms.txt is the one file that has to name absolute URLs: it is read by crawlers and agents that
 	// have only the file, not the request that fetched it.
-	llms = bytes.ReplaceAll(llms, []byte("{{baseURL}}"), []byte(publicBaseURL))
+	llms = bytes.ReplaceAll(llms, []byte("{{baseURL}}"), []byte(strings.TrimSuffix(publicBaseURL, "/")))
 	// The pinned URL and its hash are substituted rather than written into the HTML, so the page, the
 	// policy it is served with and the bump instructions above have one source of truth.
 	scalar = bytes.ReplaceAll(scalar, []byte("{{scalarScript}}"), []byte(scalarScript))
@@ -187,13 +218,14 @@ func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 		"/docs/platform.md": {contentType: "text/markdown; charset=utf-8", body: RenderPlatformGuide(inst)},
 		"/openapi.json":     {contentType: "application/json", body: spec},
 		"/llms.txt":         {contentType: "text/plain; charset=utf-8", body: llms},
+		"/start.md":         {contentType: "text/markdown; charset=utf-8", body: RenderStartGuide(inst)},
 	}
 	// The four paths are matched here rather than by a ServeMux because ServeMux answers an unmatched
 	// path or method in plain text, and spec section 10 allows no error body but problem+json.
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[r.URL.Path]
 		if !ok {
-			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /openapi.json and /llms.txt.")
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /openapi.json, /llms.txt and /start.md.")
 			return
 		}
 		// GET and HEAD only, which is what the ServeMux patterns used to allow: net/http treats a HEAD
