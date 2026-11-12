@@ -1010,6 +1010,10 @@ components:
                 baseDomain:
                     description: Drops are served at <slug>.<baseDomain>.
                     type: string
+                baseURL:
+                    description: The instance's public address, without a trailing slash.
+                    format: uri
+                    type: string
                 deploy:
                     properties:
                         keepDrafts:
@@ -1176,6 +1180,7 @@ components:
                     type: object
             required:
                 - version
+                - baseURL
                 - types
                 - authProvider
                 - baseDomain

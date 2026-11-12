@@ -17,6 +17,7 @@ const inDays = (n: number) => new Date(Date.now() + n * DAY).toISOString()
 
 const instance: Instance = {
   version: 't',
+  baseURL: 'https://drop.example.com',
   types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',

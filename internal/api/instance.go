@@ -12,7 +12,10 @@ import (
 // InstanceRepr is what the dashboard needs to know about this instance before it renders a form.
 // Nothing here is secret; the values are the public consequences of the configuration.
 type InstanceRepr struct {
-	Version      string              `json:"version"`
+	Version string `json:"version"`
+	// BaseURL is the instance's public address, without a trailing slash: where its dashboard, API
+	// and start.md are. A client builds links from it rather than from where it was loaded.
+	BaseURL      string              `json:"baseURL"`
 	Types        []string            `json:"types"`        // the drop types this instance accepts on create
 	AuthProvider string              `json:"authProvider"` // none or oidc
 	BaseDomain   string              `json:"baseDomain"`
@@ -151,6 +154,7 @@ func InstanceFromConfig(cfg *config.Config, version string) InstanceRepr {
 		Types:        slices.Clone(store.Types),
 		AuthProvider: cfg.Auth.Provider,
 		BaseDomain:   cfg.Server.BaseDomain,
+		BaseURL:      strings.TrimSuffix(cfg.Server.PublicBaseURL, "/"),
 		Retention: RetentionRulesRepr{Default: cfg.Retention.Default.String(), Presets: presets,
 			MaxCustom: cfg.Retention.MaxCustom.String(), AllowForever: cfg.Retention.AllowForever},
 		Limits: LimitsRepr{MaxZipBytes: int64(cfg.Deploy.MaxZipBytes), MaxFiles: cfg.Deploy.MaxFiles,

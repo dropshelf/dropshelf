@@ -195,3 +195,12 @@ func TestInstanceReportsConnectors(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(b), `"connectors":{"enabled":true}`)
 }
+
+// The dashboard builds the line a member pastes into their agent from the instance's own address,
+// never from the page's location (design 2026-11-12, agent onboarding).
+func TestTheInstanceAnswerNamesItsBaseURL(t *testing.T) {
+	cfg := config.Default()
+	cfg.Server.PublicBaseURL = "https://drop.example.com/"
+	got := InstanceFromConfig(cfg, "v1.2.0")
+	require.Equal(t, "https://drop.example.com", got.BaseURL, "no trailing slash")
+}

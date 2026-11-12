@@ -1135,10 +1135,11 @@ func components(sessionCookie string) object {
 				"version":       str("The server build."),
 				"reaperLastRun": nullable(timestamp("When the reaper last ran on the replica that answered; null before its first run.")),
 			}),
-			"Instance": schema([]string{"version", "types", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy", "social", "visibility", "profiles", "platform", "mcp", "features"}, object{
+			"Instance": schema([]string{"version", "baseURL", "types", "authProvider", "baseDomain", "retention", "limits", "tokens", "deploy", "social", "visibility", "profiles", "platform", "mcp", "features"}, object{
 				"features":     arrayOf(str("A capability this build serves, such as connectors.")),
 				"visibility":   schema([]string{"allowPrivate"}, object{"allowPrivate": object{"type": "boolean", "description": "Whether a drop may be made private here (visibility.allowPrivate). Off until the operator turns it on; a private drop is still read as private either way."}}),
 				"version":      str("The server build."),
+				"baseURL":      object{"type": "string", "format": "uri", "description": "The instance's public address, without a trailing slash."},
 				"types":        object{"type": "array", "items": object{"type": "string"}, "description": "The drop types createDrop accepts."},
 				"authProvider": object{"type": "string", "enum": []string{"none", "oidc"}},
 				"baseDomain":   str("Drops are served at <slug>.<baseDomain>."),

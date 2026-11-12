@@ -1864,6 +1864,11 @@ export interface components {
             authProvider: "none" | "oidc";
             /** @description Drops are served at <slug>.<baseDomain>. */
             baseDomain: string;
+            /**
+             * Format: uri
+             * @description The instance's public address, without a trailing slash.
+             */
+            baseURL: string;
             deploy: {
                 /** @description How many drafts, versions that were never live, each drop keeps, counted apart. A draft its own author built on again goes. 0 keeps none. */
                 keepDrafts: number;

@@ -10,6 +10,7 @@ afterEach(() => vi.unstubAllGlobals())
 
 const instance = {
   version: 't',
+  baseURL: 'https://drop.example.com',
   types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',

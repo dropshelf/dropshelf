@@ -4,6 +4,7 @@ import { dropsShort, dropsWords, limitLines, meterOf, storageShort, storageWords
 
 const instance: Instance = {
   version: 't',
+  baseURL: 'https://drop.example.com',
   types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',

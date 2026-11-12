@@ -3,6 +3,7 @@ import type { Deploy, Drop, Instance, Me } from '../api/types'
 /** The instance every dashboard test starts from: the server's defaults, OAuth on. */
 export const instance: Instance = {
   version: 't',
+  baseURL: 'https://drop.example.com',
   types: ['site'],
   authProvider: 'oidc',
   baseDomain: 'drop.example.com',

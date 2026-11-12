@@ -464,16 +464,18 @@ type Instance struct {
 	// One of: none, oidc.
 	AuthProvider string `json:"authProvider"`
 	// Drops are served at <slug>.<baseDomain>.
-	BaseDomain string            `json:"baseDomain"`
-	Deploy     InstanceDeploy    `json:"deploy"`
-	Features   []string          `json:"features"`
-	Limits     InstanceLimits    `json:"limits"`
-	MCP        InstanceMCP       `json:"mcp"`
-	Platform   InstancePlatform  `json:"platform"`
-	Profiles   InstanceProfiles  `json:"profiles"`
-	Retention  InstanceRetention `json:"retention"`
-	Social     InstanceSocial    `json:"social"`
-	Tokens     InstanceTokens    `json:"tokens"`
+	BaseDomain string `json:"baseDomain"`
+	// The instance's public address, without a trailing slash.
+	BaseURL   string            `json:"baseURL"`
+	Deploy    InstanceDeploy    `json:"deploy"`
+	Features  []string          `json:"features"`
+	Limits    InstanceLimits    `json:"limits"`
+	MCP       InstanceMCP       `json:"mcp"`
+	Platform  InstancePlatform  `json:"platform"`
+	Profiles  InstanceProfiles  `json:"profiles"`
+	Retention InstanceRetention `json:"retention"`
+	Social    InstanceSocial    `json:"social"`
+	Tokens    InstanceTokens    `json:"tokens"`
 	// The drop types createDrop accepts.
 	Types []string `json:"types"`
 	// The server build.
