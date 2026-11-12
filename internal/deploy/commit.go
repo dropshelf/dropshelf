@@ -135,7 +135,36 @@ func (s *Service) Receive(ctx context.Context, p auth.Principal, deployID, path 
 	if !needs(sp, path) {
 		return ErrNotNeeded
 	}
-	return s.receive(ctx, d, sp.Files[path], path, body, size)
+	if err := s.receive(ctx, d, sp.Files[path], path, body, size); err != nil {
+		return err
+	}
+	return s.keepOpen(ctx, d.ID)
+}
+
+// keepOpen moves an open plan's expiry to PlanTTL from now once less than half of it is left, so
+// a push whose sends take longer than one PlanTTL is still committed: the plan expires PlanTTL
+// after the last thing it heard, not after it was made. At most one write per half PlanTTL.
+func (s *Service) keepOpen(ctx context.Context, id string) error {
+	now := s.Now()
+	return s.Store.Tx(ctx, func(tx store.Store) error {
+		d, err := tx.Deploys().Get(ctx, id)
+		if err != nil || d.Status != store.DeployPlanned {
+			return err
+		}
+		var sp storedPlan
+		if err := json.Unmarshal(d.Plan, &sp); err != nil {
+			return err
+		}
+		if sp.ExpiresAt.Sub(now) > PlanTTL/2 {
+			return nil
+		}
+		sp.ExpiresAt = now.Add(PlanTTL)
+		if d.Plan, err = json.Marshal(sp); err != nil {
+			return err
+		}
+		_, err = tx.Deploys().Transition(ctx, d, store.DeployPlanned)
+		return err
+	})
 }
 
 func needs(sp *storedPlan, path string) bool {
@@ -236,7 +265,7 @@ func (s *Service) ReceiveZip(ctx context.Context, p auth.Principal, deployID str
 			return err
 		}
 	}
-	return nil
+	return s.keepOpen(ctx, d.ID)
 }
 
 // Commit turns an open plan into a pending version: every needed file must have arrived, and every

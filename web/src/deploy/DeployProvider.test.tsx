@@ -475,3 +475,43 @@ test('a refused Publish from the toast shows who published since, and Publish an
   await vi.waitFor(() => expect(anyway).toBeDisabled())
   expect(calls.filter((c) => c === 'POST /api/v1/drops/lunch/deploys/D9/publish?force=true')).toHaveLength(1)
 })
+
+test('Try again sends the folder on the base it was started from, not one a refused offer named', async () => {
+  stubFetch()
+  const start = flow({ name: 'idle' })
+  function Two() {
+    const d = useDeploy()
+    return (
+      <>
+        <button type="button" onClick={() => d.offer(folder(['dist/index.html']), 'lunch', 'D5')}>First</button>
+        <button type="button" onClick={() => d.offer(folder(['dist/index.html', 'dist/b.css']), 'lunch', 'D6')}>Second</button>
+        <button type="button" onClick={d.tryAgain}>Try again</button>
+      </>
+    )
+  }
+  const { rerender } = renderApp(
+    <DeployProvider instance={instance} me={me}>
+      <Two />
+    </DeployProvider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'First' }))
+  await vi.waitFor(() => expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ base: 'D5' })))
+  flow({ name: 'uploading', sent: 0, total: 1 })
+  rerender(
+    <DeployProvider instance={instance} me={me}>
+      <Two />
+    </DeployProvider>,
+  )
+  // Refused while the first one uploads. The page it came from showed D6 live by then.
+  await userEvent.click(screen.getByRole('button', { name: 'Second' }))
+  flow({ name: 'failed', message: 'The archive was refused.', drop: drop('lunch') })
+  rerender(
+    <DeployProvider instance={instance} me={me}>
+      <Two />
+    </DeployProvider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  const again = vi.mocked(useDeployFlow).mock.results.at(-1)?.value.start
+  await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1))
+  expect(again).toHaveBeenLastCalledWith(expect.objectContaining({ redeploySlug: 'lunch', base: 'D5' }))
+})

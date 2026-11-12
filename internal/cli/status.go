@@ -45,6 +45,11 @@ func published(versions []client.Version, baseID string) (base, live *client.Ver
 			live = v
 		}
 	}
+	if baseID == "" {
+		// A folder linked while its drop held only drafts is built on nothing: whatever is live was
+		// published since.
+		return nil, live
+	}
 	if base == nil || live == nil || base.Live {
 		return base, nil
 	}

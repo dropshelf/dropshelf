@@ -59,6 +59,10 @@ type Server struct {
 	InstanceVersion, MinCLI string
 	// MaxZipBytes, when set, refuses a larger zip send with 413, as the instance's cap does.
 	MaxZipBytes int
+	// ExtraNeed is appended to every plan's need list, as a server asking for paths it should not.
+	ExtraNeed []string
+	// BusyCommits answers that many commits 503, as a replica with too many deploys in flight.
+	BusyCommits int
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
 	LoseCommitAnswer bool
 

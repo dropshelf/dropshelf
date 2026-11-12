@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dropshelf/dropshelf/internal/client"
@@ -86,6 +87,30 @@ func (a *app) push(args []string) error {
 	return err
 }
 
+// busyWait is how long a commit waits after a 503 before trying again, and busyTries how often it
+// tries: the instance's Retry-After is 5 seconds, and a full replica frees a slot within minutes.
+var busyWait, busyTries = 5 * time.Second, 24
+
+// commit commits a plan, waiting and trying again while the instance answers 503: the plan and the
+// files sent for it are kept meanwhile, and abandoning them would throw the sends away.
+func (a *app) commit(c *client.Client, deployID string) (*client.Deploy, error) {
+	for try := 1; ; try++ {
+		dep, err := c.Commit(a.ctx, deployID)
+		var p *client.Problem
+		if try >= busyTries || !errors.As(err, &p) || p.Status != http.StatusServiceUnavailable {
+			return dep, err
+		}
+		if try == 1 {
+			a.note("The instance is busy; waiting to commit.")
+		}
+		select {
+		case <-a.ctx.Done():
+			return nil, a.ctx.Err()
+		case <-time.After(busyWait):
+		}
+	}
+}
+
 // errChangedWhileSending is a file that changed between the scan and its send: scan and try again.
 var errChangedWhileSending = errors.New("a file changed while it was sent")
 
@@ -103,6 +128,9 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	if l == nil && a.drop != "" {
 		return usage("-d names a drop for commands that read one; to push to it, run dropshelf link %s first", a.drop)
+	}
+	if l != nil && a.drop != "" && a.drop != l.Slug {
+		return usage("this folder is linked to %s, not %s; a push goes to the folder's drop (dropshelf link %s --force links it there)", l.Slug, a.drop, a.drop)
 	}
 	c, instance, err := a.client()
 	if err != nil {
@@ -137,7 +165,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		}
 		if _, live := published(versions, l.Base); live != nil {
 			msg := a.publishedSinceLine(live)
-			if o.publish {
+			if o.publish || l.Base == "" {
 				return conflict("%s Run dropshelf pull, look at the result, then dropshelf push --publish. Nothing was sent.", msg)
 			}
 			a.note("%s Pull before publishing.", msg)
@@ -166,7 +194,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	if plan.Unchanged {
 		return a.out(map[string]any{"unchanged": true, "slug": slug, "leftOut": tree.Skipped}, "Nothing changed: the folder already holds what its base holds.")
 	}
-	if err := a.sendNeeded(c, plan.Deploy, plan.Need); err != nil {
+	if err := a.sendNeeded(c, plan.Deploy, plan.Need, tree.Files); err != nil {
 		_ = c.Abandon(a.ctx, plan.Deploy)
 		if errors.Is(err, errChangedWhileSending) && retry {
 			a.note("A file changed while it was sent; scanning the folder again.")
@@ -174,14 +202,14 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		}
 		return err
 	}
-	dep, err := c.Commit(a.ctx, plan.Deploy)
+	dep, err := a.commit(c, plan.Deploy)
 	var p *client.Problem
 	if errors.As(err, &p) && p.Status == http.StatusConflict {
 		var need []string
 		if p.Field("need", &need) && len(need) > 0 {
 			// A file to be copied was pruned since the plan: send it from the folder and commit once more.
-			if err = a.sendNeeded(c, plan.Deploy, need); err == nil {
-				dep, err = c.Commit(a.ctx, plan.Deploy)
+			if err = a.sendNeeded(c, plan.Deploy, need, tree.Files); err == nil {
+				dep, err = a.commit(c, plan.Deploy)
 			}
 		}
 	}
@@ -308,9 +336,16 @@ func (a *app) addChanges(body *client.Plan, d Diff, files FileList) error {
 }
 
 // sendNeeded sends the files the server asked for: one zip when there are many, else one each.
-func (a *app) sendNeeded(c *client.Client, deployID string, need []string) error {
+// Only paths of the push are read: a path the scan did not find, or one it left out, is refused
+// before any file is opened, whatever the server asked for.
+func (a *app) sendNeeded(c *client.Client, deployID string, need []string, files FileList) error {
 	if len(need) == 0 {
 		return nil
+	}
+	for _, p := range need {
+		if _, ok := files[p]; !ok || leftOut(p, false, nil) != "" {
+			return failure("the instance asked for %q, which is not a file of this push; nothing was sent", p)
+		}
 	}
 	check := func(err error) error {
 		var p *client.Problem

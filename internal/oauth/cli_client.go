@@ -36,9 +36,39 @@ func (s *Server) serveCLIClient(w http.ResponseWriter, _ *http.Request) {
 		RedirectURIs: []string{cliRedirect}, TokenEndpointAuthMethod: "none", GrantTypes: []string{"authorization_code", "refresh_token"}})
 }
 
+// isCLI says id is the CLI's client id, in any spelling of this instance's address: the CLI names
+// the instance as its person typed it, and publicBaseURL may carry a default port or capitals.
+func (s *Server) isCLI(id string) bool { return sameAddress(id, s.CLIClientID()) }
+
+// sameAddress says two URLs name the same place: scheme and host compared without case, a default
+// port the same as none, and a trailing slash ignored. A query, fragment or user part never matches.
+func sameAddress(a, b string) bool {
+	ua, erra := url.Parse(a)
+	ub, errb := url.Parse(b)
+	if erra != nil || errb != nil || ua.Host == "" || ub.Host == "" {
+		return false
+	}
+	for _, u := range []*url.URL{ua, ub} {
+		if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return false
+		}
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "http") {
+			return "80"
+		}
+		return "443"
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Hostname(), ub.Hostname()) && port(ua) == port(ub) &&
+		strings.TrimSuffix(ua.Path, "/") == strings.TrimSuffix(ub.Path, "/")
+}
+
 // client resolves a client id: the CLI in-process, any other through the allowlist.
 func (s *Server) client(ctx context.Context, id string) (*Client, error) {
-	if id == s.CLIClientID() {
+	if s.isCLI(id) {
 		return &Client{ID: id, Name: "dropshelf CLI", RedirectURIs: []string{cliRedirect}}, nil
 	}
 	return s.cfg.Clients.Get(ctx, id)
@@ -46,7 +76,7 @@ func (s *Server) client(ctx context.Context, id string) (*Client, error) {
 
 // clientAllowed says whether a client id may use the token endpoint.
 func (s *Server) clientAllowed(id string) bool {
-	if id == s.CLIClientID() {
+	if s.isCLI(id) {
 		return true
 	}
 	_, ok := s.cfg.Clients.allowed(id)
@@ -59,14 +89,5 @@ func (s *Server) resourceAllowed(clientID, raw string) bool {
 	if s.resourceMatches(raw) {
 		return true
 	}
-	if clientID != s.CLIClientID() {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return false
-	}
-	want, _ := url.Parse(s.issuer)
-	return strings.EqualFold(u.Scheme, want.Scheme) && strings.EqualFold(u.Host, want.Host) &&
-		strings.TrimSuffix(u.Path, "/") == strings.TrimSuffix(want.Path, "/")
+	return s.isCLI(clientID) && sameAddress(raw, s.issuer)
 }

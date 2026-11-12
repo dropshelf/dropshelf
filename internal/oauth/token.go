@@ -99,7 +99,7 @@ func (s *Server) exchange(w http.ResponseWriter, r *http.Request) {
 	g := &store.OAuthGrant{ID: c.JTI, UserID: c.UserID, ClientID: c.ClientID, ClientName: c.ClientName,
 		RefreshHash: auth.HashToken(refresh), RefreshSealed: sealed, IdleExpiresAt: earlier(now.Add(s.cfg.IdleTTL), expires),
 		ExpiresAt: expires, CreatedAt: now, Kind: store.GrantKindMCP}
-	if c.ClientID == s.CLIClientID() {
+	if s.isCLI(c.ClientID) {
 		g.Kind = store.GrantKindCLI
 	}
 	access, tok, err := s.accessToken(g, now)

@@ -190,7 +190,7 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 			s.abandon(ctx, hdr, tok, plan.Deploy)
 			return needContent(plan.Need), nil, nil
 		}
-		cres, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/deploys/"+url.PathEscape(plan.Deploy)+"/commit", nil, "application/json")
+		cres, err := s.commit(ctx, hdr, tok, plan.Deploy)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -212,21 +212,92 @@ func (s *server) writeDropFilesTool(srv *mcp.Server) {
 			fail, err := s.fail(ctx, hdr, tok, cres, plan.Slug)
 			return fail, nil, err
 		}
+		acc := accepted{slug: plan.Slug, deploy: plan.Deploy}
+		var answer struct {
+			Deploy struct {
+				Version int `json:"version"`
+			} `json:"deploy"`
+		}
+		if decode(cres, &answer) == nil {
+			acc.version = answer.Deploy.Version
+		}
 		final, fail, err := s.await(ctx, hdr, tok, plan.Deploy)
-		if err != nil || fail != nil {
-			return fail, nil, err
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, nil, err
+			}
+			return nil, nil, fmt.Errorf("%s but its outcome could not be read: %w; %s", acc.named("was accepted"), err, lookFirst)
+		}
+		if fail != nil {
+			return acc.unknownOutcome(fail), nil, nil
 		}
 		if st, _ := final["status"].(string); st == "planned" {
 			s.abandon(ctx, hdr, tok, plan.Deploy)
 		}
-		return s.written(ctx, hdr, tok, plan.Slug, plan.Deploy, final, in.Publish != nil && *in.Publish)
+		return s.written(ctx, hdr, tok, acc, final, in.Publish != nil && *in.Publish)
 	})
 }
 
+// commit commits a plan, waiting and trying again while the API answers 503: the plan holds what
+// the agent gave, and closing it would make the agent give it all again.
+func (s *server) commit(ctx context.Context, hdr http.Header, tok, id string) (*http.Response, error) {
+	for try := 1; ; try++ {
+		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/deploys/"+url.PathEscape(id)+"/commit", nil, "application/json")
+		if err != nil || res.StatusCode != http.StatusServiceUnavailable || try >= commitBusyTries {
+			return res, err
+		}
+		_ = res.Body.Close()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(commitBusyWait):
+		}
+	}
+}
+
+// lookFirst is where an agent looks when a failure after the commit leaves the version's outcome
+// unknown, before it writes a second one.
+const lookFirst = "get_drop or list_versions shows whether it was made and went live, so look there rather than writing again"
+
+// accepted is a committed write: from here on the version exists, and every failure names it, so an
+// agent told only the failure would not write a second one.
+type accepted struct {
+	slug, deploy string
+	version      int
+}
+
+func (a accepted) named(what string) string {
+	return fmt.Sprintf("v%d of %s %s (deploy %s)", a.version, a.slug, what, a.deploy)
+}
+
+// reported is a tool error about the accepted write, carrying its name, version and deploy id
+// beside the failure's own status and title.
+func (a accepted) reported(msg string, structured map[string]any) *mcp.CallToolResult {
+	structured["slug"], structured["version"], structured["deploy"] = a.slug, a.version, a.deploy
+	return toolError(msg, structured)
+}
+
+// unknownOutcome is a poll the API refused after the commit was accepted.
+func (a accepted) unknownOutcome(fail *mcp.CallToolResult) *mcp.CallToolResult {
+	structured := map[string]any{}
+	if sc, ok := fail.StructuredContent.(map[string]any); ok {
+		for k, v := range sc {
+			structured[k] = v
+		}
+	}
+	return a.reported(fmt.Sprintf("%s but its outcome could not be read: %s; %s", a.named("was accepted"), resultText(fail), lookFirst), structured)
+}
+
+// commitBusyWait is how long a commit waits after a 503 before trying again, commitBusyTries how
+// often it tries.
+var commitBusyWait, commitBusyTries = 5 * time.Second, 6
+
 // written answers a finished write: live, a draft, a draft held by a publish since, or a failure.
-func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id string, final map[string]any, askedToPublish bool) (*mcp.CallToolResult, any, error) {
+func (s *server) written(ctx context.Context, hdr http.Header, tok string, acc accepted, final map[string]any, askedToPublish bool) (*mcp.CallToolResult, any, error) {
+	id := acc.deploy
 	status, _ := final["status"].(string)
 	version, _ := final["version"].(float64)
+	acc.version = int(version)
 	switch status {
 	case "failed":
 		msg, _ := final["error"].(string)
@@ -235,10 +306,15 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok, slugName, id
 		return toolError("a file this version was to copy is no longer kept; write again giving every file's content",
 			map[string]any{"status": http.StatusConflict, "title": "files needed", "deploy": id}), nil, nil
 	}
-	drop, fail, err := s.readJSON(ctx, hdr, tok, dropPath(slugName), slugName)
-	if err != nil || fail != nil {
-		return fail, nil, err
+	// The poll answers the drop it resolved by the version's own drop id, so a rename while the write
+	// ran, or another drop taking the old name, cannot change which drop this is.
+	drop, _ := final["drop"].(map[string]any)
+	if drop == nil {
+		detail := "the drop could not be read: the version's answer names no drop, which it does when the drop has been deleted"
+		return acc.reported(acc.named("was made")+" but "+detail,
+			map[string]any{"status": http.StatusNotFound, "title": "no such drop", "detail": detail, "deployStatus": status}), nil, nil
 	}
+	slugName, _ := drop["slug"].(string)
 	out := map[string]any{"drop": drop, "deploy": id, "version": int(version), "published": status == "live"}
 	tail := unresolvedNote(drop)
 	if status == "live" {

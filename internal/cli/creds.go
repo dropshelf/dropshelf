@@ -181,8 +181,9 @@ func (b *bothStores) Get(instance string) (*Credentials, error) {
 func (b *bothStores) Put(instance string, c *Credentials) error {
 	if b.probe() {
 		if err := (KeyringStore{}).Put(instance, c); err == nil {
-			// The file's copy, if any, is older: it goes, so it cannot be read after a sign-out.
-			return b.file.Delete(instance)
+			// The file is left as it is: it may hold another session's sign-in, made over SSH, which
+			// the keychain cannot reach. A read here prefers the keychain, and a sign-out clears both.
+			return nil
 		}
 	}
 	return b.file.Put(instance, c)

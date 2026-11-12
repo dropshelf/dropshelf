@@ -167,7 +167,7 @@ func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 }
 
 func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version int) (*store.Deploy, error) {
-	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND version = $2`, dropID, version)
+	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND version = $2 AND version > 0`, dropID, version)
 	return scanDeploy(row)
 }
 
@@ -290,11 +290,12 @@ func (r *deploys) AssignVersion(ctx context.Context, id string) (int, error) {
 	return n, err
 }
 
-// ListByDrop leaves out planned rows, which are not versions yet. It orders by version rather than by created_at: created_at is taken before the insert, so
+// ListByDrop leaves out planned rows, which are not versions yet, and the closed plans that never
+// became one (abandoned or expired, failed with no number). It orders by version rather than by created_at: created_at is taken before the insert, so
 // two redeploys that stall between timestamp and commit can land in the opposite order to their
 // timestamps. The version is strictly monotonic and is what the reader is looking at.
 func (r *deploys) ListByDrop(ctx context.Context, dropID string) ([]store.Deploy, error) {
-	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND status <> 'planned' ORDER BY version DESC`, dropID)
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND status <> 'planned' AND version > 0 ORDER BY version DESC`, dropID)
 	if err != nil {
 		return nil, err
 	}

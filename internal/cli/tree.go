@@ -10,10 +10,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	ignore "github.com/sabhiram/go-gitignore"
 )
@@ -35,18 +37,48 @@ type Tree struct {
 // ignoredNames are left out wherever they are, as the dashboard leaves them out.
 var ignoredNames = map[string]string{".DS_Store": "system file", "Thumbs.db": "system file", ".git": "version control", "node_modules": "dependencies"}
 
+// ignoredSpelled is ignoredNames by spelled name.
+var ignoredSpelled = func() map[string]string {
+	m := map[string]string{}
+	for k, v := range ignoredNames {
+		m[spelled(k)] = v
+	}
+	return m
+}()
+
+// shortName is a Windows 8.3 short name, such as GIT~1 or NODE_M~1.JS.
+var shortName = regexp.MustCompile(`~[0-9]+(\.[^.]*)?$`)
+
+// spelled is the name a disk that folds case, or Windows, opens for s.
+func spelled(s string) string {
+	if onWindows {
+		if t := strings.TrimRight(s, ". "); t != "" {
+			s = t
+		}
+	}
+	return strings.ToLower(s)
+}
+
+// onWindows names a ~ short name or a trailing dot or space as another spelling of a folder.
+var onWindows = runtime.GOOS == "windows"
+
 // ignoreFile is the folder's own list of patterns, in .gitignore syntax.
 const ignoreFile = ".dropshelfignore"
 
 // leftOut says why a path (slash-separated, relative) is left out, or "".
 func leftOut(p string, isDir bool, patterns *ignore.GitIgnore) string {
 	segs := strings.Split(p, "/")
-	if segs[0] == linkDir {
+	if spelled(segs[0]) == linkDir {
 		return "the folder's link"
 	}
 	for i, s := range segs {
-		if why, ok := ignoredNames[s]; ok {
+		// Another spelling of a left-out name is the same folder on a disk that folds case, or on
+		// Windows, so a pull never writes through it into .git or node_modules.
+		if why, ok := ignoredSpelled[spelled(s)]; ok {
 			return why
+		}
+		if onWindows && shortName.MatchString(s) {
+			return "Windows short name"
 		}
 		if strings.HasPrefix(s, ".") && (i != 0 || s != ".well-known") {
 			return "dotfile"
@@ -109,6 +141,9 @@ func ScanTree(dir string, base FileList) (*Tree, error) {
 			t.Skipped = append(t.Skipped, Skip{p, "not a regular file"})
 			return nil
 		}
+		if err := checkName(p); err != nil {
+			return err
+		}
 		paths = append(paths, p)
 		return nil
 	})
@@ -146,6 +181,15 @@ func ScanTree(dir string, base FileList) (*Tree, error) {
 	}
 	sort.Slice(t.Skipped, func(i, j int) bool { return t.Skipped[i].Path < t.Skipped[j].Path })
 	return t, nil
+}
+
+// checkName refuses a path that is not valid UTF-8. JSON would carry it as another name, with
+// U+FFFD in place of the bytes, and the next push would remove the file it stands for.
+func checkName(p string) error {
+	if !utf8.ValidString(p) {
+		return failure("%q is not valid UTF-8, and cannot be pushed as it is named; rename it", p)
+	}
+	return nil
 }
 
 // hashAll hashes the files with a small pool of workers.

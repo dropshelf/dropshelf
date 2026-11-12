@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"mime"
+	"net"
 	"net/http"
 	"time"
 
@@ -56,6 +57,8 @@ func isJSON(r *http.Request) bool {
 
 // planDrop plans a version of drop, or of a new drop when drop is nil.
 func (h *handlers) planDrop(w http.ResponseWriter, r *http.Request, drop *store.Drop) {
+	// Up to 5 MB of content comes inline, which takes a slow link longer than the default deadline.
+	h.uploadDeadlines(w)
 	var body PlanBody
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPlanBody))
 	dec.DisallowUnknownFields()
@@ -64,6 +67,13 @@ func (h *handlers) planDrop(w http.ResponseWriter, r *http.Request, drop *store.
 		if errors.As(err, &mbe) {
 			w.Header().Set("Connection", "close")
 			WriteProblem(w, r, http.StatusRequestEntityTooLarge, "Plan too large", "Send at most 5 MB of content inline; give larger files by sha256 and size and send them after the plan.")
+			return
+		}
+		var ne net.Error
+		if errors.As(err, &ne) {
+			// The body stopped arriving: the reason is the connection's, and names its addresses.
+			w.Header().Set("Connection", "close")
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid plan", "The plan's body did not arrive whole.")
 			return
 		}
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid plan", "The body is not a plan: "+err.Error())

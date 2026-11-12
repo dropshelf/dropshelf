@@ -98,6 +98,12 @@ func (s *Server) routePlans() {
 	s.Mux.HandleFunc("POST /api/v1/deploys/{id}/commit", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		if s.BusyCommits > 0 {
+			s.BusyCommits--
+			w.Header().Set("Retry-After", "5")
+			Problem(w, http.StatusServiceUnavailable, "Too many deploys in flight", "Retry shortly.", nil)
+			return
+		}
 		p := s.plans[r.PathValue("id")]
 		if p == nil {
 			Problem(w, http.StatusConflict, "Not an open plan", "", nil)
@@ -306,5 +312,6 @@ func (s *Server) planDrop(w http.ResponseWriter, r *http.Request, d *Drop) {
 		needList = append(needList, p)
 	}
 	sort.Strings(needList)
+	needList = append(needList, s.ExtraNeed...)
 	JSON(w, http.StatusCreated, map[string]any{"deploy": v.ID, "slug": d.Slug, "need": needList, "expiresAt": Now.Add(600e9)})
 }

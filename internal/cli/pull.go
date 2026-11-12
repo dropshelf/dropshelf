@@ -228,6 +228,9 @@ func (a *app) pull(args []string) error {
 	// The root's file list: base.json when the base is or was live, else the root's, from the server.
 	var root FileList
 	switch {
+	case l.Base == "":
+		// Linked while the drop held only drafts: the folder is built on no files at all.
+		root = FileList{}
 	case bv != nil && (bv.Status == "live" || bv.Status == "superseded"):
 		root = base
 	case bv != nil && client.Val(bv.Root) != "":

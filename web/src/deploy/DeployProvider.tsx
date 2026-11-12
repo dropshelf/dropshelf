@@ -52,6 +52,9 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   // baseFor is, per drop, the live version the page showed when a new version of it was asked for:
   // what that version is built on (design 2026-11-11 section 6.9).
   const baseFor = useRef(new Map<string, string>())
+  // startedOn is the base the held folder was last sent on: Try again sends it on that base again,
+  // whatever the page showed since, since that is what its files were built from.
+  const startedOn = useRef<string | undefined>(undefined)
   // refused is the toast's Publish refused because something was published since.
   const [refused, setRefused] = useState<{ refusal: LiveMoved; url: string; again: () => void; publishing?: boolean } | null>(null)
   void me
@@ -64,11 +67,11 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
 
   const offer = useCallback(
     (c: Collection, forSlug: string | null, base?: string) => {
-      if (forSlug && base) baseFor.current.set(forSlug, base)
       if (guarded(flow.phase)) {
         refuse()
         return
       }
+      if (forSlug && base) baseFor.current.set(forSlug, base)
       const check = checkCollection(c, instance.limits)
       const name = folderName(c)
       if (c.kind === 'files') setChosen(`${name} chosen, ${formatCount(c.files.length, 'file')}, ${formatBytes(c.totalBytes)}`)
@@ -79,7 +82,8 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
         setCurrent({ slug: forSlug, forSlug, folder: name })
         setAsked(forSlug)
         setPending(null)
-        void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
+        startedOn.current = baseFor.current.get(forSlug)
+        void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: startedOn.current })
         return
       }
       // A new drop starts from the folder's name, never from the last name asked for.
@@ -92,11 +96,11 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
 
   const chooseFolder = useCallback(
     (forSlug?: string, base?: string) => {
-      if (forSlug && base) baseFor.current.set(forSlug, base)
       if (guarded(flow.phase)) {
         refuse()
         return
       }
+      if (forSlug && base) baseFor.current.set(forSlug, base)
       pickFor.current = forSlug ?? null
       folderInput.current?.click()
     },
@@ -145,7 +149,8 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       setCurrent({ slug: forSlug, forSlug, folder: folderName(c) })
       setAsked(forSlug)
       setPending(null)
-      void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
+      startedOn.current = baseFor.current.get(forSlug)
+      void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: startedOn.current })
       return
     }
     setPending({ collection: c, forSlug: pending.forSlug, check })
@@ -160,7 +165,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
     if (held && forSlug) {
       // A version tries again as a version: the same folder, the same drop, no dialog.
       setCurrent({ slug: forSlug, forSlug, folder: folderName(held) })
-      void flow.start({ collection: held, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: baseFor.current.get(forSlug) })
+      void flow.start({ collection: held, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: startedOn.current })
       return
     }
     if (held) setPending({ collection: held, forSlug: null, check: checkCollection(held, instance.limits) })

@@ -34,6 +34,10 @@ func (a *app) login(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *withToken && a.linked {
+		// A token goes only to an instance someone named: a folder's link can name any host.
+		return usage("this folder's link names %s; to send it a token, name it: dropshelf login %s --token", instance, instance)
+	}
 	var cred *Credentials
 	if *withToken {
 		line, err := a.input().ReadString('\n')
