@@ -32,14 +32,17 @@ func previewable(d *store.Deploy) bool {
 	return d.Status == store.DeployLive || d.Status == store.DeployReady || d.Status == store.DeploySuperseded
 }
 
-func (b *reprBuilder) version(ctx context.Context, drop *store.Drop, d *store.Deploy) VersionRepr {
+func (b *reprBuilder) version(ctx context.Context, drop *store.Drop, d *store.Deploy, deps []store.Deploy) VersionRepr {
 	v := VersionRepr{DeployRepr: *deployRepr(d), CreatedBy: b.owner(ctx, d.CreatedBy), Purged: d.PurgedAt != nil,
 		Live: drop.CurrentDeployID != nil && *drop.CurrentDeployID == d.ID, Base: d.BaseID}
 	if root, err := b.st.Deploys().Root(ctx, d.ID); err == nil && root != nil {
 		v.Root = &root.ID
 	}
 	if b.deploys != nil {
-		ok, moved, err := b.deploys.Publishable(ctx, drop, d)
+		ok, moved, err := b.deploys.Publishable(ctx, drop, d, deps)
+		if err != nil {
+			b.log.Warn("whether a version can be published could not be decided", "deploy", d.ID, "error", err)
+		}
 		v.Publishable = err == nil && ok
 		if moved != nil && d.HeldBy != nil {
 			held := liveMovedRepr(moved)
@@ -78,7 +81,7 @@ func (h *handlers) listVersions(w http.ResponseWriter, r *http.Request) {
 	b := h.repr(r)
 	out := PageRepr[VersionRepr]{Items: make([]VersionRepr, 0, len(deps))}
 	for i := range deps {
-		out.Items = append(out.Items, b.version(r.Context(), drop, &deps[i]))
+		out.Items = append(out.Items, b.version(r.Context(), drop, &deps[i], deps))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

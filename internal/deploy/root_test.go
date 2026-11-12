@@ -3,11 +3,13 @@ package deploy
 import (
 	"context"
 	"errors"
-	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -163,28 +165,45 @@ func TestAPublishingUploadIsKeptAsADraftWhenLiveMoved(t *testing.T) {
 	require.Equal(t, theirs.ID, *cur.CurrentDeployID)
 }
 
+// TestTwoPublishesOfSiblingDraftsLetOneThrough parks one publish after its first deploy list while
+// the other publishes and commits: the parked one must then be refused, because what it was started
+// from is no longer live (design 2026-11-11 section 6.6).
 func TestTwoPublishesOfSiblingDraftsLetOneThrough(t *testing.T) {
-	e := newEnv(t, 4)
+	e := newEnvOn(t, lifecycletest.Postgres(t), 4)
+	other := newService(t, e.st, e.blob, 4, func() time.Time { return e.now })
 	drop, v1 := e.liveDrop(t, "race", site...)
 	a := e.on(t, drop, v1.ID, true, zfile{name: "index.html", body: "a"})
 	b := e.on(t, drop, v1.ID, true, zfile{name: "index.html", body: "b"})
-	var wg sync.WaitGroup
-	errs := make([]error, 2)
-	for i, id := range []string{a.ID, b.ID} {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs[i] = e.publishErr(t, drop, id, false)
-		}()
-	}
-	wg.Wait()
-	ok := 0
-	for _, err := range errs {
-		if err == nil {
-			ok++
-			continue
+
+	gap := lifecycletest.NewGap(5 * time.Second)
+	defer gap.Stop()
+	var otherErr, orderErr error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer gap.Done()
+		if orderErr = gap.Await(); orderErr != nil {
+			return
 		}
-		require.True(t, errors.Is(err, ErrLiveMoved) || errors.Is(err, ErrMoved), "the other is refused: %v", err)
-	}
-	require.Equal(t, 1, ok, "exactly one goes live")
+		cur, _ := e.st.Drops().Get(context.Background(), drop.ID)
+		otherErr = other.Publish(context.Background(), e.admin, cur, b.ID, false)
+	}()
+	var lists atomic.Int32
+	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
+		InTx: true,
+		AfterDeployListByDrop: func() {
+			if lists.Add(1) == 1 {
+				gap.Reach()
+			}
+		},
+	})
+	cur, _ := e.st.Drops().Get(context.Background(), drop.ID)
+	heldErr := e.svc.Publish(context.Background(), e.user, cur, a.ID, false)
+	<-done
+	require.NoError(t, orderErr)
+	require.True(t, gap.Interleaved(), "the two publishes have to have overlapped")
+	require.NoError(t, otherErr)
+	require.True(t, errors.Is(heldErr, ErrLiveMoved) || errors.Is(heldErr, ErrMoved), "the parked publish is refused: %v", heldErr)
+	got, _ := e.st.Drops().Get(context.Background(), drop.ID)
+	require.Equal(t, b.ID, *got.CurrentDeployID)
 }

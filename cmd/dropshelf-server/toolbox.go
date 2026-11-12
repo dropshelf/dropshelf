@@ -386,7 +386,7 @@ func (t *tool) exit(err error) int {
 		return 2
 	case errors.As(err, new(*admin.RestrictedGrantError)), errors.As(err, new(*connector.CheckError)), errors.As(err, new(*deploy.ValidationError)),
 		errors.Is(err, admin.ErrLastAdmin), errors.Is(err, deploy.ErrPending), errors.Is(err, deploy.ErrAlreadyLive),
-		errors.Is(err, deploy.ErrNotAVersion), errors.Is(err, deploy.ErrMoved), errors.Is(err, store.ErrConflict):
+		errors.Is(err, deploy.ErrNotAVersion), errors.Is(err, deploy.ErrMoved), errors.Is(err, deploy.ErrLiveMoved), errors.Is(err, store.ErrConflict):
 		_, _ = fmt.Fprintln(t.stderr, err)
 		return 4
 	default:

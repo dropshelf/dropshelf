@@ -33,7 +33,7 @@ type LiveMovedError struct {
 }
 
 func (e *LiveMovedError) Error() string {
-	return fmt.Sprintf("v%d was published after this version was started; take its changes first, or publish anyway", e.Live.Version)
+	return fmt.Sprintf("v%d was published after this version was started; bring its changes in first", e.Live.Version)
 }
 
 func (e *LiveMovedError) Is(target error) bool { return target == ErrLiveMoved }
@@ -174,7 +174,10 @@ func (s *Service) Preflight(ctx context.Context, drop *store.Drop, baseID string
 // Publishable answers whether d may be published now without force: a kept version that was live
 // before always may; a kept draft may when the check of section 6.6 passes. The live version, a
 // pending, failed or purged one may not. A draft that may not answers why.
-func (s *Service) Publishable(ctx context.Context, drop *store.Drop, d *store.Deploy) (bool, *LiveMovedError, error) {
+//
+// deps is the drop's deploy list when the caller has it, so a page of versions lists once. The
+// draft's own changes are only read for a draft that was held, the one case that shows them.
+func (s *Service) Publishable(ctx context.Context, drop *store.Drop, d *store.Deploy, deps []store.Deploy) (bool, *LiveMovedError, error) {
 	if d.PurgedAt != nil || d.PurgingAt != nil {
 		return false, nil, nil
 	}
@@ -185,7 +188,25 @@ func (s *Service) Publishable(ctx context.Context, drop *store.Drop, d *store.De
 	default:
 		return false, nil, nil
 	}
-	err := s.publishable(ctx, s.Store, drop, d, nil)
+	if deps == nil {
+		var err error
+		if deps, err = s.Store.Deploys().ListByDrop(ctx, drop.ID); err != nil {
+			return false, nil, err
+		}
+	}
+	live := liveOf(deps, d.ID)
+	if live == nil {
+		return true, nil, nil
+	}
+	root, err := s.Store.Deploys().Root(ctx, d.ID)
+	if err != nil {
+		return false, nil, err
+	}
+	var target *store.Deploy
+	if d.HeldBy != nil {
+		target = d
+	}
+	err = s.movedSince(ctx, drop, root, live, target)
 	var moved *LiveMovedError
 	if errors.As(err, &moved) {
 		return false, moved, nil

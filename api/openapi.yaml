@@ -5049,7 +5049,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: A deploy is already in progress.
+                    description: A deploy is already in progress, or, titled Live version moved on with the members of LiveMoved, the upload asks to go live on a base that is no longer the live version.
                 "413":
                     content:
                         application/problem+json:
@@ -5980,7 +5980,7 @@ paths:
                         application/problem+json:
                             schema:
                                 $ref: '#/components/schemas/Problem'
-                    description: Missing or invalid slug, retention or visibility, or the drop is not a site.
+                    description: Missing or invalid slug, retention, visibility or note; the drop is not a site; or, for a drop with a live version, a missing or unknown base.
                 "401":
                     content:
                         application/problem+json:

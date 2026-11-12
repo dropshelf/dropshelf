@@ -5661,7 +5661,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description A deploy is already in progress. */
+            /** @description A deploy is already in progress, or, titled Live version moved on with the members of LiveMoved, the upload asks to go live on a base that is no longer the live version. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6920,7 +6920,7 @@ export interface operations {
                     "application/json": components["schemas"]["UploadTicket"];
                 };
             };
-            /** @description Missing or invalid slug, retention or visibility, or the drop is not a site. */
+            /** @description Missing or invalid slug, retention, visibility or note; the drop is not a site; or, for a drop with a live version, a missing or unknown base. */
             400: {
                 headers: {
                     [name: string]: unknown;

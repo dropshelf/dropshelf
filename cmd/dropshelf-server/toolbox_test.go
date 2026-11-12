@@ -789,7 +789,7 @@ func TestPublishForce(t *testing.T) {
 	var out, errb bytes.Buffer
 	require.Equal(t, 0, run([]string{"publish", "lunch", "v2", "--config", cfg}, &out, &errb), errb.String())
 	errb.Reset()
-	require.Equal(t, 1, run([]string{"publish", "lunch", "v3", "--config", cfg}, &out, &errb), "v3 was started on v1, and v2 is live now")
+	require.Equal(t, 4, run([]string{"publish", "lunch", "v3", "--config", cfg}, &out, &errb), "v3 was started on v1, and v2 is live now: a conflict")
 	require.Contains(t, errb.String(), "was published after this version was started")
 	errb.Reset()
 	require.Equal(t, 0, run([]string{"publish", "lunch", "v3", "--force", "--config", cfg}, &out, &errb), errb.String())

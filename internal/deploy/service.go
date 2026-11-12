@@ -696,6 +696,29 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
 		return nil, err
 	}
+	// What the new version is built on is settled before its body is read. A write that names none
+	// is recorded as built on the version live as it arrives, the one its writer saw (design
+	// 2026-11-11 section 6.9); a drop with none then has no base, and a publish landing while the
+	// body arrives holds this version rather than putting it over one its writer never saw.
+	var base *store.Deploy
+	if req.Base != "" {
+		if base, err = s.resolveBase(ctx, drop, req.Base); err != nil {
+			return nil, err
+		}
+	} else {
+		fresh, err := s.Store.Drops().Get(ctx, drop.ID)
+		if err != nil {
+			return nil, err
+		}
+		if fresh.CurrentDeployID != nil {
+			if base, err = s.Store.Deploys().Get(ctx, *fresh.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return nil, err
+			}
+			if base != nil {
+				req.Base = base.ID
+			}
+		}
+	}
 	f, t, insp, err := s.prepare(req)
 	if err != nil {
 		return nil, err
@@ -704,33 +727,6 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 	if _, err := s.checkLimits(ctx, s.Store, req.Principal, c, false); err != nil {
 		discard(f)
 		return nil, err
-	}
-	// A write that names no base is, for the queries file, built on the live version.
-	var base *store.Deploy
-	switch {
-	case req.Base != "":
-		if base, err = s.resolveBase(ctx, drop, req.Base); err != nil {
-			discard(f)
-			return nil, err
-		}
-	default:
-		// The live version as it is now, not as the caller's copy of the drop last saw it.
-		fresh, err := s.Store.Drops().Get(ctx, drop.ID)
-		if err != nil {
-			discard(f)
-			return nil, err
-		}
-		if fresh.CurrentDeployID != nil {
-			if base, err = s.Store.Deploys().Get(ctx, *fresh.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				discard(f)
-				return nil, err
-			}
-		}
-	}
-	// A zip that names no base is recorded as built on the version that was live when it arrived,
-	// the one its writer saw (design 2026-11-11 section 6.9).
-	if req.Base == "" && base != nil {
-		req.Base = base.ID
 	}
 	queries, carried, err := s.queriesFor(ctx, t, insp, req.Principal, drop, base, drop.Visibility)
 	if err != nil {
@@ -1046,10 +1042,22 @@ func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest
 			}
 			return nil
 		}
+		// The visibility rule again, now: the drop may have been made public while this upload ran
+		// (connectors design 2026-10-26 section 6.2).
+		if s.Queries != nil {
+			var ce *connector.CheckError
+			if err := s.Queries.PublishAllowed(ctx, cur, dep.ID); errors.As(err, &ce) {
+				return errors.New(ce.Msg)
+			} else if err != nil {
+				return err
+			}
+		}
+		err = s.swap(ctx, tx, cur, dep, store.DeployPending, false, false, now)
 		// A version asked to go live goes live only on the version it was started from; otherwise it
-		// is kept, as a draft, saying what held it (design 2026-11-11 section 6.3).
+		// is kept, as a draft, saying what held it (design 2026-11-11 section 6.3). swap refused it
+		// before writing anything.
 		var moved *LiveMovedError
-		if err := s.publishable(ctx, tx, cur, dep, nil); errors.As(err, &moved) {
+		if errors.As(err, &moved) {
 			dep.Status = store.DeployReady
 			dep.HeldBy = &moved.Live.ID
 			fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
@@ -1061,20 +1069,7 @@ func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest
 			}
 			held = true
 			return nil
-		} else if err != nil {
-			return err
 		}
-		// The visibility rule again, now: the drop may have been made public while this upload ran
-		// (connectors design 2026-10-26 section 6.2).
-		if s.Queries != nil {
-			var ce *connector.CheckError
-			if err := s.Queries.PublishAllowed(ctx, cur, dep.ID); errors.As(err, &ce) {
-				return errors.New(ce.Msg)
-			} else if err != nil {
-				return err
-			}
-		}
-		err = s.swap(ctx, tx, cur, dep, store.DeployPending, false, now)
 		if errors.Is(err, ErrMoved) {
 			// Either this deploy is no longer pending, its lease having lapsed and the janitor having
 			// failed it while this flip was committing, or the deploy this was superseding stopped
@@ -1118,7 +1113,7 @@ func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest
 // unleased says the target must carry no lease that is still live, which a publish of a kept version
 // requires and a flip must not: a pending deploy holds the lease that says its upload is still its
 // replica's, and its own flip writes through it. store.DeployRepo.TransitionUnleased says the rest.
-func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, target *store.Deploy, from store.DeployStatus, unleased bool, now time.Time) error {
+func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, target *store.Deploy, from store.DeployStatus, unleased, force bool, now time.Time) error {
 	// Which deploy has to be superseded is read from the deploy rows rather than taken from the drop
 	// row the caller read, and that is the difference between one live deploy per drop and two. The
 	// caller's pointer is a copy: on Postgres the read that produced it took no row lock, so another
@@ -1139,6 +1134,14 @@ func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, ta
 	deps, err := tx.Deploys().ListByDrop(ctx, drop.ID)
 	if err != nil {
 		return err
+	}
+	// The publish check runs on this list, the one the writes below act on, before any of them: a
+	// check on an earlier read would let a publish that committed in between be superseded by a
+	// version started before it (design 2026-11-11 section 6.6).
+	if !force {
+		if err := s.publishable(ctx, tx, drop, target, deps); err != nil {
+			return err
+		}
 	}
 	// expectPrev is what the pointer write below is conditional on, and it comes from this list
 	// rather than from the drop row the caller read. The two can disagree, because the drop read is
@@ -1174,6 +1177,8 @@ func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, ta
 	// A version that is live again is not dated as superseded: a later supersession dates from
 	// that event, which is what the reaper's cutoff reads.
 	target.SupersededAt = nil
+	// Live, it is held by nothing.
+	target.HeldBy = nil
 	// The lease condition is the reaper's claim excluded by the statement rather than by the read
 	// Publish made before it: the claim leases a row and leaves its status alone, so the status
 	// condition cannot see it and a claim committing after that read would otherwise take this write
@@ -1307,13 +1312,6 @@ func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Dro
 		case target.Status != store.DeployReady && target.Status != store.DeploySuperseded:
 			return ErrNotAVersion
 		}
-		// A draft goes live only on the version it was started from (design 2026-11-11 section 6.6),
-		// unless the caller replaces what was published since on purpose.
-		if !force {
-			if err := s.publishable(ctx, tx, cur, target, deps); err != nil {
-				return err
-			}
-		}
 		// A version that runs a query under a restricted-only grant cannot go live on a drop visible
 		// to everyone, whenever it was deployed (grants addendum 10).
 		if s.Queries != nil {
@@ -1328,7 +1326,9 @@ func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Dro
 		if _, err := s.checkLimits(ctx, tx, p, c, true); err != nil {
 			return err
 		}
-		return s.swap(ctx, tx, cur, target, target.Status, true, now)
+		// A draft goes live only on the version it was started from (design 2026-11-11 section 6.6),
+		// unless the caller replaces what was published since on purpose; swap checks it.
+		return s.swap(ctx, tx, cur, target, target.Status, true, force, now)
 	})
 	if err != nil {
 		return err

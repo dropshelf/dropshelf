@@ -66,7 +66,7 @@ func (h *handlers) getDeploy(w http.ResponseWriter, r *http.Request) {
 					repr.Drop = &s
 				}
 				if d.HeldBy != nil && h.Deploys != nil {
-					if _, moved, err := h.Deploys.Publishable(r.Context(), drop, d); err == nil && moved != nil {
+					if _, moved, err := h.Deploys.Publishable(r.Context(), drop, d, nil); err == nil && moved != nil {
 						held := liveMovedRepr(moved)
 						repr.Held = &held
 					}

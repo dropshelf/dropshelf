@@ -279,7 +279,7 @@ func operations() map[string]operation {
 				queryParam("base", "Required once the drop has a live version: the version this upload was built on. An upload asking to go live on a version that is no longer live is refused with 409 Live version moved on before its body is read.", object{"type": "string"})},
 			requestBody: zipBody(),
 			responses: object{"202": response("Accepted.", ref("DeployAccepted")), "400": problem("A type other than the drop's."), "401": unauthorized, "403": forbiddenOwnerOrQuota, "404": notFound,
-				"409": problem("A deploy is already in progress."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
+				"409": problem("A deploy is already in progress, or, titled Live version moved on with the members of LiveMoved, the upload asks to go live on a base that is no longer the live version."), "413": problem("Zip too large."), "415": problem("Content-Type is not application/zip."),
 				"422": problem("Zip rejected."), "503": deployUnavailable}},
 		"createUploadTicket": {summary: "Get a ticket to upload a site with curl",
 			description: "For an agent that has built a site on disk and can run a shell: the ticket lets it send the zip itself with uploadWithTicket, rather than writing every file into a tool call. " +
@@ -288,7 +288,7 @@ func operations() map[string]operation {
 				"For an existing drop retention and visibility are not changed, and are listed in notApplied when given.",
 			requestBody: jsonBody("The drop, and for a new one its retention and visibility.", ref("UploadTicketCreate")),
 			responses: object{"201": response("The ticket and where to send it.", ref("UploadTicket")),
-				"400": problem("Missing or invalid slug, retention or visibility, or the drop is not a site."), "401": unauthorized,
+				"400": problem("Missing or invalid slug, retention, visibility or note; the drop is not a site; or, for a drop with a live version, a missing or unknown base."), "401": unauthorized,
 				"403": problem("The member's drop limit is reached."), "409": problem("The name is taken or reserved."), "503": authUnavailable}},
 		"uploadWithTicket": {summary: "Upload a site's zip with a ticket",
 			description: "Send the ticket from createUploadTicket in the X-Dropshelf-Upload header and the zip as the body. The upload is always a draft: it creates the drop or a new version of it without making it live, " +
