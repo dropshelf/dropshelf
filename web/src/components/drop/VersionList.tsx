@@ -51,10 +51,18 @@ function stateOf(v: Version): { word: string; tone: 'neutral' | 'warning' | 'dan
  * answers a non-manager with its unknown-address page, so a link offered to anyone else would lead
  * to a 404 that looks like the drop has gone.
  */
+/** keptLine says what the history keeps: published versions and drafts are counted apart. */
+function keptLine(history: number, drafts: number): string {
+  const parts = [history > 0 && `the last ${history} published before it`, drafts > 0 && `the newest ${formatCount(drafts, 'draft')}`].filter(Boolean)
+  return parts.length === 0 ? 'Only the published version is kept.' : `The published version is kept, with ${parts.join(' and ')}.`
+}
+
 export default function VersionList({
   slug,
+  liveUrl,
   canManage,
   keepHistory,
+  keepDrafts,
   onPreview,
   onNewVersion,
   outcome,
@@ -62,8 +70,12 @@ export default function VersionList({
   onOpenChange,
 }: {
   slug: string
+  /** liveUrl is the drop's own address, which always serves the live version. */
+  liveUrl: string
   canManage: boolean
   keepHistory: number
+  /** keepDrafts is how many drafts the drop keeps, counted apart from its published versions. */
+  keepDrafts: number
   /** onPreview shows the version in the viewer's own stage instead of a new tab. */
   onPreview?: (v: Version) => void
   /** onNewVersion opens the folder picker for a new version of this drop. */
@@ -77,10 +89,9 @@ export default function VersionList({
   const id = useId()
   const versions = useDropVersions(slug)
   const items = versions.data?.items ?? []
-  const liveUrl = items.find((v) => v.live)?.previewUrl
-  const publish = usePublishWithDialog(slug, () => {
-    if (liveUrl) window.open(liveUrl, '_blank', 'noopener')
-  })
+  // Open in a refused publish goes to the drop's own address, which serves whatever is live now;
+  // the list's live row may predate the publish that refused this one.
+  const publish = usePublishWithDialog(slug, () => window.open(liveUrl, '_blank', 'noopener'))
   return (
     <section aria-labelledby="versions-heading" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -112,7 +123,7 @@ export default function VersionList({
       {publish.dialog}
       <div id={`${id}-list`} hidden={!open} className="space-y-2">
       <p className="text-xs text-muted-foreground">
-        {keepHistory === 0 ? 'Only the published version is kept.' : `The published version and the newest ${keepHistory} other${keepHistory === 1 ? ' is' : 's are'} kept.`}
+        {keptLine(keepHistory, keepDrafts)}
       </p>
       {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
       {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}

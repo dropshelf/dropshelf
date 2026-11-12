@@ -35,9 +35,13 @@ export function usePublishWithDialog(slug: string, openLive: () => void): {
     <LiveMovedDialog
       refusal={refused.refusal}
       publishing={mutation.isPending}
-      onCancel={() => setRefused(null)}
+      onCancel={() => {
+        setRefused(null)
+        mutation.reset()
+      }}
       onOpenLive={() => {
         setRefused(null)
+        mutation.reset()
         openLive()
       }}
       onPublishAnyway={() =>

@@ -423,3 +423,55 @@ test('another folder offered while the dialog is open gets its own address', asy
   const second = await screen.findByRole('dialog', { name: 'Put a folder online' })
   await vi.waitFor(() => expect(within(second).getByRole('textbox', { name: 'Address' })).toHaveValue('team-page'))
 })
+
+test('a new version offered with a base carries it into the flow, and a later offer of that drop keeps it', async () => {
+  stubFetch()
+  const start = flow({ name: 'idle' })
+  function WithBase() {
+    const d = useDeploy()
+    return (
+      <>
+        <button type="button" onClick={() => d.offer(folder(['dist/index.html']), 'lunch', 'D3')}>With base</button>
+        <button type="button" onClick={() => d.offer(folder(['dist/index.html']), 'lunch')}>Again</button>
+      </>
+    )
+  }
+  renderApp(
+    <DeployProvider instance={instance} me={me}>
+      <WithBase />
+    </DeployProvider>,
+  )
+  await userEvent.click(screen.getByRole('button', { name: 'With base' }))
+  await vi.waitFor(() => expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ redeploySlug: 'lunch', base: 'D3' })))
+  await userEvent.click(screen.getByRole('button', { name: 'Again' }))
+  await vi.waitFor(() => expect(start).toHaveBeenCalledTimes(2))
+  expect(start).toHaveBeenLastCalledWith(expect.objectContaining({ redeploySlug: 'lunch', base: 'D3' }))
+})
+
+test('a refused Publish from the toast shows who published since, and Publish anyway sends force once', async () => {
+  const calls: string[] = []
+  const refusal = { title: 'Live version moved on', status: 409, detail: 'v7 was published after this version was started; bring its changes in first',
+    live: { deploy: 'D7', version: 7, by: 'B', at: new Date().toISOString() }, root: 'D5', changed: [{ path: 'data.js', change: 'modified' }], yours: ['index.html'] }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'http://x')
+    calls.push(`${init?.method ?? 'GET'} ${url.pathname}${url.search}`)
+    if (url.pathname.endsWith('/publish') && url.search === '?force=true') return new Promise<Response>(() => {})
+    if (url.pathname.endsWith('/publish')) return new Response(JSON.stringify(refusal), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })
+    if (url.pathname.startsWith('/api/v1/users/')) return new Response(JSON.stringify({ id: 'B', email: 'bob@example.com', name: 'Bob' }))
+    return new Response(JSON.stringify({ items: [] }))
+  }))
+  flow({ name: 'done', deploy: { ...liveDeploy, id: 'D9', status: 'ready', version: 8 }, drop: drop('lunch'), warnings: [] })
+  renderApp(
+    <DeployProvider instance={instance} me={me}>
+      <p>page</p>
+    </DeployProvider>,
+  )
+  const region = await screen.findByRole('region', { name: 'Notifications' })
+  await vi.waitFor(() => expect(region).toHaveTextContent('v8 of lunch is a draft'))
+  await userEvent.click(within(region).getByRole('button', { name: 'Publish' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Something was published since' })
+  const anyway = within(dialog).getByRole('button', { name: /Publish anyway/ })
+  await userEvent.click(anyway)
+  await vi.waitFor(() => expect(anyway).toBeDisabled())
+  expect(calls.filter((c) => c === 'POST /api/v1/drops/lunch/deploys/D9/publish?force=true')).toHaveLength(1)
+})

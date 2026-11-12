@@ -62,9 +62,12 @@ export function storageShort(m: Meter): string {
 /** limitLines is the Limits block of the usage card: the rules for every drop, from the instance. */
 export function limitLines(instance: Instance): string[] {
   const { limits, deploy } = instance
+  const { keepHistory: h, keepDrafts: d } = deploy
+  const drafts = formatCount(d, 'draft')
+  const published = `Last ${formatCount(h, 'published version')}`
   const kept =
-    deploy.keepHistory === 0
+    h === 0 && d === 0
       ? 'Only the published version is kept · it is what counts toward storage'
-      : `Last ${deploy.keepHistory} ${deploy.keepHistory === 1 ? 'version' : 'versions'} kept · only the published one counts toward storage`
+      : `${h === 0 ? `The published version and ${drafts}` : d === 0 ? published : `${published} and ${drafts}`} kept · only the published one counts toward storage`
   return [`${formatLimit(limits.maxZipBytes)} zipped · ${formatLimit(limits.maxTotalBytes)} unpacked`, `${formatCount(limits.maxFiles, 'file')} · ${formatLimit(limits.maxFileBytes)} per file`, kept]
 }

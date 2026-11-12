@@ -53,7 +53,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   // what that version is built on (design 2026-11-11 section 6.9).
   const baseFor = useRef(new Map<string, string>())
   // refused is the toast's Publish refused because something was published since.
-  const [refused, setRefused] = useState<{ refusal: LiveMoved; url: string; again: () => void } | null>(null)
+  const [refused, setRefused] = useState<{ refusal: LiveMoved; url: string; again: () => void; publishing?: boolean } | null>(null)
   void me
 
   const refuse = useCallback(() => {
@@ -216,7 +216,15 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
               // dialog every Publish shows (design 2026-11-11 section 6.9).
               const refusal = liveMovedOf(e)
               if (refusal && !force) {
-                setRefused({ refusal, url: p.drop.url, again: () => publish(true) })
+                setRefused({
+                  refusal,
+                  url: p.drop.url,
+                  // Publish anyway shows it is working, so a second press does not send it twice.
+                  again: () => {
+                    setRefused((r) => (r ? { ...r, publishing: true } : r))
+                    publish(true)
+                  },
+                })
                 return
               }
               setRefused(null)
@@ -343,6 +351,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
             window.open(refused.url, '_blank', 'noopener')
           }}
           onPublishAnyway={refused.again}
+          publishing={refused.publishing}
         />
       )}
     </DeployContext.Provider>

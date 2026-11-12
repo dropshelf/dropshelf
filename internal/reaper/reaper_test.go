@@ -1162,3 +1162,21 @@ func TestKeepDraftsZero(t *testing.T) {
 	require.True(t, p.purged(t, d))
 	require.False(t, p.purged(t, live))
 }
+
+// TestARunOfPushesInsideTheGraceKeepsAnotherWritersOnlyDraft: replaced drafts do not count towards
+// keepDrafts while they wait out the grace, so one member's burst of pushes cannot push another
+// member's only draft out (design 2026-11-11 section 6.11).
+func TestARunOfPushesInsideTheGraceKeepsAnotherWritersOnlyDraft(t *testing.T) {
+	p := newPruneEnv(t)
+	p.r.KeepHistory, p.r.KeepDrafts = 5, 5
+	live := p.mk(t, "LIVE", store.DeployLive, p.now.Add(-time.Hour), p.now.Add(-time.Hour), "U", nil)
+	p.serving(t, p.s, live)
+	only := p.mk(t, "ONLY", store.DeployReady, p.now.Add(-30*time.Minute), p.now.Add(-30*time.Minute), "SOLO", live)
+	prev := live
+	for i := 1; i <= 6; i++ {
+		at := p.now.Add(time.Duration(i-10) * time.Second) // all inside the one-minute grace
+		prev = p.mk(t, fmt.Sprintf("R%d", i), store.DeployReady, at, at, "U", prev)
+	}
+	require.NoError(t, p.r.RunOnce(context.Background()))
+	require.False(t, p.purged(t, only), "another writer's only draft outlives a burst of pushes")
+}

@@ -346,9 +346,9 @@ func (r *deploys) DeleteByDrop(ctx context.Context, dropID string) error {
 	return err
 }
 
-// Waiting reads every listed drop's waiting version in one statement: DISTINCT ON keeps the newest
-// qualifying row per drop, and the live version is read through the drop's pointer, so a draft older
-// than what is live does not qualify.
+// Waiting reads every listed drop's waiting version in one statement: DISTINCT ON keeps the viewer's
+// newest draft per drop. A draft is its author's branch (design 2026-11-11 section 6.9), so another
+// member's publish does not end its wait; a version the viewer published after it does.
 func (r *deploys) Waiting(ctx context.Context, dropIDs []string, viewerID string) (map[string]store.WaitingVersion, error) {
 	out := map[string]store.WaitingVersion{}
 	if len(dropIDs) == 0 {
@@ -356,10 +356,10 @@ func (r *deploys) Waiting(ctx context.Context, dropIDs []string, viewerID string
 	}
 	rows, err := r.q.QueryContext(ctx, `SELECT DISTINCT ON (d.drop_id) d.drop_id, d.id, d.version
 		FROM deploys d
-		JOIN drops dr ON dr.id = d.drop_id
-		LEFT JOIN deploys cur ON cur.id = dr.current_deploy_id
 		WHERE d.drop_id = ANY($1) AND d.status = 'ready' AND d.purged_at IS NULL AND d.purging_at IS NULL
-			AND d.created_by = $2 AND (cur.id IS NULL OR d.version > cur.version)
+			AND d.created_by = $2
+			AND NOT EXISTS (SELECT 1 FROM deploys m WHERE m.drop_id = d.drop_id AND m.created_by = $2
+				AND m.status IN ('live', 'superseded') AND m.version > d.version)
 		ORDER BY d.drop_id, d.version DESC`, dropIDs, viewerID)
 	if err != nil {
 		return nil, err
@@ -411,8 +411,12 @@ func (r *deploys) ClaimPrunable(ctx context.Context, q store.PruneQuery) ([]stor
 			) s WHERE rank > $1 AND id NOT IN (SELECT id FROM roots)
 			UNION
 			SELECT id FROM (
-				SELECT id, ROW_NUMBER() OVER (PARTITION BY drop_id ORDER BY created_at DESC, id DESC) AS rank
-				FROM deploys WHERE status = 'ready' AND purged_at IS NULL
+				SELECT r.id, ROW_NUMBER() OVER (PARTITION BY r.drop_id ORDER BY r.created_at DESC, r.id DESC) AS rank
+				FROM deploys r WHERE r.status = 'ready' AND r.purged_at IS NULL
+				-- A draft its own author built on again is replaced: it goes by the rule below, and does
+				-- not count against keepDrafts while it waits out the grace.
+				AND NOT EXISTS (SELECT 1 FROM deploys n WHERE n.base_id = r.id AND n.drop_id = r.drop_id AND n.created_by = r.created_by
+					AND n.status IN ('ready', 'live', 'superseded'))
 			) d WHERE rank > $2
 			UNION
 			SELECT d.id FROM deploys d JOIN deploys n ON n.base_id = d.id AND n.drop_id = d.drop_id AND n.created_by = d.created_by

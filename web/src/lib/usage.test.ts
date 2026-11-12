@@ -70,8 +70,10 @@ test('usage reads the own listing and the instance limits, and admins have no li
 })
 
 test('limitLines prints the configured numbers in the design words', () => {
-  expect(limitLines(instance)).toEqual(['100 MB zipped · 500 MB unpacked', '5,000 files · 25 MB per file', 'Last 5 versions kept · only the published one counts toward storage'])
-  expect(limitLines({ ...instance, deploy: { keepHistory: 0, keepDrafts: 5 } })[2]).toBe('Only the published version is kept · it is what counts toward storage')
+  expect(limitLines(instance)).toEqual(['100 MB zipped · 500 MB unpacked', '5,000 files · 25 MB per file', 'Last 5 published versions and 5 drafts kept · only the published one counts toward storage'])
+  expect(limitLines({ ...instance, deploy: { keepHistory: 0, keepDrafts: 5 } })[2]).toBe('The published version and 5 drafts kept · only the published one counts toward storage')
+  expect(limitLines({ ...instance, deploy: { keepHistory: 1, keepDrafts: 0 } })[2]).toBe('Last 1 published version kept · only the published one counts toward storage')
+  expect(limitLines({ ...instance, deploy: { keepHistory: 0, keepDrafts: 0 } })[2]).toBe('Only the published version is kept · it is what counts toward storage')
 })
 
 // The rings read the member's own limits from the me answer (design 2026-10-18 section 5): the

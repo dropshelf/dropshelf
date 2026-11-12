@@ -28,13 +28,18 @@ export default function LiveMovedDialog({ refusal, onOpenLive, onPublishAnyway, 
   publishing?: boolean
 }) {
   const by = useUser(refusal.live.by)
-  const who = by.data?.name || by.data?.email || refusal.live.by
+  const who = by.data?.name || by.data?.email || 'Someone'
   const when = relative(new Date(), new Date(refusal.live.at))
   return (
-    <Dialog title="Something was published since" open onOpenChange={(o) => { if (!o) onCancel() }}>
+    <Dialog
+      title="Something was published since"
+      description={`Publishing this version now would replace v${refusal.live.version} and its changes.`}
+      open
+      onOpenChange={(o) => { if (!o) onCancel() }}
+    >
       <p>
         {who} published v{refusal.live.version} {when}
-        {refusal.live.note ? `: ${refusal.live.note}` : ''}
+        {refusal.live.note ? `: ${refusal.live.note.replace(/[.!?]$/, '')}` : ''}.
       </p>
       <p>{changedLine(refusal)}</p>
       <div className="flex flex-wrap justify-end gap-2">

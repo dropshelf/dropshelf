@@ -64,10 +64,12 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
         <section ref={versionsSection} data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
           <VersionList
             slug={drop.slug}
+            liveUrl={drop.url}
             open={versionsOpen}
             onOpenChange={setVersionsOpen}
             canManage
             keepHistory={instance.deploy.keepHistory}
+            keepDrafts={instance.deploy.keepDrafts}
             onPreview={onPreview}
             onNewVersion={() => deploy.chooseFolder(drop.slug, drop.currentDeploy?.id)}
             outcome={deploy.current?.slug === drop.slug ? inFlight ? <UploadRow next={next} /> : <OutcomeCard /> : undefined}

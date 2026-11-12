@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/store"
 )
 
 // The publish check over the API (design 2026-11-11 sections 6.6 and 6.9).
@@ -174,4 +176,21 @@ func TestATicketCarriesTypeBaseAndNoteToItsVersion(t *testing.T) {
 	require.Equal(t, v1, newest["base"])
 	require.Equal(t, "From a ticket", newest["note"])
 	require.Equal(t, "ready", newest["status"], "a ticket makes a draft")
+}
+
+// A draft is its author's branch: another member publishing after it does not stop it waiting for its
+// author, who still has to bring that publish in. The author's own later publish does.
+func TestADraftKeepsWaitingWhenSomeoneElsePublishes(t *testing.T) {
+	f := newFixture(t)
+	v1 := f.deployDrop(t, "alice", "waits")
+	f.grant(t, "waits", "bob@example.com", store.RoleEditor)
+	mine := f.redeployOn(t, "alice", "waits", v1, false, map[string]string{"index.html": "mine"})
+	theirs := f.redeployOn(t, "bob", "waits", v1, true, map[string]string{"index.html": "theirs"})
+
+	_, out := f.do(t, call{method: "GET", path: "/api/v1/drops/waits", user: "alice"})
+	require.Equal(t, map[string]any{"id": mine, "version": float64(2)}, out["waitingVersion"])
+
+	f.redeployOn(t, "alice", "waits", theirs, true, map[string]string{"index.html": "ours"})
+	_, out = f.do(t, call{method: "GET", path: "/api/v1/drops/waits", user: "alice"})
+	require.Nil(t, out["waitingVersion"], "a version its author published since replaces the older draft")
 }

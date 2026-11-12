@@ -22,7 +22,7 @@ function server(items: Version[]) {
 
 function Harness({ open: start = false }: { open?: boolean }) {
   const [open, setOpen] = useState(start)
-  return <VersionList slug="lunch" canManage keepHistory={5} open={open} onOpenChange={setOpen} onNewVersion={() => {}} />
+  return <VersionList slug="lunch" liveUrl="https://lunch.example.com" canManage keepHistory={5} keepDrafts={3} open={open} onOpenChange={setOpen} onNewVersion={() => {}} />
 }
 
 test('the versions fold under their heading, with the count, and open on a press', async () => {
@@ -41,7 +41,7 @@ test('the versions fold under their heading, with the count, and open on a press
 test('one short line says what is kept, and New version is a plus icon with its name', async () => {
   server([liveV])
   renderApp(<Harness open />)
-  expect(await screen.findByText('The published version and the newest 5 others are kept.')).toBeInTheDocument()
+  expect(await screen.findByText('The published version is kept, with the last 5 published before it and the newest 3 drafts.')).toBeInTheDocument()
   expect(screen.queryByText(/Preview opens a version/)).not.toBeInTheDocument()
   const add = screen.getByRole('button', { name: 'New version' })
   expect(add.textContent).toBe('')
@@ -91,4 +91,38 @@ test('each version shows its note, and a draft that cannot go live now still has
   renderApp(<Harness open />)
   expect(await screen.findByText('Fixed the header')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+})
+
+function refusing(calls: string[] = []) {
+  const refused = { title: 'Live version moved on', status: 409, detail: 'v7 was published after this version was started; bring its changes in first',
+    live: { deploy: 'D7', version: 7, by: 'A', at: at(1) }, root: 'D2', changed: [{ path: 'data.js', change: 'modified' }], yours: ['chart.js'] }
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    calls.push(`${init?.method ?? 'GET'} ${url}`)
+    if (url.includes('/publish')) return new Response(JSON.stringify(refused), { status: 409, headers: { 'Content-Type': 'application/problem+json' } })
+    if (url.startsWith('/api/v1/users/')) return new Response(JSON.stringify(alice))
+    // The list is stale: it still shows v3 as live, though v7 went live since.
+    return new Response(JSON.stringify({ items: [draftV, liveV] }))
+  }))
+}
+
+test('Open in the refusal opens the drop address, which serves what is live now, not a stale row', async () => {
+  refusing()
+  const opened = vi.fn()
+  vi.stubGlobal('open', opened)
+  renderApp(<Harness open />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Publish version v4' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Something was published since' })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Open v7' }))
+  expect(opened).toHaveBeenCalledWith('https://lunch.example.com', '_blank', 'noopener')
+})
+
+test('Cancel in the refusal leaves no error behind', async () => {
+  refusing()
+  renderApp(<Harness open />)
+  await userEvent.click(await screen.findByRole('button', { name: 'Publish version v4' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Something was published since' })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
