@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/dropshelf/dropshelf/internal/compat"
 )
 
 // Server is a fake instance.
@@ -52,8 +54,9 @@ type Server struct {
 	MismatchOnce, QuotaFull bool
 	// FailFiles makes every file download a 500.
 	FailFiles bool
-	// InstanceVersion is the version GET /api/v1/instance answers; "test" when empty.
-	InstanceVersion string
+	// InstanceVersion is the version GET /api/v1/instance and every answer's version header name;
+	// "test" when empty. MinCLI is the oldest CLI it accepts, as compat.MinCLI is the server's.
+	InstanceVersion, MinCLI string
 	// MaxZipBytes, when set, refuses a larger zip send with 413, as the instance's cap does.
 	MaxZipBytes int
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
@@ -94,6 +97,13 @@ type Member struct {
 // Alice is the member the fake signs everyone in as through OAuth.
 var Alice = Member{ID: "U1", Email: "alice@example.com", Name: "Alice"}
 
+func (s *Server) version() string {
+	if s.InstanceVersion == "" {
+		return "test"
+	}
+	return s.InstanceVersion
+}
+
 // New starts a fake instance; it stops with the test.
 func New(t *testing.T) *Server {
 	t.Helper()
@@ -103,7 +113,8 @@ func New(t *testing.T) *Server {
 		s.mu.Lock()
 		s.URLs = append(s.URLs, r.URL.String())
 		s.mu.Unlock()
-		s.Mux.ServeHTTP(w, r)
+		// The real server's own version handling, so the fake cannot drift from it.
+		compat.Middleware(s.version(), s.MinCLI)(s.Mux).ServeHTTP(w, r)
 	}))
 	t.Cleanup(func() {
 		s.Close()
@@ -122,11 +133,7 @@ func New(t *testing.T) *Server {
 			Problem(w, http.StatusUnauthorized, "Unauthorized", "Log in or present a bearer token.", nil)
 			return
 		}
-		v := s.InstanceVersion
-		if v == "" {
-			v = "test"
-		}
-		JSON(w, http.StatusOK, map[string]any{"version": v})
+		JSON(w, http.StatusOK, map[string]any{"version": s.version()})
 	})
 	s.Mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
 		m, ok := s.Member(r)

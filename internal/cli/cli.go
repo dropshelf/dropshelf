@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/client"
+	"github.com/dropshelf/dropshelf/internal/compat"
 )
 
 // Exit codes (section 7.6).
@@ -115,6 +116,7 @@ type app struct {
 	drop     string
 	refresh  bool // whether this run has refreshed its access token already
 	linked   bool // whether the instance came from the folder's link
+	seen     seenVersion
 	stdin    *bufio.Reader
 }
 
@@ -173,6 +175,9 @@ func Run(ctx context.Context, env Env, args []string) int {
 		return ExitUsage
 	}
 	err := cmd.run(a, args[1:])
+	if args[0] != "version" && args[0] != "upgrade" {
+		a.versionHint(err)
+	}
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return ExitOK
@@ -354,7 +359,7 @@ func (a *app) client() (*client.Client, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	c := &client.Client{BaseURL: instance, HTTP: a.env.HTTP, UserAgent: "dropshelf-cli/" + a.env.Version}
+	c := &client.Client{BaseURL: instance, HTTP: a.watchVersion(instance), UserAgent: compat.UserAgentPrefix + a.env.Version}
 	c.Token = func(ctx context.Context) (string, error) { return a.token(ctx, c, instance) }
 	return c, instance, nil
 }

@@ -26,6 +26,7 @@ import (
 	blobgcs "github.com/dropshelf/dropshelf/internal/blob/gcs"
 	blobs3 "github.com/dropshelf/dropshelf/internal/blob/s3"
 	"github.com/dropshelf/dropshelf/internal/bus"
+	"github.com/dropshelf/dropshelf/internal/compat"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
 
@@ -672,7 +673,9 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// One metrics middleware per host class, each directly around its own mux: the route label comes
 	// from r.Pattern, which the mux sets on the request pointer it is handed, and every r.WithContext
 	// in between makes a shallow copy the mux would write into instead.
-	controlTree := hostTree(metrics, log, "control", patternRoute, controlMux)
+	// Outside the metrics so the route label is still read from the mux. Every control-plane answer
+	// names this server's version, and a CLI below compat.MinCLI is refused before it reaches a route.
+	controlTree := compat.Middleware(version.Version, compat.MinCLI)(hostTree(metrics, log, "control", patternRoute, controlMux))
 	dropTree := hostTree(metrics, log, "drop", serve.RouteLabel, dropHandler)
 	// The ops mux carries the kubelet's probes, which are not request traffic and would only add a
 	// series per probe, so it is recovered but not counted.
