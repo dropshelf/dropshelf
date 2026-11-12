@@ -36,7 +36,15 @@ type Server struct {
 	StateOverride string
 	// AccessTTL is the expires_in the token endpoint answers.
 	AccessTTL int
+
+	drops map[string]*Drop
+	seq   int
+	// Archives counts archive downloads.
+	Archives int
 }
+
+// setupDrops mounts the drop routes; drops.go sets it.
+var setupDrops func(*Server)
 
 // Member is who a token signs in as.
 type Member struct {
@@ -58,6 +66,9 @@ func New(t *testing.T) *Server {
 		s.Mux.ServeHTTP(w, r)
 	}))
 	t.Cleanup(s.Close)
+	if setupDrops != nil {
+		setupDrops(s)
+	}
 	s.Mux.HandleFunc("GET /oauth/authorize", s.authorize)
 	s.Mux.HandleFunc("POST /oauth/token", s.token)
 	s.Mux.HandleFunc("POST /oauth/revoke", s.revoke)
