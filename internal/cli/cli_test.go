@@ -1,0 +1,190 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/cli/clitest"
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// tenv is one person's machine for the CLI: a folder, a configuration directory, stdio, a clock.
+type tenv struct {
+	t        *testing.T
+	out, err bytes.Buffer
+	stdin    string
+	vars     map[string]string
+	dir      string
+	creds    *FileStore
+	now      time.Time
+	terminal bool
+	browser  func(string) error
+}
+
+func newTEnv(t *testing.T) *tenv {
+	t.Helper()
+	cfg := t.TempDir()
+	e := &tenv{t: t, vars: map[string]string{"XDG_CONFIG_HOME": cfg}, dir: t.TempDir(),
+		creds: &FileStore{Path: filepath.Join(cfg, "dropshelf", "credentials.json")}, now: time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)}
+	// The browser follows the authorization server's redirect to the CLI's loopback callback.
+	e.browser = func(u string) error {
+		res, err := http.Get(u)
+		if err != nil {
+			return err
+		}
+		_, _ = io.Copy(io.Discard, res.Body)
+		return res.Body.Close()
+	}
+	return e
+}
+
+// run runs one command line and answers its exit code; out and err hold what it printed.
+func (e *tenv) run(args ...string) int {
+	e.t.Helper()
+	e.out.Reset()
+	e.err.Reset()
+	return Run(context.Background(), Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
+		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
+		Now: func() time.Time { return e.now }, Version: "test"}, args)
+}
+
+// signedIn stores a personal access token for the fake instance, as login --token would.
+func (e *tenv) signedIn(s *clitest.Server) {
+	e.t.Helper()
+	e.stdin = "pat-alice\n"
+	require.Equal(e.t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	e.stdin = ""
+}
+
+func TestLoginExchangesTheCodeOnTheLoopback(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
+	require.Contains(t, e.out.String(), "Signed in to "+s.URL+" as Alice <alice@example.com>")
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Equal(t, "at-1", c.AccessToken)
+	require.Equal(t, "rt-1", c.RefreshToken)
+	require.Equal(t, e.now.Add(time.Hour), c.ExpiresAt)
+	for _, u := range s.SawURLs() {
+		require.NotContains(t, u, "at-1", "a token never travels in a URL")
+		require.NotContains(t, u, "rt-1")
+	}
+}
+
+func TestLoginRefusesAStateMismatch(t *testing.T) {
+	s := clitest.New(t)
+	s.StateOverride = "forged"
+	e := newTEnv(t)
+	require.Equal(t, ExitFailure, e.run("login", s.URL))
+	require.Contains(t, e.err.String(), "state")
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Nil(t, c)
+}
+
+func TestLoginWithTokenReadsStdin(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Equal(t, &Credentials{AccessToken: "pat-alice", PAT: true}, c)
+	e.stdin = "wrong\n"
+	require.Equal(t, ExitSignIn, e.run("login", s.URL, "--token"))
+}
+
+func TestTheEnvTokenWinsAndIsNeverStored(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.vars["DROPSHELF_TOKEN"] = "pat-alice"
+	e.vars["DROPSHELF_URL"] = s.URL
+	require.Equal(t, ExitOK, e.run("whoami"), e.err.String())
+	require.Contains(t, e.out.String(), "<alice@example.com> on "+s.URL)
+	_, err := os.Stat(e.creds.Path)
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing was written")
+}
+
+func TestCredentialsFileIs0600(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.signedIn(s)
+	info, err := os.Stat(e.creds.Path)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+}
+
+func TestAnExpiredAccessTokenIsRefreshedOnce(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
+	e.now = e.now.Add(2 * time.Hour)
+	require.Equal(t, ExitOK, e.run("whoami"), e.err.String())
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Equal(t, "rt-2", c.RefreshToken, "the rotated refresh token is stored")
+	require.Equal(t, "at-2", c.AccessToken)
+	require.Equal(t, 2, s.Refreshes, "one sign-in and one refresh")
+}
+
+func TestLogoutRevokesAndForgets(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
+	require.Equal(t, ExitOK, e.run("logout"), e.err.String())
+	require.Equal(t, []string{"rt-1"}, s.Revoked)
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Nil(t, c)
+	require.Equal(t, ExitSignIn, e.run("whoami"))
+}
+
+func TestWhoami(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	e.signedIn(s)
+	require.Equal(t, ExitOK, e.run("whoami"))
+	require.Equal(t, "Alice <alice@example.com> on "+s.URL+"\n", e.out.String())
+	require.Equal(t, ExitOK, e.run("whoami", "--json"))
+	require.JSONEq(t, `{"instance":"`+s.URL+`","id":"U1","email":"alice@example.com","name":"Alice"}`, e.out.String())
+}
+
+func TestExitCodes(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want int
+	}{
+		{nil, ExitOK},
+		{&client.Problem{Status: 401, Title: "Unauthorized"}, ExitSignIn},
+		{&client.Problem{Status: 409, Title: "Live version moved on"}, ExitConflict},
+		{&client.Problem{Status: 409, Title: "Slug taken"}, ExitConflict},
+		{&client.Problem{Status: 403, Title: "Drop limit reached"}, ExitLimit},
+		{&client.Problem{Status: 403, Title: "Storage quota reached"}, ExitLimit},
+		{&client.Problem{Status: 507, Title: "Insufficient Storage"}, ExitLimit},
+		{&client.Problem{Status: 403, Title: "Forbidden"}, ExitFailure},
+		{&client.Problem{Status: 404, Title: "Not found", Detail: "The drop database is not enabled on this instance."}, ExitFeatureOff},
+		{&client.Problem{Status: 404, Title: "Not found", Detail: "No such drop."}, ExitFailure},
+		{usage("x"), ExitUsage},
+		{conflict("x"), ExitConflict},
+		{io.EOF, ExitFailure},
+	} {
+		require.Equal(t, c.want, exitFor(c.err), "%v", c.err)
+	}
+}
+
+func TestUnknownCommandIsUsage(t *testing.T) {
+	e := newTEnv(t)
+	require.Equal(t, ExitUsage, e.run("frobnicate"))
+	require.Contains(t, e.err.String(), "unknown command")
+	require.Equal(t, ExitUsage, e.run("whoami", "--no-such-flag"))
+}

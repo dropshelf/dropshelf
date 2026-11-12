@@ -1,0 +1,40 @@
+// Command dropshelf is the user CLI (design 2026-11-11 section 7). It builds its environment from
+// the process and runs internal/cli; it never contains the server.
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+
+	"golang.org/x/term"
+
+	"github.com/dropshelf/dropshelf/internal/cli"
+	"github.com/dropshelf/dropshelf/internal/version"
+)
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	dir, _ := os.Getwd()
+	env := cli.Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Dir: dir, Getenv: os.Getenv,
+		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
+		OpenBrowser: openBrowser, Version: version.Version}
+	os.Exit(cli.Run(ctx, env, os.Args[1:]))
+}
+
+// openBrowser opens a URL in the person's browser.
+func openBrowser(url string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", url)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+	default:
+		cmd = exec.Command("xdg-open", url)
+	}
+	return cmd.Start()
+}

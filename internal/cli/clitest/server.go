@@ -1,0 +1,187 @@
+// Package clitest is a fake dropshelf instance for the CLI's tests: the OAuth server, /me, and drops
+// with versions, file lists and the publish rule, in memory. It speaks the API's shapes; it is not
+// the API.
+package clitest
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Server is a fake instance.
+type Server struct {
+	*httptest.Server
+	Mux *http.ServeMux
+
+	mu sync.Mutex
+	// Members by bearer token.
+	Members map[string]Member
+	// URLs is every request URL the fake saw, query included.
+	URLs []string
+	// Codes the authorization endpoint hands out, by code, with the PKCE challenge it was asked for.
+	codes map[string]string
+	// Refreshes counts refresh grants; refresh tokens rotate as rt-<n>.
+	Refreshes int
+	refresh   map[string]string // refresh token -> member's access token prefix
+	// Revoked is every token posted to /oauth/revoke.
+	Revoked []string
+	// StateOverride, when set, is the state the authorization endpoint sends back instead of the
+	// one it was given.
+	StateOverride string
+	// AccessTTL is the expires_in the token endpoint answers.
+	AccessTTL int
+}
+
+// Member is who a token signs in as.
+type Member struct {
+	ID, Email, Name string
+}
+
+// Alice is the member the fake signs everyone in as through OAuth.
+var Alice = Member{ID: "U1", Email: "alice@example.com", Name: "Alice"}
+
+// New starts a fake instance; it stops with the test.
+func New(t *testing.T) *Server {
+	t.Helper()
+	s := &Server{Mux: http.NewServeMux(), Members: map[string]Member{"pat-alice": Alice}, codes: map[string]string{},
+		refresh: map[string]string{}, AccessTTL: 3600}
+	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		s.URLs = append(s.URLs, r.URL.String())
+		s.mu.Unlock()
+		s.Mux.ServeHTTP(w, r)
+	}))
+	t.Cleanup(s.Close)
+	s.Mux.HandleFunc("GET /oauth/authorize", s.authorize)
+	s.Mux.HandleFunc("POST /oauth/token", s.token)
+	s.Mux.HandleFunc("POST /oauth/revoke", s.revoke)
+	s.Mux.HandleFunc("GET /api/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		m, ok := s.Member(r)
+		if !ok {
+			Problem(w, http.StatusUnauthorized, "Unauthorized", "Log in or present a bearer token.", nil)
+			return
+		}
+		JSON(w, http.StatusOK, map[string]any{"id": m.ID, "email": m.Email, "name": m.Name, "admin": false})
+	})
+	return s
+}
+
+// Member is the member a request's bearer token signs in as.
+func (s *Server) Member(r *http.Request) (Member, bool) {
+	tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.Members[tok]
+	return m, ok
+}
+
+// JSON writes v.
+func JSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Problem writes a problem document with extra members.
+func Problem(w http.ResponseWriter, status int, title, detail string, extra map[string]any) {
+	body := map[string]any{"type": "about:blank", "title": title, "status": status, "detail": detail}
+	for k, v := range extra {
+		body[k] = v
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("client_id") != s.URL+"/oauth/clients/dropshelf-cli.json" || q.Get("code_challenge_method") != "S256" || q.Get("resource") != s.URL {
+		http.Error(w, "bad authorization request", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	code := fmt.Sprintf("code-%d", len(s.codes)+1)
+	s.codes[code] = q.Get("code_challenge")
+	state := q.Get("state")
+	if s.StateOverride != "" {
+		state = s.StateOverride
+	}
+	s.mu.Unlock()
+	http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {code}, "state": {state}}.Encode(), http.StatusFound)
+}
+
+func (s *Server) issue(w http.ResponseWriter) {
+	s.Refreshes++
+	access, refresh := fmt.Sprintf("at-%d", s.Refreshes), fmt.Sprintf("rt-%d", s.Refreshes)
+	s.Members[access] = Alice
+	s.refresh[refresh] = access
+	JSON(w, http.StatusOK, map[string]any{"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": s.AccessTTL})
+}
+
+func (s *Server) token(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	f := r.PostForm
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f.Get("client_id") != s.URL+"/oauth/clients/dropshelf-cli.json" || f.Get("resource") != s.URL {
+		JSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_client"})
+		return
+	}
+	switch f.Get("grant_type") {
+	case "authorization_code":
+		if _, ok := s.codes[f.Get("code")]; !ok || f.Get("code_verifier") == "" {
+			JSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+			return
+		}
+		delete(s.codes, f.Get("code"))
+		s.issue(w)
+	case "refresh_token":
+		old, ok := s.refresh[f.Get("refresh_token")]
+		if !ok {
+			JSON(w, http.StatusBadRequest, map[string]any{"error": "invalid_grant"})
+			return
+		}
+		delete(s.refresh, f.Get("refresh_token"))
+		delete(s.Members, old)
+		s.issue(w)
+	default:
+		JSON(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
+	}
+}
+
+func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
+	_ = r.ParseForm()
+	tok := r.PostForm.Get("token")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Revoked = append(s.Revoked, tok)
+	if access, ok := s.refresh[tok]; ok {
+		delete(s.Members, access)
+		delete(s.refresh, tok)
+	}
+	w.WriteHeader(http.StatusOK)
+}
+
+// RefreshTokens is every refresh token still live.
+func (s *Server) RefreshTokens() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for t := range s.refresh {
+		out = append(out, t)
+	}
+	return out
+}
+
+// SawURLs is every request URL the fake saw.
+func (s *Server) SawURLs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.URLs...)
+}

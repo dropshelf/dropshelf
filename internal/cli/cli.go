@@ -1,0 +1,348 @@
+// Package cli is the dropshelf command (design 2026-11-11 section 7): it signs in, links a folder to
+// a drop, pushes what the folder changed, publishes, pulls and merges, and reads and writes a drop's
+// documents and assets. It talks to an instance only through internal/client.
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// Exit codes (section 7.6).
+const (
+	ExitOK         = 0
+	ExitFailure    = 1
+	ExitUsage      = 2
+	ExitSignIn     = 3
+	ExitConflict   = 4
+	ExitLimit      = 5
+	ExitFeatureOff = 6
+)
+
+// Env is everything the command reads from and writes to, so a test can run it in process.
+type Env struct {
+	Stdout, Stderr io.Writer
+	Stdin          io.Reader
+	Dir            string
+	Getenv         func(string) string
+	IsTerminal     bool
+	OpenBrowser    func(url string) error
+	Creds          CredStore
+	// HTTP and Now are the network and the clock; nil is http.DefaultClient and time.Now.
+	HTTP *http.Client
+	Now  func() time.Time
+	// Version is the build's version, for the User-Agent.
+	Version string
+}
+
+// exitError ends a command with a code and a message for the person.
+type exitError struct {
+	code int
+	msg  string
+}
+
+func (e *exitError) Error() string { return e.msg }
+
+func usage(format string, args ...any) error {
+	return &exitError{code: ExitUsage, msg: fmt.Sprintf(format, args...)}
+}
+
+func conflict(format string, args ...any) error {
+	return &exitError{code: ExitConflict, msg: fmt.Sprintf(format, args...)}
+}
+
+func failure(format string, args ...any) error {
+	return &exitError{code: ExitFailure, msg: fmt.Sprintf(format, args...)}
+}
+
+var errSignIn = &exitError{code: ExitSignIn, msg: "not signed in: run dropshelf login <instance>, or set DROPSHELF_TOKEN"}
+
+// exitFor is the exit code an error ends the command with (section 7.6).
+func exitFor(err error) int {
+	if err == nil {
+		return ExitOK
+	}
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	var p *client.Problem
+	if errors.As(err, &p) {
+		switch {
+		case p.Status == http.StatusUnauthorized:
+			return ExitSignIn
+		case p.Status == http.StatusConflict:
+			return ExitConflict
+		case p.Status == http.StatusInsufficientStorage, p.Status == http.StatusRequestEntityTooLarge,
+			p.Status == http.StatusForbidden && (strings.Contains(strings.ToLower(p.Title), "limit") || strings.Contains(strings.ToLower(p.Title), "quota")):
+			return ExitLimit
+		case p.Status == http.StatusNotFound && featureOff(p):
+			return ExitFeatureOff
+		}
+	}
+	return ExitFailure
+}
+
+// featureOff says a 404 is an instance switch that is off rather than a missing thing.
+func featureOff(p *client.Problem) bool {
+	text := strings.ToLower(p.Title + " " + p.Detail)
+	return strings.Contains(text, "not enabled") || strings.Contains(text, "does not enable") || strings.Contains(text, "is off")
+}
+
+// app is one run of the command.
+type app struct {
+	env      Env
+	ctx      context.Context
+	json     bool
+	instance string
+	drop     string
+	refresh  bool // whether this run has refreshed its access token already
+}
+
+type command struct {
+	run     func(a *app, args []string) error
+	summary string
+}
+
+var commands map[string]command
+
+func init() {
+	commands = map[string]command{
+		"login":  {(*app).login, "sign in to an instance: login [instance] [--token]"},
+		"logout": {(*app).logout, "sign out of the instance"},
+		"whoami": {(*app).whoami, "the member and instance you are signed in as"},
+	}
+}
+
+// Run runs one command line and answers its exit code.
+func Run(ctx context.Context, env Env, args []string) int {
+	if env.Getenv == nil {
+		env.Getenv = func(string) string { return "" }
+	}
+	if env.Now == nil {
+		env.Now = time.Now
+	}
+	if env.HTTP == nil {
+		env.HTTP = http.DefaultClient
+	}
+	if env.Creds == nil {
+		env.Creds = DefaultCredStore(env.Getenv)
+	}
+	a := &app{env: env, ctx: ctx}
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+		a.help(env.Stdout)
+		if len(args) == 0 {
+			return ExitUsage
+		}
+		return ExitOK
+	}
+	cmd, ok := commands[args[0]]
+	if !ok {
+		_, _ = fmt.Fprintf(env.Stderr, "dropshelf: unknown command %q; dropshelf help lists them\n", args[0])
+		return ExitUsage
+	}
+	err := cmd.run(a, args[1:])
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return ExitOK
+		}
+		_, _ = fmt.Fprintln(env.Stderr, "dropshelf: "+a.describe(err))
+	}
+	return exitFor(err)
+}
+
+// describe is an error as the person reads it.
+func (a *app) describe(err error) string {
+	var p *client.Problem
+	if errors.As(err, &p) && p.Status == http.StatusUnauthorized {
+		return "the instance did not accept your sign-in: run dropshelf login, or check DROPSHELF_TOKEN"
+	}
+	return err.Error()
+}
+
+func (a *app) help(w io.Writer) {
+	names := make([]string, 0, len(commands))
+	for n := range commands {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	_, _ = fmt.Fprintln(w, "dropshelf: push a folder to a drop, publish it, and pull what others published.")
+	_, _ = fmt.Fprintln(w, "\nCommands:")
+	for _, n := range names {
+		_, _ = fmt.Fprintf(w, "  %-10s %s\n", n, commands[n].summary)
+	}
+	_, _ = fmt.Fprintln(w, "\nEvery command takes --json, --instance URL and -d SLUG.")
+}
+
+// flags is a command's flag set with the global flags on it.
+func (a *app) flags(name string) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(a.env.Stderr)
+	fs.BoolVar(&a.json, "json", false, "print JSON")
+	fs.StringVar(&a.instance, "instance", "", "the instance's URL")
+	fs.StringVar(&a.drop, "d", "", "the drop, by its slug, instead of the folder's link")
+	return fs
+}
+
+// parse parses flags wherever they appear among the arguments, and answers the positional ones.
+func parse(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil, err
+			}
+			return nil, usage("%v", err)
+		}
+		rest := fs.Args()
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		if rest[0] == "--" {
+			return append(pos, rest[1:]...), nil
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+}
+
+// out writes v as JSON with --json, else the sentence or table text.
+func (a *app) out(v any, text string) error {
+	if a.json {
+		enc := json.NewEncoder(a.env.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	}
+	if text != "" && !strings.HasSuffix(text, "\n") {
+		text += "\n"
+	}
+	_, err := io.WriteString(a.env.Stdout, text)
+	return err
+}
+
+// note writes a line for the person to stderr, which --json output never mixes with.
+func (a *app) note(format string, args ...any) {
+	_, _ = fmt.Fprintf(a.env.Stderr, format+"\n", args...)
+}
+
+// configDir is $XDG_CONFIG_HOME/dropshelf, or ~/.config/dropshelf.
+func configDir(getenv func(string) string) string {
+	if d := getenv("XDG_CONFIG_HOME"); d != "" {
+		return filepath.Join(d, "dropshelf")
+	}
+	home := getenv("HOME")
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	return filepath.Join(home, ".config", "dropshelf")
+}
+
+type config struct {
+	Instance string `json:"instance,omitempty"`
+}
+
+func (a *app) readConfig() config {
+	var c config
+	b, err := os.ReadFile(filepath.Join(configDir(a.env.Getenv), "config.json"))
+	if err == nil {
+		_ = json.Unmarshal(b, &c)
+	}
+	return c
+}
+
+func (a *app) writeConfig(c config) error {
+	dir := configDir(a.env.Getenv)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")
+	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+}
+
+// normalInstance is an instance URL as the CLI keys it: a scheme, no trailing slash.
+func normalInstance(s string) string {
+	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "/"))
+	if s != "" && !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	return s
+}
+
+// instanceURL is the instance this run talks to: --instance, then the folder's link, then
+// DROPSHELF_URL, then the last one signed in to.
+func (a *app) instanceURL() (string, error) {
+	if a.instance != "" {
+		return normalInstance(a.instance), nil
+	}
+	if l, err := a.folderLink(); err == nil && l != nil && l.Instance != "" {
+		return normalInstance(l.Instance), nil
+	}
+	if u := a.env.Getenv("DROPSHELF_URL"); u != "" {
+		return normalInstance(u), nil
+	}
+	if c := a.readConfig(); c.Instance != "" {
+		return normalInstance(c.Instance), nil
+	}
+	return "", usage("no instance: run dropshelf login <instance>, or pass --instance")
+}
+
+// folderLink is the link of the folder the command runs in; Task 22 fills it in.
+var folderLinkHook func(a *app) (*Link, error)
+
+func (a *app) folderLink() (*Link, error) {
+	if folderLinkHook == nil {
+		return nil, nil
+	}
+	return folderLinkHook(a)
+}
+
+// client is a client for the instance, signed in as this machine's stored login or DROPSHELF_TOKEN.
+func (a *app) client() (*client.Client, string, error) {
+	instance, err := a.instanceURL()
+	if err != nil {
+		return nil, "", err
+	}
+	c := &client.Client{BaseURL: instance, HTTP: a.env.HTTP, UserAgent: "dropshelf-cli/" + a.env.Version}
+	c.Token = func(ctx context.Context) (string, error) { return a.token(ctx, c, instance) }
+	return c, instance, nil
+}
+
+// token is the bearer credential: DROPSHELF_TOKEN, which is never stored, or the stored login,
+// refreshed once when its access token has expired.
+func (a *app) token(ctx context.Context, c *client.Client, instance string) (string, error) {
+	if t := a.env.Getenv("DROPSHELF_TOKEN"); t != "" {
+		return t, nil
+	}
+	cred, err := a.env.Creds.Get(instance)
+	if err != nil {
+		return "", err
+	}
+	if cred == nil {
+		return "", nil
+	}
+	if cred.PAT || cred.RefreshToken == "" || a.env.Now().Add(30*time.Second).Before(cred.ExpiresAt) || a.refresh {
+		return cred.AccessToken, nil
+	}
+	a.refresh = true
+	t, err := c.Refresh(ctx, cred.RefreshToken, a.env.Now())
+	if err != nil {
+		return "", errSignIn
+	}
+	next := &Credentials{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, ExpiresAt: t.ExpiresAt}
+	if err := a.env.Creds.Put(instance, next); err != nil {
+		return "", err
+	}
+	return next.AccessToken, nil
+}

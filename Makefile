@@ -117,6 +117,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
 
 build:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf-server ./cmd/dropshelf-server
+	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
 
 # The Compose stack's Postgres, which every store-backed test runs on, each on a schema of its own
 # (internal/lifecycletest). It is defaulted here so a laptop with the stack up needs nothing else;

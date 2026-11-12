@@ -1,0 +1,209 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// loginTimeout is how long login waits for the browser to come back.
+const loginTimeout = 5 * time.Minute
+
+// login signs in: in a browser through the instance's OAuth server, or with a personal access token
+// read from stdin (section 7.2).
+func (a *app) login(args []string) error {
+	fs := a.flags("login")
+	withToken := fs.Bool("token", false, "read a personal access token from stdin instead of signing in in a browser")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return usage("login takes at most one instance URL")
+	}
+	if len(pos) == 1 {
+		a.instance = pos[0]
+	}
+	instance, err := a.instanceURL()
+	if err != nil {
+		return err
+	}
+	var cred *Credentials
+	if *withToken {
+		line, err := bufio.NewReader(a.env.Stdin).ReadString('\n')
+		line = strings.TrimSpace(line)
+		if line == "" {
+			if err != nil {
+				return usage("login --token reads the token from stdin: echo \"$TOKEN\" | dropshelf login --token")
+			}
+			return usage("the token on stdin is empty")
+		}
+		cred = &Credentials{AccessToken: line, PAT: true}
+	} else {
+		if cred, err = a.browserLogin(instance); err != nil {
+			return err
+		}
+	}
+	c := &client.Client{BaseURL: instance, HTTP: a.env.HTTP, UserAgent: "dropshelf-cli/" + a.env.Version,
+		Token: func(context.Context) (string, error) { return cred.AccessToken, nil }}
+	me, err := c.Me(a.ctx)
+	if err != nil {
+		return err
+	}
+	if err := a.env.Creds.Put(instance, cred); err != nil {
+		return err
+	}
+	if err := a.writeConfig(config{Instance: instance}); err != nil {
+		return err
+	}
+	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
+		fmt.Sprintf("Signed in to %s as %s.", instance, who(me)))
+}
+
+func who(m *client.Me) string {
+	if m.Name != "" && m.Name != m.Email {
+		return fmt.Sprintf("%s <%s>", m.Name, m.Email)
+	}
+	return m.Email
+}
+
+// browserLogin runs authorization code with PKCE and a loopback redirect on 127.0.0.1 and an
+// ephemeral port (RFC 8252).
+func (a *app) browserLogin(instance string) (*Credentials, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = ln.Close() }()
+	redirect := fmt.Sprintf("http://127.0.0.1:%d/callback", ln.Addr().(*net.TCPAddr).Port)
+	pkce, err := client.NewPKCE()
+	if err != nil {
+		return nil, err
+	}
+	state, err := client.RandomState()
+	if err != nil {
+		return nil, err
+	}
+	type result struct {
+		code string
+		err  error
+	}
+	done := make(chan result, 1)
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/callback" {
+			http.NotFound(w, r)
+			return
+		}
+		q := r.URL.Query()
+		var res result
+		switch {
+		case q.Get("state") != state:
+			res.err = failure("the sign-in came back with a state this login did not send; run dropshelf login again")
+		case q.Get("error") != "":
+			res.err = failure("the sign-in was refused: %s %s", q.Get("error"), q.Get("error_description"))
+		case q.Get("code") == "":
+			res.err = failure("the sign-in came back with no code")
+		default:
+			res.code = q.Get("code")
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		msg := "Signed in. You can close this tab and go back to the terminal."
+		if res.err != nil {
+			msg = "The sign-in did not complete: " + res.err.Error()
+		}
+		_, _ = fmt.Fprintf(w, "<!doctype html><title>dropshelf</title><p>%s</p>", html.EscapeString(msg))
+		select {
+		case done <- res:
+		default:
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() { _ = srv.Close() }()
+
+	u := client.AuthorizeURL(instance, redirect, state, pkce)
+	a.note("Opening your browser to sign in to %s. If it does not open, visit:\n%s", instance, u)
+	if a.env.OpenBrowser != nil {
+		if err := a.env.OpenBrowser(u); err != nil {
+			a.note("Could not open a browser: %v", err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, loginTimeout)
+	defer cancel()
+	var res result
+	select {
+	case res = <-done:
+	case <-ctx.Done():
+		return nil, failure("the sign-in did not come back within %s", loginTimeout)
+	}
+	if res.err != nil {
+		return nil, res.err
+	}
+	c := &client.Client{BaseURL: instance, HTTP: a.env.HTTP}
+	t, err := c.ExchangeCode(a.ctx, res.code, redirect, pkce, a.env.Now())
+	if err != nil {
+		return nil, failure("the sign-in could not be completed: %v", err)
+	}
+	return &Credentials{AccessToken: t.AccessToken, RefreshToken: t.RefreshToken, ExpiresAt: t.ExpiresAt}, nil
+}
+
+// logout revokes the stored sign-in on the instance and forgets it.
+func (a *app) logout(args []string) error {
+	fs := a.flags("logout")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	instance, err := a.instanceURL()
+	if err != nil {
+		return err
+	}
+	cred, err := a.env.Creds.Get(instance)
+	if err != nil {
+		return err
+	}
+	if cred == nil {
+		return a.out(map[string]any{"instance": instance, "signedOut": true}, "Not signed in to "+instance+".")
+	}
+	if !cred.PAT {
+		tok := cred.RefreshToken
+		if tok == "" {
+			tok = cred.AccessToken
+		}
+		c := &client.Client{BaseURL: instance, HTTP: a.env.HTTP}
+		if err := c.Revoke(a.ctx, tok); err != nil {
+			return failure("the sign-in could not be revoked on %s, so it is kept here; try again: %v", instance, err)
+		}
+	}
+	if err := a.env.Creds.Delete(instance); err != nil {
+		return err
+	}
+	msg := "Signed out of " + instance + "."
+	if cred.PAT {
+		msg += " The personal access token itself still works until you delete it in the dashboard."
+	}
+	return a.out(map[string]any{"instance": instance, "signedOut": true}, msg)
+}
+
+// whoami prints the member and instance this machine signs in as.
+func (a *app) whoami(args []string) error {
+	fs := a.flags("whoami")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	c, instance, err := a.client()
+	if err != nil {
+		return err
+	}
+	me, err := c.Me(a.ctx)
+	if err != nil {
+		return err
+	}
+	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
+		fmt.Sprintf("%s on %s", who(me), instance))
+}
