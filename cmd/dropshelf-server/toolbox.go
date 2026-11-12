@@ -25,7 +25,7 @@ import (
 )
 
 // The toolbox is the verbs an operator reaches for from inside the cluster (design 2026-09-25
-// section 4.2): kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf rm <slug> --yes. It opens
+// section 4.2): kubectl exec -n dropshelf deploy/dropshelf -- /dropshelf-server rm <slug> --yes. It opens
 // the store the way migrate does and acts with the operator's authority. Every write goes through
 // admin.Service, the service behind the API's admin routes, so it can skip neither a rule nor an
 // event line; the reads use the store's read methods, because no service read exists for them.
@@ -335,7 +335,7 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 	return t.exit(verb.run(t, context.Background(), pos, f))
 }
 
-// The toolbox never migrates: applying the schema is the server's at startup, or dropshelf migrate's.
+// The toolbox never migrates: applying the schema is the server's at startup, or dropshelf-server migrate's.
 // So before a verb runs it checks that the schema is there and not older than this binary's, and
 // otherwise says what to run instead of letting the first query fail with the driver's "no such
 // table". A schema newer than the binary is allowed: every migration is compatible with the binary

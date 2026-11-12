@@ -1,7 +1,7 @@
 // Package demos holds the demo drops a first install shows (design 2026-09-29 identity, agent
 // discovery and demo sites, Part C): embedded, so the binary is all a chart hook or a Compose
 // one-shot needs, and shared with the browser suite and the platform guide's examples, so there is
-// one copy of each. dropshelf demo install deploys them as the system user below.
+// one copy of each. dropshelf-server demo install deploys them as the system user below.
 package demos
 
 import (

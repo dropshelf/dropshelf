@@ -195,23 +195,45 @@ func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions)
 		return fmt.Errorf("azure: copy %s: %w", from, err)
 	}
 	dst := s.c.NewBlobClient(s.full(to))
-	if _, err := dst.StartCopyFromURL(ctx, src.URL(), nil); err != nil {
+	started, err := dst.StartCopyFromURL(ctx, src.URL(), nil)
+	if err != nil {
 		if notFound(err) {
 			return blob.ErrNotFound
 		}
 		return fmt.Errorf("azure: copy %s to %s: %w", from, to, err)
 	}
+	if err := s.finishCopy(ctx, dst, deref(started.CopyID), opts); err != nil {
+		// A copy that failed, was cancelled or could not take its content type leaves no
+		// destination: a half-made object would be read with the wrong type, or empty. The cleanup
+		// outlives a cancelled caller.
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		if id := deref(started.CopyID); id != "" {
+			_, _ = dst.AbortCopyFromURL(cleanup, id, nil)
+		}
+		_, _ = dst.Delete(cleanup, nil)
+		return fmt.Errorf("azure: copy %s to %s: %w", from, to, err)
+	}
+	return nil
+}
+
+// finishCopy waits for the copy with this id to land on dst and sets its content type. A
+// destination whose copy id is no longer this one was replaced meanwhile.
+func (s *Store) finishCopy(ctx context.Context, dst *azblobblob.Client, id string, opts blob.PutOptions) error {
 	for {
 		p, err := dst.GetProperties(ctx, nil)
 		if err != nil {
-			return fmt.Errorf("azure: copy %s to %s: %w", from, to, err)
+			return err
+		}
+		if id != "" && deref(p.CopyID) != id {
+			return errors.New("the destination was replaced while the copy ran")
 		}
 		st := deref(p.CopyStatus)
 		if st == azblobblob.CopyStatusTypeSuccess {
 			break
 		}
-		if st != azblobblob.CopyStatusTypePending && st != "" {
-			return fmt.Errorf("azure: copy %s to %s ended %s: %s", from, to, st, deref(p.CopyStatusDescription))
+		if st != azblobblob.CopyStatusTypePending {
+			return fmt.Errorf("the copy ended %s: %s", st, deref(p.CopyStatusDescription))
 		}
 		select {
 		case <-ctx.Done():
@@ -221,7 +243,7 @@ func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions)
 	}
 	ct := opts.ContentType
 	if _, err := dst.SetHTTPHeaders(ctx, azblobblob.HTTPHeaders{BlobContentType: &ct}, nil); err != nil {
-		return fmt.Errorf("azure: copy %s to %s: content type: %w", from, to, err)
+		return fmt.Errorf("content type: %w", err)
 	}
 	return nil
 }

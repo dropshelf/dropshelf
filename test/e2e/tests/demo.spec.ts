@@ -2,10 +2,10 @@ import { expect, test } from '@playwright/test'
 import { login } from '../lib/auth'
 import { dropURL } from '../lib/urls'
 
-// The dex stack installs the demos (make compose-dex runs dropshelf demo install), so this file
+// The dex stack installs the demos (make compose-dex runs dropshelf-server demo install), so this file
 // deploys nothing: it checks what a member sees on a fresh install (design Part C). Dex's static
 // users carry their username as the name claim, so user@example.com is greeted as "user". A stack
-// where someone deleted a demo fails here; dropshelf demo install --again brings it back.
+// where someone deleted a demo fails here; dropshelf-server demo install --again brings it back.
 test.describe.serial('the demo drops', () => {
   // The stack is kept between runs, so each run asks a question of its own and deletes it after.
   const question = `Will the demo e2e run ${Date.now()} pass?`

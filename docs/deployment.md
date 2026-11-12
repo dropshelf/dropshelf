@@ -90,7 +90,7 @@ CA bundle, which OIDC discovery and S3 over HTTPS both need, and nothing else: n
 manager, no `curl`. Its measured size when this was written was 10.0 MiB compressed and 30.1 MiB
 unpacked.
 
-- **Entrypoint** is `/dropshelf`, with the default command `serve`. The other subcommands are
+- **Entrypoint** is `/dropshelf-server`, with the default command `serve`. The other subcommands are
   `version`, `migrate`, `openapi` and the operator toolbox: the drop verbs (`list`, `get`, `versions`, `publish`, `retention`,
   `visibility`, `transfer`, `rm`), `users`, `tokens` and `demo`.
 - **`DROPSHELF_CONFIG`** names the configuration file. There is no default: with the variable unset and

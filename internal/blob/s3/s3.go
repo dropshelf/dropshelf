@@ -160,10 +160,11 @@ func (s *Store) Copy(ctx context.Context, from, to string, opts blob.PutOptions)
 }
 
 // escapeKey URL-escapes each segment of a key and keeps the slashes, which is what CopySource takes.
+// A + is escaped too: S3 reads it as a space there.
 func escapeKey(key string) string {
 	parts := strings.Split(key, "/")
 	for i, p := range parts {
-		parts[i] = url.PathEscape(p)
+		parts[i] = strings.ReplaceAll(url.PathEscape(p), "+", "%2B")
 	}
 	return strings.Join(parts, "/")
 }

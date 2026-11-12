@@ -1453,7 +1453,7 @@ export interface components {
             /** @description ULID. */
             id: string;
             /**
-             * @description web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf demo install made.
+             * @description web for a session, api for a bearer token, mcp for the instance's MCP server acting for a token, demo for the drops dropshelf-server demo install made.
              * @enum {string}
              */
             source: "web" | "api" | "mcp" | "demo";

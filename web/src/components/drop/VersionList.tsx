@@ -15,7 +15,7 @@ import Tooltip from '../ui/Tooltip'
 // token is the API, which is what the CLI uses, and a token request from the instance's MCP server
 // is an agent. clientSource in internal/api/events.go picks: the principal's kind separates web from
 // the other two, and on a token request the MCP server's client header separates mcp from api. The
-// drops `dropshelf demo install` made are demo.
+// drops `dropshelf-server demo install` made are demo.
 const sourceWord: Record<Version['source'], string> = { web: 'Dashboard', api: 'API', mcp: 'Agent', demo: 'Demo' }
 
 /** stateOf is the version's state in words, with the badge tone that goes with it. */
