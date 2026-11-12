@@ -76,9 +76,9 @@ func exitFor(err error) int {
 	if err == nil {
 		return ExitOK
 	}
-	var ee *exitError
-	if errors.As(err, &ee) {
-		return ee.code
+	var xe *exitError
+	if errors.As(err, &xe) {
+		return xe.code
 	}
 	var p *client.Problem
 	if errors.As(err, &p) {

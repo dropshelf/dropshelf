@@ -1,0 +1,12 @@
+# gitleaks: the default rules, with two known values allowed. Neither is a secret: the first is the
+# Azurite storage emulator's published development account key, the second a fixed test key.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Public emulator and test values"
+regexTarget = "line"
+regexes = [
+  '''AccountName=devstoreaccount1;AccountKey=''',
+  '''var connectorSecret = "0123456789abcdef0123456789abcdef"''',
+]
