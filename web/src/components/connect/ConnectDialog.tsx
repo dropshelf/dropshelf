@@ -1,11 +1,24 @@
 import { Copy } from 'lucide-react'
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import type { Instance } from '../../api/types'
+import { useStored, type Codec } from '../../hooks/useStored'
 import { useToast } from '../../hooks/useToast'
 import { cn } from '../ui/cn'
-import CopyButton from '../ui/CopyButton'
 import Dialog from '../ui/Dialog'
+import CliPanel from './CliPanel'
+import { Command, Step, code } from './parts'
+
+/** Via is how the member's agent uses dropshelf: the CLI, or an MCP client. */
+type Via = 'cli' | 'mcp'
+
+/** viaCodec reads only the two choices, so an old or foreign stored value opens on the CLI. */
+const viaCodec: Codec<Via> = { read: (raw) => (raw === '"cli"' ? 'cli' : raw === '"mcp"' ? 'mcp' : undefined), write: (v) => JSON.stringify(v) }
+
+const vias: { key: Via; label: string; hint: string }[] = [
+  { key: 'cli', label: 'The dropshelf CLI', hint: 'For any agent with a terminal. Fastest for folders.' },
+  { key: 'mcp', label: 'MCP', hint: 'For Claude Code, Codex and other MCP clients. Nothing to install.' },
+]
 
 type ClientKey = 'claude' | 'codex-app' | 'codex-cli' | 'other'
 
@@ -15,31 +28,6 @@ const clients: { key: ClientKey; label: string; mono: string }[] = [
   { key: 'codex-cli', label: 'Codex CLI', mono: '>_' },
   { key: 'other', label: 'Other clients', mono: '…' },
 ]
-
-/** Command is one line to paste into a terminal, with a copy button that names what it copies. */
-function Command({ text, label }: { text: string; label: string }) {
-  return (
-    <div className="flex flex-wrap items-start gap-2">
-      <pre className="min-w-0 flex-1 overflow-x-auto rounded-md bg-code px-3 py-2 font-mono text-xs leading-5 text-code-fg">
-        <code>{text}</code>
-      </pre>
-      <CopyButton text={text} label={label} />
-    </div>
-  )
-}
-
-function Step({ n, children }: { n: number; children: ReactNode }) {
-  return (
-    <li className="flex gap-3">
-      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-        {n}
-      </span>
-      <div className="min-w-0 flex-1 space-y-2 text-sm">{children}</div>
-    </li>
-  )
-}
-
-const code = 'rounded-sm bg-muted px-1 font-mono text-xs'
 
 /**
  * Panel is one client's instructions, rendered from what this instance says about itself. With OAuth
@@ -169,6 +157,7 @@ function WhenItStops({ client, oauth }: { client: ClientKey; oauth: boolean }) {
  */
 export default function ConnectDialog({ open, onOpenChange, instance }: { open: boolean; onOpenChange: (o: boolean) => void; instance: Instance }) {
   const [client, setClient] = useState<ClientKey>('claude')
+  const [via, setVia] = useStored<Via>('od.connect.via', 'cli', viaCodec)
   const id = useId()
   const toast = useToast()
   const mcp = instance.mcp
@@ -188,8 +177,10 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
       onOpenChange={onOpenChange}
       size="xl"
       title="Connect an agent to DropShelf"
-      description="Use dropshelf from Claude Code or Codex: they can list, deploy, publish and share your drops for you."
+      description="Use dropshelf from your coding agent: it can list, deploy, publish and share your drops for you."
       footer={
+        // The footer is MCP's: its address, and where sign-ins from MCP clients are listed.
+        via === 'mcp' && (
         <div
           className="flex w-full flex-wrap items-center gap-3 text-xs text-muted-foreground"
           onClickCapture={(e) => {
@@ -211,9 +202,46 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
             </span>
           )}
         </div>
+        )
       }
     >
+      <div role="radiogroup" aria-label="How should your agent use dropshelf?" className="mb-4 grid gap-2 sm:grid-cols-2">
+        {vias.map((v) => (
+          <label
+            key={v.key}
+            className={cn('flex cursor-pointer gap-3 rounded-md border p-3 text-sm has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring', via === v.key && 'border-brand bg-accent-soft')}
+          >
+            <input
+              type="radio"
+              name={`${id}-via`}
+              value={v.key}
+              checked={via === v.key}
+              onChange={() => setVia(v.key)}
+              aria-label={v.label}
+              aria-describedby={`${id}-via-${v.key}`}
+              className="mt-0.5"
+            />
+            <span>
+              <span aria-hidden="true" className="block font-semibold">
+                {v.label}
+              </span>
+              <span id={`${id}-via-${v.key}`} className="block text-muted-foreground">
+                {v.hint}
+              </span>
+            </span>
+          </label>
+        ))}
+      </div>
       {/* A link out of the dialog (Tokens) closes it, so the page is not left under a modal. */}
+      {via === 'cli' ? (
+        <div
+          onClickCapture={(e) => {
+            if ((e.target as HTMLElement).closest('a[href^="/"]')) onOpenChange(false)
+          }}
+        >
+          <CliPanel instance={instance} />
+        </div>
+      ) : (
       <div
         className="-mx-6 -mt-2 -mb-6 grid min-h-0 md:grid-cols-[240px_minmax(0,1fr)]"
         onClickCapture={(e) => {
@@ -247,6 +275,7 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
           <WhenItStops client={client} oauth={mcp.oauth} />
         </div>
       </div>
+      )}
     </Dialog>
   )
 }

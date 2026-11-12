@@ -1077,6 +1077,13 @@ N-1 rule above gets broken by a node event rather than by a decision.
 Versioning is semver. The v0 phase ships as `0.x` releases. Pre-release tags such as `v0.1.0-rc.1`
 publish that tag alone and never `:latest`; section 2 has the whole rule.
 
+**Members set the CLI up from the dashboard.** The "Connect an agent" dialog offers the `dropshelf`
+CLI or MCP. For the CLI it gives one line to paste into an agent, which points it at
+`<publicBaseURL>/start.md`: a public page, the same for every caller, that tells the agent how to
+install this instance's release from GitHub (or the mirror in `DROPSHELF_DOWNLOAD_URL`), check it,
+upgrade it and sign in. It needs a public `publicBaseURL` reachable from members' machines, and
+nothing else to configure.
+
 **The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,
 and the two are tested as a pair. Every control-plane answer carries the server's version in a
 `Dropshelf-Version` header, so after an upgrade each member's CLI notices on its next command and, when
@@ -1097,8 +1104,7 @@ pin the CLI's version in the job instead.
 
 ## What is not here
 
-Deliberately absent, and named so nobody goes looking: there is no user-facing CLI and no audit
-table. The operator toolbox is in the server binary, the drop verbs (`dropshelf-server list`, `get`, `rm`, ...), `dropshelf-server users`
+Deliberately absent, and named so nobody goes looking: there is no audit table. The operator toolbox is in the server binary, the drop verbs (`dropshelf-server list`, `get`, `rm`, ...), `dropshelf-server users`
 and `dropshelf-server tokens` run through `kubectl exec`, and the runbook's recipes use it. Every toolbox
 write has an API route an admin can call, which makes it through the same code, and the dashboard,
 with the admin panel whose Users, Drops and Settings screens the user guide describes, covers all of

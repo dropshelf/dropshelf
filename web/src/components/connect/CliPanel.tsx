@@ -1,0 +1,93 @@
+import { useId, useState } from 'react'
+import { Link } from 'react-router'
+import type { Instance } from '../../api/types'
+import { Command, Step } from './parts'
+
+/** Where the project publishes the CLI's releases; start.md and dropshelf upgrade read the same. */
+const releases = 'https://github.com/dropshelf/dropshelf/releases'
+
+/**
+ * released says whether a version names a published release, by the server's rule: vX.Y.Z with an
+ * optional pre-release, but not a git describe build (-g<hash>) or one with uncommitted changes.
+ */
+function released(version: string): boolean {
+  const m = /^v\d+\.\d+\.\d+(?:-([0-9A-Za-z.-]+))?$/.exec(version)
+  if (!m) return false
+  const pre = m[1] ?? ''
+  return !pre.includes('-g') && pre !== 'dirty' && !pre.endsWith('-dirty')
+}
+
+const link = 'font-semibold text-brand underline underline-offset-[3px]'
+
+/**
+ * CliPanel is the CLI choice of the Connect dialog (design 2026-11-12, agent onboarding): one line the
+ * member pastes into their agent, which then reads this instance's start.md, installs the CLI and
+ * signs in. Without OAuth the member makes a token and types it into their own terminal, so a token
+ * never passes through the chat. The same setup by hand is one click away.
+ */
+export default function CliPanel({ instance }: { instance: Instance }) {
+  const [byHand, setByHand] = useState(false)
+  const id = useId()
+  const oauth = instance.mcp.oauth
+  const line = `Fetch ${instance.baseURL}/start.md with curl and follow it to set me up on dropshelf.`
+  const login = `dropshelf login ${instance.baseURL}${oauth ? '' : ' --token'}`
+  const paste = (
+    <>
+      <p>Paste this into your agent: Claude Code, Codex, or any agent that can run commands in a terminal.</p>
+      <Command text={line} label="Copy the line for your agent" />
+    </>
+  )
+  return (
+    <div className="space-y-4">
+      {oauth ? (
+        <ol className="space-y-4">
+          <Step n={1}>{paste}</Step>
+          <Step n={2}>
+            <p>Approve the sign-in when your browser opens. If it does not open, your agent shows you the address to visit.</p>
+          </Step>
+        </ol>
+      ) : (
+        <ol className="space-y-4">
+          <Step n={1}>
+            <p>
+              Create a token on the{' '}
+              <Link to="/tokens" className={link}>
+                Tokens
+              </Link>{' '}
+              page and keep it at hand. This instance signs the CLI in with a token.
+            </p>
+          </Step>
+          <Step n={2}>{paste}</Step>
+          <Step n={3}>
+            <p>When your agent asks, run the login command it gives you in your own terminal and type the token there, never into the chat.</p>
+          </Step>
+        </ol>
+      )}
+      <div className="rounded-md border p-3 text-sm">
+        <button type="button" aria-expanded={byHand} aria-controls={`${id}-hand`} onClick={() => setByHand(!byHand)} className="font-semibold text-brand underline-offset-[3px] hover:underline focus-ring">
+          Set it up by hand instead
+        </button>
+        {byHand && (
+          <div id={`${id}-hand`} className="mt-3 space-y-3">
+            <p>
+              Download dropshelf for your system from{' '}
+              {released(instance.version) ? (
+                <a href={`${releases}/tag/${instance.version}`} className={link}>
+                  the {instance.version} release on GitHub
+                </a>
+              ) : (
+                <a href={releases} className={link}>
+                  the releases page on GitHub
+                </a>
+              )}
+              , unpack it and put <code>dropshelf</code> on your PATH. On macOS, a downloaded file is quarantined; lift that with:
+            </p>
+            <Command text="xattr -d com.apple.quarantine dropshelf" label="Copy the macOS command" />
+            <p>{oauth ? 'Then sign in:' : 'Then sign in with your token, typed at the prompt:'}</p>
+            <Command text={login} label="Copy the login command" />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
