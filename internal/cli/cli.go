@@ -111,6 +111,7 @@ type app struct {
 	instance string
 	drop     string
 	refresh  bool // whether this run has refreshed its access token already
+	linked   bool // whether the instance came from the folder's link
 	stdin    *bufio.Reader
 }
 
@@ -318,6 +319,7 @@ func (a *app) instanceURL() (string, error) {
 		return "", err
 	}
 	if l != nil && l.Instance != "" {
+		a.linked = true
 		return normalInstance(l.Instance), nil
 	}
 	if u := a.env.Getenv("DROPSHELF_URL"); u != "" {
@@ -370,6 +372,11 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 		return "", err
 	}
 	if cred == nil {
+		if a.linked {
+			// A folder can arrive with a link naming any host: send it nothing, not even a plan
+			// carrying files, until someone signs in there on purpose.
+			return "", &exitError{code: ExitSignIn, msg: fmt.Sprintf("not signed in to %s, which this folder's link names: run dropshelf login %s first", instance, instance)}
+		}
 		return "", nil
 	}
 	if cred.PAT || cred.RefreshToken == "" || a.env.Now().Add(30*time.Second).Before(cred.ExpiresAt) || a.refresh {

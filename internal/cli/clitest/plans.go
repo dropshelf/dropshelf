@@ -66,6 +66,10 @@ func (s *Server) routePlans() {
 	})
 	s.Mux.HandleFunc("POST /api/v1/deploys/{id}/files", func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		if s.MaxZipBytes > 0 && len(b) > s.MaxZipBytes {
+			Problem(w, http.StatusRequestEntityTooLarge, "Too large", "the zip is over the instance's cap", nil)
+			return
+		}
 		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 		if err != nil {
 			Problem(w, http.StatusUnprocessableEntity, "Zip rejected", "", nil)

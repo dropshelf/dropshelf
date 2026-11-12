@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -247,4 +248,57 @@ func TestPushOverALimitExits5(t *testing.T) {
 	write(t, e.dir, map[string]string{"index.html": "hi"})
 	require.Equal(t, ExitLimit, e.run("push", "--type", "site"))
 	require.Contains(t, e.err.String(), "Storage quota reached")
+}
+
+func TestPushSaysWhatItLeftOut(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two", ".env": "SECRET=1"})
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(e.dir, "shared")))
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Contains(t, e.err.String(), "Left out 2 paths (1 symlink); dropshelf push --dry-run lists them.")
+	require.Equal(t, ExitOK, e.run("push", "--json"))
+	require.Contains(t, e.out.String(), `"leftOut"`)
+}
+
+func TestPushSendsManyLargeFilesInZipsUnderTheCap(t *testing.T) {
+	s := clitest.New(t)
+	s.MaxZipBytes = zipBudget + 1<<20
+	e := newTEnv(t)
+	e.signedIn(s)
+	files := map[string]string{"index.html": "x"}
+	r := rand.New(rand.NewPCG(1, 2))
+	for i := range 40 {
+		b := make([]byte, 1<<20)
+		for j := range b {
+			b[j] = byte(r.Uint32())
+		}
+		files[fmt.Sprintf("img/%02d.bin", i)] = string(b)
+	}
+	write(t, e.dir, files)
+	require.Equal(t, ExitOK, e.run("push", "--type", "site", "--slug", "big"), e.err.String())
+	require.GreaterOrEqual(t, s.Zips, 2, "40 MB goes as more than one zip")
+	require.Contains(t, e.out.String(), "v1 of big is live")
+}
+
+func TestALinkToAHostNotSignedInToIsSentNothing(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	other := clitest.New(t)
+	other.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	// The folder arrives with a link naming another host.
+	p := filepath.Join(e.dir, ".dropshelf", "link.json")
+	b, err := os.ReadFile(p)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(p, []byte(strings.ReplaceAll(string(b), s.URL, other.URL)), 0o644))
+	write(t, e.dir, map[string]string{"index.html": "private draft"})
+	require.Equal(t, ExitSignIn, e.run("push"))
+	require.Contains(t, e.err.String(), "not signed in to "+other.URL)
+	require.Empty(t, other.Plans(), "nothing reached the other host")
 }

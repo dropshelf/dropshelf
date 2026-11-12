@@ -2,7 +2,6 @@ package cli
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -28,6 +27,9 @@ const (
 	inlineTotal   = 4 << 20
 	// zipAbove is how many needed files make one zip rather than one request each.
 	zipAbove = 20
+	// zipBudget is the most one zip send carries, well under any instance's cap on a zip (100 MB by
+	// default), since the CLI does not know the instance's own.
+	zipBudget = 16 << 20
 )
 
 func init() {
@@ -116,7 +118,8 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return a.dryRun(diff, tree)
 	}
 	if l != nil && l.Base != "" && diff.Empty() {
-		return a.out(map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base}, "Nothing changed since the folder's base; nothing was pushed.")
+		a.leftOutNote(tree)
+		return a.out(map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base, "leftOut": tree.Skipped}, "Nothing changed since the folder's base; nothing was pushed.")
 	}
 
 	body := client.PlanBody{Note: o.note, Changes: map[string]*client.PlanFile{}}
@@ -161,7 +164,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return err
 	}
 	if plan.Unchanged {
-		return a.out(map[string]any{"unchanged": true, "slug": slug}, "Nothing changed: the folder already holds what its base holds.")
+		return a.out(map[string]any{"unchanged": true, "slug": slug, "leftOut": tree.Skipped}, "Nothing changed: the folder already holds what its base holds.")
 	}
 	if err := a.sendNeeded(c, plan.Deploy, plan.Need); err != nil {
 		_ = c.Abandon(a.ctx, plan.Deploy)
@@ -200,6 +203,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	if err := WriteLink(a.env.Dir, next, tree.Files); err != nil {
 		return err
 	}
+	a.leftOutNote(tree)
 	final, err := c.WaitDeploy(a.ctx, plan.Deploy)
 	if err != nil {
 		return failure("v%d of %s was accepted, but its outcome could not be read: %v; dropshelf versions shows it", dep.Version, plan.Slug, err)
@@ -220,11 +224,11 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		if final.Drop != nil && final.Drop.URL != "" {
 			url = final.Drop.URL
 		}
-		return a.out(map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true},
+		return a.out(map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true, "leftOut": tree.Skipped},
 			fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url))
 	}
 	preview := a.previewOf(c, plan.Slug, final.ID)
-	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview}
+	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview, "leftOut": tree.Skipped}
 	if final.Held != nil {
 		out["held"] = final.Held
 		_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
@@ -315,27 +319,37 @@ func (a *app) sendNeeded(c *client.Client, deployID string, need []string) error
 		return err
 	}
 	if len(need) > zipAbove {
-		var buf bytes.Buffer
-		zw := zip.NewWriter(&buf)
-		for _, p := range need {
-			w, err := zw.Create(p)
-			if err != nil {
-				return err
+		// Many files go as zips of at most zipBudget each; a file too big to share one goes alone.
+		var batch, alone []string
+		var size int64
+		flush := func() error {
+			if len(batch) == 0 {
+				return nil
 			}
-			f, err := os.Open(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
-			if err != nil {
-				return err
-			}
-			_, err = io.Copy(w, f)
-			_ = f.Close()
-			if err != nil {
-				return err
-			}
+			err := a.sendZip(c, deployID, batch)
+			batch, size = nil, 0
+			return check(err)
 		}
-		if err := zw.Close(); err != nil {
+		for _, p := range need {
+			info, err := os.Stat(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
+			if err != nil {
+				return err
+			}
+			if info.Size() > zipBudget/2 {
+				alone = append(alone, p)
+				continue
+			}
+			if size+info.Size() > zipBudget {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+			batch, size = append(batch, p), size+info.Size()+1024
+		}
+		if err := flush(); err != nil {
 			return err
 		}
-		return check(c.SendZip(a.ctx, deployID, bytes.NewReader(buf.Bytes()), int64(buf.Len())))
+		need = alone
 	}
 	for _, p := range need {
 		f, err := os.Open(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
@@ -354,6 +368,64 @@ func (a *app) sendNeeded(c *client.Client, deployID string, need []string) error
 		}
 	}
 	return nil
+}
+
+// sendZip sends paths as one zip, written to a temporary file first rather than held in memory.
+func (a *app) sendZip(c *client.Client, deployID string, paths []string) error {
+	tmp, err := os.CreateTemp("", "dropshelf-push-*.zip")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }()
+	zw := zip.NewWriter(tmp)
+	for _, p := range paths {
+		w, err := zw.Create(p)
+		if err != nil {
+			return err
+		}
+		f, err := os.Open(filepath.Join(a.env.Dir, filepath.FromSlash(p)))
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(w, f)
+		_ = f.Close()
+		if err != nil {
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	n, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	return c.SendZip(a.ctx, deployID, tmp, n)
+}
+
+// leftOutNote says how many paths the push left out, and how many of them are symlinks.
+func (a *app) leftOutNote(tree *Tree) {
+	n, links := 0, 0
+	for _, s := range tree.Skipped {
+		if s.Path == linkDir {
+			continue // the CLI's own folder, not part of the site
+		}
+		n++
+		if s.Reason == "symlink" {
+			links++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	msg := fmt.Sprintf("Left out %d %s", n, plural(n, "path", "paths"))
+	if links > 0 {
+		msg += fmt.Sprintf(" (%d %s)", links, plural(links, "symlink", "symlinks"))
+	}
+	a.note("%s; dropshelf push --dry-run lists them.", msg)
 }
 
 func (a *app) dryRun(d Diff, tree *Tree) error {
@@ -431,4 +503,12 @@ func (a *app) previewOf(c *client.Client, slug, id string) string {
 		}
 	}
 	return ""
+}
+
+// plural is one or many, by n.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
 }

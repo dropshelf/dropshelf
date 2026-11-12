@@ -52,6 +52,8 @@ type Server struct {
 	MismatchOnce, QuotaFull bool
 	// FailFiles makes every file download a 500.
 	FailFiles bool
+	// MaxZipBytes, when set, refuses a larger zip send with 413, as the instance's cap does.
+	MaxZipBytes int
 	// LoseCommitAnswer commits the next plan and then drops the connection, as a lost answer.
 	LoseCommitAnswer bool
 
