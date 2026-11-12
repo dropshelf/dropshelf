@@ -102,6 +102,11 @@ CREATE TABLE deploys (
   reserved_bytes BIGINT NOT NULL DEFAULT 0,
   -- note is one line on what the version changes (design 2026-11-11 section 6.10).
   note           TEXT NOT NULL DEFAULT '',
+  -- base_id is the version this one was built on; the published version under it is found by
+  -- following base_id (design 2026-11-11 section 6.2). held_by is the live version that kept a
+  -- version asked to go live as a draft (section 6.3).
+  base_id        TEXT REFERENCES deploys(id),
+  held_by        TEXT,
   -- A pending deploy holds its drop's single pending slot and is reclaimable only through a lapsed
   -- lease, so a pending row with no lease would block the drop forever.
   CHECK (status <> 'pending' OR lease_until IS NOT NULL)

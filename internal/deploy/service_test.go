@@ -2393,3 +2393,42 @@ func TestAServingChangeIsTold(t *testing.T) {
 	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
 	require.Equal(t, []string{drop.ID, drop.ID, drop.ID, drop.ID}, told, "and a publish")
 }
+
+// TestRedeployRecordsItsBase: a version made by a redeploy that names what it was built on records
+// it, and a first version records none (design 2026-11-11 section 6.2).
+func TestRedeployRecordsItsBase(t *testing.T) {
+	e := newEnv(t, 4)
+	res, err := e.create(t, e.user, "based", "", zfile{name: "index.html", body: "a"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	first, err := e.st.Deploys().Get(context.Background(), res.Deploy.ID)
+	require.NoError(t, err)
+	require.Nil(t, first.BaseID, "a first version has no base")
+
+	body, n := zipBody(t, zfile{name: "index.html", body: "b"})
+	res2, err := e.svc.Redeploy(context.Background(), res.Drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Draft: true, Base: first.ID})
+	require.NoError(t, err)
+	e.svc.Wait()
+	second, err := e.st.Deploys().Get(context.Background(), res2.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, *second.BaseID)
+	root, err := e.st.Deploys().Root(context.Background(), second.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.ID, root.ID)
+}
+
+// TestRedeployRefusesABaseThatIsNotAFinishedVersionOfTheDrop: a base names a version of this drop
+// that finished; another drop's version, an unknown id or a failed version is refused.
+func TestRedeployRefusesABaseThatIsNotAFinishedVersionOfTheDrop(t *testing.T) {
+	e := newEnv(t, 4)
+	a, err := e.create(t, e.user, "base-a", "", zfile{name: "index.html", body: "a"})
+	require.NoError(t, err)
+	b, err := e.create(t, e.user, "base-b", "", zfile{name: "index.html", body: "b"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	for _, base := range []string{b.Deploy.ID, "01NOSUCHDEPLOYNOSUCHDEPLOY"} {
+		body, n := zipBody(t, zfile{name: "index.html", body: "c"})
+		_, err = e.svc.Redeploy(context.Background(), a.Drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api", Base: base})
+		require.ErrorIs(t, err, ErrUnknownBase, "base %s", base)
+	}
+}

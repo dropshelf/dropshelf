@@ -17,17 +17,18 @@ type deploys struct{ q querier }
 // the SET list of the writes below, so no later write can change what a pending row reserves.
 //
 // purging_at is read with the rest and inserted with none of it: MarkPurging is its only writer.
-const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, note, version"
+const deployInsertCols = "id, drop_id, status, file_count, total_bytes, source, created_by, error, created_at, finished_at, superseded_at, purged_at, lease_until, reserved_bytes, note, base_id, version"
 
-const deployCols = deployInsertCols + ", purging_at"
+const deployCols = deployInsertCols + ", purging_at, held_by"
 
 func scanDeploy(r scanner) (*store.Deploy, error) {
 	var d store.Deploy
 	var status string
 	var errText sql.NullString
 	var finished, superseded, purged, lease, purging sql.NullTime
+	var base, held sql.NullString
 	if err := r.Scan(&d.ID, &d.DropID, &status, &d.FileCount, &d.TotalBytes, &d.Source, &d.CreatedBy, &errText,
-		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Note, &d.Version, &purging); err != nil {
+		&d.CreatedAt, &finished, &superseded, &purged, &lease, &d.ReservedBytes, &d.Note, &base, &d.Version, &purging, &held); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Status = store.DeployStatus(status)
@@ -35,6 +36,12 @@ func scanDeploy(r scanner) (*store.Deploy, error) {
 	d.CreatedAt = d.CreatedAt.UTC()
 	d.FinishedAt, d.SupersededAt, d.PurgedAt, d.LeaseUntil = timePtr(finished), timePtr(superseded), timePtr(purged), timePtr(lease)
 	d.PurgingAt = timePtr(purging)
+	if base.Valid {
+		d.BaseID = &base.String
+	}
+	if held.Valid {
+		d.HeldBy = &held.String
+	}
 	return &d, nil
 }
 
@@ -75,12 +82,12 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 // has just been beaten.
 func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
 	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployInsertCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
-		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $16))
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
+		        (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $17))
 		RETURNING version`,
 		d.ID, d.DropID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
 		ms(d.CreatedAt), msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil),
-		d.ReservedBytes, d.Note, d.DropID).Scan(&d.Version)
+		d.ReservedBytes, d.Note, nullStrPtr(d.BaseID), d.DropID).Scan(&d.Version)
 }
 
 // retryOnVersionConflict runs attempt, and runs it a second time if the first lost the version
@@ -171,15 +178,15 @@ func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version in
 // finished carries a null there, and writing it back would say the objects are still present when
 // they are gone, so the stored stamp wins over a null.
 const deploySet = `status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
-	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9`
+	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9, held_by = $10`
 
 func deployArgs(d *store.Deploy) []any {
 	return []any{string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),
-		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), d.ID}
+		msPtr(d.FinishedAt), msPtr(d.SupersededAt), msPtr(d.PurgedAt), msPtr(d.LeaseUntil), nullStrPtr(d.HeldBy), d.ID}
 }
 
 func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
-	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $10`, deployArgs(d)...)
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $11`, deployArgs(d)...)
 	if isUnique(err) {
 		return store.ErrConflict
 	}
@@ -194,7 +201,7 @@ func (r *deploys) Update(ctx context.Context, d *store.Deploy) error {
 // row lock and the row can move between the read and the write. store.DeployRepo has the two
 // interleavings that made this conditional rather than careful.
 func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.DeployStatus) (bool, error) {
-	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $10 AND status = $11`,
+	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+` WHERE id = $11 AND status = $12`,
 		append(deployArgs(d), string(from))...)
 	if isUnique(err) {
 		return false, store.ErrConflict
@@ -214,7 +221,7 @@ func (r *deploys) Transition(ctx context.Context, d *store.Deploy, from store.De
 // or gone, and a lease that lapsed mid-purge must not make it publishable.
 func (r *deploys) TransitionUnleased(ctx context.Context, d *store.Deploy, from store.DeployStatus, now time.Time) (bool, error) {
 	res, err := r.q.ExecContext(ctx, `UPDATE deploys SET `+deploySet+`
-		WHERE id = $10 AND status = $11 AND (lease_until IS NULL OR lease_until < $12)
+		WHERE id = $11 AND status = $12 AND (lease_until IS NULL OR lease_until < $13)
 			AND purging_at IS NULL AND purged_at IS NULL`,
 		append(deployArgs(d), string(from), ms(now))...)
 	if isUnique(err) {
@@ -367,4 +374,22 @@ func (r *deploys) Waiting(ctx context.Context, dropIDs []string) (map[string]sto
 		out[dropID] = w
 	}
 	return out, rows.Err()
+}
+
+// Root follows base_id from id to the first version that is or was live (design 2026-11-11 section
+// 6.2). The walk is bounded, so a cycle no write can make still cannot hang a request.
+func (r *deploys) Root(ctx context.Context, id string) (*store.Deploy, error) {
+	row := r.q.QueryRowContext(ctx, `WITH RECURSIVE chain(id, base_id, status, depth) AS (
+			SELECT id, base_id, status, 0 FROM deploys WHERE id = $1
+			UNION ALL
+			SELECT d.id, d.base_id, d.status, c.depth + 1 FROM deploys d JOIN chain c ON d.id = c.base_id
+			WHERE c.status NOT IN ('live', 'superseded') AND c.depth < 1000
+		)
+		SELECT `+deployCols+` FROM deploys WHERE id = (
+			SELECT id FROM chain WHERE status IN ('live', 'superseded') ORDER BY depth LIMIT 1)`, id)
+	d, err := scanDeploy(row)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	return d, err
 }

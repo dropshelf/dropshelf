@@ -81,6 +81,9 @@ var (
 	// ErrMoved is a publish whose conditional write did not fire: another writer moved the drop or
 	// the version between the read and the write. The client's move is to look again and retry.
 	ErrMoved = errors.New("deploy: the drop changed while publishing, look again and retry")
+	// ErrUnknownBase is a write that names, as what it was built on, something that is not a
+	// finished version of the same drop (design 2026-11-11 section 6.2).
+	ErrUnknownBase = errors.New("deploy: the base is not a finished version of this drop")
 )
 
 // QuotaError is a storage quota refusal with the two numbers a member needs to act on it: the quota
@@ -209,6 +212,8 @@ type Request struct {
 	Source        string
 	// Note is one line on what the version changes; CheckNote's rules (design 2026-11-11 section 6.10).
 	Note string
+	// Base is the version this one was built on, by id; Redeploy only (design 2026-11-11 section 6.2).
+	Base string
 }
 
 type Result struct {
@@ -280,6 +285,22 @@ func (s *Service) queriesFor(ctx context.Context, t Tree, insp *Inspection, p au
 		return nil, nil, invalid("%s", ce.Msg)
 	}
 	return qs, nil, err
+}
+
+// resolveBase is the version a write names as what it was built on: a finished version (ready, live
+// or superseded) of this drop, whether or not its files are still kept.
+func (s *Service) resolveBase(ctx context.Context, drop *store.Drop, id string) (*store.Deploy, error) {
+	d, err := s.Store.Deploys().Get(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, ErrUnknownBase
+	}
+	if err != nil {
+		return nil, err
+	}
+	if d.DropID != drop.ID || (d.Status != store.DeployReady && d.Status != store.DeployLive && d.Status != store.DeploySuperseded) {
+		return nil, ErrUnknownBase
+	}
+	return d, nil
 }
 
 // readQueries reads the version's queries file, refusing one over the size the connectors allow.
@@ -601,6 +622,10 @@ func (s *Service) pendingDeploy(dropID string, req Request, insp *Inspection, no
 	lease := now.Add(s.LeaseTTL)
 	dep := &store.Deploy{ID: ulid.Make().String(), DropID: dropID, Status: store.DeployPending, Source: req.Source,
 		CreatedBy: req.Principal.UserID, CreatedAt: now, LeaseUntil: &lease, Note: req.Note}
+	if req.Base != "" {
+		base := req.Base
+		dep.BaseID = &base
+	}
 	if !req.Draft {
 		dep.ReservedBytes = insp.TotalDeclared
 	}
@@ -678,9 +703,15 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 		discard(f)
 		return nil, err
 	}
-	// Until a write names what it was built on, a version is built on the live one.
+	// A write that names no base is, for the queries file, built on the live version.
 	var base *store.Deploy
-	if drop.CurrentDeployID != nil {
+	switch {
+	case req.Base != "":
+		if base, err = s.resolveBase(ctx, drop, req.Base); err != nil {
+			discard(f)
+			return nil, err
+		}
+	case drop.CurrentDeployID != nil:
 		if base, err = s.Store.Deploys().Get(ctx, *drop.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
 			discard(f)
 			return nil, err

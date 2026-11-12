@@ -159,6 +159,11 @@ type Deploy struct {
 	ReservedBytes int64
 	// Note is one line on what the version changes, set when it is made (design 2026-11-11 section 6.10).
 	Note string
+	// BaseID is the version this one was built on, nil for a drop's first version or a zip that named
+	// none (design 2026-11-11 section 6.2).
+	BaseID *string
+	// HeldBy is the live version that kept this one a draft when it was asked to go live (section 6.3).
+	HeldBy *string
 }
 
 // ListOptions paginate and filter list calls. Cursor is opaque; an empty cursor starts at the newest row.
@@ -544,6 +549,10 @@ type DeployRepo interface {
 	// versions exist.
 	ClaimUnpurged(ctx context.Context, statuses []DeployStatus, cutoff, now, leaseUntil time.Time, keep, limit int) ([]Deploy, error)
 	DeleteByDrop(ctx context.Context, dropID string) error
+	// Root answers the published version under id: id itself when it is or was live, otherwise the
+	// first version reached through base_id that is or was live; nil when there is none (design
+	// 2026-11-11 section 6.2). Rows outlive their objects, so the walk never ends early on a purge.
+	Root(ctx context.Context, id string) (*Deploy, error)
 }
 
 // Token is a personal access token. The plaintext is never stored; TokenHash is its hex SHA-256.

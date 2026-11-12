@@ -124,6 +124,8 @@ func MapError(err error) (int, string, string) {
 		return http.StatusConflict, "Already live", err.Error()
 	case errors.Is(err, deploy.ErrNotAVersion):
 		return http.StatusConflict, "Not a version", err.Error()
+	case errors.Is(err, deploy.ErrUnknownBase):
+		return http.StatusBadRequest, "Unknown base", "base names no finished version of this drop."
 	case errors.Is(err, deploy.ErrMoved):
 		return http.StatusConflict, "Drop changed", err.Error()
 	// The admin service's refusals. A self-disable keeps the status and words it has always had,

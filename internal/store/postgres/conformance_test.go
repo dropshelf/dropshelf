@@ -95,6 +95,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("DropClaims", func(t *testing.T) { testDropClaims(t, open) })
 	t.Run("Deploys", func(t *testing.T) { testDeploys(t, open) })
 	t.Run("DeployVersions", func(t *testing.T) { testDeployVersions(t, open) })
+	t.Run("DeployRoot", func(t *testing.T) { testDeployRoot(t, open) })
 	t.Run("DeployTransition", func(t *testing.T) { testDeployTransition(t, open) })
 	t.Run("DeployTransitionUnleased", func(t *testing.T) { testDeployTransitionUnleased(t, open) })
 	t.Run("DeployPurging", func(t *testing.T) { testDeployPurging(t, open) })
@@ -3879,4 +3880,65 @@ func testUsersGetMany(t *testing.T, open Opener) {
 	require.NoError(t, err)
 	require.NotNil(t, got)
 	require.Empty(t, got)
+}
+
+// testDeployRoot: a version's root is the published version under it, followed through base; it
+// changes when a draft under it is published, and outlives the purge of the versions in between
+// (design 2026-11-11 section 6.2).
+func testDeployRoot(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("root@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	dr := newDrop(u.ID, "root")
+	require.NoError(t, s.Drops().Create(ctx, dr))
+	mk := func(status store.DeployStatus, base *store.Deploy) *store.Deploy {
+		t.Helper()
+		d := deploy(dr.ID, u.ID)
+		if base != nil {
+			d.BaseID = &base.ID
+		}
+		require.NoError(t, s.Deploys().Create(ctx, d))
+		fin := T.Add(time.Minute)
+		d.Status, d.FinishedAt, d.LeaseUntil = status, &fin, nil
+		require.NoError(t, s.Deploys().Update(ctx, d))
+		return d
+	}
+	root := func(d *store.Deploy) string {
+		t.Helper()
+		r, err := s.Deploys().Root(ctx, d.ID)
+		require.NoError(t, err)
+		if r == nil {
+			return ""
+		}
+		return r.ID
+	}
+	first := mk(store.DeployReady, nil)
+	sup := mk(store.DeploySuperseded, nil)
+	live := mk(store.DeployLive, nil)
+	d1 := mk(store.DeployReady, live)
+	d2 := mk(store.DeployReady, d1)
+	d3 := mk(store.DeployReady, sup)
+
+	got, err := s.Deploys().Get(ctx, d1.ID)
+	require.NoError(t, err)
+	require.Equal(t, live.ID, *got.BaseID, "base is stored")
+	require.Equal(t, live.ID, root(live), "a published version is its own root")
+	require.Equal(t, sup.ID, root(sup))
+	require.Equal(t, live.ID, root(d1))
+	require.Equal(t, live.ID, root(d2), "followed through a draft")
+	require.Equal(t, sup.ID, root(d3))
+	require.Equal(t, "", root(first), "a first draft with no base has no root")
+
+	// d1 goes live: d2 now sits directly on the live version.
+	d1.Status, live.Status = store.DeployLive, store.DeploySuperseded
+	require.NoError(t, s.Deploys().Update(ctx, live))
+	require.NoError(t, s.Deploys().Update(ctx, d1))
+	require.Equal(t, d1.ID, root(d2))
+
+	// Rows outlive their files: a purged version in between still links.
+	now := T.Add(time.Hour)
+	d1.PurgedAt = &now
+	require.NoError(t, s.Deploys().Update(ctx, d1))
+	require.Equal(t, d1.ID, root(d2))
 }
