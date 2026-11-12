@@ -486,7 +486,7 @@ func TestConcurrentPublishesOnPostgresLeaveOneLiveVersion(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			errs[i] = svcs[i].Publish(ctx, e.user, drop, targets[i])
+			errs[i] = svcs[i].Publish(ctx, e.user, drop, targets[i], false)
 		}(i)
 	}
 	close(start)
@@ -561,13 +561,13 @@ func TestTwoPublishesInEachOthersWindow(t *testing.T) {
 		if orderErr = gap.Await(); orderErr != nil {
 			return
 		}
-		otherErr = other.Publish(ctx, e.user, drop, v1)
+		otherErr = other.Publish(ctx, e.user, drop, v1, false)
 	}()
 	e.svc.Store = lifecycletest.Wrap(e.st, lifecycletest.Hooks{
 		InTx:         true,
 		AfterDropGet: func(*store.Drop) { once.Do(func() { gap.Reach() }) },
 	})
-	heldErr := e.svc.Publish(ctx, e.user, drop, v2)
+	heldErr := e.svc.Publish(ctx, e.user, drop, v2, false)
 	<-otherDone
 
 	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
@@ -636,7 +636,7 @@ func TestAPublishWhoseLiveVersionMovedUnderItIsRefused(t *testing.T) {
 		// An admin's publish, because by the time the held one parks it holds its owner's lock: a
 		// member's publishes and uploads serialise on it, and an admin's take no owner lock, so it is
 		// an admin's write that can still land in this window.
-		otherErr = other.Publish(ctx, e.admin, drop, v1)
+		otherErr = other.Publish(ctx, e.admin, drop, v1, false)
 	}()
 	// The second deploy list, which is swap's own: the first is Publish's, which finds the target and
 	// checks for a deploy in flight, and parking at that one would only reproduce the test above. The
@@ -650,7 +650,7 @@ func TestAPublishWhoseLiveVersionMovedUnderItIsRefused(t *testing.T) {
 			}
 		},
 	})
-	heldErr := e.svc.Publish(ctx, e.user, drop, v2)
+	heldErr := e.svc.Publish(ctx, e.user, drop, v2, false)
 	<-otherDone
 
 	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
@@ -714,7 +714,7 @@ func TestTwoDraftsPublishedAtOnceOnANeverPublishedDrop(t *testing.T) {
 			return
 		}
 		// An admin's, for the reason the test above gives: the held publish holds the owner lock.
-		otherErr = other.Publish(ctx, e.admin, drop, first.Deploy.ID)
+		otherErr = other.Publish(ctx, e.admin, drop, first.Deploy.ID, false)
 	}()
 	// Swap's own deploy list, the second of the two: that is the read whose answer, on a drop with no
 	// live deploy, is the empty set both publishes act on. Parking any earlier lets the held publish
@@ -729,7 +729,7 @@ func TestTwoDraftsPublishedAtOnceOnANeverPublishedDrop(t *testing.T) {
 			}
 		},
 	})
-	heldErr := e.svc.Publish(ctx, e.user, drop, second.Deploy.ID)
+	heldErr := e.svc.Publish(ctx, e.user, drop, second.Deploy.ID, false)
 	<-otherDone
 
 	require.NoError(t, orderErr, "the second publish has to have run inside the first one's window")
@@ -816,7 +816,7 @@ func TestAPublishRacingTheDropsFirstFlip(t *testing.T) {
 			}
 		},
 	})
-	heldErr := e.svc.Publish(ctx, e.user, drop, draft.Deploy.ID)
+	heldErr := e.svc.Publish(ctx, e.user, drop, draft.Deploy.ID, false)
 	<-otherDone
 
 	require.NoError(t, orderErr, "the redeploy has to have run inside the publish's window")
@@ -886,7 +886,7 @@ func TestAPublishRacingTheReapersClaim(t *testing.T) {
 			}
 		},
 	})
-	heldErr := e.svc.Publish(ctx, e.user, drop, first.Deploy.ID)
+	heldErr := e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false)
 	<-reaperDone
 
 	require.NoError(t, orderErr, "the claim has to have run inside the publish's window")
@@ -958,7 +958,7 @@ func TestAFlipRecoversFromAPublishThatCommittedInsideIt(t *testing.T) {
 	publishDone := make(chan struct{})
 	go func() {
 		defer close(publishDone)
-		publishErr = e.svc.Publish(ctx, e.user, drop, first.Deploy.ID)
+		publishErr = e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false)
 	}()
 	require.NoError(t, gapPublish.Await(), "the publish has to reach its pending check and park there")
 
@@ -989,22 +989,22 @@ func TestAFlipRecoversFromAPublishThatCommittedInsideIt(t *testing.T) {
 	require.True(t, gapPublish.Reached() && gapFlip.Reached(),
 		"both hooks have to have fired: move them if the reads they hang off have gone")
 
-	// The upload survived, which is what the expectation coming from the deploy list buys.
+	// The upload survived. It was started on v2 and v1 was published while it ran, so it is kept as
+	// a draft that says what held it rather than put live over a version its writer never saw
+	// (design 2026-11-11 section 6.3).
 	done, err := e.st.Deploys().Get(ctx, third.Deploy.ID)
 	require.NoError(t, err)
-	require.Equal(t, store.DeployLive, done.Status,
+	require.Equal(t, store.DeployReady, done.Status,
 		"an upload does not fail because somebody published the same drop a moment earlier")
 	require.Empty(t, done.Error)
+	require.NotNil(t, done.HeldBy)
+	require.Equal(t, first.Deploy.ID, *done.HeldBy)
 	_, err = e.blob.Head(ctx, ManifestKey(drop.ID, third.Deploy.ID))
 	require.NoError(t, err, "and nothing deleted the objects it had just written")
 
-	// And the recovery is the right one, not merely an absence of errors: the flip superseded the
-	// deploy the publish had just made live, which is the row its own list found.
-	assertOneLive(t, e, drop.ID, third.Deploy.ID)
-	v1, err := e.st.Deploys().Get(ctx, first.Deploy.ID)
-	require.NoError(t, err)
-	assert.Equal(t, store.DeploySuperseded, v1.Status, "the publish's target is the one the flip superseded")
-	assert.NotNil(t, v1.SupersededAt)
+	// And the outcome is the right one, not merely an absence of errors: the publish's target stays
+	// live, the held upload did not supersede it.
+	assertOneLive(t, e, drop.ID, first.Deploy.ID)
 	v2, err := e.st.Deploys().Get(ctx, second.Deploy.ID)
 	require.NoError(t, err)
 	assert.Equal(t, store.DeploySuperseded, v2.Status, "and the deploy the publish superseded stayed superseded")
@@ -1083,7 +1083,7 @@ func TestTwoUploadsCannotBothPassOnTheSameFreeSpace(t *testing.T) {
 			case "redeploy":
 				_, firstErr = e.svc.Redeploy(ctx, base, req)
 			case "publish":
-				firstErr = e.svc.Publish(ctx, e.user, base, kept)
+				firstErr = e.svc.Publish(ctx, e.user, base, kept, false)
 			}
 			e.svc.Wait()
 			<-secondDone
@@ -1260,7 +1260,7 @@ func TestAQuotaLoweredDuringAdmissionIsTheOneApplied(t *testing.T) {
 				case "redeploy":
 					_, admitErr = e.svc.Redeploy(ctx, base, req)
 				case "publish":
-					admitErr = e.svc.Publish(ctx, e.user, base, kept)
+					admitErr = e.svc.Publish(ctx, e.user, base, kept, false)
 				}
 				gap.Done()
 				e.svc.Wait()

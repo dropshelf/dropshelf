@@ -711,11 +711,24 @@ func (s *Service) Redeploy(ctx context.Context, drop *store.Drop, req Request) (
 			discard(f)
 			return nil, err
 		}
-	case drop.CurrentDeployID != nil:
-		if base, err = s.Store.Deploys().Get(ctx, *drop.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
+	default:
+		// The live version as it is now, not as the caller's copy of the drop last saw it.
+		fresh, err := s.Store.Drops().Get(ctx, drop.ID)
+		if err != nil {
 			discard(f)
 			return nil, err
 		}
+		if fresh.CurrentDeployID != nil {
+			if base, err = s.Store.Deploys().Get(ctx, *fresh.CurrentDeployID); err != nil && !errors.Is(err, store.ErrNotFound) {
+				discard(f)
+				return nil, err
+			}
+		}
+	}
+	// A zip that names no base is recorded as built on the version that was live when it arrived,
+	// the one its writer saw (design 2026-11-11 section 6.9).
+	if req.Base == "" && base != nil {
+		req.Base = base.ID
 	}
 	queries, carried, err := s.queriesFor(ctx, t, insp, req.Principal, drop, base, drop.Visibility)
 	if err != nil {
@@ -993,6 +1006,7 @@ func (s *Service) heartbeat(ctx context.Context, abandon context.CancelFunc, dep
 // janitor pass in a deadlock Postgres would have to break.
 func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest, draft bool) error {
 	now := s.Now()
+	held := false
 	err := s.Store.Tx(ctx, func(tx store.Store) error {
 		cur, err := tx.Drops().Get(ctx, dropID)
 		if err != nil {
@@ -1030,6 +1044,24 @@ func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest
 			}
 			return nil
 		}
+		// A version asked to go live goes live only on the version it was started from; otherwise it
+		// is kept, as a draft, saying what held it (design 2026-11-11 section 6.3).
+		var moved *LiveMovedError
+		if err := s.publishable(ctx, tx, cur, dep, nil); errors.As(err, &moved) {
+			dep.Status = store.DeployReady
+			dep.HeldBy = &moved.Live.ID
+			fired, err := tx.Deploys().Transition(ctx, dep, store.DeployPending)
+			if err != nil {
+				return err
+			}
+			if !fired {
+				return errors.New("deploy is no longer pending, its lease lapsed and the janitor failed it while this upload was finishing")
+			}
+			held = true
+			return nil
+		} else if err != nil {
+			return err
+		}
 		// The visibility rule again, now: the drop may have been made public while this upload ran
 		// (connectors design 2026-10-26 section 6.2).
 		if s.Queries != nil {
@@ -1050,7 +1082,7 @@ func (s *Service) flip(ctx context.Context, dropID, deployID string, m *Manifest
 		}
 		return err
 	})
-	if err != nil || draft {
+	if err != nil || draft || held {
 		return err
 	}
 	// The version is live: it names a drop nobody has named (design 2026-10-18 section 2). The fill
@@ -1188,9 +1220,9 @@ func (s *Service) swap(ctx context.Context, tx store.Store, drop *store.Drop, ta
 // way an upload is: the version's bytes replace the drop's current ones. p is for that check's
 // admin exemption alone. Publish authorises nothing; its caller has already decided the principal
 // may manage the drop.
-func (s *Service) Publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string) error {
+func (s *Service) Publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string, force bool) error {
 	now := s.Now()
-	err := s.publish(ctx, p, drop, deployID, now)
+	err := s.publish(ctx, p, drop, deployID, force, now)
 	if err != nil {
 		return err
 	}
@@ -1232,7 +1264,7 @@ func (s *Service) fillName(ctx context.Context, dropID, deployID, title, descrip
 	}
 }
 
-func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string, now time.Time) error {
+func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Drop, deployID string, force bool, now time.Time) error {
 	err := s.Store.Tx(ctx, func(tx store.Store) error {
 		cur, err := tx.Drops().Get(ctx, drop.ID)
 		if err != nil {
@@ -1272,6 +1304,13 @@ func (s *Service) publish(ctx context.Context, p auth.Principal, drop *store.Dro
 			return ErrAlreadyLive
 		case target.Status != store.DeployReady && target.Status != store.DeploySuperseded:
 			return ErrNotAVersion
+		}
+		// A draft goes live only on the version it was started from (design 2026-11-11 section 6.6),
+		// unless the caller replaces what was published since on purpose.
+		if !force {
+			if err := s.publishable(ctx, tx, cur, target, deps); err != nil {
+				return err
+			}
 		}
 		// A version that runs a query under a restricted-only grant cannot go live on a drop visible
 		// to everyone, whenever it was deployed (grants addendum 10).

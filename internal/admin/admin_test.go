@@ -350,9 +350,9 @@ func TestPublishRetentionVisibilityAndRevoke(t *testing.T) {
 		// whose publishes are exempt as their uploads are.
 		e.svc.Deploys.MaxLiveBytesPerUser = 1
 
-		_, err := e.svc.Publish(ctx, operator, "docs", 99)
+		_, err := e.svc.Publish(ctx, operator, "docs", 99, false)
 		require.ErrorIs(t, err, store.ErrNotFound)
-		d, err := e.svc.Publish(ctx, operator, "docs", draft.Version)
+		d, err := e.svc.Publish(ctx, operator, "docs", draft.Version, false)
 		require.NoError(t, err)
 		require.Equal(t, "D-draft", d.ID)
 		live, err := e.db.Drops().GetBySlug(ctx, "docs")

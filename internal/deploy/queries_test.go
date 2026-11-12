@@ -126,7 +126,7 @@ func TestPublishingAsksTheChecker(t *testing.T) {
 	stub.publishOK = &connector.CheckError{Msg: "this version reads source sales, which only restricted or private drops may use"}
 	drop, err := e.st.Drops().Get(context.Background(), res.Drop.ID)
 	require.NoError(t, err)
-	err = e.svc.Publish(context.Background(), e.user, drop, d.Deploy.ID)
+	err = e.svc.Publish(context.Background(), e.user, drop, d.Deploy.ID, false)
 	var ve *ValidationError
 	require.True(t, errors.As(err, &ve), "got %v", err)
 	require.Contains(t, ve.Msg, "restricted or private")

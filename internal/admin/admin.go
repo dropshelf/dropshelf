@@ -302,7 +302,7 @@ func (s *Service) ForceDelete(ctx context.Context, a Actor, slug string) error {
 // Publish makes one of a drop's versions the live one, through the deploy service's Publish and so
 // through every refusal it makes, and returns the deploy it resolved, as read before the publish.
 // store.ErrNotFound when the drop has no such version.
-func (s *Service) Publish(ctx context.Context, a Actor, slug string, version int) (*store.Deploy, error) {
+func (s *Service) Publish(ctx context.Context, a Actor, slug string, version int, force bool) (*store.Deploy, error) {
 	drop, err := s.Store.Drops().GetBySlug(ctx, slug)
 	if err != nil {
 		return nil, err
@@ -311,7 +311,7 @@ func (s *Service) Publish(ctx context.Context, a Actor, slug string, version int
 	if err != nil {
 		return nil, err
 	}
-	if err := s.Deploys.Publish(ctx, a.principal(), drop, d.ID); err != nil {
+	if err := s.Deploys.Publish(ctx, a.principal(), drop, d.ID, force); err != nil {
 		return nil, err
 	}
 	s.dropEvent(a, "drop.publish", drop, map[string]any{"deploy": d.ID, "version": d.Version})

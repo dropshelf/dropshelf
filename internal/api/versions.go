@@ -101,7 +101,7 @@ func (h *handlers) publishVersion(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, store.ErrNotFound)
 		return
 	}
-	if err := h.Deploys.Publish(r.Context(), principal(r), drop, target.ID); err != nil {
+	if err := h.Deploys.Publish(r.Context(), principal(r), drop, target.ID, false); err != nil {
 		writeErr(w, r, err)
 		return
 	}

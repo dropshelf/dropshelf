@@ -377,7 +377,9 @@ func TestAPurgePassThatOutrunsItsLeaseLeavesTheRestOfItsBatch(t *testing.T) {
 		// The clock moves past the lease the claim took, which is what a slow blob store does to a
 		// batch: five minutes of deleting, and the rows still ahead of the pass are no longer its.
 		e.now = e.now.Add(6 * time.Minute)
-		publishErr = svc.Publish(ctx, auth.Principal{UserID: s.OwnerID, Kind: auth.KindSession}, s, target)
+		// force: the drafts here are made by hand with no base, and the finding is about leases, not
+		// about what a draft was built on.
+		publishErr = svc.Publish(ctx, auth.Principal{UserID: s.OwnerID, Kind: auth.KindSession}, s, target, true)
 	})
 
 	require.NoError(t, e.r.RunOnce(ctx))

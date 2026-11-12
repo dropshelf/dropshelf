@@ -1253,7 +1253,7 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	e.svc.Now = func() time.Time { return later }
 	var changed []string
 	e.svc.OnChange = func(s string) { changed = append(changed, s) }
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false))
 
 	drop, _ = e.st.Drops().GetBySlug(ctx, "swap")
 	require.Equal(t, first.Deploy.ID, *drop.CurrentDeployID, "the pointer moved back to v1")
@@ -1268,7 +1268,7 @@ func TestPublishSwapsToAKeptVersion(t *testing.T) {
 	require.Equal(t, []string{"swap"}, changed, "the slug cache is told")
 
 	// And forward again: a superseded version newer than the live one publishes the same way.
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID, false))
 	drop, _ = e.st.Drops().GetBySlug(ctx, "swap")
 	require.Equal(t, second.Deploy.ID, *drop.CurrentDeployID)
 	v1, _ = e.st.Deploys().Get(ctx, first.Deploy.ID)
@@ -1286,7 +1286,7 @@ func TestPublishADraftOnANeverPublishedDrop(t *testing.T) {
 	require.NoError(t, err)
 	e.svc.Wait()
 	drop, _ := e.st.Drops().GetBySlug(ctx, "first-draft")
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID, false))
 	drop, _ = e.st.Drops().GetBySlug(ctx, "first-draft")
 	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID, "the pointer goes from null to an id, once")
 	dep, _ := e.st.Deploys().Get(ctx, res.Deploy.ID)
@@ -1301,8 +1301,8 @@ func TestPublishRefusals(t *testing.T) {
 	e.svc.Wait()
 	drop, _ := e.st.Drops().GetBySlug(ctx, "refuse")
 
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrAlreadyLive)
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, "01J000000000000000000000NO"), store.ErrNotFound)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrAlreadyLive)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, "01J000000000000000000000NO", false), store.ErrNotFound)
 
 	body, n := zipBody(t, zfile{name: "index.html", body: "v2"})
 	second, err := e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
@@ -1313,25 +1313,25 @@ func TestPublishRefusals(t *testing.T) {
 	purged := e.now
 	v1.PurgedAt = &purged
 	require.NoError(t, e.st.Deploys().Update(ctx, v1))
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrVersionGone)
 
 	// A failed deploy is not a version.
 	failed := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployFailed, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now}
 	require.NoError(t, e.st.Deploys().Create(ctx, failed))
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, failed.ID), ErrNotAVersion)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, failed.ID, false), ErrNotAVersion)
 
 	// Another drop's deploy is not this drop's.
 	_, err = e.create(t, e.user, "elsewhere", "30d", zfile{name: "index.html", body: "x"})
 	require.NoError(t, err)
 	e.svc.Wait()
 	other, _ := e.st.Drops().GetBySlug(ctx, "elsewhere")
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, other, second.Deploy.ID), store.ErrNotFound)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, other, second.Deploy.ID, false), store.ErrNotFound)
 
 	// A pending deploy blocks publishing, as it blocks delete.
 	lease := e.now.Add(time.Minute)
 	pending := &store.Deploy{ID: ulid.Make().String(), DropID: drop.ID, Status: store.DeployPending, Source: "api", CreatedBy: e.user.UserID, CreatedAt: e.now, LeaseUntil: &lease}
 	require.NoError(t, e.st.Deploys().Create(ctx, pending))
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID), ErrPending)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, second.Deploy.ID, false), ErrPending)
 }
 
 // TestEachPublishRefusalIsItsOwnErrorAndWritesNothing is the assertion TestPublishRefusals does not
@@ -1384,7 +1384,7 @@ func TestEachPublishRefusalIsItsOwnErrorAndWritesNothing(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			beforeDrop := snapshotDrop(t, e, drop.ID)
 			beforeDeploys := deployStates(t, e, drop.ID)
-			err := e.svc.Publish(ctx, e.user, drop, tc.target)
+			err := e.svc.Publish(ctx, e.user, drop, tc.target, false)
 			require.ErrorIs(t, err, tc.want)
 			for _, other := range tc.others {
 				require.NotErrorIs(t, err, other, "the refusals are separate facts, not one error under five names")
@@ -1432,7 +1432,7 @@ func TestConcurrentPublishesLeaveExactlyOneLiveVersion(t *testing.T) {
 		go func(i int, id string) {
 			defer wg.Done()
 			<-start
-			errs[i] = e.svc.Publish(ctx, e.user, drop, id)
+			errs[i] = e.svc.Publish(ctx, e.user, drop, id, false)
 		}(i, id)
 	}
 	close(start)
@@ -1475,7 +1475,7 @@ func TestPublishRefusesADeletedDrop(t *testing.T) {
 	e.svc.Wait()
 	require.NoError(t, e.st.Drops().SoftDelete(ctx, drop.ID, "user", e.now))
 
-	err = e.svc.Publish(ctx, e.user, drop, res.Deploy.ID)
+	err = e.svc.Publish(ctx, e.user, drop, res.Deploy.ID, false)
 	require.ErrorIs(t, err, ErrDropDeleted)
 	require.ErrorIs(t, err, store.ErrNotFound, "a deleted drop answers as an unknown one")
 }
@@ -1519,7 +1519,7 @@ func TestADraftThatFinishedIsNotCleanedUpAsAFailure(t *testing.T) {
 	// posed store goes first: every transaction on it reports an error whatever it committed, which
 	// would say nothing about this publish.
 	e.svc.Store = e.st
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID, false))
 	drop, _ = e.st.Drops().GetBySlug(ctx, "lostack")
 	require.Equal(t, res.Deploy.ID, *drop.CurrentDeployID)
 }
@@ -1589,7 +1589,7 @@ func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
 	require.Len(t, claimed, 1, "the reaper has to have claimed v1 for this to be about anything")
 	require.Equal(t, first.Deploy.ID, claimed[0].ID)
 	// A claim with no purge started yet is refused on the lease alone.
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrVersionGone)
 
 	// And the pass gets as far as emptying the prefix before it stamps purged_at, having stamped
 	// purging_at first, as internal/reaper's purgeDeploys does.
@@ -1603,7 +1603,7 @@ func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
 	require.Nil(t, held.PurgedAt, "and the stamp comes after the objects, which is the whole window")
 	require.NotNil(t, held.PurgingAt)
 
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrVersionGone)
 	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
@@ -1615,9 +1615,9 @@ func TestPublishRefusesAVersionTheReaperHasClaimed(t *testing.T) {
 	// purging_at outlives the lease, in Publish's read and in the statement that writes.
 	lapsed := later.Add(10 * time.Minute)
 	e.svc.Now = func() time.Time { return lapsed }
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrVersionGone)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrVersionGone)
 	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrMoved,
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrMoved,
 		"a read that missed the stamp is refused by the write")
 	e.svc.Store = e.st
 	after, _ = e.st.Drops().Get(ctx, drop.ID)
@@ -1646,7 +1646,7 @@ func TestALapsedClaimWithNoPurgeStartedIsPublishable(t *testing.T) {
 	require.Len(t, claimed, 1)
 
 	e.svc.Now = func() time.Time { return later.Add(10 * time.Minute) }
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false))
 	after, _ := e.st.Drops().Get(ctx, drop.ID)
 	require.Equal(t, first.Deploy.ID, *after.CurrentDeployID)
 }
@@ -1677,7 +1677,7 @@ func TestPublishRefusalOfAClaimedVersionCannotBeRaced(t *testing.T) {
 	// The list Publish decides from, posed to answer as it did before the claim: unleased, and the
 	// status the row still holds. Only the statement can refuse this one.
 	e.svc.Store = &staleLease{Store: e.st, id: first.Deploy.ID}
-	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID), ErrMoved)
+	require.ErrorIs(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false), ErrMoved)
 	after, err := e.st.Drops().Get(ctx, drop.ID)
 	require.NoError(t, err)
 	require.Equal(t, second.Deploy.ID, *after.CurrentDeployID, "the pointer did not move")
@@ -1986,8 +1986,8 @@ func TestByteQuotaChargesAPublishAndNotADraft(t *testing.T) {
 
 			// Rolling back makes 250 live beside the other drop's 200: 450 > 300. The live 50 it
 			// replaces does not count.
-			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, big.Deploy.ID), 300, 200)
-			require.NoError(t, e.svc.Publish(ctx, e.admin, drop, big.Deploy.ID), "admins are exempt")
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, big.Deploy.ID, false), 300, 200)
+			require.NoError(t, e.svc.Publish(ctx, e.admin, drop, big.Deploy.ID, false), "admins are exempt")
 
 			// A draft of 280 bytes is admitted with 250 + 200 already live, and holds nothing.
 			draft, err := e.redeploy(t, e.user, drop, true, zfile{name: "index.html", body: strings.Repeat("d", 280)})
@@ -1997,7 +1997,7 @@ func TestByteQuotaChargesAPublishAndNotADraft(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, store.DeployReady, dep.Status)
 			require.Zero(t, dep.ReservedBytes, "a draft reserves nothing")
-			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, draft.Deploy.ID), 300, 200)
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, drop, draft.Deploy.ID, false), 300, 200)
 
 			// A new drop's first draft is admitted by the same rule, with the quota already past, and
 			// its publish is refused.
@@ -2006,7 +2006,7 @@ func TestByteQuotaChargesAPublishAndNotADraft(t *testing.T) {
 			e.svc.Wait()
 			fresh, err := e.st.Drops().GetBySlug(ctx, "fresh")
 			require.NoError(t, err)
-			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, fresh, nd.Deploy.ID), 300, 450)
+			requireQuotaRefusal(t, e.svc.Publish(ctx, e.user, fresh, nd.Deploy.ID, false), 300, 450)
 			fresh, err = e.st.Drops().Get(ctx, fresh.ID)
 			require.NoError(t, err)
 			require.Nil(t, fresh.CurrentDeployID, "a refused publish moves nothing")
@@ -2167,11 +2167,11 @@ func TestAnEditorsDeployIsChargedToTheOwner(t *testing.T) {
 			big, err := e.redeploy(t, ed, drop, true, zfile{name: "index.html", body: strings.Repeat("c", 301)})
 			require.NoError(t, err, "a draft is never charged")
 			e.svc.Wait()
-			requireQuotaRefusal(t, e.svc.Publish(ctx, ed, drop, big.Deploy.ID), 300, 0)
+			requireQuotaRefusal(t, e.svc.Publish(ctx, ed, drop, big.Deploy.ID, false), 300, 0)
 			fits, err := e.redeploy(t, ed, drop, true, zfile{name: "index.html", body: strings.Repeat("d", 300)})
 			require.NoError(t, err)
 			e.svc.Wait()
-			require.NoError(t, e.svc.Publish(ctx, ed, drop, fits.Deploy.ID), "the owner's quota, not the editor's")
+			require.NoError(t, e.svc.Publish(ctx, ed, drop, fits.Deploy.ID, false), "the owner's quota, not the editor's")
 
 			viewer := member(t, e, "viewer@example.com")
 			require.NoError(t, e.st.Grants().Add(ctx, &store.Grant{DropID: drop.ID, Email: viewer.Email, AddedBy: e.user.UserID, AddedAt: e.now}))
@@ -2313,7 +2313,7 @@ func TestPublishFillsTheNameFromTheVersionPage(t *testing.T) {
 	drop, err := e.st.Drops().GetBySlug(ctx, "draft-named")
 	require.NoError(t, err)
 	require.Nil(t, drop.Name, "a draft names nothing")
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, res.Deploy.ID, false))
 	drop, err = e.st.Drops().GetBySlug(ctx, "draft-named")
 	require.NoError(t, err)
 	require.Equal(t, "Lunch vote", *drop.Name)
@@ -2390,7 +2390,7 @@ func TestAServingChangeIsTold(t *testing.T) {
 	_, err = e.svc.Redeploy(ctx, drop, Request{Type: store.TypeSite, Principal: e.user, Body: body, ContentLength: n, Source: "api"})
 	require.NoError(t, err)
 	e.svc.Wait()
-	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID))
+	require.NoError(t, e.svc.Publish(ctx, e.user, drop, first.Deploy.ID, false))
 	require.Equal(t, []string{drop.ID, drop.ID, drop.ID, drop.ID}, told, "and a publish")
 }
 

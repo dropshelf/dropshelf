@@ -578,7 +578,7 @@ func (t *tool) dropPublish(ctx context.Context, slug, version string) error {
 	if _, err := t.dropBySlug(ctx, slug); err != nil {
 		return err
 	}
-	d, err := t.admin.Publish(ctx, t.actor, slug, n)
+	d, err := t.admin.Publish(ctx, t.actor, slug, n, false)
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("drop %s has no version %d", slug, n)
 	}

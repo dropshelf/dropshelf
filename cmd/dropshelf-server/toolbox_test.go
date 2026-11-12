@@ -63,7 +63,7 @@ func toolboxConfig(t *testing.T) string {
 	ok, err := st.Drops().SetCurrentDeploy(ctx, "S1", "D1", nil, now)
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.NoError(t, st.Deploys().Create(ctx, &store.Deploy{ID: "D2", DropID: "S1", Status: store.DeployReady, FileCount: 1, TotalBytes: 4096, Source: "api", CreatedBy: "BOB", CreatedAt: now, FinishedAt: &now}))
+	require.NoError(t, st.Deploys().Create(ctx, &store.Deploy{ID: "D2", DropID: "S1", Status: store.DeployReady, BaseID: &v1.ID, FileCount: 1, TotalBytes: 4096, Source: "api", CreatedBy: "BOB", CreatedAt: now, FinishedAt: &now}))
 	require.NoError(t, st.Tokens().Create(ctx, &store.Token{ID: "T1", UserID: "BOB", Name: "ci", TokenHash: "hash", Prefix: "abcdefgh", ExpiresAt: now.Add(time.Hour), CreatedAt: now}))
 	return cfg
 }
