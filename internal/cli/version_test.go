@@ -83,3 +83,25 @@ func TestVersionWithNoInstanceAtAll(t *testing.T) {
 	require.Contains(t, e.out.String(), "dropshelf test (abc1234)")
 	require.Contains(t, e.out.String(), "No instance")
 }
+
+func TestVersionMentionsANewerPatchInTheLine(t *testing.T) {
+	r := newReleases(t)
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.3.1", script("v1.3.1"), "")
+	r.publish(t, "v1.4.0", script("v1.4.0"), "")
+	s := clitest.New(t)
+	s.InstanceVersion = "v1.3.0"
+	e := newTEnv(t)
+	e.signedIn(s)
+	e.version = "v1.3.0"
+	e.vars["DROPSHELF_DOWNLOAD_URL"] = r.srv.URL
+	require.Equal(t, ExitOK, e.run("version"), e.err.String())
+	require.Contains(t, e.out.String(), "The CLI matches the instance.")
+	require.Contains(t, e.out.String(), "dropshelf v1.3.1 is available in the instance's v1.3 line: dropshelf upgrade installs it.")
+	require.NotContains(t, e.out.String(), "v1.4.0")
+
+	// Unreachable releases say nothing and fail nothing.
+	r.srv.Close()
+	require.Equal(t, ExitOK, e.run("version"), e.err.String())
+	require.NotContains(t, e.out.String(), "available")
+}

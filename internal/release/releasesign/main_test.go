@@ -59,3 +59,11 @@ func TestSignWithoutAKeyFails(t *testing.T) {
 	require.Equal(t, 1, run([]string{"-sign", sums}, func(string) string { return "" }, &out, &errOut))
 	require.Contains(t, errOut.String(), "DROPSHELF_RELEASE_SIGNING_KEY")
 }
+
+func TestIndexReadsTagsFromStdin(t *testing.T) {
+	var out, errOut bytes.Buffer
+	stdin = strings.NewReader("v1.2.0\nv1.3.0-rc.1\nv1.1.0\n")
+	t.Cleanup(func() { stdin = os.Stdin })
+	require.Equal(t, 0, run([]string{"-index", "v1.3.0"}, func(string) string { return "" }, &out, &errOut), errOut.String())
+	require.Equal(t, "v1.1.0\nv1.2.0\nv1.3.0\n", out.String())
+}

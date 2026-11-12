@@ -1080,9 +1080,10 @@ publish that tag alone and never `:latest`; section 2 has the whole rule.
 **The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,
 and the two are tested as a pair. Every control-plane answer carries the server's version in a
 `Dropshelf-Version` header, so after an upgrade each member's CLI notices on its next command and, when
-it is a minor version or more apart, prints one line suggesting `dropshelf upgrade`, which installs the
-instance's version. A CLI a patch apart says nothing. Until 1.0, minor releases may change the API, so
-a CLI should be on the instance's minor version. A release whose API change breaks older CLIs raises
+it is a minor version or more apart, prints one line suggesting `dropshelf upgrade`. That installs the
+newest release in the instance's minor line, so a CLI fix shipped in a patch reaches members whose
+instance has not moved yet. A CLI a patch apart says nothing. Until 1.0, minor releases may change the
+API, so a CLI should be on the instance's minor version; `docs/versioning.md` has the whole rule. A release whose API change breaks older CLIs raises
 the minimum it accepts and says so in its notes; the server then names that minimum in a
 `Dropshelf-Min-Cli-Version` header and answers an older CLI with 426 and the command to run.
 

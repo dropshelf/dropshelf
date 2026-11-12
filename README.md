@@ -84,7 +84,8 @@ in this repository. A fourth is for agents that cannot run a shell.
 - `dropshelf` is the command-line client, built beside the server (`make build` writes
   `bin/dropshelf`) and attached to each release for macOS, Linux and Windows, with `SHA256SUMS`. It
   carries the same version as the server, from the same tag; `dropshelf version` prints both, and
-  `dropshelf upgrade` installs the instance's version after checking the release's signature. A CLI
+  `dropshelf upgrade` installs the newest release in the instance's minor line after checking the
+  release's signature. A CLI
   a minor version or more away from its instance says so once per command. In a site's folder, `dropshelf push --note "..."` sends only the files that
   changed as a new version, `dropshelf publish` makes it live, and `dropshelf pull` brings in what
   others published, listing any file both sides changed. `dropshelf db` and `dropshelf assets` read,
@@ -117,7 +118,9 @@ Tokens; a token cannot mint another token.
 ## Deploying it
 
 `docs/deployment.md` is the operator's guide: prerequisites, the image, Kubernetes, the identity
-provider, every configuration key, the single-host shape and upgrades.
+provider, every configuration key, the single-host shape and upgrades. `docs/versioning.md` says what each
+kind of release promises, how the server and the CLI share one version, and how a change is placed
+in a patch, a minor or a major release.
 
 The short version. One image, `ghcr.io/<owner>/dropshelf:<version>`, built from
 `gcr.io/distroless/static:nonroot` for `linux/amd64` and `linux/arm64`. It carries no shell, runs as

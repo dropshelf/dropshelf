@@ -19,7 +19,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
+
+	"github.com/dropshelf/dropshelf/internal/compat"
 )
 
 var (
@@ -93,4 +96,34 @@ func Verify(data, sig []byte, trusted []string) error {
 		return nil
 	}
 	return ErrUntrusted
+}
+
+// Index is the RELEASES file's list: every released version among tags, and current when it is one,
+// once each, oldest first. A pre-release is never listed, so nothing installs one unless named. Each
+// release attaches the list as it stood when it was made, covered by SHA256SUMS and its signature,
+// and the CLI reads the newest release's copy to find the newest patch of a line.
+func Index(tags []string, current string) []string {
+	seen := map[string]compat.Version{}
+	for _, t := range append(append([]string{}, tags...), current) {
+		if v, ok := compat.Parse(strings.TrimSpace(t)); ok && v.Pre == "" {
+			seen[strings.TrimSpace(t)] = v
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for s := range seen {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return seen[out[i]].Less(seen[out[j]]) })
+	return out
+}
+
+// ParseIndex reads a RELEASES file, keeping the lines that are released versions.
+func ParseIndex(b []byte) []string {
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := compat.Parse(strings.TrimSpace(l)); ok && v.Pre == "" {
+			out = append(out, strings.TrimSpace(l))
+		}
+	}
+	return out
 }

@@ -52,3 +52,14 @@ func TestABadSignatureFromATrustedKeyFails(t *testing.T) {
 	sig := Sign([]byte("other\n"), priv)
 	require.ErrorIs(t, Verify([]byte("sums\n"), sig, []string{pub}), ErrBadSignature)
 }
+
+func TestIndexListsReleasesInOrder(t *testing.T) {
+	tags := []string{"v1.10.0", "v1.2.0", "v1.3.0-rc.1", "v1.2.1", "dev", "v1.3.0", "v1.2.1", "v0.9.0-4-gabc"}
+	require.Equal(t, []string{"v1.2.0", "v1.2.1", "v1.3.0", "v1.10.0", "v1.11.0"}, Index(tags, "v1.11.0"))
+	require.Equal(t, []string{"v1.2.0", "v1.2.1", "v1.3.0", "v1.10.0"}, Index(tags, "v1.4.0-rc.1"), "a pre-release is never listed")
+	require.Empty(t, Index(nil, "dev"))
+}
+
+func TestParseIndexSkipsWhatIsNotARelease(t *testing.T) {
+	require.Equal(t, []string{"v1.2.0", "v1.3.0"}, ParseIndex([]byte("v1.2.0\n\nnonsense\nv1.3.0-rc.1\nv1.3.0\n")))
+}

@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"runtime"
+	"time"
 
 	"github.com/dropshelf/dropshelf/internal/compat"
+	"github.com/dropshelf/dropshelf/internal/release"
 )
 
 // dropshelf version: this build's version, and the instance's. The two are released together from one
@@ -66,10 +69,36 @@ func (a *app) version(args []string) error {
 		text += fmt.Sprintf("%s runs %s\nThe CLI is %s and the instance %s: run dropshelf upgrade to match it.\n", instance, server, a.env.Version, server)
 	case compat.Match:
 		text += fmt.Sprintf("%s runs %s\nThe CLI matches the instance.\n", instance, server)
+		if next := a.newerPatch(server); next != "" {
+			out["available"] = next
+			sv, _ := compat.Parse(server)
+			text += fmt.Sprintf("dropshelf %s is available in the instance's v%d.%d line: dropshelf upgrade installs it.\n", next, sv.Major, sv.Minor)
+		}
 	default:
 		text += fmt.Sprintf("%s runs %s\n", instance, server)
 	}
 	return a.out(out, text)
+}
+
+// newerPatch is the newest release in server's line when it is newer than this CLI, or "". It is a
+// courtesy: with no trusted key, no network or no answer within a few seconds, it says nothing.
+func (a *app) newerPatch(server string) string {
+	cur, ok := compat.Parse(a.env.Version)
+	sv, ok2 := compat.Parse(server)
+	if !ok || !ok2 || len(release.TrustedKeys) == 0 {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(a.ctx, 5*time.Second)
+	defer cancel()
+	index, err := a.releaseIndexCtx(ctx, a.downloadBase())
+	if err != nil {
+		return ""
+	}
+	next := newestInLine(index, sv)
+	if nv, ok := compat.Parse(next); ok && cur.Less(nv) {
+		return next
+	}
+	return ""
 }
 
 var verdictName = map[compat.Verdict]string{compat.Unknown: "unknown", compat.Match: "match", compat.Differ: "differ", compat.TooOld: "too-old"}

@@ -16,6 +16,9 @@ import (
 	"github.com/dropshelf/dropshelf/internal/release"
 )
 
+// stdin is where -index reads the tags; a variable for the tests.
+var stdin io.Reader = os.Stdin
+
 func main() {
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
@@ -26,6 +29,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	generate := fs.Bool("generate", false, "make a key pair and print it")
 	sign := fs.String("sign", "", "write FILE.sig, signed with every key in DROPSHELF_RELEASE_SIGNING_KEY")
 	verify := fs.String("verify", "", "check FILE.sig against the keys compiled into the CLI")
+	index := fs.String("index", "", "print the RELEASES list: the release tags read from stdin, and this version")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -37,6 +41,13 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		err = signFile(*sign, getenv("DROPSHELF_RELEASE_SIGNING_KEY"))
 	case *verify != "":
 		err = verifyFile(*verify)
+	case *index != "":
+		var tags []byte
+		if tags, err = io.ReadAll(stdin); err == nil {
+			for _, v := range release.Index(strings.Split(string(tags), "\n"), *index) {
+				_, _ = fmt.Fprintln(stdout, v)
+			}
+		}
 	default:
 		fs.Usage()
 		return 2

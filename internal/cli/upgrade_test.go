@@ -35,6 +35,7 @@ type releases struct {
 	srv    *httptest.Server
 	files  map[string]map[string][]byte // tag -> file -> bytes
 	latest string
+	stable []string // every release published so far, for each release's RELEASES
 	pub    string
 	priv   string
 	gets   []string
@@ -93,14 +94,20 @@ func (r *releases) publish(t *testing.T, v, body, key string) {
 	require.NoError(t, tw.Close())
 	require.NoError(t, gz.Close())
 	sum := sha256.Sum256(buf.Bytes())
+	if !strings.Contains(v, "-") {
+		r.stable = append(r.stable, v)
+	}
+	index := []byte(strings.Join(release.Index(r.stable, v), "\n") + "\n")
+	isum := sha256.Sum256(index)
 	sums := []byte(hex.EncodeToString(sum[:]) + "  " + archiveName(v) + "\n" +
-		strings.Repeat("0", 64) + "  dropshelf_" + v + "_plan9_386.tar.gz\n")
+		strings.Repeat("0", 64) + "  dropshelf_" + v + "_plan9_386.tar.gz\n" +
+		hex.EncodeToString(isum[:]) + "  RELEASES\n")
 	if key == "" {
 		key = r.priv
 	}
 	priv, err := release.ParsePrivateKey(key)
 	require.NoError(t, err)
-	r.files[v] = map[string][]byte{archiveName(v): buf.Bytes(), "SHA256SUMS": sums, "SHA256SUMS.sig": release.Sign(sums, priv)}
+	r.files[v] = map[string][]byte{archiveName(v): buf.Bytes(), "SHA256SUMS": sums, "SHA256SUMS.sig": release.Sign(sums, priv), "RELEASES": index}
 	r.latest = v
 }
 
@@ -137,34 +144,81 @@ func contents(t *testing.T, path string) string {
 	return string(b)
 }
 
-func TestUpgradeMatchesTheInstance(t *testing.T) {
+func TestUpgradeTakesTheNewestPatchOfTheInstancesLine(t *testing.T) {
 	r, e, exe := upgradeEnv(t, "v1.2.0", "v1.3.0")
 	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.3.2", script("v1.3.2"), "")
 	r.publish(t, "v1.4.0", script("v1.4.0"), "")
 	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
-	require.Contains(t, e.out.String(), "Upgraded dropshelf from v1.2.0 to v1.3.0, the instance's version.")
-	require.Equal(t, script("v1.3.0"), contents(t, exe), "the instance's version, not the newest")
+	require.Contains(t, e.out.String(), "Upgraded dropshelf from v1.2.0 to v1.3.2, the newest release in the instance's v1.3 line.")
+	require.Equal(t, script("v1.3.2"), contents(t, exe), "a CLI fix in a patch reaches a v1.3.0 instance's members; v1.4.0 does not")
 	left, err := os.ReadDir(filepath.Dir(exe))
 	require.NoError(t, err)
 	require.Len(t, left, 1, "no temporary file left beside it")
 }
 
-func TestUpgradeWhenAlreadyMatchingDoesNothing(t *testing.T) {
-	r, e, exe := upgradeEnv(t, "v1.3.0", "v1.3.0")
+func TestUpgradeWhenAlreadyNewestInTheLineDoesNothing(t *testing.T) {
+	r, e, exe := upgradeEnv(t, "v1.3.2", "v1.3.0")
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.3.2", script("v1.3.2"), "")
+	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
+	require.Contains(t, e.out.String(), "dropshelf v1.3.2 is already the newest release in the instance's v1.3 line.")
+	for _, g := range r.gets {
+		require.NotContains(t, g, ".tar.gz", "no archive downloaded")
+	}
+	require.Equal(t, script("v1.3.2"), contents(t, exe))
+}
+
+func TestUpgradeToTheInstancesOwnVersionWhenItIsTheOnlyOne(t *testing.T) {
+	r, e, exe := upgradeEnv(t, "v1.2.0", "v1.3.0")
 	r.publish(t, "v1.3.0", script("v1.3.0"), "")
 	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
-	require.Contains(t, e.out.String(), "already the instance's version")
-	require.Empty(t, r.gets, "nothing downloaded")
+	require.Contains(t, e.out.String(), "to v1.3.0, the instance's version.")
 	require.Equal(t, script("v1.3.0"), contents(t, exe))
 }
 
-func TestUpgradeCheckReportsAndChangesNothing(t *testing.T) {
+// A patch backported to an older line after a newer minor shipped is the latest upload, but not the
+// newest release: --latest reads the list, not the upload order.
+func TestLatestIsTheHighestReleaseNotTheLastPublished(t *testing.T) {
 	r, e, exe := upgradeEnv(t, "v1.2.0", "v1.3.0")
 	r.publish(t, "v1.3.0", script("v1.3.0"), "")
-	require.Equal(t, ExitFailure, e.run("upgrade", "--check"))
-	require.Contains(t, e.out.String(), "v1.3.0 is available")
+	r.publish(t, "v1.4.0", script("v1.4.0"), "")
+	r.publish(t, "v1.3.5", script("v1.3.5"), "")
+	require.Equal(t, ExitOK, e.run("upgrade", "--latest"), e.err.String())
+	require.Equal(t, script("v1.4.0"), contents(t, exe))
+}
+
+func TestUpgradeWithNoInstanceTakesTheNewestRelease(t *testing.T) {
+	r := newReleases(t)
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.4.0", script("v1.4.0"), "")
+	e := newTEnv(t)
+	e.vars["DROPSHELF_DOWNLOAD_URL"] = r.srv.URL
+	exe := installed(t, e, "v1.2.0", filepath.Join(t.TempDir(), "bin"))
+	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
+	require.Contains(t, e.out.String(), "to v1.4.0, the newest release.")
+	require.Equal(t, script("v1.4.0"), contents(t, exe))
+}
+
+func TestATamperedReleaseListIsRefused(t *testing.T) {
+	r, e, exe := upgradeEnv(t, "v1.2.0", "v1.3.0")
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.files["v1.3.0"]["RELEASES"] = []byte("v1.3.0\nv1.3.9\n")
+	require.Equal(t, ExitFailure, e.run("upgrade"))
+	require.Contains(t, e.err.String(), "RELEASES does not match SHA256SUMS")
 	require.Equal(t, script("v1.2.0"), contents(t, exe))
-	require.Empty(t, r.gets)
+}
+
+func TestUpgradeCheckReportsAndChangesNothing(t *testing.T) {
+	r, e, exe := upgradeEnv(t, "v1.3.0", "v1.3.0")
+	r.publish(t, "v1.3.0", script("v1.3.0"), "")
+	r.publish(t, "v1.3.1", script("v1.3.1"), "")
+	require.Equal(t, ExitFailure, e.run("upgrade", "--check"))
+	require.Contains(t, e.out.String(), "dropshelf v1.3.1 is available (the newest release in the instance's v1.3 line)")
+	require.Equal(t, script("v1.3.0"), contents(t, exe))
+	for _, g := range r.gets {
+		require.NotContains(t, g, ".tar.gz", "no archive downloaded")
+	}
 }
 
 func TestUpgradeLatestAndTo(t *testing.T) {
@@ -249,11 +303,4 @@ func TestABuildThatTrustsNoKeyRefuses(t *testing.T) {
 	require.Equal(t, ExitFailure, e.run("upgrade"))
 	require.Contains(t, e.err.String(), "trusts no release signing key")
 	require.Equal(t, script("v1.2.0"), contents(t, exe))
-}
-
-func TestUpgradeWithNoInstanceNeedsATarget(t *testing.T) {
-	e := newTEnv(t)
-	installed(t, e, "v1.2.0", filepath.Join(t.TempDir(), "bin"))
-	require.Equal(t, ExitUsage, e.run("upgrade"))
-	require.Contains(t, e.err.String(), "--latest")
 }

@@ -17,8 +17,8 @@ name: release
 # hand on the same tagged checkout produce the same name for the same commit: v0.1.0 stays v0.1.0
 # rather than becoming 0.1.0 in one place and v0.1.0 in the other.
 #
-# Only a release moves latest. Spec 13.1 has that tag track the newest release, and a pre-release is
-# not one: v0.1.0-rc.1 published as latest offers a candidate to everyone who pulls the default tag,
+# Only the newest release moves latest. Spec 13.1 has that tag track the newest release: a patch to
+# an older line, shipped after a newer minor, is not it, and a pre-release is not one at all: v0.1.0-rc.1 published as latest offers a candidate to everyone who pulls the default tag,
 # and a candidate tagged after a stable release would replace that stable image. The trigger stays
 # broad, on every v* tag, because a candidate does need building and publishing under its own name;
 # what the step below decides is the extra tag alone. This is load-bearing rather than tidy: the
@@ -41,7 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
+      # The tags, so the step below can tell the newest release from a patch to an older line.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       # Nothing is emulated by today's Dockerfile: both build stages run on the build platform and
       # the final stage only copies a binary in. QEMU is registered anyway, so a RUN added to that
       # last stage later produces a slow build rather than an exec format error.
@@ -67,11 +70,18 @@ jobs:
       # and publishes its own version tag alone. The expression language has no regular expressions
       # over ref_name, which is why this is a shell step, in the style of the lowercase-owner step
       # above.
-      - name: only a release moves latest
+      #
+      # Nor does a patch to an older line: v1.3.5 released after v1.4.0 is a release, but :latest
+      # stays on v1.4.0. Only the highest release tag moves it (docs/versioning.md, backports).
+      - name: only the newest release moves latest
         run: |
-          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+          highest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)"
+          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' && [ "$VERSION" = "$highest" ]; then
             echo "IMAGE_EXTRA_TAGS=latest" >> "$GITHUB_ENV"
-            echo "$VERSION is a release, so it publishes :latest as well"
+            echo "$VERSION is the newest release, so it publishes :latest as well"
+          elif printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "IMAGE_EXTRA_TAGS=" >> "$GITHUB_ENV"
+            echo "$VERSION is a patch to an older line ($highest is newer), so it leaves :latest where it is"
           else
             echo "IMAGE_EXTRA_TAGS=" >> "$GITHUB_ENV"
             echo "$VERSION is a pre-release, so it publishes that tag alone and leaves :latest where it is"
@@ -171,8 +181,8 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
 
-  # The dropshelf CLI, attached to the tag's GitHub release: an archive per platform, SHA256SUMS and
-  # its signature SHA256SUMS.sig,
+  # The dropshelf CLI, attached to the tag's GitHub release: an archive per platform, RELEASES (every
+  # released version, which dropshelf upgrade reads), SHA256SUMS and its signature SHA256SUMS.sig,
   # built by make cli-dist, the same target a person runs by hand, so the platforms and the build
   # flags have one definition. The CLI carries the same version as the image, from the same tag:
   # they are released together, and the CLI of an instance's version is the one tested against it.
@@ -205,12 +215,20 @@ jobs:
         run: go run ./internal/release/releasesign -verify dist/cli/SHA256SUMS
       - name: attach the CLI to the release
         run: |
+          # A pre-release is marked so. A release is GitHub's latest only when it is the highest release
+          # tag: a patch backported to an older line after a newer minor shipped must not become the
+          # release that <base>/latest/download/RELEASES is read from.
           prerelease=--prerelease
-          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then prerelease=; fi
+          latest=--latest=false
+          if printf '%s' "$VERSION" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            prerelease=
+            highest="$(git tag --list 'v*' | go run ./internal/release/releasesign -index "$VERSION" | tail -n 1)"
+            if [ "$highest" = "$VERSION" ]; then latest=--latest; fi
+          fi
           if gh release view "$VERSION" > /dev/null 2>&1; then
             gh release upload "$VERSION" dist/cli/* --clobber
           else
-            gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" --generate-notes $prerelease
+            gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" --generate-notes $prerelease $latest
           fi
           # A release that changes nothing the CLI is built from says so, so a person or a package
           # maintainer can skip its CLI knowingly. The paths are the CLI's code, the packages it
@@ -232,10 +250,10 @@ jobs:
       - name: the release carries every archive, and each matches SHA256SUMS
         run: |
           mkdir published
-          gh release download "$VERSION" --dir published --pattern 'dropshelf_*' --pattern 'SHA256SUMS*'
+          gh release download "$VERSION" --dir published --pattern 'dropshelf_*' --pattern 'SHA256SUMS*' --pattern RELEASES
           go run ./internal/release/releasesign -verify published/SHA256SUMS
           cd published && sha256sum -c SHA256SUMS
-          set -- dropshelf_*
+          set -- dropshelf_* RELEASES
           test "$#" -eq "$(wc -l < SHA256SUMS)"
         env:
           VERSION: ${{ github.ref_name }}

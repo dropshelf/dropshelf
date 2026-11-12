@@ -121,8 +121,10 @@ build:
 
 # The CLI as a release ships it, for every platform below: stripped, with paths trimmed, stamped with
 # VERSION and COMMIT like the image. Each archive holds the binary and the licence in a folder named
-# dropshelf_<version>_<os>_<arch>, a zip for Windows and a tar.gz elsewhere, and SHA256SUMS lists
-# them all. Each is put together under dist/cli/.stage, the one folder the recipe removes. The
+# dropshelf_<version>_<os>_<arch>, a zip for Windows and a tar.gz elsewhere. RELEASES lists every
+# released version among the tags, which dropshelf upgrade reads to find the newest patch of the
+# instance's line, and SHA256SUMS lists them all. Each archive is put together under dist/cli/.stage,
+# the one folder the recipe removes. The
 # release workflow attaches dist/cli/ to the tag's release; a person can run it by hand too.
 CLI_PLATFORMS := darwin/arm64 darwin/amd64 linux/amd64 linux/arm64 windows/amd64
 cli-dist:
@@ -139,7 +141,8 @@ cli-dist:
 		else tar -C dist/cli/.stage -czf dist/cli/$$name.tar.gz $$name; fi; \
 	done
 	rm -rf dist/cli/.stage
-	cd dist/cli && shasum -a 256 dropshelf_* > SHA256SUMS && cat SHA256SUMS
+	git tag --list 'v*' 2> /dev/null | $(GO) run ./internal/release/releasesign -index "$(VERSION)" > dist/cli/RELEASES
+	cd dist/cli && shasum -a 256 dropshelf_* RELEASES > SHA256SUMS && cat SHA256SUMS
 	@if [ -n "$$DROPSHELF_RELEASE_SIGNING_KEY" ]; then \
 		$(GO) run ./internal/release/releasesign -sign dist/cli/SHA256SUMS && echo "signed: dist/cli/SHA256SUMS.sig"; \
 	else echo "DROPSHELF_RELEASE_SIGNING_KEY is unset, so SHA256SUMS is not signed and dropshelf upgrade would refuse it"; fi

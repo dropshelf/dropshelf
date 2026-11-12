@@ -25,14 +25,15 @@ import (
 )
 
 // dropshelf upgrade (versioning addendum): replaces this binary with a released one, by default the
-// version the instance runs, since the CLI and the server are released together and tested as a pair.
+// newest release in the instance's minor line, since the CLI and the server are released together,
+// tested as a pair, and a patch never breaks the API (docs/versioning.md).
 // Nothing is replaced until the download has been checked three ways: SHA256SUMS is signed by a key
 // compiled into this CLI (package release), the archive matches SHA256SUMS, and the new binary runs
 // and reports the version asked for. The new binary is written beside the old one and renamed over
 // it, so an interrupted upgrade leaves the old one working.
 
 func init() {
-	commands["upgrade"] = command{(*app).upgrade, "replace this CLI with the instance's version: upgrade [--to vX.Y.Z | --latest] [--check] [--yes]"}
+	commands["upgrade"] = command{(*app).upgrade, "install the newest release of the instance's line: upgrade [--to vX.Y.Z | --latest] [--check] [--yes]"}
 }
 
 const (
@@ -47,7 +48,7 @@ const (
 func (a *app) upgrade(args []string) error {
 	fs := a.flags("upgrade")
 	to := fs.String("to", "", "a released version to install instead of the instance's")
-	latest := fs.Bool("latest", false, "the newest release instead of the instance's version")
+	latest := fs.Bool("latest", false, "the newest release instead of the newest in the instance's line")
 	check := fs.Bool("check", false, "only say whether another version would be installed; exits 1 when one would")
 	yes := fs.Bool("yes", false, "install an older version without asking")
 	if _, err := parse(fs, args); err != nil {
@@ -60,9 +61,9 @@ func (a *app) upgrade(args []string) error {
 		return a.out(map[string]any{"upgraded": false, "reason": "ci"},
 			"In CI, dropshelf upgrade does nothing: pin the CLI's version in the job instead, so a run is repeatable.")
 	}
-	base := strings.TrimRight(a.env.Getenv("DROPSHELF_DOWNLOAD_URL"), "/")
-	if base == "" {
-		base = defaultDownloadURL
+	base := a.downloadBase()
+	if len(release.TrustedKeys) == 0 {
+		return failure("this build trusts no release signing key, so it cannot check a download: install a release from %s", base)
 	}
 
 	target, why, err := a.upgradeTarget(base, *to, *latest)
@@ -103,10 +104,6 @@ func (a *app) upgrade(args []string) error {
 			return a.out(map[string]any{"current": current, "target": target, "upgraded": false}, "Nothing was changed.")
 		}
 	}
-	if len(release.TrustedKeys) == 0 {
-		return failure("this build trusts no release signing key, so it cannot check a download: install %s from %s/tag/%s", target, base, target)
-	}
-
 	binary, err := a.fetchRelease(base, target)
 	if err != nil {
 		return err
@@ -132,22 +129,33 @@ func parenthesised(s string) string {
 	return " (" + s + ")"
 }
 
-// upgradeTarget is the version to install and why it is that one: --to, the newest release, or the
-// instance's version.
+// upgradeTarget is the version to install and why it is that one: --to; the newest release; or, by
+// default, the newest release in the instance's minor line. A patch never breaks the API, so the
+// newest patch of the instance's line is the CLI tested against it, and a CLI fix shipped in a patch
+// reaches members whose instance has not moved. With no instance, the newest release.
 func (a *app) upgradeTarget(base, to string, latest bool) (string, string, error) {
-	switch {
-	case to != "":
+	if to != "" {
 		if _, ok := compat.Parse(to); !ok {
 			return "", "", usage("--to takes a released version such as v1.2.3, not %q", to)
 		}
 		return to, "", nil
-	case latest:
-		v, err := a.latestRelease(base)
-		return v, "the newest release", err
+	}
+	index, err := a.releaseIndex(base)
+	if err != nil {
+		return "", "", err
+	}
+	newest := func() (string, string, error) {
+		if len(index) == 0 {
+			return "", "", errors.New("the release list names no release")
+		}
+		return index[len(index)-1], "the newest release", nil
+	}
+	if latest {
+		return newest()
 	}
 	instance, err := a.instanceURL()
 	if err != nil {
-		return "", "", usage("no instance to match: dropshelf login <instance> names one, or pass --to vX.Y.Z or --latest")
+		return newest()
 	}
 	c, _, err := a.client()
 	if err == nil {
@@ -160,33 +168,76 @@ func (a *app) upgradeTarget(base, to string, latest bool) (string, string, error
 	if server == "" {
 		return "", "", fmt.Errorf("could not read %s's version: %w", instance, err)
 	}
-	if _, ok := compat.Parse(server); !ok {
+	sv, ok := compat.Parse(server)
+	if !ok {
 		return "", "", usage("%s runs %s, which no release made: pass --to vX.Y.Z or --latest", instance, server)
 	}
-	return server, "the instance's version", nil
+	best := newestInLine(index, sv)
+	if best == "" || best == server {
+		// A pre-release instance, or a line the list does not hold: its own version.
+		return server, "the instance's version", nil
+	}
+	return best, fmt.Sprintf("the newest release in the instance's v%d.%d line", sv.Major, sv.Minor), nil
 }
 
-// latestRelease reads the newest release's version from the archive names its SHA256SUMS lists.
-func (a *app) latestRelease(base string) (string, error) {
-	sums, err := a.fetch(base + "/latest/download/SHA256SUMS")
-	if err != nil {
-		return "", fmt.Errorf("the newest release: %w", err)
+// newestInLine is the newest of index in line's major and minor, or "" when it holds none.
+func newestInLine(index []string, line compat.Version) string {
+	best, bestV := "", compat.Version{}
+	for _, s := range index {
+		v, _ := compat.Parse(s)
+		if v.Major == line.Major && v.Minor == line.Minor && (best == "" || bestV.Less(v)) {
+			best, bestV = s, v
+		}
 	}
+	return best
+}
+
+// downloadBase is where releases are fetched from: DROPSHELF_DOWNLOAD_URL, or the project's releases.
+func (a *app) downloadBase() string {
+	if b := strings.TrimRight(a.env.Getenv("DROPSHELF_DOWNLOAD_URL"), "/"); b != "" {
+		return b
+	}
+	return defaultDownloadURL
+}
+
+// releaseIndex is every released version, oldest first, from the newest release's RELEASES, checked
+// against that release's signed SHA256SUMS.
+func (a *app) releaseIndex(base string) ([]string, error) { return a.releaseIndexCtx(a.ctx, base) }
+
+func (a *app) releaseIndexCtx(ctx context.Context, base string) ([]string, error) {
+	dir := base + "/latest/download/"
+	sums, err := a.fetchCtx(ctx, dir+"SHA256SUMS")
+	if err != nil {
+		return nil, fmt.Errorf("the release list: %w", err)
+	}
+	sig, err := a.fetchCtx(ctx, dir+"SHA256SUMS.sig")
+	if err != nil {
+		return nil, fmt.Errorf("the release list has no signature: %w", err)
+	}
+	if err := release.Verify(sums, sig, release.TrustedKeys); err != nil {
+		return nil, failure("the release list: %v; nothing was replaced", err)
+	}
+	list, err := a.fetchCtx(ctx, dir+"RELEASES")
+	if err != nil {
+		return nil, fmt.Errorf("the release list: %w", err)
+	}
+	if !listed(sums, "RELEASES", list) {
+		return nil, failure("RELEASES does not match SHA256SUMS; nothing was replaced (a release published meanwhile can cause this: try again)")
+	}
+	return release.ParseIndex(list), nil
+}
+
+// listed says sums names file with body's SHA-256.
+func listed(sums []byte, file string, body []byte) bool {
+	sum := sha256.Sum256(body)
+	want := hex.EncodeToString(sum[:])
 	sc := bufio.NewScanner(bytes.NewReader(sums))
 	for sc.Scan() {
-		f := strings.Fields(sc.Text())
-		if len(f) != 2 {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(f[1], "dropshelf_"); ok {
-			if v, _, ok := strings.Cut(rest, "_"); ok {
-				if _, ok := compat.Parse(v); ok {
-					return v, nil
-				}
-			}
+		if f := strings.Fields(sc.Text()); len(f) == 2 && f[1] == file {
+			return f[0] == want
 		}
 	}
-	return "", errors.New("the newest release's SHA256SUMS names no dropshelf archive")
+	return false
 }
 
 // fetchRelease downloads version's archive for this platform, checks it, and answers the binary in it.
@@ -209,21 +260,14 @@ func (a *app) fetchRelease(base, version string) ([]byte, error) {
 	}
 	name := fmt.Sprintf("dropshelf_%s_%s_%s", version, runtime.GOOS, runtime.GOARCH)
 	archive := name + "." + ext
-	want := ""
-	sc := bufio.NewScanner(bytes.NewReader(sums))
-	for sc.Scan() {
-		if f := strings.Fields(sc.Text()); len(f) == 2 && f[1] == archive {
-			want = f[0]
-		}
-	}
-	if want == "" {
+	if !bytes.Contains(sums, []byte("  "+archive+"\n")) {
 		return nil, failure("the %s release has no archive for %s/%s", version, runtime.GOOS, runtime.GOARCH)
 	}
 	body, err := a.fetch(dir + archive)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", archive, err)
 	}
-	if sum := sha256.Sum256(body); hex.EncodeToString(sum[:]) != want {
+	if !listed(sums, archive, body) {
 		return nil, failure("%s does not match SHA256SUMS; nothing was replaced", archive)
 	}
 	bin := "dropshelf"
@@ -234,8 +278,10 @@ func (a *app) fetchRelease(base, version string) ([]byte, error) {
 }
 
 // fetch is one GET, of at most maxDownloadBytes. No credential is sent: a release is public.
-func (a *app) fetch(url string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(a.ctx, http.MethodGet, url, nil)
+func (a *app) fetch(url string) ([]byte, error) { return a.fetchCtx(a.ctx, url) }
+
+func (a *app) fetchCtx(ctx context.Context, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
