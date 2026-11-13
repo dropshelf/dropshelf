@@ -341,3 +341,31 @@ func TestSkillsUnderSudoWriteNothing(t *testing.T) {
 	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
 	require.Equal(t, stateNone, got)
 }
+
+// removeCopy removes only a copy a CLI made: nothing when there is none, and never a folder without
+// its marker or one reached through a symlink.
+func TestRemoveCopyLeavesWhatIsNotItsOwn(t *testing.T) {
+	_, a, home := skillEnv(t)
+	absent := filepath.Join(home, ".claude", "skills")
+	require.NoError(t, a.removeCopy(absent))
+
+	foreign := filepath.Join(t.TempDir(), "skills")
+	placeCopy(t, foreign, []byte("someone else's"), "", nil)
+	require.NoError(t, a.removeCopy(foreign))
+	_, err := os.Stat(filepath.Join(foreign, "dropshelf-cli", "SKILL.md"))
+	require.NoError(t, err, "a folder without the marker stays")
+
+	linked := mkdir(t, t.TempDir(), "skills")
+	target := t.TempDir()
+	require.NoError(t, (&app{env: a.env}).writeCopy(target))
+	require.NoError(t, os.Symlink(filepath.Join(target, "dropshelf-cli"), filepath.Join(linked, "dropshelf-cli")))
+	require.NoError(t, a.removeCopy(linked))
+	_, err = os.Stat(filepath.Join(target, "dropshelf-cli", "SKILL.md"))
+	require.NoError(t, err, "nothing is removed through a symlink")
+
+	own := filepath.Join(t.TempDir(), "skills")
+	require.NoError(t, a.writeCopy(own))
+	require.NoError(t, a.removeCopy(own))
+	_, err = os.Stat(filepath.Join(own, "dropshelf-cli"))
+	require.True(t, os.IsNotExist(err))
+}
