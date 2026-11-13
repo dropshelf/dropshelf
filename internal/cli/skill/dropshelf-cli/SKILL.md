@@ -44,9 +44,10 @@ what. Then:
 
 1. `dropshelf pull` brings the published changes into the folder. When a file changed on both sides
    it writes nothing, lists those files and exits 4.
-2. Settle each listed file with `dropshelf pull --theirs <path>` (take the published one) or
-   `dropshelf pull --mine <path>` (keep yours). Never pick for the person when the choice is not clear:
-   show both and ask.
+2. Decide every listed file, then settle them all in one `dropshelf pull`, naming each file with
+   `--theirs <path>` (take the published one) or `--mine <path>` (keep yours), for example
+   `dropshelf pull --theirs index.html --mine data.js`. A pull that leaves any of them undecided
+   writes nothing. Never pick for the person when the choice is not clear: show both and ask.
 3. Look at the result, then `dropshelf push --publish`.
 
 Never use `--force` to get past a refusal unless the person asked for it after seeing what it

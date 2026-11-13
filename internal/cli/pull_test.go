@@ -224,3 +224,21 @@ func TestThenPushPublishKeepsBothWritersFiles(t *testing.T) {
 	require.Equal(t, "c2", string(live.Files["chart.js"]))
 	_ = strings.Contains
 }
+
+// Two files changed on both sides: a pull naming only one of them still writes nothing, so every
+// decision goes in one pull, each file named with --theirs or --mine (the skills teach this).
+func TestPullSettlesSeveralConflictsInOneRun(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one", "data.js": "d1"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one", "data.js": "d1"})
+	s.AddVersion("site", v1.ID, clitest.Bob, "Both", map[string]string{"index.html": "theirs", "data.js": "d2"}, true)
+	write(t, e.dir, map[string]string{"index.html": "mine", "data.js": "mine"})
+
+	require.Equal(t, ExitConflict, e.run("pull", "--theirs", "index.html"))
+	require.Equal(t, "mine", read(t, e.dir, "index.html"), "one decision of two writes nothing")
+	require.Equal(t, ExitOK, e.run("pull", "--theirs", "index.html", "--mine", "data.js"), e.err.String())
+	require.Equal(t, "theirs", read(t, e.dir, "index.html"))
+	require.Equal(t, "mine", read(t, e.dir, "data.js"))
+}

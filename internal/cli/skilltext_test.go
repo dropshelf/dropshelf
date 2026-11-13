@@ -93,3 +93,13 @@ func TestTheSkillsFrontmatter(t *testing.T) {
 	require.NotContains(t, desc, ">")
 	require.NotContains(t, s, "—")
 }
+
+// Both skills teach settling conflicts in one pull: one pull per file never finishes when two files
+// conflict (TestPullSettlesSeveralConflictsInOneRun).
+func TestTheSkillsSettleConflictsInOnePull(t *testing.T) {
+	mcp, err := os.ReadFile("../../skills/dropshelf/SKILL.md")
+	require.NoError(t, err)
+	for where, text := range map[string]string{"the CLI skill": string(skillMD), "the MCP skill": string(mcp)} {
+		require.Contains(t, text, "in one `dropshelf pull`", where)
+	}
+}

@@ -152,6 +152,31 @@ func TestCopyStates(t *testing.T) {
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(f, "dropshelf-cli")))
 	got, _ := a.copyState(f)
 	require.Equal(t, stateNotOurs, got, "a symlinked dropshelf-cli")
+
+	// A marker that lost its checksum: the embedded skill's bytes are still current, other bytes are
+	// not this CLI's to judge.
+	f = filepath.Join(t.TempDir(), "skills")
+	placeCopy(t, f, skillMD, "", nil)
+	require.NoError(t, os.WriteFile(filepath.Join(f, "dropshelf-cli", ".dropshelf.json"), []byte(`{"version":"v0.1.0"}`), 0o644))
+	got, _ = a.copyState(f)
+	require.Equal(t, stateCurrent, got, "the right bytes with a marker missing its checksum")
+	require.NoError(t, os.WriteFile(filepath.Join(f, "dropshelf-cli", "SKILL.md"), old, 0o644))
+	got, _ = a.copyState(f)
+	require.Equal(t, stateNotOurs, got, "other bytes with a marker missing its checksum")
+}
+
+// writeCopy's marker names this CLI and the checksum of what it wrote.
+func TestWriteCopyMarksItsVersionAndChecksum(t *testing.T) {
+	_, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	require.NoError(t, a.writeCopy(folder))
+	b, err := os.ReadFile(filepath.Join(folder, "dropshelf-cli", ".dropshelf.json"))
+	require.NoError(t, err)
+	var m struct{ Version, SHA256 string }
+	require.NoError(t, json.Unmarshal(b, &m))
+	sum := sha256.Sum256(skillMD)
+	require.Equal(t, "v9.9.9", m.Version)
+	require.Equal(t, hex.EncodeToString(sum[:]), m.SHA256)
 }
 
 func TestWriteCopyNeverWritesThroughASymlink(t *testing.T) {
