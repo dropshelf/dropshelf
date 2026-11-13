@@ -12,12 +12,19 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/dropshelf/dropshelf/internal/auth"
+	"github.com/dropshelf/dropshelf/internal/pagetheme"
 )
 
 //go:embed templates/*.html
 var templateFS embed.FS
 
-var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
+// pages are the sign-in pages, with the theme and brand they share with the CLI's loopback page.
+var pages = func() *template.Template {
+	t := template.Must(template.ParseFS(templateFS, "templates/*.html"))
+	template.Must(t.New("theme").Parse(pagetheme.Style))
+	template.Must(t.New("brand").Parse(pagetheme.Brand))
+	return t
+}()
 
 // authRequest is the consent form's validated request, sealed into the form so the POST needs no
 // server-side state. It is bound to the member it was rendered for.

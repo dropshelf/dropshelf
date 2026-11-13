@@ -1,8 +1,14 @@
-{{/* The sign-in pages' look, shared by consent.html and error.html: the dashboard's design system
-(web/src/index.css) in its role tokens, light and dark, with the logo drawn inline. The pages' policy
-loads nothing, so everything is here: the dark theme follows the system, and the type is Instrument
-Sans where it is installed and the system's sans otherwise. */}}
-{{define "theme"}}<style>
+// Package pagetheme is the look of the few pages served outside the dashboard: the instance's
+// sign-in consent and error pages, and the page the CLI's loopback shows when a sign-in comes back.
+// It is the dashboard's design system (web/src/index.css) in its role tokens, light and dark, with
+// the logo drawn inline. Those pages load nothing (the instance's policy allows inline styles and
+// nothing else), so everything is here: the dark theme follows the system, and the type is
+// Instrument Sans where it is installed and the system's sans otherwise. It imports nothing, so the
+// CLI can carry it.
+package pagetheme
+
+// Style is the <style> element, for a page's head.
+const Style = `<style>
   :root {
     color-scheme: light;
     --background: #F8FAFC; --foreground: #0F172A; --card: #FFFFFF; --muted-foreground: #475569;
@@ -56,13 +62,14 @@ Sans where it is installed and the system's sans otherwise. */}}
   .btn.secondary:hover { background: var(--pressed); border-color: var(--input); }
   .btn:focus-visible, a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
   @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
-</style>{{end}}
+</style>`
 
-{{define "brand"}}<div class="brand">
+// Brand is the logo and the wordmark, for the top of a page's main.
+const Brand = `<div class="brand">
   <svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28">
     <rect x="2" y="2" width="20" height="20" rx="6" fill="var(--logo-tile)"/>
     <path d="M7.5 16h9" stroke="var(--logo-shelf)" stroke-width="2" stroke-linecap="round"/>
     <circle cx="12" cy="10.5" r="3" fill="var(--logo-drop)"/>
   </svg>
   <span class="wordmark">dropshelf</span>
-</div>{{end}}
+</div>`

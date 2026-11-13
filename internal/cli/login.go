@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/client"
+	"github.com/dropshelf/dropshelf/internal/pagetheme"
 )
 
 // loginTimeout is how long login waits for the browser to come back; a variable for tests.
@@ -153,11 +154,7 @@ func (a *app) browserLogin(instance string) (*Credentials, error) {
 			res.code = q.Get("code")
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		msg := "You can close this tab; the terminal finishes signing in."
-		if res.err != nil {
-			msg = "The sign-in did not complete: " + res.err.Error()
-		}
-		_, _ = fmt.Fprintf(w, "<!doctype html><title>dropshelf</title><p>%s</p>", html.EscapeString(msg))
+		_, _ = io.WriteString(w, callbackPage(res.err))
 		select {
 		case done <- res:
 		default:
@@ -245,4 +242,32 @@ func (a *app) whoami(args []string) error {
 	}
 	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
 		fmt.Sprintf("%s on %s", who(me), instance))
+}
+
+// callbackPage is what the browser shows when the sign-in comes back to the loopback: the terminal
+// takes it from there, or err says why it stopped. It wears the instance's sign-in pages' theme.
+func callbackPage(err error) string {
+	title, body := "Back to the terminal", `<p class="muted">You can close this tab; the terminal finishes signing in.</p>`
+	if err != nil {
+		title, body = "Sign-in stopped", `<p class="note">`+html.EscapeString(err.Error())+`</p>`
+	}
+	return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>` + title + ` - dropshelf</title>
+` + pagetheme.Style + `
+</head>
+<body>
+<main>
+` + pagetheme.Brand + `
+<div class="card">
+<h1>` + title + `</h1>
+` + body + `
+</div>
+</main>
+</body>
+</html>
+`
 }
