@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -123,10 +125,33 @@ func agentNames(ids []string) string {
 
 // askYesNo asks a question on stderr and reads one line: an empty line or y/yes is yes, anything else
 // no. End of input with nothing typed is no answer at all, which a caller must not take as yes.
+//
+// Ctrl-C (the run's context ending) is no answer too: the read goes on in the background, and the
+// question returns at once rather than waiting for an Enter that would read as yes.
 func (a *app) askYesNo(question string) (yes, answered bool) {
 	_, _ = fmt.Fprint(a.env.Stderr, question)
-	line, err := a.input().ReadString('\n')
-	if err != nil && line == "" {
+	type reply struct {
+		line string
+		err  error
+	}
+	got := make(chan reply, 1)
+	go func() {
+		line, err := a.input().ReadString('\n')
+		got <- reply{line, err}
+	}()
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var line string
+	select {
+	case r := <-got:
+		if r.err != nil && r.line == "" {
+			_, _ = fmt.Fprintln(a.env.Stderr)
+			return false, false
+		}
+		line = r.line
+	case <-ctx.Done():
 		_, _ = fmt.Fprintln(a.env.Stderr)
 		return false, false
 	}
@@ -291,7 +316,11 @@ func (a *app) skillsRemove(args []string) error {
 	}
 	var names []string
 	for _, t := range ours {
-		names = append(names, t.Agents...)
+		for _, id := range a.readersOf(t.Folder, t.Agents) {
+			if !slices.Contains(names, id) {
+				names = append(names, id)
+			}
+		}
 	}
 	if !yes {
 		if !a.env.IsTerminal {
@@ -306,8 +335,9 @@ func (a *app) skillsRemove(args []string) error {
 		if err := a.removeCopy(t.Folder); err != nil {
 			return err
 		}
-		removed = append(removed, skillResult{Folder: t.Folder, Agents: t.Agents, State: stateNone, Reason: "removed"})
-		a.note("Removed the dropshelf-cli skill for %s from %s.", agentNames(t.Agents), t.Folder)
+		readers := a.readersOf(t.Folder, t.Agents)
+		removed = append(removed, skillResult{Folder: t.Folder, Agents: readers, State: stateNone, Reason: "removed"})
+		a.note("Removed the dropshelf-cli skill for %s from %s.", agentNames(readers), t.Folder)
 	}
 	return a.out(map[string]any{"removed": removed}, "")
 }

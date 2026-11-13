@@ -36,11 +36,22 @@ func (a *app) loginSkills(mode string) map[string]any {
 	conf := a.readConfig()
 	var lacking []string
 	for _, x := range a.foundAgents() {
-		if slices.Contains(conf.Skills.Declined, x.ID) {
+		// An explicit yes installs for an agent the person once declined too.
+		if mode != "yes" && slices.Contains(conf.Skills.Declined, x.ID) {
 			continue
 		}
 		if st, _ := a.copyState(x.folder(a)); st == stateNone {
 			lacking = append(lacking, x.ID)
+		}
+	}
+	// The question names every found agent each copy serves: a shared folder serves a declined
+	// agent as well.
+	var readers []string
+	for _, t := range a.skillTargets(lacking) {
+		for _, id := range a.readersOf(t.Folder, t.Agents) {
+			if !slices.Contains(readers, id) {
+				readers = append(readers, id)
+			}
 		}
 	}
 	install := false
@@ -49,9 +60,9 @@ func (a *app) loginSkills(mode string) map[string]any {
 	case mode == "yes":
 		install = true
 	case !a.env.IsTerminal:
-		a.note("dropshelf skills install --yes installs the dropshelf-cli skill for %s.", agentNames(lacking))
+		a.note("dropshelf skills install --yes installs the dropshelf-cli skill for %s.", agentNames(readers))
 	default:
-		yes, answered := a.askYesNo(fmt.Sprintf("Install the dropshelf-cli skill for %s? [Y/n] ", agentNames(lacking)))
+		yes, answered := a.askYesNo(fmt.Sprintf("Install the dropshelf-cli skill for %s? [Y/n] ", agentNames(readers)))
 		switch {
 		case yes:
 			install = true
@@ -76,6 +87,15 @@ func (a *app) loginSkills(mode string) map[string]any {
 		}
 		report["installed"] = ids(installed)
 		report["skipped"] = ids(skipped)
+		// What is now installed is no longer declined.
+		if kept := slices.DeleteFunc(slices.Clone(conf.Skills.Declined), func(id string) bool {
+			return slices.Contains(ids(installed), id)
+		}); len(kept) != len(conf.Skills.Declined) {
+			conf.Skills.Declined = kept
+			if err := a.writeConfig(conf); err != nil {
+				errs = append(errs, err.Error())
+			}
+		}
 		if err != nil {
 			errs = append(errs, err.Error())
 		}

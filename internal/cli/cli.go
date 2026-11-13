@@ -374,7 +374,13 @@ func (a *app) writeConfig(c config) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".config.json.*")
+	// A config.json kept as a symlink (by a dotfile manager) is written through: its target is
+	// replaced, and the link stays.
+	path := filepath.Join(dir, "config.json")
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".config.json.*")
 	if err != nil {
 		return err
 	}
@@ -388,7 +394,7 @@ func (a *app) writeConfig(c config) error {
 		_ = os.Remove(f.Name())
 		return err
 	}
-	if err := os.Rename(f.Name(), filepath.Join(dir, "config.json")); err != nil {
+	if err := os.Rename(f.Name(), path); err != nil {
 		_ = os.Remove(f.Name())
 		return err
 	}

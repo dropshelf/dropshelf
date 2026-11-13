@@ -44,7 +44,9 @@ type tenv struct {
 func newTEnv(t *testing.T) *tenv {
 	t.Helper()
 	cfg := t.TempDir()
-	e := &tenv{t: t, vars: map[string]string{"XDG_CONFIG_HOME": cfg}, dir: t.TempDir(),
+	// A home of its own and an empty PATH: no test reads or writes the developer's agent skills.
+	home := t.TempDir()
+	e := &tenv{t: t, vars: map[string]string{"XDG_CONFIG_HOME": cfg, "HOME": home, "USERPROFILE": home}, dir: t.TempDir(), programs: map[string]bool{},
 		creds: &FileStore{Path: filepath.Join(cfg, "dropshelf", "credentials.json")}, now: time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)}
 	// The browser follows the authorization server's redirect to the CLI's loopback callback.
 	e.browser = func(u string) error {

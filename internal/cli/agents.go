@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"github.com/dropshelf/dropshelf/internal/compat"
 )
@@ -194,6 +196,13 @@ func (a *app) copyState(folder string) (skillState, string) {
 	}
 	body, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if errors.Is(err, os.ErrNotExist) {
+		// A folder with anything in it but the CLI's own files is someone else's.
+		entries, _ := os.ReadDir(dir)
+		for _, en := range entries {
+			if en.Name() != markerFile && !strings.HasPrefix(en.Name(), ".SKILL.md.") && !strings.HasPrefix(en.Name(), "."+markerFile+".") {
+				return stateNotOurs, ""
+			}
+		}
 		return stateNone, ""
 	}
 	var m marker
@@ -211,7 +220,11 @@ func (a *app) copyState(folder string) (skillState, string) {
 	}
 	theirs, ok1 := compat.Parse(m.Version)
 	mine, ok2 := compat.Parse(a.env.Version)
-	if ok1 && ok2 && mine.Less(theirs) {
+	switch {
+	case ok1 && ok2 && mine.Less(theirs):
+		return stateNewer, m.Version
+	case ok1 && !ok2:
+		// A development build does not judge a released CLI's copy older: it leaves it, as a newer one.
 		return stateNewer, m.Version
 	}
 	return stateOlder, m.Version
@@ -260,13 +273,34 @@ func writeAtomically(path string, body []byte) error {
 	return nil
 }
 
-// removeCopy removes <folder>/dropshelf-cli when it is the CLI's own: any state but none and not
-// ours.
+// removeCopy removes the CLI's own copy from <folder>/dropshelf-cli: its two files, then the folder
+// if nothing else is left in it. Anything a person put there stays.
 func (a *app) removeCopy(folder string) error {
 	if st, _ := a.copyState(folder); st == stateNone || st == stateNotOurs {
 		return nil
 	}
-	return os.RemoveAll(filepath.Join(folder, skillName))
+	dir := filepath.Join(folder, skillName)
+	for _, f := range []string{"SKILL.md", markerFile} {
+		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	_ = os.Remove(dir) // only when empty
+	return nil
+}
+
+// readersOf are the agents that read the copy in folder: those it was chosen for, and every agent
+// found on this machine whose skills folder is the same folder. Removing or writing the copy is
+// removing or writing it for all of them.
+func (a *app) readersOf(folder string, chosen []string) []string {
+	key := resolved(folder)
+	var out []string
+	for _, x := range agents {
+		if slices.Contains(chosen, x.ID) || (resolved(x.folder(a)) == key && x.found(a)) {
+			out = append(out, x.ID)
+		}
+	}
+	return out
 }
 
 // sudoed says the CLI runs as root on someone else's behalf (sudo, or root in a home another user
