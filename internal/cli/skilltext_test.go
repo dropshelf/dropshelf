@@ -91,7 +91,7 @@ func TestTheSkillsFrontmatter(t *testing.T) {
 	require.Less(t, len(desc), 1024)
 	require.NotContains(t, desc, "<")
 	require.NotContains(t, desc, ">")
-	require.NotContains(t, s, "—")
+	require.NotContains(t, s, "\u2014")
 }
 
 // Both skills teach settling conflicts in one pull: one pull per file never finishes when two files
