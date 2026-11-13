@@ -138,3 +138,14 @@ func TestStartGuideSendsAWindowsTokenLoginToATerminalThatHidesIt(t *testing.T) {
 		require.Contains(t, startGuide(t, "v1.4.2", oauth), "PowerShell or Windows Terminal, not Git Bash", oauth)
 	}
 }
+
+// After signing in, the agent installs the CLI's skill for itself and reads it now, since a skill
+// installed mid-session is often loaded only in the next (CLI skills design).
+func TestStartGuideInstallsTheCLISkill(t *testing.T) {
+	g := startGuide(t, "v1.4.2", true)
+	require.Contains(t, g, "dropshelf skills install --yes --agent")
+	for _, id := range []string{"claude-code", "codex", "cursor", "opencode"} {
+		require.Contains(t, g, id)
+	}
+	require.Contains(t, g, "dropshelf skills show")
+}

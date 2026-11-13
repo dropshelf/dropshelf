@@ -157,7 +157,24 @@ dropshelf whoami --instance {{.BaseURL}}
 
 It names the member and {{.BaseURL}}. If it does, tell the member dropshelf is set up.
 
-## 7. Next
+## 7. Install the CLI's skill for yourself
+
+The CLI carries a skill, `dropshelf-cli`, that teaches you how to work on drops with it. Install it
+for the agent you are, naming yourself as one of `claude-code`, `codex`, `cursor` or `opencode`:
+
+```
+dropshelf skills install --yes --agent <you>
+```
+
+A skill installed mid-session is often only loaded in the next one, so also read it now:
+
+```
+dropshelf skills show
+```
+
+If you are another agent, skip the install and read `dropshelf skills show`.
+
+## 8. Next
 
 To learn how to use it, read `dropshelf --help`, then `dropshelf types` and `dropshelf guide <type>`
 for the kind of drop you are making, and {{.BaseURL}}/docs/agents.md.

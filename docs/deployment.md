@@ -1086,8 +1086,10 @@ upgrade it and sign in. A member setting up by hand instead pastes one line into
 `irm <publicBaseURL>/install.ps1 | iex` in Windows PowerShell. Both scripts are public pages of the
 instance, filled in with its address and version: they download that release from GitHub (or the
 mirror in `DROPSHELF_DOWNLOAD_URL`), check it against the release's `SHA256SUMS`, install it in the
-member's home directory and sign in. It needs a public `publicBaseURL` reachable from members'
-machines, and nothing else to configure.
+member's home directory and sign in. After signing in, `dropshelf login` offers the CLI's own
+skill, `dropshelf-cli`, for the agents it finds (Claude Code, Codex, Cursor, OpenCode), and
+`dropshelf skills` installs, shows, refreshes and removes it. It needs a public `publicBaseURL`
+reachable from members' machines, and nothing else to configure.
 
 **The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,
 and the two are tested as a pair. Every control-plane answer carries the server's version in a
