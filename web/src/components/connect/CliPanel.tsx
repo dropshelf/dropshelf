@@ -53,7 +53,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
   const paste = (
     <>
       <p>Paste this into your agent: Claude Code, Codex, or any agent that can run commands in a terminal.</p>
-      <Command text={line} label="Copy the line for your agent" wrap />
+      <Command text={line} label="Copy the line for your agent" wrap icon />
     </>
   )
   return (

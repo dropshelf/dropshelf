@@ -1,6 +1,8 @@
+import { Check, Copy, X } from 'lucide-react'
 import { useEffect, useState, type Ref } from 'react'
 import Button from './Button'
 import type { ButtonVariant } from './buttonClass'
+import Tooltip from './Tooltip'
 
 type Copied = 'no' | 'yes' | 'failed'
 
@@ -32,17 +34,23 @@ type Feedback = { state: Copied; nth: number; text: string }
  * with a token shown once, where it is the primary button. onCopied hears each copy's answer, so a
  * caller that has to know whether the value reached the clipboard (the tokens page asks once before
  * a token nobody copied is closed) does not need a second clipboard handler of its own.
+ *
+ * icon makes it a square button with a copy icon, for a line whose copy is self-evident beside it:
+ * the same three labels become its accessible name and its tooltip, and the icon turns to a tick or a
+ * cross for the answer.
  */
 export default function CopyButton({
   text,
   label,
   variant = 'outline',
+  icon = false,
   onCopied,
   ref,
 }: {
   text: string
   label: string
   variant?: ButtonVariant
+  icon?: boolean
   onCopied?: (ok: boolean) => void
   ref?: Ref<HTMLButtonElement>
 }) {
@@ -74,6 +82,16 @@ export default function CopyButton({
     onCopied?.(state === 'yes')
   }
 
+  if (icon) {
+    const Glyph = shown === 'yes' ? Check : shown === 'failed' ? X : Copy
+    return (
+      <Tooltip label={labels[shown]}>
+        <Button ref={ref} variant={variant} size="icon" aria-label={labels[shown]} onClick={() => void copy()}>
+          <Glyph aria-hidden="true" />
+        </Button>
+      </Tooltip>
+    )
+  }
   return (
     <Button ref={ref} variant={variant} onClick={() => void copy()}>
       {labels[shown]}

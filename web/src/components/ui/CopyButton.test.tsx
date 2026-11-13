@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import CopyButton from './CopyButton'
+import { renderApp } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -52,4 +53,16 @@ test('without a variant it stays the outline button its callers already use', ()
   render(<CopyButton text="https://a.example.com" label="Copy URL" />)
   expect(screen.getByRole('button')).toHaveClass('border-input')
   expect(screen.getByRole('button')).not.toHaveClass('bg-primary')
+})
+
+test('icon is a square button with no visible words; its name says what it copies, then what happened', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  renderApp(<CopyButton text="hello" label="Copy the line" icon />)
+  const button = screen.getByRole('button', { name: 'Copy the line' })
+  expect(button).toHaveTextContent('')
+  expect(button.querySelector('svg')).not.toBeNull()
+  fireEvent.click(button)
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument())
+  expect(writeText).toHaveBeenCalledWith('hello')
 })

@@ -9,13 +9,13 @@ import CopyButton from '../ui/CopyButton'
  * Command is one line to paste, with a copy button that names what it copies. A terminal command
  * stays on one line and scrolls; wrap is for a sentence, which is read whole before it is pasted.
  */
-export function Command({ text, label, wrap = false }: { text: string; label: string; wrap?: boolean }) {
+export function Command({ text, label, wrap = false, icon = false }: { text: string; label: string; wrap?: boolean; icon?: boolean }) {
   return (
     <div className="flex flex-wrap items-start gap-2">
       <pre className={cn('min-w-0 flex-1 rounded-md bg-code px-3 py-2 font-mono text-xs leading-5 text-code-fg', wrap ? 'whitespace-pre-wrap break-words' : 'overflow-x-auto')}>
         <code>{text}</code>
       </pre>
-      <CopyButton text={text} label={label} />
+      <CopyButton text={text} label={label} icon={icon} />
     </div>
   )
 }

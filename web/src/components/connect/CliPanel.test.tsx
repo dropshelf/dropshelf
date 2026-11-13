@@ -64,3 +64,8 @@ test('the line for the agent wraps, so it reads whole; commands stay on one line
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
   expect(screen.getByText('dropshelf login https://drop.example.com').closest('pre')).not.toHaveClass('whitespace-pre-wrap')
 })
+
+test("the line for the agent is copied with an icon button, not a sentence-long one", () => {
+  renderApp(<CliPanel instance={inst(true)} />)
+  expect(screen.getByRole('button', { name: 'Copy the line for your agent' })).toHaveTextContent('')
+})
