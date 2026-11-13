@@ -173,3 +173,146 @@ func TestSudoWritesNothing(t *testing.T) {
 	e.root = false
 	require.False(t, (&app{env: e.envFor()}).sudoed())
 }
+
+// dropshelf skills: what a person sees and runs.
+
+func TestSkillsStatusListsEveryAgent(t *testing.T) {
+	e, _, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	require.Equal(t, ExitOK, e.run("skills", "--json"), e.err.String())
+	var got struct {
+		Agents []struct {
+			ID, Folder, State string
+			Found             bool
+		}
+	}
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &got))
+	require.Len(t, got.Agents, 4)
+	require.Equal(t, "claude-code", got.Agents[0].ID)
+	require.True(t, got.Agents[0].Found)
+	require.Equal(t, "none", got.Agents[0].State)
+	require.Equal(t, filepath.Join(home, ".claude", "skills"), got.Agents[0].Folder)
+	for _, x := range got.Agents[1:] {
+		require.False(t, x.Found, x.ID)
+	}
+}
+
+func TestSkillsInstallAsksAtATerminal(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = "\n"
+	require.Equal(t, ExitOK, e.run("skills", "install"), e.err.String())
+	require.Contains(t, e.err.String(), "Install the dropshelf-cli skill for Claude Code? [Y/n]")
+	state, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateCurrent, state)
+	require.Contains(t, e.err.String(), "/reload-skills")
+}
+
+func TestSkillsInstallEndOfInputInstallsNothing(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = ""
+	require.Equal(t, ExitOK, e.run("skills", "install"), e.err.String())
+	state, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, state)
+	require.Empty(t, a.readConfig().Skills.Declined)
+}
+
+func TestSkillsInstallWithoutATerminalNeedsYes(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	require.Equal(t, ExitUsage, e.run("skills", "install"))
+	require.Contains(t, e.err.String(), "dropshelf skills install --yes")
+	state, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, state)
+	require.Equal(t, ExitOK, e.run("skills", "install", "--yes"), e.err.String())
+	state, _ = a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateCurrent, state)
+}
+
+func TestSkillsInstallSkipsWhatIsNotItsToReplace(t *testing.T) {
+	old := []byte("---\nname: dropshelf-cli\ndescription: older\n---\n")
+	for _, c := range []struct {
+		name    string
+		body    []byte
+		version string
+		want    skillState
+	}{
+		{"edited", []byte("mine"), "v0.1.0", stateEdited},
+		{"newer", old, "v99.0.0", stateNewer},
+		{"not ours", old, "", stateNotOurs},
+	} {
+		e, a, home := skillEnv(t)
+		folder := filepath.Join(home, ".claude", "skills")
+		placeCopy(t, folder, c.body, c.version, old)
+		require.Equal(t, ExitOK, e.run("skills", "install", "--yes", "--agent", "claude-code"), e.err.String())
+		require.Contains(t, e.err.String(), string(c.want), c.name)
+		got, _ := a.copyState(folder)
+		require.Equal(t, c.want, got, c.name)
+		require.Equal(t, ExitOK, e.run("skills", "install", "--yes", "--agent", "claude-code", "--force"), e.err.String())
+		got, _ = a.copyState(folder)
+		require.Equal(t, stateCurrent, got, c.name)
+	}
+}
+
+func TestSkillsInstallForNamedAgents(t *testing.T) {
+	e, a, home := skillEnv(t)
+	require.Equal(t, ExitOK, e.run("skills", "install", "--yes", "--agent", "codex"), e.err.String())
+	state, _ := a.copyState(filepath.Join(home, ".agents", "skills"))
+	require.Equal(t, stateCurrent, state)
+	state, _ = a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, state)
+	require.Equal(t, ExitUsage, e.run("skills", "install", "--yes", "--agent", "bogus"))
+	for _, id := range []string{"claude-code", "codex", "cursor", "opencode"} {
+		require.Contains(t, e.err.String(), id)
+	}
+}
+
+func TestSkillsUpgradeRefreshesOlderOnly(t *testing.T) {
+	e, a, home := skillEnv(t)
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	require.Empty(t, e.out.String()+e.err.String(), "nothing installed, nothing said")
+
+	old := []byte("---\nname: dropshelf-cli\ndescription: older\n---\n")
+	older := filepath.Join(home, ".claude", "skills")
+	placeCopy(t, older, old, "v0.1.0", old)
+	edited := filepath.Join(home, ".agents", "skills")
+	placeCopy(t, edited, []byte("mine"), "v0.1.0", old)
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	got, _ := a.copyState(older)
+	require.Equal(t, stateCurrent, got)
+	got, _ = a.copyState(edited)
+	require.Equal(t, stateEdited, got)
+}
+
+func TestSkillsShowPrintsTheSkill(t *testing.T) {
+	e, _, _ := skillEnv(t)
+	require.Equal(t, ExitOK, e.run("skills", "show"), e.err.String())
+	require.Equal(t, string(skillMD), e.out.String())
+}
+
+func TestSkillsRemoveRemovesOnlyItsOwn(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mine := filepath.Join(home, ".claude", "skills")
+	require.NoError(t, a.writeCopy(mine))
+	theirs := filepath.Join(home, ".agents", "skills")
+	placeCopy(t, theirs, []byte("someone else's"), "", nil)
+	require.Equal(t, ExitOK, e.run("skills", "remove", "--yes"), e.err.String())
+	got, _ := a.copyState(mine)
+	require.Equal(t, stateNone, got)
+	got, _ = a.copyState(theirs)
+	require.Equal(t, stateNotOurs, got)
+}
+
+func TestSkillsUnderSudoWriteNothing(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	e.root = true
+	e.vars["SUDO_UID"] = "501"
+	require.Equal(t, ExitFailure, e.run("skills", "install", "--yes"))
+	require.Contains(t, e.err.String(), "without sudo")
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, got)
+}
