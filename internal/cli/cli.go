@@ -129,6 +129,7 @@ type app struct {
 	replacingLink bool
 	seen          seenVersion
 	stdin         *bufio.Reader
+	parsed        *flag.FlagSet // the flag set a.flags made last, which completion reads
 }
 
 // input is stdin read line by line, one reader for the whole run, so a second question reads the
@@ -228,6 +229,7 @@ func (a *app) flags(name string) *flag.FlagSet {
 	fs.BoolVar(&a.json, "json", false, "print JSON")
 	fs.StringVar(&a.instance, "instance", "", "the instance's URL")
 	fs.StringVar(&a.drop, "d", "", "the drop, by its slug, instead of the folder's link")
+	a.parsed = fs
 	return fs
 }
 

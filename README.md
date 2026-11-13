@@ -89,7 +89,9 @@ in this repository. A fourth is for agents that cannot run a shell.
   a minor version or more away from its instance says so once per command. In a site's folder, `dropshelf push --note "..."` sends only the files that
   changed as a new version, `dropshelf publish` makes it live, and `dropshelf pull` brings in what
   others published, listing any file both sides changed. `dropshelf db` and `dropshelf assets` read,
-  export, import and delete a drop's documents and uploaded assets.
+  export, import and delete a drop's documents and uploaded assets. `dropshelf completion bash`
+  (or `zsh`, `fish`, `powershell`) prints a script that completes its commands and flags;
+  `dropshelf completion --help` shows the line to add to each shell's profile.
 - `/mcp` is a Model Context Protocol server over Streamable HTTP. Its tools cover the guide's
   lifecycle, a drop's comments and data, and company data sources, and hand over the platform guide.
   An agent with a shell asks it for a one-time upload ticket and sends the zip with curl; one
