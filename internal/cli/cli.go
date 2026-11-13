@@ -315,26 +315,80 @@ func configDir(getenv func(string) string) string {
 	return filepath.Join(home, ".config", "dropshelf")
 }
 
+// config is the CLI's config.json. Every CLI on the machine shares it, so a write keeps the keys it
+// does not know (extra), such as one a newer CLI added: it is read, changed and written back whole.
 type config struct {
-	Instance string `json:"instance,omitempty"`
+	Instance string
+	Skills   skillsConfig
+	extra    map[string]json.RawMessage
+}
+
+// skillsConfig is what the person decided about the CLI's skill: the agents they declined it for,
+// which login does not ask about again.
+type skillsConfig struct {
+	Declined []string `json:"declined,omitempty"`
 }
 
 func (a *app) readConfig() config {
-	var c config
+	c := config{extra: map[string]json.RawMessage{}}
 	b, err := os.ReadFile(filepath.Join(configDir(a.env.Getenv), "config.json"))
-	if err == nil {
-		_ = json.Unmarshal(b, &c)
+	if err != nil || json.Unmarshal(b, &c.extra) != nil {
+		c.extra = map[string]json.RawMessage{}
+		return c
+	}
+	if raw, ok := c.extra["instance"]; ok {
+		_ = json.Unmarshal(raw, &c.Instance)
+	}
+	if raw, ok := c.extra["skills"]; ok {
+		_ = json.Unmarshal(raw, &c.Skills)
 	}
 	return c
 }
 
+// writeConfig writes c over what it read, atomically: a temporary file beside config.json, then a
+// rename, so a write cut short leaves the old one.
 func (a *app) writeConfig(c config) error {
 	dir := configDir(a.env.Getenv)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(c, "", "  ")
-	return os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600)
+	all := map[string]json.RawMessage{}
+	for k, v := range c.extra {
+		all[k] = v
+	}
+	set := func(key string, v any, empty bool) {
+		if empty {
+			delete(all, key)
+			return
+		}
+		b, _ := json.Marshal(v)
+		all[key] = b
+	}
+	set("instance", c.Instance, c.Instance == "")
+	set("skills", c.Skills, len(c.Skills.Declined) == 0)
+	b, err := json.MarshalIndent(all, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".config.json.*")
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(append(b, '\n'))
+	cerr := f.Close()
+	if werr != nil || cerr != nil {
+		_ = os.Remove(f.Name())
+		return errors.Join(werr, cerr)
+	}
+	if err := os.Chmod(f.Name(), 0o600); err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	if err := os.Rename(f.Name(), filepath.Join(dir, "config.json")); err != nil {
+		_ = os.Remove(f.Name())
+		return err
+	}
+	return nil
 }
 
 // normalInstance is an instance URL as the CLI keys it: a scheme and host in lower case, no query,

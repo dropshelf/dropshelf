@@ -81,7 +81,9 @@ func (a *app) login(args []string) error {
 	if err := a.env.Creds.Put(instance, cred); err != nil {
 		return err
 	}
-	if err := a.writeConfig(config{Instance: instance}); err != nil {
+	conf := a.readConfig()
+	conf.Instance = instance
+	if err := a.writeConfig(conf); err != nil {
 		return err
 	}
 	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},

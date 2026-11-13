@@ -58,10 +58,15 @@ func (e *tenv) run(args ...string) int {
 	e.t.Helper()
 	e.out.Reset()
 	e.err.Reset()
-	return Run(context.Background(), Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
+	return Run(context.Background(), e.envFor(), args)
+}
+
+// envFor is the Env a run gets, so a test can also call an app's methods directly.
+func (e *tenv) envFor() Env {
+	return Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
 		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
 		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http,
-		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret}, args)
+		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret}
 }
 
 func (e *tenv) buildVersion() string {
