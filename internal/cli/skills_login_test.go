@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/cli/clitest"
+)
+
+// dropshelf login offers the CLI's skill after a sign-in, once per agent, and keeps its own copies
+// current, without ever turning a sign-in that worked into a failure (CLI skills design, Login).
+
+const question = "Install the dropshelf-cli skill for"
+
+func loginEnv(t *testing.T) (*clitest.Server, *tenv, *app, string) {
+	t.Helper()
+	s := clitest.New(t)
+	e, a, home := skillEnv(t)
+	return s, e, a, home
+}
+
+func TestLoginOffersTheSkillAtATerminal(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = "pat-alice\n\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.Contains(t, e.err.String(), question+" Claude Code? [Y/n]")
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateCurrent, got)
+}
+
+func TestLoginRemembersANoPerAgent(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = "pat-alice\nn\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, got)
+	require.Equal(t, []string{"claude-code"}, a.readConfig().Skills.Declined)
+
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.NotContains(t, e.err.String(), question, "a no is not asked again")
+
+	mkdir(t, home, ".cursor")
+	e.stdin = "pat-alice\n\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.Contains(t, e.err.String(), question+" Cursor? [Y/n]", "an agent found since is asked about")
+	got, _ = a.copyState(filepath.Join(home, ".agents", "skills"))
+	require.Equal(t, stateCurrent, got)
+}
+
+func TestLoginEndOfInputDeclinesNothing(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, got)
+	require.Empty(t, a.readConfig().Skills.Declined)
+}
+
+func TestLoginWithoutATerminalOnlyHints(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.NotContains(t, e.err.String(), question)
+	require.Contains(t, e.err.String(), "dropshelf skills install --yes")
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, got)
+}
+
+func TestLoginSkillsFlag(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--skills=no"), e.err.String())
+	require.NotContains(t, e.err.String(), "dropshelf skills install", "no is quiet")
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--skills=yes"), e.err.String())
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateCurrent, got)
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitUsage, e.run("login", s.URL, "--token", "--skills=maybe"))
+}
+
+func TestLoginStillSucceedsWhenTheSkillCannotBeWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	s, e, _, home := loginEnv(t)
+	claude := mkdir(t, home, ".claude")
+	require.NoError(t, os.Chmod(claude, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(claude, 0o755) })
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--skills=yes"), e.err.String())
+	require.Contains(t, e.err.String(), filepath.Join(home, ".claude", "skills"))
+	c, err := e.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.NotNil(t, c, "signed in")
+}
+
+func TestLoginJSONIsOneDocumentWithSkills(t *testing.T) {
+	s, e, _, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--json", "--skills=yes"), e.err.String())
+	dec := json.NewDecoder(&e.out)
+	var got struct {
+		Skills struct{ Installed []string }
+	}
+	require.NoError(t, dec.Decode(&got))
+	require.False(t, dec.More(), "one document")
+	require.Equal(t, []string{"claude-code"}, got.Skills.Installed)
+}
+
+func TestLoginRefreshesOlderCopiesWithoutAsking(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	old := []byte("---\nname: dropshelf-cli\ndescription: older\n---\n")
+	folder := filepath.Join(home, ".claude", "skills")
+	placeCopy(t, folder, old, "v0.1.0", old)
+	e.terminal = true
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.NotContains(t, e.err.String(), question)
+	got, _ := a.copyState(folder)
+	require.Equal(t, stateCurrent, got)
+}
+
+func TestAFailedLoginDoesNothingAboutSkills(t *testing.T) {
+	s, e, a, home := loginEnv(t)
+	mkdir(t, home, ".claude")
+	e.terminal = true
+	e.stdin = "pat-nobody\n\n"
+	require.NotEqual(t, ExitOK, e.run("login", s.URL, "--token"))
+	require.NotContains(t, e.err.String(), question)
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateNone, got)
+}

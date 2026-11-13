@@ -22,9 +22,13 @@ var loginTimeout = 5 * time.Minute
 func (a *app) login(args []string) error {
 	fs := a.flags("login")
 	withToken := fs.Bool("token", false, "read a personal access token from stdin instead of signing in in a browser")
+	skillsMode := fs.String("skills", "ask", "the dropshelf-cli skill for agents that lack it: ask, yes or no")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *skillsMode != "ask" && *skillsMode != "yes" && *skillsMode != "no" {
+		return usage("--skills is ask, yes or no, not %q", *skillsMode)
 	}
 	if len(pos) > 1 {
 		return usage("login takes at most one instance URL")
@@ -86,8 +90,14 @@ func (a *app) login(args []string) error {
 	if err := a.writeConfig(conf); err != nil {
 		return err
 	}
-	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
-		fmt.Sprintf("Signed in to %s as %s.", instance, who(me)))
+	if !a.json {
+		_, _ = fmt.Fprintf(a.env.Stdout, "Signed in to %s as %s.\n", instance, who(me))
+	}
+	skills := a.loginSkills(*skillsMode)
+	if !a.json {
+		return nil
+	}
+	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name, "skills": skills}, "")
 }
 
 func who(m *client.Me) string {
