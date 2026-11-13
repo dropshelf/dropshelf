@@ -320,3 +320,46 @@ func TestUpgradeNamingTheInstanceNeedsNoSignIn(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("upgrade", "--instance", s.URL), e.err.String())
 	require.Equal(t, script("v1.3.2"), contents(t, exe), "the instance's line, not the newest release")
 }
+
+// recordingScript is a release binary that also appends its arguments to $ARGS_LOG, one call a line;
+// exitOnSkills makes it answer "skills" with exit 2, as a CLI from before the command does.
+func recordingScript(v string, exitOnSkills bool) string {
+	s := "#!/bin/sh\necho \"$*\" >>\"$ARGS_LOG\"\n"
+	if exitOnSkills {
+		s += "[ \"$1\" = skills ] && { echo 'dropshelf: unknown command \"skills\"' >&2; exit 2; }\n"
+	}
+	return s + fmt.Sprintf("echo 'dropshelf %s (abc1234) %s/%s'\n", v, runtime.GOOS, runtime.GOARCH)
+}
+
+func argsLog(t *testing.T) string {
+	t.Helper()
+	log := filepath.Join(t.TempDir(), "args.log")
+	t.Setenv("ARGS_LOG", log)
+	return log
+}
+
+// The new binary carries the new skill, so it is the one that refreshes the copies (CLI skills design).
+func TestUpgradeRefreshesSkillsWithTheNewBinary(t *testing.T) {
+	log := argsLog(t)
+	r, e, _ := upgradeEnv(t, "v1.2.0", "v1.3.0")
+	r.publish(t, "v1.3.0", recordingScript("v1.3.0", false), "")
+	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
+	require.Contains(t, contents(t, log), "skills upgrade\n")
+}
+
+func TestADowngradeLeavesSkillsAlone(t *testing.T) {
+	log := argsLog(t)
+	r, e, _ := upgradeEnv(t, "v1.3.2", "v1.3.0")
+	r.publish(t, "v1.3.0", recordingScript("v1.3.0", false), "")
+	require.Equal(t, ExitOK, e.run("upgrade", "--to", "v1.3.0", "--yes"), e.err.String())
+	require.NotContains(t, contents(t, log), "skills")
+}
+
+func TestAnOldBinaryWithoutSkillsIsSilent(t *testing.T) {
+	argsLog(t)
+	r, e, _ := upgradeEnv(t, "v1.2.0", "v1.3.0")
+	r.publish(t, "v1.3.0", recordingScript("v1.3.0", true), "")
+	require.Equal(t, ExitOK, e.run("upgrade"), e.err.String())
+	require.NotContains(t, e.err.String(), "unknown command")
+	require.NotContains(t, e.err.String(), "skill")
+}

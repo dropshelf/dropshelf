@@ -110,6 +110,9 @@ func (a *app) upgrade(args []string) error {
 	if err := a.replaceExecutable(exe, binary, target); err != nil {
 		return err
 	}
+	if !down {
+		a.refreshSkillsWith(exe)
+	}
 	verb := "Upgraded"
 	if down {
 		verb = "Downgraded"
@@ -436,4 +439,25 @@ func (a *app) replaceExecutable(exe string, binary []byte, version string) error
 	}
 	replaced = true
 	return nil
+}
+
+// refreshSkillsWith has the CLI just installed refresh the dropshelf-cli skill copies an older CLI
+// wrote: only the new binary carries the new skill. A binary without the skills command (exit 2,
+// one from before it) has nothing to refresh; any other failure is one line and leaves the upgrade
+// as it is (CLI skills design).
+func (a *app) refreshSkillsWith(exe string) {
+	ctx, cancel := context.WithTimeout(a.ctx, 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "skills", "upgrade")
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	err := cmd.Run()
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		_, _ = a.env.Stderr.Write(out.Bytes())
+	case errors.As(err, &exit) && exit.ExitCode() == ExitUsage:
+	default:
+		a.note("The dropshelf-cli skill could not be refreshed (%v); dropshelf skills upgrade tries again.", err)
+	}
 }
