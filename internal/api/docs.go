@@ -119,12 +119,31 @@ func setupData(inst InstanceRepr) any {
 	return struct {
 		BaseURL, Version, Downloads string
 		Released, OAuth             bool
-	}{strings.TrimSuffix(inst.BaseURL, "/"), inst.Version, release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth}
+	}{printable(strings.TrimSuffix(inst.BaseURL, "/")), printable(inst.Version), release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth}
+}
+
+// printable drops control characters, so a configured value cannot end a comment line in a script
+// it is written into.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// installFuncs quote a value for the script it goes into, so it is read as data there whatever it
+// holds: sh in single quotes, where nothing expands and a quote is closed, escaped and reopened;
+// PowerShell in single quotes, where a quote is doubled.
+var installFuncs = template.FuncMap{
+	"sh": func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" },
+	"ps": func(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" },
 }
 
 // installTemplates are /install.sh and /install.ps1: what a person pastes one line for to install the
 // CLI for this instance by hand, and sign in. The binaries stay on the project's releases.
-var installTemplates = template.Must(template.ParseFS(docsFS, "docs/install.sh", "docs/install.ps1"))
+var installTemplates = template.Must(template.New("install").Funcs(installFuncs).ParseFS(docsFS, "docs/install.sh", "docs/install.ps1"))
 
 // RenderInstallScript renders install.sh or install.ps1 for this instance, the same bytes for every
 // caller.

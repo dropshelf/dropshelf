@@ -130,14 +130,19 @@ func runSh(t *testing.T, version string, oauth bool, srv *httptest.Server) (stri
 	require.NoError(t, os.WriteFile(script, []byte(installScript(t, "install.sh", version, oauth)), 0o644))
 	home := filepath.Join(dir, "home")
 	require.NoError(t, os.MkdirAll(home, 0o755))
-	shell := "sh"
-	if s := os.Getenv("DROPSHELF_TEST_SH"); s != "" {
-		shell = s // another POSIX shell, such as dash, which Debian and Ubuntu run as sh
-	}
-	cmd := exec.Command(shell, script)
+	cmd := exec.Command(testShell(), script)
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "DROPSHELF_DOWNLOAD_URL=" + srv.URL, "DROPSHELF_NO_LOGIN=1"}
 	out, err := cmd.CombinedOutput()
 	return home, string(out), err
+}
+
+// testShell is the shell install.sh is run with: sh, or another POSIX shell named by
+// DROPSHELF_TEST_SH, such as dash, which Debian and Ubuntu run as sh.
+func testShell() string {
+	if s := os.Getenv("DROPSHELF_TEST_SH"); s != "" {
+		return s
+	}
+	return "sh"
 }
 
 func shPlatform() (string, string) {
@@ -214,7 +219,7 @@ func TestInstallPs1InstallsTheInstancesReleaseAndChecksIt(t *testing.T) {
 		require.NoError(t, os.WriteFile(script, []byte(installScript(t, "install.ps1", "v1.4.2", true)), 0o644))
 		target := filepath.Join(dir, "bin")
 		cmd := exec.Command(pwsh, "-NoProfile", "-NonInteractive", "-File", script)
-		cmd.Env = append(os.Environ(), "DROPSHELF_DOWNLOAD_URL="+srv.URL, "DROPSHELF_INSTALL_DIR="+target, "DROPSHELF_NO_LOGIN=1")
+		cmd.Env = append(os.Environ(), "DROPSHELF_DOWNLOAD_URL="+srv.URL, "DROPSHELF_INSTALL_DIR="+target, "DROPSHELF_NO_LOGIN=1", "DROPSHELF_ALLOW_ANY_OS=1")
 		out, err := cmd.CombinedOutput()
 		return target, string(out), err
 	}
@@ -224,7 +229,7 @@ func TestInstallPs1InstallsTheInstancesReleaseAndChecksIt(t *testing.T) {
 	got, err := os.ReadFile(filepath.Join(target, "dropshelf.exe"))
 	require.NoError(t, err, out)
 	require.Equal(t, exe, got)
-	require.Contains(t, out, "dropshelf.exe login https://drop.example.com")
+	require.Contains(t, out, "dropshelf.exe' login https://drop.example.com")
 
 	target, out, err = run(sumLine(folder+".zip", []byte("what was published")))
 	require.Error(t, err, out)

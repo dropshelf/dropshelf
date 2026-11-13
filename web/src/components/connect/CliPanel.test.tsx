@@ -49,7 +49,8 @@ test('by hand: one short line per system, from this instance, on tabs that open 
   expect(screen.getByText(windowsLine)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Copy the Windows command' })).toHaveTextContent('')
   expect(screen.queryByText(/xattr|tar -x|curl\.exe/)).toBeNull()
-  expect(screen.getByRole('link', { name: /v1\.4\.2/ })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases/tag/v1.4.2')
+  expect(screen.queryByRole('link', { name: /release/i })).toBeNull()
+  expect(screen.queryByText(/download it yourself/i)).toBeNull()
   expect(screen.getByText('dropshelf login https://drop.example.com')).toBeInTheDocument()
 })
 
@@ -63,12 +64,11 @@ test.each([
   expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
 })
 
-test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s) still gets the short lines, links the releases page, and without OAuth the login takes --token', async (version) => {
+test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s) still gets the short lines, and without OAuth the login takes --token', async (version) => {
   onSystem('MacIntel')
   renderApp(<CliPanel instance={{ ...inst(false), version }} />)
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
   expect(screen.getByText(unixLine)).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: /releases/i })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases')
   expect(screen.getByText('dropshelf login https://drop.example.com --token')).toBeInTheDocument()
 })
 

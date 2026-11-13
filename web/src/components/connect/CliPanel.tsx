@@ -4,20 +4,6 @@ import type { Instance } from '../../api/types'
 import * as Tabs from '../ui/Tabs'
 import { Command, Step } from './parts'
 
-/** Where the project publishes the CLI's releases; start.md and dropshelf upgrade read the same. */
-const releases = 'https://github.com/dropshelf/dropshelf/releases'
-
-/**
- * released says whether a version names a published release, by the server's rule: vX.Y.Z with an
- * optional pre-release, but not a git describe build (-g<hash>) or one with uncommitted changes.
- */
-function released(version: string): boolean {
-  const m = /^v\d+\.\d+\.\d+(?:-([0-9A-Za-z.-]+))?$/.exec(version)
-  if (!m) return false
-  const pre = m[1] ?? ''
-  return !pre.includes('-g') && pre !== 'dirty' && !pre.endsWith('-dirty')
-}
-
 const link = 'font-semibold text-brand underline underline-offset-[3px]'
 
 type System = 'unix' | 'windows'
@@ -49,7 +35,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
   const paste = (
     <>
       <p>Paste this into your agent: Claude Code, Codex, or any agent that can run commands in a terminal.</p>
-      <Command text={line} label="Copy the line for your agent" wrap icon />
+      <Command text={line} label="Copy the line for your agent" wrap />
     </>
   )
   return (
@@ -91,28 +77,15 @@ export default function CliPanel({ instance }: { instance: Instance }) {
                 <Tabs.Trigger value="windows">Windows</Tabs.Trigger>
               </Tabs.List>
               <Tabs.Content value="unix" className="pt-3">
-                <Command text={`curl -fsSL ${instance.baseURL}/install.sh | sh`} label="Copy the macOS and Linux command" icon />
+                <Command text={`curl -fsSL ${instance.baseURL}/install.sh | sh`} label="Copy the macOS and Linux command" />
               </Tabs.Content>
               <Tabs.Content value="windows" className="space-y-2 pt-3">
-                <Command text={`irm ${instance.baseURL}/install.ps1 | iex`} label="Copy the Windows command" icon />
+                <Command text={`irm ${instance.baseURL}/install.ps1 | iex`} label="Copy the Windows command" />
                 <p className="text-muted-foreground">In PowerShell. Inside WSL, use the macOS and Linux line.</p>
               </Tabs.Content>
             </Tabs.Root>
-            <p>
-              Or download it yourself from{' '}
-              {released(instance.version) ? (
-                <a href={`${releases}/tag/${instance.version}`} className={link}>
-                  the {instance.version} release on GitHub
-                </a>
-              ) : (
-                <a href={releases} className={link}>
-                  the releases page on GitHub
-                </a>
-              )}
-              , and put <code>dropshelf</code> on your PATH.
-            </p>
             <p>{oauth ? 'Already installed? Sign in with:' : 'Already installed? Sign in, and paste your token when it asks:'}</p>
-            <Command text={login} label="Copy the login command" icon />
+            <Command text={login} label="Copy the login command" />
           </div>
         )}
       </div>

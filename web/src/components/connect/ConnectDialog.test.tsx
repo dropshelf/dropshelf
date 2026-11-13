@@ -121,3 +121,18 @@ test('each choice carries its advantage as a badge, and the hint says who it is 
   expect(cli).toHaveAccessibleDescription('Fastest. For any agent with a terminal.')
   expect(mcp).toHaveAccessibleDescription('Nothing to install. For Claude Code, Codex and other MCP clients.')
 })
+
+test('every copy button in the dialog is an icon, named for what it copies', async () => {
+  const { dialog } = mount(true, 'mcp')
+  const tabs = within(dialog).getByRole('tablist', { name: 'Your agent' })
+  for (const client of ['Claude Code', 'Codex app', 'Codex CLI', 'Other clients']) {
+    await userEvent.click(within(tabs).getByRole('tab', { name: client }))
+    // The footer's address is shown as it is, with its own copy icon beside it.
+    for (const b of within(dialog).getAllByRole('button', { name: /^Copy (?!the MCP address)/ })) expect(b).toHaveTextContent('')
+  }
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'The dropshelf CLI' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Set it up by hand instead' }))
+  const copies = within(dialog).getAllByRole('button', { name: /^Copy/ })
+  expect(copies.length).toBeGreaterThanOrEqual(3)
+  for (const b of copies) expect(b).toHaveTextContent('')
+})
