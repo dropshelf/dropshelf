@@ -1081,8 +1081,13 @@ publish that tag alone and never `:latest`; section 2 has the whole rule.
 CLI or MCP. For the CLI it gives one line to paste into an agent, which points it at
 `<publicBaseURL>/start.md`: a public page, the same for every caller, that tells the agent how to
 install this instance's release from GitHub (or the mirror in `DROPSHELF_DOWNLOAD_URL`), check it,
-upgrade it and sign in. It needs a public `publicBaseURL` reachable from members' machines, and
-nothing else to configure.
+upgrade it and sign in. A member setting up by hand instead pastes one line into a terminal:
+`curl -fsSL <publicBaseURL>/install.sh | sh` on macOS and Linux, or
+`irm <publicBaseURL>/install.ps1 | iex` in Windows PowerShell. Both scripts are public pages of the
+instance, filled in with its address and version: they download that release from GitHub (or the
+mirror in `DROPSHELF_DOWNLOAD_URL`), check it against the release's `SHA256SUMS`, install it in the
+member's home directory and sign in. It needs a public `publicBaseURL` reachable from members'
+machines, and nothing else to configure.
 
 **The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,
 and the two are tested as a pair. Every control-plane answer carries the server's version in a

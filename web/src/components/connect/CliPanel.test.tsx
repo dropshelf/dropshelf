@@ -27,27 +27,48 @@ test('without OAuth the panel asks for a token typed into the terminal, never a 
   expect(screen.queryByText(/browser/i)).toBeNull()
 })
 
-test('by hand: one line per system that downloads and unpacks this release, then the login command', async () => {
+const unixLine = 'curl -fsSL https://drop.example.com/install.sh | sh'
+const windowsLine = 'irm https://drop.example.com/install.ps1 | iex'
+
+/** onSystem makes the browser report a platform, as a Mac, a Windows or a Linux machine does. */
+function onSystem(platform: string) {
+  vi.stubGlobal('navigator', { ...navigator, platform, userAgentData: undefined, userAgent: platform })
+}
+
+test('by hand: one short line per system, from this instance, on tabs that open on the visitor\'s system', async () => {
+  onSystem('MacIntel')
   renderApp(<CliPanel instance={inst(true)} />)
-  const unix = `P=$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); mkdir -p ~/.local/bin && curl -fsSL "https://github.com/dropshelf/dropshelf/releases/download/v1.4.2/dropshelf_v1.4.2_$P.tar.gz" | tar -xz -C ~/.local/bin --strip-components=1 "dropshelf_v1.4.2_$P/dropshelf"`
-  const windows = 'curl.exe -fsSLo dropshelf.zip https://github.com/dropshelf/dropshelf/releases/download/v1.4.2/dropshelf_v1.4.2_windows_amd64.zip; tar -xf dropshelf.zip --strip-components=1 dropshelf_v1.4.2_windows_amd64/dropshelf.exe'
-  expect(screen.queryByText(unix)).toBeNull()
+  expect(screen.queryByText(unixLine)).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
   expect(screen.getByRole('button', { name: 'Set it up by hand instead' })).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getByText(unix)).toBeInTheDocument()
-  expect(screen.getByText(windows)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Copy the macOS and Linux command' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Copy the Windows command' })).toBeInTheDocument()
-  expect(screen.queryByText(/xattr/)).toBeNull()
+  expect(screen.getByRole('tab', { name: 'macOS and Linux' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByText(unixLine)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy the macOS and Linux command' })).toHaveTextContent('')
+  expect(screen.getByText(/checks it and signs you in/i)).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('tab', { name: 'Windows' }))
+  expect(screen.getByText(windowsLine)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy the Windows command' })).toHaveTextContent('')
+  expect(screen.queryByText(/xattr|tar -x|curl\.exe/)).toBeNull()
   expect(screen.getByRole('link', { name: /v1\.4\.2/ })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases/tag/v1.4.2')
   expect(screen.getByText('dropshelf login https://drop.example.com')).toBeInTheDocument()
 })
 
-test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s) links the releases page, and without OAuth the login takes --token', async (version) => {
+test.each([
+  ['Win32', 'Windows'],
+  ['Linux x86_64', 'macOS and Linux'],
+])('a browser on %s opens the by-hand tabs on %s', async (platform, tab) => {
+  onSystem(platform)
+  renderApp(<CliPanel instance={inst(true)} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
+  expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
+})
+
+test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s) still gets the short lines, links the releases page, and without OAuth the login takes --token', async (version) => {
+  onSystem('MacIntel')
   renderApp(<CliPanel instance={{ ...inst(false), version }} />)
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
+  expect(screen.getByText(unixLine)).toBeInTheDocument()
   expect(screen.getByRole('link', { name: /releases/i })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases')
-  expect(screen.queryByText(/curl -fsSL|curl\.exe/)).toBeNull()
   expect(screen.getByText('dropshelf login https://drop.example.com --token')).toBeInTheDocument()
 })
 

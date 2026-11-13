@@ -12,7 +12,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/release"
 )
 
-//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/start.md docs/types/*.md
+//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/start.md docs/install.sh docs/install.ps1 docs/types/*.md
 var docsFS embed.FS
 
 // The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the
@@ -106,12 +106,32 @@ var startTemplate = template.Must(template.ParseFS(docsFS, "docs/start.md"))
 // the CLI in through OAuth. The same bytes go to every caller, so nothing here may depend on who asks.
 func RenderStartGuide(inst InstanceRepr) []byte {
 	var b bytes.Buffer
-	data := struct {
+	if err := startTemplate.Execute(&b, setupData(inst)); err != nil {
+		panic("start guide: " + err.Error())
+	}
+	return b.Bytes()
+}
+
+// setupData is what start.md and the install scripts are rendered from: this instance's address, its
+// version and whether that version is a release, where releases are published, and whether the CLI
+// signs in through OAuth. Nothing in it depends on who asks.
+func setupData(inst InstanceRepr) any {
+	return struct {
 		BaseURL, Version, Downloads string
 		Released, OAuth             bool
 	}{strings.TrimSuffix(inst.BaseURL, "/"), inst.Version, release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth}
-	if err := startTemplate.Execute(&b, data); err != nil {
-		panic("start guide: " + err.Error())
+}
+
+// installTemplates are /install.sh and /install.ps1: what a person pastes one line for to install the
+// CLI for this instance by hand, and sign in. The binaries stay on the project's releases.
+var installTemplates = template.Must(template.ParseFS(docsFS, "docs/install.sh", "docs/install.ps1"))
+
+// RenderInstallScript renders install.sh or install.ps1 for this instance, the same bytes for every
+// caller.
+func RenderInstallScript(name string, inst InstanceRepr) []byte {
+	var b bytes.Buffer
+	if err := installTemplates.ExecuteTemplate(&b, name, setupData(inst)); err != nil {
+		panic("install script " + name + ": " + err.Error())
 	}
 	return b.Bytes()
 }
@@ -181,7 +201,7 @@ func humanBytes(n int64) string {
 // DiscoveryPaths are the public routes Docs serves beside the API. The server mounts exactly these,
 // and the naming guard reads them, because they are public names that the OpenAPI document does
 // not list.
-var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/openapi.json", "/llms.txt", "/start.md"}
+var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/openapi.json", "/llms.txt", "/start.md", "/install.sh", "/install.ps1"}
 
 // Docs serves the public discovery routes of spec 10.1: GET /docs (Scalar), GET /docs/agents.md,
 // GET /docs/platform.md (the platform guide rendered for this instance), GET /openapi.json and
@@ -219,13 +239,16 @@ func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 		"/openapi.json":     {contentType: "application/json", body: spec},
 		"/llms.txt":         {contentType: "text/plain; charset=utf-8", body: llms},
 		"/start.md":         {contentType: "text/markdown; charset=utf-8", body: RenderStartGuide(inst)},
+		// Plain text, so a person who opens one in a browser reads it before piping it to a shell.
+		"/install.sh":  {contentType: "text/plain; charset=utf-8", body: RenderInstallScript("install.sh", inst)},
+		"/install.ps1": {contentType: "text/plain; charset=utf-8", body: RenderInstallScript("install.ps1", inst)},
 	}
 	// The four paths are matched here rather than by a ServeMux because ServeMux answers an unmatched
 	// path or method in plain text, and spec section 10 allows no error body but problem+json.
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[r.URL.Path]
 		if !ok {
-			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /openapi.json, /llms.txt and /start.md.")
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /openapi.json, /llms.txt, /start.md, /install.sh and /install.ps1.")
 			return
 		}
 		// GET and HEAD only, which is what the ServeMux patterns used to allow: net/http treats a HEAD
