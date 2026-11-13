@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,6 +35,10 @@ type tenv struct {
 	executable string
 	// secret reads a line without echo, as a terminal does for a token; nil leaves Env's unset.
 	secret func() (string, error)
+	// programs are the commands on this machine's PATH, by name; nil is none, so a test never sees
+	// the real machine's agents. root makes the run's effective user root.
+	programs map[string]bool
+	root     bool
 }
 
 func newTEnv(t *testing.T) *tenv {
@@ -66,7 +71,19 @@ func (e *tenv) envFor() Env {
 	return Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
 		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
 		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http,
-		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret}
+		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret,
+		LookPath: func(name string) (string, error) {
+			if e.programs[name] {
+				return "/usr/local/bin/" + name, nil
+			}
+			return "", exec.ErrNotFound
+		},
+		Euid: func() int {
+			if e.root {
+				return 0
+			}
+			return 1000
+		}}
 }
 
 func (e *tenv) buildVersion() string {

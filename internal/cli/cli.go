@@ -53,6 +53,10 @@ type Env struct {
 	// ReadSecret reads one line from the terminal without echo, for a token typed by hand. The binary
 	// sets it when stdin is a terminal, whatever stdout is; nil reads Stdin as it is, for a pipe.
 	ReadSecret func() (string, error)
+	// LookPath finds a program on the PATH, and Euid is the effective user id; nil is exec.LookPath
+	// and os.Geteuid. Finding agents and refusing to write as root under sudo read them.
+	LookPath func(string) (string, error)
+	Euid     func() int
 }
 
 // exitError ends a command with a code and a message for the person.
