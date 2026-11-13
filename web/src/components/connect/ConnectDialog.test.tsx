@@ -109,3 +109,15 @@ test('the description names agents in general', () => {
   mount(true)
   expect(screen.getByText('Use dropshelf from your coding agent: it can list, deploy, publish and share your drops for you.')).toBeInTheDocument()
 })
+
+test('each choice carries its advantage as a badge, and the hint says who it is for', () => {
+  const { dialog } = mount(true)
+  const cli = within(dialog).getByRole('radio', { name: 'The dropshelf CLI' })
+  const mcp = within(dialog).getByRole('radio', { name: 'MCP' })
+  expect(within(dialog).getByText('Fastest')).toBeInTheDocument()
+  expect(within(dialog).getByText('Nothing to install')).toBeInTheDocument()
+  expect(within(dialog).getByText('For any agent with a terminal.')).toBeInTheDocument()
+  expect(within(dialog).getByText('For Claude Code, Codex and other MCP clients.')).toBeInTheDocument()
+  expect(cli).toHaveAccessibleDescription('Fastest. For any agent with a terminal.')
+  expect(mcp).toHaveAccessibleDescription('Nothing to install. For Claude Code, Codex and other MCP clients.')
+})

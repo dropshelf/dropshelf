@@ -27,13 +27,19 @@ test('without OAuth the panel asks for a token typed into the terminal, never a 
   expect(screen.queryByText(/browser/i)).toBeNull()
 })
 
-test('by hand: the release, the macOS quarantine line and the login command for this instance', async () => {
+test('by hand: one line per system that downloads and unpacks this release, then the login command', async () => {
   renderApp(<CliPanel instance={inst(true)} />)
-  expect(screen.queryByText('xattr -d com.apple.quarantine dropshelf')).toBeNull()
+  const unix = `P=$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); mkdir -p ~/.local/bin && curl -fsSL "https://github.com/dropshelf/dropshelf/releases/download/v1.4.2/dropshelf_v1.4.2_$P.tar.gz" | tar -xz -C ~/.local/bin --strip-components=1 "dropshelf_v1.4.2_$P/dropshelf"`
+  const windows = 'curl.exe -fsSLo dropshelf.zip https://github.com/dropshelf/dropshelf/releases/download/v1.4.2/dropshelf_v1.4.2_windows_amd64.zip; tar -xf dropshelf.zip --strip-components=1 dropshelf_v1.4.2_windows_amd64/dropshelf.exe'
+  expect(screen.queryByText(unix)).toBeNull()
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
   expect(screen.getByRole('button', { name: 'Set it up by hand instead' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByText(unix)).toBeInTheDocument()
+  expect(screen.getByText(windows)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy the macOS and Linux command' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copy the Windows command' })).toBeInTheDocument()
+  expect(screen.queryByText(/xattr/)).toBeNull()
   expect(screen.getByRole('link', { name: /v1\.4\.2/ })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases/tag/v1.4.2')
-  expect(screen.getByText('xattr -d com.apple.quarantine dropshelf')).toBeInTheDocument()
   expect(screen.getByText('dropshelf login https://drop.example.com')).toBeInTheDocument()
 })
 
@@ -41,6 +47,7 @@ test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s
   renderApp(<CliPanel instance={{ ...inst(false), version }} />)
   await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
   expect(screen.getByRole('link', { name: /releases/i })).toHaveAttribute('href', 'https://github.com/dropshelf/dropshelf/releases')
+  expect(screen.queryByText(/curl -fsSL|curl\.exe/)).toBeNull()
   expect(screen.getByText('dropshelf login https://drop.example.com --token')).toBeInTheDocument()
 })
 

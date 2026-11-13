@@ -5,6 +5,7 @@ import type { Instance } from '../../api/types'
 import { useStored, type Codec } from '../../hooks/useStored'
 import { useToast } from '../../hooks/useToast'
 import { cn } from '../ui/cn'
+import Badge from '../ui/Badge'
 import Dialog from '../ui/Dialog'
 import CliPanel from './CliPanel'
 import { Command, Step, code } from './parts'
@@ -15,9 +16,10 @@ type Via = 'cli' | 'mcp'
 /** viaCodec reads only the two choices, so an old or foreign stored value opens on the CLI. */
 const viaCodec: Codec<Via> = { read: (raw) => (raw === '"cli"' ? 'cli' : raw === '"mcp"' ? 'mcp' : undefined), write: (v) => JSON.stringify(v) }
 
-const vias: { key: Via; label: string; hint: string }[] = [
-  { key: 'cli', label: 'The dropshelf CLI', hint: 'For any agent with a terminal. Fastest for folders.' },
-  { key: 'mcp', label: 'MCP', hint: 'For Claude Code, Codex and other MCP clients. Nothing to install.' },
+/** Each choice: who it is for, and its advantage, shown as a badge in the card's corner. */
+const vias: { key: Via; label: string; badge: string; hint: string }[] = [
+  { key: 'cli', label: 'The dropshelf CLI', badge: 'Fastest', hint: 'For any agent with a terminal.' },
+  { key: 'mcp', label: 'MCP', badge: 'Nothing to install', hint: 'For Claude Code, Codex and other MCP clients.' },
 ]
 
 type ClientKey = 'claude' | 'codex-app' | 'codex-cli' | 'other'
@@ -218,12 +220,20 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
               checked={via === v.key}
               onChange={() => setVia(v.key)}
               aria-label={v.label}
-              aria-describedby={`${id}-via-${v.key}`}
+              aria-describedby={`${id}-via-${v.key}-badge ${id}-via-${v.key}`}
               className="mt-0.5"
             />
-            <span>
-              <span aria-hidden="true" className="block font-semibold">
-                {v.label}
+            <span className="min-w-0 flex-1">
+              <span className="flex items-start justify-between gap-2">
+                <span aria-hidden="true" className="font-semibold">
+                  {v.label}
+                </span>
+                <span id={`${id}-via-${v.key}-badge`} className="-mt-0.5 shrink-0">
+                  <Badge tone="success">
+                    {v.badge}
+                    <span className="sr-only">.</span>
+                  </Badge>
+                </span>
               </span>
               <span id={`${id}-via-${v.key}`} className="block text-muted-foreground">
                 {v.hint}
