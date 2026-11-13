@@ -12,7 +12,7 @@ import (
 // Nothing here fails the sign-in: every problem is a line on stderr, and the answer is the map login
 // reports under "skills".
 func (a *app) loginSkills(mode string) map[string]any {
-	report := map[string]any{"refreshed": []string{}, "installed": []string{}, "declined": []string{}, "errors": []string{}}
+	report := map[string]any{"refreshed": []string{}, "installed": []string{}, "declined": []string{}, "skipped": []string{}, "errors": []string{}}
 	var errs []string
 	ids := func(rs []skillResult) []string {
 		out := []string{}
@@ -68,7 +68,14 @@ func (a *app) loginSkills(mode string) map[string]any {
 	if install {
 		done, skipped, err := a.installSkills(lacking, false)
 		a.reportSkills(done, skipped)
-		report["installed"] = ids(done)
+		var installed []skillResult
+		for _, r := range done {
+			if r.Reason == "installed" {
+				installed = append(installed, r)
+			}
+		}
+		report["installed"] = ids(installed)
+		report["skipped"] = ids(skipped)
 		if err != nil {
 			errs = append(errs, err.Error())
 		}

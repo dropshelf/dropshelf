@@ -91,7 +91,9 @@ func (a *app) login(args []string) error {
 		return err
 	}
 	if !a.json {
-		_, _ = fmt.Fprintf(a.env.Stdout, "Signed in to %s as %s.\n", instance, who(me))
+		if _, err := fmt.Fprintf(a.env.Stdout, "Signed in to %s as %s.\n", instance, who(me)); err != nil {
+			return err
+		}
 	}
 	skills := a.loginSkills(*skillsMode)
 	if !a.json {

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -144,4 +146,42 @@ func TestAFailedLoginDoesNothingAboutSkills(t *testing.T) {
 	require.NotContains(t, e.err.String(), question)
 	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
 	require.Equal(t, stateNone, got)
+}
+
+// From the review of Tasks 3 and 4.
+
+// --json names what could not be installed, under skills.skipped, with the error.
+func TestLoginJSONNamesWhatWasSkipped(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	s, e, _, home := loginEnv(t)
+	claude := mkdir(t, home, ".claude")
+	require.NoError(t, os.Chmod(claude, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(claude, 0o755) })
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--json", "--skills=yes"), e.err.String())
+	var got struct {
+		Skills struct {
+			Refreshed, Installed, Declined, Skipped, Errors []string
+		}
+	}
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &got))
+	require.Equal(t, []string{"claude-code"}, got.Skills.Skipped)
+	require.NotEmpty(t, got.Skills.Errors)
+	require.NotNil(t, got.Skills.Refreshed)
+	require.NotNil(t, got.Skills.Declined)
+}
+
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errors.New("stdout is gone") }
+
+// A sign-in whose message cannot be written says so in its exit code, as before the skill step.
+func TestLoginReportsAFailedWriteOfItsMessage(t *testing.T) {
+	s, e, _, _ := loginEnv(t)
+	e.stdin = "pat-alice\n"
+	env := e.envFor()
+	env.Stdout = brokenWriter{}
+	require.NotEqual(t, ExitOK, Run(context.Background(), env, []string{"login", s.URL, "--token", "--skills=no"}))
 }
