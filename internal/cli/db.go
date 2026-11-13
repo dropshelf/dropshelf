@@ -210,12 +210,12 @@ func (a *app) importReport(coll string, r *client.ImportResult) error {
 // importReportTo prints a report (to stdout when final, else to stderr, so --json output is one
 // value per collection) and answers the exit it calls for.
 func (a *app) importReportTo(coll string, r *client.ImportResult, final bool) error {
-	verb := "would be"
-	if r.Applied {
-		verb = "were"
+	head := coll
+	if !r.Applied {
+		head += ", nothing written, would have been"
 	}
-	text := fmt.Sprintf("%s: %d created, %d replaced, %d unchanged, %d recreated %s; %d conflicts, %d invalid lines.",
-		coll, r.Created, r.Replaced, r.Unchanged, r.Recreated, verb, r.ConflictsTotal, r.ErrorsTotal)
+	text := fmt.Sprintf("%s: %d created, %d replaced, %d unchanged, %d recreated; %d conflicts, %d invalid lines.",
+		head, r.Created, r.Replaced, r.Unchanged, r.Recreated, r.ConflictsTotal, r.ErrorsTotal)
 	for _, e := range r.Errors {
 		text += fmt.Sprintf("\n  line %d: %s", e.Line, e.Reason)
 	}

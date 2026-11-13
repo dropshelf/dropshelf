@@ -230,7 +230,25 @@ func (a *app) flags(name string) *flag.FlagSet {
 	fs.StringVar(&a.instance, "instance", "", "the instance's URL")
 	fs.StringVar(&a.drop, "d", "", "the drop, by its slug, instead of the folder's link")
 	a.parsed = fs
+	fs.Usage = func() { a.printUsage(name, fs) }
 	return fs
+}
+
+// printUsage is a command's -h: how it is called, positional arguments included, then its flags.
+func (a *app) printUsage(name string, fs *flag.FlagSet) {
+	w := fs.Output()
+	cmd, _, _ := strings.Cut(name, " ")
+	if cmd == "db" {
+		for _, line := range strings.Split(dbUsage, "\n") {
+			if name == "db" || strings.HasPrefix(line, "dropshelf "+name+" ") {
+				_, _ = fmt.Fprintln(w, line)
+			}
+		}
+	} else if c, ok := commands[cmd]; ok {
+		_, _ = fmt.Fprintf(w, "dropshelf %s: %s\n", cmd, c.summary)
+	}
+	_, _ = fmt.Fprintln(w, "\nFlags:")
+	fs.PrintDefaults()
 }
 
 // subcommand finds a command's subcommand, the first argument that is not a global flag or its

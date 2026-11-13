@@ -411,6 +411,18 @@ func (a *app) checkout(args []string) error {
 	if len(pos) == 0 || len(pos) > 2 {
 		return usage("checkout takes a version and, optionally, a folder: dropshelf checkout -d <slug> <version> [dir]")
 	}
+	if len(pos) == 2 {
+		// The folder is made when it is missing: checkout writes into an empty one anyway.
+		dir := pos[1]
+		if !filepath.IsAbs(dir) {
+			dir = filepath.Join(a.env.Dir, dir)
+		}
+		if _, err := os.Stat(dir); os.IsNotExist(err) {
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return err
+			}
+		}
+	}
 	if err := a.folderArg(pos[1:]); err != nil {
 		return err
 	}
@@ -429,11 +441,9 @@ func (a *app) checkout(args []string) error {
 // fetchInto writes a version (the live one when version is "") of slug into the empty folder and
 // links it.
 func (a *app) fetchInto(slug, version string) error {
-	entries, err := os.ReadDir(a.env.Dir)
-	if err != nil {
+	if empty, err := holdsNoSite(a.env.Dir); err != nil {
 		return err
-	}
-	if len(entries) > 0 {
+	} else if !empty {
 		return usage("the folder is not empty; checkout and a first pull write into an empty folder")
 	}
 	c, instance, err := a.client()
@@ -478,4 +488,17 @@ func (a *app) fetchInto(slug, version string) error {
 	}
 	return a.out(map[string]any{"slug": slug, "version": v.Version, "base": v.ID, "files": len(list)},
 		fmt.Sprintf("Wrote v%d of %s (%s, %d files) and linked this folder to it.", v.Version, slug, versionWord(v), len(list)))
+}
+
+// holdsNoSite says whether a folder has nothing a push would send and no link: it is empty, or holds
+// only what a push leaves out, such as Finder's .DS_Store or a .git folder.
+func holdsNoSite(dir string) (bool, error) {
+	if _, err := os.Lstat(filepath.Join(dir, linkDir)); err == nil {
+		return false, nil
+	}
+	t, err := ScanTree(dir, nil)
+	if err != nil {
+		return false, err
+	}
+	return len(t.Files) == 0, nil
 }

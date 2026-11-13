@@ -30,6 +30,9 @@ dropshelf push --note "Fixed the header typo from Kari's comment"        # a dra
 dropshelf publish                                                        # makes this folder's last push live
 ```
 
+- To work on a drop that already exists, start in a new empty folder: `dropshelf link <slug>` writes
+  the live files into it and links it. `dropshelf checkout -d <slug> <version> <dir>` does the same
+  with another version.
 - Pass `--note` on every push: one line on what the version changes and which comment or request it
   answers.
 - After the first, a push is a draft unless you add `--publish`.

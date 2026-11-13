@@ -172,6 +172,15 @@ func (a *app) link(args []string) error {
 	if err != nil {
 		return err
 	}
+	if d.CurrentDeploy != nil && l == nil && !a.replacingLink {
+		// An empty folder takes the live files: left empty, it would read as every file removed, and
+		// its next push would take them off the drop.
+		if empty, err := holdsNoSite(a.env.Dir); err != nil {
+			return err
+		} else if empty {
+			return a.fetchInto(d.Slug, "")
+		}
+	}
 	l = &Link{Instance: instance, Slug: d.Slug}
 	base := FileList{}
 	if d.CurrentDeploy != nil {
