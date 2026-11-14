@@ -22,7 +22,7 @@ func init() {
 	commands["open"] = command{(*app).open, "open the drop, or a version's preview, in the browser: open [--version N]"}
 	commands["rm"] = command{(*app).rm, "delete a drop: rm <slug> --yes"}
 	commands["rename"] = command{(*app).rename, "change the drop's address: rename <new-slug>"}
-	commands["set"] = command{(*app).set, "change the drop: set [--name N] [--description D] [--visibility V] [--retention R]"}
+	commands["set"] = command{(*app).set, "change the drop: set [--name N] [--description D] [--retention R]; who can open it is share"}
 	commands["ls"] = command{(*app).ls, "a version's files: ls [--version N]"}
 	commands["cat"] = command{(*app).cat, "a file of a version: cat <path> [--version N]"}
 	commands["types"] = command{(*app).types, "the instance's drop types"}
@@ -282,7 +282,7 @@ func (a *app) set(args []string) error {
 	var name, desc, vis, ret string
 	fs.StringVar(&name, "name", "", "the drop's name")
 	fs.StringVar(&desc, "description", "", "the drop's description")
-	fs.StringVar(&vis, "visibility", "", "public, restricted or private")
+	fs.StringVar(&vis, "visibility", "", "moved: dropshelf share --visibility sets who can open the drop")
 	fs.StringVar(&ret, "retention", "", "1d to 365d, or forever")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -291,13 +291,17 @@ func (a *app) set(args []string) error {
 	fields := map[string]string{}
 	given := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
-	for k, v := range map[string]string{"name": name, "description": desc, "visibility": vis, "retention": ret} {
+	if given["visibility"] {
+		// Who can open a drop is one place, as in the dashboard's sharing panel.
+		return usage("visibility is set with dropshelf share --visibility %s, beside the people the drop is shared with", vis)
+	}
+	for k, v := range map[string]string{"name": name, "description": desc, "retention": ret} {
 		if given[k] {
 			fields[k] = v
 		}
 	}
 	if len(fields) == 0 {
-		return usage("set takes at least one of --name, --description, --visibility, --retention")
+		return usage("set takes at least one of --name, --description, --retention; who can open the drop is dropshelf share")
 	}
 	slug, err := a.slugArg(pos)
 	if err != nil {

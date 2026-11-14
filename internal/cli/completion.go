@@ -37,6 +37,8 @@ func flagChoices(name string) []string {
 		return []string{"ask", "yes", "no"}
 	case "visibility":
 		return []string{"public", "restricted", "private"}
+	case "can":
+		return []string{"view", "edit"}
 	case "agent":
 		var ids []string
 		for _, x := range agents {

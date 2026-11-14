@@ -57,3 +57,24 @@ func (c *Client) Resolve(ctx context.Context, slug, ref string, reopen bool) (*C
 
 // CommentRef is a comment number as the API takes it in place of an id.
 func CommentRef(n int) string { return strconv.Itoa(n) }
+
+// People lists who a drop is shared with, beside its owner.
+func (c *Client) People(ctx context.Context, slug string) ([]Grant, error) {
+	var page GrantPage
+	if err := c.Do(ctx, http.MethodGet, dropPath(slug)+"/people", nil, "", &page); err != nil {
+		return nil, err
+	}
+	return page.Items, nil
+}
+
+// AddPerson shares a drop with an address as viewer or editor, or changes the role it has.
+func (c *Client) AddPerson(ctx context.Context, slug, email, role string) (*Grant, error) {
+	var out Grant
+	err := c.JSON(ctx, http.MethodPost, dropPath(slug)+"/people", GrantCreate{Email: email, Role: &role}, &out)
+	return &out, err
+}
+
+// RemovePerson stops sharing a drop with an address.
+func (c *Client) RemovePerson(ctx context.Context, slug, email string) error {
+	return c.Do(ctx, http.MethodDelete, dropPath(slug)+"/people/"+url.PathEscape(email), nil, "", nil)
+}

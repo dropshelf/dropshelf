@@ -101,8 +101,8 @@ func TestATakenSlugPrintsAlternatives(t *testing.T) {
 func TestSet(t *testing.T) {
 	s, e := dropsEnv(t)
 	require.Equal(t, ExitUsage, e.run("set", "-d", "dash"))
-	require.Equal(t, ExitOK, e.run("set", "-d", "dash", "--name", "Lunch votes", "--visibility", "restricted"), e.err.String())
-	require.Equal(t, "Changed name, visibility of dash.\n", e.out.String())
+	require.Equal(t, ExitOK, e.run("set", "-d", "dash", "--name", "Lunch votes", "--retention", "30d"), e.err.String())
+	require.Equal(t, "Changed name, retention of dash.\n", e.out.String())
 	require.Equal(t, "Lunch votes", s.Drop("dash").Name)
 }
 
