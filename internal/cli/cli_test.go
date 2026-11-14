@@ -237,3 +237,43 @@ func TestUnknownCommandIsUsage(t *testing.T) {
 	require.Contains(t, e.err.String(), "unknown command")
 	require.Equal(t, ExitUsage, e.run("whoami", "--no-such-flag"))
 }
+
+func TestDoubleDashEndsTheFlags(t *testing.T) {
+	a := &app{env: Env{Stderr: io.Discard}}
+	fs := a.flags("x")
+	pos, err := parse(fs, []string{"a", "--", "-x", "y", "--json"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "-x", "y", "--json"}, pos)
+	require.False(t, a.json, "nothing after -- is a flag")
+}
+
+// Every test machine has its own home and nothing on its PATH, so no test reads or writes the
+// developer's real agent skills.
+func TestTheTestEnvironmentHasItsOwnHome(t *testing.T) {
+	e := newTEnv(t)
+	real, _ := os.UserHomeDir()
+	require.NotEmpty(t, e.vars["HOME"])
+	require.NotEqual(t, real, e.vars["HOME"])
+	require.Equal(t, e.vars["HOME"], e.vars["USERPROFILE"])
+	require.NotNil(t, e.programs)
+}
+
+// -h starts with how the command is called, positional arguments included, then its flags.
+func TestHelpShowsHowACommandIsCalled(t *testing.T) {
+	e := newTEnv(t)
+	require.Equal(t, ExitOK, e.run("publish", "-h"))
+	require.True(t, strings.HasPrefix(e.err.String(), "dropshelf publish: make a version live: publish [version] [--force]"), e.err.String())
+	require.Contains(t, e.err.String(), "\nFlags:\n")
+	require.Contains(t, e.err.String(), "-force")
+	require.Equal(t, ExitOK, e.run("db", "find", "-h"))
+	require.Contains(t, e.err.String(), "dropshelf db find <coll> [--where")
+	require.Equal(t, ExitOK, e.run("skills", "install", "-h"))
+	require.Contains(t, e.err.String(), "dropshelf skills:")
+	for name := range commands {
+		if name == "completion" {
+			continue
+		}
+		require.Equal(t, ExitOK, e.run(name, "-h"), name)
+		require.True(t, strings.HasPrefix(e.err.String(), "dropshelf "+name), "%s: %s", name, e.err.String())
+	}
+}

@@ -38,3 +38,21 @@ func TestConfigKeepsSkillDeclinesAcrossLogins(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
 	require.Equal(t, []string{"codex"}, a.readConfig().Skills.Declined)
 }
+
+// A config.json kept as a symlink (a dotfile manager's) stays a symlink, and its target is written.
+func TestAConfigSymlinkIsWrittenThrough(t *testing.T) {
+	e, a, _ := skillEnv(t)
+	dir := mkdir(t, e.vars["XDG_CONFIG_HOME"], "dropshelf")
+	target := filepath.Join(t.TempDir(), "dropshelf-config.json")
+	require.NoError(t, os.WriteFile(target, []byte(`{"instance":"https://a"}`), 0o600))
+	require.NoError(t, os.Symlink(target, filepath.Join(dir, "config.json")))
+	c := a.readConfig()
+	c.Skills.Declined = []string{"codex"}
+	require.NoError(t, a.writeConfig(c))
+	fi, err := os.Lstat(filepath.Join(dir, "config.json"))
+	require.NoError(t, err)
+	require.NotZero(t, fi.Mode()&os.ModeSymlink, "still a symlink")
+	b, err := os.ReadFile(target)
+	require.NoError(t, err)
+	require.Contains(t, string(b), "codex")
+}

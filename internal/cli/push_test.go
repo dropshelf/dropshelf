@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/cli/clitest"
+	"github.com/dropshelf/dropshelf/internal/client"
 )
 
 // push (design 2026-11-11 section 7.4).
@@ -301,4 +303,93 @@ func TestALinkToAHostNotSignedInToIsSentNothing(t *testing.T) {
 	require.Equal(t, ExitSignIn, e.run("push"))
 	require.Contains(t, e.err.String(), "not signed in to "+other.URL)
 	require.Empty(t, other.Plans(), "nothing reached the other host")
+}
+
+func TestInlineBudgetCountsTheEncodedBytes(t *testing.T) {
+	e := newTEnv(t)
+	a := &app{env: Env{Dir: e.dir}}
+	files := FileList{}
+	page := strings.Repeat("<td>&</td>", 25<<10) // 250 KB of markup, each byte of < > & six when escaped
+	for i := range 16 {
+		p := fmt.Sprintf("p%02d.html", i)
+		write(t, e.dir, map[string]string{p: page})
+		files[p] = ref(page)
+	}
+	body := client.Plan{Changes: map[string]*client.PlanFile{}}
+	require.NoError(t, a.addChanges(&body, Compare(nil, files), files))
+	raw, err := client.Encode(body)
+	require.NoError(t, err)
+	require.Less(t, len(raw), 6<<20, "the plan stays under the API's body cap")
+}
+
+func TestPushRecoversALostCommitAnswer(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two"})
+	s.LoseCommitAnswer = true
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	l, _, _ := ReadLink(e.dir)
+	d := s.Drop("site")
+	require.Equal(t, d.Versions[len(d.Versions)-1].ID, l.Base, "the link names the version the lost answer was for")
+	require.Equal(t, ExitOK, e.run("push"))
+	require.Contains(t, e.out.String(), "Nothing changed")
+	_ = json.Marshal
+}
+
+func TestPushSendsOnlyPathsOfTheFolder(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	secret := filepath.Join(filepath.Dir(e.dir), "secret.txt")
+	require.NoError(t, os.WriteFile(secret, []byte("key"), 0o600))
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two"})
+	s.ExtraNeed = []string{"../secret.txt"}
+	require.NotEqual(t, ExitOK, e.run("push"))
+	require.Zero(t, s.Sends, "nothing outside the push is sent")
+	require.Contains(t, e.err.String(), "../secret.txt")
+}
+
+func TestAFileNameThatIsNotUTF8StopsThePush(t *testing.T) {
+	dir := t.TempDir()
+	name := "caf\xe9.html"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+		t.Skipf("this disk refuses the name: %v", err)
+	}
+	_, err := ScanTree(dir, nil)
+	require.ErrorContains(t, err, "not valid UTF-8")
+}
+
+func TestABusyCommitIsRetriedAndNothingSentIsThrownAway(t *testing.T) {
+	defer func(d time.Duration) { busyWait = d }(busyWait)
+	busyWait = time.Millisecond
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two"})
+	s.BusyCommits = 2
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Zero(t, s.Abandoned)
+	require.Contains(t, e.out.String(), "v2 of site is a draft")
+}
+
+func TestPushToAnotherDropThanTheLinkIsRefused(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	s.AddDrop("prod", clitest.Alice, map[string]string{"index.html": "prod"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two"})
+	plans := len(s.Plans())
+	require.Equal(t, ExitUsage, e.run("push", "-d", "prod", "--publish"))
+	require.Contains(t, e.err.String(), "linked to site")
+	require.Len(t, s.Plans(), plans, "nothing was planned")
+	require.Equal(t, ExitOK, e.run("push", "-d", "site"), e.err.String())
 }

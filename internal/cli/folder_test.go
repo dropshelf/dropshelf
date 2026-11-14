@@ -165,3 +165,29 @@ func TestLinkToADropYouCannotEditIs403(t *testing.T) {
 	require.Nil(t, l, "nothing is linked")
 	_ = strings.Contains
 }
+
+func TestTreeFollowsASymlinkedFolder(t *testing.T) {
+	real := t.TempDir()
+	write(t, real, map[string]string{"index.html": "x"})
+	link := filepath.Join(t.TempDir(), "site")
+	require.NoError(t, os.Symlink(real, link))
+	tree, err := ScanTree(link, nil)
+	require.NoError(t, err)
+	require.Equal(t, FileList{"index.html": ref("x")}, tree.Files)
+}
+
+func TestLeftOutKnowsWindowsSpellings(t *testing.T) {
+	defer func(w bool) { onWindows = w }(onWindows)
+	onWindows = true
+	for _, p := range []string{"GIT~1/hooks/pre-commit", "NODE_M~1/x.js", "node_modules./x.js", "node_modules /x.js", ".dropshelf./link.json"} {
+		require.NotEmpty(t, leftOut(p, false, nil), p)
+	}
+	require.Empty(t, leftOut("fonts/a~b.woff", false, nil))
+	onWindows = false
+	require.Empty(t, leftOut("GIT~1/x", false, nil), "a ~ in a name is only an alias on Windows")
+}
+
+func TestNameCheckRefusesInvalidUTF8(t *testing.T) {
+	require.ErrorContains(t, checkName("pages/caf\xe9.html"), `"pages/caf\xe9.html"`)
+	require.NoError(t, checkName("pages/café.html"))
+}

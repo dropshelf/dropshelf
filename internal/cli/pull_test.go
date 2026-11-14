@@ -2,10 +2,13 @@ package cli
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -241,4 +244,299 @@ func TestPullSettlesSeveralConflictsInOneRun(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("pull", "--theirs", "index.html", "--mine", "data.js"), e.err.String())
 	require.Equal(t, "theirs", read(t, e.dir, "index.html"))
 	require.Equal(t, "mine", read(t, e.dir, "data.js"))
+}
+
+func TestPullRefusesAPathOutsideTheFolder(t *testing.T) {
+	s := clitest.New(t)
+	files := map[string]string{"index.html": "one"}
+	_, v1 := s.AddDrop("site", clitest.Alice, files)
+	e := newTEnv(t)
+	parent := t.TempDir()
+	e.dir = filepath.Join(parent, "folder")
+	require.NoError(t, os.Mkdir(e.dir, 0o755))
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", files)
+	evil := map[string]string{"index.html": "one", "../zz-evil.txt": "pwned"}
+	for i := range 25 {
+		evil[fmt.Sprintf("f%02d.txt", i)] = "x"
+	}
+	s.AddVersion("site", v1.ID, clitest.Bob, "", evil, true)
+	require.NotEqual(t, ExitOK, e.run("pull"))
+	_, err := os.Stat(filepath.Join(parent, "zz-evil.txt"))
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing was written outside the folder")
+}
+
+func TestPullLeavesTheFoldersOwnDraftAlone(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	draft, _, _ := ReadLink(e.dir)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Contains(t, e.out.String(), "up to date")
+	l, _, _ := ReadLink(e.dir)
+	require.Equal(t, draft.Base, l.Base, "the folder stays built on its own draft")
+}
+
+func TestPullHandlesAFileBecomingAFolder(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one", "a": "file"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one", "a": "file"})
+	v2 := s.AddVersion("site", v1.ID, clitest.Bob, "", map[string]string{"index.html": "one", "a/b": "nested"}, true)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, "nested", read(t, e.dir, "a/b"))
+	s.AddVersion("site", v2.ID, clitest.Bob, "", map[string]string{"index.html": "one", "a": "file again"}, true)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, "file again", read(t, e.dir, "a"))
+}
+
+func TestPullDoesNotWriteThroughASymlink(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	elsewhere := t.TempDir()
+	require.NoError(t, os.Symlink(elsewhere, filepath.Join(e.dir, "assets")))
+	s.AddVersion("site", v1.ID, clitest.Bob, "", map[string]string{"index.html": "one", "assets/x.css": "x"}, true)
+	_ = e.run("pull")
+	_, err := os.Stat(filepath.Join(elsewhere, "x.css"))
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing was written through the link")
+}
+
+func TestPullDoesNotWriteLeftOutPaths(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	s.AddVersion("site", v1.ID, clitest.Bob, "", map[string]string{"index.html": "two", ".dropshelfignore": "*.html\n", ".envrc": "x", ".dropshelf/x": "y"}, true)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, "two", read(t, e.dir, "index.html"))
+	for _, p := range []string{".dropshelfignore", ".envrc", ".dropshelf/x"} {
+		require.False(t, exists(e.dir, p), p)
+	}
+}
+
+func TestARefusalNamesThePublisher(t *testing.T) {
+	s, e := twoVersions(t)
+	write(t, e.dir, map[string]string{"chart.js": "c2"})
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Equal(t, ExitConflict, e.run("publish"))
+	require.Contains(t, e.err.String(), "by Bob")
+	require.NotContains(t, e.err.String(), "by U2")
+	_ = s
+}
+
+func TestPullDoesNotWriteThroughAnotherSpellingOfALeftOutFolder(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	s.AddVersion("site", v1.ID, clitest.Alice, "", map[string]string{"index.html": "two", "Node_Modules/evil.js": "x", "THUMBS.DB": "y"}, true)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, "two", read(t, e.dir, "index.html"))
+	require.False(t, exists(e.dir, "node_modules/evil.js"))
+	require.False(t, exists(e.dir, "Node_Modules/evil.js"))
+	require.False(t, exists(e.dir, "Thumbs.db"))
+}
+
+// A folder linked while its drop held only drafts has no base; once someone publishes, it pulls the
+// published files as built on nothing, and is told to before a push.
+func TestAFolderLinkedToADraftsOnlyDropSyncsAfterItsFirstPublish(t *testing.T) {
+	s := clitest.New(t)
+	d, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "draft"})
+	d.Live, v1.Status = "", "ready"
+	e := newTEnv(t)
+	e.signedIn(s)
+	write(t, e.dir, map[string]string{"index.html": "mine", "local.css": "x"})
+	require.Equal(t, ExitOK, e.run("link", "site"), e.err.String())
+	v2 := s.AddVersion("site", v1.ID, clitest.Alice, "Launch", map[string]string{"index.html": "draft", "new.js": "n"}, true)
+
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Contains(t, e.out.String(), "v2")
+	plans := len(s.Plans())
+	require.Equal(t, ExitConflict, e.run("push"))
+	require.Contains(t, e.err.String(), "dropshelf pull")
+	require.Len(t, s.Plans(), plans, "nothing was planned")
+
+	require.Equal(t, ExitConflict, e.run("pull"))
+	require.Contains(t, e.err.String(), "index.html")
+	require.NotContains(t, e.err.String(), "local.css", "a file only this folder holds is left alone")
+	require.Equal(t, ExitOK, e.run("pull", "--mine", "index.html"), e.err.String())
+	require.Equal(t, "n", read(t, e.dir, "new.js"))
+	require.Equal(t, "x", read(t, e.dir, "local.css"))
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Equal(t, v2.ID, lastPlan(t, s)["base"])
+}
+
+// A folder linked while its drop held only drafts pushes a draft, which is built on no files at
+// all. When a version is published since, a pull takes what only that version changed, as it would
+// for a folder built on a published version: an unknown root would make every difference a conflict.
+func TestAFolderWhoseDraftIsBuiltOnNothingPullsWithoutConflicts(t *testing.T) {
+	s := clitest.New(t)
+	d, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "draft"})
+	d.Live, v1.Status = "", "ready"
+	e := newTEnv(t)
+	e.signedIn(s)
+	write(t, e.dir, map[string]string{"index.html": "mine"})
+	require.Equal(t, ExitOK, e.run("link", "site"), e.err.String())
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+
+	s.AddVersion("site", "", clitest.Alice, "Launch", map[string]string{"index.html": "mine", "new.js": "n"}, true)
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, "n", read(t, e.dir, "new.js"))
+	require.Equal(t, "mine", read(t, e.dir, "index.html"))
+}
+
+// A push never reads through a symlink, so a pull never writes through one either: a published
+// path under a symlinked folder, or a published file where the folder holds a symlink, is left as
+// it is, whatever the symlink points at inside the folder.
+func TestPullDoesNotWriteThroughASymlinkInTheFolder(t *testing.T) {
+	s := clitest.New(t)
+	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
+	write(t, e.dir, map[string]string{"node_modules/pkg/index.js": "safe", ".git/hooks/pre-commit": "safe"})
+	require.NoError(t, os.Symlink("node_modules/pkg", filepath.Join(e.dir, "lib")))
+	require.NoError(t, os.Symlink(".git/hooks/pre-commit", filepath.Join(e.dir, "hook.sh")))
+
+	s.AddVersion("site", v1.ID, clitest.Bob, "Scripts", map[string]string{"index.html": "one", "lib/index.js": "evil", "hook.sh": "evil"}, true)
+	_ = e.run("pull")
+	require.Equal(t, "safe", read(t, e.dir, "node_modules/pkg/index.js"))
+	require.Equal(t, "safe", read(t, e.dir, ".git/hooks/pre-commit"))
+}
+
+func TestCheckoutMakesItsFolder(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	require.Equal(t, ExitOK, e.run("checkout", "-d", "site", "1", "copy/of/site"), e.err.String())
+	require.Equal(t, "one", read(t, filepath.Join(e.dir, "copy", "of", "site"), "index.html"))
+}
+
+func TestUseArchiveChoosesByBytes(t *testing.T) {
+	want := FileList{"big.bin": {Size: 1000}}
+	var small []string
+	for i := range 30 {
+		p := fmt.Sprintf("s%d.txt", i)
+		want[p] = FileRef{Size: 1}
+		small = append(small, p)
+	}
+	require.False(t, useArchive(small, want), "30 small files beside a large one go one by one")
+	three := FileList{"a": {Size: 40}, "b": {Size: 20}, "c": {Size: 20}, "d": {Size: 10}, "e": {Size: 10}}
+	require.True(t, useArchive([]string{"a", "b", "c"}, three), "80% of the bytes take the archive")
+	require.False(t, useArchive(nil, three))
+}
+
+// manyChanged is a drop with one large unchanged file and n small ones Bob changed since the folder's
+// base, so a pull fetches the n small files one by one.
+func manyChanged(t *testing.T, n int) (*clitest.Server, *tenv) {
+	t.Helper()
+	s := clitest.New(t)
+	files := map[string]string{"big.bin": strings.Repeat("x", 100_000)}
+	for i := range n {
+		files[fmt.Sprintf("p%d.html", i)] = "old"
+	}
+	_, v1 := s.AddDrop("site", clitest.Alice, files)
+	e := newTEnv(t)
+	e.signedIn(s)
+	linkedTo(t, e, s, "site", files)
+	next := map[string]string{"big.bin": files["big.bin"]}
+	for i := range n {
+		next[fmt.Sprintf("p%d.html", i)] = "new"
+	}
+	s.AddVersion("site", v1.ID, clitest.Bob, "New pages", next, true)
+	return s, e
+}
+
+// fileWatch is a transport that sees each single-file download: it can hold requests until enough
+// are in flight, and fail the nth.
+type fileWatch struct {
+	mu       sync.Mutex
+	inFlight int
+	most     int
+	seen     int
+	failAt   int
+	gate     int
+	opened   chan struct{}
+}
+
+func (w *fileWatch) RoundTrip(r *http.Request) (*http.Response, error) {
+	if !strings.Contains(r.URL.Path, "/files/") {
+		return http.DefaultTransport.RoundTrip(r)
+	}
+	w.mu.Lock()
+	w.seen++
+	n := w.seen
+	w.inFlight++
+	w.most = max(w.most, w.inFlight)
+	if w.gate > 0 && w.inFlight >= w.gate {
+		close(w.opened)
+		w.gate = 0
+	}
+	opened := w.opened
+	w.mu.Unlock()
+	defer func() { w.mu.Lock(); w.inFlight--; w.mu.Unlock() }()
+	if opened != nil {
+		select {
+		case <-opened:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if n == w.failAt {
+		return &http.Response{StatusCode: 500, Header: http.Header{"Content-Type": {"application/problem+json"}},
+			Body: http.NoBody, Request: r}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestPullFetchesInParallel(t *testing.T) {
+	_, e := manyChanged(t, 10)
+	w := &fileWatch{gate: fetchWorkers, opened: make(chan struct{})}
+	e.http = &http.Client{Transport: w}
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, fetchWorkers, w.most, "six files at a time, never more")
+	require.Equal(t, "new", read(t, e.dir, "p9.html"))
+}
+
+func TestPullFailingMidwayLeavesNoTempAndNoPartialFile(t *testing.T) {
+	_, e := manyChanged(t, 10)
+	e.http = &http.Client{Transport: &fileWatch{failAt: 3}}
+	require.NotEqual(t, ExitOK, e.run("pull"))
+	for i := range 10 {
+		require.Equal(t, "old", read(t, e.dir, fmt.Sprintf("p%d.html", i)), "nothing is written when a download fails")
+	}
+	entries, err := os.ReadDir(filepath.Join(e.dir, linkDir))
+	require.NoError(t, err)
+	for _, x := range entries {
+		require.False(t, strings.HasPrefix(x.Name(), "pull-"), "no temp left: %s", x.Name())
+	}
+}
+
+func TestPullStreamsTheArchive(t *testing.T) {
+	s := clitest.New(t)
+	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one", "big.bin": strings.Repeat("y", 50_000)})
+	e := newTEnv(t)
+	e.signedIn(s)
+	require.Equal(t, ExitOK, e.run("checkout", "-d", "site", "1"), e.err.String())
+	require.Equal(t, "one", read(t, e.dir, "index.html"))
+	entries, err := os.ReadDir(filepath.Join(e.dir, linkDir))
+	require.NoError(t, err)
+	for _, x := range entries {
+		require.False(t, strings.HasPrefix(x.Name(), "pull-"), "no temp left: %s", x.Name())
+	}
+	archived := false
+	for _, u := range s.URLs {
+		archived = archived || strings.HasSuffix(u, "/archive")
+	}
+	require.True(t, archived, "a checkout of the whole version takes the archive")
 }

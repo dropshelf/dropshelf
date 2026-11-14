@@ -1,12 +1,15 @@
 package cli
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -368,4 +371,95 @@ func TestRemoveCopyLeavesWhatIsNotItsOwn(t *testing.T) {
 	require.NoError(t, a.removeCopy(own))
 	_, err = os.Stat(filepath.Join(own, "dropshelf-cli"))
 	require.True(t, os.IsNotExist(err))
+}
+
+// A dropshelf-cli folder holding someone's own files and no SKILL.md is not the CLI's: install does
+// not write into it, and remove deletes nothing there. Remove deletes only the CLI's two files.
+func TestAFolderWithOtherFilesIsNotOurs(t *testing.T) {
+	e, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	notes := filepath.Join(mkdir(t, folder, "dropshelf-cli"), "notes.md")
+	require.NoError(t, os.WriteFile(notes, []byte("mine"), 0o644))
+	got, _ := a.copyState(folder)
+	require.Equal(t, stateNotOurs, got)
+	require.Equal(t, ExitOK, e.run("skills", "install", "--yes", "--agent", "claude-code"), e.err.String())
+	_, err := os.Stat(filepath.Join(folder, "dropshelf-cli", "SKILL.md"))
+	require.True(t, os.IsNotExist(err), "nothing written into it")
+	require.Equal(t, ExitOK, e.run("skills", "remove", "--yes"), e.err.String())
+	require.FileExists(t, notes)
+
+	// The CLI's own copy with a file of the person's beside it: remove takes only its two files.
+	own := filepath.Join(t.TempDir(), "skills")
+	require.NoError(t, a.writeCopy(own))
+	extra := filepath.Join(own, "dropshelf-cli", "notes.md")
+	require.NoError(t, os.WriteFile(extra, []byte("mine"), 0o644))
+	require.NoError(t, a.removeCopy(own))
+	require.FileExists(t, extra)
+	require.NoFileExists(t, filepath.Join(own, "dropshelf-cli", "SKILL.md"))
+}
+
+// Removing the copy in a shared folder removes it for every agent that reads it, and says so.
+func TestRemovingASharedCopyNamesEveryAgentThatReadsIt(t *testing.T) {
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".codex")
+	mkdir(t, home, ".cursor")
+	require.NoError(t, a.writeCopy(filepath.Join(home, ".agents", "skills")))
+	require.Equal(t, ExitOK, e.run("skills", "remove", "--yes", "--agent", "codex"), e.err.String())
+	require.Contains(t, e.err.String(), "Codex and Cursor")
+}
+
+// Ctrl-C at the question cancels it: no answer, never a yes waiting for the next Enter.
+func TestTheQuestionStopsAtCtrlC(t *testing.T) {
+	e, _, _ := skillEnv(t)
+	env := e.envFor()
+	r, w := io.Pipe()
+	t.Cleanup(func() { _ = w.Close() })
+	env.Stdin = r
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &app{env: env, ctx: ctx}
+	done := make(chan bool)
+	go func() {
+		yes, answered := a.askYesNo("Install? [Y/n] ")
+		done <- yes || answered
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case got := <-done:
+		require.False(t, got, "a cancelled question is no answer")
+	case <-time.After(2 * time.Second):
+		t.Fatal("the question kept waiting after Ctrl-C")
+	}
+}
+
+// A development build of the CLI does not judge released copies older: it leaves them, as it leaves
+// a newer one; only a development build's copy counts as older.
+func TestADevelopmentBuildLeavesReleasedCopies(t *testing.T) {
+	e, _, home := skillEnv(t)
+	e.version = "dev"
+	a := &app{env: e.envFor()}
+	old := []byte("---\nname: dropshelf-cli\ndescription: released\n---\n")
+	released := filepath.Join(home, ".claude", "skills")
+	placeCopy(t, released, old, "v1.4.2", old)
+	got, _ := a.copyState(released)
+	require.Equal(t, stateNewer, got)
+	devCopy := filepath.Join(t.TempDir(), "skills")
+	placeCopy(t, devCopy, old, "dev", old)
+	got, _ = a.copyState(devCopy)
+	require.Equal(t, stateOlder, got)
+}
+
+// skills upgrade refreshes older copies only: a newer one and one that is not ours stay.
+func TestSkillsUpgradeLeavesNewerAndForeignCopies(t *testing.T) {
+	e, a, home := skillEnv(t)
+	old := []byte("---\nname: dropshelf-cli\ndescription: other\n---\n")
+	newer := filepath.Join(home, ".claude", "skills")
+	placeCopy(t, newer, old, "v99.0.0", old)
+	foreign := filepath.Join(home, ".agents", "skills")
+	placeCopy(t, foreign, old, "", nil)
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	got, _ := a.copyState(newer)
+	require.Equal(t, stateNewer, got)
+	got, _ = a.copyState(foreign)
+	require.Equal(t, stateNotOurs, got)
 }

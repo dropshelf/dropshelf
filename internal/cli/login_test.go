@@ -3,99 +3,87 @@ package cli
 import (
 	"errors"
 	"io"
-	"os"
+	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zalando/go-keyring"
 
 	"github.com/dropshelf/dropshelf/internal/cli/clitest"
 )
 
-// From the second branch review of drop-cli.
-
-// A folder linked while its drop held only drafts pushes a draft, which is built on no files at
-// all. When a version is published since, a pull takes what only that version changed, as it would
-// for a folder built on a published version: an unknown root would make every difference a conflict.
-func TestAFolderWhoseDraftIsBuiltOnNothingPullsWithoutConflicts(t *testing.T) {
+func TestTheEnvTokenGoesOnlyToItsInstance(t *testing.T) {
 	s := clitest.New(t)
-	d, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "draft"})
-	d.Live, v1.Status = "", "ready"
+	other := clitest.New(t)
 	e := newTEnv(t)
-	e.signedIn(s)
-	write(t, e.dir, map[string]string{"index.html": "mine"})
-	require.Equal(t, ExitOK, e.run("link", "site"), e.err.String())
-	require.Equal(t, ExitOK, e.run("push"), e.err.String())
-
-	s.AddVersion("site", "", clitest.Alice, "Launch", map[string]string{"index.html": "mine", "new.js": "n"}, true)
-	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
-	require.Equal(t, "n", read(t, e.dir, "new.js"))
-	require.Equal(t, "mine", read(t, e.dir, "index.html"))
+	require.NoError(t, WriteLink(e.dir, &Link{Instance: other.URL, Slug: "x"}, nil))
+	e.vars["DROPSHELF_TOKEN"] = "pat-alice"
+	e.vars["DROPSHELF_URL"] = s.URL
+	require.Equal(t, ExitUsage, e.run("whoami"))
+	require.Contains(t, e.err.String(), "DROPSHELF_TOKEN")
+	for _, u := range other.SawURLs() {
+		require.NotContains(t, u, "/api/v1/me", "the token never reached the folder's instance")
+	}
+	delete(e.vars, "DROPSHELF_URL")
+	require.Equal(t, ExitUsage, e.run("whoami"), "an environment token needs DROPSHELF_URL or --instance")
+	require.Equal(t, ExitOK, e.run("whoami", "--instance", other.URL), e.err.String())
 }
 
-// A push never reads through a symlink, so a pull never writes through one either: a published
-// path under a symlinked folder, or a published file where the folder holds a symlink, is left as
-// it is, whatever the symlink points at inside the folder.
-func TestPullDoesNotWriteThroughASymlinkInTheFolder(t *testing.T) {
+func TestALoginIgnoresAStrangersCallback(t *testing.T) {
 	s := clitest.New(t)
-	_, v1 := s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
 	e := newTEnv(t)
-	e.signedIn(s)
-	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
-	write(t, e.dir, map[string]string{"node_modules/pkg/index.js": "safe", ".git/hooks/pre-commit": "safe"})
-	require.NoError(t, os.Symlink("node_modules/pkg", filepath.Join(e.dir, "lib")))
-	require.NoError(t, os.Symlink(".git/hooks/pre-commit", filepath.Join(e.dir, "hook.sh")))
-
-	s.AddVersion("site", v1.ID, clitest.Bob, "Scripts", map[string]string{"index.html": "one", "lib/index.js": "evil", "hook.sh": "evil"}, true)
-	_ = e.run("pull")
-	require.Equal(t, "safe", read(t, e.dir, "node_modules/pkg/index.js"))
-	require.Equal(t, "safe", read(t, e.dir, ".git/hooks/pre-commit"))
+	follow := e.browser
+	e.browser = func(u string) error {
+		q, _ := url.Parse(u)
+		redirect := q.Query().Get("redirect_uri")
+		res, err := http.Get(redirect + "?code=evil&state=wrong")
+		require.NoError(t, err)
+		_, _ = io.Copy(io.Discard, res.Body)
+		_ = res.Body.Close()
+		require.Equal(t, http.StatusBadRequest, res.StatusCode)
+		return follow(u)
+	}
+	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
 }
 
-// An unreadable link is repaired by the commands that replace or remove it, and every other command
-// says which those are.
-func TestAnUnreadableLinkIsRepairedByUnlinkOrLinkForce(t *testing.T) {
-	s := clitest.New(t)
-	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
-	e := newTEnv(t)
-	e.signedIn(s)
-	write(t, e.dir, map[string]string{"index.html": "one", ".dropshelf/link.json": "{trunc"})
-
-	require.NotEqual(t, ExitOK, e.run("status"))
-	require.Contains(t, e.err.String(), "dropshelf unlink")
-	require.Equal(t, ExitOK, e.run("link", "site", "--force"), e.err.String())
-	require.Equal(t, ExitOK, e.run("status"), e.err.String())
-
-	write(t, e.dir, map[string]string{".dropshelf/link.json": "{trunc"})
-	require.Equal(t, ExitOK, e.run("unlink"), e.err.String())
-	_, err := os.Stat(filepath.Join(e.dir, ".dropshelf"))
-	require.True(t, os.IsNotExist(err))
-}
-
-// A link whose base list is gone names a command that can run: pull cannot, since it reads the
-// link too, but link --force can, on the instance the link names.
-func TestALinkWithoutItsBaseListNamesARepairThatRuns(t *testing.T) {
+func TestLoginTokenIsNeverSentToTheHostALinkNames(t *testing.T) {
 	s := clitest.New(t)
 	s.AddDrop("site", clitest.Alice, map[string]string{"index.html": "one"})
 	e := newTEnv(t)
 	e.signedIn(s)
 	linkedTo(t, e, s, "site", map[string]string{"index.html": "one"})
-	require.NoError(t, os.Remove(filepath.Join(e.dir, ".dropshelf", "base.json")))
-
-	require.NotEqual(t, ExitOK, e.run("push"))
-	require.Contains(t, e.err.String(), "dropshelf link site --force")
-	require.Equal(t, ExitOK, e.run("link", "site", "--force"), e.err.String())
-	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	// Someone else's machine: the folder arrives with its link, nobody is signed in.
+	other := newTEnv(t)
+	other.dir = e.dir
+	other.stdin = "pat-alice\n"
+	seen := len(s.SawURLs())
+	require.Equal(t, ExitUsage, other.run("login", "--token"))
+	require.Len(t, s.SawURLs(), seen, "the token went nowhere")
+	require.Contains(t, other.err.String(), "dropshelf login "+s.URL+" --token")
+	got, err := other.creds.Get(s.URL)
+	require.NoError(t, err)
+	require.Nil(t, got)
 }
 
-// Flags may come before the subcommand, as they may everywhere else.
-func TestAssetsSubcommandAfterFlags(t *testing.T) {
-	_, e := assetsEnv(t)
-	require.Equal(t, ExitOK, e.run("assets", "-d", "board", "rm", "A1", "--yes"), e.err.String())
-	require.Equal(t, ExitOK, e.run("assets", "-d", "board", "--json"))
-	require.NotContains(t, e.out.String(), `"A1"`)
-	require.Equal(t, ExitUsage, e.run("assets", "-d", "board", "frobnicate"))
+func TestAKeychainSignInLeavesAnotherSessionsFileSignIn(t *testing.T) {
+	keyring.MockInit()
+	cfg := t.TempDir()
+	ssh := &bothStores{keyring: false, file: &FileStore{Path: filepath.Join(cfg, "credentials.json")}}
+	ssh.once.Do(func() {})
+	require.NoError(t, ssh.Put("https://drops.example", &Credentials{AccessToken: "over-ssh"}))
+	desk := &bothStores{file: &FileStore{Path: filepath.Join(cfg, "credentials.json")}}
+	require.NoError(t, desk.Put("https://drops.example", &Credentials{AccessToken: "at-desk"}))
+	got, err := ssh.Get("https://drops.example")
+	require.NoError(t, err)
+	require.NotNil(t, got, "the desktop's refresh must not sign the SSH session out")
+	require.Equal(t, "over-ssh", got.AccessToken)
+	require.NoError(t, desk.Delete("https://drops.example"))
+	got, err = ssh.Get("https://drops.example")
+	require.NoError(t, err)
+	require.Nil(t, got, "a sign-out still clears both")
 }
 
 // A token typed by hand is read without echo: the CLI prompts, and reads with ReadSecret, whenever
@@ -165,4 +153,34 @@ func TestReadHiddenLine(t *testing.T) {
 	require.ErrorIs(t, err, io.EOF)
 	_, err = ReadHiddenLine(strings.NewReader(""))
 	require.ErrorIs(t, err, io.EOF)
+}
+
+// The page the browser lands on after the sign-in looks like the instance's consent page: the
+// dashboard's colors in both themes, its logo, and the message on a card.
+func TestTheSignInCallbackPageWearsTheDashboardTheme(t *testing.T) {
+	s := clitest.New(t)
+	e := newTEnv(t)
+	var page string
+	e.browser = func(u string) error {
+		res, err := http.Get(u)
+		if err != nil {
+			return err
+		}
+		b, _ := io.ReadAll(res.Body)
+		page = string(b)
+		return res.Body.Close()
+	}
+	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
+	require.Contains(t, page, "--primary: #115E59")
+	require.Contains(t, page, "@media (prefers-color-scheme: dark)")
+	require.Contains(t, page, `fill="var(--logo-tile)"`)
+	require.Contains(t, page, `<div class="card">`)
+	require.Contains(t, page, "You can close this tab; the terminal finishes signing in.")
+}
+
+func TestTheSignInCallbackPageEscapesTheReason(t *testing.T) {
+	page := callbackPage(failure("the sign-in was refused: <script>alert(1)</script>"))
+	require.Contains(t, page, "Sign-in stopped")
+	require.Contains(t, page, "&lt;script&gt;")
+	require.NotContains(t, page, "<script>")
 }

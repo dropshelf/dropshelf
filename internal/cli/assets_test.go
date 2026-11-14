@@ -133,3 +133,12 @@ func TestAssetsRmReportsWhatItDeletedBeforeAFailure(t *testing.T) {
 	require.NotContains(t, e.out.String(), `"A1"`)
 	require.Contains(t, e.out.String(), `"A2"`, "it stopped at the failure")
 }
+
+// Flags may come before the subcommand, as they may everywhere else.
+func TestAssetsSubcommandAfterFlags(t *testing.T) {
+	_, e := assetsEnv(t)
+	require.Equal(t, ExitOK, e.run("assets", "-d", "board", "rm", "A1", "--yes"), e.err.String())
+	require.Equal(t, ExitOK, e.run("assets", "-d", "board", "--json"))
+	require.NotContains(t, e.out.String(), `"A1"`)
+	require.Equal(t, ExitUsage, e.run("assets", "-d", "board", "frobnicate"))
+}

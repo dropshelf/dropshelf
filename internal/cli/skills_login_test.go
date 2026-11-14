@@ -185,3 +185,33 @@ func TestLoginReportsAFailedWriteOfItsMessage(t *testing.T) {
 	env.Stdout = brokenWriter{}
 	require.NotEqual(t, ExitOK, Run(context.Background(), env, []string{"login", s.URL, "--token", "--skills=no"}))
 }
+
+// The login question names every found agent the copy it writes serves, a declined one included.
+func TestLoginNamesEveryAgentASharedCopyServes(t *testing.T) {
+	s := clitest.New(t)
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".codex")
+	mkdir(t, home, ".cursor")
+	c := a.readConfig()
+	c.Skills.Declined = []string{"codex"}
+	require.NoError(t, a.writeConfig(c))
+	e.terminal = true
+	e.stdin = "pat-alice\n\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token"), e.err.String())
+	require.Contains(t, e.err.String(), "Install the dropshelf-cli skill for Codex and Cursor? [Y/n]")
+}
+
+// --skills=yes is an explicit request: it installs for a declined agent too, and clears the no.
+func TestLoginSkillsYesOverridesADecline(t *testing.T) {
+	s := clitest.New(t)
+	e, a, home := skillEnv(t)
+	mkdir(t, home, ".claude")
+	c := a.readConfig()
+	c.Skills.Declined = []string{"claude-code"}
+	require.NoError(t, a.writeConfig(c))
+	e.stdin = "pat-alice\n"
+	require.Equal(t, ExitOK, e.run("login", s.URL, "--token", "--skills=yes"), e.err.String())
+	got, _ := a.copyState(filepath.Join(home, ".claude", "skills"))
+	require.Equal(t, stateCurrent, got)
+	require.Empty(t, a.readConfig().Skills.Declined)
+}
