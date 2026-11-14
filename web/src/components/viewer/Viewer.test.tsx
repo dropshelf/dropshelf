@@ -815,7 +815,7 @@ describe('comment on page', () => {
     server({ comments: [away] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
     bridge.available = false
     await userEvent.keyboard('p')
@@ -831,7 +831,7 @@ describe('comment on page', () => {
     server({ comments: [away], drops: [live, other] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
     bridge.available = false
     await userEvent.keyboard('p')
     bridge.available = true
@@ -840,7 +840,7 @@ describe('comment on page', () => {
     live.currentDeploy = { ...lunch.currentDeploy!, id: 'D5', version: 5 }
     await userEvent.click(within(d).getByRole('button', { name: /^Like lunch/ }))
     await waitFor(() => expect(within(d).queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument())
-    expect(within(d).getByRole('button', { name: 'Show pin 1 on the page' })).toBeInTheDocument()
+    expect(within(d).getByRole('button', { name: 'Show #1 on the page' })).toBeInTheDocument()
   })
 
   test('back to live after a preview shows the front page, not a page a chip moved to', async () => {
@@ -848,7 +848,7 @@ describe('comment on page', () => {
     server({ comments: [away], drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
     mount()
     const d = await dialog()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
     expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://lunch.drop.example.com/about')
     const need = await within(d).findByRole('region', { name: 'Needs you' })
     await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
@@ -864,7 +864,7 @@ describe('comment on page', () => {
     await userEvent.keyboard('m')
     act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
     expect(within(d).getByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
-    await userEvent.click(await within(d).findByRole('button', { name: 'Show pin 1 on the page' }))
+    await userEvent.click(await within(d).findByRole('button', { name: 'Show #1 on the page' }))
     expect(within(d).queryByRole('button', { name: 'Remove the spot' })).not.toBeInTheDocument()
   })
 

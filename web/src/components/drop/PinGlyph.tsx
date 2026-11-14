@@ -7,13 +7,14 @@
  * point.
  *
  * filled draws the teardrop solid in currentColor with the mark knocked out in the panel's foreground
- * colour (the picking state); mark is a plus to add a spot, or a dot for a spot already picked.
+ * colour (the picking state); mark is a plus to add a spot, a dot for a spot already picked, or none
+ * for the solid teardrop a pinned comment's number carries in the thread.
  */
-export default function PinGlyph({ filled = false, mark = 'plus', className = 'size-4' }: { filled?: boolean; mark?: 'plus' | 'dot'; className?: string }) {
+export default function PinGlyph({ filled = false, mark = 'plus', className = 'size-4' }: { filled?: boolean; mark?: 'plus' | 'dot' | 'none'; className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}>
       <path d="M2.5 4.5a2 2 0 0 1 2-2H12a9.5 9.5 0 0 1 9.5 9.5a9.5 9.5 0 0 1-9.5 9.5a9.5 9.5 0 0 1-9.5-9.5Z" fill={filled ? 'currentColor' : 'none'} />
-      {mark === 'plus' ? (
+      {mark === 'none' ? null : mark === 'plus' ? (
         <path d="M9.5 12.5h6M12.5 9.5v6" className={filled ? 'stroke-primary-foreground' : undefined} />
       ) : (
         <circle cx="12.5" cy="12.5" r="2" stroke="none" className={filled ? 'fill-primary-foreground' : 'fill-current'} />

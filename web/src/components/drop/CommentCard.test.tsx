@@ -60,7 +60,7 @@ test('a resolved comment folds to one line, opens on a click and folds again', a
   renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(screen.getByText('Resolved by Arman')).toBeInTheDocument()
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: Kari/ }))
+  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Kari/ }))
   expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: /^Fold / }))
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
@@ -124,7 +124,7 @@ test('a comment opened from a notification folds when it is resolved', () => {
   const { rerender } = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
   expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
   rerender(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
-  expect(screen.getByRole('button', { name: /^Open resolved comment: Kari/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Kari/ })).toBeInTheDocument()
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).toBeInTheDocument()
 })
@@ -132,11 +132,15 @@ test('a comment opened from a notification folds when it is resolved', () => {
 const anchor = { path: '/', selector: '#march', tag: 'p', text: 'March', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 }
 const pinned: Comment = { ...open, anchor, number: 3 }
 
-test('a pinned comment has a chip that shows its pin on the page', async () => {
+test('a pinned comment shows its number once, with a small pin after it that shows the pin on the page', async () => {
   server()
   const onShow = vi.fn()
   renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: false, onShow }} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Show pin 3 on the page' }))
+  const chip = screen.getByRole('button', { name: 'Show #3 on the page' })
+  expect(chip).toHaveTextContent(/^#3$/)
+  // No numbered badge beside it: the number is said once.
+  expect(screen.queryAllByText(/^#?3$/)).toHaveLength(1)
+  await userEvent.click(chip)
   expect(onShow).toHaveBeenCalledTimes(1)
   expect(screen.queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
 })
@@ -145,16 +149,25 @@ test('a pin whose spot is gone says so, with nothing to click', () => {
   server()
   renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: true }} />)
   expect(screen.getByText('Its spot is no longer on the page.')).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Show pin 3 on the page' })).not.toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'Pin 3' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Show #3 on the page' })).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'Pinned' })).toBeInTheDocument()
+  expect(screen.getByText('#3')).toBeInTheDocument()
 })
 
 test('a pin that cannot be shown here is a plain mark, with no gone line', () => {
   server()
   renderApp(<CommentCard comment={pinned} drop={drop(null)} me={kari} highlight={false} onReply={noop} pin={{ number: 3, gone: false }} />)
-  expect(screen.getByRole('img', { name: 'Pin 3' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Show pin 3 on the page' })).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: 'Pinned' })).toBeInTheDocument()
+  expect(screen.getByText('#3')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Show #3 on the page' })).not.toBeInTheDocument()
   expect(screen.queryByText('Its spot is no longer on the page.')).not.toBeInTheDocument()
+})
+
+test('a folded resolved comment keeps its number, with a grey pin when it has one', () => {
+  server()
+  renderApp(<CommentCard comment={{ ...resolved, anchor, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: false, onShow: noop }} />)
+  expect(screen.getByRole('button', { name: /^Open resolved comment: #3 Kari/ })).toBeInTheDocument()
+  expect(screen.queryAllByText(/^#?3$/)).toHaveLength(1)
 })
 
 // Only a change request is work (design 2026-10-24 section 15): it carries a tag and the check, and a

@@ -7,8 +7,8 @@ import { agoCompact, relative } from '../../lib/expiry'
 import type { ReactionName } from '../../lib/reactions'
 import { canEdit } from '../../lib/roles'
 import { cn } from '../ui/cn'
-import { Pin, PinButton } from '../ui/Pin'
 import Tooltip from '../ui/Tooltip'
+import PinGlyph from './PinGlyph'
 import ReactionPicker from './ReactionPicker'
 import Reactions from './Reactions'
 import { withMentions } from './useMentions'
@@ -119,9 +119,12 @@ function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
  * Only a change request is work (design 2026-10-24 section 15): it carries a "Change request" tag and
  * the check. A comment, pinned or not, has neither, so it is never resolved or folded.
  *
- * pin is a pinned comment's chip (design 2026-10-24 sections 3.3 and 3.4): a button that shows the pin
- * on the website when onShow is given, a plain mark otherwise, and, when the pin's element is gone
- * from the live page, one quiet line saying so. onOpenChange tells the thread whether a resolved
+ * pin makes the comment's number a pinned one (design 2026-10-24 sections 3.3 and 3.4, and the pin
+ * numbers exploration of 2026-11-14): the thread is the drop's one numbered list, #1 to #6, and a
+ * small solid pin after a number says that comment is also on the page, so a first pin reading 6 has
+ * its 1 to 5 in sight. The number and its pin are one button that shows the pin on the website when
+ * onShow is given, a plain mark otherwise, and, when the pin's element is gone from the live page,
+ * one quiet line says so. The number is said once: no numbered badge beside it. onOpenChange tells the thread whether a resolved
  * comment is open, since only then is its pin drawn.
  */
 export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, onReply, replyBox, pin, onOpenChange }: {
@@ -225,24 +228,6 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       Change request
     </span>
   )
-  // The pin is the page's own shape and number, so a comment matches its spot by eye; resolved, it
-  // turns grey with a check. It shows the spot on the page when it can, and is a plain mark otherwise.
-  const pinMark = (live: boolean) => {
-    if (!pin) return null
-    const state = isResolved ? 'resolved' : 'open'
-    const face = isResolved ? '✓' : pin.number
-    return live && pin.onShow ? (
-      <Tooltip label="Show on the page">
-        <PinButton state={state} aria-label={`Show pin ${pin.number} on the page`} onClick={pin.onShow} className="-mt-[3px]">
-          {face}
-        </PinButton>
-      </Tooltip>
-    ) : (
-      <Pin label={`Pin ${pin.number}${isResolved ? ', resolved' : ''}`} state={state} className={live ? '-mt-[3px]' : undefined}>
-        {face}
-      </Pin>
-    )
-  }
   // The time is compact on screen, "2h", the words for a screen reader, and the full date and time on hover.
   const time = (x: Comment) => {
     const at = new Date(x.createdAt)
@@ -254,10 +239,37 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     )
   }
   // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4);
-  // a reply has none.
+  // a reply has none. A pinned one is teal with a small pin after it, grey once resolved.
+  const number = (x: Comment) => {
+    if (x.number === null) return null
+    const plain = 'text-xs leading-[18px] tabular-nums'
+    if (!pin || x !== c) return <span className={cn(plain, 'text-muted-foreground')}>#{x.number}</span>
+    const tone = isResolved ? 'text-muted-foreground' : 'text-brand'
+    const glyph = <PinGlyph filled mark="none" className="size-3 shrink-0" />
+    return pin.onShow ? (
+      <Tooltip label="Show on the page">
+        <button
+          type="button"
+          aria-label={`Show #${x.number} on the page`}
+          onClick={pin.onShow}
+          className={cn(plain, tone, '-mx-1 inline-flex h-5 items-center gap-0.5 rounded-sm px-1 font-semibold hover:bg-accent-soft focus-ring')}
+        >
+          #{x.number}
+          {glyph}
+        </button>
+      </Tooltip>
+    ) : (
+      <span className={cn(plain, tone, 'inline-flex items-center gap-0.5 font-semibold')}>
+        #{x.number}
+        <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'}>
+          {glyph}
+        </span>
+      </span>
+    )
+  }
   const byline = (x: Comment) => (
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
-      {x.number !== null && <span className="text-xs leading-[18px] text-muted-foreground tabular-nums">#{x.number}</span>}
+      {number(x)}
       <span className="text-label leading-[18px] font-semibold">{nameOf(x.author)}</span>
       <span aria-hidden="true" className="text-xs text-muted-foreground">
         ·
@@ -305,9 +317,14 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           {/* The visible words are the accessible name, with what a click does said first for screen
               readers, so a voice user can say what they see. */}
           <button type="button" onClick={() => setOpened(true)} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-ring">
-            {/* Decorative here: the button names the comment, and the open card names its pin. */}
-            {pin && <span aria-hidden="true">{pinMark(false)}</span>}
             <span className="sr-only">Open resolved comment:</span>{' '}
+            {c.number !== null && (
+              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs leading-[18px] text-muted-foreground tabular-nums">
+                #{c.number}
+                {/* Decorative here: the open card names its pin. */}
+                {pin && <PinGlyph filled mark="none" className="size-3 shrink-0" />}
+              </span>
+            )}{' '}
             <span className="shrink-0 text-label font-semibold">{who}</span>{' '}
             <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
               <span>Resolved by {c.resolved && nameOf(c.resolved.by)}</span> · {c.body}
@@ -328,7 +345,6 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       className={cn('group/cm rounded-md border bg-subtle p-3 text-sm', resolvedState && 'border-dashed', highlight && 'ring-2 ring-ring')}
     >
       <div className="mb-1 flex items-start gap-2">
-        {pinMark(true)}
         <div className="min-w-0 flex-1">
           {byline(c)}
           {c.resolved && <span className="block text-xs font-semibold text-success">Resolved by {nameOf(c.resolved.by)}</span>}
