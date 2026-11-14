@@ -16,9 +16,9 @@ import (
 // push --resolve, the pending resolves a folder keeps, and the nudge (design 2026-11-14 sections
 // 1.4 to 1.6).
 
-// reviewed is a drop "lunch" with two open change requests from Bob, #1 and #2, and a folder linked
+// withRequests is a drop "lunch" with two open change requests from Bob, #1 and #2, and a folder linked
 // to it, signed in as its owner Alice.
-func reviewed(t *testing.T) (*realServer, *tenv) {
+func withRequests(t *testing.T) (*realServer, *tenv) {
 	t.Helper()
 	s := newRealServer(t)
 	alice, bob := s.alice(), s.bob()
@@ -61,7 +61,7 @@ func another(t *testing.T, s *realServer, version string) *tenv {
 }
 
 func TestPushResolveOnPublishClosesComments(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Bigger title", "--resolve", "1,2"), e.err.String())
 	require.Empty(t, openNumbers(t, s))
@@ -70,7 +70,7 @@ func TestPushResolveOnPublishClosesComments(t *testing.T) {
 }
 
 func TestPushResolveOnADraftWaits(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	require.Contains(t, e.out.String(), "#1 will be resolved when v2 goes live.")
@@ -81,7 +81,7 @@ func TestPushResolveOnADraftWaits(t *testing.T) {
 }
 
 func TestPendingRidesWithLaterPushes(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	realFiles(t, e.dir, map[string]string{"menu.html": "menu"})
@@ -92,7 +92,7 @@ func TestPendingRidesWithLaterPushes(t *testing.T) {
 }
 
 func TestPublishForceOfACarryingDraftResolves(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	other := another(t, s, "1")
@@ -103,7 +103,7 @@ func TestPublishForceOfACarryingDraftResolves(t *testing.T) {
 }
 
 func TestPendingCaughtUpAfterAPublishElsewhere(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	other := newTEnv(t)
@@ -116,7 +116,7 @@ func TestPendingCaughtUpAfterAPublishElsewhere(t *testing.T) {
 }
 
 func TestPendingSurvivesSomeoneElsesPublish(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	other := another(t, s, "1")
@@ -128,7 +128,7 @@ func TestPendingSurvivesSomeoneElsesPublish(t *testing.T) {
 }
 
 func TestPendingDropsNumbersResolvedElsewhere(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	status, b := s.do(s.alice(), "PUT", s.URL+"/api/v1/drops/lunch/comments/1/resolved", "", nil)
@@ -140,7 +140,7 @@ func TestPendingDropsNumbersResolvedElsewhere(t *testing.T) {
 }
 
 func TestPushResolveRefusesBadNumbers(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
 	require.Equal(t, ExitUsage, e.run("push", "--resolve", "99"))
 	require.Contains(t, e.err.String(), "99")
@@ -152,14 +152,14 @@ func TestPushResolveRefusesBadNumbers(t *testing.T) {
 }
 
 func TestACorruptPendingFileIsIgnoredWithANote(t *testing.T) {
-	_, e := reviewed(t)
+	_, e := withRequests(t)
 	require.NoError(t, os.WriteFile(filepath.Join(e.dir, linkDir, pendingFile), []byte("{not json"), 0o644))
 	require.Equal(t, ExitOK, e.run("status"), e.err.String())
 	require.Contains(t, e.err.String(), "could not be read")
 }
 
 func TestNudgeOnPushAndStatus(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	require.Equal(t, ExitOK, e.run("status"), e.err.String())
 	require.Contains(t, e.out.String(), "2 open change requests on lunch: dropshelf comments shows them.")
 	require.Equal(t, ExitOK, e.run("status", "--json"), e.err.String())
@@ -188,7 +188,7 @@ func (f failResolve) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestResolveFailureAfterLiveStillSucceeds(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
 	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--json", "--note", "x", "--resolve", "1"), e.err.String())
@@ -211,7 +211,7 @@ func TestPendingCopy(t *testing.T) {
 
 // A reply that went in is not posted again when only the resolve failed.
 func TestAFailedResolveIsRetriedWithoutASecondReply(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	plain := e.http
 	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
 	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
@@ -224,7 +224,7 @@ func TestAFailedResolveIsRetriedWithoutASecondReply(t *testing.T) {
 
 // A number given on two drafts is answered once.
 func TestANumberPendingTwiceIsAnsweredOnce(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "one"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "first", "--resolve", "1"), e.err.String())
 	realFiles(t, e.dir, map[string]string{"index.html": "two"})
@@ -236,7 +236,7 @@ func TestANumberPendingTwiceIsAnsweredOnce(t *testing.T) {
 // Pending resolves belong to the drop they were given for: linking the folder elsewhere leaves
 // that drop's comments alone.
 func TestPendingResolvesStayWithTheirDrop(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "one"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "first", "--resolve", "1"), e.err.String())
 	s.addDrop(s.alice(), "other", map[string]string{"index.html": "x"})
@@ -252,7 +252,7 @@ func TestPendingResolvesStayWithTheirDrop(t *testing.T) {
 
 // A pull that finds nothing new still catches up, as does publishing a version already live.
 func TestPendingCaughtUpByAPullThatFindsNothing(t *testing.T) {
-	s, e := reviewed(t)
+	s, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "one"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
 	other := newTEnv(t)
@@ -263,7 +263,7 @@ func TestPendingCaughtUpByAPullThatFindsNothing(t *testing.T) {
 }
 
 func TestResolvedIsAlwaysAList(t *testing.T) {
-	_, e := reviewed(t)
+	_, e := withRequests(t)
 	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--json"), e.err.String())
 	require.Contains(t, e.out.String(), `"resolved": []`)
