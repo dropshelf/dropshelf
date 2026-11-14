@@ -36,12 +36,12 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
 
   return (
     <section aria-labelledby={`${id}-heading`} className="space-y-2">
-      <h3 id={`${id}-heading`} className="text-base font-semibold">
+      <h3 id={`${id}-heading`} className="text-label font-semibold">
         Delete this drop
       </h3>
       {!open ? (
-        // The box in the system's ordinary --border grey; only the button carries the danger colours, at the right.
-        <div className="space-y-2.5 rounded-card border p-3 text-label">
+        // The section's muted box (design 1.33.0); only the button carries the danger colours, at the right.
+        <div className="space-y-2.5 rounded-card bg-muted p-3.5 text-label">
           <p className="text-muted-foreground">This drop, all versions, all its saved data and its uploaded assets will be deleted forever.</p>
           <div className="flex justify-end">
             <button

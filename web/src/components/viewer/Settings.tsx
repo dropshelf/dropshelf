@@ -5,6 +5,7 @@ import { canAdminister } from '../../lib/roles'
 import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
 import VersionList from '../drop/VersionList'
+import { sectionBox, sectionLabel } from './box'
 import DetailsForm from '../drop/DetailsForm'
 import DataSection from './DataSection'
 import DeleteSection from './DeleteSection'
@@ -43,23 +44,27 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
   }, [])
   return (
     <div className="flex min-h-full flex-col">
-      <div className="flex-1 space-y-6 p-4">
+      <div className="flex-1 space-y-4 p-4">
         <section data-section="name" aria-labelledby="name-heading" className="space-y-2">
-          <h3 id="name-heading" className="text-base font-semibold">
+          <h3 id="name-heading" className={sectionLabel}>
             Details
           </h3>
           {/* Name, address and description under one Save; key: another drop starts it afresh. */}
-          <DetailsForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
+          <div className={sectionBox}>
+            <DetailsForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
+          </div>
         </section>
         <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="outline-none">
           {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
           <Availability key={drop.slug} drop={drop} rules={instance.retention} owner={administer} headingId="keep-heading" />
         </section>
         <section aria-labelledby="see-heading" className="space-y-2">
-          <h3 id="see-heading" className="text-base font-semibold">
+          <h3 id="see-heading" className={sectionLabel}>
             Who can view
           </h3>
-          {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can view it.</p>}
+          <div className={sectionBox}>
+            {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can view it.</p>}
+          </div>
         </section>
         <section ref={versionsSection} data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
           <VersionList

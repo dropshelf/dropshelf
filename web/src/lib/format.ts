@@ -80,6 +80,19 @@ export function byteLength(s: string): number {
   return utf8.encode(s).length
 }
 
+/**
+ * charsOver is how many characters to take off the end of s for it to fit in max bytes: what a reader
+ * can act on, where a byte count is not. Characters are code points, each one to four bytes.
+ */
+export function charsOver(s: string, max: number): number {
+  let over = byteLength(s) - max
+  if (over <= 0) return 0
+  const chars = Array.from(s)
+  let n = 0
+  while (over > 0 && n < chars.length) over -= byteLength(chars[chars.length - 1 - n++])
+  return n
+}
+
 const grouped = new Intl.NumberFormat('en-US')
 
 /** formatCount groups thousands and adds a plural s to anything that is not exactly one. */

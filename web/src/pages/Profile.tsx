@@ -20,7 +20,7 @@ import { Textarea } from '../components/ui/Input'
 import * as Menu from '../components/ui/Menu'
 import { useDebounced } from '../hooks/useDebounced'
 import { useStored } from '../hooks/useStored'
-import { byteLength, formatCount, titleCountName } from '../lib/format'
+import { charsOver, formatCount, titleCountName } from '../lib/format'
 import { firstName } from '../lib/people'
 
 /**
@@ -124,10 +124,9 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
   const picture = u.avatarUrl ?? u.picture
   // Counted in bytes and trimmed first, because that is how the server counts and what it stores.
   const typed = (draft ?? '').trim()
-  const used = byteLength(typed)
-  const left = maxBio - used
+  const over = charsOver(typed, maxBio)
   const changed = draft !== null && typed !== u.bio
-  const tooLong = left < 0
+  const tooLong = over > 0
 
   // Opening renders the box before the focus call, which flushSync guarantees from an event handler.
   function edit() {
@@ -181,18 +180,16 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
           }}
           rows={4}
           invalid={tooLong}
-          aria-describedby={`${bioId}-count`}
+          aria-describedby={tooLong ? `${bioId}-count` : undefined}
           placeholder="A line or two on what you work on"
           className="block w-full"
         />
-        {/* The count waits until the bio changes, and leads with what is left. */}
-        {tooLong ? (
+        {/* Nothing is counted while the bio fits. Past the cap, the line says how many characters to
+            take out; the cap itself is in bytes, as the server counts, but characters are what a
+            reader can remove. */}
+        {tooLong && (
           <p id={`${bioId}-count`} role="alert" className="text-xs text-danger">
-            This bio is too long by {-left} bytes.
-          </p>
-        ) : (
-          <p id={`${bioId}-count`} aria-live="polite" className="text-xs text-muted-foreground">
-            {changed && `${left} bytes left.${used !== typed.length ? ' Accented and non-Latin letters count as more than one.' : ''}`}
+            This bio is {over === 1 ? '1 character' : `${over} characters`} too long.
           </p>
         )}
         {updateBio.isError && (
@@ -236,10 +233,7 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
         className="flex w-full max-w-[520px] items-center gap-3 rounded-card border border-dashed border-input px-4 py-3 text-left transition-colors duration-[120ms] hover:border-input-hover hover:bg-card focus-ring"
       >
         <Plus aria-hidden="true" className="size-4 shrink-0 text-brand" />
-        <span>
-          <span className="block font-semibold">Add a bio</span>
-          <span className="block text-label text-muted-foreground">A line or two on what you work on. Colleagues see it here.</span>
-        </span>
+        <span className="font-semibold">Add a bio</span>
       </button>
     )
   }

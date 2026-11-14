@@ -41,7 +41,7 @@ export default function Stage({ drop, width, preview, onBackToLive, onCopy, fram
   const url = preview?.previewUrl ?? (at ? new URL(at.path, drop.url).href : drop.url)
   const framable = drop.currentDeploy !== null && (!preview || !!preview.previewUrl)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted dark:bg-background">
       {/* The address bar: Reload outside on the left, as a browser's is; Copy address inside the box,
           on its right, so it copies what the box shows. 52px with its rule, the height of the panel's
           tab row beside it, so the two rules line up across the viewer. */}

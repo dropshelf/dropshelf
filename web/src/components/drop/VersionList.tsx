@@ -97,7 +97,7 @@ export default function VersionList({
       <div className="flex items-center justify-between gap-2">
         {/* The heading is the disclosure: the title and its count, with a chevron that turns. The
             section is named by the title alone. */}
-        <h2 className="min-w-0 text-base font-semibold">
+        <h2 className="min-w-0 text-label font-semibold">
           <button
             type="button"
             aria-expanded={open}
@@ -121,14 +121,14 @@ export default function VersionList({
       {outcome}
       {publish.error && <p role="alert" className="text-sm text-danger">{detailOf(publish.error)}</p>}
       {publish.dialog}
-      <div id={`${id}-list`} hidden={!open} className="space-y-2">
+      <div id={`${id}-list`} hidden={!open} className="space-y-2 rounded-card bg-muted p-3.5">
       <p className="text-xs text-muted-foreground">
         {keptLine(keepHistory, keepDrafts)}
       </p>
       {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
       {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}
       {items.length > 0 && (
-        <ul aria-label="Versions" className="divide-y rounded-card border bg-card">
+        <ul aria-label="Versions" className="-mx-3.5 -mb-3.5 divide-y border-t">
           {items.map((v) => {
             const state = stateOf(v)
             return (

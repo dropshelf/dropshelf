@@ -45,9 +45,9 @@ type Kind = 'saved' | 'assets' | 'src'
 function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: Kind; icon: ReactNode; title: string; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
   const id = `data-${kind}`
   return (
-    <div className="overflow-hidden rounded-card border">
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-card px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
-        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-md [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
+    <div className="overflow-hidden">
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-transparent px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
+        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-md [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-card text-foreground' }[kind])}>
           {icon}
         </span>
         <span className="min-w-0 flex-1">
@@ -93,11 +93,11 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
   const blocked = srcList.filter((q) => q.state === 'blocked').length
   return (
     <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className="space-y-2 outline-none">
-      <h3 id="data-heading" className="text-base font-semibold">
+      <h3 id="data-heading" className="text-label font-semibold">
         Data
       </h3>
       <p className="text-xs text-muted-foreground">What this drop saves, the assets people upload to it, and what it reads from connected sources.</p>
-      <div className="space-y-2">
+      <div className="divide-y overflow-hidden rounded-card bg-muted">
         {limits && (
           <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}
             summary={db.isPending ? 'Loading' : db.isError ? 'Could not be loaded' : savedSummary(db.data, limits)}>

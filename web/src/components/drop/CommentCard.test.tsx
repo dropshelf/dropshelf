@@ -271,3 +271,20 @@ test('the reactions show on the card and on a reply; a folded comment shows none
   expect(screen.queryByRole('group', { name: 'Reactions' })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^Add a reaction/ })).not.toBeInTheDocument()
 })
+
+// Design 1.33.0: comment cards are the panel's muted grey with no border, open or folded.
+test('comment cards are muted with no border, open and folded', () => {
+  server()
+  const { container } = renderApp(
+    <>
+      <CommentCard comment={open} drop={drop(null)} me={kari} highlight={false} onReply={noop} />
+      <CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />
+    </>,
+  )
+  const cards = container.querySelectorAll('[data-comment-id]')
+  expect(cards).toHaveLength(2)
+  for (const card of cards) {
+    expect(card).toHaveClass('bg-muted')
+    expect(card.className).not.toMatch(/(^|\s)border(\s|$)|border-dashed/)
+  }
+})

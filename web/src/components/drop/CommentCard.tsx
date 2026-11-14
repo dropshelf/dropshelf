@@ -188,7 +188,6 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     ;(checkRef.current ?? replyRef.current)?.focus({ preventScroll: true })
   }, [highlight, highlightKey])
 
-  const resolvedState = isResolved && c.changeRequest
   const check = !c.changeRequest ? null : mayResolve ? (
     <Tooltip label={isResolved ? 'Reopen' : 'Resolve'}>
       <button
@@ -311,7 +310,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
 
   if (folded) {
     return (
-      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-card border border-dashed px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
+      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-card bg-muted px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
         {/* One row, ending in the check, the same element as when it is open, so it is never remounted. */}
         <div className="flex items-center gap-2">
           {/* The visible words are the accessible name, with what a click does said first for screen
@@ -342,7 +341,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       ref={li}
       data-comment-id={c.id}
       data-highlight={highlight}
-      className={cn('group/cm rounded-card border bg-subtle p-3 text-sm', resolvedState && 'border-dashed', highlight && 'ring-2 ring-ring')}
+      className={cn('group/cm rounded-card bg-muted p-3 text-sm', highlight && 'ring-2 ring-ring')}
     >
       <div className="mb-1 flex items-start gap-2">
         <div className="min-w-0 flex-1">

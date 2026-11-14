@@ -13,7 +13,7 @@ export type Tab = 'overview' | 'settings'
 // line up, the open tab on a filled 8px tile, one rule under the row where the content starts.
 // Words only, sized to their text, as navigation tabs are.
 const tabClass =
-  'inline-flex h-8 cursor-pointer items-center rounded-md px-2.5 text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-muted data-[state=active]:text-foreground dark:hover:bg-pressed dark:data-[state=active]:bg-pressed'
+  'inline-flex h-8 cursor-pointer items-center rounded-md px-2.5 text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-muted data-[state=active]:text-foreground'
 
 /**
  * Panel is the viewer's right side, 380px (320px under 900px, a bottom sheet of 48% on phones): the

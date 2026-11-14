@@ -41,7 +41,7 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
   const now = new Date()
   return (
     <div>
-      <div role="progressbar" aria-label="Assets storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes} className="mt-0.5 mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+      <div role="progressbar" aria-label="Assets storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes} className="mt-0.5 mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-card">
         <div className="h-full bg-emph" style={{ width: `${Math.min(100, usage.maxBytes > 0 ? (usage.usedBytes / usage.maxBytes) * 100 : 0)}%` }} />
       </div>
       <p className="mb-1 text-xs text-muted-foreground">An asset is at most {bytes(usage.maxFileBytes)}.</p>

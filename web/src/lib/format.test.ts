@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { formatBinary, formatBytes, formatConfigBytes, formatCount, formatLimit } from './format'
+import { charsOver, formatBinary, formatBytes, formatConfigBytes, formatCount, formatLimit } from './format'
 
 test('formatBytes uses decimal units with one decimal above kB and no trailing .0', () => {
   expect(formatBytes(0)).toBe('0 B')
@@ -49,4 +49,15 @@ test('formatConfigBytes writes sizes the way the configuration reads them', () =
   expect(formatConfigBytes(2048)).toBe('2KB')
   expect(formatConfigBytes(1_500_000)).toBe('1500000')
   expect(formatConfigBytes(0)).toBe('0')
+})
+
+test('charsOver counts the characters to take off the end to fit the byte cap', () => {
+  expect(charsOver('abc', 3)).toBe(0)
+  expect(charsOver('abcd', 3)).toBe(1)
+  // å is two bytes: 1026 bytes against 1024 is one character over.
+  expect(charsOver('å'.repeat(513), 1024)).toBe(1)
+  // Three bytes over: the last two-byte å covers two, then one more character.
+  expect(charsOver('xå' + 'å', 2)).toBe(2)
+  // A four-byte emoji is one character.
+  expect(charsOver('ok😀', 2)).toBe(1)
 })

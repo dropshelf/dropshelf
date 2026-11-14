@@ -273,6 +273,22 @@ test('#versions lands on Settings with the versions opened, and New version and 
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D2/publish'))).toBe(true))
 })
 
+// Design 1.33.0: each section's content sits in a muted box under a 13px label, with no border;
+// Online availability has no box, its track is its own.
+test('Settings sections sit in muted boxes, all but Online availability', async () => {
+  server()
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const box = (name: string) => within(d).getByRole('region', { name }).querySelector('.rounded-card.bg-muted')
+  for (const name of ['Details', 'Who can view']) {
+    expect(within(d).getByRole('heading', { name })).toHaveClass('text-label', 'font-semibold')
+    expect(box(name)).not.toBeNull()
+    expect(box(name)).not.toHaveClass('border')
+  }
+  const keep = await within(d).findByRole('radiogroup', { name: 'Online availability' })
+  expect(keep.closest('.rounded-card.bg-muted')).toBeNull()
+})
+
 test('Settings: Online availability saves on change, Who can view patches the visibility, and Settings has no footer', async () => {
   const calls = server()
   mount('/drops/lunch#settings')

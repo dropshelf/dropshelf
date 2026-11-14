@@ -168,7 +168,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
   return (
     <div className="@container/avail space-y-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 id={headingId} className="text-base font-semibold">
+        <h3 id={headingId} className="text-label font-semibold">
           Online availability
         </h3>
         {/* The drop's real end, read from the drop: no note under the control is needed. */}
