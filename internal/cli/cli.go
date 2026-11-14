@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dropshelf/dropshelf/internal/client"
@@ -130,9 +131,13 @@ type app struct {
 	seen          seenVersion
 	stdin         *bufio.Reader
 	parsed        *flag.FlagSet // the flag set a.flags made last, which completion reads
-	// cachedToken is the stored sign-in once read, and cachedFor the instance it was read for: a
-	// command reads it once, since on macOS each read starts /usr/bin/security.
-	cachedToken, cachedFor string
+	// cachedCred is the stored sign-in once read, and cachedFor the instance it was read for: a
+	// command reads it once, since on macOS each read starts /usr/bin/security. Its expiry is still
+	// checked on every request.
+	cachedCred *Credentials
+	cachedFor  string
+	// tokenMu serializes token: a pull fetches files in parallel, and one refresh must serve them all.
+	tokenMu sync.Mutex
 }
 
 // input is stdin read line by line, one reader for the whole run, so a second question reads the
@@ -186,7 +191,14 @@ func Run(ctx context.Context, env Env, args []string) int {
 	}
 	cmd, ok := commands[args[0]]
 	if !ok {
-		_, _ = fmt.Fprintf(env.Stderr, "dropshelf: unknown command %q; dropshelf help lists them\n", args[0])
+		msg := fmt.Sprintf("unknown command %q; dropshelf help lists them", args[0])
+		if strings.HasPrefix(args[0], "-") {
+			msg = fmt.Sprintf("%s is not a command: flags go after the command, as in dropshelf push %s", args[0], args[0])
+		}
+		if jsonRequested(args) {
+			writeErrorDoc(env.Stdout, nil, ExitUsage, msg)
+		}
+		_, _ = fmt.Fprintln(env.Stderr, "dropshelf: "+msg)
 		return ExitUsage
 	}
 	err := cmd.run(a, args[1:])
@@ -492,6 +504,8 @@ func (a *app) client() (*client.Client, string, error) {
 // token is the bearer credential: DROPSHELF_TOKEN, which is never stored, or the stored login,
 // refreshed once when its access token has expired.
 func (a *app) token(ctx context.Context, c *client.Client, instance string) (string, error) {
+	a.tokenMu.Lock()
+	defer a.tokenMu.Unlock()
 	if t := a.env.Getenv("DROPSHELF_TOKEN"); t != "" {
 		// An environment token goes only to the instance it was given for, never to one a folder's
 		// link names: a checked-out link.json could otherwise name any host.
@@ -504,12 +518,12 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 		}
 		return t, nil
 	}
-	if a.cachedFor == instance && a.cachedToken != "" {
-		return a.cachedToken, nil
-	}
-	cred, err := a.env.Creds.Get(instance)
-	if err != nil {
-		return "", err
+	cred := a.cachedCred
+	if cred == nil || a.cachedFor != instance {
+		var err error
+		if cred, err = a.env.Creds.Get(instance); err != nil {
+			return "", err
+		}
 	}
 	if cred == nil {
 		if a.linked {
@@ -519,8 +533,8 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 		}
 		return "", nil
 	}
+	a.cachedCred, a.cachedFor = cred, instance
 	if cred.PAT || cred.RefreshToken == "" || a.env.Now().Add(30*time.Second).Before(cred.ExpiresAt) || a.refresh {
-		a.cachedToken, a.cachedFor = cred.AccessToken, instance
 		return cred.AccessToken, nil
 	}
 	a.refresh = true
@@ -532,6 +546,6 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 	if err := a.env.Creds.Put(instance, next); err != nil {
 		return "", err
 	}
-	a.cachedToken, a.cachedFor = next.AccessToken, instance
+	a.cachedCred = next
 	return next.AccessToken, nil
 }

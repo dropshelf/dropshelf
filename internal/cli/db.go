@@ -498,13 +498,17 @@ func (a *app) dbRm(args []string) error {
 	} else if r, err = c.DeleteDocs(a.ctx, slug, pos[0], pos[1:], nil, *force); err != nil {
 		return err
 	}
+	var failed error
+	if r.Status == 409 {
+		failed = conflict("documents changed since they were read; nothing was deleted (--force deletes them)")
+		if a.json {
+			return detailed(failed, map[string]any{"report": r})
+		}
+	}
 	if err := a.out(r, fmt.Sprintf("%d deleted, %d missing, %d conflicts.", r.Deleted, len(r.Missing), len(r.Conflicts))); err != nil {
 		return err
 	}
-	if r.Status == 409 {
-		return conflict("documents changed since they were read; nothing was deleted (--force deletes them)")
-	}
-	return nil
+	return failed
 }
 
 func (a *app) dbWipe(args []string) error {
