@@ -238,12 +238,15 @@ func TestInstallPs1InstallsTheInstancesReleaseAndChecksIt(t *testing.T) {
 	require.True(t, os.IsNotExist(err), "nothing is installed")
 }
 
-// pathWithout is this process's PATH without the folders that hold name, so a dropshelf the developer
-// has installed does not change what the script under test says about the PATH.
+// pathWithout is this process's PATH without the folders in the developer's home that hold name, so
+// a dropshelf installed there does not change what the script under test says about the PATH. A
+// system folder stays even when it holds one, since the script needs curl and tar from it.
 func pathWithout(name string) string {
+	home, _ := os.UserHomeDir()
 	var keep []string
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		_, err := os.Stat(filepath.Join(dir, name))
+		if err == nil && home != "" && strings.HasPrefix(dir, home+string(filepath.Separator)) {
 			continue
 		}
 		keep = append(keep, dir)
