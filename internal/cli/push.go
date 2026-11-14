@@ -261,9 +261,12 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview, "leftOut": tree.Skipped}
 	if final.Held != nil {
 		out["held"] = final.Held
-		_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
-			final.Version, plan.Slug, a.refusalLines(c, plan.Slug, final.Held, after)))
-		return &exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}
+		// Under --json the draft's details travel in the one error document.
+		if !a.json {
+			_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
+				final.Version, plan.Slug, a.refusalLines(c, plan.Slug, final.Held, after)))
+		}
+		return detailed(&exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}, out)
 	}
 	text := fmt.Sprintf("v%d of %s is a draft", final.Version, plan.Slug)
 	if preview != "" {

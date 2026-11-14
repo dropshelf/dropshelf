@@ -287,6 +287,9 @@ func (a *app) skillsUpgrade(args []string) error {
 		return a.notAsRoot("skills upgrade")
 	}
 	done, err := a.refreshSkills()
+	if a.json && err != nil {
+		return detailed(err, map[string]any{"refreshed": done})
+	}
 	if a.json {
 		if oerr := a.out(map[string]any{"refreshed": done}, ""); oerr != nil {
 			return oerr

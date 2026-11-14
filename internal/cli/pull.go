@@ -107,9 +107,8 @@ func (a *app) publishCmd(args []string) error {
 	}
 	d, err := c.Publish(a.ctx, slug, v.ID, *force)
 	if r := client.RefusalOf(err); r != nil {
-		_ = a.out(map[string]any{"refused": r}, "")
-		return conflict("v%d of %s was not published: %s Run dropshelf pull, look at the result, then dropshelf push --publish; or publish --force to replace it.",
-			v.Version, slug, a.refusalLines(c, slug, r, versions))
+		return detailed(conflict("v%d of %s was not published: %s Run dropshelf pull, look at the result, then dropshelf push --publish; or publish --force to replace it.",
+			v.Version, slug, a.refusalLines(c, slug, r, versions)), map[string]any{"refused": r})
 	}
 	if err != nil {
 		return err
@@ -258,13 +257,12 @@ func (a *app) pull(args []string) error {
 	// What a push leaves out, a pull does not write either (section 7.5).
 	take, remove, conflicts = keptOut(a.env.Dir, take), keptOut(a.env.Dir, remove), keptOut(a.env.Dir, conflicts)
 	if len(conflicts) > 0 {
-		_ = a.out(map[string]any{"conflicts": conflicts}, "")
 		msg := "these files changed both here and in v" + strconv.Itoa(live.Version) + ", so nothing was written:\n  " + strings.Join(conflicts, "\n  ") +
 			"\nLook at each, then run pull again with --theirs <path> to take the published file or --mine <path> to keep yours."
 		if root == nil {
 			msg += " The version this folder was started from is no longer kept, so every difference is listed."
 		}
-		return conflict("%s", msg)
+		return detailed(conflict("%s", msg), map[string]any{"conflicts": conflicts})
 	}
 	if err := a.download(c, l.Slug, live.ID, take, remove, liveList); err != nil {
 		return err

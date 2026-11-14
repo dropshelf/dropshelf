@@ -197,7 +197,11 @@ func Run(ctx context.Context, env Env, args []string) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return ExitOK
 		}
-		_, _ = fmt.Fprintln(env.Stderr, "dropshelf: "+a.describe(err))
+		msg := a.describe(err)
+		if a.json || jsonRequested(args[1:]) {
+			writeErrorDoc(env.Stdout, err, exitFor(err), msg)
+		}
+		_, _ = fmt.Fprintln(env.Stderr, "dropshelf: "+msg)
 	}
 	return exitFor(err)
 }

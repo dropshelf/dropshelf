@@ -81,9 +81,11 @@ func (a *app) upgrade(args []string) error {
 	tgt, _ := compat.Parse(target)
 	down := curReleased && tgt.Less(cur)
 	if *check {
-		_ = a.out(map[string]any{"current": current, "target": target, "available": true},
-			fmt.Sprintf("dropshelf %s is available%s; this is %s. dropshelf upgrade installs it.", target, parenthesised(why), current))
-		return &exitError{code: ExitFailure, msg: "this CLI is not " + target}
+		found := map[string]any{"current": current, "target": target, "available": true}
+		if !a.json {
+			_ = a.out(found, fmt.Sprintf("dropshelf %s is available%s; this is %s. dropshelf upgrade installs it.", target, parenthesised(why), current))
+		}
+		return detailed(&exitError{code: ExitFailure, msg: "this CLI is not " + target}, found)
 	}
 
 	exe, err := a.executable()

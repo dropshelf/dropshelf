@@ -222,6 +222,19 @@ func (a *app) importReportTo(coll string, r *client.ImportResult, final bool) er
 	for _, c := range r.Conflicts {
 		text += fmt.Sprintf("\n  conflict: %s, read at rev %d, now rev %d", c.ID, c.Read, c.Stored)
 	}
+	var failed error
+	switch r.Status {
+	case 409:
+		failed = conflict("%s: documents changed since they were read; nothing was written (--force overwrites them)", coll)
+	case 422:
+		failed = failure("%s: invalid lines; nothing was written", coll)
+	case 507:
+		failed = &exitError{code: ExitLimit, msg: fmt.Sprintf("%s: over the drop's %s limit; nothing was written", coll, client.Val(r.Quota))}
+	}
+	if final && a.json && failed != nil {
+		// The report travels in the one error document rather than beside it.
+		return detailed(failed, map[string]any{"report": r})
+	}
 	if final {
 		if err := a.out(r, text); err != nil {
 			return err
@@ -229,15 +242,7 @@ func (a *app) importReportTo(coll string, r *client.ImportResult, final bool) er
 	} else if !a.json {
 		a.note("%s", text)
 	}
-	switch r.Status {
-	case 409:
-		return conflict("%s: documents changed since they were read; nothing was written (--force overwrites them)", coll)
-	case 422:
-		return failure("%s: invalid lines; nothing was written", coll)
-	case 507:
-		return &exitError{code: ExitLimit, msg: fmt.Sprintf("%s: over the drop's %s limit; nothing was written", coll, client.Val(r.Quota))}
-	}
-	return nil
+	return failed
 }
 
 func (a *app) dbPut(args []string) error {
