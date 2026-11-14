@@ -25,9 +25,13 @@ const pendingFile = "resolves.json"
 // Deploys are the versions pushed from the folder since the numbers were given, Note what the
 // resolving push said, which the "Fixed in" reply repeats.
 type pendingResolve struct {
+	// Slug is the drop the numbers are on: a folder linked elsewhere later leaves them alone.
+	Slug    string   `json:"slug"`
 	Numbers []int    `json:"numbers"`
 	Deploys []string `json:"deploys"`
 	Note    string   `json:"note,omitempty"`
+	// Replied are numbers already answered whose resolve failed: a retry only resolves them.
+	Replied []int `json:"replied,omitempty"`
 }
 
 // readPending is the folder's pending resolves; none when the file is missing.
@@ -77,22 +81,40 @@ func (a *app) pending() []pendingResolve {
 	return p
 }
 
-// addPending records numbers a draft deploy will resolve when it, or a later version from the
-// folder, goes live.
-func (a *app) addPending(numbers []int, deploy, note string) error {
-	p := append(a.pending(), pendingResolve{Numbers: numbers, Deploys: []string{deploy}, Note: note})
-	return writePending(a.env.Dir, p)
+// addPending records numbers a deploy of slug will resolve when it, or a later version from the
+// folder, goes live. A number already pending for the drop stays in its first record, so it is
+// answered once.
+func (a *app) addPending(slug string, numbers []int, deploy, note string) error {
+	p := a.pending()
+	already := map[int]bool{}
+	for _, r := range p {
+		if r.Slug == slug {
+			for _, n := range r.Numbers {
+				already[n] = true
+			}
+		}
+	}
+	var fresh []int
+	for _, n := range numbers {
+		if !already[n] {
+			fresh = append(fresh, n)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	return writePending(a.env.Dir, append(p, pendingResolve{Slug: slug, Numbers: fresh, Deploys: []string{deploy}, Note: note}))
 }
 
 // carryPending adds a version the folder just pushed to every pending record: it holds everything
 // the folder held, the fixes included.
-func (a *app) carryPending(deploy string) error {
+func (a *app) carryPending(slug, deploy string) error {
 	p := a.pending()
 	if len(p) == 0 {
 		return nil
 	}
 	for i := range p {
-		if !contains(p[i].Deploys, deploy) {
+		if p[i].Slug == slug && !contains(p[i].Deploys, deploy) {
 			p[i].Deploys = append(p[i].Deploys, deploy)
 		}
 	}
@@ -113,18 +135,18 @@ func contains(list []string, s string) bool {
 // quietly, and the rest stay. versions may be nil, to read them. It answers what it closed, what it
 // could not close and why, and the numbers still pending.
 func (a *app) catchUp(c *client.Client, slug string, versions []client.Version) (closed []int, failed map[int]string, waiting []int) {
-	failed = map[int]string{}
+	closed, failed = []int{}, map[int]string{}
 	l, _, err := ReadLink(a.env.Dir)
 	if err != nil || l == nil || l.Slug != slug {
-		return nil, failed, nil
+		return closed, failed, nil
 	}
 	p := a.pending()
 	if len(p) == 0 {
-		return nil, failed, nil
+		return closed, failed, nil
 	}
 	if versions == nil {
 		if versions, err = c.Versions(a.ctx, slug); err != nil {
-			return nil, failed, nil
+			return closed, failed, nil
 		}
 	}
 	wentLive := map[string]int{} // deploy id -> version number, for every version that was ever live
@@ -136,7 +158,7 @@ func (a *app) catchUp(c *client.Client, slug string, versions []client.Version) 
 	open := map[int]bool{}
 	list, err := c.Comments(a.ctx, slug, false)
 	if err != nil {
-		return nil, failed, nil
+		return closed, failed, nil
 	}
 	for _, x := range list {
 		if x.Number != nil {
@@ -145,6 +167,10 @@ func (a *app) catchUp(c *client.Client, slug string, versions []client.Version) 
 	}
 	var keep []pendingResolve
 	for _, r := range p {
+		if r.Slug != slug {
+			keep = append(keep, r) // another drop's: left as it is
+			continue
+		}
 		var still []int
 		for _, n := range r.Numbers {
 			if open[n] {
@@ -164,23 +190,37 @@ func (a *app) catchUp(c *client.Client, slug string, versions []client.Version) 
 			waiting = append(waiting, still...)
 			continue
 		}
-		done, bad := a.closeComments(c, slug, still, version, r.Note)
+		replied := map[int]bool{}
+		for _, n := range r.Replied {
+			replied[n] = true
+		}
+		done, answered, bad := a.closeComments(c, slug, still, version, r.Note, replied)
 		closed = append(closed, done...)
+		for _, n := range done {
+			delete(open, n) // a number pending twice is answered once
+		}
 		if len(bad) > 0 {
 			var retry []int
 			for n, why := range bad {
 				failed[n] = why
 				retry = append(retry, n)
 			}
+			sort.Ints(retry)
 			r.Numbers = retry
+			r.Replied = nil
+			for _, n := range answered {
+				if bad[n] != "" {
+					r.Replied = append(r.Replied, n)
+				}
+			}
 			keep = append(keep, r)
 		}
 		if len(done) > 0 {
 			a.note("Resolved %s on %s: the fix is live in v%d.", numberList(done), slug, version)
 		}
 	}
-	for n, why := range failed {
-		a.note("#%d could not be resolved (%s); dropshelf comments resolve %d does it.", n, why, n)
+	for _, n := range sortedKeys(failed) {
+		a.note("#%d could not be resolved (%s); dropshelf comments resolve %d does it.", n, failed[n], n)
 	}
 	if err := writePending(a.env.Dir, keep); err != nil {
 		a.note("The pending resolves could not be saved: %v", err)
@@ -219,9 +259,19 @@ func openRequests(c *client.Client, a *app, slug string) int {
 // unresolvedList is failed as the JSON output lists it.
 func unresolvedList(failed map[int]string) []map[string]any {
 	out := []map[string]any{}
-	for n, why := range failed {
-		out = append(out, map[string]any{"number": n, "reason": why})
+	for _, n := range sortedKeys(failed) {
+		out = append(out, map[string]any{"number": n, "reason": failed[n]})
 	}
+	return out
+}
+
+// sortedKeys is m's numbers in order, so notes and JSON come out the same on every run.
+func sortedKeys(m map[int]string) []int {
+	out := make([]int, 0, len(m))
+	for n := range m {
+		out = append(out, n)
+	}
+	sort.Ints(out)
 	return out
 }
 
@@ -247,9 +297,10 @@ func (a *app) checkOpen(c *client.Client, slug string, numbers []int) error {
 	return err
 }
 
-// closeComments answers each change request "Fixed in vN: note" and resolves it, and answers which
-// it closed and why each other one is still open.
-func (a *app) closeComments(c *client.Client, slug string, numbers []int, version int, note string) (closed []int, failed map[int]string) {
+// closeComments answers each change request "Fixed in vN: note" and resolves it, skipping the
+// answer for numbers in replied, which were answered before. It answers which it closed, which it
+// answered (this time or before), and why each other one is still open.
+func (a *app) closeComments(c *client.Client, slug string, numbers []int, version int, note string, replied map[int]bool) (closed, answered []int, failed map[int]string) {
 	reply := fmt.Sprintf("Fixed in v%d.", version)
 	if note = strings.TrimSpace(note); note != "" {
 		reply = fmt.Sprintf("Fixed in v%d: %s", version, note)
@@ -257,17 +308,20 @@ func (a *app) closeComments(c *client.Client, slug string, numbers []int, versio
 	failed = map[int]string{}
 	for _, n := range numbers {
 		ref := client.CommentRef(n)
-		if _, err := c.Reply(a.ctx, slug, ref, reply); err != nil {
-			failed[n] = err.Error()
-			continue
+		if !replied[n] {
+			if _, err := c.Reply(a.ctx, slug, ref, reply); err != nil {
+				failed[n] = err.Error()
+				continue
+			}
 		}
+		answered = append(answered, n)
 		if _, err := c.Resolve(a.ctx, slug, ref, false); err != nil {
 			failed[n] = err.Error()
 			continue
 		}
 		closed = append(closed, n)
 	}
-	return closed, failed
+	return closed, answered, failed
 }
 
 // withNudge adds the drop's open change requests to a command's JSON output.

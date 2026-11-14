@@ -208,3 +208,63 @@ func TestPendingCopy(t *testing.T) {
 	require.Equal(t, "1 open change request on lunch: dropshelf comments shows it.", nudge("lunch", 1))
 	require.Empty(t, nudge("lunch", 0))
 }
+
+// A reply that went in is not posted again when only the resolve failed.
+func TestAFailedResolveIsRetriedWithoutASecondReply(t *testing.T) {
+	s, e := reviewed(t)
+	plain := e.http
+	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
+	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "x", "--resolve", "1"), e.err.String())
+	e.http = plain
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: x"}, repliesTo(t, s, 1), "one reply, though resolving took two tries")
+}
+
+// A number given on two drafts is answered once.
+func TestANumberPendingTwiceIsAnsweredOnce(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "first", "--resolve", "1"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "second", "--resolve", "1"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Len(t, repliesTo(t, s, 1), 1)
+}
+
+// Pending resolves belong to the drop they were given for: linking the folder elsewhere leaves
+// that drop's comments alone.
+func TestPendingResolvesStayWithTheirDrop(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "first", "--resolve", "1"), e.err.String())
+	s.addDrop(s.alice(), "other", map[string]string{"index.html": "x"})
+	status, b := s.do(s.bob(), "POST", s.URL+"/api/v1/drops/other/comments", "application/json", []byte(`{"body":"other's request","changeRequest":true}`))
+	require.Equal(t, 201, status, string(b))
+	require.Equal(t, ExitOK, e.run("link", "other", "--force"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "unrelated"), e.err.String())
+	status, b = s.do(s.alice(), "GET", s.URL+"/api/v1/drops/other/comments?openChangeRequests=true", "", nil)
+	require.Equal(t, 200, status)
+	require.Contains(t, string(b), "other's request", "the other drop's #1 is left open")
+}
+
+// A pull that finds nothing new still catches up, as does publishing a version already live.
+func TestPendingCaughtUpByAPullThatFindsNothing(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	require.Equal(t, ExitOK, other.run("publish", "2", "-d", "lunch"), other.err.String())
+	require.Equal(t, ExitOK, e.run("pull"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s))
+}
+
+func TestResolvedIsAlwaysAList(t *testing.T) {
+	_, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--json"), e.err.String())
+	require.Contains(t, e.out.String(), `"resolved": []`)
+}

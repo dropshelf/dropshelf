@@ -90,17 +90,30 @@ func (a *app) share(args []string) error {
 		}
 		a.note("%s is now %s.", slug, visibilityLabel[d.Visibility])
 	}
+	// Someone already there keeps their role unless --can names one: re-sharing never demotes.
+	present := map[string]bool{}
+	if len(adds) > 0 && role == "" {
+		before, err := c.People(a.ctx, slug)
+		if err != nil {
+			return refused(err)
+		}
+		for _, p := range before {
+			present[strings.ToLower(p.Email)] = true
+		}
+	}
 	for _, email := range adds {
 		r := role
-		if r == "" {
+		if r == "" && !present[email] {
 			r = "viewer"
 			if d.Visibility == "public" {
 				r = "editor"
 			}
 		}
-		if _, err := c.AddPerson(a.ctx, slug, email, r); err != nil {
+		g, err := c.AddPerson(a.ctx, slug, email, r)
+		if err != nil {
 			return refused(err)
 		}
+		r = g.Role
 		switch {
 		case d.Visibility == "public" && r == "viewer":
 			a.note("Shared %s with %s (Can view). Every member can view already.", slug, email)

@@ -264,11 +264,11 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	// The version holds the folder's fixes: the ones this push names, and those still waiting.
 	if len(resolve) > 0 {
-		if err := a.addPending(resolve, final.ID, o.note); err != nil {
+		if err := a.addPending(plan.Slug, resolve, final.ID, o.note); err != nil {
 			a.note("The comments to resolve could not be recorded: %v", err)
 		}
 	}
-	if err := a.carryPending(final.ID); err != nil {
+	if err := a.carryPending(plan.Slug, final.ID); err != nil {
 		a.note("The pending resolves could not be saved: %v", err)
 	}
 	if final.Status == "live" {
@@ -290,6 +290,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	preview := previewOf(after, final.ID)
 	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview, "leftOut": tree.Skipped}
 	if final.Held != nil {
+		a.catchUp(c, plan.Slug, after)
 		out["held"] = final.Held
 		// Under --json the draft's details travel in the one error document.
 		if !a.json {

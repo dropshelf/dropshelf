@@ -67,10 +67,15 @@ func (c *Client) People(ctx context.Context, slug string) ([]Grant, error) {
 	return page.Items, nil
 }
 
-// AddPerson shares a drop with an address as viewer or editor, or changes the role it has.
+// AddPerson shares a drop with an address as viewer or editor, or changes the role it has. An empty
+// role keeps the role of someone already there (a newcomer is a viewer).
 func (c *Client) AddPerson(ctx context.Context, slug, email, role string) (*Grant, error) {
+	body := GrantCreate{Email: email}
+	if role != "" {
+		body.Role = &role
+	}
 	var out Grant
-	err := c.JSON(ctx, http.MethodPost, dropPath(slug)+"/people", GrantCreate{Email: email, Role: &role}, &out)
+	err := c.JSON(ctx, http.MethodPost, dropPath(slug)+"/people", body, &out)
 	return &out, err
 }
 

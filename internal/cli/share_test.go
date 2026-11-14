@@ -106,3 +106,12 @@ func TestSetVisibilityPointsToShare(t *testing.T) {
 	require.Equal(t, ExitUsage, e.run("set", "--visibility", "public", "-d", "lunch"))
 	require.Contains(t, e.err.String(), "dropshelf share --visibility")
 }
+
+// Re-adding someone without --can keeps their role, as the server does when no role is sent.
+func TestShareReAddingKeepsTheRole(t *testing.T) {
+	s, e := shared(t)
+	require.Equal(t, ExitOK, e.run("share", "--visibility", "restricted", "-d", "lunch"), e.err.String())
+	s.addEditor(s.alice(), "lunch", "bob@example.com")
+	require.Equal(t, ExitOK, e.run("share", "bob@example.com", "-d", "lunch"), e.err.String())
+	require.Regexp(t, `Bob\s+Can edit`, e.out.String(), "an editor re-added without --can stays an editor")
+}

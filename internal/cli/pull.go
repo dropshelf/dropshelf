@@ -105,6 +105,7 @@ func (a *app) publishCmd(args []string) error {
 		}
 	}
 	if v.Live {
+		a.catchUp(c, slug, versions)
 		return a.out(map[string]any{"slug": slug, "version": v.Version, "live": true}, fmt.Sprintf("v%d of %s is already live.", v.Version, slug))
 	}
 	d, err := c.Publish(a.ctx, slug, v.ID, *force)
@@ -225,11 +226,13 @@ func (a *app) pull(args []string) error {
 		}
 	}
 	if live == nil {
+		a.catchUp(c, l.Slug, versions)
 		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, l.Slug+" has no live version; there is nothing to pull.")
 	}
 	// Nothing was published since the folder's base was started: a base that is the live version,
 	// or the folder's own draft built on it, which stays its base.
 	if l.Base == live.ID || (bv != nil && client.Val(bv.Root) == live.ID) {
+		a.catchUp(c, l.Slug, versions)
 		return a.out(map[string]any{"slug": l.Slug, "pulled": false}, "Already up to date: nothing was published since this folder's base (v"+strconv.Itoa(live.Version)+" is live).")
 	}
 	// The root's file list: base.json when the base is or was live, else the root's, from the server.
