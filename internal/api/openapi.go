@@ -1018,7 +1018,7 @@ func components(sessionCookie string) object {
 				"role": object{"type": "string", "enum": []string{"viewer", "editor"}, "description": "Optional. Left out, an existing person keeps their role and a new one is a viewer."}}),
 			"Token": schema([]string{"id", "name", "prefix", "createdAt", "lastUsedAt", "expiresAt"}, object{
 				"id": str("ULID."), "name": str("The label given at creation."), "prefix": str("The first 8 characters after odp_, for recognising the token."),
-				"createdAt": timestamp("For a sign-in from an MCP client, when the member approved it."), "lastUsedAt": nullable(timestamp("Updated at most once a minute.")),
+				"createdAt": timestamp("For a sign-in from an MCP client, when the member approved it."), "lastUsedAt": nullable(timestamp("Updated at most once a minute. For a sign-in from an MCP client or the CLI, its latest use across refreshes.")),
 				"expiresAt": timestamp("For a sign-in from an MCP client, the current access token's expiry, which the client renews by itself."),
 				"oauth": schema([]string{"client", "renewsUntil"}, object{
 					"client":      str("The MCP client the member signed in from, as its metadata document names it."),

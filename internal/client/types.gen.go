@@ -652,7 +652,7 @@ type NewToken struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 	// ULID.
 	ID string `json:"id"`
-	// Updated at most once a minute.
+	// Updated at most once a minute. For a sign-in from an MCP client or the CLI, its latest use across refreshes.
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 	// The label given at creation.
 	Name  string      `json:"name"`
@@ -996,7 +996,7 @@ type Token struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 	// ULID.
 	ID string `json:"id"`
-	// Updated at most once a minute.
+	// Updated at most once a minute. For a sign-in from an MCP client or the CLI, its latest use across refreshes.
 	LastUsedAt *time.Time `json:"lastUsedAt"`
 	// The label given at creation.
 	Name  string      `json:"name"`

@@ -2061,7 +2061,7 @@ components:
                     description: ULID.
                     type: string
                 lastUsedAt:
-                    description: Updated at most once a minute.
+                    description: Updated at most once a minute. For a sign-in from an MCP client or the CLI, its latest use across refreshes.
                     format: date-time
                     type:
                         - string

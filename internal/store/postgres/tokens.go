@@ -46,8 +46,11 @@ func (r *tokens) GetByHash(ctx context.Context, hash string) (*store.Token, erro
 
 // listTokens is the one listing query. An OAuth sign-in holds a token row per refresh, and only its
 // newest is listed, dated by the sign-in rather than by the refresh, so the entry neither multiplies
-// nor jumps to the top of the list every hour.
-const listTokens = `SELECT t.id, t.user_id, t.name, t.token_hash, t.prefix, t.expires_at, t.last_used_at, t.created_at, t.grant_id,
+// nor jumps to the top of the list every hour. Its last use is the latest of all its rows: a refresh
+// leaves the newest row unused until the client next calls, and the sign-in was in use until then.
+const listTokens = `SELECT t.id, t.user_id, t.name, t.token_hash, t.prefix, t.expires_at,
+  CASE WHEN t.grant_id IS NULL THEN t.last_used_at ELSE (SELECT max(u.last_used_at) FROM api_tokens u WHERE u.grant_id = t.grant_id) END,
+  t.created_at, t.grant_id,
   g.created_at, g.expires_at
 FROM api_tokens t LEFT JOIN oauth_grants g ON g.id = t.grant_id
 WHERE (t.grant_id IS NULL OR t.id = (SELECT n.id FROM api_tokens n WHERE n.grant_id = t.grant_id ORDER BY n.created_at DESC, n.id DESC LIMIT 1))`

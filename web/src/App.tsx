@@ -111,7 +111,7 @@ function crumbsFor(location: { pathname: string; state: unknown }, admin: boolea
     return [PAGES[from && from in PAGES ? from : 'home'].title, decodeURIComponent(pathname.split('/')[2] ?? '')]
   }
   if (pathname === '/tokens') return ['Tokens']
-  if (pathname === '/connect') return ['Connect an agent']
+  if (pathname === '/connect') return ['Connect your agent']
   if (pathname.startsWith('/users/')) return ['Profile']
   if (admin && ADMIN_PATH.test(pathname)) return ['Admin']
   return ['Not found']

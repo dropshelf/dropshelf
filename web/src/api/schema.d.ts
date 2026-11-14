@@ -2391,7 +2391,7 @@ export interface components {
             id: string;
             /**
              * Format: date-time
-             * @description Updated at most once a minute.
+             * @description Updated at most once a minute. For a sign-in from an MCP client or the CLI, its latest use across refreshes.
              */
             lastUsedAt: string | null;
             /** @description The label given at creation. */

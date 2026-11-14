@@ -4,7 +4,7 @@ import { useRef, type ReactNode, type RefObject } from 'react'
 import { cn } from './cn'
 import ToastEcho from './ToastEcho'
 
-const sizes = { md: 'w-[28rem]', lg: 'w-[35rem]', xl: 'w-[56rem]' }
+const sizes = { md: 'w-[28rem]', lg: 'w-[35rem]', wide: 'w-[42rem]', xl: 'w-[56rem]' }
 
 /**
  * Dialog is the one modal shape: a titled panel that traps focus while it is up, closes on Escape or
@@ -30,6 +30,7 @@ export default function Dialog({
   fallbackFocus,
   size = 'md',
   footer,
+  icon,
   children,
 }: {
   open: boolean
@@ -39,6 +40,8 @@ export default function Dialog({
   fallbackFocus?: RefObject<HTMLElement | null>
   size?: keyof typeof sizes
   footer?: ReactNode
+  /** icon is drawn in a 40px tile before the title, in the brand's tint (the Connect dialog's plug). */
+  icon?: ReactNode
   children: ReactNode
 }) {
   // Whatever held the focus when this dialog opened, so that closing it gives the focus back. Radix
@@ -87,7 +90,12 @@ export default function Dialog({
           }}
         >
           <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-2">
-            <div className="min-w-0">
+            {icon && (
+              <span aria-hidden="true" className="-mr-1 grid size-10 shrink-0 place-items-center rounded-card border border-accent-line bg-accent-soft text-brand [&_svg]:size-5">
+                {icon}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
               <RD.Title className="text-xl leading-7 font-semibold">{title}</RD.Title>
               <ToastEcho />
               {description ? <RD.Description className="mt-1 text-sm text-muted-foreground">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}

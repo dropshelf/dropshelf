@@ -2058,11 +2058,16 @@ func testOAuthGrants(t *testing.T, open Opener) {
 	require.True(t, found.IdleExpiresAt.Equal(now.Add(30*24*time.Hour)), "AddToken does not pull the idle expiry back")
 	require.ErrorIs(t, s.OAuthGrants().AddToken(ctx, "missing", later, later, accessToken(u.ID, "aaaaaaaa0007", later)), store.ErrNotFound)
 
+	// The client used the token before the race's answer, and has not called with the newest yet.
+	require.NoError(t, s.Tokens().TouchUsed(ctx, second.ID, later))
+
 	// The listing: the PAT, and the sign-in once, as its newest token, dated by the sign-in.
 	list, err := s.Tokens().ListByUser(ctx, u.ID)
 	require.NoError(t, err)
 	require.Len(t, list, 2, "one sign-in is one entry however many tokens it holds")
 	require.Equal(t, "aaaaaaaa0006", list[0].TokenHash, "the newest token stands for the sign-in")
+	require.NotNil(t, list[0].LastUsedAt, "the sign-in's last use is its latest token use, not the newest token's")
+	require.True(t, list[0].LastUsedAt.Equal(later))
 	require.NotNil(t, list[0].Grant)
 	require.True(t, list[0].Grant.CreatedAt.Equal(T))
 	require.True(t, list[0].Grant.ExpiresAt.Equal(g.ExpiresAt))

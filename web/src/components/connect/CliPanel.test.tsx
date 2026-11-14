@@ -1,29 +1,33 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
-import CliPanel from './CliPanel'
+import { CliTab, ManualTab } from './CliPanel'
 import { instance as base } from '../../test/fixtures'
 import { renderApp } from '../../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const inst = (oauth: boolean, baseURL = 'https://drop.example.com') => ({ ...base, baseURL, version: 'v1.4.2', mcp: { url: `${baseURL}/mcp`, oauth } })
+const line = 'Set me up on dropshelf: curl https://drop.example.com/start.md and follow it.'
 
-test('the line for the agent names this instance and is one click to copy', async () => {
+test('the line for the agent names this instance, says what it does, and is one click to copy', async () => {
   const write = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
-  renderApp(<CliPanel instance={inst(true)} />)
-  const line = 'Fetch https://drop.example.com/start.md with curl and follow it to set me up on dropshelf.'
+  renderApp(<CliTab instance={inst(true)} />)
   expect(screen.getByText(line)).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Copy the line for your agent' }))
+  expect(screen.getByText('It installs the CLI and signs you in.')).toBeInTheDocument()
+  expect(screen.getByText(/Your browser opens to approve/)).toBeInTheDocument()
+  const copy = screen.getByRole('button', { name: 'Copy the line for your agent' })
+  expect(copy).toHaveTextContent('Copy')
+  await userEvent.click(copy)
   expect(write).toHaveBeenCalledWith(line)
-  expect(screen.getByText(/approve the sign-in when your browser opens/i)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Copied' })).toHaveTextContent('Copied')
 })
 
-test('without OAuth the panel asks for a token typed into the terminal, never a browser sign-in', () => {
-  renderApp(<CliPanel instance={inst(false)} />)
+test('without OAuth the tab asks for a token typed into the terminal, never a browser sign-in', () => {
+  renderApp(<CliTab instance={inst(false)} />)
   expect(screen.getByRole('link', { name: 'Tokens' })).toHaveAttribute('href', '/tokens')
-  expect(screen.getByText(/never into the chat/i)).toBeInTheDocument()
+  expect(screen.getByText(/paste the token there, never into the chat/i)).toBeInTheDocument()
   expect(screen.queryByText(/browser/i)).toBeNull()
 })
 
@@ -35,58 +39,39 @@ function onSystem(platform: string) {
   vi.stubGlobal('navigator', { ...navigator, platform, userAgentData: undefined, userAgent: platform })
 }
 
-test('by hand: one short line per system, from this instance, on tabs that open on the visitor\'s system', async () => {
+test('by hand: install and sign in from this instance, the system a dropdown that opens on the visitor\'s', async () => {
   onSystem('MacIntel')
-  renderApp(<CliPanel instance={inst(true)} />)
-  expect(screen.queryByText(unixLine)).toBeNull()
-  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
-  expect(screen.getByRole('button', { name: 'Set it up by hand instead' })).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getByRole('tab', { name: 'macOS and Linux' })).toHaveAttribute('aria-selected', 'true')
+  renderApp(<ManualTab instance={inst(true)} />)
+  const system = screen.getByRole('combobox', { name: 'Your system' })
+  expect(system).toHaveValue('unix')
   expect(screen.getByText(unixLine)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Copy the macOS and Linux command' })).toHaveTextContent('')
-  expect(screen.getByText(/checks it and signs you in/i)).toBeInTheDocument()
-  await userEvent.click(screen.getByRole('tab', { name: 'Windows' }))
-  expect(screen.getByText(windowsLine)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Copy the Windows command' })).toHaveTextContent('')
-  expect(screen.queryByText(/xattr|tar -x|curl\.exe/)).toBeNull()
-  expect(screen.queryByRole('link', { name: /release/i })).toBeNull()
-  expect(screen.queryByText(/download it yourself/i)).toBeNull()
+  expect(screen.getByRole('button', { name: 'Copy the install command' })).toHaveTextContent('Copy')
   expect(screen.getByText('dropshelf login https://drop.example.com')).toBeInTheDocument()
+  await userEvent.selectOptions(system, 'windows')
+  expect(screen.getByText(windowsLine)).toBeInTheDocument()
+  expect(screen.getByText(/In PowerShell/)).toBeInTheDocument()
 })
 
 test.each([
-  ['Win32', 'Windows'],
-  ['Linux x86_64', 'macOS and Linux'],
-])('a browser on %s opens the by-hand tabs on %s', async (platform, tab) => {
+  ['Win32', 'windows'],
+  ['Linux x86_64', 'unix'],
+])('a browser on %s opens the system dropdown on %s', (platform, value) => {
   onSystem(platform)
-  renderApp(<CliPanel instance={inst(true)} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
-  expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true')
+  renderApp(<ManualTab instance={inst(true)} />)
+  expect(screen.getByRole('combobox', { name: 'Your system' })).toHaveValue(value)
 })
 
-test.each(['dev', 'v1.2.3-4-gabc1234', 'v1.2.3-dirty'])('a development build (%s) still gets the short lines, and without OAuth the login takes --token', async (version) => {
+test('without OAuth the login takes --token and says to paste it when asked', () => {
   onSystem('MacIntel')
-  renderApp(<CliPanel instance={{ ...inst(false), version }} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
-  expect(screen.getByText(unixLine)).toBeInTheDocument()
+  renderApp(<ManualTab instance={inst(false)} />)
   expect(screen.getByText('dropshelf login https://drop.example.com --token')).toBeInTheDocument()
+  expect(screen.getByText('Paste your token when it asks.')).toBeInTheDocument()
 })
 
-// From the branch review: the CLI asks for the token, and the line for the agent is read whole.
-test('without OAuth the member pastes the token when the login asks for it', () => {
-  renderApp(<CliPanel instance={inst(false)} />)
-  expect(screen.getByText(/paste the token when it asks, never into the chat/i)).toBeInTheDocument()
-})
-
-test('the line for the agent wraps, so it reads whole; commands stay on one line', async () => {
-  renderApp(<CliPanel instance={inst(true)} />)
-  const line = 'Fetch https://drop.example.com/start.md with curl and follow it to set me up on dropshelf.'
-  expect(screen.getByText(line).closest('pre')).toHaveClass('whitespace-pre-wrap')
-  await userEvent.click(screen.getByRole('button', { name: 'Set it up by hand instead' }))
-  expect(screen.getByText('dropshelf login https://drop.example.com').closest('pre')).not.toHaveClass('whitespace-pre-wrap')
-})
-
-test("the line for the agent is copied with an icon button, not a sentence-long one", () => {
-  renderApp(<CliPanel instance={inst(true)} />)
-  expect(screen.getByRole('button', { name: 'Copy the line for your agent' })).toHaveTextContent('')
+test('a shell command shows a $ that is not part of what is copied', async () => {
+  const write = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, platform: 'MacIntel', userAgentData: undefined, userAgent: 'MacIntel', clipboard: { writeText: write } })
+  renderApp(<ManualTab instance={inst(true)} />)
+  await userEvent.click(screen.getByRole('button', { name: 'Copy the install command' }))
+  expect(write).toHaveBeenCalledWith(unixLine)
 })

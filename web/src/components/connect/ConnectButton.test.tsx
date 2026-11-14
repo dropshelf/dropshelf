@@ -17,20 +17,13 @@ function serveTokens(items: unknown[]) {
   )
 }
 
-test('names itself with the agents connected and opens the dialog', async () => {
-  serveTokens([
-    { id: 't1', name: 'Claude Code', prefix: 'od_', createdAt: '', expiresAt: '', lastUsedAt: null, oauth: { client: 'claude', renewsUntil: '' } },
-    { id: 't2', name: 'CI', prefix: 'od_', createdAt: '', expiresAt: '', lastUsedAt: null },
-  ])
+// The dot said "connected" for any sign-in in the last 30 days and "not connected" for an agent on a
+// token, so the button says only Connect; the dialog says what is true.
+test('the button is just Connect, with no path and no status, and opens the dialog', async () => {
+  serveTokens([{ id: 't1', name: 'Claude Code', prefix: 'od_', createdAt: '', expiresAt: '', lastUsedAt: null, oauth: { client: 'Claude Code', renewsUntil: '' } }])
   renderApp(<ConnectButton instance={instance} />)
-  const button = await screen.findByRole('button', { name: 'Connect, 1 agent connected' })
-  expect(button).toHaveTextContent('/mcp')
+  const button = screen.getByRole('button', { name: 'Connect' })
+  expect(button).toHaveTextContent(/^Connect$/)
   await userEvent.click(button)
-  expect(await screen.findByRole('dialog', { name: 'Connect an agent to DropShelf' })).toBeInTheDocument()
-})
-
-test('with no agent the name says so', async () => {
-  serveTokens([])
-  renderApp(<ConnectButton instance={instance} />)
-  expect(await screen.findByRole('button', { name: 'Connect, no agents connected' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Connect your agent' })).toBeInTheDocument()
 })

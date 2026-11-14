@@ -37,13 +37,15 @@ type Feedback = { state: Copied; nth: number; text: string }
  *
  * icon makes it a square button with a copy icon, for a line whose copy is self-evident beside it:
  * the same three labels become its accessible name and its tooltip, and the icon turns to a tick or a
- * cross for the answer.
+ * cross for the answer. short is a small button that says Copy, Copied or Not copied beside the same
+ * icons, for a box it sits inside, with the three labels as its accessible name.
  */
 export default function CopyButton({
   text,
   label,
   variant = 'outline',
   icon = false,
+  short = false,
   onCopied,
   ref,
 }: {
@@ -51,6 +53,7 @@ export default function CopyButton({
   label: string
   variant?: ButtonVariant
   icon?: boolean
+  short?: boolean
   onCopied?: (ok: boolean) => void
   ref?: Ref<HTMLButtonElement>
 }) {
@@ -90,6 +93,15 @@ export default function CopyButton({
           <Glyph aria-hidden="true" />
         </Button>
       </Tooltip>
+    )
+  }
+  if (short) {
+    const Glyph = shown === 'yes' ? Check : shown === 'failed' ? X : Copy
+    return (
+      <Button ref={ref} variant={variant} size="sm" aria-label={labels[shown]} onClick={() => void copy()} className="shrink-0">
+        <Glyph aria-hidden="true" />
+        {shown === 'yes' ? 'Copied' : shown === 'failed' ? 'Not copied' : 'Copy'}
+      </Button>
     )
   }
   return (
