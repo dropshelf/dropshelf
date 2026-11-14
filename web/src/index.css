@@ -18,8 +18,10 @@
   --color-slate-50: #F8FAFC; --color-slate-100: #F1F5F9; --color-slate-200: #E2E8F0; --color-slate-400: #94A3B8;
   --color-slate-600: #475569; --color-slate-800: #1E293B; --color-slate-900: #0F172A;
 
-  /* Radius scale: 4px controls, 8px menus and small surfaces, 12px cards and panels, 16px modals. */
-  --radius-sm: 4px; --radius-md: 8px; --radius-card: 12px; --radius-lg: 16px;
+  /* Radius scale (design system 1.30.0): 8px for everything you type in or press, 12px for everything
+     you read on, 16px for modals only; 4px for small things inside a control, and 6px for a segment
+     or button inset 2px in an 8px control (outer radius minus the padding). */
+  --radius-sm: 4px; --radius-inner: 6px; --radius-md: 8px; --radius-card: 12px; --radius-lg: 16px;
 
   /* The two compact steps the system adds to Tailwind's xs (12px) and sm (14px): labels and numbers. */
   --text-label: 13px; --text-label--line-height: 20px;
@@ -49,8 +51,8 @@
   --accent: #F1F5F9;
   --accent-foreground: #0F172A;
   --border: #E2E8F0;
-  --input: #475569;
-  --input-hover: #1E293B;
+  --input: #7B8AA0;
+  --input-hover: #475569;
   --ring: #0D9488;
   --sidebar: #FFFFFF;
   --sidebar-foreground: #0F172A;

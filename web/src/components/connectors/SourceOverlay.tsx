@@ -90,7 +90,7 @@ export default function SourceOverlay({ name }: { name: string | null }) {
             Loading the source
           </p>
           {[0, 1, 2].map((i) => (
-            <div key={i} aria-hidden="true" className="h-4 rounded bg-muted" />
+            <div key={i} aria-hidden="true" className="h-4 rounded-sm bg-muted" />
           ))}
         </div>
       ) : (
@@ -576,7 +576,7 @@ function SourceForm({ source }: { source: ConnectorSource | null }) {
         {source && (
           <Section title="Grants" help={`Who may use ${source.name}, what each may read and how their queries are approved. Set on the Grants tab.`}>
             {grants.length === 0 ? (
-              <div className="grid place-items-center gap-2 rounded-md border border-dashed border-input p-6 text-center">
+              <div className="grid place-items-center gap-2 rounded-card border border-dashed border-input p-6 text-center">
                 <span className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand">
                   <Users className="size-5" aria-hidden="true" />
                 </span>
@@ -735,7 +735,7 @@ function SecretField({
         <label htmlFor={id} className="text-label font-semibold">
           {mode === 'env' ? 'Environment variable' : label}
         </label>
-        <div className="ml-auto flex rounded-sm border text-xs" aria-label="Credential">
+        <div className="ml-auto flex overflow-hidden rounded-md border text-xs" aria-label="Credential">
           {(['value', 'env'] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)} className={cn('h-7 px-2 focus-ring', mode === m ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground')}>
               {m === 'env' ? 'From the environment' : `Type the ${label.toLowerCase()}`}

@@ -28,13 +28,13 @@ export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
   if (dismissed === state) return null
 
   const dismiss = (
-    <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted focus-ring">
+    <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted focus-ring">
       <X aria-hidden="true" className="size-3.5" />
     </button>
   )
   if (state === 'none') {
     return (
-      <div className="flex items-start gap-2.5 rounded-md border border-dashed border-emph-line bg-emph-soft px-3 py-2.5 text-sm">
+      <div className="flex items-start gap-2.5 rounded-card border border-dashed border-emph-line bg-emph-soft px-3 py-2.5 text-sm">
         <Plug aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emph" />
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Your agent can fix these for you.</p>

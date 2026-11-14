@@ -40,7 +40,7 @@ export default function DataCard({ drop }: { drop: Drop }) {
               </span>
               <a
                 href={`/api/v1/drops/${encodeURIComponent(drop.slug)}/db/${encodeURIComponent(c.name)}/export`}
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-sm border border-input bg-card px-2.5 text-label font-medium hover:border-input-hover hover:bg-subtle focus-ring"
+                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-label font-medium hover:border-input-hover hover:bg-subtle focus-ring"
               >
                 <Download aria-hidden="true" className="size-3.5" />
                 Export

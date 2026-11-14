@@ -80,7 +80,7 @@ export function FrameColumn({ className, children }: { className?: string; child
 /** Notice is the one line of news above the action: an icon and a sentence on --accent-soft. */
 export function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <div role="status" className="mt-6 flex items-start gap-2.5 rounded-md border border-accent-line bg-accent-soft px-3 py-2.5 text-left text-label [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-brand">
+    <div role="status" className="mt-6 flex items-start gap-2.5 rounded-card border border-accent-line bg-accent-soft px-3 py-2.5 text-left text-label [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-brand">
       {icon}
       <span>{children}</span>
     </div>

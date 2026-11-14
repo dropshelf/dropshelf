@@ -120,7 +120,7 @@ function Configuration() {
                     aria-current={at === sec.key || undefined}
                     onClick={() => jump(sec.key, sec.line)}
                     className={cn(
-                      'flex h-7 w-full items-center justify-between gap-3 rounded-full border px-2.5 text-left font-mono text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-ring min-[900px]:h-8 min-[900px]:rounded-sm min-[900px]:border-0',
+                      'flex h-7 w-full items-center justify-between gap-3 rounded-full border px-2.5 text-left font-mono text-[13px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-ring min-[900px]:h-8 min-[900px]:rounded-md min-[900px]:border-0',
                       at === sec.key && 'bg-accent-soft text-brand-strong',
                     )}
                   >

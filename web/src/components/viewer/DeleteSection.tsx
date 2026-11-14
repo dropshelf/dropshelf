@@ -48,7 +48,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
               ref={opener}
               type="button"
               onClick={() => setOpen(true)}
-              className="inline-flex h-9 items-center gap-2 rounded-sm border border-danger-line bg-card px-3 text-sm font-medium text-danger transition-colors duration-[120ms] hover:border-danger hover:bg-danger-soft focus-ring"
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-danger-line bg-card px-3 text-sm font-medium text-danger transition-colors duration-[120ms] hover:border-danger hover:bg-danger-soft focus-ring"
             >
               <Trash2 aria-hidden="true" className="size-4" />
               Delete…
@@ -91,7 +91,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="h-9 w-full rounded-sm border border-input bg-card pr-9 pl-2.5 font-mono text-label hover:border-input-hover outline-none focus:border-input-hover"
+                className="h-9 w-full rounded-md border border-input bg-card pr-9 pl-2.5 font-mono text-label hover:border-input-hover outline-none focus:border-input-hover"
               />
               {/* A check once the name matches, so the reader knows Delete forever is ready. */}
               {matches && <CircleCheck aria-hidden="true" className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-success" />}

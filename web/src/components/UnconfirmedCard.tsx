@@ -84,7 +84,7 @@ export default function UnconfirmedCard({
   const canCheck = lookup.state !== 'skipped' && lookup.state !== 'looking'
 
   return (
-    <div className="space-y-3 rounded-md border border-warning-line bg-warning-soft p-4">
+    <div className="space-y-3 rounded-card border border-warning-line bg-warning-soft p-4">
       {/* One region over the heading, the reason and what the lookup found, so a screen reader is
           never told that something is unresolved without being told what is known about it. */}
       <div role="alert" className="space-y-1">

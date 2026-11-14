@@ -504,7 +504,7 @@ export default function GrantOverlay({
             2. Who
           </p>
           {picked && lines ? (
-            <div className="flex items-center gap-2 rounded-md border px-3 py-2">
+            <div className="flex items-center gap-2 rounded-card border px-3 py-2">
               <GranteePicture r={who} people={people} />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm">{lines.name}</span>
@@ -681,7 +681,7 @@ function ReadStep({ name, label, source, draft, saved, cleared, onDraft }: { nam
             </p>
           )}
           {catalog.isError && (
-            <div className="space-y-2 rounded-md border bg-card p-3 text-sm">
+            <div className="space-y-2 rounded-card border bg-card p-3 text-sm">
               <p>{source?.name} could not be read, so its tables can't be listed.</p>
               <p className="font-mono text-xs">{detailOf(catalog.error)}</p>
               <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>

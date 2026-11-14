@@ -124,7 +124,7 @@ export default function PhotoCrop({
       <div className="grid gap-4">
         <div className="grid place-items-center rounded-card bg-subtle p-3">
           {/* The stage is exactly the picture's box, so the circle's percentages are of the image. */}
-          <div ref={stage} className="relative inline-block max-w-full touch-none overflow-hidden rounded-sm select-none">
+          <div ref={stage} className="relative inline-block max-w-full touch-none overflow-hidden rounded-md select-none">
             <img
               ref={img}
               src={url}

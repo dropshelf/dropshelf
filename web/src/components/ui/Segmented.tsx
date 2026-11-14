@@ -22,7 +22,7 @@ export default function Segmented({
   className?: string
 }) {
   return (
-    <div role="group" aria-label={label} className={cn('inline-flex h-9 gap-0.5 rounded-sm border bg-muted p-0.5', className)}>
+    <div role="group" aria-label={label} className={cn('inline-flex h-9 gap-0.5 rounded-md border bg-muted p-0.5', className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -30,7 +30,7 @@ export default function Segmented({
           aria-pressed={o.value === value}
           aria-label={o.hideLabel ? o.label : undefined}
           onClick={() => onChange(o.value)}
-          className="inline-flex h-full items-center gap-1.5 rounded-[2px] px-2.5 text-label font-semibold text-muted-foreground hover:text-foreground focus-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm [&_svg]:size-4"
+          className="inline-flex h-full items-center gap-1.5 rounded-inner px-2.5 text-label font-semibold text-muted-foreground hover:text-foreground focus-ring aria-pressed:bg-card aria-pressed:text-foreground aria-pressed:shadow-sm [&_svg]:size-4"
         >
           {o.icon}
           {!o.hideLabel && o.label}

@@ -128,7 +128,7 @@ export default function WhoPicker({
         }}
       />
       {open && !disabled && (
-        <div ref={list} id={listId} role="listbox" aria-labelledby={labelId} className="absolute top-full right-0 left-0 z-50 mt-1 max-h-80 overflow-y-auto rounded-md border bg-card py-1 shadow-lg">
+        <div ref={list} id={listId} role="listbox" aria-labelledby={labelId} className="absolute top-full right-0 left-0 z-50 mt-1 max-h-80 overflow-y-auto rounded-card border bg-card py-1 shadow-lg">
           {options.map((o, i) => {
             const isCurrent = current !== undefined && sameRef(o.ref, current)
             const has = !isCurrent && taken.some((t) => sameRef(t, o.ref))

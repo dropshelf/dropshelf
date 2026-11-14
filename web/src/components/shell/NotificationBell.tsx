@@ -92,7 +92,7 @@ export default function NotificationBell() {
   const trigger = (
     <Menu.Trigger
       aria-label={label}
-      className="relative grid size-9 shrink-0 place-items-center rounded-sm border bg-card text-foreground hover:bg-muted focus-ring aria-expanded:bg-muted"
+      className="relative grid size-9 shrink-0 place-items-center rounded-md border bg-card text-foreground hover:bg-muted focus-ring aria-expanded:bg-muted"
     >
       <Bell aria-hidden="true" className="size-4" />
       {unread > 0 && <span data-testid="unread-dot" aria-hidden="true" className="absolute top-1 right-1.5 size-2 rounded-full bg-danger ring-2 ring-card" />}

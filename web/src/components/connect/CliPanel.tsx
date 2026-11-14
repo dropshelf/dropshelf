@@ -64,7 +64,7 @@ export default function CliPanel({ instance }: { instance: Instance }) {
           </Step>
         </ol>
       )}
-      <div className="rounded-md border p-3 text-sm">
+      <div className="rounded-card border p-3 text-sm">
         <button type="button" aria-expanded={byHand} aria-controls={`${id}-hand`} onClick={() => setByHand(!byHand)} className="font-semibold text-brand underline-offset-[3px] hover:underline focus-ring">
           Set it up by hand instead
         </button>

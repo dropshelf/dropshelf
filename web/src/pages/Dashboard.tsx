@@ -310,7 +310,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           title="Nothing expires this week"
           text="Your drops are all set for more than seven days, or kept forever."
           action={
-            <Link to="/yours" className="inline-flex h-9 items-center rounded-sm border border-input bg-card px-3 text-sm font-medium hover:bg-subtle focus-ring">
+            <Link to="/yours" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-subtle focus-ring">
               See your drops
             </Link>
           }

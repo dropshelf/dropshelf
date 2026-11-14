@@ -146,7 +146,7 @@ export default function DropRow({
   const cells: Record<Column, React.ReactNode> = {
     select: (
       <td className="relative w-16 p-2 pr-0">
-        <span className="relative block h-10 w-16 overflow-hidden rounded-sm border bg-card">
+        <span className="relative block h-10 w-16 overflow-hidden rounded-md border bg-card">
           <DropPicture slug={drop.slug} className="h-10 w-16" />
           <span className={cn('absolute inset-0 grid place-items-center bg-card/80 opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100', selected && 'opacity-100')}>
             {/* One handler, on the click, so a Shift-click is one range and not a toggle as well: a
@@ -158,7 +158,7 @@ export default function DropRow({
     ),
     picture: (
       <td className="w-16 p-2 pr-0">
-        <span className="block h-10 w-16 overflow-hidden rounded-sm border bg-card">
+        <span className="block h-10 w-16 overflow-hidden rounded-md border bg-card">
           <DropPicture slug={drop.slug} className="h-10 w-16" />
         </span>
       </td>

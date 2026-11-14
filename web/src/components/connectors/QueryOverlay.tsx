@@ -339,7 +339,7 @@ export default function QueryOverlay({
           </div>
           {/* A region that scrolls sideways takes the focus, so the keyboard can scroll it (WCAG 2.1.1). */}
           {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-          <pre role="region" aria-label={`SQL of ${q.name}`} tabIndex={0} className="overflow-x-auto rounded-md bg-code p-4 font-mono text-[13px] leading-5 text-code-fg focus-ring">
+          <pre role="region" aria-label={`SQL of ${q.name}`} tabIndex={0} className="overflow-x-auto rounded-card bg-code p-4 font-mono text-[13px] leading-5 text-code-fg focus-ring">
             {q.sql}
           </pre>
         </section>

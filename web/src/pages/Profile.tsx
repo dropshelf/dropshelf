@@ -421,7 +421,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
         title="You have no drops yet."
         text="Drop a folder on Your drops and it shows up here too."
         action={
-          <Link to="/yours" className="inline-flex h-9 items-center rounded-sm border border-input bg-card px-3 text-sm font-medium no-underline hover:bg-subtle focus-ring">
+          <Link to="/yours" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium no-underline hover:bg-subtle focus-ring">
             Go to Your drops
           </Link>
         }

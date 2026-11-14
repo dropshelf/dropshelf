@@ -50,10 +50,10 @@ export default function Stage({ drop, width, preview, onBackToLive, onCopy, fram
             <RotateCw aria-hidden="true" />
           </Button>
         </Tooltip>
-        <div className="flex min-w-0 flex-1 items-center rounded-sm border bg-subtle py-0.5 pr-0.5 pl-2.5">
+        <div className="flex min-w-0 flex-1 items-center rounded-md border bg-subtle py-0.5 pr-0.5 pl-2.5">
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">{url}</span>
           <Tooltip label="Copy address">
-            <button type="button" aria-label="Copy address" onClick={() => onCopy(url)} className="grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-3.5">
+            <button type="button" aria-label="Copy address" onClick={() => onCopy(url)} className="grid size-6 shrink-0 place-items-center rounded-inner text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-3.5">
               <Copy aria-hidden="true" />
             </button>
           </Tooltip>
@@ -99,7 +99,7 @@ export default function Stage({ drop, width, preview, onBackToLive, onCopy, fram
               <DropPicture slug={drop.slug} />
               <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
                 <p>{drop.currentDeploy === null ? 'Nothing is published yet.' : 'This version has no address of its own to show here.'}</p>
-                <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-sm border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-subtle focus-ring [&_svg]:size-4">
+                <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-subtle focus-ring [&_svg]:size-4">
                   <ExternalLink aria-hidden="true" />
                   Open website
                 </a>

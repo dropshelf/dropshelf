@@ -82,7 +82,7 @@ export default function Overlay({
         >
           <header className="flex min-h-14 shrink-0 items-start gap-3 border-b px-4 py-2.5">
             <RD.Close asChild>
-              <button type="button" aria-label="Close" title="Close (Esc)" className="grid size-9 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+              <button type="button" aria-label="Close" title="Close (Esc)" className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
                 <X className="size-4" aria-hidden="true" />
               </button>
             </RD.Close>

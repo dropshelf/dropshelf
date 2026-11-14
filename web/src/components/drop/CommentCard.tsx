@@ -29,7 +29,7 @@ const bodyOf = (c: Comment) =>
 // resolved change request's check stays in sight, since it says the comment's state.
 const hidden =
   'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
-const iconButton = 'grid size-7 shrink-0 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-4'
+const iconButton = 'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-4'
 // A reply's own icons (React, the divider, Delete) show when that reply is hovered or focused, not the
 // whole card, so a thread with many replies does not light up at once.
 const replyHidden =
@@ -311,7 +311,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
 
   if (folded) {
     return (
-      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-md border border-dashed px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
+      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-card border border-dashed px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
         {/* One row, ending in the check, the same element as when it is open, so it is never remounted. */}
         <div className="flex items-center gap-2">
           {/* The visible words are the accessible name, with what a click does said first for screen
@@ -342,7 +342,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       ref={li}
       data-comment-id={c.id}
       data-highlight={highlight}
-      className={cn('group/cm rounded-md border bg-subtle p-3 text-sm', resolvedState && 'border-dashed', highlight && 'ring-2 ring-ring')}
+      className={cn('group/cm rounded-card border bg-subtle p-3 text-sm', resolvedState && 'border-dashed', highlight && 'ring-2 ring-ring')}
     >
       <div className="mb-1 flex items-start gap-2">
         <div className="min-w-0 flex-1">

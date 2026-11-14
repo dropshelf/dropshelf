@@ -47,7 +47,7 @@ function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: K
   return (
     <div className="overflow-hidden rounded-card border">
       <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-card px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
-        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-lg [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
+        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-md [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-muted text-foreground' }[kind])}>
           {icon}
         </span>
         <span className="min-w-0 flex-1">
@@ -148,7 +148,7 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
         <p role="status" className="sr-only">
           Loading queries
         </p>
-        <div aria-hidden="true" className="h-12 rounded-md bg-muted" />
+        <div aria-hidden="true" className="h-12 rounded-card bg-muted" />
       </>
     )
   }

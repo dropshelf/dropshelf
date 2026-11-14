@@ -21,7 +21,7 @@ export default function FolderRow({ pending, onUseRoot, onChooseAnother }: { pen
   const Icon = c.kind === 'zip' ? FolderArchive : Folder
   const size = c.kind === 'zip' ? formatBytes(c.file.size) : `${formatCount(c.files.length, 'file')}, ${formatBytes(c.totalBytes)}`
   return (
-    <div className={cn('flex items-start gap-3 rounded-md border p-3', check ? 'border-danger-line bg-danger-soft' : 'bg-subtle')}>
+    <div className={cn('flex items-start gap-3 rounded-card border p-3', check ? 'border-danger-line bg-danger-soft' : 'bg-subtle')}>
       <Icon aria-hidden="true" className={cn('mt-0.5 size-5 shrink-0', check ? 'text-danger' : 'text-brand')} />
       <div className="min-w-0 flex-1 space-y-2 text-sm">
         <p>

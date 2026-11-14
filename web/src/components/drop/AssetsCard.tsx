@@ -65,7 +65,7 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
                 rel="noreferrer"
                 aria-label={`Open ${f.name}`}
                 title="Open"
-                className="grid size-7 shrink-0 place-items-center rounded-sm border border-input bg-card hover:border-input-hover hover:bg-subtle focus-ring"
+                className="grid size-7 shrink-0 place-items-center rounded-md border border-input bg-card hover:border-input-hover hover:bg-subtle focus-ring"
               >
                 <ExternalLink aria-hidden="true" className="size-3.5" />
               </a>

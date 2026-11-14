@@ -61,7 +61,7 @@ export default function UsageCard({ usage, instance }: { usage: { drops: Meter; 
     </button>
   )
   return (
-    <div className="overflow-hidden rounded-md border bg-card text-card-foreground">
+    <div className="overflow-hidden rounded-card border bg-card text-card-foreground">
       <div id={id} hidden={!open} className="border-b px-3 pt-2.5 pb-3">
         <p className="mb-1.5 text-micro font-semibold tracking-[.06em] text-muted-foreground uppercase">Limits</p>
         <ul className="grid gap-1.5 text-xs">

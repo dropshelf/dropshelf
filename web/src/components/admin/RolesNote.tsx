@@ -12,7 +12,7 @@ export default function RolesNote({ id, user, self }: { id: string; user: AdminU
     ? `To make ${who} a member, remove ${user.email} from auth.admins.emails and restart the server. It applies at their next sign-in. An admin through the claim stays one while their sign-in provider sends it.`
     : `To make ${who} an admin, add ${user.email} under auth.admins.emails and restart the server. It applies at their next sign-in.`
   return (
-    <div id={id} className="mt-2 max-w-[64ch] space-y-2 rounded-md border bg-subtle p-3 text-sm">
+    <div id={id} className="mt-2 max-w-[64ch] space-y-2 rounded-card border bg-subtle p-3 text-sm">
       <p>
         Admins are listed in the configuration, under <code className="font-mono text-xs">auth.admins</code>, by address or by a claim from your sign-in provider. Dropshelf reads it again at each sign-in, so a role can't be changed here.
       </p>

@@ -5,8 +5,9 @@ import { cn } from './cn'
 
 /**
  * Menu is Radix's dropdown menu with the design's classes: the open surface on --popover with
- * radius-md and shadow-lg, hover and keyboard focus highlighted the same way (Radix sets
- * data-highlighted for both), a 120ms fade, Escape and outside click to close.
+ * radius-card and shadow-lg, its items radius-md inside the 4px padding, hover and keyboard focus
+ * highlighted the same way (Radix sets data-highlighted for both), a 120ms fade, Escape and outside
+ * click to close.
  */
 export const Root = DM.Root
 export const Trigger = DM.Trigger
@@ -15,7 +16,7 @@ export const RadioGroup = DM.RadioGroup
 export const Sub = DM.Sub
 
 const item =
-  'flex w-full cursor-default items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none select-none data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:text-muted-foreground'
+  'flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:text-muted-foreground'
 
 export function Content({ className = '', ...rest }: ComponentProps<typeof DM.Content>) {
   return (
@@ -24,7 +25,7 @@ export function Content({ className = '', ...rest }: ComponentProps<typeof DM.Co
         sideOffset={4}
         collisionPadding={8}
         {...rest}
-        className={cn('z-50 min-w-44 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in', className)}
+        className={cn('z-50 min-w-44 rounded-card border bg-popover p-1 text-popover-foreground shadow-lg data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in', className)}
       />
     </DM.Portal>
   )
@@ -51,7 +52,7 @@ export function SubContent({ className = '', ...rest }: ComponentProps<typeof DM
         sideOffset={4}
         collisionPadding={8}
         {...rest}
-        className={cn('z-50 min-w-36 rounded-md border bg-popover p-1 text-popover-foreground shadow-lg data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in', className)}
+        className={cn('z-50 min-w-36 rounded-card border bg-popover p-1 text-popover-foreground shadow-lg data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in', className)}
       />
     </DM.Portal>
   )

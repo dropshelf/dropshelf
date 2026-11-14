@@ -8,7 +8,7 @@ import { cn } from './cn'
  * state change never shifts the layout around it.
  */
 export const control =
-  'rounded-sm border border-input bg-card text-foreground placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:hover:border-input'
+  'rounded-md border border-input bg-card text-foreground placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:hover:border-input'
 
 type Invalid = { invalid?: boolean }
 

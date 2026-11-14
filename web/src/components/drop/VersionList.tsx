@@ -128,7 +128,7 @@ export default function VersionList({
       {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
       {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}
       {items.length > 0 && (
-        <ul aria-label="Versions" className="divide-y rounded-md border bg-card">
+        <ul aria-label="Versions" className="divide-y rounded-card border bg-card">
           {items.map((v) => {
             const state = stateOf(v)
             return (
@@ -161,7 +161,7 @@ export default function VersionList({
                           onPreview(v)
                         }
                       }}
-                      className="inline-flex h-7 items-center rounded-sm border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring"
+                      className="inline-flex h-7 items-center rounded-md border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring"
                     >
                       Preview
                     </a>

@@ -30,7 +30,7 @@ export type ButtonSize = keyof typeof sizes
  */
 export function buttonClass({ variant = 'primary', size = 'md' }: { variant?: ButtonVariant; size?: ButtonSize } = {}) {
   return cn(
-    'relative inline-flex shrink-0 items-center justify-center rounded-sm font-medium whitespace-nowrap transition-colors duration-[120ms] focus-ring disabled:cursor-not-allowed',
+    'relative inline-flex shrink-0 items-center justify-center rounded-md font-medium whitespace-nowrap transition-colors duration-[120ms] focus-ring disabled:cursor-not-allowed',
     variants[variant],
     sizes[size],
   )

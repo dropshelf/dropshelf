@@ -147,7 +147,7 @@ function WhenItStops({ client, oauth }: { client: ClientKey; oauth: boolean }) {
       : client === 'codex-app'
         ? 'If dropshelf’s tools disappear from Codex, choose Authenticate again in the MCP server settings. Codex does not ask on its own.'
         : 'If dropshelf’s tools disappear from Codex, run codex mcp login dropshelf again. Codex does not ask on its own.'
-  return <p className="rounded-md border bg-subtle p-3 text-sm text-muted-foreground">{text}</p>
+  return <p className="rounded-card border bg-subtle p-3 text-sm text-muted-foreground">{text}</p>
 }
 
 /**

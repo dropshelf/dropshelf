@@ -14,7 +14,7 @@ export default function UploadRow({ next }: { next: number }) {
   const percent = p.name === 'uploading' && p.total > 0 ? Math.round((p.sent / p.total) * 100) : p.name === 'zipping' && p.total > 0 ? Math.round((p.done / p.total) * 100) : null
   const words = p.name === 'zipping' ? 'zipping' : p.name === 'uploading' ? 'uploading' : 'publishing'
   return (
-    <div role="status" aria-label={`Version ${next}, ${words}`} className="space-y-2 rounded-md border bg-subtle px-3 py-2 text-sm">
+    <div role="status" aria-label={`Version ${next}, ${words}`} className="space-y-2 rounded-card border bg-subtle px-3 py-2 text-sm">
       <div className="flex items-center justify-between gap-3">
         <span className="font-mono text-label">
           v{next} · {words}

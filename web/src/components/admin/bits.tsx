@@ -41,7 +41,7 @@ export function SelectionBar({ count, noun, plural, children, onClear }: { count
 export function Notice({ text, alert, className }: { text?: string; alert?: string; className?: string }) {
   return (
     <>
-      <p role="status" className={cn('flex items-start gap-2 rounded-md text-sm', text && 'border border-accent-line bg-accent-soft px-3 py-2.5', text ? className : 'm-0')}>
+      <p role="status" className={cn('flex items-start gap-2 rounded-card text-sm', text && 'border border-accent-line bg-accent-soft px-3 py-2.5', text ? className : 'm-0')}>
         {text && (
           <>
             <Check className="mt-0.5 size-4 shrink-0 text-brand" aria-hidden="true" />
@@ -50,7 +50,7 @@ export function Notice({ text, alert, className }: { text?: string; alert?: stri
         )}
       </p>
       {alert && (
-        <p role="alert" className={cn('flex items-start gap-2 rounded-md border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger', className)}>
+        <p role="alert" className={cn('flex items-start gap-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger', className)}>
           <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <span>{alert}</span>
         </p>

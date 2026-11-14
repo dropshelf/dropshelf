@@ -113,7 +113,7 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
 
   const optionId = (i: number) => `${listId}-${i}`
   const list: ReactNode = open && (
-    <div id={listId} role="listbox" aria-label="People to mention" className="absolute top-full left-0 z-20 mt-1 w-72 max-w-full overflow-hidden rounded-md border bg-card py-1 shadow-lg">
+    <div id={listId} role="listbox" aria-label="People to mention" className="absolute top-full left-0 z-20 mt-1 w-72 max-w-full overflow-hidden rounded-card border bg-card py-1 shadow-lg">
       {items.map((o, i) => (
         <div
           key={o.id}

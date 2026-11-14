@@ -27,7 +27,7 @@ export default function UnwatchedCard({
   onStartOver: () => void
 }) {
   return (
-    <div className="space-y-3 rounded-md border border-warning-line bg-warning-soft p-4">
+    <div className="space-y-3 rounded-card border border-warning-line bg-warning-soft p-4">
       <div role="alert" className="space-y-1">
         <p className="font-medium text-warning">Still publishing</p>
         <p className="text-sm">The server accepted this deploy and owns it from here. This page stopped being able to read how it is getting on: {reason}</p>

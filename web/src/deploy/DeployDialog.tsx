@@ -154,13 +154,13 @@ export default function DeployDialog({
           </p>
           {suggestions && <Suggestions suggestions={suggestions} onPick={setSlug} />}
           {refusal && (
-            <p role="alert" className="mt-2 rounded-md border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+            <p role="alert" className="mt-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
               {refusal}
             </p>
           )}
         </div>
         {change ? (
-          <div className="space-y-4 rounded-md border bg-subtle p-3">
+          <div className="space-y-4 rounded-card border bg-subtle p-3">
             <RetentionSelector value={keep} onChange={setRetention} rules={instance.retention} idPrefix={id} legend="Keep for" />
             <fieldset className="space-y-2">
               <legend className="text-sm font-medium">Who can see it</legend>
@@ -204,7 +204,7 @@ export default function DeployDialog({
                   setDescription(e.target.value)
                   setTouched((t) => ({ ...t, description: true }))
                 }}
-                className="mt-1 block w-full rounded-sm border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring"
+                className="mt-1 block w-full rounded-md border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring"
               />
             </div>
           </div>

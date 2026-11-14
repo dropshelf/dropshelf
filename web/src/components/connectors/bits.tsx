@@ -6,7 +6,7 @@ import { cn } from '../ui/cn'
 /** EmptyState is the design system's empty state: dashed card, a round icon, a title, a help line and an action. */
 export function EmptyState({ icon, title, help, action, compact = false }: { icon: ReactNode; title: string; help?: string; action?: ReactNode; compact?: boolean }) {
   return (
-    <div className={cn('grid place-items-center gap-2 border border-dashed border-input text-center', compact ? 'rounded-md p-6' : 'rounded-card p-10')}>
+    <div className={cn('grid place-items-center gap-2 border border-dashed border-input text-center', compact ? 'rounded-card p-6' : 'rounded-card p-10')}>
       <span className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand [&_svg]:size-5">{icon}</span>
       <p className="text-base font-semibold">{title}</p>
       {help && <p className="max-w-md text-sm text-muted-foreground">{help}</p>}
@@ -37,7 +37,7 @@ export function SkeletonRows({ label, rows }: { label: string; rows: number }) {
         {label}
       </p>
       {Array.from({ length: rows }, (_, i) => (
-        <div key={i} aria-hidden="true" className="h-[52px] rounded-md bg-muted" />
+        <div key={i} aria-hidden="true" className="h-[52px] rounded-card bg-muted" />
       ))}
     </div>
   )
@@ -51,7 +51,7 @@ export function Note({ tone, role, children, className }: { tone: 'warning' | 'd
       role={role}
       tabIndex={role === 'alert' ? -1 : undefined}
       className={cn(
-        'flex gap-2 rounded-md border p-3 text-sm outline-none',
+        'flex gap-2 rounded-card border p-3 text-sm outline-none',
         tone === 'warning' ? 'border-warning-line bg-warning-soft text-warning' : 'border-danger-line bg-danger-soft text-danger',
         className,
       )}

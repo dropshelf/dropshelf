@@ -26,7 +26,7 @@ export default function Header({ crumbs, right }: { crumbs: string[]; right?: Re
             if (typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches) setMobileOpen(true)
             else toggle()
           }}
-          className="grid size-9 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring md:hidden"
+          className="grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring md:hidden"
         >
           <PanelLeft aria-hidden="true" className="size-4" />
         </button>

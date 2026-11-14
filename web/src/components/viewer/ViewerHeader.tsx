@@ -96,7 +96,7 @@ export default function ViewerHeader({
             { value: 'phone', label: 'Phone', icon: <Smartphone aria-hidden="true" />, hideLabel: true },
           ]}
         />
-        <a href={drop.url} target="_blank" rel="noopener noreferrer" className={cn('inline-flex h-9 items-center gap-2 rounded-sm bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-ring [&_svg]:size-4')}>
+        <a href={drop.url} target="_blank" rel="noopener noreferrer" className={cn('inline-flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-ring [&_svg]:size-4')}>
           <ExternalLink aria-hidden="true" />
           Open website
         </a>

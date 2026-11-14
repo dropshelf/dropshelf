@@ -14,7 +14,7 @@ import Button from './ui/Button'
 export default function FailedCard({ title, message, drop, onRetry }: { title: string; message: string; drop?: Drop; onRetry: () => void }) {
   const previous = drop?.currentDeploy ? drop : null
   return (
-    <div className="space-y-3 rounded-md border border-danger-line bg-danger-soft p-4">
+    <div className="space-y-3 rounded-card border border-danger-line bg-danger-soft p-4">
       {/* The region covers the heading, the reason and the previous-version sentence, so a screen
           reader is not told that something failed without being told what or what is still up. */}
       <div role="alert" className="space-y-1">

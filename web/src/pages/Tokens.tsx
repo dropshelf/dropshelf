@@ -62,7 +62,7 @@ const day = (iso: string) => dayFormat.format(new Date(iso))
 // text; the chosen length takes the brand border, doubled with an inset ring, the soft fill and
 // semibold brand text. The radio inside is sr-only, so the focus ring is drawn from its focus.
 const tile =
-  'flex h-10 cursor-pointer items-center justify-center rounded-lg border border-input bg-card px-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:border-input-hover hover:text-foreground has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand has-[:checked]:ring-1 has-[:checked]:ring-brand has-[:checked]:ring-inset has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none'
+  'flex h-10 cursor-pointer items-center justify-center rounded-md border border-input bg-card px-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:border-input-hover hover:text-foreground has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand has-[:checked]:ring-1 has-[:checked]:ring-brand has-[:checked]:ring-inset has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none'
 
 // The create panel rises 6px into place over 220ms as it opens, as Profile's parts do on arrival.
 // Nothing moves with reduced motion.
@@ -361,14 +361,14 @@ export default function Tokens() {
                 </div>
                 {/* Always rendered: a live region has to be in the page before its text changes. */}
                 <p id={ids.when} aria-live="polite" className="mt-2">
-                  <span className="inline-flex rounded-lg border border-accent-line bg-accent-soft px-3 py-1.5 text-sm font-semibold text-brand">{`Expires ${dayFormat.format(new Date(now.getTime() + msOf(selected)))}`}</span>
+                  <span className="inline-flex rounded-full border border-accent-line bg-accent-soft px-3 py-1.5 text-sm font-semibold text-brand">{`Expires ${dayFormat.format(new Date(now.getTime() + msOf(selected)))}`}</span>
                 </p>
                 <p id={ids.ceiling} className="mt-1 text-xs text-muted-foreground">
                   {`Every token expires. This instance allows up to ${lifetimeLabel(rules.maxTTL)}.`}
                 </p>
               </fieldset>
               {create.isError && (
-                <p role="alert" className="flex items-start gap-2 rounded-md border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
+                <p role="alert" className="flex items-start gap-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
                   <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                   {`The token was not created. ${detailOf(create.error)}`}
                 </p>
@@ -416,7 +416,7 @@ export default function Tokens() {
                 )}
               </div>
               {guard && (
-                <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning-line bg-warning-soft p-3 text-sm text-warning">
+                <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card border border-warning-line bg-warning-soft p-3 text-sm text-warning">
                   <p className="min-w-0 flex-[1_1_260px]">You haven't copied this token. Once closed, it can't be shown again.</p>
                   <div className="flex gap-2">
                     <Button
@@ -709,7 +709,7 @@ function RevokeDialog({
         </p>
       )}
       {error && (
-        <p role="alert" className="flex items-start gap-2 rounded-md border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
+        <p role="alert" className="flex items-start gap-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
           <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{`${label} was not ${client ? 'signed out, so it is still signed in' : 'revoked, so it still works'}. ${error}`}</span>
         </p>

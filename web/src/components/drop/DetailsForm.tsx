@@ -67,7 +67,7 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
         <label htmlFor={`${id}-name`} className="block text-sm font-semibold">
           Name
         </label>
-        <Input id={`${id}-name`} value={name} maxLength={NAME_LIMIT} onChange={(e) => setName(e.target.value)} className="mt-1 h-10 w-full rounded-md" autoComplete="off" />
+        <Input id={`${id}-name`} value={name} maxLength={NAME_LIMIT} onChange={(e) => setName(e.target.value)} className="mt-1 h-10 w-full" autoComplete="off" />
       </div>
       <div>
         <label htmlFor={`${id}-slug`} className="block text-sm font-semibold">
@@ -115,7 +115,7 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
             setDescription(e.target.value)
             setTyped(true)
           }}
-          className="mt-1 w-full rounded-md"
+          className="mt-1 w-full"
         />
       </div>
       {update.isError && (
@@ -124,7 +124,7 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
         </p>
       )}
       {asking && canSave ? (
-        <div role="group" aria-label="Confirm the new address" className="space-y-2 rounded-md border border-warning-line bg-warning-soft p-3 text-label">
+        <div role="group" aria-label="Confirm the new address" className="space-y-2 rounded-card border border-warning-line bg-warning-soft p-3 text-label">
           <p>
             <b className="font-mono font-semibold">
               {drop.slug}.{instance.baseDomain}

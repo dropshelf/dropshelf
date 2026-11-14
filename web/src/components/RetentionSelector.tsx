@@ -145,7 +145,7 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
             value={days}
             onChange={(e) => changeDays(e.target.value)}
             aria-describedby={hintId}
-            className="h-9 w-24 rounded-sm border border-input bg-card px-2 text-sm hover:border-input-hover outline-none focus:border-ring"
+            className="h-9 w-24 rounded-md border border-input bg-card px-2 text-sm hover:border-input-hover outline-none focus:border-ring"
           />
           <span id={hintId} className="text-muted-foreground">{`1 to ${max}, the most this instance allows`}</span>
         </p>

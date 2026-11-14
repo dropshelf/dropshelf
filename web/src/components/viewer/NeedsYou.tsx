@@ -24,7 +24,7 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
   const refused = (e: Error) => toast.show(detailOf(e), [], { role: 'alert' })
   const month = instance.retention.presets.includes('30d') ? '30d' : instance.retention.default
   return (
-    <section aria-label="Needs you" className="mx-4 mt-4 space-y-2 rounded-md border border-warning-line bg-warning-soft p-3 text-sm">
+    <section aria-label="Needs you" className="mx-4 mt-4 space-y-2 rounded-card border border-warning-line bg-warning-soft p-3 text-sm">
       {waiting ? (
         <>
           <p className="flex items-center gap-1.5 font-semibold text-warning">
@@ -33,7 +33,7 @@ export default function NeedsYou({ drop, instance, versions, onPreview, onOtherL
           <p className="text-muted-foreground">Uploaded, not published yet.</p>
           <div className="flex gap-1.5">
             {waiting.previewUrl && (
-              <a href={waiting.previewUrl} onClick={(e) => { e.preventDefault(); onPreview(waiting) }} className="inline-flex h-7 items-center gap-1.5 rounded-sm border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring [&_svg]:size-3.5">
+              <a href={waiting.previewUrl} onClick={(e) => { e.preventDefault(); onPreview(waiting) }} className="inline-flex h-7 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring [&_svg]:size-3.5">
                 <Eye aria-hidden="true" />
                 Preview
               </a>

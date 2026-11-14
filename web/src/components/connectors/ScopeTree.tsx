@@ -110,7 +110,7 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
           {matchCount} match
         </p>
       )}
-      <div role="group" aria-label={label} className="max-h-[360px] overflow-y-auto rounded-md border">
+      <div role="group" aria-label={label} className="max-h-[360px] overflow-y-auto rounded-card border">
         {shownSchemas.map((s, i) => {
           const k = schemaKey(s.db, s.name)
           const whole = entries.some((e) => isSchemaEntry(e, s.db, s.name))
@@ -133,7 +133,7 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
                   aria-label={`${isOpen(s) ? 'Close' : 'Open'} ${s.name}`}
                   aria-expanded={isOpen(s)}
                   onClick={() => setOpen((o) => (o.has(k) ? new Set([...o].filter((x) => x !== k)) : new Set([...o, k])))}
-                  className="grid size-5 place-items-center rounded-sm text-muted-foreground focus-ring"
+                  className="grid size-5 place-items-center rounded-md text-muted-foreground focus-ring"
                 >
                   <ChevronRight className={cn('size-4 transition-transform', isOpen(s) && 'rotate-90')} aria-hidden="true" />
                 </button>

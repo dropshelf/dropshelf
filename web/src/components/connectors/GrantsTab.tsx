@@ -258,7 +258,7 @@ export default function GrantsTab() {
             Loading the grant
           </p>
           {[0, 1, 2].map((i) => (
-            <div key={i} aria-hidden="true" className="mb-2 h-4 rounded bg-muted" />
+            <div key={i} aria-hidden="true" className="mb-2 h-4 rounded-sm bg-muted" />
           ))}
         </Overlay>
       )}
@@ -287,7 +287,7 @@ export function NoteMark({ name, note, onOpen }: { name: string; note: string; o
   return (
     <>
       <Tooltip label={note.length > 120 ? `${note.slice(0, 117)}…` : note}>
-        <button type="button" aria-label={`Note on ${name}`} aria-describedby={id} onClick={onOpen} className="relative z-10 grid size-5 shrink-0 place-items-center rounded-sm text-muted-foreground hover:text-foreground focus-ring">
+        <button type="button" aria-label={`Note on ${name}`} aria-describedby={id} onClick={onOpen} className="relative z-10 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-ring">
           <StickyNote className="size-3.5" aria-hidden="true" />
         </button>
       </Tooltip>

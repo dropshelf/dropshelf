@@ -32,7 +32,7 @@ export default function TransferForm({
   const id = useId()
   return (
     <form
-      className="grid gap-3 rounded-md border bg-subtle p-4"
+      className="grid gap-3 rounded-card border bg-subtle p-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (email.trim()) onSubmit(email.trim())

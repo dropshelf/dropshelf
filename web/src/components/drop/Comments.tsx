@@ -259,7 +259,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
           }}
-          className="relative max-w-xl rounded-sm border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!"
+          className="relative max-w-xl rounded-md border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!"
         >
           <textarea
             id={`${id}-body`}
@@ -274,7 +274,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             data-escape-stays={mentions.open || undefined}
             rows={expanded ? 3 : 1}
             className={cn(
-              'block w-full resize-none rounded-sm bg-transparent py-2 pr-10 pl-3 text-sm leading-5 outline-none',
+              'block w-full resize-none rounded-md bg-transparent py-2 pr-10 pl-3 text-sm leading-5 outline-none',
               'transition-[height] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none',
               expanded ? 'h-[76px]' : 'h-9',
             )}
@@ -469,7 +469,7 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
       {/* The same box as the comment's: the text, then under a subtle rule Post reply on the right; no
           Cancel, since a click away or Esc puts it away. A reply is neither a change request nor pinned, so it has no tools on the left. While
           it is written in, its own border turns teal, as the comment box's does. */}
-      <div ref={frame} className="relative max-w-xl rounded-sm border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!">
+      <div ref={frame} className="relative max-w-xl rounded-md border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!">
         {/* One line to start, growing with what is typed up to eight lines, then scrolling. */}
         <textarea
           id={`${id}-reply`}
@@ -479,7 +479,7 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
           {...mentions.textareaProps}
           onKeyDown={onKey}
           rows={1}
-          className="block h-9 max-h-[180px] w-full resize-none rounded-sm bg-transparent px-3 py-2 text-sm leading-5 outline-none"
+          className="block h-9 max-h-[180px] w-full resize-none rounded-md bg-transparent px-3 py-2 text-sm leading-5 outline-none"
         />
         <div className="flex items-center justify-end gap-0.5 border-t border-border/70 px-1.5 py-1">
           <Tooltip label="Post reply">

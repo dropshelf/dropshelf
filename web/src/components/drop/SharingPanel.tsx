@@ -21,13 +21,13 @@ const roleLabel: Record<Role, string> = { viewer: 'Can view', editor: 'Can edit'
 // its own words; this only keeps Invite off until every entry could be one.
 const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
-// One segment of the same compact track as Online availability (design system 1.27.0): 28px in a 34px
+// One segment of the same compact track as Online availability (design system 1.30.0): 30px in a 34px
 // track, the chosen one raised on the card surface. A real radio with sr-only styling, so it is reachable
 // and the arrow keys move between the three.
 const chip =
-  'inline-flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-md px-2 text-label font-medium text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
+  'inline-flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-center rounded-inner px-2 text-label font-medium text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
 // [field-sizing:content] fits a menu to the choice it shows, so the field keeps the room.
-const menu = 'h-[30px] cursor-pointer rounded-md border border-border bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input outline-none focus:border-ring'
+const menu = 'h-[30px] cursor-pointer rounded-md border border-input bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input-hover outline-none focus:border-ring'
 
 const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean)
 
@@ -163,7 +163,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
     <div className="space-y-3">
       <fieldset>
         <legend className="sr-only">Who can view</legend>
-        <div className="flex gap-0.5 rounded-lg border bg-muted p-[3px]">
+        <div className="flex gap-0.5 rounded-md border bg-muted p-0.5">
           {choices.map((v) => (
             <label key={v} className={chip}>
               <input type="radio" name={`${id}-vis`} aria-label={label[v]} className="sr-only" checked={drop.visibility === v} disabled={update.isPending} onChange={() => update.mutate({ visibility: v })} />
@@ -180,7 +180,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
             {/* The box grows with its pills, so every address entered stays in sight. The field
                 takes the rest of the last row, so a click there puts the caret in it. */}
             <div
-              className={cn('relative flex min-h-10 min-w-0 flex-1 items-start gap-1.5 rounded-lg border bg-muted py-1 pr-1 pl-2 has-[input:focus]:border-ring', error ? 'border-danger has-[input:focus]:border-danger' : 'border-transparent')}
+              className={cn('relative flex min-h-10 min-w-0 flex-1 items-start gap-1.5 rounded-md border bg-card py-1 pr-1 pl-2 has-[input:focus]:border-ring', error ? 'border-danger has-[input:focus]:border-danger' : 'border-input hover:border-input-hover')}
             >
               <ul aria-label="Addresses to invite" className="flex min-w-0 flex-1 flex-wrap items-center gap-1 py-px">
                 {emails.map((em) => {
@@ -248,7 +248,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                   <option value="editor">Can edit</option>
                 </select>
               )}
-              <div id={`${id}-suggestions`} role="listbox" aria-label="Suggestions" hidden={!showList} className="absolute top-[calc(100%+4px)] -right-px -left-px z-10 rounded-lg border bg-popover p-1 shadow-lg">
+              <div id={`${id}-suggestions`} role="listbox" aria-label="Suggestions" hidden={!showList} className="absolute top-[calc(100%+4px)] -right-px -left-px z-10 rounded-card border bg-popover p-1 shadow-lg">
                 {suggestions.map((u, i) => (
                   <div
                     key={u.id}
@@ -262,7 +262,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                       e.preventDefault()
                       pick(u.email)
                     }}
-                    className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 hover:bg-muted aria-selected:bg-muted"
+                    className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted aria-selected:bg-muted"
                   >
                     <Avatar name={u.name} email={u.email} userId={u.id} />
                     <span className="min-w-0 flex-1">
@@ -276,7 +276,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
             <button
               type="submit"
               disabled={!tokens.length || bad.length > 0 || busy}
-              className="h-10 shrink-0 rounded-lg bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-colors duration-[120ms] hover:bg-primary-hover focus-ring disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
+              className="h-10 shrink-0 rounded-md bg-primary px-3.5 text-sm font-semibold text-primary-foreground transition-colors duration-[120ms] hover:bg-primary-hover focus-ring disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-muted disabled:text-muted-foreground"
             >
               Invite
             </button>
