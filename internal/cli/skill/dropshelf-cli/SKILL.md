@@ -1,6 +1,6 @@
 ---
 name: dropshelf-cli
-description: Publish and update drops (static sites hosted on the organisation's dropshelf instance) from a folder with the dropshelf command, and read or change a drop's data. Use whenever the dropshelf command is installed and you are asked to publish, share, host, update, roll back or pull a site, a report, a prototype or a build output, or to work with a drop's documents or uploaded assets. Prefer it over the HTTP API or MCP tools for work on a folder.
+description: Publish and update drops (static sites hosted on the organisation's dropshelf instance) from a folder with the dropshelf command, and read or change a drop's data. Use whenever the dropshelf command is installed and you are asked to publish, share, host, update, roll back or pull a site, a report, a prototype or a build output, to read and answer the comments people left on a drop, to share it, or to work with a drop's documents or uploaded assets. Prefer it over the HTTP API or MCP tools for work on a folder.
 ---
 # Working on drops with the dropshelf CLI
 
@@ -56,6 +56,35 @@ what. Then:
 Never use `--force` to get past a refusal unless the person asked for it after seeing what it
 replaces.
 
+## Feedback
+
+People comment on a drop in the dashboard, often pinned to a spot on the page. Every comment has a
+number on its drop, as people write it: #4. A change request asks for a fix; other comments are
+conversation.
+
+- Run `dropshelf comments` before you change a drop, and whenever `dropshelf push` or
+  `dropshelf status` ends with open change requests. It lists them, newest first, with where each is
+  pinned ("on /, the heading \"Team lunch\"") and its replies. `dropshelf comments --all` adds the
+  conversation and what is resolved.
+- Fix the change requests you were asked to work on and leave conversation alone. If a request is
+  unclear, ask the person rather than guess.
+- Push the fix with a note that names the comment and with `--resolve`, for example
+  `dropshelf push --publish --note "Bigger title, from #4" --resolve 4`. When the version is live,
+  each comment is answered "Fixed in vN: <note>" and resolved. On a draft they wait, and are resolved
+  when a version from this folder goes live, however it is published.
+- `dropshelf comments reply 4 "Made it twice as large in v7" --resolve` answers one without a push.
+  Never resolve a comment whose fix is not live, and never one you did not fix.
+
+## Sharing
+
+- `dropshelf share` shows who can open the drop: Private, Restricted or Public, and the people it is
+  shared with.
+- When asked to share it, `dropshelf share kari@example.com`. That gives Can view on a restricted
+  drop; add `--can edit` only when the person asked for editing. Someone already there keeps their
+  role unless you name one.
+- Change `--visibility` only when the person asked for it: Public opens the drop to every member of
+  the organisation. Never remove people (`--remove`) or narrow the visibility unasked.
+
 ## A drop's data
 
 A version is a set of files. Pushing, pulling and publishing never touch the drop's documents or
@@ -75,4 +104,6 @@ uploaded assets, and a draft's preview uses the live data.
 
 0 done; 1 failed; 2 the command was used wrong; 3 not signed in; 4 refused because something changed
 (pull first); 5 a limit of the instance was reached; 6 the instance does not enable the feature.
-Read the message on stderr: it says what to do next.
+Read the message on stderr: it says what to do next. With `--json`, a failure is also one document
+on stdout, `{"error": {"code": "conflict", "exit": 4, "message": "...", "details": {...}}}`, where
+details holds what the command found, such as the conflicting files.

@@ -1088,7 +1088,9 @@ instance, filled in with its address and version: they download that release fro
 mirror in `DROPSHELF_DOWNLOAD_URL`), check it against the release's `SHA256SUMS`, install it in the
 member's home directory and sign in. After signing in, `dropshelf login` offers the CLI's own
 skill, `dropshelf-cli`, for the agents it finds (Claude Code, Codex, Cursor, OpenCode), and
-`dropshelf skills` installs, shows, refreshes and removes it. It needs a public `publicBaseURL`
+`dropshelf skills` installs, shows, refreshes and removes it. The skill teaches the feedback loop
+(`dropshelf comments`, and `push --resolve` to resolve a comment once its fix is live) and sharing
+(`dropshelf share`). It needs a public `publicBaseURL`
 reachable from members' machines, and nothing else to configure.
 
 **The CLI follows the instance.** The `dropshelf` CLI is released from the same tag as the server,

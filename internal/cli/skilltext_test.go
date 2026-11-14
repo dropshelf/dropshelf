@@ -103,3 +103,13 @@ func TestTheSkillsSettleConflictsInOnePull(t *testing.T) {
 		require.Contains(t, text, "in one `dropshelf pull`", where)
 	}
 }
+
+// The CLI's skill teaches the feedback loop and sharing (design 2026-11-14 section 1.7); the test
+// above checks every command and flag it names against the CLI.
+func TestTheSkillTeachesFeedbackAndSharing(t *testing.T) {
+	text := string(skillMD)
+	for _, want := range []string{"dropshelf comments", "--resolve", "dropshelf comments reply", "dropshelf share", "--can edit",
+		"## Feedback", "## Sharing", `{"error"`} {
+		require.Contains(t, text, want)
+	}
+}
