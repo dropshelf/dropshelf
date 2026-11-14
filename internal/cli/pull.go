@@ -109,7 +109,7 @@ func (a *app) publishCmd(args []string) error {
 	if r := client.RefusalOf(err); r != nil {
 		_ = a.out(map[string]any{"refused": r}, "")
 		return conflict("v%d of %s was not published: %s Run dropshelf pull, look at the result, then dropshelf push --publish; or publish --force to replace it.",
-			v.Version, slug, a.refusalLines(c, slug, r))
+			v.Version, slug, a.refusalLines(c, slug, r, versions))
 	}
 	if err != nil {
 		return err

@@ -255,12 +255,14 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return a.out(map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true, "leftOut": tree.Skipped},
 			fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url))
 	}
-	preview := a.previewOf(c, plan.Slug, final.ID)
+	// The list read after the commit is the one that holds the new version, and so its preview.
+	after, _ := c.Versions(a.ctx, plan.Slug)
+	preview := previewOf(after, final.ID)
 	out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": false, "previewUrl": preview, "leftOut": tree.Skipped}
 	if final.Held != nil {
 		out["held"] = final.Held
 		_ = a.out(out, fmt.Sprintf("v%d of %s was kept as a draft: %s Run dropshelf pull, then dropshelf push --publish.",
-			final.Version, plan.Slug, a.refusalLines(c, plan.Slug, final.Held)))
+			final.Version, plan.Slug, a.refusalLines(c, plan.Slug, final.Held, after)))
 		return &exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}
 	}
 	text := fmt.Sprintf("v%d of %s is a draft", final.Version, plan.Slug)
@@ -499,14 +501,23 @@ func (a *app) publishedSinceLine(live *client.Version) string {
 }
 
 // refusalLines is a refused publish as sentences: who, when, the note and the files that changed.
-func (a *app) refusalLines(c *client.Client, slug string, r *client.LiveMoved) string {
+// versions is the list the caller already read; it is read again only when it lacks the version
+// that was published (one published after it was read).
+func (a *app) refusalLines(c *client.Client, slug string, r *client.LiveMoved, versions []client.Version) string {
 	// The refusal names the publisher by member id; the versions list has their name.
 	by := r.Live.By
-	if vs, err := c.Versions(a.ctx, slug); err == nil {
+	find := func(vs []client.Version) bool {
 		for _, v := range vs {
 			if v.ID == r.Live.Deploy {
 				by = v.CreatedBy.Display()
+				return true
 			}
+		}
+		return false
+	}
+	if !find(versions) {
+		if vs, err := c.Versions(a.ctx, slug); err == nil {
+			find(vs)
 		}
 	}
 	s := fmt.Sprintf("v%d was published since by %s, %s", r.Live.Version, by, ago(a.env.Now(), r.Live.At))
@@ -528,11 +539,7 @@ func (a *app) refusalLines(c *client.Client, slug string, r *client.LiveMoved) s
 }
 
 // previewOf is a version's preview address from the versions list, "" when it has none.
-func (a *app) previewOf(c *client.Client, slug, id string) string {
-	vs, err := c.Versions(a.ctx, slug)
-	if err != nil {
-		return ""
-	}
+func previewOf(vs []client.Version, id string) string {
 	for _, v := range vs {
 		if v.ID == id {
 			return client.Val(v.PreviewURL)

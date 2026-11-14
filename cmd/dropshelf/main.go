@@ -5,10 +5,13 @@ package main
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"time"
 
 	"golang.org/x/term"
 
@@ -22,11 +25,26 @@ func main() {
 	dir, _ := os.Getwd()
 	env := cli.Env{Stdout: os.Stdout, Stderr: os.Stderr, Stdin: os.Stdin, Dir: dir, Getenv: os.Getenv,
 		IsTerminal:  term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())),
-		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable}
+		OpenBrowser: openBrowser, Version: version.Version, Commit: version.Commit, Executable: os.Executable,
+		HTTP: newHTTPClient()}
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		env.ReadSecret = readSecret
 	}
 	os.Exit(cli.Run(ctx, env, os.Args[1:]))
+}
+
+// dialTimeout bounds connecting to the instance.
+const dialTimeout = 10 * time.Second
+
+// newHTTPClient is the CLI's client: a stalled instance cannot hang an agent, since connecting, the
+// TLS handshake and the wait for an answer's first byte are bounded, the last past the instance's
+// 60-second long-poll. There is no total timeout, so a long upload or download still finishes.
+func newHTTPClient() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
+	tr.TLSHandshakeTimeout = 10 * time.Second
+	tr.ResponseHeaderTimeout = 90 * time.Second
+	return &http.Client{Transport: tr}
 }
 
 // readSecret reads a token typed at the terminal: in raw mode, so nothing is echoed and Ctrl-C and

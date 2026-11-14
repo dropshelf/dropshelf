@@ -198,7 +198,9 @@ func (a *app) open(args []string) error {
 		}
 		u = *v.PreviewURL
 	}
-	if a.env.OpenBrowser != nil {
+	// Without a terminal (an agent, a script) the address is the answer; a browser would open on a
+	// screen nobody is watching.
+	if a.env.OpenBrowser != nil && a.env.IsTerminal {
 		if err := a.env.OpenBrowser(u); err != nil {
 			a.note("Could not open a browser: %v", err)
 		}

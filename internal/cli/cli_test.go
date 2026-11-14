@@ -26,11 +26,13 @@ type tenv struct {
 	vars     map[string]string
 	dir      string
 	creds    *FileStore
-	now      time.Time
-	terminal bool
-	browser  func(string) error
-	http     *http.Client // nil for Go's default; the real server's tests route every host to it
-	version  string       // the build's version; "test" when empty
+	// credStore, when set, is the store a run gets instead of creds.
+	credStore CredStore
+	now       time.Time
+	terminal  bool
+	browser   func(string) error
+	http      *http.Client // nil for Go's default; the real server's tests route every host to it
+	version   string       // the build's version; "test" when empty
 	// executable is the path the running CLI was started from, for upgrade.
 	executable string
 	// secret reads a line without echo, as a terminal does for a token; nil leaves Env's unset.
@@ -68,10 +70,18 @@ func (e *tenv) run(args ...string) int {
 	return Run(context.Background(), e.envFor(), args)
 }
 
+// store is the credential store a run gets: credStore when a test set one, else the file store.
+func (e *tenv) store() CredStore {
+	if e.credStore != nil {
+		return e.credStore
+	}
+	return e.creds
+}
+
 // envFor is the Env a run gets, so a test can also call an app's methods directly.
 func (e *tenv) envFor() Env {
 	return Env{Stdout: &e.out, Stderr: &e.err, Stdin: strings.NewReader(e.stdin), Dir: e.dir,
-		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.creds,
+		Getenv: func(k string) string { return e.vars[k] }, IsTerminal: e.terminal, OpenBrowser: e.browser, Creds: e.store(),
 		Now: func() time.Time { return e.now }, Version: e.buildVersion(), Commit: "abc1234", HTTP: e.http,
 		Executable: func() (string, error) { return e.executable, nil }, ReadSecret: e.secret,
 		LookPath: func(name string) (string, error) {

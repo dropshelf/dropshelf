@@ -130,6 +130,9 @@ type app struct {
 	seen          seenVersion
 	stdin         *bufio.Reader
 	parsed        *flag.FlagSet // the flag set a.flags made last, which completion reads
+	// cachedToken is the stored sign-in once read, and cachedFor the instance it was read for: a
+	// command reads it once, since on macOS each read starts /usr/bin/security.
+	cachedToken, cachedFor string
 }
 
 // input is stdin read line by line, one reader for the whole run, so a second question reads the
@@ -497,6 +500,9 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 		}
 		return t, nil
 	}
+	if a.cachedFor == instance && a.cachedToken != "" {
+		return a.cachedToken, nil
+	}
 	cred, err := a.env.Creds.Get(instance)
 	if err != nil {
 		return "", err
@@ -510,6 +516,7 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 		return "", nil
 	}
 	if cred.PAT || cred.RefreshToken == "" || a.env.Now().Add(30*time.Second).Before(cred.ExpiresAt) || a.refresh {
+		a.cachedToken, a.cachedFor = cred.AccessToken, instance
 		return cred.AccessToken, nil
 	}
 	a.refresh = true
@@ -521,5 +528,6 @@ func (a *app) token(ctx context.Context, c *client.Client, instance string) (str
 	if err := a.env.Creds.Put(instance, next); err != nil {
 		return "", err
 	}
+	a.cachedToken, a.cachedFor = next.AccessToken, instance
 	return next.AccessToken, nil
 }
