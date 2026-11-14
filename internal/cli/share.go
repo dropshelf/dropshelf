@@ -22,7 +22,7 @@ var visibilityLabel = map[string]string{"private": "Private", "restricted": "Res
 var visibilityHelp = map[string]string{
 	"private":    "only you and admins can open it.",
 	"restricted": "only the people below, and admins, can open it.",
-	"public":     "every member can open it. Add people to let them edit.",
+	"public":     "every member can open it. Invite people to let them edit.",
 }
 
 var roleLabel = map[string]string{"viewer": "Can view", "editor": "Can edit"}

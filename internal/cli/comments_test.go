@@ -30,6 +30,8 @@ func TestPinWhere(t *testing.T) {
 	require.Equal(t, `on /, the section "x"`, pinWhere(&client.Anchor{Path: "/", Tag: "section", Text: "x"}))
 	long := pinWhere(&client.Anchor{Path: "/", Tag: "p", Text: strings.Repeat("é", 100)})
 	require.Contains(t, long, strings.Repeat("é", 60)+`..."`)
+	require.Equal(t, `on /, the page`, pinWhere(&client.Anchor{Path: "/", Tag: "html", Text: "Team lunch Friday at 11:30"}), "a pin on the whole page names no text")
+	require.Equal(t, `on /about, the page`, pinWhere(&client.Anchor{Path: "/about", Tag: "body", Text: "x"}))
 	require.Empty(t, pinWhere(nil))
 }
 

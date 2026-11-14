@@ -268,3 +268,19 @@ func TestResolvedIsAlwaysAList(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--json"), e.err.String())
 	require.Contains(t, e.out.String(), `"resolved": []`)
 }
+
+// push --resolve with nothing new to push records the numbers against the folder's base: a draft
+// base resolves them when it goes live, a live one at once.
+func TestPushResolveWithNothingNewUsesTheBase(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	require.Contains(t, e.out.String(), "#1 will be resolved when v2 goes live.")
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Date added", "--resolve", "2"), e.err.String())
+	require.Empty(t, openNumbers(t, s), "the base is live, so #2 is resolved at once")
+	require.Equal(t, []string{"Fixed in v2: Date added"}, repliesTo(t, s, 2))
+}

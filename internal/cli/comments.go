@@ -116,6 +116,10 @@ func pinWhere(p *client.Anchor) string {
 	if p == nil {
 		return ""
 	}
+	if p.Tag == "html" || p.Tag == "body" {
+		// A pin on the page itself: its text is the whole page's.
+		return "on " + p.Path + ", the page"
+	}
 	what, ok := pinWords[p.Tag]
 	if !ok {
 		what = "the " + p.Tag

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -341,4 +342,39 @@ func (a *app) nudgeLine(out map[string]any) string {
 		return "\n" + line
 	}
 	return ""
+}
+
+// unchangedPush answers a push that had nothing new to send. Numbers it was asked to resolve are
+// recorded against the folder's base, which holds the fix: resolved at once when the base is or
+// was live, else when it, or a later version from the folder, goes live.
+func (a *app) unchangedPush(c *client.Client, slug, base string, resolve []int, note string, out map[string]any, text string) error {
+	if len(resolve) > 0 && base == "" {
+		a.note("Nothing was pushed, so there is no version to resolve %s with; push the fix first.", numberList(resolve))
+	}
+	if len(resolve) > 0 && base != "" {
+		if err := a.addPending(slug, resolve, base, note); err != nil {
+			a.note("The comments to resolve could not be recorded: %v", err)
+		}
+		versions, _ := c.Versions(a.ctx, slug)
+		closed, failed, waiting := a.catchUp(c, slug, versions)
+		out["resolved"] = closed
+		if len(failed) > 0 {
+			out["unresolved"] = unresolvedList(failed)
+		}
+		var mine []int
+		for _, n := range waiting {
+			if slices.Contains(resolve, n) {
+				mine = append(mine, n)
+			}
+		}
+		if len(mine) > 0 {
+			out["willResolve"] = mine
+			for _, v := range versions {
+				if v.ID == base {
+					text += "\n" + drafted(mine, v.Version)
+				}
+			}
+		}
+	}
+	return a.out(a.withNudge(c, slug, out), text+a.nudgeLine(out))
 }

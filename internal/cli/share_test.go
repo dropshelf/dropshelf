@@ -11,6 +11,11 @@ import (
 
 // dropshelf share, the dashboard's Who can view in the CLI (design 2026-11-14 section 2).
 
+// The visibility sentences are the sharing panel's own (design section 2).
+func TestShareSaysWhatThePanelSays(t *testing.T) {
+	require.Equal(t, "every member can open it. Invite people to let them edit.", visibilityHelp["public"])
+}
+
 func TestShareParsesAddressLists(t *testing.T) {
 	require.Equal(t, []string{"a@x.no", "b@x.no", "c@x.no"}, parseAddresses([]string{"a@x.no,b@x.no", "C@x.no"}))
 	require.Equal(t, []string{"a@x.no"}, parseAddresses([]string{"a@x.no", "A@X.NO"}))

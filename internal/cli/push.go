@@ -161,7 +161,8 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	if l != nil && l.Base != "" && diff.Empty() {
 		a.leftOutNote(tree)
-		return a.out(map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base, "leftOut": tree.Skipped}, "Nothing changed since the folder's base; nothing was pushed.")
+		return a.unchangedPush(c, l.Slug, l.Base, resolve, o.note,
+			map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base, "leftOut": tree.Skipped}, "Nothing changed since the folder's base; nothing was pushed.")
 	}
 
 	body := client.Plan{Note: client.NonZero(o.note), Changes: map[string]*client.PlanFile{}}
@@ -206,7 +207,12 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return err
 	}
 	if plan.Unchanged {
-		return a.out(map[string]any{"unchanged": true, "slug": slug, "leftOut": tree.Skipped}, "Nothing changed: the folder already holds what its base holds.")
+		base := ""
+		if l != nil {
+			base = l.Base
+		}
+		return a.unchangedPush(c, slug, base, resolve, o.note,
+			map[string]any{"unchanged": true, "slug": slug, "leftOut": tree.Skipped}, "Nothing changed: the folder already holds what its base holds.")
 	}
 	if err := a.sendNeeded(c, plan.Deploy, plan.Need, tree.Files); err != nil {
 		_ = c.Abandon(a.ctx, plan.Deploy)
