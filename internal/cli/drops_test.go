@@ -67,6 +67,7 @@ func TestOpen(t *testing.T) {
 	_, e := dropsEnv(t)
 	var opened string
 	e.browser = func(u string) error { opened = u; return nil }
+	e.terminal = true // a browser is opened for a person at a terminal only
 	require.Equal(t, ExitOK, e.run("open", "-d", "dash"), e.err.String())
 	require.Equal(t, "https://dash.drop.example.com", opened)
 }
