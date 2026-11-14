@@ -1,0 +1,59 @@
+package client
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+)
+
+// commentsPath is a drop's comments, or one comment by its id or number.
+func commentsPath(slug string, ref ...string) string {
+	p := dropPath(slug) + "/comments"
+	for _, r := range ref {
+		p += "/" + url.PathEscape(r)
+	}
+	return p
+}
+
+// Comments lists a drop's comments, newest activity first, each with its replies: the open change
+// requests, or every comment when all is set. It reads every page.
+func (c *Client) Comments(ctx context.Context, slug string, all bool) ([]Comment, error) {
+	q := url.Values{"order": {"activity"}, "limit": {"200"}}
+	if !all {
+		q.Set("openChangeRequests", "true")
+	}
+	var out []Comment
+	for {
+		var page CommentPage
+		if err := c.Do(ctx, http.MethodGet, commentsPath(slug)+"?"+q.Encode(), nil, "", &page); err != nil {
+			return nil, err
+		}
+		out = append(out, page.Items...)
+		if Val(page.NextCursor) == "" {
+			return out, nil
+		}
+		q.Set("cursor", *page.NextCursor)
+	}
+}
+
+// Reply answers a top-level comment, named by its id or its number on the drop.
+func (c *Client) Reply(ctx context.Context, slug, parent, body string) (*Comment, error) {
+	var out Comment
+	err := c.JSON(ctx, http.MethodPost, commentsPath(slug), CommentCreate{Body: body, ParentID: &parent}, &out)
+	return &out, err
+}
+
+// Resolve resolves a change request, or reopens it, named by its id or its number on the drop.
+func (c *Client) Resolve(ctx context.Context, slug, ref string, reopen bool) (*Comment, error) {
+	method := http.MethodPut
+	if reopen {
+		method = http.MethodDelete
+	}
+	var out Comment
+	err := c.Do(ctx, method, commentsPath(slug, ref, "resolved"), nil, "", &out)
+	return &out, err
+}
+
+// CommentRef is a comment number as the API takes it in place of an id.
+func CommentRef(n int) string { return strconv.Itoa(n) }
