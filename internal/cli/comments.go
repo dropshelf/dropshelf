@@ -257,7 +257,8 @@ func (a *app) commentsReply(args []string) error {
 			a.note("#%d is not a change request, so it was not resolved; only change requests are.", n)
 		} else {
 			if _, err := c.Resolve(a.ctx, slug, client.CommentRef(n), false); err != nil {
-				return err
+				// The reply is in: saying so keeps a retry from posting it twice.
+				return detailed(failure("replied to #%d, but resolving it failed (%v); dropshelf comments resolve %d resolves it", n, err, n), out)
 			}
 			text = fmt.Sprintf("Replied to #%d and resolved it.", n)
 			out["resolved"] = true

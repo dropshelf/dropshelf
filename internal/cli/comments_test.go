@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -131,4 +132,14 @@ func TestCommentsRefuseBadNumbers(t *testing.T) {
 	require.Contains(t, e.err.String(), "not a change request")
 	require.Equal(t, ExitOK, e.run("comments", "reply", "3", "Thanks!", "--resolve", "-d", "lunch"), e.err.String())
 	require.Contains(t, e.err.String()+e.out.String(), "not a change request")
+}
+
+// A reply that went in is said to have gone in when resolving it then fails, so a retry does not
+// post it twice.
+func TestReplyThenAFailedResolveSaysTheReplyWentIn(t *testing.T) {
+	s, e := feedback(t)
+	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
+	require.NotEqual(t, ExitOK, e.run("comments", "reply", "1", "Done", "--resolve", "-d", "lunch"))
+	require.Contains(t, e.err.String(), "replied to #1")
+	require.Contains(t, e.err.String(), "dropshelf comments resolve 1")
 }
