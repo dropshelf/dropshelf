@@ -1,0 +1,210 @@
+package cli
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/client"
+)
+
+// push --resolve, the pending resolves a folder keeps, and the nudge (design 2026-11-14 sections
+// 1.4 to 1.6).
+
+// reviewed is a drop "lunch" with two open change requests from Bob, #1 and #2, and a folder linked
+// to it, signed in as its owner Alice.
+func reviewed(t *testing.T) (*realServer, *tenv) {
+	t.Helper()
+	s := newRealServer(t)
+	alice, bob := s.alice(), s.bob()
+	s.addDrop(alice, "lunch", map[string]string{"index.html": "<h1>Team lunch</h1>"})
+	for _, body := range []string{"Make the title bigger", "Add the date"} {
+		status, b := s.do(bob, "POST", s.URL+"/api/v1/drops/lunch/comments", "application/json", []byte(`{"body":"`+body+`","changeRequest":true}`))
+		require.Equal(t, 201, status, string(b))
+	}
+	e := newTEnv(t)
+	s.signIn(e, alice)
+	require.Equal(t, ExitOK, e.run("link", "lunch"), e.err.String())
+	return s, e
+}
+
+// repliesTo is the texts of the replies to comment n.
+func repliesTo(t *testing.T, s *realServer, n int) []string {
+	t.Helper()
+	status, b := s.do(s.alice(), "GET", s.URL+"/api/v1/drops/lunch/comments", "", nil)
+	require.Equal(t, 200, status, string(b))
+	var page client.CommentPage
+	require.NoError(t, json.Unmarshal(b, &page))
+	var out []string
+	for _, c := range page.Items {
+		if c.Number != nil && *c.Number == n {
+			for _, r := range c.Replies {
+				out = append(out, r.Body)
+			}
+		}
+	}
+	return out
+}
+
+// another is a second folder of the same drop, signed in as Alice.
+func another(t *testing.T, s *realServer, version string) *tenv {
+	t.Helper()
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	require.Equal(t, ExitOK, e.run("checkout", "-d", "lunch", version), e.err.String())
+	return e
+}
+
+func TestPushResolveOnPublishClosesComments(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Bigger title", "--resolve", "1,2"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 2))
+}
+
+func TestPushResolveOnADraftWaits(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	require.Contains(t, e.out.String(), "#1 will be resolved when v2 goes live.")
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+}
+
+func TestPendingRidesWithLaterPushes(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"menu.html": "menu"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "A menu"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v3: Bigger title"}, repliesTo(t, s, 1), "the version that went live carries the fix")
+}
+
+func TestPublishForceOfACarryingDraftResolves(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	other := another(t, s, "1")
+	realFiles(t, other.dir, map[string]string{"about.html": "about"})
+	require.Equal(t, ExitOK, other.run("push", "--publish", "--note", "About page"), other.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "2", "--force"), e.err.String())
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+}
+
+func TestPendingCaughtUpAfterAPublishElsewhere(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	require.Equal(t, ExitOK, other.run("publish", "2", "-d", "lunch"), other.err.String())
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Contains(t, e.err.String()+e.out.String(), "#1")
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+}
+
+func TestPendingSurvivesSomeoneElsesPublish(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	other := another(t, s, "1")
+	realFiles(t, other.dir, map[string]string{"about.html": "about"})
+	require.Equal(t, ExitOK, other.run("push", "--publish", "--note", "About page"), other.err.String())
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Contains(t, e.out.String(), "#1 will be resolved when this folder's next version goes live.")
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+}
+
+func TestPendingDropsNumbersResolvedElsewhere(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	status, b := s.do(s.alice(), "PUT", s.URL+"/api/v1/drops/lunch/comments/1/resolved", "", nil)
+	require.Equal(t, 200, status, string(b))
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.NotContains(t, e.out.String(), "will be resolved")
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Empty(t, repliesTo(t, s, 1), "a comment resolved elsewhere gets no Fixed reply")
+}
+
+func TestPushResolveRefusesBadNumbers(t *testing.T) {
+	s, e := reviewed(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
+	require.Equal(t, ExitUsage, e.run("push", "--resolve", "99"))
+	require.Contains(t, e.err.String(), "99")
+	status, b := s.do(s.alice(), "GET", s.URL+"/api/v1/drops/lunch/deploys", "", nil)
+	require.Equal(t, 200, status)
+	var page struct{ Items []any }
+	require.NoError(t, json.Unmarshal(b, &page))
+	require.Len(t, page.Items, 1, "nothing was pushed")
+}
+
+func TestACorruptPendingFileIsIgnoredWithANote(t *testing.T) {
+	_, e := reviewed(t)
+	require.NoError(t, os.WriteFile(filepath.Join(e.dir, linkDir, pendingFile), []byte("{not json"), 0o644))
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Contains(t, e.err.String(), "could not be read")
+}
+
+func TestNudgeOnPushAndStatus(t *testing.T) {
+	s, e := reviewed(t)
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Contains(t, e.out.String(), "2 open change requests on lunch: dropshelf comments shows them.")
+	require.Equal(t, ExitOK, e.run("status", "--json"), e.err.String())
+	var st map[string]any
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &st))
+	require.Equal(t, float64(2), st["openChangeRequests"])
+	status, _ := s.do(s.alice(), "PUT", s.URL+"/api/v1/drops/lunch/comments/1/resolved", "", nil)
+	require.Equal(t, 200, status)
+	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
+	require.Equal(t, ExitOK, e.run("push"), e.err.String())
+	require.Contains(t, e.out.String(), "1 open change request on lunch: dropshelf comments shows it.")
+	status, _ = s.do(s.alice(), "PUT", s.URL+"/api/v1/drops/lunch/comments/2/resolved", "", nil)
+	require.Equal(t, 200, status)
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.NotContains(t, e.out.String(), "open change request")
+}
+
+// failResolve fails every resolve, as an instance that broke after the push went live would.
+type failResolve struct{ next http.RoundTripper }
+
+func (f failResolve) RoundTrip(r *http.Request) (*http.Response, error) {
+	if strings.HasSuffix(r.URL.Path, "/resolved") {
+		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+	}
+	return f.next.RoundTrip(r)
+}
+
+func TestResolveFailureAfterLiveStillSucceeds(t *testing.T) {
+	s, e := reviewed(t)
+	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
+	realFiles(t, e.dir, map[string]string{"index.html": "changed"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--json", "--note", "x", "--resolve", "1"), e.err.String())
+	require.Contains(t, e.err.String(), "dropshelf comments resolve 1")
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &out))
+	require.Equal(t, true, out["published"])
+	require.Contains(t, out, "unresolved")
+}
+
+// The draft and pending lines are the design's fixed copy: numbers separated by commas.
+func TestPendingCopy(t *testing.T) {
+	require.Equal(t, "#4, #5 will be resolved when v7 goes live.", drafted([]int{5, 4}, 7))
+	require.Equal(t, "#4 will be resolved when this folder's next version goes live.", waitingLine([]int{4}))
+	require.Equal(t, "#4, #5 will be resolved when this folder's next version goes live.", waitingLine([]int{4, 5}))
+	require.Equal(t, "2 open change requests on lunch: dropshelf comments shows them.", nudge("lunch", 2))
+	require.Equal(t, "1 open change request on lunch: dropshelf comments shows it.", nudge("lunch", 1))
+	require.Empty(t, nudge("lunch", 0))
+}

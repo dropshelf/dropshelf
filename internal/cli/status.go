@@ -139,7 +139,12 @@ func (a *app) status(args []string) error {
 		}
 		b.WriteString(". Pull before publishing.\n")
 	}
-	return a.out(out, b.String())
+	if _, _, waiting := a.catchUp(c, l.Slug, versions); len(waiting) > 0 {
+		out["pendingResolves"] = waiting
+		b.WriteString(waitingLine(waiting) + "\n")
+	}
+	out = a.withNudge(c, l.Slug, out)
+	return a.out(out, strings.TrimRight(b.String(), "\n")+a.nudgeLine(out))
 }
 
 // diff prints what the folder changed; with a path, that file's lines against the base's.

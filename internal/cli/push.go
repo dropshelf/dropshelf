@@ -38,8 +38,8 @@ func init() {
 }
 
 type pushOpts struct {
-	note, typ, slug, name, visibility, retention string
-	publish, draft, dryRun                       bool
+	note, typ, slug, name, visibility, retention, resolve string
+	publish, draft, dryRun                                bool
 }
 
 // folderArg makes a positional folder the one the command works in.
@@ -73,6 +73,7 @@ func (a *app) push(args []string) error {
 	fs.StringVar(&o.name, "name", "", "a new drop's name")
 	fs.StringVar(&o.visibility, "visibility", "", "a new drop's visibility: public, restricted or private")
 	fs.StringVar(&o.retention, "retention", "", "a new drop's retention: 1d to 365d, or forever")
+	fs.StringVar(&o.resolve, "resolve", "", "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -135,6 +136,19 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	c, instance, err := a.client()
 	if err != nil {
 		return err
+	}
+	// The change requests this version fixes are checked before anything is sent.
+	var resolve []int
+	if o.resolve != "" {
+		if l == nil {
+			return usage("--resolve answers a drop's change requests, and a first push creates the drop, which has none yet")
+		}
+		if resolve, err = parseNumbers(o.resolve); err != nil {
+			return err
+		}
+		if err := a.checkOpen(c, l.Slug, resolve); err != nil {
+			return err
+		}
 	}
 	var diff Diff
 	if l != nil {
@@ -247,13 +261,29 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 			return failure("a file the version was to copy is no longer kept; push again")
 		}
 		return failure("the version was refused: %s", client.Val(final.Error))
-	case "live":
+	}
+	// The version holds the folder's fixes: the ones this push names, and those still waiting.
+	if len(resolve) > 0 {
+		if err := a.addPending(resolve, final.ID, o.note); err != nil {
+			a.note("The comments to resolve could not be recorded: %v", err)
+		}
+	}
+	if err := a.carryPending(final.ID); err != nil {
+		a.note("The pending resolves could not be saved: %v", err)
+	}
+	if final.Status == "live" {
 		url := plan.Slug
 		if final.Drop != nil && final.Drop.URL != "" {
 			url = final.Drop.URL
 		}
-		return a.out(map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true, "leftOut": tree.Skipped},
-			fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url))
+		out := map[string]any{"slug": plan.Slug, "deploy": final.ID, "version": final.Version, "published": true, "leftOut": tree.Skipped}
+		closed, failed, _ := a.catchUp(c, plan.Slug, nil)
+		out["resolved"] = closed
+		if len(failed) > 0 {
+			out["unresolved"] = unresolvedList(failed)
+		}
+		text := fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url)
+		return a.out(a.withNudge(c, plan.Slug, out), text+a.nudgeLine(out))
 	}
 	// The list read after the commit is the one that holds the new version, and so its preview.
 	after, _ := c.Versions(a.ctx, plan.Slug)
@@ -268,11 +298,17 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		}
 		return detailed(&exitError{code: ExitConflict, msg: "publishing was refused because something was published since this folder's base"}, out)
 	}
+	a.catchUp(c, plan.Slug, after)
 	text := fmt.Sprintf("v%d of %s is a draft", final.Version, plan.Slug)
 	if preview != "" {
 		text += "; preview at " + preview
 	}
-	return a.out(out, text+". dropshelf publish makes it live.")
+	text += ". dropshelf publish makes it live."
+	if len(resolve) > 0 {
+		out["willResolve"] = resolve
+		text += "\n" + drafted(resolve, final.Version)
+	}
+	return a.out(a.withNudge(c, plan.Slug, out), text+a.nudgeLine(out))
 }
 
 // newDropFields fills in what a first push needs to create the drop.

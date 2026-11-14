@@ -115,7 +115,13 @@ func (a *app) publishCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.out(map[string]any{"slug": slug, "version": v.Version, "url": d.URL}, fmt.Sprintf("v%d of %s is live at %s.", v.Version, slug, d.URL))
+	// Its fixes are live now: the folder's pending resolves that ride with it are closed.
+	closed, failed, _ := a.catchUp(c, slug, nil)
+	out := map[string]any{"slug": slug, "version": v.Version, "url": d.URL, "resolved": closed}
+	if len(failed) > 0 {
+		out["unresolved"] = unresolvedList(failed)
+	}
+	return a.out(out, fmt.Sprintf("v%d of %s is live at %s.", v.Version, slug, d.URL))
 }
 
 // Merge decides a pull (section 7.4) for every path that differs between root, what was live when
@@ -277,6 +283,7 @@ func (a *app) pull(args []string) error {
 	if d := Compare(liveList, mustScan(a.env.Dir, liveList)); !d.Empty() {
 		text += " The folder's own changes are now changes on v" + strconv.Itoa(live.Version) + ": look at the site, then dropshelf push --publish."
 	}
+	a.catchUp(c, l.Slug, versions)
 	return a.out(map[string]any{"slug": l.Slug, "base": live.ID, "version": live.Version, "taken": take, "removed": remove}, text)
 }
 
