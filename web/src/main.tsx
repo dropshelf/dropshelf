@@ -7,6 +7,9 @@ import App from './App'
 import '@fontsource-variable/instrument-sans'
 import '@fontsource-variable/geist-mono'
 import './index.css'
+import { trackInputModality } from './lib/inputModality'
+
+trackInputModality()
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } })
 

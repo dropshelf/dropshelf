@@ -12,7 +12,7 @@ const DAY = 86_400_000
 // One segment: 30px in a 34px track, the current one raised on the card surface. The short label
 // stands in for the long one when the panel is narrow, so six choices still fit on one row.
 const segment =
-  'relative inline-flex h-[30px] min-w-0 flex-[1_1_auto] items-center justify-center rounded-inner px-1.5 text-label font-medium whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:text-foreground focus-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-muted-foreground motion-reduce:transition-none dark:aria-checked:bg-pressed'
+  'relative inline-flex h-[30px] min-w-0 flex-[1_1_auto] cursor-pointer items-center justify-center rounded-inner px-1.5 text-label font-medium whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:text-foreground focus-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-muted-foreground motion-reduce:transition-none dark:aria-checked:bg-pressed'
 
 /**
  * Availability is the viewer's Online availability (design components/drop-viewer.md, Settings 2;

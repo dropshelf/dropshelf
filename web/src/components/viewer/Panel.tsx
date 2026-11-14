@@ -1,12 +1,19 @@
 import type { Drop, Instance, User, Version } from '../../api/types'
 import type { BoxPin, ThreadPins } from '../drop/Comments'
 import type { OpenWhere } from '../drops/state'
-import * as Tabs from '../ui/Tabs'
+import * as RTabs from '@radix-ui/react-tabs'
 import NeedsYou from './NeedsYou'
 import Overview from './Overview'
 import Settings from './Settings'
 
 export type Tab = 'overview' | 'settings'
+
+// The tabs are tiles set apart from the header (design 1.32.0, the side panel ground exploration's
+// "Tiles, spaced"): a 52px row, the height of the website's address bar beside it so the two rules
+// line up, the open tab on a filled 8px tile, one rule under the row where the content starts.
+// Words only, sized to their text, as navigation tabs are.
+const tabClass =
+  'inline-flex h-8 cursor-pointer items-center rounded-md px-2.5 text-sm font-semibold text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-muted data-[state=active]:text-foreground dark:hover:bg-pressed dark:data-[state=active]:bg-pressed'
 
 /**
  * Panel is the viewer's right side, 380px (320px under 900px, a bottom sheet of 48% on phones): the
@@ -57,20 +64,26 @@ export default function Panel({
     <aside aria-label="Details" className="flex h-[48%] shrink-0 flex-col border-t bg-card min-[760px]:h-auto min-[760px]:w-[320px] min-[760px]:border-t-0 min-[760px]:border-l min-[900px]:w-[380px]">
       <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-border min-[760px]:hidden" />
       {mine && <NeedsYou drop={drop} instance={instance} versions={versions} onPreview={onPreview} onOtherLengths={() => onGo('keep')} />}
-      <Tabs.Root value={edit ? tab : 'overview'} onValueChange={(v) => onTab(v as Tab)} className="flex min-h-0 flex-1 flex-col">
-        <Tabs.List aria-label="Panel">
-          <Tabs.Trigger value="overview">Overview</Tabs.Trigger>
-          {edit && <Tabs.Trigger value="settings">Settings</Tabs.Trigger>}
-        </Tabs.List>
-        <Tabs.Content value="overview" className="relative min-h-0 flex-1 overflow-y-auto outline-none">
+      <RTabs.Root value={edit ? tab : 'overview'} onValueChange={(v) => onTab(v as Tab)} className="flex min-h-0 flex-1 flex-col">
+        <RTabs.List aria-label="Panel" className="flex h-13 shrink-0 items-center gap-1 border-b px-3">
+          <RTabs.Trigger value="overview" className={tabClass}>
+            Overview
+          </RTabs.Trigger>
+          {edit && (
+            <RTabs.Trigger value="settings" className={tabClass}>
+              Settings
+            </RTabs.Trigger>
+          )}
+        </RTabs.List>
+        <RTabs.Content value="overview" className="relative min-h-0 flex-1 overflow-y-auto outline-none">
           <Overview drop={drop} me={me} focusBox={where === 'comments' && !comment} highlight={comment} highlightKey={commentKey} edit={edit} onGo={onGo} boxPin={boxPin} pins={pins} />
-        </Tabs.Content>
+        </RTabs.Content>
         {edit && (
-          <Tabs.Content value="settings" className="relative min-h-0 flex-1 overflow-y-auto outline-none">
+          <RTabs.Content value="settings" className="relative min-h-0 flex-1 overflow-y-auto outline-none">
             <Settings drop={drop} me={me} instance={instance} versions={versions} onPreview={onPreview} onDeleted={onDeleted} onRenamed={onRenamed} versionsAsked={where === 'versions'} />
-          </Tabs.Content>
+          </RTabs.Content>
         )}
-      </Tabs.Root>
+      </RTabs.Root>
     </aside>
   )
 }

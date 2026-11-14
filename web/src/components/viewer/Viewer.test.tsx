@@ -173,6 +173,23 @@ test('a drop with nothing published shows its picture and Open website instead o
   expect(d).toHaveTextContent('Nothing is published yet.')
 })
 
+// Tiles, spaced (design 1.32.0): the tab row is 52px, as tall as the website's address bar beside it
+// so their rules line up; the open tab on a filled 8px tile, words only, with one rule under the row.
+test('the panel tabs are tiles set apart from the header, words only', async () => {
+  server()
+  mount('/drops/lunch#comments')
+  const d = await dialog()
+  const list = within(d).getByRole('tablist', { name: 'Panel' })
+  expect(list).toHaveClass('h-13', 'border-b')
+  const overview = within(list).getByRole('tab', { name: 'Overview' })
+  expect(overview).toHaveClass('rounded-md', 'data-[state=active]:bg-muted', 'cursor-pointer')
+  expect(overview.querySelector('svg')).toBeNull()
+  expect(overview).toHaveTextContent(/^Overview$/)
+  // The address bar is the same 52px row with its rule.
+  const bar = within(d).getByRole('button', { name: 'Reload' }).parentElement!
+  expect(bar).toHaveClass('h-13', 'border-b')
+})
+
 test('Overview has the reactions, the comment count and the comments; the comment door focuses the box', async () => {
   server()
   mount('/drops/lunch#comments')

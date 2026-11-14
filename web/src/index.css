@@ -215,8 +215,27 @@ body {
 }
 
 /* The one focus treatment: a 2px ring in --ring, offset 2px, on keyboard focus only. */
+/* Focus rings are for the keyboard (design-system.md, Focus): after a mouse, pen or touch press the
+   root says data-input="pointer" (lib/inputModality.ts) and no ring shows, whether it is drawn as an
+   outline (focus-ring) or a ring utility, or around a card holding the focused link. The Tab key turns
+   them back on. Fields keep their own focused border, which is not a ring. */
+:root[data-input="pointer"] :focus-visible,
+:root[data-input="pointer"] :has(> :focus-visible),
+:root[data-input="pointer"] :has(.card-link:focus-visible) {
+  outline: none !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+  --tw-ring-offset-shadow: 0 0 #0000 !important;
+}
+
+/* Written out rather than composed from outline-none and focus-visible:outline-2: both outline-none
+   and outline-hidden set --tw-outline-style to none, which the focus-visible outline reuses, so the
+   ring never drew. */
 @utility focus-ring {
-  @apply outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring;
+  outline: none;
+  &:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 /* The AI ring (design-system.md): a registered angle the gradient starts from, so the gradient turns

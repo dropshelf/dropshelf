@@ -43,8 +43,9 @@ export default function Stage({ drop, width, preview, onBackToLive, onCopy, fram
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted">
       {/* The address bar: Reload outside on the left, as a browser's is; Copy address inside the box,
-          on its right, so it copies what the box shows. */}
-      <div className="flex items-center gap-2 border-b bg-card px-3 py-1.5">
+          on its right, so it copies what the box shows. 52px with its rule, the height of the panel's
+          tab row beside it, so the two rules line up across the viewer. */}
+      <div className="flex h-13 shrink-0 items-center gap-2 border-b bg-card px-3">
         <Tooltip label="Reload">
           <Button variant="ghost" size="icon" aria-label="Reload" onClick={() => setNonce((n) => n + 1)} disabled={!framable}>
             <RotateCw aria-hidden="true" />

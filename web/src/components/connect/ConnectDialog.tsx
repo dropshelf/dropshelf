@@ -164,7 +164,7 @@ function SignIns({ signIns }: { signIns: Token[] }) {
 }
 
 const tab =
-  'inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-inner px-2.5 text-label font-semibold whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm dark:data-[state=active]:bg-pressed'
+  'inline-flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-inner px-2.5 text-label font-semibold whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm dark:data-[state=active]:bg-pressed'
 
 /**
  * ConnectDialog is "Connect your agent" behind the AI ring (design components/sidebar.md, Connect;
