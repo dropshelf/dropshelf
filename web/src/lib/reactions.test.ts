@@ -12,7 +12,7 @@ const rx = (emoji: ReactionName, by: Owner[], extra: Partial<Reaction> = {}): Re
 function comment(id: string, reactions: Reaction[], replies: Comment[] = []): Comment {
   return {
     id, author: ada, body: 'hi', createdAt: '2026-11-10T10:00:00Z', parentId: null, replies, version: null, resolved: null,
-    via: null, anchor: null, pinNumber: null, changeRequest: false, mentions: [], reactions,
+    via: null, anchor: null, number: null, changeRequest: false, mentions: [], reactions,
   }
 }
 

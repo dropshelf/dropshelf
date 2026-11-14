@@ -253,8 +253,11 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       </time>
     )
   }
+  // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4);
+  // a reply has none.
   const byline = (x: Comment) => (
     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
+      {x.number !== null && <span className="text-xs leading-[18px] text-muted-foreground tabular-nums">#{x.number}</span>}
       <span className="text-label leading-[18px] font-semibold">{nameOf(x.author)}</span>
       <span aria-hidden="true" className="text-xs text-muted-foreground">
         ·

@@ -150,8 +150,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
     () =>
       withPins
         ? items
-            .filter((c) => c.anchor && c.pinNumber !== null && c.anchor.path === path && (c.resolved === null || open.has(c.id)))
-            .map((c): PinSpec => ({ id: c.id, number: c.pinNumber!, resolved: c.resolved !== null, selector: c.anchor!.selector, tag: c.anchor!.tag, text: c.anchor!.text, point: c.anchor!.point }))
+            .filter((c) => c.anchor && c.number !== null && c.anchor.path === path && (c.resolved === null || open.has(c.id)))
+            .map((c): PinSpec => ({ id: c.id, number: c.number!, resolved: c.resolved !== null, selector: c.anchor!.selector, tag: c.anchor!.tag, text: c.anchor!.text, point: c.anchor!.point }))
         : [],
     [withPins, items, path, open],
   )
@@ -176,8 +176,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
     }
   }, [specsKey, path, setPins, focusPin, unreachable])
   const pinOf = (c: Comment) => {
-    if (c.pinNumber === null || !c.anchor) return undefined
-    if (!pins) return { number: c.pinNumber, gone: false }
+    if (c.number === null || !c.anchor) return undefined
+    if (!pins) return { number: c.number, gone: false }
     const target = c.anchor.path
     const seen = target === pins.path ? pins.located.get(c.id) : undefined
     const gone = seen?.found === false || pins.unreachable.has(target)
@@ -189,7 +189,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
         pins.moveTo(target)
       }
     }
-    return { number: c.pinNumber, gone, onShow: gone || hidden ? undefined : onShow }
+    return { number: c.number, gone, onShow: gone || hidden ? undefined : onShow }
   }
   // A comment a notification opened may be on a later page: read on until it is found or the thread
   // ends, and say so when it is no longer there.

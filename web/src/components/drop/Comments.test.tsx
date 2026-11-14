@@ -33,8 +33,8 @@ const drop: Drop = {
   createdAt: '',
   updatedAt: '',
 }
-const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [] }
-const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [] }
+const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: true, mentions: [] }
+const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: true, mentions: [] }
 
 type Call = { url: string; method: string; body: unknown }
 
@@ -73,7 +73,7 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
       }
       if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
         const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
-        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
+        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
         // The server pages by top-level comment and nests replies under their parent.
         items = sent.parentId ? items.map((p) => (p.id === sent.parentId ? { ...p, replies: [...p.replies, c] } : p)) : [...items, c]
         return new Response(JSON.stringify(c), { status: 201 })
@@ -240,7 +240,7 @@ test('the cap counts bytes the way the server counts them, not characters', asyn
   expect(writes(calls)[0].body).toBe('{"body":"ærli"}')
 })
 
-const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: false, mentions: [] }] }
+const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: false, mentions: [] }] }
 
 // Threads (design 2026-10-18 section 3): a reply sits under its comment, Reply opens a box there and
 // posts with the parent id, and a reply itself offers no Reply.
@@ -357,15 +357,15 @@ test('a highlighted comment that is gone says so', async () => {
 
 const at = (path: string, selector: string) => ({ path, selector, tag: 'p', text: 'A', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 })
 const zed = { id: 'Z', email: 'zed@example.com', name: 'Zed' }
-const here: Comment = { ...theirs, id: 'C1', body: 'Here', pinNumber: 1, reactions: [], anchor: at('/', '#a') }
-const elsewhere: Comment = { ...theirs, id: 'C2', body: 'Elsewhere', pinNumber: 2, reactions: [], anchor: at('/about', '#b') }
-const done: Comment = { ...theirs, id: 'C3', body: 'Done', pinNumber: 3, reactions: [], anchor: at('/', '#c'), resolved: { by: zed, at: new Date().toISOString(), version: null } }
+const here: Comment = { ...theirs, id: 'C1', body: 'Here', number: 1, reactions: [], anchor: at('/', '#a') }
+const elsewhere: Comment = { ...theirs, id: 'C2', body: 'Elsewhere', number: 2, reactions: [], anchor: at('/about', '#b') }
+const done: Comment = { ...theirs, id: 'C3', body: 'Done', number: 3, reactions: [], anchor: at('/', '#c'), resolved: { by: zed, at: new Date().toISOString(), version: null } }
 const plain: Comment = { ...mine, id: 'C4', body: 'No pin' }
 
 function threadPins(path: string, located = new Map<string, { found: boolean; visible: boolean }>()) {
   return { path, located, setPins: vi.fn(), focus: vi.fn(), moveTo: vi.fn(), unreachable: new Set<string>() }
 }
-const spec = (c: Comment, resolved = false) => ({ id: c.id, number: c.pinNumber, resolved, selector: c.anchor!.selector, tag: 'p', text: 'A' })
+const spec = (c: Comment, resolved = false) => ({ id: c.id, number: c.number, resolved, selector: c.anchor!.selector, tag: 'p', text: 'A' })
 
 test("only this page's pins are sent, and resolved ones only while open", async () => {
   server({ items: [here, elsewhere, done, plain] })
@@ -443,7 +443,7 @@ test('the chip focuses its pin after the frame was between pages', async () => {
 
 // A drop's pins are all drawn, not only those of the comments on the thread's first page.
 test('pins of comments past the first page are drawn without Load more', async () => {
-  const later: Comment = { ...here, id: 'C9', body: 'Later', pinNumber: 9, reactions: [], anchor: at('/', '#later') }
+  const later: Comment = { ...here, id: 'C9', body: 'Later', number: 9, reactions: [], anchor: at('/', '#later') }
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     if (url === '/api/v1/instance') return new Response(JSON.stringify({ social: { maxCommentBytes: 4096 } }))

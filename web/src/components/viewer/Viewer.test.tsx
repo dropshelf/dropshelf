@@ -800,7 +800,7 @@ describe('comment on page', () => {
   })
 
   test('a pin clicked in the frame highlights its comment', async () => {
-    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, pinNumber: 1 }
+    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1 }
     server({ comments: [pinnedC] })
     mount()
     const d = await dialog()
@@ -811,7 +811,7 @@ describe('comment on page', () => {
   })
 
   test('a chip for a page that never answers brings the frame back and says the spot is gone', async () => {
-    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, number: 1 }
     server({ comments: [away] })
     mount()
     const d = await dialog()
@@ -826,7 +826,7 @@ describe('comment on page', () => {
   })
 
   test('a page that did not answer is tried again after a new version goes live', async () => {
-    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, number: 1 }
     const live = { ...lunch }
     server({ comments: [away], drops: [live, other] })
     mount()
@@ -844,7 +844,7 @@ describe('comment on page', () => {
   })
 
   test('back to live after a preview shows the front page, not a page a chip moved to', async () => {
-    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, number: 1 }
     server({ comments: [away], drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
     mount()
     const d = await dialog()
@@ -857,7 +857,7 @@ describe('comment on page', () => {
   })
 
   test('moving the frame to another page drops the attached spot', async () => {
-    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, pinNumber: 1 }
+    const away = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'On the about page', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: { ...march, path: '/about' }, number: 1 }
     server({ comments: [away] })
     mount()
     const d = await dialog()
@@ -871,7 +871,7 @@ describe('comment on page', () => {
   test('a second click on the same pin brings its comment into view again', async () => {
     const scroll = vi.fn()
     Element.prototype.scrollIntoView = scroll
-    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, pinNumber: 1 }
+    const pinnedC = { id: 'C1', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Make March blue', createdAt: new Date().toISOString(), parentId: null, replies: [], mentions: [], reactions: [], version: 3, resolved: null, via: null, anchor: march, number: 1 }
     server({ comments: [pinnedC] })
     mount()
     const d = await dialog()

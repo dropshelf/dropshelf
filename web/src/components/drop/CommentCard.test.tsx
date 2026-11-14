@@ -24,8 +24,8 @@ const drop = (role: Drop['role']): Drop => ({
 })
 const open: Comment = {
   id: 'C1', author: { id: 'K', email: 'kari@example.com', name: 'Kari' }, body: 'Can March use the same blue as the other months?',
-  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, pinNumber: null, reactions: [], changeRequest: true, mentions: [],
-  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, pinNumber: null, reactions: [], changeRequest: false, mentions: [] }],
+  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, number: 4, reactions: [], changeRequest: true, mentions: [],
+  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, number: null, reactions: [], changeRequest: false, mentions: [] }],
 }
 const resolved: Comment = { ...open, resolved: { by: { id: 'A', email: 'arman@example.com', name: 'Arman' }, at: new Date().toISOString(), version: 6 } }
 
@@ -40,6 +40,13 @@ function server() {
 }
 
 const noop = () => {}
+
+test("a top-level comment shows its number beside the author, and a reply none", () => {
+  server()
+  renderApp(<CommentCard comment={open} drop={drop(null)} me={kari} highlight={false} onReply={noop} />)
+  expect(screen.getByText('#4')).toBeInTheDocument()
+  expect(screen.queryAllByText(/^#\d+$/)).toHaveLength(1)
+})
 
 test('the author resolves their own comment with the check', async () => {
   const calls = server()
@@ -123,7 +130,7 @@ test('a comment opened from a notification folds when it is resolved', () => {
 })
 
 const anchor = { path: '/', selector: '#march', tag: 'p', text: 'March', box: { x: 0, y: 0, w: 1, h: 1 }, width: 900 }
-const pinned: Comment = { ...open, anchor, pinNumber: 3 }
+const pinned: Comment = { ...open, anchor, number: 3 }
 
 test('a pinned comment has a chip that shows its pin on the page', async () => {
   server()
