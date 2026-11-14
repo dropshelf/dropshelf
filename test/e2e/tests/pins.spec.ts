@@ -80,9 +80,10 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     await expect(box).toBeFocused()
     await colleague.keyboard.type('Make March blue')
     await viewer.getByRole('button', { name: 'Post' }).click()
-    // The chip says the comment has pin 1. The pin drawn in the frame lives in a closed shadow root this
-    // suite cannot read; the checks after the deploy prove the frame located both pins.
-    await expect(viewer.getByRole('button', { name: 'Show pin 1 on the page' })).toBeVisible()
+    // The comment's number, #1, is its pin's button (design system 1.29.0). The pin drawn in the frame
+    // lives in a closed shadow root this suite cannot read; the checks after the deploy prove the frame
+    // located both pins.
+    await expect(viewer.getByRole('button', { name: 'Show #1 on the page' })).toBeVisible()
     await expect(pin).toHaveAttribute('data-state', 'off')
 
     await box.click()
@@ -92,7 +93,7 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     await expect(box).toBeFocused()
     await colleague.keyboard.type('Churn looks wrong')
     await viewer.getByRole('button', { name: 'Post' }).click()
-    await expect(viewer.getByRole('button', { name: 'Show pin 2 on the page' })).toBeVisible()
+    await expect(viewer.getByRole('button', { name: 'Show #2 on the page' })).toBeVisible()
 
     // The owner deploys a version without the churn figure.
     // A new version names the version it was built on: the live one (design 2026-11-11 section 6.9).
@@ -104,9 +105,9 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     await colleague.goto(`/drops/${slug}`)
     const churn = viewer.locator('li', { hasText: 'Churn looks wrong' })
     await expect(churn.getByText('Its spot is no longer on the page.')).toBeVisible({ timeout: 15_000 })
-    await expect(churn.getByRole('button', { name: 'Show pin 2 on the page' })).toHaveCount(0)
+    await expect(churn.getByRole('button', { name: 'Show #2 on the page' })).toHaveCount(0)
     const march = viewer.locator('li', { hasText: 'Make March blue' })
-    await expect(march.getByRole('button', { name: 'Show pin 1 on the page' })).toBeVisible()
+    await expect(march.getByRole('button', { name: 'Show #1 on the page' })).toBeVisible()
     await expect(march.getByText('Its spot is no longer on the page.')).toHaveCount(0)
   } finally {
     const gone = await write(owner.request, 'DELETE', `/api/v1/drops/${slug}`).catch(() => null)
