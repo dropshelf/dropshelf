@@ -1462,10 +1462,10 @@ export interface components {
             id: string;
             /** @description The people the comment tags, in the order written; each was able to open the drop when it was written. The body holds their names as plain text, written @Name. */
             mentions: components["schemas"]["Owner"][];
+            /** @description The comment's number on this drop: the nth top-level comment is n, never reused. Null on a reply. A pin shows this number, and the comment routes and parentId accept it in place of the id. */
+            number: number | null;
             /** @description The top-level comment this one answers; null on a top-level comment. */
             parentId: string | null;
-            /** @description The pin's number on this drop: the nth pinned comment is n, and a deleted pin's number is never reused. Null without a pin. */
-            pinNumber: number | null;
             /** @description The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none. */
             reactions: components["schemas"]["Reaction"][];
             /** @description A top-level comment's answers, oldest first. Always empty on a reply: replies are one level deep. */
@@ -1486,7 +1486,7 @@ export interface components {
             changeRequest?: boolean;
             /** @description Optional. The ids of the people the comment tags, from GET /api/v1/drops/{slug}/mentionable, at most 10. Each is told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error. */
             mentions?: string[];
-            /** @description Optional. The top-level comment this one answers. A reply to a reply, or to a comment on another drop, is refused. */
+            /** @description Optional. The top-level comment this one answers, by id or by its number on the drop. A reply to a reply, or to a comment on another drop, is refused. */
             parentId?: string;
         };
         CommentPage: {
@@ -5310,7 +5310,7 @@ export interface operations {
             path: {
                 /** @description The drop. */
                 slug: string;
-                /** @description The comment id. */
+                /** @description The comment id, or its number on the drop. */
                 id: string;
             };
             cookie?: never;
@@ -5500,7 +5500,7 @@ export interface operations {
             path: {
                 /** @description The drop. */
                 slug: string;
-                /** @description The comment id. */
+                /** @description The comment id, or its number on the drop. */
                 id: string;
             };
             cookie?: never;
@@ -5570,7 +5570,7 @@ export interface operations {
             path: {
                 /** @description The drop. */
                 slug: string;
-                /** @description The comment id. */
+                /** @description The comment id, or its number on the drop. */
                 id: string;
             };
             cookie?: never;

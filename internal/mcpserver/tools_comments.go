@@ -24,13 +24,13 @@ type listCommentsIn struct {
 
 type replyIn struct {
 	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	CommentID string `json:"comment_id" jsonschema:"the top-level comment to answer, as list_comments names it"`
+	CommentID string `json:"comment_id" jsonschema:"the top-level comment to answer: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them"`
 	Body      string `json:"body" jsonschema:"the reply, plain text; say what changed and in which version"`
 }
 
 type resolveIn struct {
 	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
-	CommentID string `json:"comment_id" jsonschema:"the top-level comment, as list_comments names it"`
+	CommentID string `json:"comment_id" jsonschema:"the top-level comment: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them"`
 	Reopen    bool   `json:"reopen,omitempty" jsonschema:"reopen a resolved comment instead of resolving it"`
 }
 
@@ -39,7 +39,7 @@ func commentPath(slugName, id string) string {
 }
 
 func (s *server) listCommentsTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_comments", Description: "A drop's comments, oldest first, each with its replies, the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone. Each comment's reactions (thumbsup, heart and so on) are how people agreed or acknowledged it; they are not change requests.",
+	t := &mcp.Tool{Name: "list_comments", Description: "A drop's comments, oldest first, each with its replies, its number on the drop (people write #4), the version it was written on and who resolved it. A change request (changeRequest true) asks for a fix; the rest is conversation. Only open change requests unless all is set. Read them before changing a drop: fix the change requests and leave the rest alone. Each comment's reactions (thumbsup, heart and so on) are how people agreed or acknowledged it; they are not change requests.",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in listCommentsIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)

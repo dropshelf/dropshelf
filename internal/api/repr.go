@@ -180,10 +180,11 @@ type CommentRepr struct {
 	Version  *int          `json:"version"`
 	Resolved *ResolvedRepr `json:"resolved"`
 	Via      *string       `json:"via"`
-	// Anchor is the pin a top-level comment was placed with, as the pin script wrote it, and PinNumber
-	// its number on the drop; both are null on a comment without a pin (design 2026-10-24 section 5.2).
-	Anchor    json.RawMessage `json:"anchor"`
-	PinNumber *int            `json:"pinNumber"`
+	// Anchor is the pin a top-level comment was placed with, as the pin script wrote it; null on a
+	// comment without a pin (design 2026-10-24 section 5.2). Number is every top-level comment's
+	// number on the drop, which a pin shows; null on a reply (design 2026-11-14 section 1.1).
+	Anchor json.RawMessage `json:"anchor"`
+	Number *int            `json:"number"`
 	// ChangeRequest marks a comment that asks for a fix; only change requests are resolved and counted
 	// as unresolved (design 2026-10-24 section 15).
 	ChangeRequest bool `json:"changeRequest"`

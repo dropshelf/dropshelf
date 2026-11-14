@@ -80,18 +80,18 @@ func TestAPinnedCommentGetsANumber(t *testing.T) {
 	}
 	code, out := post(`{"body":"make March blue","anchor":` + exampleAnchor + `}`)
 	require.Equal(t, 201, code, out)
-	require.Equal(t, float64(1), out["pinNumber"])
+	require.Equal(t, float64(1), out["number"])
 	anchor, _ := out["anchor"].(map[string]any)
 	require.Equal(t, "#chart > div:nth-of-type(3)", anchor["selector"])
 	first := out["id"].(string)
 
 	code, out = post(`{"body":"and April","anchor":` + exampleAnchor + `}`)
 	require.Equal(t, 201, code, out)
-	require.Equal(t, float64(2), out["pinNumber"])
+	require.Equal(t, float64(2), out["number"])
 
 	code, out = post(`{"body":"plain"}`)
 	require.Equal(t, 201, code, out)
-	require.Nil(t, out["pinNumber"])
+	require.Equal(t, float64(3), out["number"], "a comment without a pin is numbered in the same sequence")
 	require.Nil(t, out["anchor"])
 
 	code, out = post(`{"body":"a reply","parentId":"` + first + `","anchor":` + exampleAnchor + `}`)
@@ -101,13 +101,13 @@ func TestAPinnedCommentGetsANumber(t *testing.T) {
 
 	code, out = post(`{"body":"explicitly none","anchor":null}`)
 	require.Equal(t, 201, code, out)
-	require.Nil(t, out["pinNumber"], "an explicit null anchor is a plain comment")
+	require.Nil(t, out["anchor"], "an explicit null anchor is a plain comment")
 
 	rr, page := f.do(t, call{method: "GET", path: "/api/v1/drops/talk/comments", user: "bob"})
 	require.Equal(t, 200, rr.Code)
 	items := page["items"].([]any)
 	listed := items[0].(map[string]any)
-	require.Equal(t, float64(1), listed["pinNumber"], "listed with its number")
+	require.Equal(t, float64(1), listed["number"], "listed with its number")
 	require.Equal(t, anchor, listed["anchor"], "listed with the anchor it was posted with")
 }
 
@@ -150,5 +150,5 @@ func TestAnEscapedAnchorFitsTheReader(t *testing.T) {
 	body := `{"body":` + esc(strings.Repeat("a", f.deps.MaxCommentBytes)) + `,"anchor":` + anchor + `}`
 	rr, out := f.do(t, call{method: "POST", path: "/api/v1/drops/talk/comments", user: "bob", body: body})
 	require.Equal(t, 201, rr.Code, out)
-	require.Equal(t, float64(1), out["pinNumber"])
+	require.Equal(t, float64(1), out["number"])
 }

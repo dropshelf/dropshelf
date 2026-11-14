@@ -131,7 +131,7 @@ func runSh(t *testing.T, version string, oauth bool, srv *httptest.Server) (stri
 	home := filepath.Join(dir, "home")
 	require.NoError(t, os.MkdirAll(home, 0o755))
 	cmd := exec.Command(testShell(), script)
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "DROPSHELF_DOWNLOAD_URL=" + srv.URL, "DROPSHELF_NO_LOGIN=1"}
+	cmd.Env = []string{"PATH=" + pathWithout("dropshelf"), "HOME=" + home, "DROPSHELF_DOWNLOAD_URL=" + srv.URL, "DROPSHELF_NO_LOGIN=1"}
 	out, err := cmd.CombinedOutput()
 	return home, string(out), err
 }
@@ -236,4 +236,17 @@ func TestInstallPs1InstallsTheInstancesReleaseAndChecksIt(t *testing.T) {
 	require.Contains(t, out, "checksum")
 	_, err = os.Stat(filepath.Join(target, "dropshelf.exe"))
 	require.True(t, os.IsNotExist(err), "nothing is installed")
+}
+
+// pathWithout is this process's PATH without the folders that hold name, so a dropshelf the developer
+// has installed does not change what the script under test says about the PATH.
+func pathWithout(name string) string {
+	var keep []string
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			continue
+		}
+		keep = append(keep, dir)
+	}
+	return strings.Join(keep, string(os.PathListSeparator))
 }

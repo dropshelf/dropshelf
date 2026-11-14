@@ -123,6 +123,8 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("CommentResolving", func(t *testing.T) { testCommentResolving(t, open) })
 	t.Run("CommentReactions", func(t *testing.T) { testCommentReactions(t, open) })
 	t.Run("CommentAnchors", func(t *testing.T) { testCommentAnchors(t, open) })
+	t.Run("CommentNumbers", func(t *testing.T) { testCommentNumbers(t, open) })
+	t.Run("CommentNumbersUnderConcurrentWrites", func(t *testing.T) { testCommentNumbersConcurrent(t, open) })
 	t.Run("CommentMentions", func(t *testing.T) { testCommentMentions(t, open) })
 	t.Run("ChangeRequests", func(t *testing.T) { testChangeRequests(t, open) })
 	t.Run("Notifications", func(t *testing.T) { testNotifications(t, open) })
@@ -3656,7 +3658,8 @@ func testCommentMentions(t *testing.T, open Opener) {
 		DropID: d.ID, CommentID: top.ID, SourceID: top.ID, ActorID: owner.ID, Excerpt: "@Kari @Bob look", CreatedAt: T}, 10*time.Minute))
 }
 
-// testCommentAnchors pins the per-drop pin numbers of design 2026-10-24 section 5.1: the nth pinned
+// testCommentAnchors pins the per-drop numbers pins show (design 2026-10-24 section 5.1, now every
+// top-level comment's number, design 2026-11-14 section 1.1): the nth pinned
 // comment is number n, a deleted pin's number is never handed out again (the highest included, which
 // MAX + 1 would reuse), a reply cannot be pinned, and pins written at once never share a number.
 func testCommentAnchors(t *testing.T, open Opener) {
@@ -3679,18 +3682,18 @@ func testCommentAnchors(t *testing.T, open Opener) {
 		return g
 	}
 	p1 := add(&store.Comment{Anchor: anchor})
-	require.NotNil(t, p1.PinNumber)
-	require.Equal(t, 1, *p1.PinNumber)
+	require.NotNil(t, p1.Number)
+	require.Equal(t, 1, *p1.Number)
 	require.JSONEq(t, string(anchor), string(p1.Anchor))
 	p2 := add(&store.Comment{Anchor: anchor})
-	require.Equal(t, 2, *p2.PinNumber)
+	require.Equal(t, 2, *p2.Number)
 	plain := add(&store.Comment{})
-	require.Nil(t, plain.PinNumber)
+	require.Equal(t, 3, *plain.Number, "a comment without a pin is numbered too")
 	require.Nil(t, plain.Anchor)
 
-	require.NoError(t, s.Social().DeleteComment(ctx, p2.ID))
+	require.NoError(t, s.Social().DeleteComment(ctx, plain.ID))
 	p3 := add(&store.Comment{Anchor: anchor})
-	require.Equal(t, 3, *p3.PinNumber, "a deleted pin's number, even the highest, is never reused")
+	require.Equal(t, 4, *p3.Number, "a deleted comment's number, even the highest, is never reused")
 
 	err := s.Social().AddComment(ctx, &store.Comment{ID: newID(), DropID: d.ID, UserID: owner.ID, Body: "r", CreatedAt: T, ParentID: &p1.ID, Anchor: anchor})
 	require.ErrorIs(t, err, store.ErrIsReply)
@@ -3714,11 +3717,83 @@ func testCommentAnchors(t *testing.T, open Opener) {
 		require.NoError(t, errs[i])
 		g, err := s.Social().GetComment(ctx, id)
 		require.NoError(t, err)
-		require.False(t, seen[*g.PinNumber], "pin %d handed out twice", *g.PinNumber)
-		seen[*g.PinNumber] = true
+		require.False(t, seen[*g.Number], "pin %d handed out twice", *g.Number)
+		seen[*g.Number] = true
 	}
 	for n := 1; n <= 20; n++ {
 		require.True(t, seen[n], "pin %d missing", n)
+	}
+}
+
+// testCommentNumbers pins design 2026-11-14 section 1.1: every top-level comment, pinned or not, takes
+// the drop's next number; a reply has none; each drop counts from 1; a number finds its comment.
+func testCommentNumbers(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner := user("numbers@example.com")
+	require.NoError(t, s.Users().Create(ctx, owner))
+	d := newDrop(owner.ID, "numbers")
+	require.NoError(t, s.Drops().Create(ctx, d))
+	other := newDrop(owner.ID, "numbers-other")
+	require.NoError(t, s.Drops().Create(ctx, other))
+	anchor := json.RawMessage(`{"path":"/","selector":"#march","tag":"p","text":"March","box":{"x":0.1,"y":20,"w":0.5,"h":18},"width":1280}`)
+	add := func(drop *store.Drop, c *store.Comment) *store.Comment {
+		t.Helper()
+		c.ID, c.DropID, c.UserID, c.CreatedAt, c.Body = newID(), drop.ID, owner.ID, T, "x"
+		require.NoError(t, s.Social().AddComment(ctx, c))
+		g, err := s.Social().GetComment(ctx, c.ID)
+		require.NoError(t, err)
+		return g
+	}
+	first := add(d, &store.Comment{})
+	second := add(d, &store.Comment{Anchor: anchor})
+	third := add(d, &store.Comment{})
+	reply := add(d, &store.Comment{ParentID: &first.ID})
+	require.Equal(t, 1, *first.Number)
+	require.Equal(t, 2, *second.Number, "a pinned comment is numbered in the same sequence")
+	require.Equal(t, 3, *third.Number)
+	require.Nil(t, reply.Number, "a reply has no number")
+	require.Equal(t, 1, *add(other, &store.Comment{}).Number, "each drop counts from 1")
+
+	got, err := s.Social().GetCommentByNumber(ctx, d.ID, 2)
+	require.NoError(t, err)
+	require.Equal(t, second.ID, got.ID)
+	_, err = s.Social().GetCommentByNumber(ctx, d.ID, 9)
+	require.ErrorIs(t, err, store.ErrNotFound)
+	_, err = s.Social().GetCommentByNumber(ctx, other.ID, 2)
+	require.ErrorIs(t, err, store.ErrNotFound, "another drop's numbers are its own")
+}
+
+// testCommentNumbersConcurrent: comments written at the same moment on one drop take distinct numbers.
+func testCommentNumbersConcurrent(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner := user("numbers-race@example.com")
+	require.NoError(t, s.Users().Create(ctx, owner))
+	d := newDrop(owner.ID, "numbers-race")
+	require.NoError(t, s.Drops().Create(ctx, d))
+	var wg sync.WaitGroup
+	errs := make([]error, 20)
+	ids := make([]string, 20)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids[i] = newID()
+			errs[i] = s.Social().AddComment(ctx, &store.Comment{ID: ids[i], DropID: d.ID, UserID: owner.ID, Body: "x", CreatedAt: T})
+		}()
+	}
+	wg.Wait()
+	seen := map[int]bool{}
+	for i, id := range ids {
+		require.NoError(t, errs[i])
+		g, err := s.Social().GetComment(ctx, id)
+		require.NoError(t, err)
+		require.False(t, seen[*g.Number], "number %d handed out twice", *g.Number)
+		seen[*g.Number] = true
+	}
+	for n := 1; n <= 20; n++ {
+		require.True(t, seen[n], "number %d missing", n)
 	}
 }
 

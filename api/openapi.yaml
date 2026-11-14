@@ -184,15 +184,15 @@ components:
                     items:
                         $ref: '#/components/schemas/Owner'
                     type: array
+                number:
+                    description: 'The comment''s number on this drop: the nth top-level comment is n, never reused. Null on a reply. A pin shows this number, and the comment routes and parentId accept it in place of the id.'
+                    type:
+                        - integer
+                        - "null"
                 parentId:
                     description: The top-level comment this one answers; null on a top-level comment.
                     type:
                         - string
-                        - "null"
-                pinNumber:
-                    description: 'The pin''s number on this drop: the nth pinned comment is n, and a deleted pin''s number is never reused. Null without a pin.'
-                    type:
-                        - integer
                         - "null"
                 reactions:
                     description: The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none.
@@ -230,7 +230,7 @@ components:
                 - resolved
                 - via
                 - anchor
-                - pinNumber
+                - number
                 - changeRequest
                 - mentions
                 - reactions
@@ -254,7 +254,7 @@ components:
                     maxItems: 10
                     type: array
                 parentId:
-                    description: Optional. The top-level comment this one answers. A reply to a reply, or to a comment on another drop, is refused.
+                    description: Optional. The top-level comment this one answers, by id or by its number on the drop. A reply to a reply, or to a comment on another drop, is refused.
                     type: string
             required:
                 - body
@@ -4639,7 +4639,7 @@ paths:
                   required: true
                   schema:
                     type: string
-                - description: The comment id.
+                - description: The comment id, or its number on the drop.
                   in: path
                   name: id
                   required: true
@@ -4809,7 +4809,7 @@ paths:
                   required: true
                   schema:
                     type: string
-                - description: The comment id.
+                - description: The comment id, or its number on the drop.
                   in: path
                   name: id
                   required: true
@@ -4863,7 +4863,7 @@ paths:
                   required: true
                   schema:
                     type: string
-                - description: The comment id.
+                - description: The comment id, or its number on the drop.
                   in: path
                   name: id
                   required: true

@@ -64,9 +64,9 @@ CREATE TABLE drops (
   -- "none", which the fill leaves alone. The API answers both as null.
   name              TEXT,
   description       TEXT,
-  -- The next pin number a pinned comment takes (design 2026-10-24 section 5.1), in the statement that
-  -- writes the comment, so a deleted pin's number is never handed out again (MAX + 1 would reuse it).
-  next_pin_number   INT NOT NULL DEFAULT 1
+  -- The next number a top-level comment takes (design 2026-11-14 section 1.1), in the statement that
+  -- writes the comment, so a deleted comment's number is never handed out again (MAX + 1 would reuse it).
+  next_comment_number INT NOT NULL DEFAULT 1
 );
 CREATE UNIQUE INDEX drops_slug_live ON drops(slug) WHERE deleted_at IS NULL;
 CREATE INDEX drops_expires ON drops(expires_at) WHERE deleted_at IS NULL;
@@ -261,10 +261,12 @@ CREATE TABLE drop_comments (
   resolved_at      TIMESTAMPTZ,
   resolved_by      TEXT REFERENCES users(id),
   resolved_version INT,
-  -- A pinned comment's anchor, stored as the pin script wrote it, and its pin number, unique per drop
-  -- (design 2026-10-24 sections 5.1 and 5.2). Only a top-level comment is pinned.
+  -- A pinned comment's anchor, stored as the pin script wrote it (design 2026-10-24 section 5.2). Only
+  -- a top-level comment is pinned.
   anchor           JSONB,
-  pin_number       INT,
+  -- Every top-level comment's number, unique per drop and never reused; a pin shows it (design
+  -- 2026-11-14 section 1.1). A reply has none.
+  number           INT,
   -- A change request asks for something to be fixed; anything else is conversation (design 2026-10-24
   -- section 15). Fixed when the comment is written. Only a change request is resolved.
   change_request   BOOLEAN NOT NULL DEFAULT FALSE,
@@ -272,9 +274,9 @@ CREATE TABLE drop_comments (
   mentions         TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(mentions) <= 10),
   CONSTRAINT drop_comments_reply_unresolved CHECK (parent_id IS NULL OR resolved_at IS NULL),
   CONSTRAINT drop_comments_resolved_by CHECK ((resolved_at IS NULL) = (resolved_by IS NULL)),
-  CONSTRAINT drop_comments_pin_unique UNIQUE (drop_id, pin_number),
+  CONSTRAINT drop_comments_number_unique UNIQUE (drop_id, number),
   CONSTRAINT drop_comments_reply_unpinned CHECK (parent_id IS NULL OR anchor IS NULL),
-  CONSTRAINT drop_comments_pin_numbered CHECK ((anchor IS NULL) = (pin_number IS NULL)),
+  CONSTRAINT drop_comments_numbered CHECK ((parent_id IS NULL) = (number IS NOT NULL)),
   CONSTRAINT drop_comments_reply_no_change_request CHECK (parent_id IS NULL OR NOT change_request),
   CONSTRAINT drop_comments_resolved_change_request CHECK (resolved_at IS NULL OR change_request)
 );

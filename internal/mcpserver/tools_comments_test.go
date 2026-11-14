@@ -57,6 +57,22 @@ func TestCommentToolsRoundTrip(t *testing.T) {
 	require.Len(t, commentsOf(t, res.StructuredContent.(map[string]any)), 1)
 }
 
+// TestCommentToolsTakeANumber: an agent can name a comment by the number people see (design
+// 2026-11-14 section 1.1).
+func TestCommentToolsTakeANumber(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"make March blue","changeRequest":true}`), "application/json", 201)
+	alice := h.session(t, "alice")
+	res := call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	require.Equal(t, float64(1), commentsOf(t, res.StructuredContent.(map[string]any))[0]["number"])
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Fixed in v2."})
+	require.False(t, res.IsError, text(res))
+	res = call(t, alice, "resolve_comment", map[string]any{"slug": "board", "comment_id": "1"})
+	require.False(t, res.IsError, text(res))
+	require.NotNil(t, res.StructuredContent.(map[string]any)["resolved"])
+}
+
 func TestResolveCommentNeedsTheRight(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})

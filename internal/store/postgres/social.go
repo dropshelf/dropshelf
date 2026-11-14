@@ -37,7 +37,7 @@ func (r *social) Unbookmark(ctx context.Context, dropID, userID string) error {
 }
 
 // mentions is read as JSON: database/sql has no scanner for a Postgres array.
-const commentCols = "id, drop_id, user_id, body, created_at, parent_id, version, via, resolved_at, resolved_by, resolved_version, anchor, pin_number, change_request, to_json(mentions)"
+const commentCols = "id, drop_id, user_id, body, created_at, parent_id, version, via, resolved_at, resolved_by, resolved_version, anchor, number, change_request, to_json(mentions)"
 
 func scanComment(row scanner) (*store.Comment, error) {
 	var c store.Comment
@@ -67,7 +67,7 @@ func scanComment(row scanner) (*store.Comment, error) {
 	if anchor != nil {
 		c.Anchor = json.RawMessage(anchor)
 	}
-	c.PinNumber = intPtr(pin)
+	c.Number = intPtr(pin)
 	return &c, nil
 }
 
@@ -92,10 +92,10 @@ func (r *social) AddComment(ctx context.Context, c *store.Comment) error {
 		return store.ErrIsReply
 	}
 	if c.ParentID == nil {
-		// A pinned comment takes the drop's next pin number in the same statement: the counter's row
-		// lock orders concurrent pins, and a number once taken is never handed out again. This relies
-		// on READ COMMITTED, where the second of two racing pins re-reads the counter after the first
-		// commits; under REPEATABLE READ it would fail with a serialization error instead. The anchor
+		// A top-level comment takes the drop's next number in the same statement: the counter's row
+		// lock orders concurrent comments, and a number once taken is never handed out again. This
+		// relies on READ COMMITTED, where the second of two racing comments re-reads the counter after
+		// the first commits; under REPEATABLE READ it would fail with a serialization error instead. The anchor
 		// comes back as Postgres stores it, so the caller's copy reads the same as a later list.
 		var anchor any
 		if c.Anchor != nil {
@@ -103,13 +103,13 @@ func (r *social) AddComment(ctx context.Context, c *store.Comment) error {
 		}
 		var pin sql.NullInt64
 		var stored []byte
-		err := r.q.QueryRowContext(ctx, `WITH n AS (
-				UPDATE drops SET next_pin_number = next_pin_number + 1 WHERE id = $2 AND $8::jsonb IS NOT NULL
-				RETURNING next_pin_number - 1 AS pin
+		err := r.q.QueryRowContext(ctx, `WITH taken AS (
+				UPDATE drops SET next_comment_number = next_comment_number + 1 WHERE id = $2
+				RETURNING next_comment_number - 1 AS n
 			)
-			INSERT INTO drop_comments (id, drop_id, user_id, body, created_at, parent_id, version, via, anchor, pin_number, change_request, mentions)
-			VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8::jsonb, (SELECT pin FROM n), $9, $10)
-			RETURNING pin_number, anchor`,
+			INSERT INTO drop_comments (id, drop_id, user_id, body, created_at, parent_id, version, via, anchor, number, change_request, mentions)
+			VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, $8::jsonb, (SELECT n FROM taken), $9, $10)
+			RETURNING number, anchor`,
 			c.ID, c.DropID, c.UserID, c.Body, ms(c.CreatedAt), nullInt(c.Version), nullStr(c.Via), anchor, c.ChangeRequest, mentionsOf(c)).Scan(&pin, &stored)
 		if isUnique(err) {
 			return store.ErrConflict
@@ -117,7 +117,7 @@ func (r *social) AddComment(ctx context.Context, c *store.Comment) error {
 		if err != nil {
 			return err
 		}
-		c.PinNumber = intPtr(pin)
+		c.Number = intPtr(pin)
 		if stored != nil {
 			c.Anchor = json.RawMessage(stored)
 		}
@@ -146,6 +146,10 @@ func (r *social) AddComment(ctx context.Context, c *store.Comment) error {
 
 func (r *social) GetComment(ctx context.Context, id string) (*store.Comment, error) {
 	return scanComment(r.q.QueryRowContext(ctx, `SELECT `+commentCols+` FROM drop_comments WHERE id = $1`, id))
+}
+
+func (r *social) GetCommentByNumber(ctx context.Context, dropID string, number int) (*store.Comment, error) {
+	return scanComment(r.q.QueryRowContext(ctx, `SELECT `+commentCols+` FROM drop_comments WHERE drop_id = $1 AND number = $2`, dropID, number))
 }
 
 func (r *social) DeleteComment(ctx context.Context, id string) error {

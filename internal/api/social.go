@@ -71,7 +71,7 @@ func (h *handlers) unbookmark(w http.ResponseWriter, r *http.Request) {
 
 func (b *reprBuilder) comment(ctx context.Context, c *store.Comment) CommentRepr {
 	out := CommentRepr{ID: c.ID, Author: b.owner(ctx, c.UserID), Body: c.Body, CreatedAt: c.CreatedAt, ParentID: c.ParentID, Replies: []CommentRepr{}, Version: c.Version,
-		Anchor: c.Anchor, PinNumber: c.PinNumber, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}, Reactions: b.reactionsOf(ctx, c.ID)}
+		Anchor: c.Anchor, Number: c.Number, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}, Reactions: b.reactionsOf(ctx, c.ID)}
 	for _, id := range c.Mentions {
 		out.Mentions = append(out.Mentions, b.owner(ctx, id))
 	}
@@ -260,7 +260,7 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	// 3). A parent that is missing, another drop's, or itself a reply is one 400, so the id in the
 	// body cannot reach another drop's thread through a drop the caller can see.
 	if body.ParentID != "" {
-		parent, err := h.Store.Social().GetComment(r.Context(), body.ParentID)
+		parent, err := h.commentByRef(r.Context(), drop, body.ParentID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			writeErr(w, r, err)
 			return
@@ -430,10 +430,34 @@ func (h *handlers) setResolved(w http.ResponseWriter, r *http.Request, resolve b
 	h.writeThread(w, r, c.ID)
 }
 
+// commentByRef is a comment by its id, or, when ref is all digits, by its number on drop (design
+// 2026-11-14 section 1.1). A ULID is never all digits, so the two cannot be confused.
+func (h *handlers) commentByRef(ctx context.Context, drop *store.Drop, ref string) (*store.Comment, error) {
+	if n, ok := commentNumber(ref); ok {
+		return h.Store.Social().GetCommentByNumber(ctx, drop.ID, n)
+	}
+	return h.Store.Social().GetComment(ctx, ref)
+}
+
+// commentNumber is ref as a comment number: 1 to 9 digits, no sign, no leading zero.
+func commentNumber(ref string) (int, bool) {
+	if ref == "" || len(ref) > 9 || ref[0] == '0' {
+		return 0, false
+	}
+	n := 0
+	for _, r := range ref {
+		if r < '0' || r > '9' {
+			return 0, false
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n, true
+}
+
 // commentOf reads the path's comment, a 404 when it is missing or another drop's, so the id cannot
 // reach another drop's thread through a drop the caller can see.
 func (h *handlers) commentOf(w http.ResponseWriter, r *http.Request, drop *store.Drop) (*store.Comment, bool) {
-	c, err := h.Store.Social().GetComment(r.Context(), r.PathValue("id"))
+	c, err := h.commentByRef(r.Context(), drop, r.PathValue("id"))
 	if err != nil {
 		writeErr(w, r, err)
 		return nil, false

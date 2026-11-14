@@ -835,11 +835,11 @@ type Comment struct {
 	ResolvedBy      *string
 	ResolvedVersion *int
 	// Anchor is the pin a top-level comment was placed with (design 2026-10-24 section 5.2), stored
-	// as given; nil means no pin. PinNumber is set by AddComment when Anchor is not nil, from the
-	// drop's counter, so numbers are unique per drop and never reused. A reply with an anchor is
-	// refused with ErrIsReply.
-	Anchor    json.RawMessage
-	PinNumber *int
+	// as given; nil means no pin. A reply with an anchor is refused with ErrIsReply.
+	Anchor json.RawMessage
+	// Number is set by AddComment on every top-level comment, from the drop's counter, so numbers are
+	// unique per drop and never reused; a pin shows it (design 2026-11-14 section 1.1). Nil on a reply.
+	Number *int
 	// ChangeRequest marks a comment that asks for a fix rather than conversation (design 2026-10-24
 	// section 15). It is the caller's to set when the comment is written and never changes; a reply
 	// that sets it is refused with ErrIsReply.
@@ -884,6 +884,8 @@ type SocialRepo interface {
 	Unbookmark(ctx context.Context, dropID, userID string) error
 	AddComment(ctx context.Context, c *Comment) error // ErrConflict on a duplicate id
 	GetComment(ctx context.Context, id string) (*Comment, error)
+	// GetCommentByNumber is a drop's top-level comment by its number; ErrNotFound when there is none.
+	GetCommentByNumber(ctx context.Context, dropID string, number int) (*Comment, error)
 	DeleteComment(ctx context.Context, id string) error // ErrNotFound when gone
 	// ListComments pages a drop's top-level comments oldest first, on (created_at, id), each with
 	// every reply it has, oldest first, so a thread is never split across pages. The cursor is opaque

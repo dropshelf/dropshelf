@@ -96,10 +96,10 @@ type Comment struct {
 	ID string `json:"id"`
 	// The people the comment tags, in the order written; each was able to open the drop when it was written. The body holds their names as plain text, written @Name.
 	Mentions []Owner `json:"mentions"`
+	// The comment's number on this drop: the nth top-level comment is n, never reused. Null on a reply. A pin shows this number, and the comment routes and parentId accept it in place of the id.
+	Number *int `json:"number"`
 	// The top-level comment this one answers; null on a top-level comment.
 	ParentID *string `json:"parentId"`
-	// The pin's number on this drop: the nth pinned comment is n, and a deleted pin's number is never reused. Null without a pin.
-	PinNumber *int `json:"pinNumber"`
 	// The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none.
 	Reactions []Reaction `json:"reactions"`
 	// A top-level comment's answers, oldest first. Always empty on a reply: replies are one level deep.
@@ -121,7 +121,7 @@ type CommentCreate struct {
 	ChangeRequest *bool `json:"changeRequest,omitempty"`
 	// Optional. The ids of the people the comment tags, from GET /api/v1/drops/{slug}/mentionable, at most 10. Each is told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error.
 	Mentions []string `json:"mentions,omitempty"`
-	// Optional. The top-level comment this one answers. A reply to a reply, or to a comment on another drop, is refused.
+	// Optional. The top-level comment this one answers, by id or by its number on the drop. A reply to a reply, or to a comment on another drop, is refused.
 	ParentID *string `json:"parentId,omitempty"`
 }
 
