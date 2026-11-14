@@ -110,7 +110,7 @@ func TestErrorCodes(t *testing.T) {
 func TestJSONDbRmConflictPrintsOneDocument(t *testing.T) {
 	_, e := dbEnv(t)
 	write(t, e.dir, map[string]string{"stale.jsonl": `{"id":"b2","rev":1}` + "\n"})
-	require.Equal(t, ExitConflict, e.run("db", "rm", "ballots", "--from", "stale.jsonl", "-d", "votes", "--json"), e.err.String())
+	require.Equal(t, ExitConflict, e.run("db", "rm", "ballots", "--from", "stale.jsonl", "-d", "votes", "--json", "--yes"), e.err.String())
 	doc := errorDoc(t, e.out.String())
 	require.Equal(t, "conflict", doc["code"])
 	require.Contains(t, doc["details"].(map[string]any), "report")

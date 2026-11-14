@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/dropshelf/dropshelf/internal/client"
@@ -133,7 +134,7 @@ func (a *app) dbFind(args []string) error {
 	fs.Var(&where, "where", "field==value, or != > >= < <= (repeatable, at most 8)")
 	orderBy := fs.String("order-by", "", "a top-level field, rev, createdAt or updatedAt")
 	desc := fs.Bool("desc", false, "newest or largest first")
-	limit := fs.Int("limit", 50, "how many documents, at most 200 a page")
+	limit := fs.Int("limit", 50, "how many documents; past 200, read page after page")
 	all := fs.Bool("all", false, "every matching document, page after page")
 	pos, err := parse(fs, args)
 	if err != nil {
@@ -154,19 +155,23 @@ func (a *app) dbFind(args []string) error {
 	if err != nil {
 		return err
 	}
+	if *limit < 1 && !*all {
+		return usage("--limit is a number of documents, 1 or more")
+	}
+	// The API answers at most 200 a page: a larger --limit, or --all, reads page after page.
 	var docs []json.RawMessage
 	cursor := ""
-	pageSize := *limit
-	if *all {
-		pageSize = 200
-	}
 	for {
-		p, err := c.Docs(a.ctx, slug, pos[0], w, *orderBy, *desc, min(pageSize, 200), cursor)
+		page := 200
+		if !*all {
+			page = min(*limit-len(docs), 200)
+		}
+		p, err := c.Docs(a.ctx, slug, pos[0], w, *orderBy, *desc, page, cursor)
 		if err != nil {
 			return err
 		}
 		docs = append(docs, p.Items...)
-		if !*all || client.Val(p.NextCursor) == "" {
+		if client.Val(p.NextCursor) == "" || (!*all && len(docs) >= *limit) {
 			break
 		}
 		cursor = *p.NextCursor
@@ -454,6 +459,7 @@ func (a *app) dbRm(args []string) error {
 	fs := a.flags("db rm")
 	from := fs.String("from", "", "a JSON Lines file whose lines name the documents (id and rev) to delete")
 	force := fs.Bool("force", false, "delete documents whose rev changed")
+	yes := fs.Bool("yes", false, "really delete them")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -489,12 +495,17 @@ func (a *app) dbRm(args []string) error {
 		if len(docs) > maxDelete {
 			return usage("%s names %d documents and one delete takes at most %d; split the file", *from, len(docs), maxDelete)
 		}
+		if !*yes {
+			return a.rmNeedsYes(len(docs), pos[0])
+		}
 		r, err = c.DeleteDocs(a.ctx, slug, pos[0], nil, docs, *force)
 		if err != nil {
 			return err
 		}
 	} else if len(pos)-1 > maxDelete {
 		return usage("one delete takes at most %d ids", maxDelete)
+	} else if !*yes {
+		return a.rmNeedsYes(len(pos)-1, pos[0])
 	} else if r, err = c.DeleteDocs(a.ctx, slug, pos[0], pos[1:], nil, *force); err != nil {
 		return err
 	}
@@ -532,4 +543,10 @@ func (a *app) dbWipe(args []string) error {
 		return err
 	}
 	return a.out(map[string]any{"collection": pos[0], "wiped": true}, "Wiped "+pos[0]+".")
+}
+
+// rmNeedsYes is db rm without --yes: it deletes nothing and says how many it would, like rm, db wipe
+// and assets rm.
+func (a *app) rmNeedsYes(n int, coll string) error {
+	return usage("db rm deletes %s from %s; run it again with --yes", plural(n, "1 document", strconv.Itoa(n)+" documents"), coll)
 }

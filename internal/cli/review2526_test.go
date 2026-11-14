@@ -32,7 +32,7 @@ func TestDbFlagsBeforeTheSubcommand(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("db", "-d", "votes", "find", "ballots"), e.err.String())
 	require.Contains(t, e.out.String(), `"pizza"`)
 	require.NotEqual(t, ExitOK, e.run("db", "-d", "votes", "rm", "ballots"), "rm with no ids is not a quiet success")
-	require.Equal(t, ExitOK, e.run("db", "-d", "votes", "rm", "ballots", "b1"), e.err.String())
+	require.Equal(t, ExitOK, e.run("db", "-d", "votes", "rm", "ballots", "b1", "--yes"), e.err.String())
 	require.Len(t, s.Docs("votes", "ballots"), 1)
 }
 

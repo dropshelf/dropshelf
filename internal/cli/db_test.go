@@ -127,12 +127,12 @@ func TestImportDirStopsAtTheFirstFailure(t *testing.T) {
 func TestRmFromAFileSendsRevs(t *testing.T) {
 	s, e := dbEnv(t)
 	write(t, e.dir, map[string]string{"gone.jsonl": `{"id":"b1","rev":1,"choice":"pizza"}` + "\n"})
-	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "--from", "gone.jsonl", "-d", "votes"), e.err.String())
+	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "--from", "gone.jsonl", "-d", "votes", "--yes"), e.err.String())
 	require.Len(t, s.Deletes, 1)
 	require.Equal(t, "b1", s.Deletes[0].ID)
 	require.Equal(t, int64(1), s.Deletes[0].Rev)
 	require.Len(t, s.Docs("votes", "ballots"), 1)
-	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "b2", "-d", "votes"), e.err.String())
+	require.Equal(t, ExitOK, e.run("db", "rm", "ballots", "b2", "-d", "votes", "--yes"), e.err.String())
 	require.Empty(t, s.Docs("votes", "ballots"))
 }
 
@@ -149,4 +149,39 @@ func TestDatabaseOffExits6(t *testing.T) {
 	s.DBOff = true
 	require.Equal(t, ExitFeatureOff, e.run("db", "-d", "votes"))
 	require.Contains(t, e.err.String(), "does not enable the drop database")
+}
+
+// db find --limit past the API's page of 200 reads pages until it has them (design 2026-11-14
+// section 7).
+func TestDbFindLimitPagesPast200(t *testing.T) {
+	s, e := dbEnv(t)
+	var docs []clitest.Doc
+	for i := range 450 {
+		docs = append(docs, clitest.Doc{"id": fmt.Sprintf("d%03d", i), "rev": int64(1)})
+	}
+	s.SetDocs("votes", "many", docs...)
+	before := len(s.URLs)
+	require.Equal(t, ExitOK, e.run("db", "find", "many", "--limit", "300", "-d", "votes"), e.err.String())
+	require.Equal(t, 300, strings.Count(e.out.String(), "\n"))
+	pages := 0
+	for _, u := range s.URLs[before:] {
+		if strings.Contains(u, "/db/many") {
+			pages++
+		}
+	}
+	require.Equal(t, 2, pages)
+}
+
+// db rm deletes nothing without --yes, like rm, db wipe and assets rm.
+func TestDbRmAsksForYes(t *testing.T) {
+	s, e := dbEnv(t)
+	s.SetDocs("votes", "coll", clitest.Doc{"id": "a", "rev": int64(1)}, clitest.Doc{"id": "b", "rev": int64(1)}, clitest.Doc{"id": "c", "rev": int64(1)}, clitest.Doc{"id": "d", "rev": int64(1)})
+	require.Equal(t, ExitUsage, e.run("db", "rm", "coll", "a", "b", "c", "-d", "votes"))
+	require.Contains(t, e.err.String(), "db rm deletes 3 documents from coll; run it again with --yes")
+	require.Len(t, s.Docs("votes", "coll"), 4)
+	write(t, e.dir, map[string]string{"four.jsonl": "{\"id\":\"a\"}\n{\"id\":\"b\"}\n{\"id\":\"c\"}\n{\"id\":\"d\"}\n"})
+	require.Equal(t, ExitUsage, e.run("db", "rm", "coll", "--from", "four.jsonl", "-d", "votes"))
+	require.Contains(t, e.err.String(), "db rm deletes 4 documents from coll")
+	require.Equal(t, ExitOK, e.run("db", "rm", "coll", "a", "b", "c", "--yes", "-d", "votes"), e.err.String())
+	require.Len(t, s.Docs("votes", "coll"), 1)
 }

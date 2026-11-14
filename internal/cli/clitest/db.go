@@ -122,6 +122,7 @@ func (s *Server) routeDB() {
 		if limit <= 0 {
 			limit = 50
 		}
+		limit = min(limit, 200) // the API's largest page
 		end := min(start+limit, len(items))
 		page := map[string]any{"items": items[min(start, len(items)):end]}
 		if end < len(items) {
