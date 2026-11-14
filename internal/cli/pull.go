@@ -2,7 +2,6 @@ package cli
 
 import (
 	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,6 +13,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/dropshelf/dropshelf/internal/client"
 )
@@ -311,6 +313,7 @@ func (a *app) download(c *client.Client, slug, deployID string, paths, remove []
 		}
 		need[p] = true
 	}
+	var mu sync.Mutex // need is read and written by the parallel fetches
 	save := func(p string, r io.Reader) error {
 		full := path.Join(tmp, p)
 		if err := root.MkdirAll(path.Dir(full), 0o755); err != nil {
@@ -328,48 +331,70 @@ func (a *app) download(c *client.Client, slug, deployID string, paths, remove []
 		if ref, ok := want[p]; ok && hex.EncodeToString(h.Sum(nil)) != ref.SHA256 {
 			return failure("%s did not arrive as the version lists it; run the command again", p)
 		}
+		mu.Lock()
 		delete(need, p)
+		mu.Unlock()
 		return nil
 	}
-	if len(paths) > zipAbove {
+	if useArchive(paths, want) {
+		// The archive is spooled to a file beside the staged files, not held in memory: a version
+		// can be large.
+		spool := tmp + ".zip"
+		defer func() { _ = root.Remove(spool) }()
+		f, err := root.Create(spool)
+		if err != nil {
+			return err
+		}
 		rc, err := c.Archive(a.ctx, slug, deployID)
 		if err != nil {
+			_ = f.Close()
 			return err
 		}
-		b, err := io.ReadAll(rc)
+		size, err := io.Copy(f, rc)
 		_ = rc.Close()
 		if err != nil {
+			_ = f.Close()
 			return err
 		}
-		zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+		zr, err := zip.NewReader(f, size)
 		if err != nil {
+			_ = f.Close()
 			return err
 		}
-		for _, f := range zr.File {
-			if !need[f.Name] {
+		for _, zf := range zr.File {
+			if !need[zf.Name] {
 				continue
 			}
-			r, err := f.Open()
-			if err != nil {
-				return err
+			r, err := zf.Open()
+			if err == nil {
+				err = save(zf.Name, r)
+				_ = r.Close()
 			}
-			err = save(f.Name, r)
-			_ = r.Close()
 			if err != nil {
+				_ = f.Close()
 				return err
 			}
 		}
+		if err := f.Close(); err != nil {
+			return err
+		}
 	} else {
+		// A few files of a large version: each on its own, fetchWorkers at a time; the first
+		// failure stops the rest, and nothing staged is moved into the folder.
+		g, ctx := errgroup.WithContext(a.ctx)
+		g.SetLimit(fetchWorkers)
 		for _, p := range paths {
-			rc, err := c.File(a.ctx, slug, deployID, p)
-			if err != nil {
-				return err
-			}
-			err = save(p, rc)
-			_ = rc.Close()
-			if err != nil {
-				return err
-			}
+			g.Go(func() error {
+				rc, err := c.File(ctx, slug, deployID, p)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = rc.Close() }()
+				return save(p, rc)
+			})
+		}
+		if err := g.Wait(); err != nil {
+			return err
 		}
 	}
 	if len(need) > 0 {
@@ -499,4 +524,23 @@ func holdsNoSite(dir string) (bool, error) {
 		return false, err
 	}
 	return len(t.Files) == 0, nil
+}
+
+// fetchWorkers is how many single files a pull or checkout fetches at once.
+const fetchWorkers = 6
+
+// useArchive is whether to fetch the whole version as one archive rather than the needed files one
+// by one: when they hold at least half of the version's bytes.
+func useArchive(need []string, want FileList) bool {
+	if len(need) == 0 {
+		return false
+	}
+	var total, needed int64
+	for _, ref := range want {
+		total += ref.Size
+	}
+	for _, p := range need {
+		needed += want[p].Size
+	}
+	return total == 0 || 2*needed >= total
 }

@@ -392,6 +392,10 @@ func (s *Server) routeDrops() {
 		_, _ = w.Write(b)
 	})
 	s.Mux.HandleFunc("GET /api/v1/drops/{slug}/deploys/{id}/archive", func(w http.ResponseWriter, r *http.Request) {
+		if s.FailFiles {
+			Problem(w, http.StatusInternalServerError, "Internal error", "", nil)
+			return
+		}
 		_, v, ok := s.versionFor(w, r)
 		if !ok {
 			return

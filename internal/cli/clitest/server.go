@@ -52,7 +52,7 @@ type Server struct {
 	HoldWait chan struct{}
 	// MismatchOnce makes the next single-file send a 422; QuotaFull makes every plan a 403.
 	MismatchOnce, QuotaFull bool
-	// FailFiles makes every file download a 500.
+	// FailFiles makes every file download a 500, single files and archives alike.
 	FailFiles bool
 	// InstanceVersion is the version GET /api/v1/instance and every answer's version header name;
 	// "test" when empty. MinCLI is the oldest CLI it accepts, as compat.MinCLI is the server's.
