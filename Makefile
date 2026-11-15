@@ -108,15 +108,19 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
+.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
         integration-local integration-strict e2e e2e-deps load pins-test
 
-build:
+build: build-server build-cli
+
+build-server:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf-server ./cmd/dropshelf-server
+
+build-cli:
 	CGO_ENABLED=0 $(GO) build -ldflags "$(LDFLAGS)" -o bin/dropshelf ./cmd/dropshelf
 
 # The CLI as a release ships it, for every platform below: stripped, with paths trimmed, stamped with
@@ -391,8 +395,13 @@ smoke: build
 # image builds for the local platform and loads the result into the daemon, for compose and for
 # manual runs. --load takes one platform, which is why this target names none: image-push is the
 # multi-architecture build.
+# CI supplies persistent layer caching; local builds retain buildx's local cache by default.
+IMAGE_CACHE_FROM ?=
+IMAGE_CACHE_TO ?=
 image:
 	docker buildx build --load -t $(IMAGE):$(VERSION) -t $(IMAGE):dev \
+	  $(if $(IMAGE_CACHE_FROM),--cache-from $(IMAGE_CACHE_FROM)) \
+	  $(if $(IMAGE_CACHE_TO),--cache-to $(IMAGE_CACHE_TO)) \
 	  --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
 
 # image-save writes the image make image built to a file, under the name the Compose file runs, and
@@ -609,7 +618,8 @@ e2e-deps:
 # compose up --wait returns as soon as the app's process exists, because the image is distroless and
 # carries no healthcheck, so a suite that started on that would meet a server still running
 # migrations. A caller who came through make compose-dex has already waited, and this returns at once.
-e2e: build
+# The server is already running in Compose. Only the CLI browser scenarios need a local binary.
+e2e: build-cli
 	@$(COMPOSE) ps --services --status running | grep -qx dropshelf-dex || { \
 		echo 'make e2e needs the dex stack: run make compose-dex first, with the same DROPSHELF_HOST_PORT.' >&2; \
 		exit 1; \
