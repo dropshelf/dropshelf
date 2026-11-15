@@ -41,7 +41,7 @@ export function zipFiles(
       if (m.type === 'progress') opts.onProgress?.({ done: m.done, total: m.total })
       else if (m.type === 'done') {
         finish()
-        resolve(new Blob([m.bytes], { type: 'application/zip' }))
+        resolve(m.blob)
       } else {
         finish()
         reject(new Error(m.message))

@@ -18,16 +18,6 @@ function abort(): DOMException {
   return new DOMException('Zipping cancelled', 'AbortError')
 }
 
-function concat(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
-  let off = 0
-  for (const c of chunks) {
-    out.set(c, off)
-    off += c.length
-  }
-  return out
-}
-
 /**
  * createZipFrom streams entries through fflate's Zip and opens each source only when the archive is
  * about to take it, so memory holds the output and one input at a time rather than every input at
@@ -38,16 +28,16 @@ export function createZipFrom(
   sources: ZipSource[],
   onProgress: (done: number, total: number) => void,
   cancelled: () => boolean,
-): Promise<Uint8Array<ArrayBuffer>> {
+): Promise<Blob> {
   return new Promise((resolve, reject) => {
-    const chunks: Uint8Array[] = []
+    const chunks: Uint8Array<ArrayBuffer>[] = []
     const zip = new Zip((err, chunk, final) => {
       if (err) {
         reject(err)
         return
       }
       chunks.push(chunk)
-      if (final) resolve(concat(chunks))
+      if (final) resolve(new Blob(chunks, { type: 'application/zip' }))
     })
     const stop = () => {
       zip.terminate()
@@ -88,7 +78,7 @@ export function createZip(
   files: ZipInput[],
   onProgress: (done: number, total: number) => void,
   cancelled: () => boolean,
-): Promise<Uint8Array<ArrayBuffer>> {
+): Promise<Blob> {
   return createZipFrom(
     files.map((f) => ({ path: f.path, open: () => Promise.resolve(f.bytes) })),
     onProgress,

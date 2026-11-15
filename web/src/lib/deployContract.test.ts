@@ -46,14 +46,14 @@ describe('the folder deploy contract', () => {
       // the entry names the real encoder actually writes. The second is what the server reads, and
       // the two could drift apart in the encoder.
       expect(collection.files.map((f) => f.path)).toEqual(c.archive)
-      const bytes = await createZip(
+      const blob = await createZip(
         await Promise.all(
           collection.files.map(async (f) => ({ path: f.path, bytes: new Uint8Array(await f.file.arrayBuffer()) })),
         ),
         () => {},
         () => false,
       )
-      expect(Object.keys(unzipSync(bytes))).toEqual(c.archive)
+      expect(Object.keys(unzipSync(new Uint8Array(await blob.arrayBuffer())))).toEqual(c.archive)
       // The warning the reader is shown has to describe what will publish, which is the published
       // column the server half asserts.
       expect(collection.hasIndex).toBe(c.hasIndex)
