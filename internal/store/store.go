@@ -477,6 +477,9 @@ type DeployRepo interface {
 	// back into d. ErrConflict when the drop already has a pending deploy.
 	Create(ctx context.Context, d *Deploy) error
 	Get(ctx context.Context, id string) (*Deploy, error)
+	// GetMany reads the deploys with these ids in one round trip, by id. An id with no row is left
+	// out rather than an error, so a page can render the rest. Never nil.
+	GetMany(ctx context.Context, ids []string) (map[string]*Deploy, error)
 	// StatusOf reads only the status, so checking an upload does not load its plan.
 	// It returns ErrNotFound when there is no such row.
 	StatusOf(ctx context.Context, id string) (DeployStatus, error)

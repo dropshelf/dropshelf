@@ -278,14 +278,15 @@ func deployRepr(d *store.Deploy) *DeployRepr {
 type reprBuilder struct {
 	st store.Store
 	// deploys answers what a version could do now (Publishable); nil where no service is wired.
-	deploys    *deploy.Service
-	dropURL    func(string) string
-	previewURL func(slug string, version int) string
-	viewerID   string
-	log        *slog.Logger
-	users      map[string]*store.User
-	social     map[string]store.SocialSummary
-	roles      map[string]string // drop id to the viewer's grant role, "" for none, filled by loadRoles
+	deploys        *deploy.Service
+	dropURL        func(string) string
+	previewURL     func(slug string, version int) string
+	viewerID       string
+	log            *slog.Logger
+	users          map[string]*store.User
+	currentDeploys map[string]*store.Deploy
+	social         map[string]store.SocialSummary
+	roles          map[string]string // drop id to the viewer's grant role, "" for none, filled by loadRoles
 	// waiting is drop id to its waiting version, filled by loadWaiting; a drop it has read with
 	// none waiting is in waited and not here.
 	waiting map[string]store.WaitingVersion
@@ -299,7 +300,7 @@ func newReprBuilder(st store.Store, dropURL func(string) string, previewURL func
 		log = slog.Default()
 	}
 	return &reprBuilder{st: st, dropURL: dropURL, previewURL: previewURL, viewerID: viewerID, log: log,
-		users: map[string]*store.User{}, social: map[string]store.SocialSummary{}, roles: map[string]string{},
+		users: map[string]*store.User{}, currentDeploys: map[string]*store.Deploy{}, social: map[string]store.SocialSummary{}, roles: map[string]string{},
 		waiting: map[string]store.WaitingVersion{}, waited: map[string]bool{}, reactions: map[string][]store.Reaction{}}
 }
 
@@ -354,6 +355,31 @@ func (b *reprBuilder) owner(ctx context.Context, id string) OwnerRepr {
 		b.users[id] = u
 	}
 	return OwnerRepr{ID: u.ID, Email: u.Email, Name: u.Name}
+}
+
+// loadDeploys reads current deploys in one query so a page does not read one row per drop. A nil
+// entry records a missing row. A failed query leaves every id unresolved so drop() can still render
+// the rows that point reads can reach.
+func (b *reprBuilder) loadDeploys(ctx context.Context, ids []string) {
+	missing := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if _, ok := b.currentDeploys[id]; !ok && !seen[id] {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	got, err := b.st.Deploys().GetMany(ctx, missing)
+	if err != nil {
+		b.log.Error("current deploys could not be read in one query", "deploys", len(missing), "error", err)
+		return
+	}
+	for _, id := range missing {
+		b.currentDeploys[id] = got[id]
+	}
 }
 
 // loadSocial reads the summaries of the ids it has not seen yet, in one call. A summary that cannot
@@ -438,9 +464,17 @@ func (b *reprBuilder) loadWaiting(ctx context.Context, ids []string) {
 // renders one drop and reads that drop's alone, so a caller holding a page uses this instead.
 func (b *reprBuilder) drops(ctx context.Context, items []store.Drop) []DropRepr {
 	ids := make([]string, 0, len(items))
+	ownerIDs := make([]string, 0, len(items))
+	deployIDs := make([]string, 0, len(items))
 	for i := range items {
 		ids = append(ids, items[i].ID)
+		ownerIDs = append(ownerIDs, items[i].OwnerID)
+		if items[i].CurrentDeployID != nil {
+			deployIDs = append(deployIDs, *items[i].CurrentDeployID)
+		}
 	}
+	b.loadUsers(ctx, ownerIDs)
+	b.loadDeploys(ctx, deployIDs)
 	b.loadSocial(ctx, ids)
 	b.loadRoles(ctx, items)
 	b.loadWaiting(ctx, ids)
@@ -468,7 +502,9 @@ func (b *reprBuilder) drop(ctx context.Context, s *store.Drop) DropRepr {
 		Social:    SocialRepr(b.social[s.ID]),
 		Retention: retention.FromDays(s.RetentionDays).String(), ExpiresAt: s.ExpiresAt, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt}
 	if s.CurrentDeployID != nil {
-		if d, err := b.st.Deploys().Get(ctx, *s.CurrentDeployID); err == nil {
+		if d, ok := b.currentDeploys[*s.CurrentDeployID]; ok {
+			r.CurrentDeploy = deployRepr(d)
+		} else if d, err := b.st.Deploys().Get(ctx, *s.CurrentDeployID); err == nil {
 			r.CurrentDeploy = deployRepr(d)
 		}
 	}

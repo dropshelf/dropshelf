@@ -166,6 +166,26 @@ func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = $1`, id))
 }
 
+func (r *deploys) GetMany(ctx context.Context, ids []string) (map[string]*store.Deploy, error) {
+	out := map[string]*store.Deploy{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		d, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[d.ID] = d
+	}
+	return out, rows.Err()
+}
+
 func (r *deploys) StatusOf(ctx context.Context, id string) (store.DeployStatus, error) {
 	var status store.DeployStatus
 	err := r.q.QueryRowContext(ctx, `SELECT status FROM deploys WHERE id = $1`, id).Scan(&status)

@@ -165,6 +165,20 @@ func (r *staleDeploys) Get(ctx context.Context, id string) (*store.Deploy, error
 	return r.DeployRepo.Get(ctx, id)
 }
 
+func (r *staleDeploys) GetMany(ctx context.Context, ids []string) (map[string]*store.Deploy, error) {
+	out, err := r.DeployRepo.GetMany(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if id == r.stale.ID {
+			d := *r.stale
+			out[id] = &d
+		}
+	}
+	return out, nil
+}
+
 func (r *staleDeploys) StatusOf(ctx context.Context, id string) (store.DeployStatus, error) {
 	if id == r.stale.ID {
 		return r.stale.Status, nil
@@ -335,6 +349,19 @@ func (r *hookDeploys) Get(ctx context.Context, id string) (*store.Deploy, error)
 	out, err := r.DeployRepo.Get(ctx, id)
 	if r.h.AfterDeployGet != nil {
 		r.h.AfterDeployGet(out)
+	}
+	return out, err
+}
+
+func (r *hookDeploys) GetMany(ctx context.Context, ids []string) (map[string]*store.Deploy, error) {
+	if r.h.BeforeDeployGet != nil {
+		r.h.BeforeDeployGet()
+	}
+	out, err := r.DeployRepo.GetMany(ctx, ids)
+	if r.h.AfterDeployGet != nil {
+		for _, id := range ids {
+			r.h.AfterDeployGet(out[id])
+		}
 	}
 	return out, err
 }

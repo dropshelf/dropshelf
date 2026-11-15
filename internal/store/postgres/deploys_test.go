@@ -364,3 +364,36 @@ func TestDeployPlansFollowStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployGetManyMatchesPointReads(t *testing.T) {
+	st := open(t)
+	t.Cleanup(func() { require.NoError(t, st.Close()) })
+	ctx := context.Background()
+	u, drop := seedUserAndDrop(t, st)
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	base := &store.Deploy{ID: "batch-base", DropID: drop.ID, Status: store.DeploySuperseded,
+		CreatedBy: u.ID, Source: "cli", CreatedAt: at, FinishedAt: &at, SupersededAt: &at,
+		FileCount: 3, TotalBytes: 123, Note: "A complete version"}
+	require.NoError(t, st.Deploys().Create(ctx, base))
+	planned := &store.Deploy{ID: "batch-planned", DropID: drop.ID, Status: store.DeployPlanned,
+		CreatedBy: u.ID, Source: "api", CreatedAt: at, LeaseUntil: &at, BaseID: &base.ID,
+		FileCount: 7, TotalBytes: 456, ReservedBytes: 789, Error: "A stored diagnostic",
+		Note: "A planned version", Plan: []byte(`{"files":[]}`), PublishWanted: true}
+	require.NoError(t, st.Deploys().Create(ctx, planned))
+	planned.HeldBy = &base.ID
+	require.NoError(t, st.Deploys().Update(ctx, planned))
+	got, err := st.Deploys().GetMany(ctx, []string{planned.ID, "missing", base.ID, planned.ID})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, id := range []string{planned.ID, base.ID} {
+		one, err := st.Deploys().Get(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, one, got[id], "every stored field is returned by both paths")
+	}
+	for _, ids := range [][]string{nil, {}, {"missing"}} {
+		got, err := st.Deploys().GetMany(ctx, ids)
+		require.NoError(t, err)
+		require.NotNil(t, got)
+		require.Empty(t, got)
+	}
+}
