@@ -514,8 +514,8 @@ test-azure:
 # and every stored object goes with it. The name says down and the command is down -v, which is a
 # trap worth naming here. It keeps the name anyway, for two reasons. CI depends on the wipe, since a
 # self-hosted runner that kept the volumes would carry one job's rows into the next job's
-# conformance suites, and the README plus three CI steps already call it by this name, twice in
-# ci.yml and once in nightly.yml. What is not acceptable is a reader reaching for it as a restart:
+# conformance suites, and docs/running-locally.md plus three CI steps already call it by this name,
+# twice in ci.yml and once in nightly.yml. What is not acceptable is a reader reaching for it as a restart:
 # compose-recreate above is the non-destructive one, and it is what the runbook prescribes.
 compose-down:
 	COMPOSE_PROFILES=none,dex $(COMPOSE) down -v

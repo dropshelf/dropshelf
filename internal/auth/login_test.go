@@ -516,7 +516,7 @@ func TestLoginCanonicalisesTheAddressBeforeEveryGate(t *testing.T) {
 }
 
 // A login is the only path that rewrites is_admin, recomputing it from auth.admins on every sign-in,
-// and the control plane trusts a cached user row for 30 seconds. Spec 9.3 step 6 and the README both
+// and the control plane trusts a cached user row for 30 seconds. Spec 9.3 step 6 and SECURITY.md both
 // say a change to the flag takes effect at once on the replica that made it, so the login has to
 // invalidate the way PATCH /admin/users does. Plan 2 closed this race for the admin endpoint and did
 // not reach here, which left the case that reasoning was about: a demoted admin keeping the privilege
