@@ -51,6 +51,7 @@ type realServer struct {
 	HTTP   *http.Client // reaches the listener under any host name
 	st     store.Store
 	tokens map[string]string // a member's personal access token, by email
+	iss    *authtest.Issuer  // the organisation's sign-in, for a test that signs in in a browser
 }
 
 // realOptions changes the instance's configuration before it starts: small limits make the paths
@@ -117,7 +118,7 @@ log: { level: error, format: text }
 	hc := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	}}}
-	return &realServer{t: t, URL: base, port: port, HTTP: hc, st: st, tokens: map[string]string{}}
+	return &realServer{t: t, URL: base, port: port, HTTP: hc, st: st, tokens: map[string]string{}, iss: iss}
 }
 
 // token is a personal access token for the member with this email, the member made on first use.
