@@ -64,6 +64,107 @@ func TestDocWritesNotifyOnCommitOnTheSchemaChannel(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded, "nothing for the rolled-back write")
 }
 
+func TestDocUpdatesAccountForStoredJSONBytes(t *testing.T) {
+	for _, method := range []string{"patch", "put"} {
+		t.Run(method, func(t *testing.T) {
+			db := newSchema(t)
+			defer db.Close()
+			ctx := context.Background()
+			require.NoError(t, db.Migrate(ctx))
+			u, drop := seedUserAndDrop(t, db)
+			by := store.Actor{UserID: u.ID}
+			lim := store.DocLimits{MaxCollectionsPerDrop: 5, MaxDocsPerDrop: 5, MaxBytesPerDrop: 1 << 20, MaxDocBytes: 1 << 16}
+			for _, id := range []string{"target", "other"} {
+				_, err := db.Docs().Create(ctx, &store.Doc{DropID: drop.ID, Collection: "c", ID: id,
+					Data: raw(`{"keep":true,"remove":"old"}`), CreatedAt: T}, by, lim)
+				require.NoError(t, err)
+			}
+
+			assertUsage := func() store.DocUsage {
+				t.Helper()
+				usage, err := db.Docs().Usage(ctx, drop.ID)
+				require.NoError(t, err)
+				var count int
+				var size int64
+				require.NoError(t, db.DB().QueryRowContext(ctx,
+					`SELECT COUNT(*), COALESCE(SUM(octet_length(data::text)), 0) FROM docs WHERE drop_id = $1`, drop.ID).Scan(&count, &size))
+				require.Equal(t, count, usage.Docs)
+				require.Equal(t, size, usage.Bytes)
+				return usage
+			}
+			update := func(data json.RawMessage, limits store.DocLimits) (*store.Doc, error) {
+				t.Helper()
+				at := T.Add(time.Hour).In(time.FixedZone("offset", 3600))
+				if method == "patch" {
+					return db.Docs().Patch(ctx, drop.ID, "c", "target", data, by, at, limits)
+				}
+				out, created, err := db.Docs().Put(ctx, drop.ID, "c", "target", data, by, at, limits)
+				require.False(t, created, "put replaces the existing document")
+				return out, err
+			}
+			before, err := db.Docs().Get(ctx, drop.ID, "c", "target")
+			require.NoError(t, err)
+			beforeUsage := assertUsage()
+			assertUnchanged := func() {
+				t.Helper()
+				got, err := db.Docs().Get(ctx, drop.ID, "c", "target")
+				require.NoError(t, err)
+				require.Equal(t, before, got, "a rejected update preserves data, revision and metadata")
+				require.Equal(t, beforeUsage, assertUsage())
+			}
+
+			// PostgreSQL expands exponents, preserves decimal scale and decodes Unicode escapes.
+			body := raw(`{"unicode":"\u00e9\u65e5\ud83d\ude80","nested":{"items":[{"n":1e3},[1.2300,-0.0]],"escaped":"line\n\t\"\\"},"remove":null}`)
+			expected := body
+			if method == "patch" {
+				expected = raw(`{"keep":true,"unicode":"\u00e9\u65e5\ud83d\ude80","nested":{"items":[{"n":1e3},[1.2300,-0.0]],"escaped":"line\n\t\"\\"}}`)
+			}
+			var canonical string
+			var newSize, oldSize int64
+			require.NoError(t, db.DB().QueryRowContext(ctx, `SELECT $1::jsonb::text, octet_length($1::jsonb::text)`, string(expected)).Scan(&canonical, &newSize))
+			require.NoError(t, db.DB().QueryRowContext(ctx, `SELECT octet_length(data::text) FROM docs WHERE drop_id = $1 AND collection = 'c' AND id = 'target'`, drop.ID).Scan(&oldSize))
+			require.Greater(t, newSize, oldSize)
+			exactBytes := beforeUsage.Bytes + newSize - oldSize
+
+			tight := lim
+			tight.MaxDocBytes = newSize - 1
+			_, err = update(body, tight)
+			require.ErrorIs(t, err, store.ErrDocTooLarge)
+			assertUnchanged()
+
+			tight = lim
+			tight.MaxBytesPerDrop = exactBytes - 1
+			_, err = update(body, tight)
+			var quota *store.QuotaExceeded
+			require.ErrorAs(t, err, &quota)
+			require.Equal(t, "bytes", quota.Quota)
+			assertUnchanged()
+
+			tight.MaxBytesPerDrop = exactBytes
+			tight.MaxDocBytes = newSize
+			out, err := update(body, tight)
+			require.NoError(t, err, "the exact document and drop byte limits fit")
+			require.Equal(t, canonical, string(out.Data))
+			require.Greater(t, out.Rev, before.Rev)
+			require.Equal(t, before.CreatedAt, out.CreatedAt)
+			require.Equal(t, time.UTC, out.CreatedAt.Location())
+			require.Equal(t, time.UTC, out.UpdatedAt.Location())
+			require.Equal(t, exactBytes, assertUsage().Bytes)
+
+			shrink := raw(`{"small":"\u00e9"}`)
+			if method == "patch" {
+				shrink = raw(`{"keep":null,"unicode":null,"nested":null,"small":"\u00e9"}`)
+			}
+			tight.MaxBytesPerDrop = 1 // Shrinking remains allowed when the drop is over its cap.
+			smaller, err := update(shrink, tight)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"small":"\u00e9"}`, string(smaller.Data))
+			require.Greater(t, smaller.Rev, out.Rev)
+			require.Less(t, assertUsage().Bytes, exactBytes)
+		})
+	}
+}
+
 // An export holds no connection while its callback runs. The callback is where the API writes a line
 // to the client, so a held connection is one a slow download keeps from every other request. With a
 // pool of one, a store call from inside the callback can only succeed if the export let go first.

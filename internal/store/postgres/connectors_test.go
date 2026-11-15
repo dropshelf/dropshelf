@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/store"
@@ -485,4 +487,62 @@ func testConnectorResealSecret(t *testing.T, open Opener) {
 	require.Equal(t, []byte("resealed"), got.SecretSealed)
 	require.Equal(t, 7, got.MaxRows, "nothing else is written")
 	require.True(t, got.UpdatedAt.Equal(edited.UpdatedAt), "a reseal is no change to the source: its pools stay open")
+}
+
+func TestConnectorStatsBatchIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, open)
+	db := st.(*DB)
+	c := st.Connectors()
+	rows := []store.QueryStat{
+		{DropID: "drop", SourceID: "source", SQLHash: "first", Day: T, Runs: 2},
+		{DropID: "drop", SourceID: "source", SQLHash: "second", Day: T, Runs: 1},
+	}
+	// The later upsert overflows a real BIGINT, after both an update and an insert succeeded.
+	seed := rows[1]
+	seed.Runs = math.MaxInt64
+	require.NoError(t, c.AddStats(ctx, []store.QueryStat{seed, rows[0]}))
+	batch := []store.QueryStat{rows[0], {DropID: "drop", SourceID: "source", SQLHash: "new", Day: T, Runs: 3}, rows[1]}
+	err := c.AddStats(ctx, batch)
+	var pgerr *pgconn.PgError
+	require.ErrorAs(t, err, &pgerr)
+	require.Equal(t, "22003", pgerr.Code)
+	read := func() map[string]int64 {
+		t.Helper()
+		got := map[string]int64{}
+		r, err := db.q.QueryContext(ctx, `SELECT sql_hash, runs FROM query_stats`)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, r.Close()) }()
+		for r.Next() {
+			var hash string
+			var runs int64
+			require.NoError(t, r.Scan(&hash, &runs))
+			got[hash] = runs
+		}
+		require.NoError(t, r.Err())
+		return got
+	}
+	require.Equal(t, map[string]int64{"first": 2, "second": math.MaxInt64}, read())
+	batch[2].Runs = 0
+	require.NoError(t, c.AddStats(ctx, batch))
+	require.Equal(t, map[string]int64{"first": 4, "new": 3, "second": math.MaxInt64}, read())
+}
+
+func TestConnectorStatsParticipatesInOuterTransaction(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, open)
+	rollback := errors.New("roll back the outer transaction")
+	err := st.Tx(ctx, func(tx store.Store) error {
+		require.NoError(t, tx.Connectors().AddStats(ctx, []store.QueryStat{
+			{DropID: "drop", SourceID: "source", SQLHash: "hash", Day: T, Runs: 7},
+		}))
+		var runs int64
+		require.NoError(t, tx.(*DB).q.QueryRowContext(ctx, `SELECT runs FROM query_stats`).Scan(&runs))
+		require.Equal(t, int64(7), runs)
+		return rollback
+	})
+	require.ErrorIs(t, err, rollback)
+	var count int
+	require.NoError(t, st.(*DB).q.QueryRowContext(ctx, `SELECT COUNT(*) FROM query_stats`).Scan(&count))
+	require.Zero(t, count)
 }

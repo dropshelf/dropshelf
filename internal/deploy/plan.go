@@ -213,16 +213,23 @@ func (s *Service) Plan(ctx context.Context, req PlanRequest) (*PlanResult, error
 	// version of this drop holding the same bytes, or the writer (need).
 	now := s.Now()
 	sp := storedPlan{Files: target, Sent: map[string]bool{}, From: map[string]copySource{}, ExpiresAt: now.Add(PlanTTL), New: req.Drop == nil}
-	held := s.heldHashes(ctx, req.Drop, kept)
+	// The kept versions' manifests are read only once a file arrives without its bytes: an edit sent
+	// inline, or a removal, needs none of them.
+	var held map[string]copySource
 	for p := range target {
 		if _, ok := changed[p]; !ok {
 			sp.From[p] = copySource{Deploy: base.ID, Path: p}
 		}
 	}
 	for p, fe := range changed {
-		switch c := req.Changes[p]; {
-		case c.Content != nil:
+		if req.Changes[p].Content != nil {
 			sp.Sent[p] = true
+			continue
+		}
+		if held == nil {
+			held = s.heldHashes(ctx, req.Drop, kept)
+		}
+		switch {
 		case held[fe.SHA256] != copySource{}:
 			src := held[fe.SHA256]
 			if src.Size != fe.Size {

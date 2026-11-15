@@ -36,6 +36,11 @@ func (h *handlers) listNotifications(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b := h.repr(r)
+	actorIDs := make([]string, 0, len(page.Items))
+	for _, n := range page.Items {
+		actorIDs = append(actorIDs, n.ActorID)
+	}
+	b.loadUsers(r.Context(), actorIDs)
 	out := NotificationPageRepr{Items: make([]NotificationRepr, 0, len(page.Items)), NextCursor: page.NextCursor, Unread: unread}
 	drops := map[string]*store.Drop{}
 	threadAuthor := map[string]string{}

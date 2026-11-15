@@ -15,8 +15,10 @@ test('createZip writes every entry with its path and content, reporting progress
     (done, total) => progress.push([done, total]),
     () => false,
   )
-  const entries = unzipSync(out)
-  expect(Object.keys(entries).sort()).toEqual(['assets/app.js', 'img/logo.png', 'index.html'])
+  expect(out).toBeInstanceOf(Blob)
+  expect(out.type).toBe('application/zip')
+  const entries = unzipSync(new Uint8Array(await out.arrayBuffer()))
+  expect(Object.keys(entries)).toEqual(['index.html', 'assets/app.js', 'img/logo.png'])
   expect(strFromU8(entries['index.html'])).toBe('<h1>hi</h1>')
   expect(Array.from(entries['img/logo.png'])).toEqual([137, 80, 78, 71, 0, 0])
   expect(progress).toEqual([
@@ -51,24 +53,25 @@ test('shouldStore picks already-compressed types', () => {
 
 // The local file header's compression method sits at offset 8: 0 is stored, 8 is deflate. Asserting
 // it proves shouldStore is wired into the archive and not merely exported.
-function methodOfFirstEntry(zip: Uint8Array): number {
+async function methodOfFirstEntry(blob: Blob): Promise<number> {
+  const zip = new Uint8Array(await blob.arrayBuffer())
   return zip[8] | (zip[9] << 8)
 }
 
 test('createZip stores already-compressed entries and deflates the rest', async () => {
   const bytes = enc.encode('x'.repeat(400))
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.png', bytes }], () => {}, () => false))).toBe(0)
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.js', bytes }], () => {}, () => false))).toBe(8)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.png', bytes }], () => {}, () => false))).toBe(0)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.js', bytes }], () => {}, () => false))).toBe(8)
 })
 
 // ttf and otf are not compressed containers the way woff/woff2 are: they deflate by a third to a half,
 // so they are deflated like any other asset. woff and woff2 stay stored.
 test('createZip deflates fonts that compress and stores fonts that do not', async () => {
   const bytes = enc.encode('x'.repeat(400))
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.ttf', bytes }], () => {}, () => false))).toBe(8)
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.otf', bytes }], () => {}, () => false))).toBe(8)
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.woff', bytes }], () => {}, () => false))).toBe(0)
-  expect(methodOfFirstEntry(await createZip([{ path: 'a.woff2', bytes }], () => {}, () => false))).toBe(0)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.ttf', bytes }], () => {}, () => false))).toBe(8)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.otf', bytes }], () => {}, () => false))).toBe(8)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.woff', bytes }], () => {}, () => false))).toBe(0)
+  expect(await methodOfFirstEntry(await createZip([{ path: 'a.woff2', bytes }], () => {}, () => false))).toBe(0)
 })
 
 test('createZipFrom opens one source at a time, in order', async () => {
@@ -87,7 +90,9 @@ test('createZipFrom opens one source at a time, in order', async () => {
     () => false,
   )
   expect(open).toEqual(['open a.txt', 'added 1', 'open b.txt', 'added 2', 'open c.txt', 'added 3'])
-  expect(strFromU8(unzipSync(out)['b.txt'])).toBe('b.txt')
+  expect(out).toBeInstanceOf(Blob)
+  expect(out.type).toBe('application/zip')
+  expect(strFromU8(unzipSync(new Uint8Array(await out.arrayBuffer()))['b.txt'])).toBe('b.txt')
 })
 
 test('createZipFrom does not open a source once it is cancelled', async () => {

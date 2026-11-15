@@ -5,9 +5,9 @@ import (
 	"time"
 )
 
-// logLimiterMaxKeys bounds the limiter's memory when the keys are open-ended, as they are for a
-// digest mismatch keyed by its own message. Above it, keys whose window has lapsed are pruned on the
-// next call, so a flood of distinct keys costs a map of this size and no more.
+// logLimiterMaxKeys is the pruning threshold for open-ended keys, such as a digest mismatch keyed
+// by its own message. At or above it, an event for a new key first prunes keys whose window has
+// lapsed, keeping the map near the number of distinct keys seen within an interval, not a hard cap.
 const logLimiterMaxKeys = 1024
 
 // LogLimiter passes at most one event per key per interval, and tells the caller how many events for

@@ -82,7 +82,7 @@ func (r *deploys) Create(ctx context.Context, d *store.Deploy) error {
 // has just been beaten.
 func (r *deploys) insert(ctx context.Context, d *store.Deploy) error {
 	return r.q.QueryRowContext(ctx, `INSERT INTO deploys (`+deployInsertCols+`)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, CASE WHEN $3 IN ('planned', 'pending') THEN $17::jsonb ELSE NULL END, $18,
 		        CASE WHEN $3 = 'planned' THEN 0 ELSE (SELECT COALESCE(MAX(version), 0) + 1 FROM deploys WHERE drop_id = $19) END)
 		RETURNING version`,
 		d.ID, d.DropID, string(d.Status), d.FileCount, d.TotalBytes, d.Source, d.CreatedBy, nullStr(d.Error),
@@ -166,6 +166,32 @@ func (r *deploys) Get(ctx context.Context, id string) (*store.Deploy, error) {
 	return scanDeploy(r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = $1`, id))
 }
 
+func (r *deploys) GetMany(ctx context.Context, ids []string) (map[string]*store.Deploy, error) {
+	out := map[string]*store.Deploy{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := r.q.QueryContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		d, err := scanDeploy(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[d.ID] = d
+	}
+	return out, rows.Err()
+}
+
+func (r *deploys) StatusOf(ctx context.Context, id string) (store.DeployStatus, error) {
+	var status store.DeployStatus
+	err := r.q.QueryRowContext(ctx, `SELECT status FROM deploys WHERE id = $1`, id).Scan(&status)
+	return status, notFoundIfNoRows(err)
+}
+
 func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version int) (*store.Deploy, error) {
 	row := r.q.QueryRowContext(ctx, `SELECT `+deployCols+` FROM deploys WHERE drop_id = $1 AND version = $2 AND version > 0`, dropID, version)
 	return scanDeploy(row)
@@ -177,8 +203,14 @@ func (r *deploys) DeployByVersion(ctx context.Context, dropID string, version in
 // purged_at only ever goes from null to a time. A caller holding a copy read before the purge
 // finished carries a null there, and writing it back would say the objects are still present when
 // they are gone, so the stored stamp wins over a null.
+//
+// plan is kept only while the row is planned or pending, which is all the upload path reads it for.
+// Any write that leaves the row in another status stores NULL instead, whatever the caller's copy
+// still holds, so a finished version does not carry its file map into every later read of the
+// drop's history.
 const deploySet = `status = $1, file_count = $2, total_bytes = $3, source = $4, error = $5,
-	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9, held_by = $10, plan = $11`
+	finished_at = $6, superseded_at = $7, purged_at = COALESCE(purged_at, $8), lease_until = $9, held_by = $10,
+	plan = CASE WHEN $1 IN ('planned', 'pending') THEN $11::jsonb ELSE NULL END`
 
 func deployArgs(d *store.Deploy) []any {
 	return []any{string(d.Status), d.FileCount, d.TotalBytes, d.Source, nullStr(d.Error),

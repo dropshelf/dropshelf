@@ -35,8 +35,10 @@ test('relays progress and resolves with the blob', async () => {
   const w = FakeWorker.last!
   expect(w.sent[0]).toMatchObject({ type: 'start' })
   w.emit({ type: 'progress', done: 1, total: 1 })
-  w.emit({ type: 'done', bytes: new Uint8Array([80, 75]) })
+  const archive = new Blob([new Uint8Array([80, 75])], { type: 'application/zip' })
+  w.emit({ type: 'done', blob: archive })
   const blob = await p
+  expect(blob).toBe(archive)
   expect(blob.type).toBe('application/zip')
   expect(blob.size).toBe(2)
   expect(progress).toEqual([1])
@@ -67,7 +69,7 @@ test('an abort after the zip is done neither reopens the promise nor talks to th
   const ctl = new AbortController()
   const p = zipFiles(files, { signal: ctl.signal })
   const w = FakeWorker.last!
-  w.emit({ type: 'done', bytes: new Uint8Array([80, 75]) })
+  w.emit({ type: 'done', blob: new Blob([new Uint8Array([80, 75])], { type: 'application/zip' }) })
   await expect(p).resolves.toBeInstanceOf(Blob)
   ctl.abort()
   expect(w.sent.map((m) => m.type)).toEqual(['start'])

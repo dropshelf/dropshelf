@@ -211,14 +211,14 @@ func (s *Service) receive(ctx context.Context, d *store.Deploy, want FileEntry, 
 	}
 	// The plan may have closed while the bytes arrived, and its objects been removed already. What
 	// landed after that belongs to nothing, so it goes, and the send is refused.
-	cur, err := s.Store.Deploys().Get(ctx, d.ID)
-	if err == nil && (cur.Status == store.DeployPlanned || cur.Status == store.DeployPending) {
+	status, err := s.Store.Deploys().StatusOf(ctx, d.ID)
+	if err == nil && (status == store.DeployPlanned || status == store.DeployPending) {
 		return nil
 	}
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if err == nil && cur.Status != store.DeployFailed {
+	if err == nil && status != store.DeployFailed {
 		// The version was made without this send (a retry got there first). Its file under this key
 		// holds the same bytes, which the plan's hash fixed; it stays.
 		return ErrNotPlanned

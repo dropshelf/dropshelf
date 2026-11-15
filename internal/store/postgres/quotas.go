@@ -13,13 +13,36 @@ type quotas struct{ q querier }
 func (r *quotas) Get(ctx context.Context, userID string) (*store.Quota, error) {
 	var ms, mb sql.NullInt64
 	err := r.q.QueryRowContext(ctx, `SELECT max_drops, max_live_bytes FROM user_quotas WHERE user_id = $1`, userID).Scan(&ms, &mb)
-	q := &store.Quota{UserID: userID}
 	if errors.Is(err, sql.ErrNoRows) {
-		return q, nil
+		return &store.Quota{UserID: userID}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	return quotaOf(userID, ms, mb), nil
+}
+
+func (r *quotas) List(ctx context.Context) (map[string]*store.Quota, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT user_id, max_drops, max_live_bytes FROM user_quotas`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]*store.Quota{}
+	for rows.Next() {
+		var id string
+		var ms, mb sql.NullInt64
+		if err := rows.Scan(&id, &ms, &mb); err != nil {
+			return nil, err
+		}
+		out[id] = quotaOf(id, ms, mb)
+	}
+	return out, rows.Err()
+}
+
+// quotaOf is a stored row as a Quota: a NULL column is a nil field, the instance default.
+func quotaOf(userID string, ms, mb sql.NullInt64) *store.Quota {
+	q := &store.Quota{UserID: userID}
 	if ms.Valid {
 		n := int(ms.Int64)
 		q.MaxDrops = &n
@@ -27,7 +50,7 @@ func (r *quotas) Get(ctx context.Context, userID string) (*store.Quota, error) {
 	if mb.Valid {
 		q.MaxLiveBytes = &mb.Int64
 	}
-	return q, nil
+	return q
 }
 
 // Set upserts through INSERT ... SELECT from users, so a user that does not exist is zero rows and

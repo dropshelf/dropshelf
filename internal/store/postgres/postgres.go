@@ -87,7 +87,9 @@ func (d *DB) Quotas() store.QuotaRepo               { return &quotas{q: d.q} }
 func (d *DB) Docs() store.DocRepo              { return &docs{db: d} }
 func (d *DB) Assets() store.AssetRepo          { return &assets{db: d} }
 func (d *DB) DropLimits() store.DropLimitsRepo { return &dropLimits{q: d.q} }
-func (d *DB) Connectors() store.ConnectorRepo  { return &connectors{q: d.q, channel: d.connChannel} }
+func (d *DB) Connectors() store.ConnectorRepo {
+	return &connectors{db: d, q: d.q, channel: d.connChannel}
+}
 
 // NotifyChannel is the channel every document write announces itself on: dropshelf_docs_<schema>,
 // so an instance on public listens on dropshelf_docs_public and a test schema never hears another's.
