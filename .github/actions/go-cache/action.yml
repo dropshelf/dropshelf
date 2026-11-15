@@ -1,0 +1,34 @@
+name: Go caches
+description: Share downloaded modules and retain each job's own compiled packages and test results
+inputs:
+  go-version:
+    description: The toolchain resolved by actions/setup-go
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: paths
+      shell: bash
+      run: |
+        echo "modules=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+        echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+    # Populate the entire module cache before any job saves it. The first finisher can then
+    # safely supply the other jobs, regardless of which packages it actually builds.
+    - uses: actions/cache@v5
+      id: modules
+      with:
+        path: ${{ steps.paths.outputs.modules }}
+        key: go-mod-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}
+    - if: steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      run: go mod download
+    # A new source revision saves a fresh snapshot; a rerun can use the exact snapshot. Keep
+    # race tests, lint and the scanner separate so the fastest job cannot freeze everyone else's
+    # build cache. Go validates restored entries against their source, flags and toolchain.
+    - uses: actions/cache@v5
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        key: go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+        restore-keys: |
+          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}-
+          go-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.go-version }}-${{ github.job }}-

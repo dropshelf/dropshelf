@@ -29,15 +29,11 @@ RUN mkdir -p /src/internal/web/dist && npm run build
 # direction that matters: whatever patch that tag pointed at was what shipped, and nothing compared
 # it with what the vulnerability gate had scanned.
 FROM --platform=$BUILDPLATFORM golang:1.26.11 AS build
-ARG TARGETOS
-ARG TARGETARCH
-# .dockerignore excludes .git, so these are the only way the version and the commit reach the build.
-# A caller that omits them gets an image whose "dropshelf-server version" reports dev and none.
-ARG VERSION=dev
-ARG COMMIT=none
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN --mount=type=cache,target=/go/pkg/mod go mod download
+# Modules belong in a layer: CI can restore it directly instead of copying the entire module
+# tree into and out of a cache mount on every runner. Source changes leave this layer reusable.
+RUN go mod download
 COPY . .
 # This COPY is what creates internal/web/dist. .dockerignore excludes internal/web/dist/*, and the
 # committed .gitkeep is the only file under it, so the build context carries no dist directory at all
@@ -45,7 +41,13 @@ COPY . .
 # the context copy above: if that ignore rule were ever dropped, copying the context second would
 # lay a developer's stale local build over the one this image just built.
 COPY --from=web /src/internal/web/dist ./internal/web/dist
-RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+# Keep stamping arguments after the dependency layer so a new commit does not invalidate it.
+# .dockerignore excludes .git; omitted arguments intentionally report dev and none.
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=none
+RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
     -ldflags "-s -w -X github.com/dropshelf/dropshelf/internal/version.Version=$VERSION -X github.com/dropshelf/dropshelf/internal/version.Commit=$COMMIT" \
     -o /out/dropshelf-server ./cmd/dropshelf-server
