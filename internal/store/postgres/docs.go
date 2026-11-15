@@ -15,10 +15,15 @@ type docs struct{ db *DB }
 
 const docCols = "drop_id, collection, id, rev, data, created_by, updated_by, created_at, updated_at"
 
-func scanDoc(r scanner) (*store.Doc, error) {
+func scanDoc(r scanner) (*store.Doc, error) { return scanDocAnd(r) }
+
+// scanDocAnd scans docCols and then any columns a statement returns after them, such as the stored
+// size an update measures in the same statement.
+func scanDocAnd(r scanner, extra ...any) (*store.Doc, error) {
 	var d store.Doc
 	var data []byte
-	if err := r.Scan(&d.DropID, &d.Collection, &d.ID, &d.Rev, &data, &d.CreatedBy, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt); err != nil {
+	dest := append([]any{&d.DropID, &d.Collection, &d.ID, &d.Rev, &data, &d.CreatedBy, &d.UpdatedBy, &d.CreatedAt, &d.UpdatedAt}, extra...)
+	if err := r.Scan(dest...); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	d.Data = json.RawMessage(data)
@@ -200,13 +205,10 @@ func (r *docs) Patch(ctx context.Context, dropID, collection, id string, merge j
 		if createdBy != by.UserID && !by.Editor {
 			return store.ErrForbidden
 		}
-		out, err = scanDoc(q.QueryRowContext(ctx, `UPDATE docs SET data = (data - $4::text[]) || ($5::jsonb - $4::text[]), rev = nextval('docs_events_seq'), updated_by = $6, updated_at = $7
-			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $6 OR $8) RETURNING `+docCols,
-			dropID, collection, id, keys, string(merge), by.UserID, ms(now), by.Editor))
-		if err != nil {
-			return err
-		}
-		newSize, err := storedSize(ctx, q, out.Data)
+		var newSize int64
+		out, err = scanDocAnd(q.QueryRowContext(ctx, `UPDATE docs SET data = (data - $4::text[]) || ($5::jsonb - $4::text[]), rev = nextval('docs_events_seq'), updated_by = $6, updated_at = $7
+			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $6 OR $8) RETURNING `+docCols+`, octet_length(data::text)`,
+			dropID, collection, id, keys, string(merge), by.UserID, ms(now), by.Editor), &newSize)
 		if err != nil {
 			return err
 		}
@@ -241,13 +243,10 @@ func (r *docs) Put(ctx context.Context, dropID, collection, id string, data json
 		if createdBy != by.UserID && !by.Editor {
 			return store.ErrForbidden
 		}
-		out, err = scanDoc(q.QueryRowContext(ctx, `UPDATE docs SET data = $4::jsonb, rev = nextval('docs_events_seq'), updated_by = $5, updated_at = $6
-			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $5 OR $7) RETURNING `+docCols,
-			dropID, collection, id, string(data), by.UserID, ms(now), by.Editor))
-		if err != nil {
-			return err
-		}
-		newSize, err := storedSize(ctx, q, out.Data)
+		var newSize int64
+		out, err = scanDocAnd(q.QueryRowContext(ctx, `UPDATE docs SET data = $4::jsonb, rev = nextval('docs_events_seq'), updated_by = $5, updated_at = $6
+			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $5 OR $7) RETURNING `+docCols+`, octet_length(data::text)`,
+			dropID, collection, id, string(data), by.UserID, ms(now), by.Editor), &newSize)
 		if err != nil {
 			return err
 		}
