@@ -17,6 +17,7 @@ import (
 
 // connectors is the connector tables (design 2026-10-26 sections 6.1, 8.5, 8.6 and 13).
 type connectors struct {
+	db      *DB
 	q       querier
 	channel string
 }
@@ -647,6 +648,11 @@ func (r *connectors) SourceUsage(ctx context.Context, day time.Time) (map[string
 }
 
 func (r *connectors) AddStats(ctx context.Context, rows []store.QueryStat) error {
+	// The runtime retries the whole batch on failure, so no part may commit on its own.
+	// An existing transaction owns the commit when the caller supplied one.
+	if r.db.tx == nil {
+		return r.db.Tx(ctx, func(tx store.Store) error { return tx.Connectors().AddStats(ctx, rows) })
+	}
 	for _, s := range rows {
 		if _, err := r.q.ExecContext(ctx, `INSERT INTO query_stats (drop_id, source_id, sql_hash, day, runs, cache_hits, errors, total_ms, max_ms, last_run_at, last_error)
 			VALUES ($1, $2, $3, $4::date, $5, $6, $7, $8, $9, $10, $11)
