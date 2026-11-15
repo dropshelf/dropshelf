@@ -78,7 +78,21 @@ func TestPullTakesWhatWasPublished(t *testing.T) {
 	l, base, _ := ReadLink(e.dir)
 	require.Equal(t, s.Drop("site").Live, l.Base)
 	require.Equal(t, ref("d2"), base["data.js"])
-	require.Contains(t, e.out.String(), "push --publish")
+	require.Equal(t, "Pulled v2 of site: 1 files taken, 0 removed. The folder's own changes are now changes on v2: look at the site, then dropshelf push --publish.\n", e.out.String())
+}
+
+func TestPullJSONKeepsTheFoldersOwnChanges(t *testing.T) {
+	s, e := twoVersions(t)
+	write(t, e.dir, map[string]string{"chart.js": "c2"})
+	require.Equal(t, ExitOK, e.run("pull", "--json"), e.err.String())
+	require.JSONEq(t, fmt.Sprintf(`{"slug":"site","base":%q,"version":2,"taken":["data.js"],"removed":null}`, s.Drop("site").Live), e.out.String())
+	require.Empty(t, e.err.String())
+	require.Equal(t, "d2", read(t, e.dir, "data.js"))
+	require.Equal(t, "c2", read(t, e.dir, "chart.js"))
+	l, base, err := ReadLink(e.dir)
+	require.NoError(t, err)
+	require.Equal(t, s.Drop("site").Live, l.Base)
+	require.Equal(t, ref("c1"), base["chart.js"])
 }
 
 func TestPullMovesTheBaseOnlyAfterTheFilesAreInPlace(t *testing.T) {

@@ -283,8 +283,10 @@ func (a *app) pull(args []string) error {
 		return err
 	}
 	text := fmt.Sprintf("Pulled v%d of %s: %d files taken, %d removed.", live.Version, l.Slug, len(take), len(remove))
-	if d := Compare(liveList, mustScan(a.env.Dir, liveList)); !d.Empty() {
-		text += " The folder's own changes are now changes on v" + strconv.Itoa(live.Version) + ": look at the site, then dropshelf push --publish."
+	if !a.json {
+		if d := Compare(liveList, mustScan(a.env.Dir, liveList)); !d.Empty() {
+			text += " The folder's own changes are now changes on v" + strconv.Itoa(live.Version) + ": look at the site, then dropshelf push --publish."
+		}
 	}
 	a.catchUp(c, l.Slug, versions)
 	return a.out(map[string]any{"slug": l.Slug, "base": live.ID, "version": live.Version, "taken": take, "removed": remove}, text)
