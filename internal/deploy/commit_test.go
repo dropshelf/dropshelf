@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -13,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dropshelf/dropshelf/internal/blob"
+	"github.com/dropshelf/dropshelf/internal/blob/fs"
+	"github.com/dropshelf/dropshelf/internal/lifecycletest"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -289,4 +292,111 @@ func TestOnlyTheAuthorMaySendAndCommit(t *testing.T) {
 	stranger := member(t, e, "stranger@example.com")
 	require.ErrorIs(t, e.svc.Abandon(ctx, stranger, res.Deploy.ID), ErrForbidden)
 	require.NoError(t, e.svc.Abandon(ctx, editor, res.Deploy.ID), "an editor may abandon someone's plan")
+}
+
+// receiveStatusStore isolates the read after Put, so the outcome matrix also guards against loading
+// the full plan for every file in a zip.
+type receiveStatusStore struct {
+	store.Store
+	repo *receiveStatusRepo
+}
+
+func (s *receiveStatusStore) Deploys() store.DeployRepo { return s.repo }
+
+type receiveStatusRepo struct {
+	store.DeployRepo
+	status         store.DeployStatus
+	err            error
+	gets, statuses int
+}
+
+func (r *receiveStatusRepo) Get(context.Context, string) (*store.Deploy, error) {
+	r.gets++
+	return &store.Deploy{Status: r.status}, r.err
+}
+
+func (r *receiveStatusRepo) StatusOf(context.Context, string) (store.DeployStatus, error) {
+	r.statuses++
+	return r.status, r.err
+}
+
+func TestReceiveChecksOnlyStatusAfterStoring(t *testing.T) {
+	unavailable := errors.New("database unavailable")
+	for _, tc := range []struct {
+		name             string
+		status           store.DeployStatus
+		readErr, wantErr error
+		kept             bool
+	}{
+		{"planned", store.DeployPlanned, nil, nil, true},
+		{"pending", store.DeployPending, nil, nil, true},
+		{"live", store.DeployLive, nil, ErrNotPlanned, true},
+		{"ready", store.DeployReady, nil, ErrNotPlanned, true},
+		{"superseded", store.DeploySuperseded, nil, ErrNotPlanned, true},
+		{"failed", store.DeployFailed, nil, ErrNotPlanned, false},
+		{"missing", "", store.ErrNotFound, ErrNotPlanned, false},
+		{"unavailable", "", unavailable, unavailable, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			objects, err := fs.New(t.TempDir())
+			require.NoError(t, err)
+			repo := &receiveStatusRepo{status: tc.status, err: tc.readErr}
+			s := &Service{Store: &receiveStatusStore{repo: repo}, Blob: objects, SpoolDir: t.TempDir()}
+			d := &store.Deploy{ID: "version", DropID: "drop"}
+			err = s.receive(ctx, d, FileEntry{SHA256: sum("bytes"), Size: 5}, "file.bin", strings.NewReader("bytes"), 5)
+			require.ErrorIs(t, err, tc.wantErr)
+			require.Zero(t, repo.gets)
+			require.Equal(t, 1, repo.statuses)
+			_, err = objects.Head(ctx, ObjectKey(d.DropID, d.ID, "file.bin"))
+			if tc.kept {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, blob.ErrNotFound)
+			}
+		})
+	}
+}
+
+func TestCommittedAndAbandonedPlansAreDiscarded(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	res, err := e.svc.Plan(ctx, PlanRequest{Principal: e.user, Slug: "finished-plan", Type: store.TypeSite,
+		Changes: map[string]PlanChange{"index.html": byHash("page")}})
+	require.NoError(t, err)
+	e.send(t, res, "index.html", "page")
+	d := e.commit(t, res)
+	require.Equal(t, store.DeployLive, d.Status, d.Error)
+	require.Nil(t, d.Plan)
+	draft := e.commit(t, e.plan(t, res.Drop, d.ID, map[string]PlanChange{"index.html": inline("draft")}))
+	require.Equal(t, store.DeployReady, draft.Status, draft.Error)
+	require.Nil(t, draft.Plan)
+	abandoned := e.plan(t, res.Drop, d.ID, map[string]PlanChange{"index.html": inline("abandoned")})
+	require.NoError(t, e.svc.Abandon(ctx, e.user, abandoned.Deploy.ID))
+	got, err := e.st.Deploys().Get(ctx, abandoned.Deploy.ID)
+	require.NoError(t, err)
+	require.Equal(t, store.DeployFailed, got.Status)
+	require.Nil(t, got.Plan)
+}
+
+func TestReceiveStatusReadPreservesLifecycleHooks(t *testing.T) {
+	ctx := context.Background()
+	objects, err := fs.New(t.TempDir())
+	require.NoError(t, err)
+	repo := &receiveStatusRepo{status: store.DeployPlanned}
+	observed := false
+	st := lifecycletest.Wrap(&receiveStatusStore{repo: repo}, lifecycletest.Hooks{
+		BeforeDeployGet: func() { repo.status = store.DeployFailed },
+		AfterDeployGet: func(d *store.Deploy) {
+			require.Equal(t, store.DeployFailed, d.Status)
+			observed = true
+		},
+	})
+	s := &Service{Store: st, Blob: objects, SpoolDir: t.TempDir()}
+	d := &store.Deploy{ID: "version", DropID: "drop"}
+	require.ErrorIs(t, s.receive(ctx, d, FileEntry{SHA256: sum("bytes"), Size: 5},
+		"file.bin", strings.NewReader("bytes"), 5), ErrNotPlanned)
+	require.True(t, observed, "the read still exposes the interleaving to both hooks")
+	_, err = objects.Head(ctx, ObjectKey(d.DropID, d.ID, "file.bin"))
+	require.ErrorIs(t, err, blob.ErrNotFound)
 }

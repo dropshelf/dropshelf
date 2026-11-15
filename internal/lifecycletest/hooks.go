@@ -165,6 +165,13 @@ func (r *staleDeploys) Get(ctx context.Context, id string) (*store.Deploy, error
 	return r.DeployRepo.Get(ctx, id)
 }
 
+func (r *staleDeploys) StatusOf(ctx context.Context, id string) (store.DeployStatus, error) {
+	if id == r.stale.ID {
+		return r.stale.Status, nil
+	}
+	return r.DeployRepo.StatusOf(ctx, id)
+}
+
 // hookStore is a store whose repositories fire h's hooks when fire is set. Wrap builds the outer
 // one; Tx builds the inner one, and which of the two fires is Hooks.InTx.
 type hookStore struct {
@@ -330,6 +337,19 @@ func (r *hookDeploys) Get(ctx context.Context, id string) (*store.Deploy, error)
 		r.h.AfterDeployGet(out)
 	}
 	return out, err
+}
+
+func (r *hookDeploys) StatusOf(ctx context.Context, id string) (store.DeployStatus, error) {
+	// Tests that interleave work at a deploy read keep that gap when only its status is needed.
+	// The full row is read only when a hook needs the same observation Get supplied.
+	if r.h.BeforeDeployGet != nil || r.h.AfterDeployGet != nil {
+		d, err := r.Get(ctx, id)
+		if err != nil {
+			return "", err
+		}
+		return d.Status, nil
+	}
+	return r.DeployRepo.StatusOf(ctx, id)
 }
 
 func (r *hookDeploys) Update(ctx context.Context, d *store.Deploy) error {

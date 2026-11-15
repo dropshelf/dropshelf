@@ -477,6 +477,9 @@ type DeployRepo interface {
 	// back into d. ErrConflict when the drop already has a pending deploy.
 	Create(ctx context.Context, d *Deploy) error
 	Get(ctx context.Context, id string) (*Deploy, error)
+	// StatusOf reads only the status, so checking an upload does not load its plan.
+	// It returns ErrNotFound when there is no such row.
+	StatusOf(ctx context.Context, id string) (DeployStatus, error)
 	// DeployByVersion reads one deploy by its drop and version. ErrNotFound when that drop has no
 	// such version, which is also the answer for a version of some other drop: the lookup is scoped
 	// rather than filtered afterwards.

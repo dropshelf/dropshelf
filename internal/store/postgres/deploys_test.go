@@ -267,3 +267,100 @@ func TestCreateRetriesTheVersionItLostInsideATransaction(t *testing.T) {
 	require.NoError(t, err, "the transaction committed, so the row is there to read")
 	require.Equal(t, 3, stored.Version, "the row carries the number the struct was given")
 }
+
+func TestDeployPlansFollowStatus(t *testing.T) {
+	ctx := context.Background()
+	st := openStore(t, open)
+	db := st.(*DB)
+	u, drop := seedUserAndDrop(t, st)
+	now := time.Now().UTC()
+	plan := []byte(`{"files":{},"expiresAt":"2000-01-01T00:00:00Z"}`)
+	renewed := []byte(`{"files":{"index.html":{}},"expiresAt":"2099-01-01T00:00:00Z"}`)
+	check := func(d *store.Deploy, want []byte) {
+		t.Helper()
+		got, err := st.Deploys().Get(ctx, d.ID)
+		require.NoError(t, err)
+		status, err := st.Deploys().StatusOf(ctx, d.ID)
+		require.NoError(t, err)
+		require.Equal(t, d.Status, status)
+		var isNull bool
+		require.NoError(t, db.q.QueryRowContext(ctx, `SELECT plan IS NULL FROM deploys WHERE id = $1`, d.ID).Scan(&isNull))
+		require.Equal(t, want == nil, isNull)
+		if want == nil {
+			require.Nil(t, got.Plan)
+		} else {
+			require.JSONEq(t, string(want), string(got.Plan))
+		}
+	}
+	_, err := st.Deploys().StatusOf(ctx, "missing")
+	require.ErrorIs(t, err, store.ErrNotFound)
+	for _, status := range []store.DeployStatus{store.DeployLive, store.DeployReady, store.DeploySuperseded, store.DeployFailed} {
+		t.Run(string(status), func(t *testing.T) {
+			d := &store.Deploy{ID: "transition-" + string(status), DropID: drop.ID, CreatedBy: u.ID,
+				CreatedAt: now, Status: store.DeployPlanned, Plan: plan}
+			require.NoError(t, st.Deploys().Create(ctx, d))
+			check(d, plan)
+			d.Plan = renewed
+			require.NoError(t, st.Deploys().Update(ctx, d))
+			check(d, renewed)
+			fired, err := st.Deploys().Transition(ctx, d, store.DeployPlanned)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, renewed)
+			d.Status, d.LeaseUntil = store.DeployPending, ptr(now.Add(time.Minute))
+			fired, err = st.Deploys().Transition(ctx, d, store.DeployPlanned)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, renewed)
+			d.Plan = plan
+			fired, err = st.Deploys().Transition(ctx, d, store.DeployPending)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, plan)
+			from := store.DeployPending
+			if status == store.DeploySuperseded {
+				d.Status, d.LeaseUntil = store.DeployLive, nil
+				fired, err = st.Deploys().Transition(ctx, d, from)
+				require.NoError(t, err)
+				require.True(t, fired)
+				check(d, nil)
+				from = store.DeployLive
+			}
+			d.Status, d.LeaseUntil = status, nil
+			fired, err = st.Deploys().Transition(ctx, d, from)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, nil)
+
+			// A direct insert or a stale whole-row write must not restore a finished plan.
+			d.ID = "insert-" + string(status)
+			require.NoError(t, st.Deploys().Create(ctx, d))
+			check(d, nil)
+			require.NoError(t, st.Deploys().Update(ctx, d))
+			check(d, nil)
+			fired, err = st.Deploys().TransitionUnleased(ctx, d, status, now)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, nil)
+		})
+	}
+	for _, close := range []string{"expired", "abandoned"} {
+		t.Run(close, func(t *testing.T) {
+			d := &store.Deploy{ID: close, DropID: drop.ID, CreatedBy: u.ID, CreatedAt: now,
+				Status: store.DeployPlanned, Plan: plan}
+			require.NoError(t, st.Deploys().Create(ctx, d))
+			if close == "expired" {
+				claimed, err := st.Deploys().ClaimExpiredPlans(ctx, now, now.Add(time.Minute), 10)
+				require.NoError(t, err)
+				require.Len(t, claimed, 1)
+				d = &claimed[0]
+				check(d, plan)
+			}
+			d.Status, d.LeaseUntil = store.DeployFailed, nil
+			fired, err := st.Deploys().Transition(ctx, d, store.DeployPlanned)
+			require.NoError(t, err)
+			require.True(t, fired)
+			check(d, nil)
+		})
+	}
+}
