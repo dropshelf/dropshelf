@@ -222,3 +222,62 @@ func TestOnlyAnEditorMayPlan(t *testing.T) {
 	_, err := e.svc.Plan(context.Background(), PlanRequest{Principal: stranger, Drop: drop, Base: v1.ID, Changes: map[string]PlanChange{"index.html": inline("x")}})
 	require.True(t, errors.Is(err, ErrForbidden), "%v", err)
 }
+
+type manifestReads struct {
+	blob.Store
+	reads map[string]int
+}
+
+func (b *manifestReads) Get(ctx context.Context, key string, opts blob.GetOptions) (*blob.Object, error) {
+	if strings.HasSuffix(key, "/manifest.json") {
+		b.reads[key]++
+	}
+	return b.Store.Get(ctx, key, opts)
+}
+
+func TestPlanReadsKeptManifestsOnlyForHashChanges(t *testing.T) {
+	e := newEnv(t, 4)
+	ctx := context.Background()
+	drop, base := e.liveDrop(t, "lazy-manifests", site...)
+	older := e.on(t, drop, base.ID, true, append(site, zfile{name: "big.bin", body: "kept bytes"})...)
+	newer := e.on(t, drop, base.ID, true, append(site, zfile{name: "big.bin", body: "kept bytes"})...)
+	objects := &manifestReads{Store: e.svc.Blob}
+	e.svc.Blob = objects
+	for _, tc := range []struct {
+		name    string
+		changes map[string]PlanChange
+	}{
+		{"inline", map[string]PlanChange{"index.html": inline("updated")}},
+		{"removal", map[string]PlanChange{"old.css": removed}},
+		{"empty inline", map[string]PlanChange{"empty.txt": inline("")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			objects.reads = map[string]int{}
+			e.plan(t, drop, base.ID, tc.changes)
+			require.Equal(t, map[string]int{ManifestKey(drop.ID, base.ID): 1}, objects.reads,
+				"only the base manifest is needed")
+		})
+	}
+	objects.reads = map[string]int{}
+	res := e.plan(t, drop, base.ID, map[string]PlanChange{
+		"index.html": inline("mixed"), "copy.bin": byHash("kept bytes"), "missing.bin": byHash("new bytes"),
+	})
+	require.Equal(t, []string{"missing.bin"}, res.Need)
+	_, sp := e.stored(t, res.Deploy.ID)
+	require.Equal(t, newer.ID, sp.From["copy.bin"].Deploy, "the newest kept source still wins")
+	require.Equal(t, map[string]int{ManifestKey(drop.ID, base.ID): 2,
+		ManifestKey(drop.ID, older.ID): 1, ManifestKey(drop.ID, newer.ID): 1}, objects.reads,
+		"multiple hash changes share one scan of kept versions")
+	e.send(t, res, "missing.bin", "new bytes")
+	d := e.commit(t, res)
+	require.Equal(t, store.DeployReady, d.Status, d.Error)
+	obj, err := e.blob.Get(ctx, ObjectKey(drop.ID, d.ID, "copy.bin"), blob.GetOptions{})
+	require.NoError(t, err)
+	body, err := io.ReadAll(obj.Body)
+	require.NoError(t, obj.Body.Close())
+	require.NoError(t, err)
+	require.Equal(t, "kept bytes", string(body))
+	_, err = e.svc.Plan(ctx, PlanRequest{Principal: e.user, Drop: drop, Base: base.ID,
+		Changes: map[string]PlanChange{"index.html": inline("mixed"), "copy.bin": {SHA256: sum("kept bytes"), Size: 1}}})
+	require.ErrorIs(t, err, ErrHashMismatch)
+}
