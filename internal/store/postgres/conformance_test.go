@@ -2844,6 +2844,23 @@ func testQuotas(t *testing.T, open Opener) {
 	q, err = s.Quotas().Get(ctx, "nobody")
 	require.NoError(t, err)
 	require.Equal(t, &store.Quota{UserID: "nobody"}, q, "and the refused row was not written")
+
+	// List answers the stored rows as Get answers each one, and leaves out a member with no row.
+	partial, bare := user("partial@example.com"), user("bare@example.com")
+	require.NoError(t, s.Users().Create(ctx, partial))
+	require.NoError(t, s.Users().Create(ctx, bare))
+	require.NoError(t, s.Quotas().Set(ctx, &store.Quota{UserID: partial.ID, MaxLiveBytes: &gig}))
+	all, err := s.Quotas().List(ctx)
+	require.NoError(t, err)
+	require.Equal(t, map[string]*store.Quota{
+		u.ID:       {UserID: u.ID, MaxDrops: &zero, MaxLiveBytes: &none},
+		partial.ID: {UserID: partial.ID, MaxLiveBytes: &gig},
+	}, all)
+	for id, q := range all {
+		one, err := s.Quotas().Get(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, one, q)
+	}
 }
 
 func testOwnerStatsAndLiveBytes(t *testing.T, open Opener) {

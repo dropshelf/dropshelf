@@ -756,6 +756,10 @@ type Quota struct {
 // no row, so a caller never has to tell "no limits of their own" from "not found".
 type QuotaRepo interface {
 	Get(ctx context.Context, userID string) (*Quota, error)
+	// List answers every stored row, keyed by member, so a caller showing many members reads them in
+	// one query rather than one Get each. A member with no row is absent, which Get answers as the
+	// zero Quota.
+	List(ctx context.Context) (map[string]*Quota, error)
 	// Set upserts both fields from q, so a nil field returns it to the instance default. ErrNotFound when the user
 	// does not exist.
 	Set(ctx context.Context, q *Quota) error
