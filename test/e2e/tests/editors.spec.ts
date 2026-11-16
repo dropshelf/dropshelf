@@ -51,7 +51,7 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
       const theirs = viewer(editor, slug)
       await theirs.getByRole('tab', { name: 'Settings' }).click()
       await expect(theirs.getByRole('button', { name: 'New version' })).toBeVisible()
-      await expect(theirs.getByText('Only the owner changes who can view it.')).toBeVisible()
+      await expect(theirs.getByText('Only the owner or an admin changes who can view it.')).toBeVisible()
       await expect(theirs.getByRole('group', { name: 'Who can view' })).toHaveCount(0)
       await expect(theirs.getByRole('combobox', { name: /Emails to invite/ })).toHaveCount(0)
 
