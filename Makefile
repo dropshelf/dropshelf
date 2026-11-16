@@ -55,7 +55,11 @@ WEB := web
 DROPSHELF_HOST_PORT         ?= 8080
 DROPSHELF_METRICS_HOST_PORT ?= 9090
 COMPOSE_PORTS := DROPSHELF_HOST_PORT=$(DROPSHELF_HOST_PORT) DROPSHELF_METRICS_HOST_PORT=$(DROPSHELF_METRICS_HOST_PORT)
-COMPOSE := $(COMPOSE_PORTS) docker compose -f deploy/compose/docker-compose.yaml
+# DEX_CONFIG_SUM is the checksum of Dex's configuration, which the compose file puts on the dex
+# service as a label, so that compose-dex recreates Dex when dex.yaml changed. cksum is POSIX, so the
+# same line works on macOS and on the Linux runners.
+DEX_CONFIG_SUM := $(shell cksum < deploy/compose/dex.yaml | cut -d' ' -f1)
+COMPOSE := $(COMPOSE_PORTS) DEX_CONFIG_SUM=$(DEX_CONFIG_SUM) docker compose -f deploy/compose/docker-compose.yaml
 # scripts/compose-wait.sh polls /readyz, because --wait cannot: the app image is distroless and so
 # carries no healthcheck. The script's own header says the rest.
 COMPOSE_WAIT := $(COMPOSE_PORTS) ./scripts/compose-wait.sh
