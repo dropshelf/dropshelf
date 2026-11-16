@@ -1,0 +1,22 @@
+# A larger production install.
+# Migrations run once per upgrade as a hook Job instead of in every starting pod, an autoscaler
+# replaces the fixed replica count, and prometheus-operator scrapes the metrics. Pods spread across
+# zones, so losing one zone keeps the service up.
+migrations:
+  mode: job
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+metrics:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+    labelSelector:
+      matchLabels:
+        app.kubernetes.io/name: dropshelf

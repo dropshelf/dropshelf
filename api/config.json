@@ -1,0 +1,942 @@
+{
+  "sections": [
+    {
+      "key": "server",
+      "description": "The listeners, the public addresses and the server's timeouts."
+    },
+    {
+      "key": "server.timeouts",
+      "description": "How long the server waits on clients, request bodies and its own shutdown."
+    },
+    {
+      "key": "database",
+      "description": "The Postgres database that holds every record but the deployed files."
+    },
+    {
+      "key": "storage",
+      "description": "The object store that holds deployed files, uploaded assets and profile pictures."
+    },
+    {
+      "key": "storage.s3",
+      "description": "Amazon S3 or an S3-compatible store, read when `storage.driver` is `s3`."
+    },
+    {
+      "key": "storage.fs",
+      "description": "A directory on the server's own filesystem, read when `storage.driver` is `fs`."
+    },
+    {
+      "key": "storage.gcs",
+      "description": "Google Cloud Storage, read when `storage.driver` is `gcs`. Credentials come from Application Default Credentials."
+    },
+    {
+      "key": "storage.azure",
+      "description": "Azure Blob Storage, read when `storage.driver` is `azure`. Credentials come from the Azure default credential chain unless `connectionString` is set."
+    },
+    {
+      "key": "auth",
+      "description": "How people sign in, who is an admin, and how sessions and agent sign-ins work."
+    },
+    {
+      "key": "auth.oidc",
+      "description": "The OpenID Connect identity provider, read when `auth.provider` is `oidc`."
+    },
+    {
+      "key": "auth.admins",
+      "description": "Who is an admin: a listed address, or a claim carrying a listed value. Either is enough, and it is decided again at every sign-in."
+    },
+    {
+      "key": "auth.admins.claim",
+      "description": "An ID token claim that makes its bearer an admin when it carries one of the listed values."
+    },
+    {
+      "key": "auth.session",
+      "description": "The cookies that keep a person signed in to the dashboard and to drop hosts."
+    },
+    {
+      "key": "auth.oauth",
+      "description": "The OAuth authorization server that MCP clients and the `dropshelf` CLI sign in through. It runs only when `auth.provider` is `oidc`."
+    },
+    {
+      "key": "deploy",
+      "description": "The size limits on one deploy, and how many earlier versions and drafts each drop keeps."
+    },
+    {
+      "key": "limits",
+      "description": "What each member may own. Admins are exempt."
+    },
+    {
+      "key": "tokens",
+      "description": "The lifetimes of personal access tokens."
+    },
+    {
+      "key": "retention",
+      "description": "How long a new drop lives and which lifetimes members may choose."
+    },
+    {
+      "key": "slugs",
+      "description": "Names no drop may take."
+    },
+    {
+      "key": "social",
+      "description": "The limit on comments."
+    },
+    {
+      "key": "visibility",
+      "description": "Which drop visibilities the instance offers."
+    },
+    {
+      "key": "profiles",
+      "description": "The limits on what a member puts on their profile."
+    },
+    {
+      "key": "platform",
+      "description": "The APIs a drop's own pages call: the drop database and uploaded assets. Each is off until switched on."
+    },
+    {
+      "key": "platform.db",
+      "description": "The drop database: collections of documents a drop's pages read and write, with a change stream. Every limit is checked at startup even while it is off."
+    },
+    {
+      "key": "platform.assets",
+      "description": "Uploaded assets: files a drop's visitors upload, served from the drop's own address. Every limit is checked at startup even while it is off."
+    },
+    {
+      "key": "connectors",
+      "description": "Connectors, which let a drop read company data through a source an admin connects. Off until switched on."
+    },
+    {
+      "key": "connectors.defaults",
+      "description": "The settings a new source starts with. An admin changes them per source, never above 100,000 rows, `50MB`, a `5m` timeout or 32 connections."
+    },
+    {
+      "key": "cache",
+      "description": "The drop host's object cache on disk and its manifest cache in memory."
+    },
+    {
+      "key": "reaper",
+      "description": "The background job that expires drops and purges what they leave behind."
+    },
+    {
+      "key": "log",
+      "description": "The server's log output."
+    }
+  ],
+  "keys": [
+    {
+      "key": "server.baseDomain",
+      "env": "DROPSHELF_SERVER_BASE_DOMAIN",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "description": "The hostname drops are served under, with no scheme, port or path: drops live at `<name>.<baseDomain>`. `publicBaseURL` must use the same host."
+    },
+    {
+      "key": "server.publicBaseURL",
+      "env": "DROPSHELF_SERVER_PUBLIC_BASE_URL",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "description": "The http or https URL of the dashboard and API, with no path, query or fragment. Its host must equal `baseDomain`, and it must be https wherever TLS is terminated in front of the server."
+    },
+    {
+      "key": "server.listen",
+      "env": "DROPSHELF_SERVER_LISTEN",
+      "type": "string",
+      "default": ":8080",
+      "description": "The address the main listener binds, which serves the dashboard, the API and every drop host."
+    },
+    {
+      "key": "server.metricsListen",
+      "env": "DROPSHELF_SERVER_METRICS_LISTEN",
+      "type": "string",
+      "default": ":9090",
+      "description": "The address `/metrics` is served on, which is never the main listener. It must not be empty."
+    },
+    {
+      "key": "server.trustedProxies",
+      "env": "DROPSHELF_SERVER_TRUSTED_PROXIES",
+      "type": "list of strings",
+      "default": [],
+      "description": "The CIDR ranges whose `X-Forwarded-For` header is honoured. Set it to the ingress controller's pod range, or the logs record the proxy's address instead of the client's."
+    },
+    {
+      "key": "server.spoolDir",
+      "env": "DROPSHELF_SERVER_SPOOL_DIR",
+      "type": "string",
+      "default": "/tmp/dropshelf",
+      "description": "The directory deploys and asset uploads are written to before they reach storage. It is emptied at every startup, so it must not hold `storage.fs.root` or overlap `cache.dir`."
+    },
+    {
+      "key": "server.timeouts.readHeader",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_READ_HEADER",
+      "type": "duration",
+      "default": "10s",
+      "description": "How long a client may take to send a request's headers. It must be positive, because zero means no limit and leaves the listener open to slowloris attacks."
+    },
+    {
+      "key": "server.timeouts.idle",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_IDLE",
+      "type": "duration",
+      "default": "2m",
+      "description": "How long a kept-alive connection may sit idle between requests. It must be positive."
+    },
+    {
+      "key": "server.timeouts.upload",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_UPLOAD",
+      "type": "duration",
+      "default": "15m",
+      "description": "How long the body of a zip or file upload, a database import or an MCP tool call may take to arrive. It must be positive when `platform.assets.enabled` is true."
+    },
+    {
+      "key": "server.timeouts.longPollMax",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_LONG_POLL_MAX",
+      "type": "duration",
+      "default": "1m",
+      "description": "The longest one request may wait on a deploy's status. A client that asks for longer gets this long and polls again."
+    },
+    {
+      "key": "server.timeouts.default",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_DEFAULT",
+      "type": "duration",
+      "default": "30s",
+      "description": "How long a request body may take to arrive on every route without a budget of its own, and how long the listeners drain on shutdown."
+    },
+    {
+      "key": "server.timeouts.shutdown",
+      "env": "DROPSHELF_SERVER_TIMEOUTS_SHUTDOWN",
+      "type": "duration",
+      "default": "50s",
+      "description": "How long in-flight deploys get to finish once the server is told to stop. It must be at least `server.timeouts.default`."
+    },
+    {
+      "key": "database.driver",
+      "env": "DROPSHELF_DATABASE_DRIVER",
+      "type": "string",
+      "default": "postgres",
+      "description": "The database driver. `postgres` is the only one."
+    },
+    {
+      "key": "database.url",
+      "env": "DROPSHELF_DATABASE_URL",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "secret": true,
+      "description": "The Postgres connection URL, such as `postgres://user:pass@host/db?sslmode=require`; keyword DSNs are refused. It carries a password, so set it in the environment or a Secret, not the file."
+    },
+    {
+      "key": "database.autoMigrate",
+      "env": "DROPSHELF_DATABASE_AUTO_MIGRATE",
+      "type": "boolean",
+      "default": true,
+      "description": "Whether each replica applies schema migrations at startup. Set it to `false` to run `dropshelf-server migrate` as a job of its own instead."
+    },
+    {
+      "key": "storage.driver",
+      "env": "DROPSHELF_STORAGE_DRIVER",
+      "type": "string",
+      "default": "s3",
+      "description": "Which object store to use: `s3`, `fs`, `gcs` or `azure`. Only the chosen driver's block is read."
+    },
+    {
+      "key": "storage.s3.bucket",
+      "env": "DROPSHELF_STORAGE_S3_BUCKET",
+      "type": "string",
+      "default": "",
+      "description": "The bucket objects are stored in. Credentials come from the AWS default chain: IRSA, instance credentials, or `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the environment."
+    },
+    {
+      "key": "storage.s3.region",
+      "env": "DROPSHELF_STORAGE_S3_REGION",
+      "type": "string",
+      "default": "eu-north-1",
+      "description": "The bucket's region."
+    },
+    {
+      "key": "storage.s3.endpoint",
+      "env": "DROPSHELF_STORAGE_S3_ENDPOINT",
+      "type": "string",
+      "default": "",
+      "description": "The URL of an S3-compatible store, such as MinIO. Leave it empty for Amazon S3."
+    },
+    {
+      "key": "storage.s3.prefix",
+      "env": "DROPSHELF_STORAGE_S3_PREFIX",
+      "type": "string",
+      "default": "",
+      "description": "A path inside the bucket that every object is stored under, so the bucket can hold other data too."
+    },
+    {
+      "key": "storage.s3.forcePathStyle",
+      "env": "DROPSHELF_STORAGE_S3_FORCE_PATH_STYLE",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether to name the bucket in the URL path rather than in the hostname. MinIO needs `true`."
+    },
+    {
+      "key": "storage.s3.checksums",
+      "env": "DROPSHELF_STORAGE_S3_CHECKSUMS",
+      "type": "string",
+      "default": "auto",
+      "description": "When requests carry checksums: `auto`, `whenRequired` or `whenSupported`. `auto` is `whenSupported` on Amazon S3 and `whenRequired` when `endpoint` is set, which keeps older S3-compatible stores working."
+    },
+    {
+      "key": "storage.fs.root",
+      "env": "DROPSHELF_STORAGE_FS_ROOT",
+      "type": "string",
+      "default": "/data/blobs",
+      "description": "The directory objects are stored in. It must not be inside `server.spoolDir` or overlap `cache.dir`, because both are emptied at every startup."
+    },
+    {
+      "key": "storage.gcs.bucket",
+      "env": "DROPSHELF_STORAGE_GCS_BUCKET",
+      "type": "string",
+      "default": "",
+      "description": "The bucket objects are stored in."
+    },
+    {
+      "key": "storage.gcs.prefix",
+      "env": "DROPSHELF_STORAGE_GCS_PREFIX",
+      "type": "string",
+      "default": "",
+      "description": "A path inside the bucket that every object is stored under, so the bucket can hold other data too."
+    },
+    {
+      "key": "storage.gcs.endpoint",
+      "env": "DROPSHELF_STORAGE_GCS_ENDPOINT",
+      "type": "string",
+      "default": "",
+      "description": "The URL of a storage emulator, such as fake-gcs-server. Setting it turns authentication off, so leave it empty for Google Cloud Storage itself."
+    },
+    {
+      "key": "storage.azure.account",
+      "env": "DROPSHELF_STORAGE_AZURE_ACCOUNT",
+      "type": "string",
+      "default": "",
+      "description": "The storage account name. It is required unless `connectionString` or `endpoint` is set, since either one names the account."
+    },
+    {
+      "key": "storage.azure.container",
+      "env": "DROPSHELF_STORAGE_AZURE_CONTAINER",
+      "type": "string",
+      "default": "",
+      "description": "The blob container objects are stored in."
+    },
+    {
+      "key": "storage.azure.prefix",
+      "env": "DROPSHELF_STORAGE_AZURE_PREFIX",
+      "type": "string",
+      "default": "",
+      "description": "A path inside the container that every object is stored under, so the container can hold other data too."
+    },
+    {
+      "key": "storage.azure.endpoint",
+      "env": "DROPSHELF_STORAGE_AZURE_ENDPOINT",
+      "type": "string",
+      "default": "",
+      "description": "The full https service URL, which names the account, for a sovereign cloud."
+    },
+    {
+      "key": "storage.azure.connectionString",
+      "env": "DROPSHELF_STORAGE_AZURE_CONNECTION_STRING",
+      "type": "string",
+      "default": "",
+      "secret": true,
+      "description": "A connection string, for Azurite or a store reached without Entra ID; it replaces the default credentials. It is a secret, so set it in the environment or a Secret, not the file."
+    },
+    {
+      "key": "auth.provider",
+      "env": "DROPSHELF_AUTH_PROVIDER",
+      "type": "string",
+      "default": "oidc",
+      "description": "How people sign in: `oidc` through an identity provider, or `none`, where every request acts as one local admin and every drop is open to anyone who can reach the server."
+    },
+    {
+      "key": "auth.oidc.issuer",
+      "env": "DROPSHELF_AUTH_OIDC_ISSUER",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "description": "The identity provider's issuer URL, whose `/.well-known/openid-configuration` document describes it. Discovery runs at startup, and a failure stops the server."
+    },
+    {
+      "key": "auth.oidc.clientId",
+      "env": "DROPSHELF_AUTH_OIDC_CLIENT_ID",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "description": "The client ID registered with the identity provider, whose redirect URI is `<publicBaseURL>/auth/callback`."
+    },
+    {
+      "key": "auth.oidc.clientSecret",
+      "env": "DROPSHELF_AUTH_OIDC_CLIENT_SECRET",
+      "type": "string",
+      "default": "",
+      "required": true,
+      "secret": true,
+      "description": "The client secret registered with the identity provider. Set it in the environment or a Secret, not the file."
+    },
+    {
+      "key": "auth.oidc.scopes",
+      "env": "DROPSHELF_AUTH_OIDC_SCOPES",
+      "type": "list of strings",
+      "default": [
+        "openid",
+        "profile",
+        "email"
+      ],
+      "description": "The scopes requested at sign-in. Keep `email`, because dropshelf identifies people by their address."
+    },
+    {
+      "key": "auth.oidc.allowedEmailDomains",
+      "env": "DROPSHELF_AUTH_OIDC_ALLOWED_EMAIL_DOMAINS",
+      "type": "list of strings",
+      "default": [],
+      "description": "The email domains that may sign in, checked against the verified address. An empty list allows any address."
+    },
+    {
+      "key": "auth.oidc.requireVerifiedEmail",
+      "env": "DROPSHELF_AUTH_OIDC_REQUIRE_VERIFIED_EMAIL",
+      "type": "boolean",
+      "default": true,
+      "description": "Must stay `true`: a sign-in whose address is unverified is always refused, and `false` stops the server at startup."
+    },
+    {
+      "key": "auth.oidc.assumeEmailVerified",
+      "env": "DROPSHELF_AUTH_OIDC_ASSUME_EMAIL_VERIFIED",
+      "type": "boolean",
+      "default": false,
+      "description": "Counts an ID token with no `email_verified` claim as verified, for a directory that controls every address it admits. A token whose claim is `false` is still refused."
+    },
+    {
+      "key": "auth.admins.emails",
+      "env": "DROPSHELF_AUTH_ADMINS_EMAILS",
+      "type": "list of strings",
+      "default": [],
+      "description": "The addresses of people who are admins, matched without regard to case."
+    },
+    {
+      "key": "auth.admins.claim.name",
+      "env": "DROPSHELF_AUTH_ADMINS_CLAIM_NAME",
+      "type": "string",
+      "default": "",
+      "description": "The name of the ID token claim to read, exactly as the identity provider emits it. The claim may be a string or a list of strings."
+    },
+    {
+      "key": "auth.admins.claim.values",
+      "env": "DROPSHELF_AUTH_ADMINS_CLAIM_VALUES",
+      "type": "list of strings",
+      "default": [],
+      "description": "The claim values that make a person an admin. Any one of them is enough."
+    },
+    {
+      "key": "auth.session.secrets",
+      "env": "DROPSHELF_AUTH_SESSION_SECRETS",
+      "type": "list of strings",
+      "default": [],
+      "required": true,
+      "secret": true,
+      "description": "The keys that encrypt session cookies and OAuth codes, each at least 32 bytes. The first signs and every one verifies, so rotation puts a new key first; set them in the environment or a Secret, not the file."
+    },
+    {
+      "key": "auth.session.ttl",
+      "env": "DROPSHELF_AUTH_SESSION_TTL",
+      "type": "duration",
+      "default": "1d",
+      "description": "How long a sign-in to the dashboard and drop hosts lasts. It must be positive, and the cookie is renewed once half of it has passed."
+    },
+    {
+      "key": "auth.oauth.enabled",
+      "env": "DROPSHELF_AUTH_OAUTH_ENABLED",
+      "type": "boolean",
+      "default": true,
+      "description": "Whether MCP clients can sign in with OAuth. It is ignored when `auth.provider` is `none`."
+    },
+    {
+      "key": "auth.oauth.accessTokenTTL",
+      "env": "DROPSHELF_AUTH_OAUTH_ACCESS_TOKEN_TTL",
+      "type": "duration",
+      "default": "1h",
+      "description": "How long an access token issued through OAuth lasts before its app refreshes it, from `5m` to `24h`."
+    },
+    {
+      "key": "auth.oauth.idleTTL",
+      "env": "DROPSHELF_AUTH_OAUTH_IDLE_TTL",
+      "type": "duration",
+      "default": "30d",
+      "description": "How long a sign-in lasts without its app refreshing it. It may not exceed `tokens.maxTTL`, which also ends every sign-in however often it refreshes."
+    },
+    {
+      "key": "auth.oauth.clients",
+      "env": "DROPSHELF_AUTH_OAUTH_CLIENTS",
+      "type": "list of objects",
+      "default": [
+        null,
+        null
+      ],
+      "description": "The MCP clients allowed to sign in, each named by `id` or `idPrefix`. A list here replaces the default rather than adding to it, and the `dropshelf` CLI is always allowed. Set it in the file."
+    },
+    {
+      "key": "auth.oauth.clients[].id",
+      "type": "string",
+      "default": "",
+      "description": "The https URL of one client's metadata document. Set either `id` or `idPrefix`, not both."
+    },
+    {
+      "key": "auth.oauth.clients[].idPrefix",
+      "type": "string",
+      "default": "",
+      "description": "An https URL prefix ending in `/`: every client whose metadata document is under it may sign in."
+    },
+    {
+      "key": "auth.oauth.clients[].name",
+      "type": "string",
+      "default": "",
+      "description": "The client's name, which pins an `id` entry so its metadata document is never fetched. Set it together with `redirectURIs`, for an instance with no way out to the internet."
+    },
+    {
+      "key": "auth.oauth.clients[].redirectURIs",
+      "type": "list of strings",
+      "default": [],
+      "description": "The redirect URIs of a pinned client: `http` to `localhost`, `127.0.0.1` or `[::1]` on any port, or `https`. Set them together with `name`."
+    },
+    {
+      "key": "deploy.maxZipBytes",
+      "env": "DROPSHELF_DEPLOY_MAX_ZIP_BYTES",
+      "type": "size",
+      "default": "100MB",
+      "description": "The largest zip a deploy may upload."
+    },
+    {
+      "key": "deploy.maxFiles",
+      "env": "DROPSHELF_DEPLOY_MAX_FILES",
+      "type": "integer",
+      "default": 5000,
+      "description": "The most files one deploy may contain."
+    },
+    {
+      "key": "deploy.maxFileBytes",
+      "env": "DROPSHELF_DEPLOY_MAX_FILE_BYTES",
+      "type": "size",
+      "default": "25MB",
+      "description": "The largest one file in a deploy may be, uncompressed."
+    },
+    {
+      "key": "deploy.maxTotalBytes",
+      "env": "DROPSHELF_DEPLOY_MAX_TOTAL_BYTES",
+      "type": "size",
+      "default": "500MB",
+      "description": "The largest all the files in a deploy may be together, uncompressed."
+    },
+    {
+      "key": "deploy.uploadConcurrency",
+      "env": "DROPSHELF_DEPLOY_UPLOAD_CONCURRENCY",
+      "type": "integer",
+      "default": 16,
+      "description": "How many files one deploy writes to storage at once."
+    },
+    {
+      "key": "deploy.maxConcurrentDeploys",
+      "env": "DROPSHELF_DEPLOY_MAX_CONCURRENT_DEPLOYS",
+      "type": "integer",
+      "default": 4,
+      "description": "How many deploys one replica runs at once. Beyond it a deploy is refused with 503 and a `Retry-After` header, and the client retries."
+    },
+    {
+      "key": "deploy.leaseTTL",
+      "env": "DROPSHELF_DEPLOY_LEASE_TTL",
+      "type": "duration",
+      "default": "2m",
+      "description": "How long a running deploy's lease lasts without renewal. A replica that dies mid-deploy blocks new deploys to that drop for about this long."
+    },
+    {
+      "key": "deploy.supersededGracePeriod",
+      "env": "DROPSHELF_DEPLOY_SUPERSEDED_GRACE_PERIOD",
+      "type": "duration",
+      "default": "1m",
+      "description": "How long a version beyond the kept counts stays in storage after it stops being live or finishes uploading, before its files are purged."
+    },
+    {
+      "key": "deploy.keepHistory",
+      "env": "DROPSHELF_DEPLOY_KEEP_HISTORY",
+      "type": "integer",
+      "default": 5,
+      "description": "How many versions that were once live each drop keeps besides the live one, as rollback targets. `0` keeps none."
+    },
+    {
+      "key": "deploy.keepDrafts",
+      "env": "DROPSHELF_DEPLOY_KEEP_DRAFTS",
+      "type": "integer",
+      "default": 5,
+      "description": "How many drafts, versions that were never live, each drop keeps, counted apart from `keepHistory`. `0` purges a draft once `supersededGracePeriod` has passed, which turns drafts off."
+    },
+    {
+      "key": "limits.maxDropsPerUser",
+      "env": "DROPSHELF_LIMITS_MAX_DROPS_PER_USER",
+      "type": "integer",
+      "default": 100,
+      "description": "The most live drops one member may own. `0` means no limit."
+    },
+    {
+      "key": "limits.maxLiveBytesPerUser",
+      "env": "DROPSHELF_LIMITS_MAX_LIVE_BYTES_PER_USER",
+      "type": "size",
+      "default": "0",
+      "description": "The most bytes one member's live versions may hold across their drops, uploads in progress included; kept versions and drafts do not count. `0` means no limit."
+    },
+    {
+      "key": "tokens.defaultTTL",
+      "env": "DROPSHELF_TOKENS_DEFAULT_TTL",
+      "type": "duration",
+      "default": "90d",
+      "description": "How long a personal access token lasts when its request names no lifetime. It must be positive and at most `tokens.maxTTL`."
+    },
+    {
+      "key": "tokens.maxTTL",
+      "env": "DROPSHELF_TOKENS_MAX_TTL",
+      "type": "duration",
+      "default": "365d",
+      "description": "The longest a personal access token or an OAuth sign-in may last. A request for longer is shortened to this, not refused."
+    },
+    {
+      "key": "retention.default",
+      "env": "DROPSHELF_RETENTION_DEFAULT",
+      "type": "duration",
+      "default": "30d",
+      "description": "How long a new drop lives before it expires, in whole days. It may not exceed `retention.maxCustom`."
+    },
+    {
+      "key": "retention.presets",
+      "env": "DROPSHELF_RETENTION_PRESETS",
+      "type": "list of durations",
+      "default": [
+        "1d",
+        "7d",
+        "30d"
+      ],
+      "description": "The lifetimes the dashboard offers as choices, in whole days, each at most `retention.maxCustom`."
+    },
+    {
+      "key": "retention.maxCustom",
+      "env": "DROPSHELF_RETENTION_MAX_CUSTOM",
+      "type": "duration",
+      "default": "365d",
+      "description": "The longest lifetime a member may choose, in whole days of at least `1d`."
+    },
+    {
+      "key": "retention.allowForever",
+      "env": "DROPSHELF_RETENTION_ALLOW_FOREVER",
+      "type": "boolean",
+      "default": true,
+      "description": "Whether a member may keep a drop Forever, so it never expires."
+    },
+    {
+      "key": "slugs.reserved",
+      "env": "DROPSHELF_SLUGS_RESERVED",
+      "type": "list of strings",
+      "default": [
+        "www",
+        "api",
+        "admin",
+        "mail",
+        "static",
+        "assets",
+        "docs",
+        "status",
+        "auth",
+        "login",
+        "logout",
+        "signin",
+        "sso",
+        "oauth",
+        "account",
+        "accounts",
+        "secure",
+        "security",
+        "password",
+        "mcp",
+        "cli",
+        "dropshelf",
+        "help",
+        "support",
+        "it",
+        "hr"
+      ],
+      "description": "Names no drop may take. A list here replaces the default rather than adding to it."
+    },
+    {
+      "key": "social.maxCommentBytes",
+      "env": "DROPSHELF_SOCIAL_MAX_COMMENT_BYTES",
+      "type": "integer",
+      "default": 4096,
+      "description": "The largest a comment may be, in bytes rather than characters, after surrounding space is trimmed. It must be positive."
+    },
+    {
+      "key": "visibility.allowPrivate",
+      "env": "DROPSHELF_VISIBILITY_ALLOW_PRIVATE",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether a drop may be made private. Turn it on only once every replica runs a release that knows private drops, because an older replica would open them to the drop's whole list."
+    },
+    {
+      "key": "profiles.maxAvatarBytes",
+      "env": "DROPSHELF_PROFILES_MAX_AVATAR_BYTES",
+      "type": "size",
+      "default": "2MB",
+      "description": "The largest profile picture a member may upload. It must be positive."
+    },
+    {
+      "key": "profiles.maxBioBytes",
+      "env": "DROPSHELF_PROFILES_MAX_BIO_BYTES",
+      "type": "integer",
+      "default": 1024,
+      "description": "The largest a member's bio may be, in bytes rather than characters, after surrounding space is trimmed. It must be positive."
+    },
+    {
+      "key": "platform.db.enabled",
+      "env": "DROPSHELF_PLATFORM_DB_ENABLED",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether every drop host serves `/_dropshelf/db/{collection}` and its change stream. While it is off those routes answer 404. The data lives in the instance's Postgres."
+    },
+    {
+      "key": "platform.db.maxCollectionsPerDrop",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_COLLECTIONS_PER_DROP",
+      "type": "integer",
+      "default": 50,
+      "description": "The most collections one drop may have."
+    },
+    {
+      "key": "platform.db.maxDocsPerDrop",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_DOCS_PER_DROP",
+      "type": "integer",
+      "default": 20000,
+      "description": "The most documents one drop may hold across its collections."
+    },
+    {
+      "key": "platform.db.maxDocsPerMemberPerDrop",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_DOCS_PER_MEMBER_PER_DROP",
+      "type": "integer",
+      "default": 5000,
+      "description": "The most documents one member may own in one drop. It may not exceed `platform.db.maxDocsPerDrop`."
+    },
+    {
+      "key": "platform.db.maxDocBytes",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_DOC_BYTES",
+      "type": "size",
+      "default": "64KB",
+      "description": "The largest one document may be, at most `1MB`."
+    },
+    {
+      "key": "platform.db.maxBytesPerDrop",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_BYTES_PER_DROP",
+      "type": "size",
+      "default": "64MB",
+      "description": "The most bytes of documents one drop may hold."
+    },
+    {
+      "key": "platform.db.maxImportBytes",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_IMPORT_BYTES",
+      "type": "size",
+      "default": "16MB",
+      "description": "The largest body one import through the API may send."
+    },
+    {
+      "key": "platform.db.writesPerMinutePerMember",
+      "env": "DROPSHELF_PLATFORM_DB_WRITES_PER_MINUTE_PER_MEMBER",
+      "type": "integer",
+      "default": 300,
+      "description": "How many document writes one member may make per minute."
+    },
+    {
+      "key": "platform.db.maxSubscribersPerDrop",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_SUBSCRIBERS_PER_DROP",
+      "type": "integer",
+      "default": 500,
+      "description": "The most change streams one drop may have open on one replica."
+    },
+    {
+      "key": "platform.db.maxSubscribersPerMember",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_SUBSCRIBERS_PER_MEMBER",
+      "type": "integer",
+      "default": 20,
+      "description": "The most change streams one member may have open in one drop on one replica."
+    },
+    {
+      "key": "platform.db.maxSubscribers",
+      "env": "DROPSHELF_PLATFORM_DB_MAX_SUBSCRIBERS",
+      "type": "integer",
+      "default": 5000,
+      "description": "The most change streams one replica holds open in all."
+    },
+    {
+      "key": "platform.db.heartbeat",
+      "env": "DROPSHELF_PLATFORM_DB_HEARTBEAT",
+      "type": "duration",
+      "default": "25s",
+      "description": "How often an idle change stream sends a keep-alive, so proxies do not close it. It must be between `5s` and `5m`."
+    },
+    {
+      "key": "platform.db.replayBufferBytes",
+      "env": "DROPSHELF_PLATFORM_DB_REPLAY_BUFFER_BYTES",
+      "type": "size",
+      "default": "32MB",
+      "description": "The memory one replica keeps of recent changes, so a stream that reconnects can catch up."
+    },
+    {
+      "key": "platform.db.subscriberQueue",
+      "env": "DROPSHELF_PLATFORM_DB_SUBSCRIBER_QUEUE",
+      "type": "integer",
+      "default": 256,
+      "description": "How many changes may wait for one slow stream before it is closed. It must be at least `16`, and times `platform.db.maxDocBytes` it may not exceed `64MB`."
+    },
+    {
+      "key": "platform.assets.enabled",
+      "env": "DROPSHELF_PLATFORM_ASSETS_ENABLED",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether every drop host serves `/_dropshelf/assets`. While it is off those routes answer 404."
+    },
+    {
+      "key": "platform.assets.maxFileBytes",
+      "env": "DROPSHELF_PLATFORM_ASSETS_MAX_FILE_BYTES",
+      "type": "size",
+      "default": "25MB",
+      "description": "The largest one asset may be. It may not exceed `platform.assets.maxBytesPerDrop`, and a proxy in front must accept request bodies this large."
+    },
+    {
+      "key": "platform.assets.maxBytesPerDrop",
+      "env": "DROPSHELF_PLATFORM_ASSETS_MAX_BYTES_PER_DROP",
+      "type": "size",
+      "default": "500MB",
+      "description": "The most bytes of assets one drop may hold."
+    },
+    {
+      "key": "platform.assets.writesPerMinutePerMember",
+      "env": "DROPSHELF_PLATFORM_ASSETS_WRITES_PER_MINUTE_PER_MEMBER",
+      "type": "integer",
+      "default": 30,
+      "description": "How many asset uploads and deletes, counted together, one member may make per minute."
+    },
+    {
+      "key": "connectors.enabled",
+      "env": "DROPSHELF_CONNECTORS_ENABLED",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether drops may run queries against sources an admin connects. While it is off a deploy with a queries file is refused and the query routes answer 404."
+    },
+    {
+      "key": "connectors.secrets",
+      "env": "DROPSHELF_CONNECTORS_SECRETS",
+      "type": "list of strings",
+      "default": [],
+      "secret": true,
+      "description": "The keys that seal the sources' credentials in the database, each at least 32 bytes; at least one is required when connectors are on. The first seals and every one opens; set them in the environment or a Secret, not the file."
+    },
+    {
+      "key": "connectors.cacheBytes",
+      "env": "DROPSHELF_CONNECTORS_CACHE_BYTES",
+      "type": "size",
+      "default": "64MB",
+      "description": "The memory each replica uses to cache query answers."
+    },
+    {
+      "key": "connectors.runsPerMinutePerDrop",
+      "env": "DROPSHELF_CONNECTORS_RUNS_PER_MINUTE_PER_DROP",
+      "type": "integer",
+      "default": 120,
+      "description": "How many queries one drop may run against its sources per minute on one replica. Answers served from the cache do not count."
+    },
+    {
+      "key": "connectors.defaults.cache",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_CACHE",
+      "type": "duration",
+      "default": "15m",
+      "description": "How long a query's answer is cached. It must be positive and at least `minCache`."
+    },
+    {
+      "key": "connectors.defaults.minCache",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_MIN_CACHE",
+      "type": "duration",
+      "default": "1m",
+      "description": "The shortest cache time a drop's query may ask for. It must be positive and may not exceed `cache`."
+    },
+    {
+      "key": "connectors.defaults.timeout",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_TIMEOUT",
+      "type": "duration",
+      "default": "30s",
+      "description": "How long one query may run, at most `5m`."
+    },
+    {
+      "key": "connectors.defaults.maxRows",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_MAX_ROWS",
+      "type": "integer",
+      "default": 10000,
+      "description": "The most rows one query may return, at most 100,000."
+    },
+    {
+      "key": "connectors.defaults.maxConcurrent",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_MAX_CONCURRENT",
+      "type": "integer",
+      "default": 4,
+      "description": "How many connections a source may open per replica, at most 32. They close after ten idle minutes."
+    },
+    {
+      "key": "connectors.defaults.maxBytes",
+      "env": "DROPSHELF_CONNECTORS_DEFAULTS_MAX_BYTES",
+      "type": "size",
+      "default": "5MB",
+      "description": "The largest answer one query may return, at most `50MB`."
+    },
+    {
+      "key": "cache.dir",
+      "env": "DROPSHELF_CACHE_DIR",
+      "type": "string",
+      "default": "/var/cache/dropshelf",
+      "description": "The directory the object cache keeps its files in, on a writable volume of its own. It is emptied at every startup and may not overlap `server.spoolDir` or `storage.fs.root`."
+    },
+    {
+      "key": "cache.maxBytes",
+      "env": "DROPSHELF_CACHE_MAX_BYTES",
+      "type": "size",
+      "default": "1GB",
+      "description": "The most disk the object cache may use. Size it below the volume behind `cache.dir`."
+    },
+    {
+      "key": "cache.maxObjectBytes",
+      "env": "DROPSHELF_CACHE_MAX_OBJECT_BYTES",
+      "type": "size",
+      "default": "64MB",
+      "description": "The largest object the cache keeps; a larger one streams from storage on every request. It may not exceed `cache.maxBytes`."
+    },
+    {
+      "key": "cache.manifestMaxBytes",
+      "env": "DROPSHELF_CACHE_MANIFEST_MAX_BYTES",
+      "type": "size",
+      "default": "40MB",
+      "description": "The memory the manifest cache may use, measured as the manifests' JSON. The parsed manifests take up to 1.6 times that, so allow for it in the container's memory limit."
+    },
+    {
+      "key": "reaper.interval",
+      "env": "DROPSHELF_REAPER_INTERVAL",
+      "type": "duration",
+      "default": "1m",
+      "description": "How often the reaper runs: it expires drops whose retention has passed, purges versions beyond the kept counts and fails deploys whose replica died."
+    },
+    {
+      "key": "log.level",
+      "env": "DROPSHELF_LOG_LEVEL",
+      "type": "string",
+      "default": "info",
+      "description": "The lowest level logged: `debug`, `info`, `warn` or `error`. Every change writes an event record at `info`, so `warn` or `error` turns that history off."
+    },
+    {
+      "key": "log.format",
+      "env": "DROPSHELF_LOG_FORMAT",
+      "type": "string",
+      "default": "json",
+      "description": "The log line format: `json` or `text`."
+    }
+  ]
+}

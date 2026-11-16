@@ -1,0 +1,681 @@
+{
+  "globalFlags": [
+    {
+      "name": "-d",
+      "value": true,
+      "usage": "the drop, by its slug, instead of the folder's link"
+    },
+    {
+      "name": "--instance",
+      "value": true,
+      "usage": "the instance's URL"
+    },
+    {
+      "name": "--json",
+      "value": false,
+      "usage": "print JSON"
+    }
+  ],
+  "commands": [
+    {
+      "name": "assets",
+      "summary": "a drop's uploaded assets",
+      "synopsis": "dropshelf assets [get <id> [-o PATH] | pull -o DIR | rm <id>... --yes]",
+      "flags": [],
+      "subcommands": [
+        {
+          "name": "assets get",
+          "synopsis": "dropshelf assets get",
+          "flags": [
+            {
+              "name": "-o",
+              "value": true,
+              "usage": "where to write it; <id>-<name> in this folder when omitted, - for stdout"
+            }
+          ]
+        },
+        {
+          "name": "assets pull",
+          "synopsis": "dropshelf assets pull",
+          "flags": [
+            {
+              "name": "-o",
+              "value": true,
+              "usage": "the folder to write into, outside the site's folder so a push does not publish it"
+            }
+          ]
+        },
+        {
+          "name": "assets rm",
+          "synopsis": "dropshelf assets rm",
+          "flags": [
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "really delete them"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "cat",
+      "summary": "a file of a version",
+      "synopsis": "dropshelf cat <path> [--version N]",
+      "flags": [
+        {
+          "name": "--version",
+          "value": true,
+          "usage": "the version; the live one when omitted"
+        }
+      ]
+    },
+    {
+      "name": "checkout",
+      "summary": "a kept version's files into an empty folder",
+      "synopsis": "dropshelf checkout <version> [dir]",
+      "flags": []
+    },
+    {
+      "name": "comments",
+      "summary": "a drop's feedback",
+      "synopsis": "dropshelf comments [--all] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]",
+      "flags": [
+        {
+          "name": "--all",
+          "value": false,
+          "usage": "every comment, conversation and resolved ones included, not only the open change requests"
+        }
+      ],
+      "subcommands": [
+        {
+          "name": "comments reply",
+          "synopsis": "dropshelf comments reply",
+          "flags": [
+            {
+              "name": "--resolve",
+              "value": false,
+              "usage": "also resolve it, when it is a change request"
+            }
+          ]
+        },
+        {
+          "name": "comments resolve",
+          "synopsis": "dropshelf comments resolve",
+          "flags": [
+            {
+              "name": "--reopen",
+              "value": false,
+              "usage": "reopen them instead"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "completion",
+      "summary": "a shell completion script",
+      "synopsis": "dropshelf completion bash|zsh|fish|powershell",
+      "flags": []
+    },
+    {
+      "name": "db",
+      "summary": "a drop's documents",
+      "synopsis": "dropshelf db [find|get|put|export|import|rm|wipe] ...",
+      "flags": [],
+      "subcommands": [
+        {
+          "name": "db find",
+          "synopsis": "dropshelf db find <coll> [--where 'f==v']... [--order-by F] [--desc] [--limit N | --all]",
+          "flags": [
+            {
+              "name": "--all",
+              "value": false,
+              "usage": "every matching document, page after page"
+            },
+            {
+              "name": "--desc",
+              "value": false,
+              "usage": "newest or largest first"
+            },
+            {
+              "name": "--limit",
+              "value": true,
+              "default": "50",
+              "usage": "how many documents; past 200, read page after page"
+            },
+            {
+              "name": "--order-by",
+              "value": true,
+              "usage": "a top-level field, rev, createdAt or updatedAt"
+            },
+            {
+              "name": "--where",
+              "value": true,
+              "usage": "field==value, or != > >= < <= (repeatable, at most 8)"
+            }
+          ]
+        },
+        {
+          "name": "db get",
+          "synopsis": "dropshelf db get <coll> <id>",
+          "flags": []
+        },
+        {
+          "name": "db put",
+          "synopsis": "dropshelf db put <coll> <id> [--rev N]",
+          "flags": [
+            {
+              "name": "--rev",
+              "value": true,
+              "usage": "write only if the document's rev is still this"
+            }
+          ]
+        },
+        {
+          "name": "db export",
+          "synopsis": "dropshelf db export <coll>",
+          "flags": [
+            {
+              "name": "--all",
+              "value": false,
+              "usage": "every collection, one file each"
+            },
+            {
+              "name": "-o",
+              "value": true,
+              "usage": "with --all, the folder to write into"
+            }
+          ]
+        },
+        {
+          "name": "db import",
+          "synopsis": "dropshelf db import <coll> FILE [--force] [--yes]",
+          "flags": [
+            {
+              "name": "--force",
+              "value": false,
+              "usage": "overwrite documents that changed since they were read"
+            },
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "apply without asking"
+            }
+          ]
+        },
+        {
+          "name": "db rm",
+          "synopsis": "dropshelf db rm <coll> <id>... | --from FILE [--force]",
+          "flags": [
+            {
+              "name": "--force",
+              "value": false,
+              "usage": "delete documents whose rev changed"
+            },
+            {
+              "name": "--from",
+              "value": true,
+              "usage": "a JSON Lines file whose lines name the documents (id and rev) to delete"
+            },
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "really delete them"
+            }
+          ]
+        },
+        {
+          "name": "db wipe",
+          "synopsis": "dropshelf db wipe <coll> --yes",
+          "flags": [
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "really delete every document"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "summary": "this folder against its base",
+      "synopsis": "dropshelf diff [path]",
+      "flags": []
+    },
+    {
+      "name": "get",
+      "summary": "one drop",
+      "synopsis": "dropshelf get [slug]",
+      "flags": []
+    },
+    {
+      "name": "guide",
+      "summary": "a type's guide",
+      "synopsis": "dropshelf guide [type]",
+      "flags": []
+    },
+    {
+      "name": "link",
+      "summary": "link this folder to a drop",
+      "synopsis": "dropshelf link <slug>",
+      "flags": [
+        {
+          "name": "--force",
+          "value": false,
+          "usage": "replace this folder's link, and with it its base"
+        }
+      ]
+    },
+    {
+      "name": "list",
+      "summary": "your drops",
+      "synopsis": "dropshelf list [--all] for every drop you may see",
+      "flags": [
+        {
+          "name": "--all",
+          "value": false,
+          "usage": "every drop you may see, not only yours"
+        }
+      ]
+    },
+    {
+      "name": "login",
+      "summary": "sign in to an instance",
+      "synopsis": "dropshelf login [instance] [--token]",
+      "flags": [
+        {
+          "name": "--skills",
+          "value": true,
+          "default": "ask",
+          "usage": "the dropshelf-cli skill for agents that lack it: ask, yes or no",
+          "choices": [
+            "ask",
+            "yes",
+            "no"
+          ]
+        },
+        {
+          "name": "--token",
+          "value": false,
+          "usage": "read a personal access token from stdin instead of signing in in a browser"
+        }
+      ]
+    },
+    {
+      "name": "logout",
+      "summary": "sign out of the instance",
+      "synopsis": "dropshelf logout",
+      "flags": []
+    },
+    {
+      "name": "ls",
+      "summary": "a version's files",
+      "synopsis": "dropshelf ls [--version N]",
+      "flags": [
+        {
+          "name": "--version",
+          "value": true,
+          "usage": "the version; the live one when omitted"
+        }
+      ]
+    },
+    {
+      "name": "open",
+      "summary": "open the drop, or a version's preview, in the browser",
+      "synopsis": "dropshelf open [--version N]",
+      "flags": [
+        {
+          "name": "--version",
+          "value": true,
+          "usage": "a version's preview instead of the drop's address"
+        }
+      ]
+    },
+    {
+      "name": "publish",
+      "summary": "make a version live",
+      "synopsis": "dropshelf publish [version] [--force]; no version is this folder's last push",
+      "flags": [
+        {
+          "name": "--force",
+          "value": false,
+          "usage": "publish even though something was published since, replacing it"
+        }
+      ]
+    },
+    {
+      "name": "pull",
+      "summary": "bring what was published into the folder",
+      "synopsis": "dropshelf pull [dir] [--theirs PATH]... [--mine PATH]...",
+      "flags": [
+        {
+          "name": "--mine",
+          "value": true,
+          "usage": "keep the folder's file at this path (repeatable)"
+        },
+        {
+          "name": "--theirs",
+          "value": true,
+          "usage": "take the live file at this path (repeatable)"
+        }
+      ]
+    },
+    {
+      "name": "push",
+      "summary": "save the folder as a version",
+      "synopsis": "dropshelf push [dir] [--note TEXT] [--publish | --draft] [--dry-run]",
+      "flags": [
+        {
+          "name": "--draft",
+          "value": false,
+          "usage": "on a first push, make a draft instead of going live"
+        },
+        {
+          "name": "--dry-run",
+          "value": false,
+          "usage": "list what would be sent and what is left out, and send nothing"
+        },
+        {
+          "name": "--name",
+          "value": true,
+          "usage": "a new drop's name"
+        },
+        {
+          "name": "--note",
+          "value": true,
+          "usage": "one line on what this version changes"
+        },
+        {
+          "name": "--publish",
+          "value": false,
+          "usage": "go live when made, if nothing was published since the folder's base"
+        },
+        {
+          "name": "--resolve",
+          "value": true,
+          "usage": "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live"
+        },
+        {
+          "name": "--retention",
+          "value": true,
+          "usage": "a new drop's retention: 1d to 365d, or forever"
+        },
+        {
+          "name": "--slug",
+          "value": true,
+          "usage": "a new drop's address"
+        },
+        {
+          "name": "--type",
+          "value": true,
+          "usage": "a new drop's type, such as site"
+        },
+        {
+          "name": "--visibility",
+          "value": true,
+          "usage": "a new drop's visibility: public, restricted or private",
+          "choices": [
+            "public",
+            "restricted",
+            "private"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "rename",
+      "summary": "change the drop's address",
+      "synopsis": "dropshelf rename <new-slug>",
+      "flags": []
+    },
+    {
+      "name": "rm",
+      "summary": "delete a drop",
+      "synopsis": "dropshelf rm <slug> --yes",
+      "flags": [
+        {
+          "name": "--yes",
+          "value": false,
+          "usage": "really delete it"
+        }
+      ]
+    },
+    {
+      "name": "set",
+      "summary": "change the drop",
+      "synopsis": "dropshelf set [--name N] [--description D] [--retention R]; who can open it is share",
+      "flags": [
+        {
+          "name": "--description",
+          "value": true,
+          "usage": "the drop's description"
+        },
+        {
+          "name": "--name",
+          "value": true,
+          "usage": "the drop's name"
+        },
+        {
+          "name": "--retention",
+          "value": true,
+          "usage": "1d to 365d, or forever"
+        },
+        {
+          "name": "--visibility",
+          "value": true,
+          "usage": "moved: dropshelf share --visibility sets who can open the drop",
+          "choices": [
+            "public",
+            "restricted",
+            "private"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "share",
+      "summary": "who can open the drop",
+      "synopsis": "dropshelf share [addresses...] [--can view|edit] [--remove addresses] [--visibility V]",
+      "flags": [
+        {
+          "name": "--can",
+          "value": true,
+          "usage": "view or edit, for the addresses given: edit on a public drop, view otherwise",
+          "choices": [
+            "view",
+            "edit"
+          ]
+        },
+        {
+          "name": "--remove",
+          "value": true,
+          "usage": "stop sharing with these addresses (repeatable, or comma-separated)"
+        },
+        {
+          "name": "--visibility",
+          "value": true,
+          "usage": "who can open it: private, restricted or public",
+          "choices": [
+            "public",
+            "restricted",
+            "private"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "skills",
+      "summary": "the dropshelf-cli skill for your agents",
+      "synopsis": "dropshelf skills [status | install | upgrade | show | remove] [--agent ids] [--yes]",
+      "flags": [],
+      "subcommands": [
+        {
+          "name": "skills status",
+          "synopsis": "dropshelf skills status",
+          "flags": []
+        },
+        {
+          "name": "skills install",
+          "synopsis": "dropshelf skills install",
+          "flags": [
+            {
+              "name": "--agent",
+              "value": true,
+              "usage": "only these agents, comma-separated: claude-code, codex, cursor, opencode",
+              "choices": [
+                "claude-code",
+                "codex",
+                "cursor",
+                "opencode"
+              ]
+            },
+            {
+              "name": "--force",
+              "value": false,
+              "usage": "also replace a copy that was edited, that a newer CLI wrote, or that is not this CLI's"
+            },
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "do it without asking"
+            }
+          ]
+        },
+        {
+          "name": "skills upgrade",
+          "synopsis": "dropshelf skills upgrade",
+          "flags": []
+        },
+        {
+          "name": "skills show",
+          "synopsis": "dropshelf skills show",
+          "flags": []
+        },
+        {
+          "name": "skills remove",
+          "synopsis": "dropshelf skills remove",
+          "flags": [
+            {
+              "name": "--agent",
+              "value": true,
+              "usage": "only these agents, comma-separated: claude-code, codex, cursor, opencode",
+              "choices": [
+                "claude-code",
+                "codex",
+                "cursor",
+                "opencode"
+              ]
+            },
+            {
+              "name": "--yes",
+              "value": false,
+              "usage": "do it without asking"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "status",
+      "summary": "what this folder changed, and what was published since",
+      "synopsis": "dropshelf status",
+      "flags": []
+    },
+    {
+      "name": "types",
+      "summary": "the instance's drop types",
+      "synopsis": "dropshelf types",
+      "flags": []
+    },
+    {
+      "name": "unlink",
+      "summary": "remove this folder's link",
+      "synopsis": "dropshelf unlink",
+      "flags": []
+    },
+    {
+      "name": "upgrade",
+      "summary": "install the newest release of the instance's line",
+      "synopsis": "dropshelf upgrade [--to vX.Y.Z | --latest] [--check] [--yes]",
+      "flags": [
+        {
+          "name": "--check",
+          "value": false,
+          "usage": "only say whether another version would be installed; exits 1 when one would"
+        },
+        {
+          "name": "--latest",
+          "value": false,
+          "usage": "the newest release instead of the newest in the instance's line"
+        },
+        {
+          "name": "--to",
+          "value": true,
+          "usage": "a released version to install instead of the instance's"
+        },
+        {
+          "name": "--yes",
+          "value": false,
+          "usage": "install an older version without asking"
+        }
+      ]
+    },
+    {
+      "name": "version",
+      "summary": "the CLI's version and the instance's",
+      "synopsis": "dropshelf version (--version prints the CLI's alone)",
+      "flags": []
+    },
+    {
+      "name": "versions",
+      "summary": "the drop's versions, newest first",
+      "synopsis": "dropshelf versions",
+      "flags": []
+    },
+    {
+      "name": "whoami",
+      "summary": "the member and instance you are signed in as",
+      "synopsis": "dropshelf whoami",
+      "flags": []
+    }
+  ],
+  "exitCodes": [
+    {
+      "code": 0,
+      "name": "",
+      "meaning": "Done."
+    },
+    {
+      "code": 1,
+      "name": "failure",
+      "meaning": "Anything else that went wrong."
+    },
+    {
+      "code": 2,
+      "name": "usage",
+      "meaning": "The command line is wrong, such as a missing argument or a delete without --yes."
+    },
+    {
+      "code": 3,
+      "name": "sign_in",
+      "meaning": "Not signed in, or the instance refused the sign-in."
+    },
+    {
+      "code": 4,
+      "name": "conflict",
+      "meaning": "Someone published first: pull, then push again."
+    },
+    {
+      "code": 5,
+      "name": "limit",
+      "meaning": "A size or storage limit stopped it."
+    },
+    {
+      "code": 6,
+      "name": "feature_off",
+      "meaning": "The instance has that feature turned off."
+    }
+  ]
+}

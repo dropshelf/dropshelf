@@ -108,7 +108,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check docs-check client-types client-types-check chart-lint chart-install \
+.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check docs-check chart-docs chart-docs-check config-docs config-docs-check cli-docs cli-docs-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -297,6 +297,36 @@ chart-lint:
 	helm lint --quiet charts/dropshelf
 	$(GO) test -tags chart ./charts/ -count=1
 	./scripts/chart-refusals.sh
+	@for f in charts/dropshelf/examples/*.yaml; do \
+		helm template dropshelf charts/dropshelf -f "$$f" >/dev/null || { echo "chart-lint: $$f does not render" >&2; exit 1; }; \
+	done
+
+# The chart's reference for the documentation site, api/chart.json, and the values.schema.json Helm
+# validates every install against, both from the "# --" comments in values.yaml (see
+# internal/chartdoc). A key without a description fails it and is named.
+chart-docs:
+	$(GO) run ./internal/chartdoc/chartgen -schema charts/dropshelf/values.schema.json > api/chart.json
+
+# The drift gate for the two files above, like openapi-check.
+chart-docs-check: chart-docs
+	git diff --exit-code -- api/chart.json charts/dropshelf/values.schema.json
+
+# The configuration reference for the documentation site: every key with its environment variable,
+# type, default and description, read from the Config struct, Default(), Validate, Redacted and each
+# field's doc comment. A key without a doc comment fails it and is named.
+config-docs:
+	$(GO) run ./internal/config/configgen > api/config.json
+
+config-docs-check: config-docs
+	git diff --exit-code -- api/config.json
+
+# The CLI reference for the documentation site: every command, subcommand and flag, from the CLI's own
+# command table and flag sets, as the completion scripts read them.
+cli-docs:
+	$(GO) run ./internal/cli/cligen > api/cli.json
+
+cli-docs-check: cli-docs
+	git diff --exit-code -- api/cli.json
 
 # The kind cluster make chart-install installs into. CI's helm/kind-action creates it under this
 # name; kind create cluster --name dropshelf is the same cluster on a laptop.

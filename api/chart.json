@@ -1,0 +1,399 @@
+{
+  "chart": {
+    "name": "dropshelf",
+    "description": "Internal static site hosting for one organisation. Drop a folder, get a URL behind the organisation login, let it expire.",
+    "kubeVersion": ">=1.29.0-0"
+  },
+  "sections": [
+    {
+      "key": "image"
+    },
+    {
+      "key": "secrets"
+    },
+    {
+      "key": "volumes"
+    },
+    {
+      "key": "volumes.spool"
+    },
+    {
+      "key": "volumes.cache"
+    },
+    {
+      "key": "ingress"
+    },
+    {
+      "key": "ingress.nginx"
+    },
+    {
+      "key": "ingress.tls"
+    },
+    {
+      "key": "ingress.tls.certManager"
+    },
+    {
+      "key": "ingress.tls.certManager.issuerRef"
+    },
+    {
+      "key": "serviceAccount"
+    },
+    {
+      "key": "autoscaling"
+    },
+    {
+      "key": "podDisruptionBudget"
+    },
+    {
+      "key": "metrics"
+    },
+    {
+      "key": "metrics.serviceMonitor"
+    },
+    {
+      "key": "migrations"
+    },
+    {
+      "key": "demo"
+    }
+  ],
+  "values": [
+    {
+      "key": "image.repository",
+      "type": "string",
+      "default": "ghcr.io/dropshelf/dropshelf",
+      "description": "The container image, without a tag."
+    },
+    {
+      "key": "image.tag",
+      "type": "string",
+      "default": "",
+      "description": "The image tag. Empty means the chart's appVersion, the release it was packaged with. Floating tags (latest, dev, edge, stable, main, master, nightly) are refused at render time."
+    },
+    {
+      "key": "image.digest",
+      "type": "string",
+      "default": "",
+      "description": "An image digest, `sha256:...`. Pins harder than a tag and wins over it when set."
+    },
+    {
+      "key": "image.pullPolicy",
+      "type": "string",
+      "default": "IfNotPresent",
+      "description": "The pull policy for the server, migration and demo containers."
+    },
+    {
+      "key": "replicaCount",
+      "type": "integer",
+      "default": 2,
+      "description": "How many server pods run, behind a RollingUpdate. Ignored when autoscaling is on."
+    },
+    {
+      "key": "config",
+      "type": "object",
+      "default": {
+        "auth": {
+          "admins": {
+            "emails": [
+              "you@example.com"
+            ]
+          },
+          "oidc": {
+            "assumeEmailVerified": false,
+            "clientId": "your-client-id",
+            "issuer": "https://your-tenant.eu.auth0.com/",
+            "requireVerifiedEmail": true
+          },
+          "provider": "oidc"
+        },
+        "cache": {
+          "maxBytes": "8GB"
+        },
+        "database": {
+          "autoMigrate": true,
+          "driver": "postgres",
+          "url": "${DROPSHELF_DATABASE_URL}"
+        },
+        "log": {
+          "format": "json",
+          "level": "info"
+        },
+        "server": {
+          "baseDomain": "drop.example.com",
+          "publicBaseURL": "https://drop.example.com",
+          "timeouts": {
+            "shutdown": "50s"
+          },
+          "trustedProxies": [
+            "10.0.0.0/8"
+          ]
+        },
+        "storage": {
+          "driver": "s3",
+          "s3": {
+            "bucket": "dropshelf",
+            "region": "eu-north-1"
+          }
+        }
+      },
+      "description": "The server's configuration file, rendered as it is into a ConfigMap as `config.yaml`. Every key is in the configuration reference. Secrets never go here: they come from `secrets.existingSecret`."
+    },
+    {
+      "key": "secrets.existingSecret",
+      "type": "string",
+      "default": "dropshelf-secrets",
+      "description": "The Secret, created outside the chart, whose every key becomes an environment variable: the database URL, the OIDC client secret, the session secrets and any other secret setting. Empty renders no `envFrom`. After rotating a value, run `kubectl rollout restart deployment/dropshelf`."
+    },
+    {
+      "key": "volumes.spool.sizeLimit",
+      "type": "string",
+      "default": "2Gi",
+      "description": "The size limit of the spool emptyDir, `server.spoolDir`, where uploads wait until they are stored. Emptied at every startup."
+    },
+    {
+      "key": "volumes.cache.sizeLimit",
+      "type": "string",
+      "default": "10Gi",
+      "description": "The size limit of the object cache emptyDir, `cache.dir`, refilled from the bucket by use. Keep it above `config.cache.maxBytes`."
+    },
+    {
+      "key": "ingress.enabled",
+      "type": "boolean",
+      "default": true,
+      "description": "Render an Ingress for the dashboard address and the wildcard drop address."
+    },
+    {
+      "key": "ingress.className",
+      "type": "string",
+      "default": "",
+      "description": "The IngressClass. `nginx` also sets the body size and timeouts from `ingress.nginx`."
+    },
+    {
+      "key": "ingress.annotations",
+      "type": "object",
+      "default": {},
+      "description": "Annotations added to the Ingress. With className `nginx`, the proxy body size and timeout annotations come from `ingress.nginx` instead. `cert-manager.io/cluster-issuer`, `cert-manager.io/issuer` and `kubernetes.io/tls-acme` fail the render."
+    },
+    {
+      "key": "ingress.nginx.proxyBodySize",
+      "type": "string",
+      "default": "110m",
+      "description": "The largest request body nginx accepts. Must exceed `config.deploy.maxZipBytes`, 100 MiB by default. Applied only when className is `nginx`."
+    },
+    {
+      "key": "ingress.nginx.proxyReadTimeout",
+      "type": "string",
+      "default": "900",
+      "description": "Seconds nginx waits to read from the server. Must cover `config.server.timeouts.upload`, 15 minutes by default."
+    },
+    {
+      "key": "ingress.nginx.proxySendTimeout",
+      "type": "string",
+      "default": "900",
+      "description": "Seconds nginx waits to send to the server. Must cover `config.server.timeouts.upload`."
+    },
+    {
+      "key": "ingress.tls.certManager.enabled",
+      "type": "boolean",
+      "default": true,
+      "description": "Render a cert-manager Certificate for the wildcard, requested through DNS-01, into the Secret `dropshelf-tls`."
+    },
+    {
+      "key": "ingress.tls.certManager.issuerRef.name",
+      "type": "string",
+      "default": "letsencrypt-dns",
+      "description": "The issuer that signs the certificate. It must solve DNS-01: a wildcard cannot be issued through HTTP-01."
+    },
+    {
+      "key": "ingress.tls.certManager.issuerRef.kind",
+      "type": "string",
+      "default": "ClusterIssuer",
+      "description": "`ClusterIssuer` or `Issuer`."
+    },
+    {
+      "key": "ingress.tls.existingSecret",
+      "type": "string",
+      "default": "",
+      "description": "A Secret holding your own wildcard certificate. Set, it wins over `certManager.enabled` and no Certificate is rendered."
+    },
+    {
+      "key": "serviceAccount.create",
+      "type": "boolean",
+      "default": true,
+      "description": "Create the ServiceAccount the pods run as."
+    },
+    {
+      "key": "serviceAccount.annotations",
+      "type": "object",
+      "default": {},
+      "description": "Annotations on the ServiceAccount, for the pods' cloud identity: `eks.amazonaws.com/role-arn` for IRSA, `iam.gke.io/gcp-service-account` for GKE Workload Identity, `azure.workload.identity/client-id` for AKS Workload Identity."
+    },
+    {
+      "key": "podLabels",
+      "type": "object",
+      "default": {},
+      "description": "Extra labels on the pods. AKS Workload Identity needs `azure.workload.identity/use: \"true\"` here."
+    },
+    {
+      "key": "resources",
+      "type": "object",
+      "default": {
+        "limits": {
+          "memory": "512Mi"
+        },
+        "requests": {
+          "cpu": "250m",
+          "ephemeral-storage": "12Gi",
+          "memory": "256Mi"
+        }
+      },
+      "description": "The server container's requests and limits. Keep `requests.ephemeral-storage` at the sum of the two `volumes` size limits. Only memory is limited, so deploys are never CPU-throttled."
+    },
+    {
+      "key": "terminationGracePeriodSeconds",
+      "type": "integer",
+      "default": 60,
+      "description": "Seconds Kubernetes waits after SIGTERM. Must exceed `config.server.timeouts.shutdown`, the time an in-flight deploy gets before it is cancelled."
+    },
+    {
+      "key": "autoscaling.enabled",
+      "type": "boolean",
+      "default": false,
+      "description": "Render a HorizontalPodAutoscaler instead of a fixed `replicaCount`."
+    },
+    {
+      "key": "autoscaling.minReplicas",
+      "type": "integer",
+      "default": 2,
+      "description": "The fewest pods the autoscaler keeps."
+    },
+    {
+      "key": "autoscaling.maxReplicas",
+      "type": "integer",
+      "default": 6,
+      "description": "The most pods the autoscaler runs."
+    },
+    {
+      "key": "autoscaling.targetCPUUtilizationPercentage",
+      "type": "integer",
+      "default": 70,
+      "description": "The average CPU use, in percent of the request, the autoscaler aims for. CPU is its only signal."
+    },
+    {
+      "key": "podDisruptionBudget.enabled",
+      "type": "boolean",
+      "default": true,
+      "description": "Render a PodDisruptionBudget, so node drains keep a pod serving."
+    },
+    {
+      "key": "podDisruptionBudget.minAvailable",
+      "type": "integer or string",
+      "default": 1,
+      "description": "Pods that must stay up during a voluntary disruption, as a count or a percentage."
+    },
+    {
+      "key": "nodeSelector",
+      "type": "object",
+      "default": {},
+      "description": "Node labels the pods must run on."
+    },
+    {
+      "key": "tolerations",
+      "type": "array",
+      "default": [],
+      "description": "Tolerations for the pods."
+    },
+    {
+      "key": "affinity",
+      "type": "object",
+      "default": {},
+      "description": "Affinity rules for the pods."
+    },
+    {
+      "key": "topologySpreadConstraints",
+      "type": "array",
+      "default": [],
+      "description": "Topology spread constraints for the pods."
+    },
+    {
+      "key": "metrics.serviceMonitor.enabled",
+      "type": "boolean",
+      "default": false,
+      "description": "Render a ServiceMonitor for prometheus-operator. It adds a metrics port to the Service. Without it, the pods' `prometheus.io` annotations serve a Prometheus that discovers pods itself."
+    },
+    {
+      "key": "metrics.serviceMonitor.labels",
+      "type": "object",
+      "default": {},
+      "description": "Labels on the ServiceMonitor, such as the one your Prometheus selects on."
+    },
+    {
+      "key": "metrics.serviceMonitor.interval",
+      "type": "string",
+      "default": "30s",
+      "description": "How often Prometheus scrapes `/metrics`."
+    },
+    {
+      "key": "migrations.mode",
+      "type": "string",
+      "default": "startup",
+      "description": "`startup`: every replica migrates the database at startup, under an advisory lock. `job`: `dropshelf-server migrate` runs as a pre-install and pre-upgrade hook, and the servers do not migrate, so schema changes stay out of the serving path."
+    },
+    {
+      "key": "demo.install",
+      "type": "boolean",
+      "default": false,
+      "description": "Install two public demo drops, kept forever, on the first install: a welcome page and, with `config.platform.db.enabled`, a live all-hands Q&A board. Needs an object store, not `fs`."
+    },
+    {
+      "key": "demo.warehouseURL",
+      "type": "string",
+      "default": "",
+      "description": "A Postgres URL without its password, for the demo sales dashboard when `config.connectors.enabled` is true. The password is `DROPSHELF_CONNECTOR_DEMO` in `secrets.existingSecret`. Empty skips that demo."
+    }
+  ],
+  "examples": [
+    {
+      "file": "minimal.yaml",
+      "title": "The values every install sets",
+      "description": "Your two addresses, your bucket, your identity provider and the first admin. The chart's defaults cover the rest: two replicas, an Ingress, and a wildcard certificate from a cert-manager ClusterIssuer named letsencrypt-dns that solves DNS-01. Create the Secret dropshelf-secrets first, with DROPSHELF_DATABASE_URL, DROPSHELF_AUTH_OIDC_CLIENT_SECRET and DROPSHELF_AUTH_SESSION_SECRETS.",
+      "values": "# The values every install sets.\n# Your two addresses, your bucket, your identity provider and the first admin. The chart's defaults\n# cover the rest: two replicas, an Ingress, and a wildcard certificate from a cert-manager\n# ClusterIssuer named letsencrypt-dns that solves DNS-01. Create the Secret dropshelf-secrets first,\n# with DROPSHELF_DATABASE_URL, DROPSHELF_AUTH_OIDC_CLIENT_SECRET and DROPSHELF_AUTH_SESSION_SECRETS.\nconfig:\n  server:\n    baseDomain: drop.example.com\n    publicBaseURL: https://drop.example.com\n    trustedProxies: [\"10.0.0.0/8\"]\n  storage:\n    driver: s3\n    s3:\n      bucket: example-dropshelf\n      region: eu-north-1\n  auth:\n    provider: oidc\n    oidc:\n      issuer: https://example.eu.auth0.com/\n      clientId: <client-id>\n    admins:\n      emails: [admin@example.com]\n"
+    },
+    {
+      "file": "aks.yaml",
+      "title": "Azure Kubernetes Service with Workload Identity",
+      "description": "The pods reach the Blob container as a user-assigned managed identity with a federated credential for the ServiceAccount dropshelf. Give the identity Storage Blob Data Contributor on the container.",
+      "values": "# Azure Kubernetes Service with Workload Identity.\n# The pods reach the Blob container as a user-assigned managed identity with a federated credential\n# for the ServiceAccount dropshelf. Give the identity Storage Blob Data Contributor on the container.\nserviceAccount:\n  annotations:\n    azure.workload.identity/client-id: <client-id>\npodLabels:\n  azure.workload.identity/use: \"true\"\nconfig:\n  storage:\n    driver: azure\n    azure:\n      account: exampledropshelf\n      container: drops\n"
+    },
+    {
+      "file": "all-features.yaml",
+      "title": "Every optional feature on",
+      "description": "Drop data with live sync, file uploads from a drop's visitors, and connectors to company databases. Add DROPSHELF_CONNECTORS_SECRETS to the Secret, at least 32 bytes, and let the pods reach the databases admins connect. Uploads wait on the spool volume before they are stored, so it grows with them.",
+      "values": "# Every optional feature on.\n# Drop data with live sync, file uploads from a drop's visitors, and connectors to company\n# databases. Add DROPSHELF_CONNECTORS_SECRETS to the Secret, at least 32 bytes, and let the pods reach\n# the databases admins connect. Uploads wait on the spool volume before they are stored, so it grows\n# with them.\nconfig:\n  platform:\n    db:\n      enabled: true\n    assets:\n      enabled: true\n      maxFileBytes: 25MB\n      maxBytesPerDrop: 500MB\n  connectors:\n    enabled: true\nvolumes:\n  spool:\n    sizeLimit: 4Gi\nresources:\n  requests:\n    cpu: 250m\n    memory: 256Mi\n    ephemeral-storage: 14Gi\n  limits:\n    memory: 512Mi\n"
+    },
+    {
+      "file": "aws-eks.yaml",
+      "title": "Amazon EKS with IRSA",
+      "description": "The pods reach the S3 bucket as an IAM role, through IAM Roles for Service Accounts, so no access key is stored. The role needs s3:ListBucket on the bucket and s3:GetObject, s3:PutObject and s3:DeleteObject on its objects.",
+      "values": "# Amazon EKS with IRSA.\n# The pods reach the S3 bucket as an IAM role, through IAM Roles for Service Accounts, so no access\n# key is stored. The role needs s3:ListBucket on the bucket and s3:GetObject, s3:PutObject and\n# s3:DeleteObject on its objects.\nserviceAccount:\n  annotations:\n    eks.amazonaws.com/role-arn: arn:aws:iam::<account-id>:role/dropshelf\nconfig:\n  storage:\n    driver: s3\n    s3:\n      bucket: example-dropshelf\n      region: eu-north-1\n"
+    },
+    {
+      "file": "existing-certificate.yaml",
+      "title": "Your own wildcard certificate",
+      "description": "Use a certificate from your own PKI instead of cert-manager. The Secret must be of type kubernetes.io/tls and cover drop.example.com and *.drop.example.com. With existingSecret set, the chart renders no Certificate.",
+      "values": "# Your own wildcard certificate.\n# Use a certificate from your own PKI instead of cert-manager. The Secret must be of type\n# kubernetes.io/tls and cover drop.example.com and *.drop.example.com. With existingSecret set, the\n# chart renders no Certificate.\ningress:\n  className: nginx\n  tls:\n    existingSecret: drop-example-com-wildcard\n"
+    },
+    {
+      "file": "gke.yaml",
+      "title": "Google Kubernetes Engine with Workload Identity",
+      "description": "The pods reach the Cloud Storage bucket as a Google service account. Allow the Kubernetes ServiceAccount dropshelf to act as it (roles/iam.workloadIdentityUser), and grant it roles/storage.objectAdmin on the bucket.",
+      "values": "# Google Kubernetes Engine with Workload Identity.\n# The pods reach the Cloud Storage bucket as a Google service account. Allow the Kubernetes\n# ServiceAccount dropshelf to act as it (roles/iam.workloadIdentityUser), and grant it\n# roles/storage.objectAdmin on the bucket.\nserviceAccount:\n  annotations:\n    iam.gke.io/gcp-service-account: dropshelf@<project>.iam.gserviceaccount.com\nconfig:\n  storage:\n    driver: gcs\n    gcs:\n      bucket: example-dropshelf\n"
+    },
+    {
+      "file": "production.yaml",
+      "title": "A larger production install",
+      "description": "Migrations run once per upgrade as a hook Job instead of in every starting pod, an autoscaler replaces the fixed replica count, and prometheus-operator scrapes the metrics. Pods spread across zones, so losing one zone keeps the service up.",
+      "values": "# A larger production install.\n# Migrations run once per upgrade as a hook Job instead of in every starting pod, an autoscaler\n# replaces the fixed replica count, and prometheus-operator scrapes the metrics. Pods spread across\n# zones, so losing one zone keeps the service up.\nmigrations:\n  mode: job\nautoscaling:\n  enabled: true\n  minReplicas: 3\n  maxReplicas: 10\nmetrics:\n  serviceMonitor:\n    enabled: true\n    labels:\n      release: prometheus\ntopologySpreadConstraints:\n  - maxSkew: 1\n    topologyKey: topology.kubernetes.io/zone\n    whenUnsatisfiable: ScheduleAnyway\n    labelSelector:\n      matchLabels:\n        app.kubernetes.io/name: dropshelf\n"
+    }
+  ]
+}

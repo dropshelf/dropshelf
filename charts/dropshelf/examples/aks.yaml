@@ -1,0 +1,14 @@
+# Azure Kubernetes Service with Workload Identity.
+# The pods reach the Blob container as a user-assigned managed identity with a federated credential
+# for the ServiceAccount dropshelf. Give the identity Storage Blob Data Contributor on the container.
+serviceAccount:
+  annotations:
+    azure.workload.identity/client-id: <client-id>
+podLabels:
+  azure.workload.identity/use: "true"
+config:
+  storage:
+    driver: azure
+    azure:
+      account: exampledropshelf
+      container: drops

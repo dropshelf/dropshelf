@@ -70,6 +70,16 @@ jobs:
         run: make client-types-check
       - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
         run: make chart-lint
+      # Regenerates api/chart.json and the chart's values.schema.json from the comments in values.yaml
+      # and fails if either checked-in copy moved.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make chart-docs-check
+      # Regenerates api/config.json and api/cli.json, the configuration and CLI references the
+      # documentation renders, and fails if either checked-in copy moved.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make config-docs-check
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make cli-docs-check
       # The documentation pages the docs site renders: front matter and the writing rules.
       - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
         run: make docs-check
