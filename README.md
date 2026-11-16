@@ -57,8 +57,8 @@ make compose-up
 Open <http://drop.localhost:8080> and drop the folder `test/fixtures/site` onto the drop zone. The
 stack comes with demo drops, among them a live all-hands Q&A board at
 <http://demo-all-hands.drop.localhost:8080>. This stack runs without sign-in; `make compose-dex`
-runs the same thing behind a real OIDC login. [Running locally](docs/running-locally.md) has both
-stacks, the demo accounts and what to do if `*.localhost` does not resolve.
+runs the same thing behind a real OIDC login. The [Quickstart](https://dropshelf.ai/docs/get-started/quickstart)
+has both stacks, the demo accounts and what to do if `*.localhost` does not resolve.
 
 To run it for real, install the Helm chart:
 
@@ -67,8 +67,9 @@ helm install dropshelf oci://ghcr.io/dropshelf/charts/dropshelf --version <versi
   -n dropshelf --create-namespace -f values.yaml
 ```
 
-[Deploying dropshelf](docs/deployment.md) covers the identity provider, the bucket, every
-configuration key and a single-host setup without Kubernetes.
+[Self-host](https://dropshelf.ai/docs/self-host) covers the identity provider, the bucket, a
+single-host setup without Kubernetes, upgrades and backups. Every configuration key and chart value
+is in the [reference](https://dropshelf.ai/docs/reference).
 
 ## Connect your agent
 
@@ -122,13 +123,17 @@ a server of their own (a drop is files, plus the data and connector APIs the pla
 
 | | |
 | --- | --- |
-| [Using dropshelf](docs/user-guide.md) | Publishing, versions, comments, sharing, tokens, admin. |
-| [Deploying dropshelf](docs/deployment.md) | Kubernetes, Helm, OIDC, storage, configuration reference, upgrades. |
-| [Runbook](docs/runbook.md) | Operating an instance and fixing what goes wrong. |
-| [Architecture](docs/architecture.md) | How deploys, caches, hosts, cookies and the reaper work. |
-| [Security](SECURITY.md) | The threat model, the defences, accepted risks and how to report a vulnerability. |
-| [Versioning](docs/versioning.md) | What each kind of release promises. |
-| [Docs site](https://dropshelf.ai/docs) | The CLI, the REST API and every MCP tool. |
+The documentation lives at [dropshelf.ai/docs](https://dropshelf.ai/docs). Its pages are written in
+this repository, under [`docs/`](docs/), so a change and the page that describes it land together.
+
+| | |
+| --- | --- |
+| [Get started](https://dropshelf.ai/docs) | The quickstart, concepts, publishing, sharing, comments and tokens. |
+| [Agents and automation](https://dropshelf.ai/docs/agents/connect) | Connecting an agent, the dropshelf CLI, publishing from CI, building on the drop platform. |
+| [Self-host](https://dropshelf.ai/docs/self-host) | Installing, configuring, upgrading, backing up and troubleshooting an instance. |
+| [Reference](https://dropshelf.ai/docs/reference) | Every configuration key, chart value, CLI command, REST route and MCP tool, generated from the code. |
+| [Security](SECURITY.md) | How to report a vulnerability. The [security model](https://dropshelf.ai/docs/reference/project/security) explains the defences. |
+| [Releases](docs/versioning.md) | What each kind of release promises, and how releases are made. |
 
 ## Contributing
 

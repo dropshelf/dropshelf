@@ -468,7 +468,7 @@ func TestDefaultDatabaseIsPostgresWithNoURL(t *testing.T) {
 // A configuration that names SQLite, by driver or by a file: URL under any driver, is refused with
 // a message that says what to do; one that names no database at all is told the URL is required.
 func TestValidateRefusesSQLiteByName(t *testing.T) {
-	const gone = "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md"
+	const gone = "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements"
 
 	c := valid()
 	c.Database.Driver = "sqlite"
@@ -499,7 +499,7 @@ func TestParseRefusesSQLiteFromAFile(t *testing.T) {
 		"url only": "database: { url: \"file:/data/dropshelf.db\" }\n",
 	} {
 		_, err := Parse([]byte(head+db), noEnv)
-		require.ErrorContains(t, err, "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md", name)
+		require.ErrorContains(t, err, "database.driver sqlite is no longer supported; dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements", name)
 		require.Len(t, err.(*ValidationErrors).Problems, 1, name+": the refusal is the only problem")
 	}
 }

@@ -38,6 +38,6 @@ platform:
     enabled: true
 
 # Private drops (design 2026-10-18 section 4). On here: these configs run one replica, so no older
-# binary reads a private row during an upgrade (docs/deployment.md section 8).
+# binary reads a private row during an upgrade (https://dropshelf.ai/docs/self-host/operate/upgrade).
 visibility:
   allowPrivate: true

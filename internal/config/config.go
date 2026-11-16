@@ -357,7 +357,7 @@ type SocialConfig struct {
 // private (design 2026-10-18 section 4). It is off by default in the release that adds private:
 // that release reads private everywhere, and a replica of the release before, which reads it as
 // restricted, never meets a private row while a rolling upgrade runs both. Turn it on once every
-// replica runs this release (docs/deployment.md section 8).
+// replica runs this release (https://dropshelf.ai/docs/self-host/operate/upgrade).
 type VisibilityConfig struct {
 	// Whether a drop may be made private. Turn it on only once every replica runs a release that
 	// knows private drops, because an older replica would open them to the drop's whole list.

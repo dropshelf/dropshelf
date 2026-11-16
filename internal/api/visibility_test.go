@@ -391,7 +391,7 @@ func TestPrivateIsTheOwnersAlone(t *testing.T) {
 
 // TestPrivateWaitsForTheSetting: while visibility.allowPrivate is off, every surface that writes a
 // visibility refuses private with a sentence naming the setting, and a drop that is private already
-// is still read as private (the N-1 rule, docs/deployment.md section 8).
+// is still read as private (the N-1 rule, https://dropshelf.ai/docs/self-host/operate/upgrade).
 func TestPrivateWaitsForTheSetting(t *testing.T) {
 	f := newFixture(t)
 	f.deployDrop(t, "alice", "early")

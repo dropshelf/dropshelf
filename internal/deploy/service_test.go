@@ -2355,7 +2355,7 @@ func TestAFailedNameFillDoesNotFailTheGoLive(t *testing.T) {
 
 // Private is read everywhere from this release but written only once an operator turns it on, so
 // a replica still on the release before, which reads private as restricted, never meets a private
-// row during a rolling upgrade (docs/deployment.md, the N-1 rule).
+// row during a rolling upgrade (https://dropshelf.ai/docs/self-host/operate/upgrade, the N-1 rule).
 func TestPrivateIsRefusedUntilItIsTurnedOn(t *testing.T) {
 	e := newEnv(t, 4)
 	e.svc.AllowPrivate = false
