@@ -1,0 +1,17 @@
+---
+title: Reference
+description: The REST API and the MCP server every dropshelf instance serves, generated from the core.
+---
+
+Every instance serves two interfaces to the same rules. Both take a personal access token, and,
+where the instance offers it, the MCP server also takes an OAuth sign-in from clients that support it.
+
+<Cards>
+  <Card title="REST API" href="/docs/reference/rest">
+    Every route, generated from the core's OpenAPI document. A running instance serves the same
+    document at `/openapi.json` and renders it at `/docs`.
+  </Card>
+  <Card title="MCP" href="/docs/reference/mcp">
+    The Model Context Protocol server at `/mcp`: how agents connect, its tools and its resources.
+  </Card>
+</Cards>

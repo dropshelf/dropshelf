@@ -1,0 +1,6 @@
+{
+  "title": "Reference",
+  "description": "Configuration, CLI, REST API and MCP",
+  "root": true,
+  "pages": ["index", "rest", "mcp"]
+}

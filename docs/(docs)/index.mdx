@@ -1,0 +1,28 @@
+---
+title: dropshelf docs
+description: Run dropshelf, turn its features on and connect your agents.
+---
+
+dropshelf is internal hosting for one organisation. Drop a folder of built files into the dashboard,
+or have an agent publish it, and it comes back as a **drop**: a website at its own address,
+`https://<name>.drop.example.com`, that only people signed in to your company can open. It goes
+away when its retention period ends, unless someone keeps it Forever.
+
+It is for the things worth sharing and not worth deploying: a build preview, a coverage report, a
+design prototype, a dashboard an agent made. Every deploy is immutable, so publishing is a pointer
+flip and nothing is a long-lived service someone has to remember to turn off.
+
+<Cards>
+  <Card title="Quickstart" href="/docs/get-started/quickstart">
+    Bring up the whole stack on your laptop with one command, and publish your first drop.
+  </Card>
+  <Card title="Run dropshelf" href="/docs/self-host">
+    What an instance needs, and how to install, configure and operate it.
+  </Card>
+  <Card title="The dropshelf CLI" href="/docs/agents/cli">
+    Publish a folder, answer feedback by number and share drops, from a terminal or an agent.
+  </Card>
+  <Card title="Connect an agent" href="/docs/reference/mcp">
+    Connect an agent over MCP, and what it can do once it is connected.
+  </Card>
+</Cards>

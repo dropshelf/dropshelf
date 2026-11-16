@@ -1,0 +1,45 @@
+---
+title: MCP server
+description: Connect an agent to dropshelf over the Model Context Protocol.
+---
+
+Every instance serves a Model Context Protocol server at `/mcp`, over Streamable HTTP. It is
+stateless: each call carries its own credentials and the API checks them, so any replica answers.
+
+## Connect
+
+- **OAuth sign-in.** Where the instance offers it, a member adds the endpoint to Claude Code or Codex
+  and approves the sign-in in a browser. The client renews its own token. Whether an instance offers
+  it is `mcp.oauth` in `GET /api/v1/instance`.
+- **Personal access token.** Any other client sends `Authorization: Bearer <token>`. A person
+  creates tokens in the dashboard under Tokens; a token cannot create another token.
+
+The dashboard's **Connect an agent** page has the exact command for each client.
+
+## What an agent gets
+
+- **Tools** for the whole life of a drop: publish, version, share, comment, and read and write a
+  drop's data. Some need a feature turned on; each tool's page says which.
+- **Resources:** `dropshelf://docs/agents` (the agents guide), `dropshelf://docs/platform` (the
+  platform guide rendered for the instance), `dropshelf://instance` (its limits, rules and
+  switches), `dropshelf://drops/{slug}` (one drop) and `dropshelf://types/{type}/guide` (how to
+  build a drop of one type, such as a site).
+- **The dropshelf skill,** served through the MCP Skills extension, so a host that supports it loads
+  the skill from the instance itself.
+- **Instructions** that say what the instance enables.
+
+## Publishing a site
+
+An agent with a shell uses the `dropshelf` command line: `dropshelf push` sends only the files that
+changed, and the server copies the rest. An agent without one writes the changed files with
+`write_drop_files`, up to 5 MB of content per call, and names every file it already sent by its hash.
+`create_upload` remains for an agent that has a zip on disk and `curl` but not the CLI: it answers a
+one-time ticket, and the upload is a draft for `publish_version` to make live.
+
+## Tools
+
+Each tool has a page under **Tools** in the sidebar, grouped as Drops, Versions and people,
+Comments, Data, Connectors and Guides. The pages are generated from the server's own
+definitions: the description, the arguments and what each one answers.
+
+<CoreStamp />

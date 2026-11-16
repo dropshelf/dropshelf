@@ -1,0 +1,31 @@
+---
+title: Self-host dropshelf
+description: What a dropshelf instance needs, and the two ways to run it.
+---
+
+This tab is for the people who run a dropshelf instance: install it, connect it to your identity
+provider and storage, keep it up to date and fix it when something goes wrong.
+
+## What an instance needs
+
+An instance runs in your own infrastructure and keeps nothing outside it. It needs:
+
+- **Two DNS names:** one for the dashboard and API, such as `drop.example.com`, and a wildcard for the
+  drops, `*.drop.example.com`. Every drop is a subdomain.
+- **A wildcard TLS certificate** for both names.
+- **Postgres 14 or later** for metadata.
+- **One object store** for the files: an S3-compatible bucket, a Google Cloud Storage bucket or an
+  Azure Blob container.
+- **An OIDC client** at your identity provider, such as Auth0 or Entra ID.
+
+## Two ways to run it
+
+- **Kubernetes with Helm.** The chart at `oci://ghcr.io/dropshelf/charts/dropshelf` runs two
+  replicas by default and needs Kubernetes 1.29 or later.
+- **A single host with Docker Compose.** One container beside Postgres and a bucket, for a small team
+  or a trial.
+
+## Next steps
+
+- [Quickstart](/docs/get-started/quickstart): the whole stack on your laptop, to see it working first.
+- [Reference](/docs/reference): the REST API and the MCP server every instance serves.

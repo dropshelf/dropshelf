@@ -108,7 +108,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check client-types client-types-check chart-lint chart-install \
+.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check docs-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -288,6 +288,11 @@ client-types-check: client-types
 # image tag, each value dropshelf.guards names and each ingress-shim annotation, each rendered once,
 # and a render that succeeds, or fails with some other message, fails this target. It also checks
 # that no PodDisruptionBudget renders on a one-replica floor, where it would block every drain.
+# The documentation pages under docs/, which the docs site renders as they are: front matter, and the
+# writing rules a search can enforce (no em-dashes, banned words, heading levels).
+docs-check:
+	./scripts/docs-check.sh
+
 chart-lint:
 	helm lint --quiet charts/dropshelf
 	$(GO) test -tags chart ./charts/ -count=1

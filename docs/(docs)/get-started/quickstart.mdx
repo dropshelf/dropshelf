@@ -1,0 +1,76 @@
+---
+title: Quickstart
+description: Bring up dropshelf on your laptop with Docker, publish a drop and sign in for real.
+---
+
+You need Docker and `make`, and a checkout of the core repository. Nothing else, and no Node: the
+container image carries the built dashboard.
+
+## Start the stack
+
+```bash
+make compose-up
+```
+
+This builds the image, brings up MinIO with its bucket, Postgres and one dropshelf container, and
+waits until dropshelf answers `/readyz`. Open [http://drop.localhost:8080](http://drop.localhost:8080) and drop the folder
+`test/fixtures/site` onto the drop zone. A few seconds later it is live at its own address.
+
+This stack runs with `auth.provider: none`. There is no sign-in screen: every request is one local
+admin, and a banner on every page says so. Anyone who can reach port 8080 on your machine is that
+admin, so run it on a network you trust.
+
+Port 8080 taken? `DROPSHELF_HOST_PORT=18080 make compose-up` serves it on another port.
+
+## The demo drops
+
+Two demo drops come up with the stack, and the first `make compose-up` prints their addresses:
+
+- [http://demo-welcome.drop.localhost:8080](http://demo-welcome.drop.localhost:8080) greets you by name and links the guides.
+- [http://demo-all-hands.drop.localhost:8080](http://demo-all-hands.drop.localhost:8080) is an all-hands Q&A board where questions and upvotes
+  update live in every open tab.
+
+A disabled system user owns them, so the dashboard lists them only after an admin turns on **Show
+all drops**. Delete them from their pages in the dashboard whenever you like.
+
+## Sign in for real
+
+```bash
+make compose-dex
+```
+
+The same address, now behind a local Dex identity provider, with the real sign-in flow. Sign in as
+`admin@example.com` with the password `password`, or as `user@example.com` or `viewer@example.com`
+with the same password to see what a member sees. This stack also turns uploaded assets on, and with
+them comes [http://demo-photo-wall.drop.localhost:8080](http://demo-photo-wall.drop.localhost:8080), a photo wall where everyone pins photos
+that appear live.
+
+Dex keeps its data in memory, so restarting its container starts from a clean slate.
+
+## Stop, restart and read the logs
+
+| Command | What it does |
+| --- | --- |
+| `make compose-down` | Stops the stack and removes its volumes, with the database and every drop. |
+| `make compose-recreate` | Replaces the dropshelf container and nothing else. |
+| `make compose-logs` | Prints every container's log. |
+
+If a stack that was stopped and started again refuses every deploy with
+`not ready: spool: ... permission denied`, `make compose-recreate` fixes it. On the Dex stack, name
+it: `COMPOSE_PROFILES=dex COMPOSE_APP_SERVICE=dropshelf-dex make compose-recreate`.
+
+## Addresses under `*.localhost`
+
+Every drop is a subdomain, so `lunch-votes.drop.localhost:8080` has to resolve to your machine.
+Chrome, Firefox and Edge do that on their own. Safari relies on the operating system, which does
+the same on current macOS.
+
+`curl` does not, so give it the address:
+
+```bash
+curl -sS --resolve lunch-votes.drop.localhost:8080:127.0.0.1 http://lunch-votes.drop.localhost:8080/
+```
+
+If your browser or resolver does not cooperate, add a hosts entry per drop
+(`127.0.0.1 lunch-votes.drop.localhost`), or a wildcard rule in a local resolver, such as dnsmasq's
+`address=/drop.localhost/127.0.0.1`.

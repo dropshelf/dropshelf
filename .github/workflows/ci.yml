@@ -70,6 +70,9 @@ jobs:
         run: make client-types-check
       - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
         run: make chart-lint
+      # The documentation pages the docs site renders: front matter and the writing rules.
+      - if: ${{ !cancelled() && steps.pin.conclusion == 'success' }}
+        run: make docs-check
 
   # Everything the Go toolchain owns. It never runs Node, on purpose: the global constraint is that
   # the Go build succeeds when web/ has never been built, because internal/web serves a committed
