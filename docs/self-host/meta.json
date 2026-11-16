@@ -2,5 +2,5 @@
   "title": "Self-host",
   "description": "Install, configure and operate an instance",
   "root": true,
-  "pages": ["index"]
+  "pages": ["index", "---Plan and install---", "...install", "---Configure---", "...configure", "---Operate---", "...operate"]
 }

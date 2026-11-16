@@ -1,6 +1,6 @@
 ---
 title: Self-host dropshelf
-description: What a dropshelf instance needs, and the two ways to run it.
+description: What a dropshelf instance needs, the two ways to run it, and where to start.
 ---
 
 This tab is for the people who run a dropshelf instance: install it, connect it to your identity
@@ -18,6 +18,8 @@ An instance runs in your own infrastructure and keeps nothing outside it. It nee
   Azure Blob container.
 - **An OIDC client** at your identity provider, such as Auth0 or Entra ID.
 
+[Requirements](/docs/self-host/install/requirements) has the detail, with sizing.
+
 ## Two ways to run it
 
 - **Kubernetes with Helm.** The chart at `oci://ghcr.io/dropshelf/charts/dropshelf` runs two
@@ -25,7 +27,22 @@ An instance runs in your own infrastructure and keeps nothing outside it. It nee
 - **A single host with Docker Compose.** One container beside Postgres and a bucket, for a small team
   or a trial.
 
-## Next steps
+## Where to start
 
-- [Quickstart](/docs/get-started/quickstart): the whole stack on your laptop, to see it working first.
-- [Reference](/docs/reference): the REST API and the MCP server every instance serves.
+<Cards>
+  <Card title="Install with Helm" href="/docs/self-host/install/helm">
+    Create the Secret, write a values file from the minimal example and install the chart.
+  </Card>
+  <Card title="Run on a single host" href="/docs/self-host/install/single-host">
+    Run the image with Docker Compose, without Kubernetes.
+  </Card>
+  <Card title="Connect your identity provider" href="/docs/self-host/configure/identity-provider">
+    Sign-in through Auth0, Entra ID or any OIDC provider, and who is an admin.
+  </Card>
+  <Card title="Production checklist" href="/docs/self-host/install/production-checklist">
+    What to check before real users arrive.
+  </Card>
+</Cards>
+
+To see dropshelf working before you install it, run the [Quickstart](/docs/get-started/quickstart)
+on your laptop first.

@@ -1,0 +1,210 @@
+---
+title: Turn on optional features
+description: Turn on drop data with live sync, uploaded assets and connectors to company databases on a dropshelf instance.
+---
+
+A dropshelf instance serves drops from the start. Three features add more, and each stays off until
+you turn it on: drop data with live sync, uploaded assets and connectors. This page is for the
+operator who turns them on and gives each what it needs.
+
+The blocks under `platform:` and `connectors:` go in the server's configuration file. On a Helm
+install, put them under `config:` in your values file. The example values file `all-features.yaml`
+turns all three on; [Helm chart values](/docs/reference/helm-values#example-values-files) shows it.
+
+## Prerequisites
+
+- A running instance. [Install with Helm](/docs/self-host/install/helm) or [run on a single
+  host](/docs/self-host/install/single-host) first.
+- Access to the server's configuration and its Secret, or to the Helm values.
+
+## Drop data and live sync
+
+With `platform.db` on, a drop's own pages can store documents in collections, and every open tab
+receives each change as it happens. The data lives in the instance's Postgres and goes with the drop
+when it is deleted.
+
+To turn it on, set:
+
+```yaml
+platform:
+  db:
+    enabled: true
+```
+
+While it is off, the drop data routes answer 404.
+
+Serve HTTP/2 at the edge. Each open tab holds one stream per synced collection, and browsers allow
+about six HTTP/1.1 connections per host. The chart's Ingress serves HTTP/2 over TLS with ingress-nginx
+by default.
+
+The limits per drop, per member and per replica have defaults that suit most instances. The
+[configuration reference](/docs/reference/configuration#platform) lists them. The server checks them
+at every startup, even while the feature is off.
+
+## Uploaded assets
+
+With `platform.assets` on, a drop's visitors can upload files, which the drop serves from its own
+address. Assets go in the instance's object store under the drop's prefix, so they need no new
+permission. They go with the drop when it is deleted.
+
+To turn it on, set the switch and, if the defaults do not suit, the limits:
+
+```yaml
+platform:
+  assets:
+    enabled: true
+    maxFileBytes: 25MB
+    maxBytesPerDrop: 500MB
+    writesPerMinutePerMember: 30
+```
+
+- `maxFileBytes` is the largest one asset may be. It may not exceed `maxBytesPerDrop`.
+- `maxBytesPerDrop` is the most bytes of assets one drop may hold.
+- `writesPerMinutePerMember` counts one member's uploads and deletes together.
+
+Two things grow with `maxFileBytes`:
+
+- **The spool volume.** Each upload waits in `server.spoolDir` before it is stored, and one replica
+  takes up to sixteen at once. Add sixteen times `maxFileBytes` to the spool, 400 MB at the default.
+- **The proxy's body size.** The proxy in front must accept a request body as large as
+  `maxFileBytes`. With `ingress.className: nginx`, keep it under `ingress.nginx.proxyBodySize`, which
+  is `110m` by default.
+
+On a Helm install, raise the spool volume and the pod's ephemeral storage request together. The
+request is the sum of the spool and cache volumes:
+
+```yaml
+config:
+  platform:
+    assets:
+      enabled: true
+volumes:
+  spool:
+    sizeLimit: 4Gi
+resources:
+  requests:
+    ephemeral-storage: 14Gi
+```
+
+`server.timeouts.upload` bounds how long each upload's body may take, `15m` by default. It must be
+positive while assets are on.
+
+## Connectors
+
+Connectors let a drop read company data. An admin connects a source, a Postgres database or a
+Snowflake account, and says who may use it. A drop's queries then run against the source through
+dropshelf. Nothing a query returns is stored, and answers are cached in each replica's memory.
+
+### Turn connectors on
+
+To turn connectors on:
+
+1. Generate a key of at least 32 bytes, which seals the sources' credentials in the database:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Add the key to the Secret as `DROPSHELF_CONNECTORS_SECRETS`:
+
+   ```bash
+   kubectl -n dropshelf patch secret dropshelf-secrets --type merge -p '{"stringData":{"DROPSHELF_CONNECTORS_SECRETS":"<key>"}}'
+   ```
+
+   On a single host, set the variable in the server's environment instead.
+
+3. Set the switch:
+
+   ```yaml
+   connectors:
+     enabled: true
+   ```
+
+4. Let the pods reach every database an admin will connect. Where network policies or firewalls apply,
+   allow egress to them.
+5. Apply the change with `helm upgrade`. A change to the Secret alone does not restart the pods, so
+   also run `kubectl -n dropshelf rollout restart deployment/dropshelf`.
+
+These keys are separate from the session secrets. While connectors are off, a deploy that carries a
+queries file is refused, and the query routes answer 404.
+
+### Prepare a read-only role
+
+Connect each source as a role that can read only what drops may read. dropshelf checks every query
+against what the source's grants allow, and the role is the limit that holds behind those checks.
+
+For Postgres 12 or later, create a role along these lines:
+
+```sql
+CREATE ROLE dropshelf_reader LOGIN PASSWORD '<password>';
+GRANT CONNECT ON DATABASE warehouse TO dropshelf_reader;
+GRANT USAGE ON SCHEMA marketing TO dropshelf_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA marketing TO dropshelf_reader;
+ALTER DEFAULT PRIVILEGES IN SCHEMA marketing GRANT SELECT ON TABLES TO dropshelf_reader;
+```
+
+Give it nothing else: no write grant, no `pg_read_server_files` and no extensions such as `dblink`.
+Each query runs in a read-only transaction with a statement timeout.
+
+For Snowflake, a source signs in as a service user with a key pair, never a password. Give it a
+warehouse of its own, so its cost is plain to see and to cap:
+
+```sql
+CREATE ROLE DROPSHELF_READER;
+CREATE WAREHOUSE DROPSHELF_XS WAREHOUSE_SIZE = XSMALL AUTO_SUSPEND = 60 AUTO_RESUME = TRUE INITIALLY_SUSPENDED = TRUE;
+GRANT USAGE ON WAREHOUSE DROPSHELF_XS TO ROLE DROPSHELF_READER;
+GRANT USAGE ON DATABASE ANALYTICS TO ROLE DROPSHELF_READER;
+GRANT USAGE ON SCHEMA ANALYTICS.MARKETING TO ROLE DROPSHELF_READER;
+GRANT SELECT ON ALL TABLES IN SCHEMA ANALYTICS.MARKETING TO ROLE DROPSHELF_READER;
+GRANT SELECT ON FUTURE TABLES IN SCHEMA ANALYTICS.MARKETING TO ROLE DROPSHELF_READER;
+GRANT SELECT ON ALL VIEWS IN SCHEMA ANALYTICS.MARKETING TO ROLE DROPSHELF_READER;
+CREATE USER DROPSHELF_APP TYPE = SERVICE DEFAULT_ROLE = DROPSHELF_READER DEFAULT_WAREHOUSE = DROPSHELF_XS
+  RSA_PUBLIC_KEY = '<public-key>';
+GRANT ROLE DROPSHELF_READER TO USER DROPSHELF_APP;
+```
+
+Create the key pair with OpenSSL:
+
+```bash
+openssl genrsa 2048 | openssl pkcs8 -topk8 -inform PEM -out dropshelf.p8 -nocrypt
+openssl rsa -in dropshelf.p8 -pubout
+```
+
+The public key, without its header and footer lines, is `<public-key>`. The private key file,
+`dropshelf.p8`, is the source's credential. Give the role no access to the `SNOWFLAKE` database.
+
+### Add a source
+
+An admin adds each source in the dashboard:
+
+1. Open **Admin > Connectors** and select **Add source**.
+2. Fill in the connection. For Postgres, that is the host, port, database and user, with an SSL mode
+   of `verify-full` unless you choose another. For Snowflake, it is the account identifier, user,
+   role, warehouse and default database.
+3. Enter the credential: the Postgres password, or the Snowflake private key.
+4. Select **Test connection**, then **Save**.
+5. On the **Grants** tab, say who may use the source: one person, by email address, or **Everyone**.
+   Each grant covers **Everything** the role reads, or the schemas and tables you tick.
+
+Until a source has a grant, only admins can use it.
+
+To keep a credential out of the database, enter `${DROPSHELF_CONNECTOR_<NAME>}` instead of the value.
+The server then reads it from that environment variable, which you set on every replica. `<NAME>` is
+uppercase letters, digits and underscores, such as `SALES`.
+
+`connectors.defaults` sets the limits a new source starts with, such as the cache time and the most
+rows per query. An admin changes them per source, up to 100,000 rows, 50 MB, a 5 minute timeout and
+32 connections. The [configuration reference](/docs/reference/configuration#connectors) lists them.
+
+## Confirm it worked
+
+Open **Admin > Settings**. Its **Configuration** shows the effective settings, with `enabled: true`
+under each feature you turned on. With connectors on, the admin panel also shows **Connectors**.
+
+## Next steps
+
+- [Set limits and retention](/docs/self-host/configure/limits-and-retention)
+- [Administer dropshelf](/docs/self-host/operate/administration)
+- [Rotate secrets](/docs/self-host/operate/rotate-secrets)
+- [Monitor dropshelf](/docs/self-host/operate/monitor)
+- [Configuration reference: platform](/docs/reference/configuration#platform)
