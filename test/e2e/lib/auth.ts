@@ -3,7 +3,7 @@ import { onControl } from './urls'
 
 // Both static users in deploy/compose/dex.yaml have this password, which is published there: the Dex
 // in this stack keeps its storage in memory and never leaves it.
-export const password = 'password'
+export const password = '123'
 
 /**
  * dexForm fills Dex's own sign-in form and submits it. Dex renders inputs named login and password

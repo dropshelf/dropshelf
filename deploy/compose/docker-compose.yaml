@@ -143,6 +143,12 @@ services:
         exec dex serve /tmp/config.yaml
     volumes:
       - ./dex.yaml:/etc/dex/config.yaml:ro
+    # Dex reads its configuration once, at start, and Compose does not look inside a bind mount, so an
+    # edit to dex.yaml would leave the running container on the old file. The Makefile passes a
+    # checksum of the file here, and a changed label is a changed container to Compose, so up
+    # recreates Dex when dex.yaml changed and leaves it, with its sessions, when it did not.
+    labels:
+      dropshelf.dex-config: "${DEX_CONFIG_SUM:-}"
     ports:
       - "5556:5556"
     # The issuer URL has to be one string for the browser and for the app container. Docker's

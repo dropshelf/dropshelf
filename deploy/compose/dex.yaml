@@ -24,22 +24,22 @@ staticClients:
     redirectURIs:
       - http://drop.localhost:8080/auth/callback
 enablePasswordDB: true
-# Every password is "password". The hash is bcrypt, as Dex requires. A static password user carries
+# Every password is "123". The hash is bcrypt, as Dex requires. A static password user carries
 # email_verified: true in the ID token, which is what auth.oidc.requireVerifiedEmail asks for.
 staticPasswords:
   - email: admin@example.com
-    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    hash: "$2a$10$ClqASaoGN.vnQfZKgsyMEeoXLlIjO0RsYUUvgULsC6.l5m3qOo2Fq"
     username: admin
     userID: 08a8684b-db88-4b73-90a9-3cd1661f5466
   - email: user@example.com
-    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    hash: "$2a$10$ClqASaoGN.vnQfZKgsyMEeoXLlIjO0RsYUUvgULsC6.l5m3qOo2Fq"
     username: user
     userID: 41331323-6f44-45e6-b3b9-2c4b60c02be5
   - email: viewer@example.com
-    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    hash: "$2a$10$ClqASaoGN.vnQfZKgsyMEeoXLlIjO0RsYUUvgULsC6.l5m3qOo2Fq"
     username: viewer
     userID: 7d1f3c2a-9b4e-4f6a-8c21-5e0d9a7b3f14
   - email: marketer@example.com
-    hash: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+    hash: "$2a$10$ClqASaoGN.vnQfZKgsyMEeoXLlIjO0RsYUUvgULsC6.l5m3qOo2Fq"
     username: marketer
     userID: 3e9b6f0c-2d71-4a8e-9c55-7b1a0d4f6e28

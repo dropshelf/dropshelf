@@ -34,7 +34,7 @@ export const options = {
 }
 
 export function setup() {
-  const { session } = loginThroughDex('admin@example.com', 'password')
+  const { session } = loginThroughDex('admin@example.com', '123')
   return { token: createToken(session, `k6-deploy-${Date.now()}`) }
 }
 

@@ -157,7 +157,7 @@ function objectCache() {
 }
 
 export function setup() {
-  const { visitor, session } = loginThroughDex('admin@example.com', 'password')
+  const { visitor, session } = loginThroughDex('admin@example.com', '123')
   const token = createToken(session, `k6-serve-${Date.now()}`)
   // The cold-miss scenario needs many distinct objects; a small fixture with 2,000 files is
   // generated inline so nothing on disk is required for this script.
