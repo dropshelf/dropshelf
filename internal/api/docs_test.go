@@ -212,7 +212,7 @@ func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
 
 	on.Platform.Assets = PlatformAssetsRepr{Enabled: true, Limits: &PlatformAssetsLimitsRepr{MaxFileBytes: 25 << 20, MaxBytesPerDrop: 500 << 20, WritesPerMinutePerMember: 30}}
 	got = string(RenderPlatformGuide(on))
-	require.Contains(t, got, "This instance enables uploaded assets. Limits: an asset is at most 25 MB and a drop holds at most 500 MB of assets; one drop's limits may differ from these, and `dropshelf.limits()` answers the drop's own. A member may make at most 30 asset uploads or deletes per minute.")
+	require.Contains(t, got, "This instance enables uploaded assets. Limits: an asset is at most 25 MB and a drop holds at most 500 MB of assets, and `dropshelf.limits()` answers the drop's limits. A member may make at most 30 asset uploads or deletes per minute.")
 	require.Contains(t, got, "This instance enables the drop database.", "one paragraph carries both")
 	require.Contains(t, off, "This instance does not enable uploaded assets: skip the section \"Accept uploaded assets\".")
 	require.Equal(t, 1, strings.Count(string(PlatformGuide()), "<!-- instance -->"))

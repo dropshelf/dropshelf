@@ -172,8 +172,8 @@ const { assets } = await dropshelf.limits();        // { maxFileBytes, maxBytes,
 ```
 
 - The body is the file itself. An asset is at most `maxFileBytes` and the drop holds at most `maxBytes`
-  in all; one drop's limits may differ from the instance's defaults, so read `dropshelf.limits()`
-  rather than assuming them. A full drop is a 507, too large a file a 413, too many uploads a 429,
+  in all. Read both from `dropshelf.limits()`, which answers this drop's limits, rather than assuming
+  them. A full drop is a 507, too large a file a 413, too many uploads a 429,
   and a server taking all the uploads it can a 503.
 - A member uploads at most two assets to a drop at once, and four across drops. `upload` waits its
   turn so a page never sends more than two, and checks the drop's limits first, so an asset too large

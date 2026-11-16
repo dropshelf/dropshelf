@@ -189,7 +189,7 @@ func RenderPlatformGuide(inst InstanceRepr) []byte {
 	// Assets join the same paragraph, so the markers still enclose one.
 	if inst.Platform.Assets.Enabled && inst.Platform.Assets.Limits != nil {
 		l := inst.Platform.Assets.Limits
-		para += fmt.Sprintf(" This instance enables uploaded assets. Limits: an asset is at most %s and a drop holds at most %s of assets; one drop's limits may differ from these, and `dropshelf.limits()` answers the drop's own. A member may make at most %d asset uploads or deletes per minute.",
+		para += fmt.Sprintf(" This instance enables uploaded assets. Limits: an asset is at most %s and a drop holds at most %s of assets, and `dropshelf.limits()` answers the drop's limits. A member may make at most %d asset uploads or deletes per minute.",
 			humanBytes(l.MaxFileBytes), humanBytes(l.MaxBytesPerDrop), l.WritesPerMinutePerMember)
 	} else {
 		para += " This instance does not enable uploaded assets: skip the section \"Accept uploaded assets\"."
