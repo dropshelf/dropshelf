@@ -1,0 +1,12 @@
+# Google Kubernetes Engine with Workload Identity.
+# The pods reach the Cloud Storage bucket as a Google service account. Allow the Kubernetes
+# ServiceAccount dropshelf to act as it (roles/iam.workloadIdentityUser), and grant it
+# roles/storage.objectAdmin on the bucket.
+serviceAccount:
+  annotations:
+    iam.gke.io/gcp-service-account: dropshelf@<project>.iam.gserviceaccount.com
+config:
+  storage:
+    driver: gcs
+    gcs:
+      bucket: example-dropshelf

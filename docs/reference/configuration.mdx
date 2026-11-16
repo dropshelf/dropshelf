@@ -1,0 +1,30 @@
+---
+title: Configuration
+description: Every key of the dropshelf server's configuration file, with its environment variable, type and default.
+---
+
+The dropshelf server reads one YAML file and the environment. This page lists every key it reads.
+
+## How the server reads its configuration
+
+- **The file.** Its path comes from `--config` or `DROPSHELF_CONFIG`. There is no default path: with
+  neither set, the server reads no file.
+- **Precedence.** An environment variable wins over the file, and the file wins over the defaults.
+- **Environment variables.** Every key has one, except the keys inside a list of objects. Join the
+  key's path with underscores, split camelCase words, upper-case it and prefix `DROPSHELF_`:
+  `server.baseDomain` is `DROPSHELF_SERVER_BASE_DOMAIN`. A list is comma separated.
+- **References in the file.** A value may name a variable as `${VAR}` or `${VAR:-default}`. The
+  server expands them before it parses the YAML, comments included, so an unset variable without a
+  default stops the server even inside a comment.
+- **Sizes** are binary: `100MB` is 100 MiB. **Durations** use Go's syntax, such as `90s` or `15m`,
+  plus `d` for 24 hours.
+- **Validation** runs at startup and reports every problem at once.
+
+## Secrets
+
+Keys marked **secret** never go in the file. Set them in the environment, from a Kubernetes Secret
+on Helm installs, and the server hides them in its logs. Write the OIDC client secret as
+`DROPSHELF_AUTH_OIDC_CLIENT_SECRET`, not as a `${...}` reference: a secret can contain characters
+YAML reads as syntax, and a variable never passes through the YAML parser.
+
+<ConfigReference />

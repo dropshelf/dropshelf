@@ -1,0 +1,134 @@
+---
+title: Quickstart
+description: Bring up dropshelf on your laptop with Docker, publish a drop and sign in for real.
+---
+
+In this tutorial you run dropshelf on your laptop and publish your first drop. At the end you have a
+drop live at its own address, the demo drops, and a stack with a real sign-in to explore.
+
+## Prerequisites
+
+- Docker.
+- `make`.
+- A checkout of the dropshelf core repository.
+
+You need no Node: the container image carries the built dashboard.
+
+## Start the stack
+
+The first stack has no sign-in, so you can publish straight away.
+
+1. From the repository's root, start the stack:
+
+   ```bash
+   make compose-up
+   ```
+
+   This builds the image and brings up MinIO with its bucket, Postgres and one dropshelf container.
+   It waits until dropshelf answers `/readyz`, then installs the demo drops and prints their
+   addresses.
+
+2. Open [http://drop.localhost:8080](http://drop.localhost:8080). The dashboard opens with no
+   sign-in screen.
+
+This stack runs with `auth.provider: none`. Every request is one local admin, and a banner on every
+page says so. Anyone who can reach port 8080 on your machine is that admin, so run it on a network
+you trust.
+
+If port 8080 is taken, serve the stack on another port:
+
+```bash
+DROPSHELF_HOST_PORT=18080 make compose-up
+```
+
+## Publish your first drop
+
+The repository holds a small website to publish.
+
+1. Drag the folder `test/fixtures/site` onto the dashboard.
+2. Select **Put it online**. A few seconds later the drop is live at its own address, under
+   `drop.localhost:8080`.
+
+## Open the demo drops
+
+Two demo drops come up with this stack:
+
+- [http://demo-welcome.drop.localhost:8080](http://demo-welcome.drop.localhost:8080) greets you by
+  name and links the guides.
+- [http://demo-all-hands.drop.localhost:8080](http://demo-all-hands.drop.localhost:8080) is an
+  all-hands Q&A board where questions and upvotes update live in every open tab.
+
+A disabled system user owns them. You are an admin here, and an admin's **Home** lists every drop,
+so they appear there beside yours. Delete them from the dashboard whenever you like.
+
+## Sign in for real
+
+A second stack puts the same address behind a local Dex identity provider, with the real sign-in
+flow. It also turns on uploaded assets and company data.
+
+1. Stop the first stack. This deletes its database and every drop in it:
+
+   ```bash
+   make compose-down
+   ```
+
+2. Start the Dex stack:
+
+   ```bash
+   make compose-dex
+   ```
+
+3. Open [http://drop.localhost:8080](http://drop.localhost:8080) and sign in as
+   `admin@example.com` with the password `password`.
+
+To see what a member sees, sign in as `user@example.com` or `viewer@example.com` with the same
+password. This stack adds two more demo drops:
+
+- [http://demo-photo-wall.drop.localhost:8080](http://demo-photo-wall.drop.localhost:8080) is a photo
+  wall where everyone pins photos that appear live.
+- [http://demo-sales.drop.localhost:8080](http://demo-sales.drop.localhost:8080) charts signups per
+  day from a sample database through a connector.
+
+Dex keeps its data in memory, so restarting its container starts from a clean slate.
+
+## Restart and read the logs
+
+Two more targets help while you explore:
+
+- `make compose-recreate` replaces the dropshelf container and nothing else.
+- `make compose-logs` prints every container's log.
+
+If a stack that was stopped and started again refuses every deploy, see
+[Troubleshoot dropshelf](/docs/self-host/operate/troubleshooting#not-ready-spool--permission-denied-after-a-restart).
+
+## Addresses under `*.localhost`
+
+Every drop is a subdomain, so `lunch-votes.drop.localhost:8080` has to resolve to your machine.
+Chrome, Firefox and Edge do that on their own. Safari relies on the operating system, which does
+the same on current macOS.
+
+`curl` does not, so give it the address:
+
+```bash
+curl -sS --resolve lunch-votes.drop.localhost:8080:127.0.0.1 http://lunch-votes.drop.localhost:8080/
+```
+
+If your browser or resolver does not cooperate, add a hosts entry per drop
+(`127.0.0.1 lunch-votes.drop.localhost`). A wildcard rule in a local resolver also works, such as
+dnsmasq's `address=/drop.localhost/127.0.0.1`.
+
+## Clean up
+
+To stop either stack and remove its volumes, with the database and every drop, run:
+
+```bash
+make compose-down
+```
+
+## Next steps
+
+- [Concepts](/docs/get-started/concepts)
+- [Publish a drop](/docs/use/publish)
+- [Share a drop](/docs/use/share)
+- [Connect an agent](/docs/agents/connect)
+- [Self-host dropshelf](/docs/self-host)

@@ -1,0 +1,8 @@
+# Your own wildcard certificate.
+# Use a certificate from your own PKI instead of cert-manager. The Secret must be of type
+# kubernetes.io/tls and cover drop.example.com and *.drop.example.com. With existingSecret set, the
+# chart renders no Certificate.
+ingress:
+  className: nginx
+  tls:
+    existingSecret: drop-example-com-wildcard

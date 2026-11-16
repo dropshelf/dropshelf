@@ -489,7 +489,7 @@ func TestToolboxRefusesADatabaseBehindTheBinary(t *testing.T) {
 }
 
 // A database ahead of the binary is an older toolbox beside a newer server, which the N-1 rule of
-// docs/deployment.md section 8 covers, because every migration is compatible with the binary
+// the upgrade page (https://dropshelf.ai/docs/self-host/operate/upgrade) covers, because every migration is compatible with the binary
 // before it.
 func TestToolboxAcceptsADatabaseAheadOfTheBinary(t *testing.T) {
 	cfg := toolboxConfig(t)

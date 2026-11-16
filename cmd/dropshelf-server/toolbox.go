@@ -347,7 +347,7 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 // So before a verb runs it checks that the schema is there and not older than this binary's, and
 // otherwise says what to run instead of letting the first query fail with the driver's "no such
 // table". A schema newer than the binary is allowed: every migration is compatible with the binary
-// before it (the N-1 rule of docs/deployment.md section 8), which is an older toolbox beside a newer
+// before it (the N-1 rule, https://dropshelf.ai/docs/self-host/operate/upgrade), which is an older toolbox beside a newer
 // server.
 
 // migrateCommand is the command that migrates the database this run was configured for.

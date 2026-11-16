@@ -30,7 +30,7 @@ spec:
         {{- end }}
       annotations:
         # A config change rolls the pods. The Secret is not rendered here and so cannot be hashed:
-        # a rotation needs kubectl rollout restart, which NOTES.txt and docs/deployment.md say.
+        # a rotation needs kubectl rollout restart, which NOTES.txt and the rotate-secrets page say.
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
         # Metrics discovery for a Prometheus that discovers pods itself. /metrics is served on its own
         # listener, never on 8080, which is why the port here is 9090.

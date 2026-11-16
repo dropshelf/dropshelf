@@ -1,0 +1,76 @@
+---
+title: Concepts
+description: The ideas behind dropshelf that members and operators meet first, from drops and versions to visibility, addresses and the drop platform.
+---
+
+dropshelf turns a folder of built files into a website that only colleagues can open. This page
+explains the ideas behind it, for members who publish drops and for operators who run an instance.
+The [glossary](/docs/reference/glossary) defines every other term.
+
+## Drops
+
+A drop is a website made from a folder of built files, with `index.html` at its top. It lives at its
+own address, `<name>.drop.example.com`, and only people signed in to your organisation can open it.
+Members publish drops from the dashboard, the `dropshelf` CLI or an AI agent over MCP. A drop serves
+static files and runs no server of its own. [Publish a drop](/docs/use/publish) shows how.
+
+## Versions, drafts and previews
+
+Every upload to a drop is a version, numbered `v1`, `v2` and so on, and a number is never reused. One
+version is published at a time, and it is what the drop's address serves. A version you upload
+without publishing is a draft. Each kept version has a preview address of its own, such as
+`v7--blog.drop.example.com`, which only the people who manage the drop can open. Publishing any kept
+version, newer or older, makes it live at once, so rolling back is one step.
+[Versions and drafts](/docs/use/versions) has the details.
+
+## Retention and Forever
+
+Every drop has a retention: how long it lives after its last publish. When the retention ends, the
+drop expires, its address stops working and its name is free for anyone. Publishing a version
+restarts the clock, and a changed retention counts from the moment you save it. Where your admin
+allows it, an owner can keep a drop Forever, so it never expires. Your admin also decides the
+choices you get, 30 days by default. [Retention](/docs/use/retention) explains each choice.
+
+## Visibility and roles
+
+A drop's visibility decides who can open it: **Public** opens it to every member, **Restricted**
+to the people you add, and **Private** to its owner and admins alone. Private drops appear only when
+an admin turns them on. What each person can do follows their role:
+
+- A **member** is anyone who signs in to the instance.
+- The **owner** published the drop or was given it. The owner decides who can see it, adds people
+  and deletes it.
+- An **editor** is someone the owner added who can also upload and publish versions, rename the
+  drop, extend its retention and manage its data.
+- A **viewer** is someone the owner added who can open the drop while it is restricted.
+- An **admin** is a member the instance's configuration names. Admins can open and manage every drop.
+
+[Share a drop](/docs/use/share) shows how to add people.
+
+## The dashboard address and the drop addresses
+
+dropshelf answers on two kinds of host. The dashboard, the API and the MCP server live at one
+address, `drop.example.com`, and every drop lives on its own subdomain of it. Each drop is then its
+own origin in the browser, so a drop's scripts cannot read your dashboard session or act in the
+dashboard. The two kinds of host share a server and nothing else, and each reads only its own
+sign-in cookie. [How dropshelf works](/docs/reference/project/architecture) has the design.
+
+## The drop platform
+
+A drop's own pages can do more than show files. Every drop host serves a small platform under
+`/_dropshelf/`, which tells a page who is visiting. An admin can turn on three more parts:
+
+- **Data**: a small document database per drop, which stays in sync live across every open tab.
+- **Uploaded assets**: files that visitors add through the drop's page.
+- **Company data**: named queries against a database an admin has connected.
+
+[Build on the drop platform](/docs/agents/platform) is the developer's guide, and
+[Company data](/docs/use/company-data) the member's.
+
+## Related topics
+
+- [Quickstart](/docs/get-started/quickstart)
+- [Publish a drop](/docs/use/publish)
+- [Limits](/docs/reference/limits)
+- [Glossary](/docs/reference/glossary)
+- [How dropshelf works](/docs/reference/project/architecture)

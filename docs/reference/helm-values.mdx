@@ -1,0 +1,23 @@
+---
+title: Helm chart values
+description: Every value of the dropshelf Helm chart, with its type and default, and example values files for common installs.
+---
+
+The dropshelf chart installs the server on Kubernetes. This page lists every value it takes, and
+example values files for the installs most teams start from.
+
+The chart is published at `oci://ghcr.io/dropshelf/charts/dropshelf`, at the same version as the
+image. It ships a `values.schema.json`, so `helm install` and `helm upgrade` refuse a misspelled key
+or a value of the wrong type before anything reaches the cluster.
+
+The `config` value is the server's configuration file, rendered as it is. Its keys are in the
+[configuration reference](/docs/reference/configuration).
+
+## Example values files
+
+Each file sets only what differs from the defaults. Combine them with several `-f` flags: a later
+file wins.
+
+<HelmExamples />
+
+<HelmValues />

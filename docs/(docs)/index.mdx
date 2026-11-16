@@ -1,0 +1,57 @@
+---
+title: dropshelf docs
+description: What dropshelf is, and where to start publishing drops, connecting an agent or running an instance.
+---
+
+dropshelf is internal hosting for one organisation. You publish a folder of built files from the
+dashboard, the `dropshelf` CLI or an AI agent, and it becomes a **drop**. A drop is a website at its
+own address, `https://<name>.drop.example.com`, that only people signed in to your organisation can
+open. It expires when its retention ends, unless someone keeps it Forever.
+
+## Publish and share
+
+Start here to put a folder online and show it to colleagues.
+
+<Cards>
+  <Card title="Quickstart" href="/docs/get-started/quickstart">
+    Run dropshelf on your laptop and publish your first drop.
+  </Card>
+  <Card title="Publish a drop" href="/docs/use/publish">
+    Put a folder online from the dashboard, and choose its address.
+  </Card>
+  <Card title="Share a drop" href="/docs/use/share">
+    Choose who can open a drop, and add people as viewers or editors.
+  </Card>
+</Cards>
+
+## Connect an agent
+
+Start here to publish and answer feedback from an agent, a terminal or a pipeline.
+
+<Cards>
+  <Card title="Connect an agent" href="/docs/agents/connect">
+    Sign an agent in over MCP so it can publish and share drops as you.
+  </Card>
+  <Card title="The dropshelf CLI" href="/docs/agents/cli">
+    Publish a folder, answer comments and share drops from a terminal.
+  </Card>
+  <Card title="Publish from CI" href="/docs/agents/ci">
+    Publish a build from a pipeline with a personal access token.
+  </Card>
+</Cards>
+
+## Run dropshelf
+
+Start here to install, configure and operate an instance for your organisation.
+
+<Cards>
+  <Card title="Self-host" href="/docs/self-host">
+    What an instance needs, and how to install, configure and operate it.
+  </Card>
+  <Card title="Install with Helm" href="/docs/self-host/install/helm">
+    Install dropshelf on Kubernetes from its Helm chart.
+  </Card>
+  <Card title="Reference" href="/docs/reference">
+    Every configuration key, Helm value, CLI command and API route.
+  </Card>
+</Cards>

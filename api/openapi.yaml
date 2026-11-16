@@ -1080,7 +1080,7 @@ components:
                                     type: boolean
                                 limits:
                                     $ref: '#/components/schemas/PlatformAssetsLimits'
-                                    description: Present when enabled is true. The instance defaults; one drop's limits may differ from them.
+                                    description: 'Present when enabled is true: the instance''s limits on uploaded assets.'
                             required:
                                 - enabled
                             type: object

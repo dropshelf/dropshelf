@@ -1,0 +1,165 @@
+---
+title: Build on the drop platform
+description: Make a drop's page greet its visitor, store and sync data, accept uploaded files and read company data, with no backend of your own.
+---
+
+A drop is static files, but its page can still know who is visiting, keep shared data and take
+uploads. Every drop host serves a small module, `dropshelf.js`, that does this with no backend. This
+guide is for developers and agent builders who write such a page.
+
+Each task below shows one example. The [In-page JavaScript API](/docs/reference/javascript-api)
+lists every method, its arguments, its answers and its errors.
+
+## Prerequisites
+
+- A drop you can publish, such as a folder with an `index.html`. See [Publish a drop](/docs/use/publish).
+- For stored data, uploaded files or company data, an admin has turned the feature on. See
+  [Turn on optional features](/docs/self-host/configure/features).
+
+Three features are off until an admin turns them on:
+
+| Feature | Instance setting | Lets a page |
+| --- | --- | --- |
+| Drop data and live sync | `platform.db.enabled` | Store documents and see changes live |
+| Uploaded assets | `platform.assets.enabled` | Accept files from visitors |
+| Connectors | `connectors.enabled` | Read company databases through named queries |
+
+Knowing who the visitor is works on every instance. To check the others, read `platform` on
+`GET /api/v1/instance`, or ask an agent connected over MCP to read `dropshelf://instance`.
+
+## Load the module
+
+The module lives on the drop's own address, at `/_dropshelf/dropshelf.js`. Import it in a module
+script:
+
+```html
+<script type="module">
+  import dropshelf from '/_dropshelf/dropshelf.js';
+</script>
+```
+
+Every call goes to the drop's own host with the visitor's sign-in, so the page holds no credentials.
+A refusal throws a `DropshelfError`, whose `status` and `detail` say what went wrong.
+
+## Greet the visitor
+
+`dropshelf.me()` answers the signed-in member who opened the drop. To greet them by name and show
+their picture:
+
+```js
+const me = await dropshelf.me();
+document.querySelector('h1').textContent = `Hi ${me.name}`;
+document.querySelector('img.avatar').src = me.avatarUrl ?? me.picture ?? '/placeholder.svg';
+```
+
+To show who wrote something, store the member's id and look the name up with `dropshelf.users(ids)`.
+Names change, and any writer could store any name, so the id is the safe thing to keep.
+
+Put names and every other stored value into the page with `textContent`, never `innerHTML`.
+
+## Store data and keep it in sync
+
+With drop data on, a page stores JSON documents in named collections. The data belongs to the drop,
+not to a version, so publishing a new version keeps it.
+
+To record one vote per visitor and show the tally live in every open tab:
+
+```js
+const me = await dropshelf.me();
+const votes = dropshelf.db.collection('votes');
+
+// One document per member, under the member's own id.
+await votes.put(me.id, { place: 'Taco Truck' });
+
+// Call render with every vote, now and after each change.
+const stop = votes.sync({ onChange: (items) => render(items), onError: (err) => showBanner(err) });
+```
+
+A document's id that is a member's id belongs to that member, so nobody else can write their vote.
+Anyone who can open the drop can read and create documents. Only a document's creator, the drop's
+owner, an editor or an admin can change or delete it.
+
+`sync` holds one connection per collection. Keep the number of synced collections small, because a
+browser allows about six HTTP/1.1 connections per host.
+
+To read the data outside the page, an owner or editor uses `dropshelf db` in the
+[CLI](/docs/reference/cli#db). Back up the data before you publish a version that changes its shape:
+
+```bash
+dropshelf db export --all -o ../team-lunch-backup/
+```
+
+Write the backup outside the drop's folder, so the next push does not publish it.
+
+## Accept uploaded files
+
+With uploaded assets on, a page accepts files from its visitors, such as photos, screenshots or
+documents. The drop serves each file from its own address.
+
+To upload a picked file with a progress bar and show it:
+
+```js
+const input = document.querySelector('input[type=file]');
+const bar = document.querySelector('progress');
+const asset = await dropshelf.assets.upload(input.files[0], {
+  onProgress: (fraction) => { bar.value = fraction; },
+});
+document.querySelector('img.preview').src = asset.url;
+await dropshelf.db.collection('photos').create({ asset: asset.id });
+```
+
+Keep the asset's `id` in a document, because assets have no live stream of their own. Other tabs
+then see the new photo through the document. `upload` checks
+the drop's limits first, so a file that is too large is refused before it is sent.
+`dropshelf.limits()` answers those limits for the page to show.
+
+Images, audio and video open in the page. Every other file, SVG, HTML and PDF included, downloads
+when opened in a tab.
+
+## Read company data
+
+With connectors on, an admin connects company databases as sources and grants people their use. A
+drop then reads them through queries it declares, and the page never sends SQL or holds a credential.
+
+To show daily sign-ups:
+
+1. Declare the query in `_dropshelf/queries.yaml` at the top of the drop's folder:
+
+   ```yaml
+   queries:
+     daily_signups:
+       source: sales
+       sql: |
+         SELECT day, channel, signups
+         FROM marketing.daily_signups
+         WHERE day >= :from
+         ORDER BY day
+       params:
+         from: { type: date }
+   ```
+
+2. Run it from the page by name:
+
+   ```js
+   const result = await dropshelf.connect('sales').run('daily_signups', { from: '2026-10-01' });
+   const rows = result.objects();
+   document.querySelector('.updated').textContent = `Updated ${new Date(result.fetchedAt).toLocaleTimeString()}`;
+   ```
+
+3. Publish the drop. The deploy checks every query, and refuses one your grants do not cover.
+
+[Company data in a drop](/docs/use/company-data) explains sources, grants, parameter types and
+caching.
+
+## Confirm it worked
+
+Open the drop's address while signed in. The page greets you by name. With drop data on, open the
+page in two tabs and vote in one: the tally changes in both.
+
+## Next steps
+
+- [In-page JavaScript API](/docs/reference/javascript-api)
+- [Company data in a drop](/docs/use/company-data)
+- [The dropshelf CLI](/docs/agents/cli)
+- [Turn on optional features](/docs/self-host/configure/features)
+- [Connect an agent](/docs/agents/connect)

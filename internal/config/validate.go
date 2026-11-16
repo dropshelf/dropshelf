@@ -132,7 +132,7 @@ func Validate(c *Config) error {
 	// it, by driver or by a file: URL under any driver, is told so by name rather than left to a
 	// driver that cannot parse a file path.
 	if c.Database.Driver == "sqlite" || strings.HasPrefix(strings.ToLower(c.Database.URL), "file:") {
-		ve.add("database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md")
+		ve.add("database.driver sqlite is no longer supported; dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements")
 	} else if c.Database.Driver != "postgres" {
 		ve.add("database.driver must be postgres, got %q", c.Database.Driver)
 	}
@@ -225,7 +225,7 @@ func Validate(c *Config) error {
 	}
 	// Zero is legitimate: it keeps no version besides the live one, and because the reaper's ranking
 	// covers drafts too, it purges a draft a grace period after it finishes. Deliberate, and
-	// docs/deployment.md says so to the operator who sets it. A
+	// the configuration reference says so to the operator who sets it. A
 	// negative count is not: the claim query reads it as "rank > -1", which keeps nothing either but
 	// says something the operator did not mean.
 	if c.Deploy.KeepHistory < 0 {

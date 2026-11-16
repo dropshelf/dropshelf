@@ -1,0 +1,28 @@
+---
+title: Reference
+description: The configuration, the Helm chart, the CLI, the REST API and the MCP server, each generated from the code.
+---
+
+Every page in this tab is generated from dropshelf's own code, so it matches the release it
+describes: the server's configuration, the Helm chart's values, the CLI's commands, and the two
+interfaces every instance serves. The REST API and the MCP server apply the same rules. Both take a
+personal access token, and where the instance offers it, the MCP server also takes an OAuth sign-in.
+
+<Cards>
+  <Card title="Configuration" href="/docs/reference/configuration">
+    Every key of the server's configuration file, with its environment variable and default.
+  </Card>
+  <Card title="Helm chart values" href="/docs/reference/helm-values">
+    Every value of the Helm chart, and example values files for common installs.
+  </Card>
+  <Card title="CLI commands" href="/docs/reference/cli">
+    Every command, subcommand and flag of the dropshelf CLI, and its exit codes.
+  </Card>
+  <Card title="REST API" href="/docs/reference/rest">
+    Every route, generated from the core's OpenAPI document. A running instance serves the same
+    document at `/openapi.json` and renders it at `/docs`.
+  </Card>
+  <Card title="MCP" href="/docs/reference/mcp">
+    The Model Context Protocol server at `/mcp`: how agents connect, its tools and its resources.
+  </Card>
+</Cards>

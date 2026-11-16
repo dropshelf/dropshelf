@@ -1,0 +1,17 @@
+---
+title: REST API
+description: Every route of the dropshelf API, generated from the core's OpenAPI document.
+---
+
+The API lives under `/api/v1` on the instance's control-plane address, for example
+`https://drop.example.com/api/v1`. Agents and scripts authenticate with a personal access token:
+
+```bash
+curl -sS "$DROPSHELF_URL/api/v1/drops" -H "Authorization: Bearer $DROPSHELF_TOKEN"
+```
+
+Every route has a page in the sidebar, with its parameters, request body, answers and example
+requests. A running instance serves the same document at `/openapi.json`, with its own address in
+it, and renders it at `/docs`.
+
+<CoreStamp />

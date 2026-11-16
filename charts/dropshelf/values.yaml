@@ -1,26 +1,78 @@
-# Values for the dropshelf chart. The config block is rendered verbatim into config.yaml, so the
-# reference for every key under it is docs/deployment.md section 6, not this file. Everything else
-# shapes Kubernetes objects, and each value that needs an explanation carries it here.
+# Values for the dropshelf chart.
+#
+# How this file is documented: the comment lines that start with "# --" directly above a key are its
+# description in the published reference (make chart-docs writes api/chart.json and
+# values.schema.json from them), optionally opening with a type in brackets: "(object)" marks a map
+# the schema leaves open, such as annotations. Plain comments above a "# --" line are notes for
+# whoever edits this file and are not published. Every key needs a description, or make chart-docs
+# fails and names it.
+#
+# The config block is rendered verbatim into config.yaml, so its keys are documented in the
+# configuration reference, not here. Everything else shapes Kubernetes objects.
 
 image:
+  # -- The container image, without a tag.
   repository: ghcr.io/dropshelf/dropshelf
-  # Empty, the default, means the chart's appVersion, which the release workflow sets to the image
-  # tag. latest, dev, edge, stable, main, master and nightly are refused at render time, and so is
-  # an empty tag on a chart with no appVersion, though a packaged chart always has one. A floating
-  # tag makes Kubernetes pull on every reschedule, so a node event can put a binary two
+  # A floating tag makes Kubernetes pull on every reschedule, so a node event can put a binary two
   # releases ahead onto a replica set running the old one, which is the mixed-version rollout the
-  # N-1 rule in docs/deployment.md section 8 forbids.
+  # N-1 upgrade rule forbids. An empty tag on a chart with no appVersion is refused too, though a
+  # packaged chart always has one.
+  # -- The image tag. Empty means the chart's appVersion, the release it was packaged with. Floating
+  # tags (latest, dev, edge, stable, main, master, nightly) are refused at render time.
   tag: ""
-  # A digest pins harder than a tag and wins over tag when set: repository@sha256:...
+  # -- An image digest, `sha256:...`. Pins harder than a tag and wins over it when set.
   digest: ""
+  # -- The pull policy for the server, migration and demo containers.
   pullPolicy: IfNotPresent
 
-# Two by default, behind a RollingUpdate; one is fine for a small install, since the database is
-# shared.
+# One is fine for a small install, since the database is shared.
+# -- How many server pods run, behind a RollingUpdate. Ignored when autoscaling is on.
 replicaCount: 2
 
-# Rendered 1:1 into the ConfigMap as config.yaml. Every key has a derived environment variable
-# (server.baseDomain is DROPSHELF_SERVER_BASE_DOMAIN), and a variable outranks the file.
+# Every key has a derived environment variable (server.baseDomain is DROPSHELF_SERVER_BASE_DOMAIN),
+# and a variable outranks the file.
+#
+# database.url references DROPSHELF_DATABASE_URL in the Secret rather than leaving it to the
+# environment override alone: a reference to an unset variable is a startup error that names the
+# variable, while a missing key means url is empty and the server refuses to start with
+# "database.url is required". Every replica migrates under an advisory lock, so a rollout that starts
+# both at once is safe; migrations.mode job overrides autoMigrate to false in the rendered file.
+#
+# storage: s3 is the durable choice. fs is accepted for a single replica, but the chart mounts no
+# volume for it: its root has to sit on the spool emptyDir beside server.spoolDir, and every deployed
+# file goes with the pod. Only the chosen driver's block is read, so the s3 block can stay when
+# another driver is chosen.
+#   gcs: credentials come from Application Default Credentials. On GKE, bind the ServiceAccount to a
+#   Google service account with Workload Identity (serviceAccount.annotations
+#   iam.gke.io/gcp-service-account) that holds roles/storage.objectAdmin on the bucket.
+#   azure: credentials come from DefaultAzureCredential. On AKS, use Workload Identity
+#   (serviceAccount.annotations azure.workload.identity/client-id, and podLabels) with Storage Blob
+#   Data Contributor on the container. Outside Azure, put DROPSHELF_STORAGE_AZURE_CONNECTION_STRING
+#   in secrets.existingSecret instead.
+#
+# cache.maxBytes stays below volumes.cache.sizeLimit on purpose: the margin covers files a request
+# still holds open after eviction and fills in flight. Raise the two together.
+#
+# auth.oidc.clientSecret is deliberately not a ${...} reference: a client secret is arbitrary text
+# that can carry characters YAML reads as syntax, and the environment override never passes through
+# the YAML parser. It comes from DROPSHELF_AUTH_OIDC_CLIENT_SECRET in the Secret, as
+# auth.session.secrets comes from DROPSHELF_AUTH_SESSION_SECRETS (comma separated to rotate: the
+# first signs, all verify). assumeEmailVerified true counts an ID token with no email_verified claim
+# as verified (Entra ID sends none by default): only for a directory that controls every address it
+# admits, guests included.
+#
+# platform: the APIs a drop's page can use on its own host, all off by default. db is the drop
+# database with realtime sync; assets lets a drop's visitors upload files. Uploads spool to
+# server.spoolDir before they are stored, so volumes.spool needs room for them too: up to sixteen in
+# flight per replica, each as large as the largest file any drop may take. With ingress.className
+# nginx, keep that size under ingress.nginx.proxyBodySize.
+#
+# connectors: off by default. The secrets that seal the sources' credentials come from
+# DROPSHELF_CONNECTORS_SECRETS in the Secret, comma separated to rotate, at least 32 bytes each. The
+# pods need network access to the databases admins connect.
+# -- (object) The server's configuration file, rendered as it is into a ConfigMap as `config.yaml`.
+# Every key is in the configuration reference. Secrets never go here: they come from
+# `secrets.existingSecret`.
 config:
   server:
     baseDomain: drop.example.com
@@ -31,65 +83,34 @@ config:
       shutdown: 50s
   database:
     driver: postgres
-    # From DROPSHELF_DATABASE_URL in the Secret, referenced here rather than left to the environment
-    # override alone: a reference to an unset variable is a startup error that names the variable.
-    # Leaving the key out means url is empty, and the server refuses to start with
-    # "database.url is required".
     url: ${DROPSHELF_DATABASE_URL}
-    # Every replica migrates under an advisory lock, so a rollout that starts both at once is safe.
-    # migrations.mode: job below overrides this to false in the rendered file.
     autoMigrate: true
   storage:
-    # s3 is the durable choice. fs is accepted for a single replica, but the chart mounts no volume
-    # for it: its root has to sit on the spool emptyDir beside server.spoolDir, and every deployed
-    # file goes with the pod.
     driver: s3
     s3:
       bucket: dropshelf
       region: eu-north-1
-    # Google Cloud Storage, with driver: gcs. Credentials come from Application Default Credentials:
-    # on GKE, bind the ServiceAccount below to a Google service account with Workload Identity
-    # (serviceAccount.annotations: iam.gke.io/gcp-service-account) that holds roles/storage.objectAdmin
-    # on the bucket. Only the chosen driver's block is read, so the s3 block above can stay.
     # gcs:
     #   bucket: dropshelf
     #   prefix: ""
-    # Azure Blob Storage, with driver: azure. Credentials come from DefaultAzureCredential: on AKS, use
-    # Workload Identity (serviceAccount.annotations: azure.workload.identity/client-id, and podLabels
-    # below) with Storage Blob Data Contributor on the container. Outside Azure, put
-    # DROPSHELF_STORAGE_AZURE_CONNECTION_STRING in secrets.existingSecret instead.
     # azure:
     #   account: dropshelfsites
     #   container: drops
     #   prefix: ""
   cache:
-    # Below volumes.cache.sizeLimit on purpose: the margin covers files a request still holds open
-    # after eviction and fills in flight. Raise the two together.
     maxBytes: 8GB
   auth:
     provider: oidc
     oidc:
       issuer: https://your-tenant.eu.auth0.com/
       clientId: your-client-id
-      # clientSecret is deliberately not a ${...} reference: a client secret is arbitrary text that
-      # can carry characters YAML reads as syntax, and the environment override never passes through
-      # the YAML parser. It comes from DROPSHELF_AUTH_OIDC_CLIENT_SECRET in the Secret.
       requireVerifiedEmail: true
-      # true counts an ID token with no email_verified claim as verified (Entra ID sends none by
-      # default). Only for a directory that controls every address it admits, guests included.
       assumeEmailVerified: false
     admins:
       emails: [you@example.com]
-    # session.secrets comes from DROPSHELF_AUTH_SESSION_SECRETS in the Secret, comma separated to
-    # rotate: the first signs, all verify.
   log:
     level: info
     format: json
-  # The platform APIs a drop's page can use on its own host, all off by default. db is the drop
-  # database with realtime sync; assets lets a drop's visitors upload files as assets. Uploads spool to
-  # server.spoolDir before they are stored, so volumes.spool below needs room for them too: up to
-  # sixteen in flight per replica, each as large as the largest file any drop may take. With
-  # ingress.className nginx, keep that size under ingress.nginx.proxyBodySize.
   # platform:
   #   db:
   #     enabled: true
@@ -98,10 +119,6 @@ config:
   #     maxFileBytes: 25MB
   #     maxBytesPerDrop: 500MB
   #     writesPerMinutePerMember: 30
-  # Connectors let a drop read company data through sources an admin connects in the admin panel.
-  # Off by default. The secrets that seal the sources' credentials come from
-  # DROPSHELF_CONNECTORS_SECRETS in the Secret, comma separated to rotate, at least 32 bytes each.
-  # The pods need network access to the databases admins connect.
   # connectors:
   #   enabled: true
   #   defaults:
@@ -113,123 +130,152 @@ config:
   #     maxConcurrent: 4
 
 secrets:
-  # The chart creates no Secret. This one is created out of band, as docs/deployment.md section 3
-  # shows, and every key becomes an environment variable.
-  # Rotating a value here does not roll the pods, because the chart cannot hash a Secret it does not
-  # render: run kubectl rollout restart deployment/dropshelf after a rotation.
+  # The chart cannot hash a Secret it does not render, so rotating a value does not roll the pods.
+  # -- The Secret, created outside the chart, whose every key becomes an environment variable: the
+  # database URL, the OIDC client secret, the session secrets and any other secret setting. Empty
+  # renders no `envFrom`. After rotating a value, run `kubectl rollout restart deployment/dropshelf`.
   existingSecret: dropshelf-secrets
 
 volumes:
-  # server.spoolDir, an emptyDir emptied at every startup. 2Gi covers four concurrent 100MB uploads
-  # plus the files they inflate to.
   spool:
+    # 2Gi covers four concurrent 100MB uploads plus the files they inflate to.
+    # -- The size limit of the spool emptyDir, `server.spoolDir`, where uploads wait until they are
+    # stored. Emptied at every startup.
     sizeLimit: 2Gi
-  # cache.dir, an emptyDir emptied at every startup and refilled from the bucket by use. Sized above
-  # config.cache.maxBytes: the kubelet evicts a pod whose emptyDir exceeds its sizeLimit, so the two
-  # move together. Never a tmpfs, never a persistent volume; the chart renders neither.
   cache:
+    # The kubelet evicts a pod whose emptyDir exceeds its sizeLimit, so this and
+    # config.cache.maxBytes move together. Never a tmpfs, never a persistent volume; the chart renders
+    # neither.
+    # -- The size limit of the object cache emptyDir, `cache.dir`, refilled from the bucket by use.
+    # Keep it above `config.cache.maxBytes`.
     sizeLimit: 10Gi
 
 ingress:
+  # -- Render an Ingress for the dashboard address and the wildcard drop address.
   enabled: true
+  # -- The IngressClass. `nginx` also sets the body size and timeouts from `ingress.nginx`.
   className: ""
-  # Added to the Ingress as given, with two exceptions. When className is nginx, the three
-  # nginx.ingress.kubernetes.io/ proxy-body-size, proxy-read-timeout and proxy-send-timeout
-  # annotations come from ingress.nginx below and override the same keys set here, because they are
-  # sized against config.deploy.maxZipBytes and config.server.timeouts.upload; change
-  # ingress.nginx.proxyBodySize, proxyReadTimeout or proxySendTimeout instead. And
-  # cert-manager.io/cluster-issuer, cert-manager.io/issuer and kubernetes.io/tls-acme fail the
-  # render, because each makes ingress-shim create a second Certificate for the TLS Secret.
+  # The three nginx proxy annotations are sized against config.deploy.maxZipBytes and
+  # config.server.timeouts.upload, so ingress.nginx sets them and overrides the same keys here.
+  # The cert-manager annotations each make ingress-shim create a second Certificate for the TLS
+  # Secret.
+  # -- (object) Annotations added to the Ingress. With className `nginx`, the proxy body size and
+  # timeout annotations come from `ingress.nginx` instead. `cert-manager.io/cluster-issuer`,
+  # `cert-manager.io/issuer` and `kubernetes.io/tls-acme` fail the render.
   annotations: {}
-  # Applied only when className is nginx. The body size must exceed config.deploy.maxZipBytes,
-  # 100 MiB by default, and the timeouts must cover config.server.timeouts.upload, 15 minutes by
-  # default, which also covers the long poll on GET /deploys/{id}?wait=.
   nginx:
+    # -- The largest request body nginx accepts. Must exceed `config.deploy.maxZipBytes`, 100 MiB by
+    # default. Applied only when className is `nginx`.
     proxyBodySize: 110m
+    # The upload timeout also covers the long poll on GET /deploys/{id}?wait=.
+    # -- Seconds nginx waits to read from the server. Must cover `config.server.timeouts.upload`, 15
+    # minutes by default.
     proxyReadTimeout: "900"
+    # -- Seconds nginx waits to send to the server. Must cover `config.server.timeouts.upload`.
     proxySendTimeout: "900"
   tls:
-    # The one certificate mechanism the chart ships: a cert-manager Certificate requesting the
-    # wildcard through DNS-01. The Ingress never carries cert-manager.io/cluster-issuer,
-    # cert-manager.io/issuer or kubernetes.io/tls-acme, because each of those annotations makes
-    # ingress-shim create a second Certificate for the same Secret.
+    # The one certificate mechanism the chart ships. The Ingress never carries an issuer annotation,
+    # because each of those makes ingress-shim create a second Certificate for the same Secret.
     certManager:
+      # -- Render a cert-manager Certificate for the wildcard, requested through DNS-01, into the
+      # Secret `dropshelf-tls`.
       enabled: true
       issuerRef:
+        # -- The issuer that signs the certificate. It must solve DNS-01: a wildcard cannot be
+        # issued through HTTP-01.
         name: letsencrypt-dns
+        # -- `ClusterIssuer` or `Issuer`.
         kind: ClusterIssuer
-    # Bring your own wildcard certificate instead. Setting this renders no Certificate object and
-    # wins over certManager.enabled, which can keep its default.
+    # -- A Secret holding your own wildcard certificate. Set, it wins over `certManager.enabled` and
+    # no Certificate is rendered.
     existingSecret: ""
 
 serviceAccount:
+  # -- Create the ServiceAccount the pods run as.
   create: true
-  # The cloud identity the pods run as: eks.amazonaws.com/role-arn for IRSA,
-  # iam.gke.io/gcp-service-account for GKE Workload Identity, azure.workload.identity/client-id for
-  # AKS Workload Identity (which also needs the pod label under podLabels).
+  # -- (object) Annotations on the ServiceAccount, for the pods' cloud identity:
+  # `eks.amazonaws.com/role-arn` for IRSA, `iam.gke.io/gcp-service-account` for GKE Workload
+  # Identity, `azure.workload.identity/client-id` for AKS Workload Identity.
   annotations: {}
 
-# Extra labels on the pods. AKS Workload Identity needs azure.workload.identity/use: "true" here.
+# -- (object) Extra labels on the pods. AKS Workload Identity needs
+# `azure.workload.identity/use: "true"` here.
 podLabels: {}
 
+# The ephemeral-storage request is both emptyDirs together, because both count against the pod's
+# ephemeral storage, and a request naming only one lets the scheduler place the pod where the other
+# pushes the node into disk pressure. Memory is the only limit, deliberately: a CPU limit throttles
+# the deploy worker pool and the zip inflation for no benefit, where the request already reserves the
+# share.
+# -- (object) The server container's requests and limits. Keep `requests.ephemeral-storage` at the
+# sum of the two `volumes` size limits. Only memory is limited, so deploys are never CPU-throttled.
 resources:
   requests:
     cpu: 250m
     memory: 256Mi
-    # The two emptyDirs together, because both count against the pod's ephemeral storage and a
-    # request naming only one lets the scheduler place the pod where the other pushes the node into
-    # disk pressure. Keep it the sum of volumes.spool.sizeLimit and volumes.cache.sizeLimit.
     ephemeral-storage: 12Gi
   limits:
-    # Memory only, deliberately. A CPU limit throttles the deploy worker pool and the zip inflation
-    # for no benefit here, where the request already reserves the share.
     memory: 512Mi
 
-# Must exceed config.server.timeouts.shutdown, which is how long an in-flight deploy gets after
-# SIGTERM before it is cancelled.
+# -- Seconds Kubernetes waits after SIGTERM. Must exceed `config.server.timeouts.shutdown`, the time
+# an in-flight deploy gets before it is cancelled.
 terminationGracePeriodSeconds: 60
 
 autoscaling:
+  # -- Render a HorizontalPodAutoscaler instead of a fixed `replicaCount`.
   enabled: false
+  # -- The fewest pods the autoscaler keeps.
   minReplicas: 2
+  # -- The most pods the autoscaler runs.
   maxReplicas: 6
-  # CPU alone. The object cache is per pod, so a new replica starts cold and fills from the bucket
-  # by use; scale-ups cost bucket reads for a while.
+  # The object cache is per pod, so a new replica starts cold and fills from the bucket by use;
+  # scale-ups cost bucket reads for a while.
+  # -- The average CPU use, in percent of the request, the autoscaler aims for. CPU is its only
+  # signal.
   targetCPUUtilizationPercentage: 70
 
 podDisruptionBudget:
+  # -- Render a PodDisruptionBudget, so node drains keep a pod serving.
   enabled: true
+  # -- (integer or string) Pods that must stay up during a voluntary disruption, as a count or a
+  # percentage.
   minAvailable: 1
 
+# -- (object) Node labels the pods must run on.
 nodeSelector: {}
+# -- Tolerations for the pods.
 tolerations: []
+# -- (object) Affinity rules for the pods.
 affinity: {}
+# -- Topology spread constraints for the pods.
 topologySpreadConstraints: []
 
 metrics:
   # /metrics is on the 9090 listener and never on 8080. The pod carries the three prometheus.io
-  # annotations for a Prometheus that discovers pods itself. Under prometheus-operator, enable the
-  # ServiceMonitor: it adds a metrics port to the Service, and the annotations go unread.
+  # annotations for a Prometheus that discovers pods itself; under prometheus-operator they go unread.
   serviceMonitor:
+    # -- Render a ServiceMonitor for prometheus-operator. It adds a metrics port to the Service.
+    # Without it, the pods' `prometheus.io` annotations serve a Prometheus that discovers pods
+    # itself.
     enabled: false
+    # -- (object) Labels on the ServiceMonitor, such as the one your Prometheus selects on.
     labels: {}
+    # -- How often Prometheus scrapes `/metrics`.
     interval: 30s
 
 migrations:
-  # startup: every replica migrates at startup under an advisory lock, the default.
-  # job: dropshelf-server migrate runs as a pre-install, pre-upgrade hook and the rendered config carries
-  # database.autoMigrate: false, so schema changes stay out of the serving path.
+  # -- `startup`: every replica migrates the database at startup, under an advisory lock. `job`:
+  # `dropshelf-server migrate` runs as a pre-install and pre-upgrade hook, and the servers do not
+  # migrate, so schema changes stay out of the serving path.
   mode: startup
 
 demo:
-  # Installs two public demo drops, kept forever, on the first install, through a post-install hook
-  # that runs dropshelf-server demo install: a welcome page that greets the visitor and, when
-  # config.platform.db.enabled is true, a live all-hands Q&A board. Never on upgrade: a demo an admin
-  # deleted stays deleted. Refused with the fs storage driver, whose files would land on the Job's
-  # own pod rather than the servers'. docs/deployment.md section 3 and runbook section 12.
+  # Never on upgrade: a demo an admin deleted stays deleted. Refused with the fs storage driver,
+  # whose files would land on the Job's own pod rather than the servers'.
+  # -- Install two public demo drops, kept forever, on the first install: a welcome page and, with
+  # `config.platform.db.enabled`, a live all-hands Q&A board. Needs an object store, not `fs`.
   install: false
-  # A Postgres URL without its password, for the demo sales dashboard when config.connectors.enabled
-  # is true: the Job registers it as the source demo-warehouse, whose password is the
-  # DROPSHELF_CONNECTOR_DEMO variable in secrets.existingSecret, read by the Job and the servers.
-  # Empty skips that demo.
+  # -- A Postgres URL without its password, for the demo sales dashboard when
+  # `config.connectors.enabled` is true. The password is `DROPSHELF_CONNECTOR_DEMO` in
+  # `secrets.existingSecret`. Empty skips that demo.
   warehouseURL: ""

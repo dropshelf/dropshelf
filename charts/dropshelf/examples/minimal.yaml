@@ -1,0 +1,22 @@
+# The values every install sets.
+# Your two addresses, your bucket, your identity provider and the first admin. The chart's defaults
+# cover the rest: two replicas, an Ingress, and a wildcard certificate from a cert-manager
+# ClusterIssuer named letsencrypt-dns that solves DNS-01. Create the Secret dropshelf-secrets first,
+# with DROPSHELF_DATABASE_URL, DROPSHELF_AUTH_OIDC_CLIENT_SECRET and DROPSHELF_AUTH_SESSION_SECRETS.
+config:
+  server:
+    baseDomain: drop.example.com
+    publicBaseURL: https://drop.example.com
+    trustedProxies: ["10.0.0.0/8"]
+  storage:
+    driver: s3
+    s3:
+      bucket: example-dropshelf
+      region: eu-north-1
+  auth:
+    provider: oidc
+    oidc:
+      issuer: https://example.eu.auth0.com/
+      clientId: <client-id>
+    admins:
+      emails: [admin@example.com]

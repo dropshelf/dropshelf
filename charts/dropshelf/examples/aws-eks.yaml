@@ -1,0 +1,13 @@
+# Amazon EKS with IRSA.
+# The pods reach the S3 bucket as an IAM role, through IAM Roles for Service Accounts, so no access
+# key is stored. The role needs s3:ListBucket on the bucket and s3:GetObject, s3:PutObject and
+# s3:DeleteObject on its objects.
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: arn:aws:iam::<account-id>:role/dropshelf
+config:
+  storage:
+    driver: s3
+    s3:
+      bucket: example-dropshelf
+      region: eu-north-1

@@ -53,14 +53,14 @@ the second only after the first is fixed.
 {{- $driver := eq (toString .Values.config.database.driver) "sqlite" -}}
 {{- $claim := (default (dict) .Values.persistence).enabled -}}
 {{- if and $driver $claim -}}
-{{- fail "config.database.driver sqlite is no longer supported, and persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see docs/deployment.md" -}}
+{{- fail "config.database.driver sqlite is no longer supported, and persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements" -}}
 {{- else if $driver -}}
-{{- fail "config.database.driver sqlite is no longer supported; dropshelf runs on Postgres, see docs/deployment.md" -}}
+{{- fail "config.database.driver sqlite is no longer supported; dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements" -}}
 {{- else if $claim -}}
-{{- fail "persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see docs/deployment.md" -}}
+{{- fail "persistence.enabled is no longer a value: the sqlite shape is gone and dropshelf runs on Postgres, see https://dropshelf.ai/docs/self-host/install/requirements" -}}
 {{- end -}}
 {{- if and .Values.demo.install (eq (toString .Values.config.storage.driver) "fs") -}}
-{{- fail "demo.install needs a shared object store: with storage.driver fs the demo Job's files would land on its own pod, see docs/deployment.md" -}}
+{{- fail "demo.install needs a shared object store: with storage.driver fs the demo Job's files would land on its own pod, see https://dropshelf.ai/docs/self-host/install/helm" -}}
 {{- end -}}
 {{- end -}}
 

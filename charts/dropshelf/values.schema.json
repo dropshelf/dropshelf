@@ -1,0 +1,280 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "affinity": {
+      "description": "Affinity rules for the pods.",
+      "type": "object"
+    },
+    "autoscaling": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Render a HorizontalPodAutoscaler instead of a fixed `replicaCount`.",
+          "type": "boolean"
+        },
+        "maxReplicas": {
+          "description": "The most pods the autoscaler runs.",
+          "type": "integer"
+        },
+        "minReplicas": {
+          "description": "The fewest pods the autoscaler keeps.",
+          "type": "integer"
+        },
+        "targetCPUUtilizationPercentage": {
+          "description": "The average CPU use, in percent of the request, the autoscaler aims for. CPU is its only signal.",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "config": {
+      "description": "The server's configuration file, rendered as it is into a ConfigMap as `config.yaml`. Every key is in the configuration reference. Secrets never go here: they come from `secrets.existingSecret`.",
+      "type": "object"
+    },
+    "demo": {
+      "additionalProperties": false,
+      "properties": {
+        "install": {
+          "description": "Install two public demo drops, kept forever, on the first install: a welcome page and, with `config.platform.db.enabled`, a live all-hands Q&A board. Needs an object store, not `fs`.",
+          "type": "boolean"
+        },
+        "warehouseURL": {
+          "description": "A Postgres URL without its password, for the demo sales dashboard when `config.connectors.enabled` is true. The password is `DROPSHELF_CONNECTOR_DEMO` in `secrets.existingSecret`. Empty skips that demo.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "global": {
+      "description": "Values a parent chart passes to its subcharts.",
+      "type": "object"
+    },
+    "image": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "description": "An image digest, `sha256:...`. Pins harder than a tag and wins over it when set.",
+          "type": "string"
+        },
+        "pullPolicy": {
+          "description": "The pull policy for the server, migration and demo containers.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "The container image, without a tag.",
+          "type": "string"
+        },
+        "tag": {
+          "description": "The image tag. Empty means the chart's appVersion, the release it was packaged with. Floating tags (latest, dev, edge, stable, main, master, nightly) are refused at render time.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "ingress": {
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {
+          "description": "Annotations added to the Ingress. With className `nginx`, the proxy body size and timeout annotations come from `ingress.nginx` instead. `cert-manager.io/cluster-issuer`, `cert-manager.io/issuer` and `kubernetes.io/tls-acme` fail the render.",
+          "type": "object"
+        },
+        "className": {
+          "description": "The IngressClass. `nginx` also sets the body size and timeouts from `ingress.nginx`.",
+          "type": "string"
+        },
+        "enabled": {
+          "description": "Render an Ingress for the dashboard address and the wildcard drop address.",
+          "type": "boolean"
+        },
+        "nginx": {
+          "additionalProperties": false,
+          "properties": {
+            "proxyBodySize": {
+              "description": "The largest request body nginx accepts. Must exceed `config.deploy.maxZipBytes`, 100 MiB by default. Applied only when className is `nginx`.",
+              "type": "string"
+            },
+            "proxyReadTimeout": {
+              "description": "Seconds nginx waits to read from the server. Must cover `config.server.timeouts.upload`, 15 minutes by default.",
+              "type": "string"
+            },
+            "proxySendTimeout": {
+              "description": "Seconds nginx waits to send to the server. Must cover `config.server.timeouts.upload`.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "tls": {
+          "additionalProperties": false,
+          "properties": {
+            "certManager": {
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "description": "Render a cert-manager Certificate for the wildcard, requested through DNS-01, into the Secret `dropshelf-tls`.",
+                  "type": "boolean"
+                },
+                "issuerRef": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "kind": {
+                      "description": "`ClusterIssuer` or `Issuer`.",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "The issuer that signs the certificate. It must solve DNS-01: a wildcard cannot be issued through HTTP-01.",
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "type": "object"
+            },
+            "existingSecret": {
+              "description": "A Secret holding your own wildcard certificate. Set, it wins over `certManager.enabled` and no Certificate is rendered.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "metrics": {
+      "additionalProperties": false,
+      "properties": {
+        "serviceMonitor": {
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "description": "Render a ServiceMonitor for prometheus-operator. It adds a metrics port to the Service. Without it, the pods' `prometheus.io` annotations serve a Prometheus that discovers pods itself.",
+              "type": "boolean"
+            },
+            "interval": {
+              "description": "How often Prometheus scrapes `/metrics`.",
+              "type": "string"
+            },
+            "labels": {
+              "description": "Labels on the ServiceMonitor, such as the one your Prometheus selects on.",
+              "type": "object"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "migrations": {
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "description": "`startup`: every replica migrates the database at startup, under an advisory lock. `job`: `dropshelf-server migrate` runs as a pre-install and pre-upgrade hook, and the servers do not migrate, so schema changes stay out of the serving path.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "nodeSelector": {
+      "description": "Node labels the pods must run on.",
+      "type": "object"
+    },
+    "persistence": {
+      "description": "Removed. The chart refuses it and says what replaced it."
+    },
+    "podDisruptionBudget": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Render a PodDisruptionBudget, so node drains keep a pod serving.",
+          "type": "boolean"
+        },
+        "minAvailable": {
+          "description": "Pods that must stay up during a voluntary disruption, as a count or a percentage.",
+          "type": [
+            "integer",
+            "string"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "podLabels": {
+      "description": "Extra labels on the pods. AKS Workload Identity needs `azure.workload.identity/use: \"true\"` here.",
+      "type": "object"
+    },
+    "replicaCount": {
+      "description": "How many server pods run, behind a RollingUpdate. Ignored when autoscaling is on.",
+      "type": "integer"
+    },
+    "resources": {
+      "description": "The server container's requests and limits. Keep `requests.ephemeral-storage` at the sum of the two `volumes` size limits. Only memory is limited, so deploys are never CPU-throttled.",
+      "type": "object"
+    },
+    "secrets": {
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "description": "The Secret, created outside the chart, whose every key becomes an environment variable: the database URL, the OIDC client secret, the session secrets and any other secret setting. Empty renders no `envFrom`. After rotating a value, run `kubectl rollout restart deployment/dropshelf`.",
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "serviceAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "annotations": {
+          "description": "Annotations on the ServiceAccount, for the pods' cloud identity: `eks.amazonaws.com/role-arn` for IRSA, `iam.gke.io/gcp-service-account` for GKE Workload Identity, `azure.workload.identity/client-id` for AKS Workload Identity.",
+          "type": "object"
+        },
+        "create": {
+          "description": "Create the ServiceAccount the pods run as.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "terminationGracePeriodSeconds": {
+      "description": "Seconds Kubernetes waits after SIGTERM. Must exceed `config.server.timeouts.shutdown`, the time an in-flight deploy gets before it is cancelled.",
+      "type": "integer"
+    },
+    "tolerations": {
+      "description": "Tolerations for the pods.",
+      "type": "array"
+    },
+    "topologySpreadConstraints": {
+      "description": "Topology spread constraints for the pods.",
+      "type": "array"
+    },
+    "volumes": {
+      "additionalProperties": false,
+      "properties": {
+        "cache": {
+          "additionalProperties": false,
+          "properties": {
+            "sizeLimit": {
+              "description": "The size limit of the object cache emptyDir, `cache.dir`, refilled from the bucket by use. Keep it above `config.cache.maxBytes`.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "spool": {
+          "additionalProperties": false,
+          "properties": {
+            "sizeLimit": {
+              "description": "The size limit of the spool emptyDir, `server.spoolDir`, where uploads wait until they are stored. Emptied at every startup.",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "title": "Values of the dropshelf chart",
+  "type": "object"
+}
