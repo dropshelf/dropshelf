@@ -1,0 +1,151 @@
+---
+title: Connect an agent
+description: Connect Claude Code, Codex or any other MCP client to dropshelf, with an OAuth sign-in or a personal access token.
+---
+
+Connect an AI agent to dropshelf so it can publish, share and update drops as you. This page is for
+members who use Claude Code, Codex or another client that speaks the Model Context Protocol (MCP).
+
+Every instance serves its MCP server at one address, the dashboard's address followed by `/mcp`:
+
+```text
+https://drop.example.com/mcp
+```
+
+An agent signs in to it in one of two ways. Claude Code and Codex sign in with OAuth in your browser,
+where your instance offers it. Any other client sends a personal access token.
+
+An agent that can run commands in a terminal can use the `dropshelf` CLI instead. See
+[The dropshelf CLI](/docs/agents/cli).
+
+## Prerequisites
+
+- You can sign in to your dropshelf instance.
+- An MCP client that supports the Streamable HTTP transport, such as Claude Code or Codex.
+
+## Find the commands for your instance
+
+The dashboard has the exact commands, with your instance's address already in them:
+
+1. Select **Connect** at the top of the dashboard. The **Connect your agent** dialog opens.
+2. Select the **MCP** tab.
+3. In **Client**, choose **Claude Code**, **Codex CLI**, **Codex app** or **Other**.
+
+Each command has its own copy button. When your instance does not offer OAuth sign-in, the dialog
+shows the token commands instead and links the **Tokens** page.
+
+## Sign in with OAuth
+
+Claude Code and Codex sign in through dropshelf's own consent page in your browser. Nobody pastes a
+token into a chat, and the client renews its own access.
+
+To connect Claude Code:
+
+1. Add the server. `-s user` makes dropshelf available in every project, not only the current folder.
+
+   ```bash
+   claude mcp add --transport http -s user dropshelf https://drop.example.com/mcp
+   ```
+
+2. Sign in:
+
+   ```bash
+   claude mcp login dropshelf
+   ```
+
+   A browser opens on your instance. If you are not signed in to dropshelf yet, you sign in first.
+3. Select **Approve** on the consent page, then close the tab.
+
+To connect the Codex CLI, run the same two steps with its own commands:
+
+```bash
+codex mcp add dropshelf --url https://drop.example.com/mcp
+codex mcp login dropshelf
+```
+
+In the Codex app, open **Settings > MCP servers > Add server**. Name the server `dropshelf`, choose
+Streamable HTTP, enter the address, and select **Authenticate**.
+
+The sign-in lasts while you use it. It ends when it goes unused for longer than your instance allows,
+when an admin disables your account, or when you revoke it. To sign in again, run
+`claude mcp login dropshelf` or `codex mcp login dropshelf`.
+
+Each app you sign in from appears on the **Tokens** page under its own name, where you can revoke
+it. See [Personal access tokens](/docs/use/tokens).
+
+## Connect with a personal access token
+
+Use a token for any other MCP client, for a script, or when your instance does not offer OAuth
+sign-in.
+
+1. Create a token on the **Tokens** page. [Personal access tokens](/docs/use/tokens) shows how.
+2. Point your client at `https://drop.example.com/mcp` over Streamable HTTP.
+3. Have the client send the token on every request as `Authorization: Bearer <token>`.
+
+For Claude Code, the add command carries the header:
+
+```bash
+claude mcp add --transport http -s user dropshelf https://drop.example.com/mcp --header "Authorization: Bearer <token>"
+```
+
+For the Codex CLI, set `DROPSHELF_TOKEN` to the token in your shell, then add the server:
+
+```bash
+codex mcp add dropshelf --url https://drop.example.com/mcp --bearer-token-env-var DROPSHELF_TOKEN
+```
+
+A token acts as you until it expires or you revoke it. It cannot create or revoke other tokens.
+
+## Check whether your instance offers OAuth
+
+Your admin decides whether agents can sign in with OAuth. See
+[Identity provider](/docs/self-host/configure/identity-provider#sign-in-for-agents).
+
+A script finds out from the `mcp` block of the instance's description:
+
+```bash
+curl -sS -H "Authorization: Bearer <token>" https://drop.example.com/api/v1/instance | jq .mcp
+```
+
+```text
+{
+  "url": "https://drop.example.com/mcp",
+  "oauth": true
+}
+```
+
+When `oauth` is `false`, connect with a token.
+
+## The skills an agent gets
+
+dropshelf teaches an agent how to work with it through skills:
+
+- **The `dropshelf` skill** comes from the MCP server through the MCP Skills extension. A client that
+  supports the extension loads the skill from your instance, so it always matches the instance's
+  version and settings.
+- **The `dropshelf-cli` skill** comes with the CLI. `dropshelf login` offers to install it, and
+  `dropshelf skills install` installs it for Claude Code, Codex, Cursor and OpenCode.
+
+## What an agent can do
+
+Once connected, the agent works with the same permissions as you:
+
+- Create drops and new versions, publish them and roll back.
+- Change a drop's name, address, retention and visibility, and share it with people.
+- Read comments, reply to them and resolve change requests.
+- Read and write a drop's stored data, where an admin has turned it on.
+- Read company data through connectors, where an admin has turned them on.
+
+Every tool and resource is listed in the [MCP reference](/docs/reference/mcp).
+
+## Confirm it worked
+
+Ask the agent to list your drops. It answers with the drops you own, or says you have none yet.
+
+## Next steps
+
+- [The dropshelf CLI](/docs/agents/cli)
+- [Publish from CI](/docs/agents/ci)
+- [Build on the drop platform](/docs/agents/platform)
+- [MCP reference](/docs/reference/mcp)
+- [Personal access tokens](/docs/use/tokens)

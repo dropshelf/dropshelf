@@ -1,0 +1,58 @@
+---
+title: Glossary
+description: The terms the dropshelf documentation uses, in alphabetical order, each with a short definition and the page that explains it.
+---
+
+This page defines the terms the dropshelf documentation and dashboard use. Each one links the page
+that explains it.
+
+| Term | Definition |
+| --- | --- |
+| Admin | A member the instance's configuration names as an admin. Admins can open and manage every drop, and they run the **Admin** pages. See [Administer dropshelf](/docs/self-host/operate/administration). |
+| Agent sign-in | A sign-in an AI agent or the CLI makes through OAuth, which gives it a token that renews itself. It ends after 30 days unused by default, or at the instance's longest token lifetime. See [Connect an agent](/docs/agents/connect). |
+| Asset | A file a drop's visitors upload through its page, such as a photo. Assets belong to the drop, so a new version keeps them. See [Build on the drop platform](/docs/agents/platform). |
+| Base | The version a folder linked by the CLI last pushed or pulled. A push sends only what changed since the base. See [The dropshelf CLI](/docs/agents/cli). |
+| Bookmark | A drop you saved to your **Bookmarks** page. Only you can see your bookmarks. |
+| Change request | A comment that asks for something to change. It counts as unresolved until its author, the drop's owner, an editor or an admin resolves it. See [Comments and change requests](/docs/use/comments). |
+| Collection | A named set of documents in a drop's data, such as `votes`. See [Build on the drop platform](/docs/agents/platform). |
+| Comment | A message on a drop that everyone who can open the drop can read. A comment can point at one spot on the page. See [Comments and change requests](/docs/use/comments). |
+| Company data | Data from your organisation's own databases that a drop shows, read through a connector. See [Company data](/docs/use/company-data). |
+| Connector | The part of dropshelf that runs a drop's queries against a source an admin connected. An admin turns connectors on. See [Company data](/docs/use/company-data). |
+| Dashboard | The web app at the instance's address, such as `drop.example.com`, where members publish and manage drops. The API and the MCP server live at the same address. See [Concepts](/docs/get-started/concepts#the-dashboard-address-and-the-drop-addresses). |
+| Deploy | One upload being turned into a version, in the API and the configuration. A deploy finishes as a published version or a draft, or fails. See [REST API](/docs/reference/rest). |
+| Document | One JSON object in a collection of a drop's data. See [Build on the drop platform](/docs/agents/platform). |
+| Draft | A version that was uploaded without being published. Visitors keep seeing the published version until someone publishes the draft. See [Versions and drafts](/docs/use/versions). |
+| Drop | A website made from a folder of built files, at its own address, that only signed-in members can open. See [Concepts](/docs/get-started/concepts#drops). |
+| Drop host | The address a drop is served on, `<slug>.drop.example.com`, apart from the dashboard. A preview address is a drop host too. See [How dropshelf works](/docs/reference/project/architecture). |
+| Drop platform | The routes under `/_dropshelf/` that a drop's own pages call: who the visitor is, data, live sync, assets and company data. See [Build on the drop platform](/docs/agents/platform). |
+| Editor | A person added to a drop who can upload and publish its versions, rename it, extend its retention and manage its data. An editor cannot change who sees the drop or delete it. See [Share a drop](/docs/use/share). |
+| Expire | What a drop does when its retention ends: its address stops working and anyone may take its name. See [Retention](/docs/use/retention). |
+| Forever | The retention that never ends, so the drop never expires. Your admin decides whether members may choose it. See [Retention](/docs/use/retention). |
+| Grant | Permission an admin gives one person, or everyone, to use a connector source, with what they may read. In the API, a person added to a drop with a role is also a grant. See [Company data](/docs/use/company-data). |
+| Instance | One installation of dropshelf for one organisation, with its own dashboard address. See [Self-host](/docs/self-host). |
+| Like | A reaction any member who can open a drop can add. Everyone who can see the drop sees its count. |
+| Link | The tie between a folder and a drop that the CLI keeps in the folder's `.dropshelf` directory. See [The dropshelf CLI](/docs/agents/cli). |
+| MCP | The Model Context Protocol, which AI agents use to call dropshelf at `/mcp` on the dashboard's address. See [MCP](/docs/reference/mcp). |
+| Member | Anyone who signs in to the instance. See [Concepts](/docs/get-started/concepts#visibility-and-roles). |
+| Mention | A person named with `@` in a comment, who is then notified. You can mention only people who can already open the drop. See [Comments and change requests](/docs/use/comments). |
+| Owner | The member who published a drop, or was given it. The owner decides who can see the drop, adds people and deletes it. See [Share a drop](/docs/use/share). |
+| Personal access token | See token. |
+| Plan | A list of a version's files that the CLI and the API send instead of a zip, so only changed files travel. See [REST API](/docs/reference/rest). |
+| Preview | A kept version opened at an address of its own, such as `v7--blog.drop.example.com`. Only the drop's owner, editors and admins can open a preview. See [Versions and drafts](/docs/use/versions). |
+| Private | The visibility that opens a drop to its owner and admins alone. An admin turns private drops on. See [Share a drop](/docs/use/share). |
+| Public | The visibility that opens a drop to every member. It is the default. See [Share a drop](/docs/use/share). |
+| Published version | The version a drop's address serves. One version is published at a time. See [Versions and drafts](/docs/use/versions). |
+| Query | A named SQL `SELECT` a drop declares in `_dropshelf/queries.yaml` and its pages run through a connector. See [Company data](/docs/use/company-data). |
+| Reaper | The background task that expires drops, purges deleted ones and removes versions beyond the kept counts. See [How dropshelf works](/docs/reference/project/architecture). |
+| Reserved name | An address no drop may take, such as `www` or `admin`. See [Set limits and retention](/docs/self-host/configure/limits-and-retention). |
+| Restricted | The visibility that opens a drop to its owner, admins and the people added to it. See [Share a drop](/docs/use/share). |
+| Retention | How long a drop lives after its last publish before it expires, in whole days, or Forever. See [Retention](/docs/use/retention). |
+| Slug | A drop's address label, the `<slug>` in `<slug>.drop.example.com`. The dashboard calls it **Address**, and the API and the CLI `slug`. See [Publish a drop](/docs/use/publish). |
+| Source | A database an admin connected for company data, which a drop's queries name. See [Company data](/docs/use/company-data). |
+| Spool | The directory where an upload waits while the server deploys it. See [Troubleshoot dropshelf](/docs/self-host/operate/troubleshooting). |
+| Storage | The bytes your drops' published versions hold, shown beside **Drops** in the dashboard's sidebar. Kept versions and drafts do not count. See [Limits](/docs/reference/limits#per-member). |
+| Token | A personal access token: a secret that lets a script, a CI job or an agent act as you. Every token expires and you can revoke it. See [Tokens](/docs/use/tokens). |
+| Transfer | An admin's move of a drop, or of all a member's drops, to another member. See [Administer dropshelf](/docs/self-host/operate/administration). |
+| Version | One upload of a drop, numbered `v1`, `v2` and so on. Its state says whether it is published, a draft, an earlier version or failed. See [Versions and drafts](/docs/use/versions). |
+| Viewer | A person added to a drop who can open it while it is restricted. See [Share a drop](/docs/use/share). |
+| Visibility | Who can open a drop: public, restricted or private. The owner and admins change it. See [Share a drop](/docs/use/share). |

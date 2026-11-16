@@ -1,0 +1,114 @@
+---
+title: Publish a drop
+description: Put a folder of built files online from the dropshelf dashboard, with its address, how long it lives and who can open it.
+---
+
+Publish a folder from the dropshelf dashboard to turn it into a drop: a website at its own address
+that only signed-in colleagues can open. This page is for members who publish from the browser.
+
+## Prerequisites
+
+- An account with your organisation's identity provider. Open `https://drop.example.com` and select
+  **Sign in**, and you come back to the dashboard once you are signed in.
+- A folder of built files with `index.html` at the top, or a zip of one.
+
+## What to drop
+
+Drop the folder your build tool writes, usually `dist`, `build` or `out`. The drop's address serves
+the `index.html` at the top of that folder, so it has to be there.
+
+A zip works too. When every file in a zip sits inside one folder, dropshelf removes that folder from the
+paths, so a zip of `dist` serves `dist/index.html` at the root.
+
+Some files never go online:
+
+- From a folder, the dashboard leaves out `.DS_Store`, `Thumbs.db`, and anything inside `.git` or
+  `node_modules`.
+- From a zip, dropshelf leaves out `.DS_Store`, `Thumbs.db` and the `__MACOSX` folder.
+
+Your instance limits the size of one upload. **What can I drop?** in the account menu lists every
+limit, and the [limits reference](/docs/reference/limits) gives the defaults.
+
+## Publish a folder
+
+To publish a folder:
+
+1. Open **Home** or **Your drops**.
+2. Drag the folder anywhere on the page, or select **Choose folder** and pick it. To publish a zip,
+   drag the zip onto the page. The **Put a folder online** dialog opens, with the folder's name, file
+   count and size at the top.
+3. Check the **Address**, which starts as the folder's name.
+4. To change how long the drop lives or who can open it, select **Change** under the address.
+5. Select **Put it online**.
+
+From a terminal, `dropshelf push` publishes a folder; see [The dropshelf CLI](/docs/agents/cli). An AI
+agent connected to dropshelf can publish for you; see [Connect an agent](/docs/agents/connect).
+
+## Choose the address
+
+The address is the drop's name, and the drop is served at `<name>.drop.example.com`. A name has 1 to
+53 lowercase letters, digits and hyphens, with no hyphen at either end and no two hyphens together.
+
+The field checks the name as you type. When another drop already holds it, free names appear under
+the field, each yours with a number on the end. Select one to use it. Some names are reserved on your
+instance, such as `admin` and `login`, and those get no alternatives. Leave the field empty and the server
+picks a name for you.
+
+Under **Change**, the optional **Name** and **Description** start from your page's title and
+description, and never change the address. To change the address later, edit **Address** under the
+drop's **Settings**. The old address stops working at once.
+
+## Choose how long it lives
+
+**Keep for** offers your instance's lengths, **Custom** for a number of days, and **Forever** when
+your admin allows it. A line under the choices says when the drop would go offline. On a default
+instance the lengths are 1 day, 1 week and 1 month, and a new drop keeps for 1 month.
+
+[Retention and Forever](/docs/use/retention) explains what happens when the time runs out.
+
+## Choose who can see it
+
+**Who can see it** offers three choices:
+
+- **Public**: every member can open it. This is the default.
+- **Restricted**: only the people you add, and admins, can open it.
+- **Private**: only you and admins can open it. It appears only when your admin turns it on.
+
+You add people once the drop exists, from its settings. See [Share a drop](/docs/use/share).
+
+## Publish now or keep a draft
+
+A new drop from the dashboard goes live as soon as it has uploaded. Every later version you add from
+the dashboard waits as a draft until you publish it, so visitors keep seeing the published version
+meanwhile. To upload a new drop's first version as a draft, use `dropshelf push --draft` from the
+CLI. [Versions, drafts and previews](/docs/use/versions) covers drafts and publishing them.
+
+## Confirm it worked
+
+While the files upload, the drop's card shows the progress. Once the drop is live, a message says
+so, with **Copy address** and **Open**. Open `https://<name>.drop.example.com`, and your page loads.
+
+## If it does not go to plan
+
+The problems members meet most often:
+
+- **No `index.html` at the top of the folder.** The dialog stops before anything is sent. When the
+  file is one folder down, select the button that uses that folder, such as **Use dist**. Otherwise
+  select **Choose another folder**. The dashboard does not look inside a zip, so a zip without a top
+  `index.html` publishes, and its root address answers "not found".
+- **A limit is in the way.** For a folder, the dialog names the file count or size that is over the
+  limit before anything is sent. When you own as many drops as your instance allows, or your storage
+  is full, the bar at the top says so and offers **Choose what to delete**. Deleting a drop frees
+  room at once.
+- **The server refused the upload.** When the refusal comes before the upload starts, such as for a
+  name someone took a moment ago, the dialog stays open with the reason under the address. Change what
+  it names and select **Put it online** again. When an upload fails later, a message gives the
+  reason, and **Details** offers **Try again**, which keeps your files.
+
+## Next steps
+
+- [Share a drop](/docs/use/share)
+- [Versions, drafts and previews](/docs/use/versions)
+- [Retention and Forever](/docs/use/retention)
+- [Comments and change requests](/docs/use/comments)
+- [The dropshelf CLI](/docs/agents/cli)

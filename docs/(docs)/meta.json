@@ -2,5 +2,5 @@
   "title": "Docs",
   "description": "Publish, share and connect agents",
   "root": true,
-  "pages": ["index", "---Get started---", "...get-started", "---Agents and automation---", "...agents"]
+  "pages": ["index", "---Get started---", "...get-started", "---Use dropshelf---", "...use", "---Agents and automation---", "...agents"]
 }

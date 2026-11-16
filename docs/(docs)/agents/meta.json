@@ -1,1 +1,1 @@
-{ "pages": ["cli"] }
+{ "pages": ["connect", "cli", "ci", "platform"] }

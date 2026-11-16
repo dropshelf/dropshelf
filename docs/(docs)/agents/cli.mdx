@@ -1,67 +1,69 @@
 ---
 title: The dropshelf CLI
-description: Install the dropshelf command, publish a folder, answer feedback, share drops and script it.
+description: Install the dropshelf command, publish a folder as a drop, answer feedback, share drops and script it.
 ---
 
-`dropshelf` is the dashboard in a terminal: the same drops, versions, comments and sharing, for you
-and for any agent that can run commands. It prints sentences a person reads, and one JSON document
-an agent reads with `--json`. Every command takes `--json`, `--instance URL` and `-d SLUG`, and
-`dropshelf -h` lists them all.
+The `dropshelf` CLI is the dashboard in a terminal: the same drops, versions, comments and sharing,
+for you and for any agent that can run commands. This guide walks through the everyday tasks. Every
+command and flag is listed in the [CLI reference](/docs/reference/cli).
+
+## Prerequisites
+
+- You can sign in to your dropshelf instance.
+- macOS, Linux or Windows, with `curl` on macOS and Linux.
 
 ## Install and sign in
 
-The quickest way is to let your agent do it. In the dashboard, open **Connect**, choose **The
-dropshelf CLI**, and paste the line it gives you into Claude Code, Codex or any agent with a
-terminal:
+The quickest way is to let your agent do it:
 
-```text
-Fetch https://drop.example.com/start.md with curl and follow it to set me up on dropshelf.
-```
+1. Select **Connect** at the top of the dashboard, then the **CLI** tab.
+2. Copy the line it shows and paste it into Claude Code, Codex or any agent with a terminal:
 
-The instance serves `start.md` itself. It tells the agent to download the release that matches the
-instance, check it against its checksum, install it and sign you in. You approve the sign-in in your
-browser; nobody pastes a token into the chat.
+   ```text
+   Set me up on dropshelf: curl https://drop.example.com/start.md and follow it.
+   ```
 
-To set it up by hand, run the line for your system. Each installs the release for your instance,
-checks it and signs you in:
+The instance serves `start.md` itself. It tells the agent to download the CLI release that matches
+the instance, check it against its checksum, install it and sign you in. You approve the sign-in in
+your browser, so no token passes through the chat.
+
+To install by hand on macOS or Linux, run:
 
 ```bash
-# macOS and Linux
 curl -fsSL https://drop.example.com/install.sh | sh
 ```
 
+On Windows, run this in PowerShell. Inside WSL, use the macOS and Linux line.
+
 ```powershell
-# Windows, in PowerShell (inside WSL, use the macOS and Linux line)
 irm https://drop.example.com/install.ps1 | iex
 ```
 
-Already installed? Sign in with:
+Each line installs the release for your instance, checks it and signs you in. If the CLI is already
+installed, sign in with:
 
 ```bash
 dropshelf login https://drop.example.com
 ```
 
-Your browser opens on the instance's own consent page, **Allow dropshelf CLI to use dropshelf as
-you?**, after your organisation's sign-in if you are not signed in yet. Approve it, and the tab says
-**Back to the terminal**. If the browser does not open, the CLI prints the address to visit. On an
-instance without browser sign-in, or for a machine with no browser, create a token on the **Tokens**
-page and run `dropshelf login https://drop.example.com --token`, which reads it without showing it.
+Your browser opens on the instance's consent page. Approve it and return to the terminal. If the
+browser does not open, the CLI prints the address to visit.
 
-| Command | What it does |
-| --- | --- |
-| `dropshelf whoami` | Who you are signed in as, and where |
-| `dropshelf logout` | Signs out and revokes the sign-in on the instance |
-| `dropshelf version` | The CLI's version and the instance's |
-| `dropshelf upgrade` | Installs the newest release of your instance's line, after checking its signature. `--check` only says whether there is one |
-| `dropshelf completion zsh` | A completion script for `bash`, `zsh`, `fish` or `powershell`; `dropshelf completion -h` shows the line for your profile |
+On a machine with no browser, or an instance without browser sign-in, use a personal access token.
+Create one on the **Tokens** page, then run the command below and paste the token when it asks. The
+token is not shown as you type.
 
-The CLI and the server share one version number. A CLI a minor version or more away from its
-instance says so once per command, and `dropshelf upgrade` fixes it.
+```bash
+dropshelf login https://drop.example.com --token
+```
 
-## Folders, versions and publishing
+The CLI and the server share one version number. When the CLI is a minor version or more away from
+its instance, it says so after a command, and `dropshelf upgrade` installs the matching release.
 
-A folder on your machine is a drop's working copy. The first push creates the drop and links the
-folder to it:
+## Push and publish a folder
+
+A folder on your machine is a drop's working copy. The first push creates the drop, links the folder
+to it and goes live:
 
 ```bash
 dropshelf push --type site --slug team-lunch --note "First version"
@@ -71,50 +73,71 @@ dropshelf push --type site --slug team-lunch --note "First version"
 v1 of team-lunch is live at https://team-lunch.drop.example.com.
 ```
 
-After that, `dropshelf push` sends only the files that changed, as a new version. It is a draft
-until you publish it, with a preview address of its own:
+After that, `dropshelf push` sends only the files that changed, as a new version. The version is a
+draft until you publish it, with a preview address of its own:
+
+```bash
+dropshelf push --note "Thursday instead of Friday"
+```
 
 ```text
 v2 of team-lunch is a draft; preview at https://v2--team-lunch.drop.example.com. dropshelf publish makes it live.
 ```
 
-`dropshelf publish` publishes the folder's last push; `dropshelf publish 4` publishes any kept
-version. `dropshelf push --publish` does both in one step.
+To make it live, run `dropshelf publish`. It publishes the folder's last push, and
+`dropshelf publish 4` publishes any kept version. `dropshelf push --publish` pushes and publishes in
+one step.
 
-| Command | What it does |
-| --- | --- |
-| `dropshelf status` | What the folder changed since its base, and what was published since |
-| `dropshelf diff [path]` | The folder against its base, file by file or line by line |
-| `dropshelf push --dry-run` | Lists what would be sent and what is left out, and sends nothing |
-| `dropshelf pull` | Brings what someone else published into the folder |
-| `dropshelf checkout 3 dir` | A kept version's files, into an empty folder |
-| `dropshelf link slug` / `unlink` | Links a folder to an existing drop, or removes the link |
-| `dropshelf versions`, `ls`, `cat` | The drop's versions, and a version's files |
-| `dropshelf list`, `get`, `open` | Your drops, one drop, and a drop or preview in the browser |
-| `dropshelf set`, `rename`, `rm --yes` | Name, description and retention; a new address; delete |
+To see where the folder stands, run `dropshelf status`. It lists what the folder changed since its
+base, and what was published since. To work on a drop that already exists, run
+`dropshelf link <slug>` in its folder. The [CLI reference](/docs/reference/cli) lists the other
+commands for versions and files.
 
-**Two people, one drop.** When someone published after your folder's base, publishing stops and
-says so, so nobody replaces a colleague's work by accident. Run `dropshelf pull`: it takes their
-changes and lists every file you both changed. Settle each with `--theirs PATH` or `--mine PATH`,
-then `dropshelf push --publish`. `publish --force` replaces what was published instead, when that is
-what you mean.
+## Work on one drop with someone else
 
-**What a push leaves out:** `.git`, `node_modules`, dotfiles (`.well-known` at the top is kept),
-system files such as `.DS_Store`, and anything matched by a `.dropshelfignore` in the folder, in
-`.gitignore` syntax. `push --dry-run` lists them.
+When someone published after your folder's base, publishing stops and says who published what. This
+way nobody replaces a colleague's work by accident.
 
-## Feedback and sharing
+To bring their work in:
 
-Every top-level comment on a drop has a number for life, `#4`, the same one the dashboard shows
-beside the comment and on its pin. Numbers are never reused, so a deleted comment leaves a gap.
+1. Run `dropshelf pull`. It takes their changes and lists every file you both changed.
+2. Settle each of those files with `--theirs <path>` or `--mine <path>`, in one more
+   `dropshelf pull`.
+3. Look at the result, then run `dropshelf push --publish`.
+
+To replace what was published instead, run `dropshelf publish --force`.
+
+## What a push leaves out
+
+A push never sends:
+
+- `.git` and `node_modules`.
+- Dotfiles and dot folders. `.well-known` at the top of the folder is kept.
+- System files such as `.DS_Store` and `Thumbs.db`.
+- Anything a `.dropshelfignore` file in the folder matches, in `.gitignore` syntax.
+
+To see what would be sent and what is left out, without sending anything, run:
+
+```bash
+dropshelf push --dry-run
+```
+
+## Answer feedback by number
+
+Every top-level comment on a drop has a number for life, such as `#4`. The dashboard shows the same
+number beside the comment and on its pin. Numbers are never reused, so a deleted comment leaves a gap.
+
 After `push` and `status`, the CLI says when there is feedback waiting:
 
 ```text
 2 open change requests on team-lunch: dropshelf comments shows them.
 ```
 
-`dropshelf comments` lists the open change requests, newest first, with each pin in words. `--all`
-adds conversation and resolved ones.
+To list the open change requests, newest first, with each pin in words, run:
+
+```bash
+dropshelf comments
+```
 
 ```text
 #6  Mia Hansen, 2h ago, on v5, change request
@@ -125,33 +148,37 @@ adds conversation and resolved ones.
 2 open change requests on team-lunch.
 ```
 
-Answer one, and resolve it in the same step:
+`dropshelf comments --all` adds conversation and resolved comments.
+
+To reply to one and resolve it in the same step, run:
 
 ```bash
 dropshelf comments reply 6 "Moved to Thursday." --resolve
-dropshelf comments resolve 4,5      # several at once; --reopen undoes it
 ```
 
-Better still, say what a version fixes when you push it. The change requests are answered and
-resolved once that version is published, not before, so a draft never closes feedback:
+To resolve several at once, run `dropshelf comments resolve 4,5`. `--reopen` undoes it.
+
+You can also say what a version fixes when you push it. The change requests are answered and resolved
+once that version is published, so a draft never closes feedback:
 
 ```bash
 dropshelf push --resolve 4,6 --note "Thursday, and the vegetarian option"
 ```
 
 ```text
-#4, #6 will be resolved when this folder's next version goes live.
+v6 of team-lunch is a draft; preview at https://v6--team-lunch.drop.example.com. dropshelf publish makes it live.
+#4, #6 will be resolved when v6 goes live.
 ```
 
-Only change requests are resolved. A batch with a number that is not one, or not on the drop,
-changes nothing and says which.
+Only change requests can be resolved. If a number in the list is not an open change request on the
+drop, nothing changes and the CLI says which number.
 
-**Who can open a drop.** `dropshelf share` is the dashboard's **Who can view** panel in lines:
+## Share a drop
+
+`dropshelf share` shows and changes who can open a drop, like the dashboard's sharing panel:
 
 ```bash
 dropshelf share --visibility restricted mia@example.com
-dropshelf share ola@example.com --can edit
-dropshelf share --remove ola@example.com
 ```
 
 ```text
@@ -160,14 +187,17 @@ team-lunch is Restricted: only the people below, and admins, can open it.
   Mia Hansen           Can view
 ```
 
-Visibility is **private**, **restricted** or **public**. Someone you share with gets **Can view**,
-or **Can edit** on a public drop, unless `--can` says otherwise, and sharing again never lowers a
-role. Only the owner or an admin changes who has access.
+Visibility is `private`, `restricted` or `public`. A person you add gets **Can view**, or **Can
+edit** on a public drop, unless `--can view` or `--can edit` says otherwise. Sharing with someone again
+never lowers their role. To stop sharing, run `dropshelf share --remove ola@example.com`.
 
-## Scripts and agents
+Only the owner or an admin changes who has access. [Share a drop](/docs/use/share) explains what each
+visibility and role allows.
 
-**JSON.** With `--json`, every command prints one JSON document on stdout, and the notes meant for
-people go to stderr, so stdout always parses. A failure prints one document too:
+## Use JSON in scripts
+
+With `--json`, every command prints one JSON document on stdout. Notes meant for people go to stderr,
+so stdout always parses. A failure prints one document too:
 
 ```json
 {
@@ -179,35 +209,38 @@ people go to stderr, so stdout always parses. A failure prints one document too:
 }
 ```
 
-| Exit | `code` | Meaning |
-| --- | --- | --- |
-| 0 | | Done |
-| 1 | `failure` | Anything else |
-| 2 | `usage` | The command line is wrong, such as a missing `--yes` |
-| 3 | `sign_in` | Not signed in, or the sign-in was refused |
-| 4 | `conflict` | Someone published first: pull, then push again |
-| 5 | `limit` | A size or storage limit |
-| 6 | `feature_off` | The instance has that feature turned off |
+The exit code tells a script what went wrong, such as `4` when someone published first. The codes are
+listed in [Exit codes](/docs/reference/cli#exit-codes).
 
-**CI.** Set `DROPSHELF_URL` and `DROPSHELF_TOKEN`, a personal access token from the **Tokens** page,
-and no sign-in is stored. The token is only ever sent to that instance. A build folder starts with
-no link: `link` makes the published version its base, and the push sends only what changed.
+Commands that delete, such as `dropshelf rm <slug>`, need `--yes`. `dropshelf db import` asks first at
+a terminal and needs `--yes` elsewhere.
+
+`dropshelf db` and `dropshelf assets` read, export and delete a drop's stored documents and uploaded
+files. See [db](/docs/reference/cli#db) and [assets](/docs/reference/cli#assets) in the reference.
+
+## Publish from CI
+
+In CI, set `DROPSHELF_URL` and `DROPSHELF_TOKEN` instead of signing in, and nothing is stored on the
+runner. The CLI sends the token only to the instance `DROPSHELF_URL` names. In the build folder, run
+`dropshelf link <slug>`, then `dropshelf push --publish`. [Publish from CI](/docs/agents/ci) has
+complete workflows.
+
+## Give your agent the CLI skill
+
+The CLI carries a skill, `dropshelf-cli`, that teaches an agent these commands. `dropshelf login`
+offers to install it. To install it later for Claude Code, Codex, Cursor and OpenCode, run:
 
 ```bash
-export DROPSHELF_URL=https://drop.example.com DROPSHELF_TOKEN=$TOKEN
-cd build
-dropshelf link team-lunch
-dropshelf push --publish --note "Build $GITHUB_RUN_NUMBER" --json
+dropshelf skills install
 ```
 
-**Questions.** A command that would delete asks only at a terminal, and its default is No. Elsewhere
-it needs `--yes`: `dropshelf rm team-lunch --yes`.
+`dropshelf upgrade` keeps the installed skill current. An agent that cannot run commands connects over
+MCP instead: see [Connect an agent](/docs/agents/connect).
 
-**Agents.** The CLI carries a skill, `dropshelf-cli`, that teaches an agent these commands.
-`dropshelf login` offers to install it; `dropshelf skills install` installs it for Claude Code,
-Codex, Cursor and OpenCode, and `dropshelf upgrade` keeps it current. An agent that cannot run
-commands connects over [MCP](/docs/reference/mcp) instead.
+## Next steps
 
-**A drop's data.** `dropshelf db` reads, exports, imports and deletes the documents a drop saves,
-and `dropshelf assets` lists, downloads and deletes the files people upload through it. See
-`dropshelf db -h` and `dropshelf assets -h`.
+- [CLI reference](/docs/reference/cli)
+- [Publish from CI](/docs/agents/ci)
+- [Connect an agent](/docs/agents/connect)
+- [Versions and drafts](/docs/use/versions)
+- [Comments and change requests](/docs/use/comments)

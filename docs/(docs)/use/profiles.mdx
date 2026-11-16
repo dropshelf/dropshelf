@@ -1,0 +1,104 @@
+---
+title: Profiles, likes and bookmarks
+description: Set your profile photo and bio, like drops, bookmark the ones you want to find again, and use the dashboard from the keyboard.
+---
+
+Every member of a dropshelf instance has a profile, and every member can read every other member's.
+This page shows how to change yours, how likes and bookmarks work on drops, and which keys the
+dashboard answers to.
+
+## Prerequisites
+
+- You can sign in to the dashboard at `drop.example.com`.
+
+## Open a profile
+
+To open your own profile, open the account menu at the foot of the sidebar and select **Profile**.
+To open a colleague's, select the owner's name on any of their drop cards.
+
+A profile shows the member's photo, name and email address, then their bio. Under those is
+**Drops**, with a search box of its own. It lists the member's drops that you can open: their public
+drops, and any they shared with you. An admin sees every drop there.
+
+Your name and email address come from your sign-in, so you cannot change them in the dashboard. Your
+photo and your bio are yours to change.
+
+## Change your photo
+
+To set a photo:
+
+1. On your profile, select **Upload photo**, the camera button on your photo.
+2. Choose a PNG, JPEG or WebP file. Your admin decides the largest size, 2 MB unless they change it.
+3. In **Crop your photo**, move and size the photo, then select **Save**.
+
+The file's contents decide its type, not its name. A renamed file of another type is refused, and an
+SVG is always refused because it can carry a script. A new photo replaces the old one everywhere it
+appears.
+
+Once you have uploaded a photo, the camera button is **Change photo**, a menu with **Upload photo**
+and **Remove photo**. Removing it brings back the picture from your sign-in, or your initials when there is none.
+
+## Write a bio
+
+To write a bio:
+
+1. On your profile, select **Add a bio**, or **Edit bio** when you have one.
+2. Write a line or two on what you work on.
+3. Select **Save bio**. **Cancel** or **Esc** leaves the bio as it was.
+
+A bio holds 1,024 bytes unless your admin sets another limit. Accented and non-Latin letters take
+more than one byte each. Anyone who opens your profile sees the bio as plain text.
+
+## Like a drop
+
+Anyone who can open a drop can like it. Select **Like**, the heart, on the drop's card or on the
+**Overview** tab of an open drop. Select it again to take the like back.
+
+The number beside the heart counts everyone's likes. To find the most liked drops, sort a list of
+drops by **Likes**.
+
+## Bookmark a drop
+
+A bookmark keeps a drop within reach, yours or a colleague's. Select **Bookmark** on the drop's card
+or on its **Overview** tab, and select it again to remove it.
+
+Your bookmarks are on the **Bookmarks** page in the sidebar. Only you can see them, and nobody can
+ask for anyone else's.
+
+The page lists only drops you can still open. A drop that expires, is deleted, or stops being shared
+with you leaves the list without notice. If the owner shares it with you again, it comes back,
+because the bookmark itself was kept. A deleted drop does not come back.
+
+## Use the keyboard and a screen reader
+
+Every control in the dashboard works from the keyboard. Toggles such as **Like** and **Bookmark**
+tell a screen reader whether they are on, and name the drop they act on. Animations stop when your
+system asks for reduced motion.
+
+These keys work anywhere outside a text field:
+
+| Key | What it does |
+| --- | --- |
+| **N** | Choose a folder to publish as a new drop. |
+| **/** | Search the list of drops. |
+| **V** | Upload a new version of your drop whose card has the focus. |
+| **Ctrl+B** or **Cmd+B** | Show or hide the sidebar. |
+
+With a drop open, these keys work too:
+
+| Key | What it does |
+| --- | --- |
+| **Left arrow** and **Right arrow** | Open the previous or next drop in the list. |
+| **C** | Go to the comments. |
+| **M** | Pin a comment to a spot on the page. |
+| **P** | Show or hide the panel. |
+| **O** | Open the drop's website in a new tab. |
+| **S** and **V** | Go to the drop's settings or its versions, on a drop you may edit. |
+| **Esc** | Step back: stop picking a spot, then close the drop. |
+
+## Next steps
+
+- [Comments and change requests](/docs/use/comments)
+- [Share a drop](/docs/use/share)
+- [Publish a drop](/docs/use/publish)
+- [Create a personal access token](/docs/use/tokens)

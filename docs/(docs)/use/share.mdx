@@ -1,0 +1,103 @@
+---
+title: Share a drop
+description: Choose who can open a dropshelf drop, add people by email as viewers or editors, remove them and copy the link.
+---
+
+Who can open a dropshelf drop depends on its visibility and on the people added to it. This page is
+for the owner of a drop, who decides both, and for admins, who can change them on any drop.
+
+## Prerequisites
+
+- You own the drop, or you are an admin. Editors see who can view a drop but cannot change it.
+
+## Who can open a drop
+
+A drop has one of three visibilities:
+
+| Visibility | Who can open it |
+| --- | --- |
+| **Public** | Every member of your instance. |
+| **Restricted** | The owner, admins and the people added. |
+| **Private** | The owner and admins only. Offered when an admin turns it on. |
+
+Everyone signs in before a drop opens, whatever its visibility. A member who opens a restricted or
+private drop they cannot see is told so, with the owner's name, so they know whom to ask.
+
+## Change the visibility
+
+To change who can open a drop:
+
+1. Open the drop and select **Settings**.
+2. Under **Who can view**, select **Public**, **Restricted** or **Private**. The change applies at
+   once.
+
+To change several drops at once, select them on **Your drops**, then choose **Who can see it** in the
+bar that appears.
+
+## Add people
+
+You add people by email address. Each person gets a role: **Can view** or **Can edit**.
+
+To add people:
+
+1. Under **Who can view**, type one or more email addresses, separated by commas. Members whose name
+   or address matches what you type are suggested.
+2. In the menu beside the addresses, choose **Can view** or **Can edit**. It starts at **Can view** on
+   a restricted drop and at **Can edit** on a public one, because every member can view a public drop
+   already.
+3. Select **Invite**. The people appear under **People with access**.
+
+Someone who has never signed in to your instance is listed by address. The share takes effect at
+their first sign-in. A drop can be shared with up to 200 people, and each finds it on their **Shared
+with me** page.
+
+A private drop hides the invite field and the list. The people already added keep their place, and
+they can open the drop again once it is restricted or public.
+
+## What viewers and editors may do
+
+The two roles give the following:
+
+- **Can view** opens a restricted drop. On a public drop it adds nothing, but the person stays on the
+  list if you restrict the drop later.
+- **Can edit** also lets the person upload and publish versions, rename the drop, keep it online
+  longer, resolve change requests and manage its data.
+
+An editor cannot change who can view the drop, add people or delete it. An editor cannot make the
+drop end sooner either, since an earlier end would delete it sooner. An editor's uploads count against
+the owner's storage, because the drop is the owner's.
+
+## Change a role or remove someone
+
+To change what someone may do, open the menu beside them under **People with access** and choose
+**Can view** or **Can edit**. To take their access away, choose **Remove** in the same menu. Both
+apply at once.
+
+## Copy the link
+
+A drop's link is its address, `https://<name>.drop.example.com`. To copy it, select **Copy address**
+on the drop's card or row in the dashboard, or in the address bar of the drop's viewer. The link opens
+the drop only for the people its visibility and list let in.
+
+## Share from the command line
+
+`dropshelf share` adds and removes people and sets the visibility. To add two editors to a drop, run:
+
+```bash
+dropshelf share mia@example.com ola@example.com --can edit -d <name>
+```
+
+Replace `<name>` with the drop's name, or leave out `-d` inside a folder linked to the drop. The
+[CLI reference](/docs/reference/cli#share) has every flag.
+
+## Confirm it worked
+
+Under **Who can view**, the visibility you chose is selected, and **People with access** lists the
+owner and everyone you added with their role. The drop's card shows a lock on a restricted drop.
+
+## Next steps
+
+- [Publish a drop](/docs/use/publish)
+- [Versions, drafts and previews](/docs/use/versions)
+- [Comments and change requests](/docs/use/comments)
+- [Set limits and retention](/docs/self-host/configure/limits-and-retention)

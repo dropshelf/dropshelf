@@ -1,28 +1,57 @@
 ---
 title: dropshelf docs
-description: Run dropshelf, turn its features on and connect your agents.
+description: What dropshelf is, and where to start publishing drops, connecting an agent or running an instance.
 ---
 
-dropshelf is internal hosting for one organisation. Drop a folder of built files into the dashboard,
-or have an agent publish it, and it comes back as a **drop**: a website at its own address,
-`https://<name>.drop.example.com`, that only people signed in to your company can open. It goes
-away when its retention period ends, unless someone keeps it Forever.
+dropshelf is internal hosting for one organisation. You publish a folder of built files from the
+dashboard, the `dropshelf` CLI or an AI agent, and it becomes a **drop**. A drop is a website at its
+own address, `https://<name>.drop.example.com`, that only people signed in to your organisation can
+open. It expires when its retention ends, unless someone keeps it Forever.
 
-It is for the things worth sharing and not worth deploying: a build preview, a coverage report, a
-design prototype, a dashboard an agent made. Every deploy is immutable, so publishing is a pointer
-flip and nothing is a long-lived service someone has to remember to turn off.
+## Publish and share
+
+Start here to put a folder online and show it to colleagues.
 
 <Cards>
   <Card title="Quickstart" href="/docs/get-started/quickstart">
-    Bring up the whole stack on your laptop with one command, and publish your first drop.
+    Run dropshelf on your laptop and publish your first drop.
   </Card>
-  <Card title="Run dropshelf" href="/docs/self-host">
-    What an instance needs, and how to install, configure and operate it.
+  <Card title="Publish a drop" href="/docs/use/publish">
+    Put a folder online from the dashboard, and choose its address.
+  </Card>
+  <Card title="Share a drop" href="/docs/use/share">
+    Choose who can open a drop, and add people as viewers or editors.
+  </Card>
+</Cards>
+
+## Connect an agent
+
+Start here to publish and answer feedback from an agent, a terminal or a pipeline.
+
+<Cards>
+  <Card title="Connect an agent" href="/docs/agents/connect">
+    Sign an agent in over MCP so it can publish and share drops as you.
   </Card>
   <Card title="The dropshelf CLI" href="/docs/agents/cli">
-    Publish a folder, answer feedback by number and share drops, from a terminal or an agent.
+    Publish a folder, answer comments and share drops from a terminal.
   </Card>
-  <Card title="Connect an agent" href="/docs/reference/mcp">
-    Connect an agent over MCP, and what it can do once it is connected.
+  <Card title="Publish from CI" href="/docs/agents/ci">
+    Publish a build from a pipeline with a personal access token.
+  </Card>
+</Cards>
+
+## Run dropshelf
+
+Start here to install, configure and operate an instance for your organisation.
+
+<Cards>
+  <Card title="Self-host" href="/docs/self-host">
+    What an instance needs, and how to install, configure and operate it.
+  </Card>
+  <Card title="Install with Helm" href="/docs/self-host/install/helm">
+    Install dropshelf on Kubernetes from its Helm chart.
+  </Card>
+  <Card title="Reference" href="/docs/reference">
+    Every configuration key, Helm value, CLI command and API route.
   </Card>
 </Cards>
