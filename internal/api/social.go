@@ -299,9 +299,9 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, h.repr(r).comment(r.Context(), c))
 }
 
-// deleteComment is the author's, or anyone's who may edit the drop (owner, editor, admin), and the deletion is a hard one: the
-// row goes. A comment that is not this drop's is a 404, so the id in the path cannot reach another
-// drop's thread through a drop the caller can see.
+// deleteComment is the author's or an admin's, and the deletion is a hard one: the row goes. A
+// comment that is not this drop's is a 404, so the id in the path cannot reach another drop's thread
+// through a drop the caller can see.
 func (h *handlers) deleteComment(w http.ResponseWriter, r *http.Request) {
 	drop, ok := h.dropFor(w, r)
 	if !ok {

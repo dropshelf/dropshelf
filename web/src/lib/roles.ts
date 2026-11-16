@@ -1,4 +1,4 @@
-import type { Drop, Role, User } from '../api/types'
+import type { Drop, Role, User, Visibility } from '../api/types'
 
 /** roleWords are the two roles in the words the sharing panel and the owner chip use. */
 export const roleWords: Record<Role, string> = { viewer: 'Viewer', editor: 'Editor' }
@@ -19,6 +19,16 @@ export function canEdit(drop: Drop, me: User): boolean {
  */
 export function hearsOfComments(drop: Drop): boolean {
   return drop.role === 'owner' || drop.role === 'editor'
+}
+
+/**
+ * visibilityNote is who can open a drop, in words, for a reader who cannot change it: the Settings
+ * tab shows it in place of the sharing panel to everyone but the owner and admins.
+ */
+export const visibilityNote: Record<Visibility, string> = {
+  private: 'Private: only the owner and admins can open it.',
+  restricted: 'Restricted: only the people the owner added, and admins, can open it.',
+  public: 'Public: every member can open it.',
 }
 
 /** canAdminister is the owner and admins: visibility, people and deletion. */
