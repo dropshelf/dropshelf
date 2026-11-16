@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Drop, Instance, User, Version } from '../../api/types'
 import { useDeploy } from '../../hooks/useDeploy'
-import { canAdminister } from '../../lib/roles'
+import { canAdminister, visibilityNote } from '../../lib/roles'
 import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
 import VersionList from '../drop/VersionList'
@@ -63,7 +63,7 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
             Who can view
           </h3>
           <div className={sectionBox}>
-            {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{drop.visibility === 'public' ? 'Public: every member can open it.' : 'Restricted: only the people the owner added can open it.'} Only the owner changes who can view it.</p>}
+            {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{visibilityNote[drop.visibility]} Only the owner or an admin changes who can view it.</p>}
           </div>
         </section>
         <section ref={versionsSection} data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
