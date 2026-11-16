@@ -373,6 +373,7 @@ jobs:
             test/e2e/playwright-report
             test/e2e/test-results
             compose.log
+          retention-days: 7
       - if: always()
         run: make compose-down
 
