@@ -28,6 +28,7 @@ import { daysOf } from '../lib/retention'
 import { sortDrops, type SortKey } from '../lib/sort'
 import { usageOf } from '../lib/usage'
 import DropBar from '../deploy/DropBar'
+import { formatLimit } from '../lib/format'
 import DropHero from '../deploy/DropHero'
 import PendingCard from '../deploy/PendingCard'
 import Viewer from '../components/viewer/Viewer'
@@ -351,16 +352,22 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       {/* No page shows a title or description (design 1.35.0, as Home since 1.15.0): the header and
           the sidebar already say where you are, so the page's content leads. The heading stays for
           screen readers and as the focus target after navigation. */}
-      <div className={cn('flex items-start justify-between gap-3', dropZone && 'mb-4 sm:mb-0')}>
+      <div className={cn('flex items-center justify-between gap-3', dropZone && 'mb-4 sm:mb-0')}>
         <div className="sr-only">
           <h1 tabIndex={-1} className="outline-none">
             {p.title}
           </h1>
         </div>
+        {/* The phone's drop bar, laid out like the bar: the button on the left, the rule on the right. */}
         {dropZone && (
-          <Button variant="outline" size="sm" onClick={deploy.chooseZip} className="shrink-0 sm:hidden">
-            Choose a zip
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={deploy.chooseZip} className="shrink-0 sm:hidden">
+              Choose a zip
+            </Button>
+            <p className="min-w-0 text-right text-xs text-muted-foreground sm:hidden">
+              <span className="whitespace-nowrap">index.html at the top ·</span> <span className="whitespace-nowrap">up to {formatLimit(instance.limits.maxZipBytes)}</span>
+            </p>
+          </>
         )}
       </div>
       {dropZone && usage && base.length > 0 && <DropBar instance={instance} usage={usage} onChoose={() => deploy.chooseFolder()} onManage={() => setView('list')} />}
