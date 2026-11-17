@@ -85,6 +85,10 @@ owner, an editor or an admin can change or delete it.
 `sync` holds one connection per collection. Keep the number of synced collections small, because a
 browser allows about six HTTP/1.1 connections per host.
 
+`sync` loads every document that matches and takes no `limit`. Narrow a large collection with
+`where`. For a long list shown a page at a time, use `list` with `limit` and `after`, and
+`subscribe` for the changes.
+
 To read the data outside the page, an owner or editor uses `dropshelf db` in the
 [CLI](/docs/reference/cli#db). Back up the data before you publish a version that changes its shape:
 

@@ -152,9 +152,11 @@ const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelet
 ```
 
 `sync` is the right call for a tally, a board or a dashboard: it lists, applies live changes by
-`rev`, and starts over on a `reset`. A stream is one server-sent-events connection per synced
-collection; keep the number small, since a browser allows about six connections per host on
-HTTP/1.1.
+`rev`, and starts over on a `reset`. It loads every document that matches, 200 at a time, and takes
+no `limit`: narrow a large collection with `where`. For a long list shown a page at a time, use
+`list` with `limit` and `after`, and `subscribe` for the changes. A stream is one
+server-sent-events connection per synced collection; keep the number small, since a browser allows
+about six connections per host on HTTP/1.1.
 
 ## Accept uploaded assets
 
