@@ -100,10 +100,14 @@ test.describe.serial('the CLI', () => {
     const pushed = ok(cli(dir, a, ['push', '--note', 'Fixed the title']))
     expect(pushed.stdout).toContain('is a draft')
 
-    // The dashboard lists both versions and the note, and the draft's preview says it uses live data.
+    // The dashboard lists both versions and the note, which opens from its icon on the row, and the
+    // draft's preview says it uses live data.
     await page.goto(`/drops/${slug}#versions`)
     const v = viewer(page, slug)
-    await expect(versionRow(v, 2)).toContainText('Fixed the title')
+    await versionRow(v, 2).getByRole('button', { name: 'Note on v2' }).click()
+    await expect(v.getByRole('note')).toContainText('Fixed the title')
+    await page.keyboard.press('Escape')
+    await expect(v.getByRole('note')).toHaveCount(0)
     await expect(versionRow(v, 1)).toContainText('Published')
     await versionRow(v, 2).getByRole('link', { name: 'Preview version v2' }).click()
     await expect(v.getByText("It uses this drop's live data and assets.")).toBeVisible()
