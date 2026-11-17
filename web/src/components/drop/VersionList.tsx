@@ -1,12 +1,12 @@
-import { ChevronRight, Plus } from 'lucide-react'
-import { useId, type ReactNode } from 'react'
+import { ChevronDown, Eye, FileText, Plus } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
 import { useDropVersions } from '../../api/queries'
 import { usePublishWithDialog } from './usePublishWithDialog'
 import type { Version } from '../../api/types'
 import { agoCompact } from '../../lib/expiry'
 import { formatBytes, formatCount, titleCountName } from '../../lib/format'
-import Badge from '../ui/Badge'
+import { firstName } from '../../lib/people'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import TitleCount from '../ui/TitleCount'
@@ -19,96 +19,109 @@ import Tooltip from '../ui/Tooltip'
 // drops `dropshelf-server demo install` made are demo.
 const sourceWord: Record<Version['source'], string> = { web: 'Dashboard', api: 'API', mcp: 'Agent', demo: 'Demo' }
 
-/** stateOf is the version's state in words, with the badge tone that goes with it. */
-function stateOf(v: Version): { word: string; tone: 'neutral' | 'warning' | 'danger' | 'success' } {
-  if (v.live) return { word: 'Published', tone: 'success' }
-  if (v.purged) return { word: 'No longer available', tone: 'neutral' }
+type Kind = 'pub' | 'draft' | 'fail' | 'gone' | 'up' | 'prev'
+
+/** kindOf is the version's place on the timeline, which picks its dot and the word beside its number. */
+function kindOf(v: Version): Kind {
+  if (v.live) return 'pub'
+  if (v.purged) return 'gone'
   switch (v.status) {
-    case 'ready': return { word: 'Draft', tone: 'warning' }
-    case 'superseded': return { word: 'Previous', tone: 'neutral' }
-    case 'pending': return { word: 'Uploading', tone: 'neutral' }
-    case 'failed': return { word: 'Failed', tone: 'danger' }
-    default: return { word: v.status, tone: 'neutral' }
+    case 'ready': return 'draft'
+    case 'failed': return 'fail'
+    case 'pending': return 'up'
+    default: return 'prev'
   }
 }
+// A previous version needs no word: being on the timeline below the published one says it.
+const word: Record<Kind, string> = { pub: 'Published', draft: 'Draft', fail: 'Failed', gone: 'Files removed', up: 'Uploading', prev: '' }
+const wordClass: Record<Kind, string> = { pub: 'text-brand', draft: 'text-warning-strong', fail: 'text-danger', gone: 'font-medium text-muted-foreground', up: 'font-medium text-muted-foreground', prev: '' }
+const dotClass: Record<Kind, string> = {
+  pub: 'bg-ring shadow-[0_0_0_4px_var(--accent-soft)]',
+  draft: 'border-2 border-dashed border-warning-strong bg-card',
+  fail: 'bg-danger',
+  gone: 'border-2 border-dashed border-border bg-card',
+  up: 'border-2 border-dashed border-input bg-card',
+  prev: 'bg-card shadow-[inset_0_0_0_2px_var(--border)]',
+}
+// The rail: a 2px line through the dots, from the first dot's middle to the last one's.
+const rail = "relative before:absolute before:top-0 before:bottom-0 before:left-[7px] before:w-0.5 before:content-[''] first:before:top-[18px] last:before:bottom-[calc(100%-18px)] only:before:hidden"
+const quiet = 'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-pressed hover:text-foreground focus-ring aria-expanded:bg-pressed aria-expanded:text-foreground [&>svg]:size-4'
 
 /**
- * VersionList is every deploy of one drop, newest first, as the compact rows of the viewer's Settings
- * (design/components/drop-viewer.md, Settings 4), folded under its heading ("Versions | 5", a
- * disclosure) until it is opened; New version is the plus beside it. Each row has the number and its
- * state on line 1, the compact time, who, from where and how big on line 2, and Preview and Publish in
- * words at the end, so it fits the 320 to 380px panel without scrolling sideways. A manager can preview any version that still has its files and publish one;
- * everyone else reads. Preview opens that version's own address in a new tab. The drop's own address is never touched by it and always serves the live
- * version, so there is nothing to switch off afterwards.
+ * VersionList is every deploy of one drop as a timeline, newest at the top, in the viewer's Settings
+ * (design/components/drop-viewer.md, Settings 4; design system 1.38.0). The heading is "Versions | 5",
+ * with no disclosure, and New version is the plus beside it. The published version is always shown
+ * and never moves: above it a fold opens anything newer (a draft or a failed upload names itself on
+ * it), below it a fold opens the earlier ones, each on its own. Arriving at the versions (#versions,
+ * V, a draft badge) opens both. A drop with nothing published shows every version, with no folds.
+ *
+ * Each row is the number and its state in words, then the compact time, who, from where and how
+ * big. A version's note, the line an agent or the CLI wrote on what it changes, opens from a note
+ * icon on the row. Preview (an eye) and Publish are on the row's first line: always on a draft,
+ * on hover or focus on a previous version, and always on touch. A manager can preview any version
+ * that still has its files and publish one; everyone else reads. The drop's own address is never
+ * touched by a preview and always serves the live version.
  *
  * The preview address is the server's own, printed as it arrived. It is never assembled here from
  * the drop address and a deploy id: the server is the only side that knows which versions still have
  * objects behind them, and whether an address can be built for one at all, and it says so by leaving
  * previewUrl off the ones it cannot, which is why a version without one is offered no preview
- * control at all.
- *
- * The preview link is gated on canManage because internal/serve gates the address the same way: it
- * answers a non-manager with its unknown-address page, so a link offered to anyone else would lead
- * to a 404 that looks like the drop has gone.
+ * control at all. The link is gated on canManage because internal/serve gates the address the same
+ * way: it answers a non-manager with its unknown-address page.
  */
-/** keptLine says what the history keeps: published versions and drafts are counted apart. */
-function keptLine(history: number, drafts: number): string {
-  const parts = [history > 0 && `the last ${history} published before it`, drafts > 0 && `the newest ${formatCount(drafts, 'draft')}`].filter(Boolean)
-  return parts.length === 0 ? 'Only the published version is kept.' : `The published version is kept, with ${parts.join(' and ')}.`
-}
-
 export default function VersionList({
   slug,
   liveUrl,
   canManage,
-  keepHistory,
-  keepDrafts,
   onPreview,
   onNewVersion,
   outcome,
-  open,
-  onOpenChange,
+  revealed = false,
 }: {
   slug: string
   /** liveUrl is the drop's own address, which always serves the live version. */
   liveUrl: string
   canManage: boolean
-  keepHistory: number
-  /** keepDrafts is how many drafts the drop keeps, counted apart from its published versions. */
-  keepDrafts: number
   /** onPreview shows the version in the viewer's own stage instead of a new tab. */
   onPreview?: (v: Version) => void
   /** onNewVersion opens the folder picker for a new version of this drop. */
   onNewVersion?: () => void
-  /** outcome is this session's upload outcome card, shown above the table, folded or not. */
+  /** outcome is this session's upload outcome card, shown above the timeline. */
   outcome?: ReactNode
-  /** open is whether the list is unfolded; the caller keeps it so arriving at the versions can open them. */
-  open: boolean
-  onOpenChange: (open: boolean) => void
+  /** revealed opens both folds: the caller sets it when the reader arrives at the versions. */
+  revealed?: boolean
 }) {
-  const id = useId()
   const versions = useDropVersions(slug)
   const items = versions.data?.items ?? []
+  const [newerOpen, setNewerOpen] = useState(revealed)
+  const [earlierOpen, setEarlierOpen] = useState(revealed)
+  // Adjusted during render rather than in an effect: arriving again opens both folds again.
+  const [wasRevealed, setWasRevealed] = useState(revealed)
+  if (wasRevealed !== revealed) {
+    setWasRevealed(revealed)
+    if (revealed) {
+      setNewerOpen(true)
+      setEarlierOpen(true)
+    }
+  }
   // Open in a refused publish goes to the drop's own address, which serves whatever is live now;
   // the list's live row may predate the publish that refused this one.
   const publish = usePublishWithDialog(slug, () => window.open(liveUrl, '_blank', 'noopener'))
+
+  const li = items.findIndex((v) => v.live)
+  const newer = li < 0 ? [] : items.slice(0, li)
+  const earlier = li < 0 ? [] : items.slice(li + 1)
+  const middle = li < 0 ? items : [items[li]]
+  const drafts = newer.filter((v) => kindOf(v) === 'draft').length
+  const failed = newer.filter((v) => kindOf(v) === 'fail').length
+  const newerTag = failed ? (newer.length === 1 ? 'Failed' : `${failed} failed`) : drafts ? (newer.length === 1 ? 'Draft' : `${drafts} draft`) : ''
+
+  const row = (v: Version) => <Row key={v.id} v={v} canManage={canManage} onPreview={onPreview} busy={publish.isPending} onPublish={() => publish.publish(v.id)} />
   return (
     <section aria-labelledby="versions-heading" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        {/* The heading is the disclosure: the title and its count, with a chevron that turns. The
-            section is named by the title alone. */}
-        <h2 className="min-w-0 text-label font-semibold">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={`${id}-list`}
-            aria-label={titleCountName('Versions', items.length)}
-            onClick={() => onOpenChange(!open)}
-            className="flex items-center gap-1 rounded-sm text-left focus-ring"
-          >
-            <ChevronRight aria-hidden="true" className={cn('size-4 text-muted-foreground transition-transform duration-[120ms] motion-reduce:transition-none', open && 'rotate-90')} />
-            <TitleCount title={<span id="versions-heading">Versions</span>} count={items.length} />
-          </button>
+        <h2 aria-label={titleCountName('Versions', items.length)} className="min-w-0 text-label font-semibold">
+          <TitleCount title={<span id="versions-heading">Versions</span>} count={items.length} />
         </h2>
         {onNewVersion && (
           <Tooltip label="New version">
@@ -121,35 +134,87 @@ export default function VersionList({
       {outcome}
       {publish.error && <p role="alert" className="text-sm text-danger">{detailOf(publish.error)}</p>}
       {publish.dialog}
-      <div id={`${id}-list`} hidden={!open} className="space-y-2 rounded-card bg-muted p-3.5">
-      <p className="text-xs text-muted-foreground">
-        {keptLine(keepHistory, keepDrafts)}
-      </p>
-      {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
-      {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}
-      {items.length > 0 && (
-        <ul aria-label="Versions" className="-mx-3.5 -mb-3.5 divide-y border-t">
-          {items.map((v) => {
-            const state = stateOf(v)
-            return (
-              <li key={v.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-                <div className="min-w-0 flex-1">
-                  <p className="flex items-center gap-2">
-                    <span className="font-mono text-label font-semibold">{`v${v.version}`}</span>
-                    <Badge tone={state.tone}>{state.word}</Badge>
-                  </p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    {[agoCompact(new Date(v.createdAt)), v.createdBy.name || v.createdBy.email, sourceWord[v.source] ?? v.source, `${formatCount(v.fileCount, 'file')}, ${formatBytes(v.totalBytes)}`].filter(Boolean).join(' · ')}
-                  </p>
-                  {v.note && <p className="mt-0.5 text-xs">{v.note}</p>}
-                  {v.status === 'failed' && v.error && <p className="mt-0.5 text-xs text-danger">{v.error}</p>}
-                </div>
+      <div className="rounded-card bg-muted p-3.5">
+        {versions.isPending && <p role="status" className="text-sm text-muted-foreground">Loading versions</p>}
+        {versions.isError && <p role="alert" className="text-sm text-danger">The versions could not be loaded. {detailOf(versions.error)}</p>}
+        {items.length > 0 && (
+          <ul aria-label="Versions" className="m-0 list-none p-0">
+            {newer.length > 0 && !newerOpen && (
+              <Fold side="up" open={false} onToggle={() => setNewerOpen(true)} label={newer.length === 1 ? `Newer version: v${newer[0].version}${newerTag ? `, ${newerTag.toLowerCase()}` : ''}` : `${newer.length} newer versions${newerTag ? `, ${newerTag}` : ''}`}>
+                {newer.length === 1 ? <span className="font-mono text-label font-semibold text-foreground">{`v${newer[0].version}`}</span> : `${newer.length} newer`}
+                {newerTag && <span className={cn('text-xs font-semibold', failed ? 'text-danger' : 'text-warning-strong')}>{newerTag}</span>}
+              </Fold>
+            )}
+            {newer.length > 0 && newerOpen && (
+              <Fold side="up" open onToggle={() => setNewerOpen(false)}>
+                Hide newer
+              </Fold>
+            )}
+            {newerOpen && newer.map(row)}
+            {middle.map(row)}
+            {earlierOpen && earlier.map(row)}
+            {earlier.length > 0 && (
+              <Fold side="down" open={earlierOpen} onToggle={() => setEarlierOpen(!earlierOpen)} label={earlierOpen ? undefined : titleCountName('Earlier versions', earlier.length)}>
+                {earlierOpen ? 'Hide earlier' : <TitleCount title="Earlier" count={earlier.length} />}
+              </Fold>
+            )}
+          </ul>
+        )}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * Fold is a node on the rail that opens or folds one side of the published version: a 16px ring with
+ * the arrow, pointing the way the versions it holds would appear, and the rail dashed beside it.
+ */
+function Fold({ side, open, onToggle, label, children }: { side: 'up' | 'down'; open: boolean; onToggle: () => void; label?: string; children: ReactNode }) {
+  // Closed, the top fold points up (newer is above) and the bottom one down; open, each points back.
+  const up = side === 'up' ? !open : open
+  return (
+    <li className={cn(rail, 'py-0.5 before:bg-[repeating-linear-gradient(var(--input)_0_2px,transparent_2px_6px)] before:opacity-55')}>
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={label}
+        onClick={onToggle}
+        className="group/fold flex h-8 w-full items-center gap-3 rounded-md text-left text-label font-semibold text-muted-foreground hover:text-foreground focus-ring"
+      >
+        <span className="relative z-10 grid size-4 shrink-0 place-items-center rounded-full bg-muted shadow-[inset_0_0_0_1.5px_var(--border)] group-hover/fold:shadow-[inset_0_0_0_1.5px_var(--input)]">
+          <ChevronDown aria-hidden="true" className={cn('size-3 transition-transform duration-[160ms] motion-reduce:transition-none', up && 'rotate-180')} />
+        </span>
+        {children}
+      </button>
+    </li>
+  )
+}
+
+function Row({ v, canManage, onPreview, busy, onPublish }: { v: Version; canManage: boolean; onPreview?: (v: Version) => void; busy: boolean; onPublish: () => void }) {
+  const kind = kindOf(v)
+  const source = sourceWord[v.source] ?? v.source
+  // The demo installer's account has a two-word name that reads wrong cut to its first word.
+  const who = v.source === 'demo' ? v.createdBy.name || v.createdBy.email : firstName(v.createdBy)
+  const canPreview = canManage && !v.live && !!v.previewUrl
+  const canPublish = canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded')
+  // A waiting draft keeps its actions in sight; a previous version shows them on hover or focus.
+  const hidden = kind === 'prev' && 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100'
+  return (
+    <li className={cn(rail, 'group/row flex gap-3 py-2 before:bg-border')} title={`${v.createdBy.name || v.createdBy.email} · ${source} · ${formatCount(v.fileCount, 'file')}, ${formatBytes(v.totalBytes)}`}>
+      <span aria-hidden="true" className={cn('relative z-10 mt-0.5 size-4 shrink-0 rounded-full', dotClass[kind])} />
+      <div className="min-w-0 flex-1">
+        <div className="flex min-h-5 items-center gap-2">
+          <span className="font-mono text-label leading-5 font-semibold tabular-nums">{`v${v.version}`}</span>
+          {word[kind] && <span className={cn('text-xs font-semibold whitespace-nowrap', wordClass[kind])}>{word[kind]}</span>}
+          {/* The note is last, so its icon lines up at the right edge on every row, whether or not
+              the row's Preview and Publish (kept in place while hidden) are beside it. */}
+          <span className="-my-1 ml-auto flex items-center gap-1">
+            {(canPreview || canPublish) && (
+              <span className={cn('flex items-center gap-1 transition-opacity duration-[120ms] motion-reduce:transition-none', hidden)}>
                 {/* Every action names its version: a history of ten rows otherwise announces ten
-                    buttons called Publish with nothing to tell them apart. It names it by the
-                    number, which is the label beside it and in the address, and not by the id,
-                    which announced a 26-character ULID to a screen reader. */}
-                <div className="flex items-center gap-1.5">
-                  {canManage && v.previewUrl && (
+                    buttons called Publish with nothing to tell them apart. */}
+                {canPreview && (
+                  <Tooltip label={`Preview v${v.version}`}>
                     <a
                       href={v.previewUrl}
                       target="_blank"
@@ -161,24 +226,94 @@ export default function VersionList({
                           onPreview(v)
                         }
                       }}
-                      className="inline-flex h-7 items-center rounded-md border border-input bg-card px-2.5 text-label font-medium hover:bg-subtle focus-ring"
+                      className={quiet}
                     >
-                      Preview
+                      <Eye aria-hidden="true" />
                     </a>
-                  )}
-                  {/* A waiting draft gets the filled button; going back to a previous version is the outline one. */}
-                  {canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded') && (
-                    <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Publish version v${v.version}`} disabled={publish.isPending} onClick={() => publish.publish(v.id)}>
-                      Publish
-                    </Button>
-                  )}
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      )}
+                  </Tooltip>
+                )}
+                {canPublish && (
+                  <Button variant={v.status === 'ready' ? 'primary' : 'outline'} size="sm" aria-label={`Publish version v${v.version}`} disabled={busy} onClick={onPublish}>
+                    Publish
+                  </Button>
+                )}
+              </span>
+            )}
+            {v.note && <NoteButton v={v} who={who} source={source} />}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-xs text-muted-foreground">
+          {[agoCompact(new Date(v.createdAt)), `${who}${source !== 'Dashboard' ? ` via ${source}` : ''}`, formatBytes(v.totalBytes)].join(' · ')}
+        </p>
+        {v.status === 'failed' && v.error && <p className="mt-0.5 text-xs text-danger">{v.error}</p>}
       </div>
-    </section>
+    </li>
+  )
+}
+
+/**
+ * NoteButton is the note icon on a version that carries a note. Resting the pointer on it shows the
+ * note in a small popover under it, with who wrote it, from where and when, and moving away hides it
+ * again; a click (or Enter) pins it open until a second click, Escape or a press elsewhere. While it
+ * is open, Escape closes the note and not the viewer.
+ */
+function NoteButton({ v, who, source }: { v: Version; who: string; source: string }) {
+  const id = useId()
+  const [pinned, setPinned] = useState(false)
+  const [hover, setHover] = useState(false)
+  const box = useRef<HTMLSpanElement>(null)
+  const timer = useRef<number | undefined>(undefined)
+  const open = pinned || hover
+  useEffect(() => {
+    if (!pinned) return
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setPinned(false)
+    document.addEventListener('pointerdown', away)
+    return () => document.removeEventListener('pointerdown', away)
+  }, [pinned])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const close = () => {
+    window.clearTimeout(timer.current)
+    setPinned(false)
+    setHover(false)
+  }
+  return (
+    <span
+      ref={box}
+      className="relative"
+      // A mouse only: on touch the tap is the click, which pins it.
+      onPointerEnter={(e) => {
+        if (e.pointerType !== 'mouse') return
+        window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setHover(true), 150)
+      }}
+      onPointerLeave={(e) => {
+        if (e.pointerType !== 'mouse') return
+        window.clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setHover(false), 100)
+      }}
+    >
+      <button
+        type="button"
+        aria-label={`Note on v${v.version}`}
+        aria-expanded={open}
+        aria-controls={`${id}-note`}
+        data-escape-stays={open ? '' : undefined}
+        onClick={() => (pinned ? close() : setPinned(true))}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) close()
+        }}
+        className={quiet}
+      >
+        <FileText aria-hidden="true" />
+      </button>
+      {open && (
+        <span id={`${id}-note`} role="note" className="absolute top-8 right-0 z-20 block w-64 rounded-card border bg-popover p-3 text-left text-label leading-[18px] text-popover-foreground shadow-lg">
+          <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+            {`${who}${source !== 'Dashboard' ? ` via ${source}` : ''} · ${agoCompact(new Date(v.createdAt))}`}
+          </span>
+          {v.note}
+        </span>
+      )}
+    </span>
   )
 }

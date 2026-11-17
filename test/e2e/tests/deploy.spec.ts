@@ -55,7 +55,7 @@ test.describe.serial('deploy lifecycle', () => {
     const res = await page.request.get(`${url}/`)
     expect(res.status()).toBe(200)
     expect(await res.text()).toContain('second version')
-    await expect(versionRow(viewer(page, slug), 1)).toContainText('Previous')
+    await expect(versionRow(viewer(page, slug), 1)).not.toContainText('Published')
   })
 
   test('extend retention to forever', async ({ page }) => {

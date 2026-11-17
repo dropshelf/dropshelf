@@ -57,12 +57,12 @@ test.describe.serial('versions and their preview addresses', () => {
     expect(live.status()).toBe(200)
     expect(await live.text()).toContain('version two')
 
-    // 2. The history names both by number and says which is which. The numbers are what the rest of
+    // 2. The history names both by number and says which is published (a previous one carries no word). The numbers are what the rest of
     // this test addresses versions by, so a list that showed deploy ids would fail here first.
     await page.goto(`/drops/${slug}#versions`)
     const v = viewer(page, slug)
     await expect(versionRow(v, 2)).toContainText('Published')
-    await expect(versionRow(v, 1)).toContainText('Previous')
+    await expect(versionRow(v, 1)).not.toContainText('Published')
 
     // 3. v1's Preview control points at v1's own host, and the viewer shows v1 from there. The href is
     // compared against the whole address rather than matched loosely: the server is the only side
@@ -105,7 +105,7 @@ test.describe.serial('versions and their preview addresses', () => {
     // half of the same statement: the address follows what is live and nothing else.
     await versionRow(v, 1).getByRole('button', { name: 'Publish version v1' }).click()
     await expect(versionRow(v, 1)).toContainText('Published')
-    await expect(versionRow(v, 2)).toContainText('Previous')
+    await expect(versionRow(v, 2)).not.toContainText('Published')
     const rolled = await page.request.get(`${url}/`)
     expect(rolled.status()).toBe(200)
     expect(await rolled.text()).toContain('version one')

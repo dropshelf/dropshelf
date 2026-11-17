@@ -264,9 +264,10 @@ test('#versions lands on Settings with the versions opened, and New version and 
   mount('/drops/lunch#versions')
   const d = await dialog()
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
-  // The versions fold by default; arriving at them opens them.
+  // Arriving at the versions opens both folds, so an earlier version's Publish is in sight.
   const versions = await within(d).findByRole('list', { name: 'Versions' })
-  expect(within(d).getByRole('button', { name: 'Versions, 2' })).toHaveAttribute('aria-expanded', 'true')
+  expect(within(d).getByRole('heading', { name: 'Versions, 2' })).toBeInTheDocument()
+  expect(within(versions).getByRole('button', { name: 'Hide earlier' })).toHaveAttribute('aria-expanded', 'true')
   expect(within(versions).getByRole('button', { name: 'Publish version v2' })).toBeInTheDocument()
   expect(within(d).getByRole('button', { name: 'New version' })).toBeInTheDocument()
   await userEvent.click(within(versions).getByRole('button', { name: 'Publish version v2' }))

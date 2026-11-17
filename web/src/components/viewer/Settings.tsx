@@ -25,8 +25,9 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
   // This drop's upload, if one is on its way: the row while it is in flight, the outcome card after.
   const inFlight = deploy.phase.name === 'zipping' || deploy.phase.name === 'uploading' || deploy.phase.name === 'publishing'
   const next = versions.reduce((n, v) => Math.max(n, v.version), 0) + 1
-  // The versions fold by default. Arriving at them (#versions, V, a draft badge) opens them: the viewer
-  // says so (versionsAsked), and focusing their section does too, for a second V on the same visit.
+  // The versions fold on both sides of the published one. Arriving at them (#versions, V, a draft badge)
+  // opens both folds: the viewer says so (versionsAsked), and focusing their section does too, for a
+  // second V on the same visit.
   const [versionsOpen, setVersionsOpen] = useState(versionsAsked)
   // Adjusted during render rather than in an effect.
   const [asked, setAsked] = useState(versionsAsked)
@@ -70,11 +71,8 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           <VersionList
             slug={drop.slug}
             liveUrl={drop.url}
-            open={versionsOpen}
-            onOpenChange={setVersionsOpen}
+            revealed={versionsOpen}
             canManage
-            keepHistory={instance.deploy.keepHistory}
-            keepDrafts={instance.deploy.keepDrafts}
             onPreview={onPreview}
             onNewVersion={() => deploy.chooseFolder(drop.slug, drop.currentDeploy?.id)}
             outcome={deploy.current?.slug === drop.slug ? inFlight ? <UploadRow next={next} /> : <OutcomeCard /> : undefined}

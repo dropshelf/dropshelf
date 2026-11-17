@@ -70,7 +70,7 @@ export function versionRow(scope: Locator, n: number): Locator {
 /**
  * uploadVersion uploads a folder as version n of a drop through the dashboard and makes it live.
  * New version, the plus beside the Versions heading in the viewer's Settings tab, opens the shell's
- * folder picker for that drop; #versions opens the folded list. A version skips the address dialog
+ * folder picker for that drop; #versions opens both folds of the timeline. A version skips the address dialog
  * and waits as a draft, which the viewer's version list shows as soon as the upload finishes. The
  * draft row's own Publish publishes it, and this returns once the list says version n is Published.
  * No reload: the list refreshing by itself is part of what this checks.

@@ -1,6 +1,5 @@
 import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Version } from '../../api/types'
 import { renderApp } from '../../test/render'
@@ -20,50 +19,72 @@ function server(items: Version[]) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items }))))
 }
 
-function Harness({ open: start = false }: { open?: boolean }) {
-  const [open, setOpen] = useState(start)
-  return <VersionList slug="lunch" liveUrl="https://lunch.example.com" canManage keepHistory={5} keepDrafts={3} open={open} onOpenChange={setOpen} onNewVersion={() => {}} />
+function Harness({ open = false }: { open?: boolean }) {
+  return <VersionList slug="lunch" liveUrl="https://lunch.example.com" canManage revealed={open} onNewVersion={() => {}} />
 }
 
-test('the versions fold under their heading, with the count, and open on a press', async () => {
+// The heading is a plain "Versions | 2" with no disclosure; the published version is always shown,
+// and a draft newer than it waits behind the top fold, which names it.
+test('the published version shows, and a fold above it names the draft and opens it', async () => {
   server([draftV, liveV])
   renderApp(<Harness />)
-  const toggle = await screen.findByRole('button', { name: 'Versions, 2' })
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(screen.queryByRole('list', { name: 'Versions' })).not.toBeInTheDocument()
-  await userEvent.click(toggle)
-  expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  expect(screen.getByRole('list', { name: 'Versions' })).toBeInTheDocument()
-  // The section is still named by its title alone.
+  expect(await screen.findByRole('heading', { name: 'Versions, 2' })).toBeInTheDocument()
   expect(screen.getByRole('region', { name: 'Versions' })).toBeInTheDocument()
+  const list = screen.getByRole('list', { name: 'Versions' })
+  expect(within(list).getByText('Published')).toBeInTheDocument()
+  expect(within(list).queryByRole('button', { name: 'Publish version v4' })).not.toBeInTheDocument()
+  const fold = within(list).getByRole('button', { name: 'Newer version: v4, draft' })
+  expect(fold).toHaveAttribute('aria-expanded', 'false')
+  await userEvent.click(fold)
+  expect(within(list).getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+  await userEvent.click(within(list).getByRole('button', { name: 'Hide newer' }))
+  expect(within(list).queryByRole('button', { name: 'Publish version v4' })).not.toBeInTheDocument()
 })
 
-test('one short line says what is kept, and New version is a plus icon with its name', async () => {
-  server([liveV])
+test('a fold below the published version opens the earlier ones', async () => {
+  server([liveV, demoV])
+  renderApp(<Harness />)
+  const fold = await screen.findByRole('button', { name: 'Earlier versions, 1' })
+  expect(screen.queryByText('v1')).not.toBeInTheDocument()
+  await userEvent.click(fold)
+  expect(screen.getByText('v1')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Hide earlier' })).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('arriving at the versions opens both folds, and New version is a plus icon with its name', async () => {
+  server([draftV, liveV, demoV])
   renderApp(<Harness open />)
-  expect(await screen.findByText('The published version is kept, with the last 5 published before it and the newest 3 drafts.')).toBeInTheDocument()
-  expect(screen.queryByText(/Preview opens a version/)).not.toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Publish version v1' })).toBeInTheDocument()
+  expect(screen.queryByText(/is kept/)).not.toBeInTheDocument()
   const add = screen.getByRole('button', { name: 'New version' })
   expect(add.textContent).toBe('')
   expect(add.querySelector('svg')).not.toBeNull()
 })
 
-test('a row: compact time, who, from where and size, with Preview and Publish in words only', async () => {
+test('a drop with nothing published shows every version, with no folds', async () => {
+  server([draftV, { ...draftV, id: 'D2', version: 2, status: 'superseded' } as Version])
+  renderApp(<Harness />)
+  expect(await screen.findByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
+})
+
+test('a row: compact time, who and where from, size; Preview is an eye, Publish a word', async () => {
   server([draftV, liveV, demoV])
   renderApp(<Harness open />)
   const list = await screen.findByRole('list', { name: 'Versions' })
-  const rows = within(list).getAllByRole('listitem')
-  expect(rows[0]).toHaveTextContent('2h · Alice · Dashboard · 3 files, 1.5 kB')
-  expect(rows[1]).toHaveTextContent('2d · Alice · Dashboard')
-  // The demo installer's uploads say so, rather than leaving an empty slot.
-  expect(rows[2]).toHaveTextContent('5d · dropshelf demo · Demo · 3 files')
-  expect(rows[2].textContent).not.toMatch(/· ·/)
+  const rows = within(list).getAllByRole('listitem').filter((r) => r.querySelector('.font-mono'))
+  expect(rows[0]).toHaveTextContent('2h · Alice · 1.5 kB')
+  expect(rows[1]).toHaveTextContent('2d · Alice · 1.5 kB')
+  // The demo installer's uploads say so, with the account's whole name.
+  expect(rows[2]).toHaveTextContent('5d · dropshelf demo via Demo · 1.5 kB')
   const preview = within(rows[0]).getByRole('link', { name: 'Preview version v4' })
-  const publish = within(rows[0]).getByRole('button', { name: 'Publish version v4' })
-  expect(preview.querySelector('svg')).toBeNull()
-  expect(publish.querySelector('svg')).toBeNull()
-  expect(preview).toHaveTextContent('Preview')
-  expect(publish).toHaveTextContent('Publish')
+  expect(preview.querySelector('svg')).not.toBeNull()
+  expect(preview.textContent).toBe('')
+  expect(within(rows[0]).getByRole('button', { name: 'Publish version v4' })).toHaveTextContent('Publish')
+  // A previous version's actions show on hover or focus; a draft's are always there.
+  expect(within(rows[2]).getByRole('button', { name: 'Publish version v1' }).parentElement).toHaveClass('opacity-0')
+  expect(within(rows[0]).getByRole('button', { name: 'Publish version v4' }).parentElement).not.toHaveClass('opacity-0')
 })
 
 test('a refused publish opens the dialog, and Publish anyway sends force', async () => {
@@ -86,11 +107,27 @@ test('a refused publish opens the dialog, and Publish anyway sends force', async
   await vi.waitFor(() => expect(calls).toContain('POST /api/v1/drops/lunch/deploys/D4/publish?force=true'))
 })
 
-test('each version shows its note, and a draft that cannot go live now still has Publish', async () => {
-  server([{ ...draftV, publishable: false, note: 'Fixed the header' } as Version, liveV])
+// A version's note opens from an icon on its row; Escape closes it.
+test('a note opens from its icon, and a draft that cannot go live now still has Publish', async () => {
+  server([{ ...draftV, publishable: false, note: 'Fixed the header (#2)' } as Version, liveV])
   renderApp(<Harness open />)
-  expect(await screen.findByText('Fixed the header')).toBeInTheDocument()
+  const icon = await screen.findByRole('button', { name: 'Note on v4' })
+  expect(screen.queryByText('Fixed the header (#2)')).not.toBeInTheDocument()
+  await userEvent.click(icon)
+  expect(icon).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('note')).toHaveTextContent('Alice · 2hFixed the header (#2)')
+  await userEvent.keyboard('{Escape}')
+  expect(screen.queryByRole('note')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
+  // Resting the pointer on the icon shows the note too, and moving away hides it.
+  await userEvent.hover(icon)
+  expect(await screen.findByRole('note')).toHaveTextContent('Fixed the header (#2)')
+  await userEvent.unhover(icon)
+  await vi.waitFor(() => expect(screen.queryByRole('note')).not.toBeInTheDocument())
+  // The note is the last thing on the row's line, so its icon lines up at the right edge.
+  expect(icon.closest('span.relative')?.nextElementSibling).toBeNull()
+  // The published version carries no note here, so it has no icon.
+  expect(screen.queryByRole('button', { name: 'Note on v3' })).not.toBeInTheDocument()
 })
 
 function refusing(calls: string[] = []) {
