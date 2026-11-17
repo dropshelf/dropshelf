@@ -28,7 +28,7 @@ dropshelf db export <coll>                    JSON Lines on stdout
 dropshelf db export --all -o DIR              one DIR/<coll>.jsonl per collection
 dropshelf db import <coll> FILE [--force] [--yes]
 dropshelf db import DIR [--force] [--yes]     each <coll>.jsonl, each atomic on its own
-dropshelf db rm <coll> <id>... | --from FILE [--force]
+dropshelf db rm <coll> <id>... | --from FILE [--force] --yes
 dropshelf db wipe <coll> --yes`
 
 func (a *app) db(args []string) error {

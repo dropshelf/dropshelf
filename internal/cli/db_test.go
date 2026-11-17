@@ -173,6 +173,13 @@ func TestDbFindLimitPagesPast200(t *testing.T) {
 	require.Equal(t, 2, pages)
 }
 
+// The usage names --yes for db rm, which deletes nothing without it.
+func TestDbUsageNamesYesForRm(t *testing.T) {
+	e := newTEnv(t)
+	require.Equal(t, ExitUsage, e.run("db", "bogus"))
+	require.Contains(t, e.err.String(), "dropshelf db rm <coll> <id>... | --from FILE [--force] --yes\n")
+}
+
 // db rm deletes nothing without --yes, like rm, db wipe and assets rm.
 func TestDbRmAsksForYes(t *testing.T) {
 	s, e := dbEnv(t)

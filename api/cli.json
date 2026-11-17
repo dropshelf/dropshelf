@@ -217,7 +217,7 @@
         },
         {
           "name": "db rm",
-          "synopsis": "dropshelf db rm <coll> <id>... | --from FILE [--force]",
+          "synopsis": "dropshelf db rm <coll> <id>... | --from FILE [--force] --yes",
           "flags": [
             {
               "name": "--force",
