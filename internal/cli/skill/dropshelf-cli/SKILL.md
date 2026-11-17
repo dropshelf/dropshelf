@@ -76,6 +76,8 @@ conversation.
   `dropshelf publish --resolve 4`. The answer carries the version's note.
 - `dropshelf comments reply 4 "Made it twice as large in v7" --resolve` answers one without a push.
   Never resolve a comment whose fix is not live, and never one you did not fix.
+- `--resolve 4,5,6` gives every comment the same answer, the version's note. When each comment
+  needs its own answer, publish first, then `dropshelf comments reply <n> "..." --resolve` for each.
 - To leave feedback yourself, `dropshelf comments add "The footer overlaps the form" --change-request`
   writes a change request, and the same without `--change-request` writes conversation. It has no
   pin: a comment is pinned to a spot on the page in the dashboard only.
