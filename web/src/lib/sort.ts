@@ -3,17 +3,24 @@ import { expiryOf } from './expiry'
 
 export type SortKey = 'updated' | 'name' | 'expires' | 'likes' | 'attention'
 
-/** SORTS is the sort menu, in its order. */
+/**
+ * SORTS is the sort menu, in its order. The attention order is not in it: only the list's Status
+ * header sorts that way.
+ */
 export const SORTS: { key: SortKey; label: string }[] = [
-  { key: 'updated', label: 'Updated' },
-  { key: 'name', label: 'Name' },
-  { key: 'expires', label: 'Expires' },
-  { key: 'likes', label: 'Likes' },
-  { key: 'attention', label: 'Needs attention first' },
+  { key: 'updated', label: 'Recently updated' },
+  { key: 'name', label: 'Name A-Z' },
+  { key: 'expires', label: 'Expiring soon' },
+  { key: 'likes', label: 'Most liked' },
 ]
 
+/** sortLabel names a sort for the sort button, the Status header's order included. */
+export function sortLabel(key: SortKey): string {
+  return SORTS.find((s) => s.key === key)?.label ?? 'Status'
+}
+
 /**
- * needRank is the "Needs attention first" order: what needs the reader (not published) first, then
+ * needRank is the attention order of the Status header: what needs the reader (not published) first, then
  * what is about to go offline, then the rest of their own, then colleagues' drops, which need nothing
  * from them.
  */

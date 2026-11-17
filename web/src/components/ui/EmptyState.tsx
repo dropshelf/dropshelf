@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 
 /**
  * EmptyState is a page with nothing to show, in one card: a dashed border, a round icon in the
- * accent tint, the sentence, one line of help, and at most one way on. Your drops and Home show the
+ * accent tint, the sentence, one line of help, and at most one way on. My drops and Home show the
  * drop zone's hero instead.
  */
 export default function EmptyState({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action?: ReactNode }) {

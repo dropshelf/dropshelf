@@ -123,7 +123,7 @@ function AppShell() {
   const location = useLocation()
   // Whether the page on screen is a Not found the address alone could not tell (NotFoundShown).
   const [missing, setMissing] = useState(false)
-  // The whole listings every page reads: the reader's own drops feed Your drops, Expiring soon and
+  // The whole listings every page reads: the reader's own drops feed My drops, Expiring soon and
   // the usage card; shared and bookmarks feed their pages and the counts. One read each, shared
   // through the query cache with the pages.
   const own = useOwnDrops(me.isSuccess)
@@ -133,7 +133,7 @@ function AppShell() {
   const counts = useMemo(() => {
     const now = new Date()
     const expiring = own.data?.filter((d) => isExpiring(d, now)).length
-    return { yours: own.data?.length, expiring, shared: shared.data?.length, bookmarks: marks.data?.length }
+    return { mine: own.data?.length, expiring, shared: shared.data?.length, bookmarks: marks.data?.length }
   }, [own.data, shared.data, marks.data])
   const usage = useMemo(() => (me.data && instance.data ? usageOf(own.data ?? [], me.data) : null), [own.data, instance.data, me.data])
 
@@ -199,7 +199,9 @@ export default function App() {
           <Routes>
             <Route element={<AppShell />}>
               <Route index element={<PageRoute />} />
-              <Route path="yours" element={<PageRoute />} />
+              <Route path="mine" element={<PageRoute />} />
+              {/* The old address of My drops keeps working. */}
+              <Route path="yours" element={<Navigate to="/mine" replace />} />
               <Route path="expiring" element={<PageRoute />} />
               <Route path="shared" element={<PageRoute />} />
               <Route path="bookmarks" element={<PageRoute />} />

@@ -9,7 +9,7 @@ function mount(route: string) {
   return renderApp(
     <Routes>
       <Route path="/" element={<h1>Home</h1>} />
-      <Route path="yours" element={<Link to="/setings">A stale link</Link>} />
+      <Route path="mine" element={<Link to="/setings">A stale link</Link>} />
       <Route path="*" element={<NotFound />} />
     </Routes>,
     { route },
@@ -17,7 +17,7 @@ function mount(route: string) {
 }
 
 test('Go back is offered when the previous page is Dropshelf’s, and goes there', async () => {
-  mount('/yours')
+  mount('/mine')
   await userEvent.click(screen.getByRole('link', { name: 'A stale link' }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Go back' }))

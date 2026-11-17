@@ -255,7 +255,7 @@ test('an upload in progress can be cancelled from its placeholder', async () => 
   // A fresh element each time: React skips a rerender handed the very same element object.
   const tree = () => (
     <DeployProvider instance={instance} me={me}>
-      <Dashboard page="yours" />
+      <Dashboard page="mine" />
       <Probe offer={folder(['dist/index.html'])} forSlug="lunch" />
     </DeployProvider>
   )

@@ -1,18 +1,20 @@
 import { Bookmark, Hourglass, House, Share2, User, type LucideIcon } from 'lucide-react'
 
-export type PageKey = 'home' | 'yours' | 'expiring' | 'shared' | 'bookmarks'
+export type PageKey = 'home' | 'mine' | 'expiring' | 'shared' | 'bookmarks'
 
 /**
  * PAGES is the Browse section of the sidebar and the five dashboard pages, in their order. Home is
  * the root: every drop the reader may see, their own among them, read from the listing with
- * all=true (an admin sees every drop there). The DropShelf mark opens it too.
+ * all=true (an admin sees every drop there). The DropShelf mark opens it too. A page names itself in
+ * the header and the sidebar only, with no title or description in the page (design 1.35.0).
+ * /yours, the old address of My drops, redirects to /mine.
  */
-export const PAGES: Record<PageKey, { path: string; title: string; icon: LucideIcon; subtitle?: string }> = {
-  home: { path: '/', title: 'Home', icon: House, subtitle: 'Every drop you can see: yours, and the ones colleagues have made visible to you.' },
-  yours: { path: '/yours', title: 'Your drops', icon: User },
-  expiring: { path: '/expiring', title: 'Expiring soon', icon: Hourglass, subtitle: 'Your drops that go offline within a week, soonest first. Extend one from its time badge or settings.' },
-  shared: { path: '/shared', title: 'Shared with me', icon: Share2, subtitle: 'Drops colleagues have shared with you. Only the people they invited can see them.' },
-  bookmarks: { path: '/bookmarks', title: 'Bookmarks', icon: Bookmark, subtitle: 'Only you can see what you have bookmarked, your own drops included.' },
+export const PAGES: Record<PageKey, { path: string; title: string; icon: LucideIcon }> = {
+  home: { path: '/', title: 'Home', icon: House },
+  mine: { path: '/mine', title: 'My drops', icon: User },
+  expiring: { path: '/expiring', title: 'Expiring soon', icon: Hourglass },
+  shared: { path: '/shared', title: 'Shared with me', icon: Share2 },
+  bookmarks: { path: '/bookmarks', title: 'Bookmarks', icon: Bookmark },
 }
 
-export const PAGE_KEYS: PageKey[] = ['home', 'yours', 'expiring', 'shared', 'bookmarks']
+export const PAGE_KEYS: PageKey[] = ['home', 'mine', 'expiring', 'shared', 'bookmarks']

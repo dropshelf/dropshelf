@@ -116,15 +116,15 @@ test('a signed-in user sees the shell, and the open-access banner in none mode',
 
 // Home is the root for every member: every drop they can see, read with all=true. Your drops has
 // its own address, and the old Everyone's address is nothing.
-test('Home is the root for a member, Your drops is at /yours, and /everyone is gone', async () => {
+test('Home is the root for a member, My drops is at /mine, and /everyone is gone', async () => {
   const spy = fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance), '/api/v1/drops': json({ items: [] }), '/api/v1/me/bookmarks': json({ items: [] }) })
   vi.stubGlobal('fetch', spy)
   const a = renderApp(<App />, { route: '/' })
   expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
   await waitFor(() => expect(spy.mock.calls.map((c) => String(c[0]))).toContainEqual(expect.stringContaining('/api/v1/drops?all=true')))
   a.unmount()
-  const b = renderApp(<App />, { route: '/yours' })
-  expect(await screen.findByRole('heading', { level: 1, name: 'Your drops' })).toBeInTheDocument()
+  const b = renderApp(<App />, { route: '/mine' })
+  expect(await screen.findByRole('heading', { level: 1, name: 'My drops' })).toBeInTheDocument()
   b.unmount()
   renderApp(<App />, { route: '/everyone' })
   expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument()
@@ -276,7 +276,7 @@ test('the breadcrumb inside the viewer names the page it opened over', async () 
 test('the sidebar shows no count on Home and reads no Home listing for one', async () => {
   const spy = fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance), '/api/v1/drops': json({ items: [], total: 42 }), '/api/v1/me/bookmarks': json({ items: [] }) })
   vi.stubGlobal('fetch', spy)
-  renderApp(<App />, { route: '/yours' })
+  renderApp(<App />, { route: '/mine' })
   const browse = await screen.findByRole('list', { name: 'Browse' })
   expect(await within(browse).findByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
   expect(within(browse).queryByText('42')).toBeNull()
@@ -348,4 +348,14 @@ test('a member who is not there is Not found in the shell, breadcrumb and all', 
   expect(screen.getByText('There’s no member at this address. Check the link you followed, or start again from Home.')).toBeInTheDocument()
   expect(within(screen.getByRole('navigation', { name: 'Breadcrumb' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Not found'])
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+// The old address of My drops still works: it redirects.
+test('/yours redirects to /mine', async () => {
+  vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': json(arman), '/api/v1/instance': json(instance), '/api/v1/drops': json({ items: [] }), '/api/v1/me/bookmarks': json({ items: [] }) }))
+  for (const [from, name] of [['/yours', 'My drops']] as const) {
+    const { unmount } = renderApp(<App />, { route: from })
+    expect(await screen.findByRole('heading', { level: 1, name })).toBeInTheDocument()
+    unmount()
+  }
 })

@@ -25,7 +25,7 @@ function mount(ui: React.ReactElement) {
 }
 
 test('is an article named by the address with one stretched link and separate buttons', () => {
-  mount(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  mount(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'lunch.drop.example.com' })
   const link = within(card).getByRole('link', { name: 'lunch.drop.example.com' })
   expect(link).toHaveAttribute('href', '/drops/lunch')
@@ -36,28 +36,28 @@ test('is an article named by the address with one stretched link and separate bu
 })
 
 test('badges say the state in words', () => {
-  const { unmount } = renderApp(<DropCard drop={drop('x', { currentDeploy: null, expiresAt: inHours(10) })} me={me} page="yours" onOpen={() => {}} />)
+  const { unmount } = renderApp(<DropCard drop={drop('x', { currentDeploy: null, expiresAt: inHours(10) })} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByText('Not published')).toBeInTheDocument()
   expect(screen.queryByText(/left$/)).not.toBeInTheDocument()
   unmount()
   // The time badge is the hourglass and a short form, "5d" or "10h", named in words.
-  const two = renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  const two = renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('button', { name: '5 days left' })).toHaveTextContent(/^5d$/)
   two.unmount()
-  const three = renderApp(<DropCard drop={drop('y', { expiresAt: inHours(10.5) })} me={me} page="yours" onOpen={() => {}} />)
+  const three = renderApp(<DropCard drop={drop('y', { expiresAt: inHours(10.5) })} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('button', { name: '10 hours left' })).toHaveTextContent(/^10h$/)
   three.unmount()
-  const four = renderApp(<DropCard drop={drop('z')} me={me} page="yours" state={{ kind: 'waiting', version: 5 }} onOpen={() => {}} />)
+  const four = renderApp(<DropCard drop={drop('z')} me={me} page="mine" state={{ kind: 'waiting', version: 5 }} onOpen={() => {}} />)
   expect(screen.getByText('v5 draft')).toBeInTheDocument()
   four.unmount()
-  renderApp(<DropCard drop={drop('w')} me={me} page="yours" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('w')} me={me} page="mine" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />)
   expect(screen.getByText('Uploading 40%')).toBeInTheDocument()
 })
 
 // A drop kept forever has no time badge; the time since its update shows like on any other card
 // (drop-card.md, Anatomy 4 and 6).
 test('a healthy drop wears no badge, and one kept forever has no time badge but shows its update time', () => {
-  renderApp(<DropCard drop={drop('calm', { expiresAt: null, retention: 'forever' })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('calm', { expiresAt: null, retention: 'forever' })} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article')
   expect(within(card).queryByText(/left|waiting|published|Uploading/)).not.toBeInTheDocument()
   expect(within(card).getByRole('time')).toBeInTheDocument()
@@ -76,7 +76,7 @@ test('the owner chip says You on mine and the first name on theirs, and the time
 test('hover actions are reachable by focus, and settings only on mine', async () => {
   renderApp(
     <>
-      <DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />
+      <DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />
       <DropCard drop={report} me={me} page="shared" onOpen={() => {}} />
     </>,
   )
@@ -93,7 +93,7 @@ test('hover actions are reachable by focus, and settings only on mine', async ()
 test('restricted shows its icon and public shows none', () => {
   renderApp(
     <>
-      <DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />
+      <DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />
       <DropCard drop={report} me={me} page="shared" onOpen={() => {}} />
     </>,
   )
@@ -104,7 +104,7 @@ test('restricted shows its icon and public shows none', () => {
 })
 
 test('like and bookmark are pressed toggles that call the API', async () => {
-  const calls = mount(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  const calls = mount(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   await userEvent.click(screen.getByRole('button', { name: 'Like lunch, 3 likes' }))
   await userEvent.click(screen.getByRole('button', { name: 'Bookmarked lunch' }))
   expect(calls).toContain('PUT /api/v1/drops/lunch/like')
@@ -113,7 +113,7 @@ test('like and bookmark are pressed toggles that call the API', async () => {
 
 test('the comment count, the gear and the time badge open the viewer at the right place', async () => {
   const onOpen = vi.fn()
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={onOpen} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={onOpen} />)
   await userEvent.click(screen.getByRole('button', { name: '2 comments on lunch' }))
   expect(onOpen).toHaveBeenLastCalledWith('comments')
   await userEvent.click(screen.getByRole('button', { name: 'Settings for lunch' }))
@@ -125,14 +125,14 @@ test('the comment count, the gear and the time badge open the viewer at the righ
 test('copy address writes the address and says so', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   await userEvent.click(screen.getByRole('button', { name: 'Copy address' }))
   expect(writeText).toHaveBeenCalledWith('https://lunch.drop.example.com')
   expect(await screen.findByRole('region', { name: 'Notifications' })).toHaveTextContent('Address copied')
 })
 
 test('a restricted drop kept forever shows its Restricted icon and its update time', () => {
-  renderApp(<DropCard drop={drop('vault', { visibility: 'restricted', expiresAt: null, retention: 'forever' })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('vault', { visibility: 'restricted', expiresAt: null, retention: 'forever' })} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article')
   expect(within(card).getByRole('img', { name: 'Restricted' })).toBeInTheDocument()
   expect(within(card).getByRole('time')).toBeInTheDocument()
@@ -141,7 +141,7 @@ test('a restricted drop kept forever shows its Restricted icon and its update ti
 // The suffix is display:none at rest, not transparent: an invisible suffix still takes its width,
 // and a name that fits on its own would end in an ellipsis for no reason the reader can see.
 test('the suffix takes no room until the card is hovered', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'lunch.drop.example.com' })
   const suffix = within(card).getByText('.drop.example.com')
   expect(suffix).toHaveClass('hidden')
@@ -151,14 +151,14 @@ test('the suffix takes no room until the card is hovered', () => {
 // The ellipsis a truncated name ends in is drawn in the link's own colour, so the link is muted and
 // only the slug inside it is the foreground: the dots match the suffix, not the name.
 test('a truncated name ends in dots the colour of the suffix', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
   expect(link).toHaveClass('text-muted-foreground')
   expect(within(link).getByText('lunch')).toHaveClass('text-foreground')
 })
 
 test('a private drop shows the Private icon', () => {
-  renderApp(<DropCard drop={drop('vault', { visibility: 'private' })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('vault', { visibility: 'private' })} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'vault.drop.example.com' })
   expect(within(card).getByRole('img', { name: 'Private' })).toBeInTheDocument()
   expect(within(card).queryByRole('img', { name: 'Restricted' })).not.toBeInTheDocument()
@@ -174,7 +174,7 @@ test('a colleague\'s drop you were added to says your role beside their name, an
   const open = renderApp(<DropCard drop={report} me={me} page="home" onOpen={() => {}} />)
   expect(screen.getByRole('article')).not.toHaveTextContent(/Editor|Viewer/)
   open.unmount()
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('article')).not.toHaveTextContent(/Editor|Viewer|Owner/)
 })
 
@@ -188,7 +188,7 @@ test('a long colleague name truncates before the role does', () => {
 // A named drop shows its name under the picture. On hover or focus the name rolls up and away and
 // the address rolls in from below, on the same line; with reduced motion they swap without moving.
 test('a named drop shows its name, and its address rolls in on hover', () => {
-  renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'Lunch votes' })
   const link = within(card).getByRole('link', { name: 'Lunch votes' })
   const name = within(link).getByText('Lunch votes')
@@ -203,22 +203,22 @@ test('a named drop shows its name, and its address rolls in on hover', () => {
 // and two drops with the same name can be told apart. The tooltip is the whole name, which a long
 // one needs once the line is cut short and hover shows the address in its place.
 test('a named drop’s link is described by its address and its tooltip is the whole name', () => {
-  renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="mine" onOpen={() => {}} />)
   const link = within(screen.getByRole('article', { name: 'Lunch votes' })).getByRole('link', { name: 'Lunch votes' })
   expect(link).toHaveAccessibleDescription('lunch.drop.example.com')
   expect(link).toHaveAttribute('title', 'Lunch votes')
 })
 
 test('the picture carries no title, named or not', () => {
-  const named = renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="yours" onOpen={() => {}} />)
+  const named = renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('article').querySelector('.drop-picture')?.textContent).toBe('')
   named.unmount()
-  renderApp(<DropCard drop={drop('lunch', { name: null })} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={drop('lunch', { name: null })} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('article').querySelector('.drop-picture')?.textContent).toBe('')
 })
 
 test('a drop with no name keeps its address as the name, with no rolling line', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
   expect(link.querySelector('[data-address]')).toBeNull()
 })
@@ -228,14 +228,14 @@ test('while an upload can be cancelled, the picture shows the Cancel pill', () =
   const deploy = { phase: { name: 'idle' }, current: null, pending: null, asked: '', chooseFolder: noop, chooseZip: noop, offer: noop, applyRoot: noop, discard: noop, put: noop, tryAgain: noop, startOver: noop, recheck: async () => {}, resume: async () => {}, cancel: noop, canCancel: true, stateOf: () => undefined, showOutcome: noop } as unknown as DeployApi
   renderApp(
     <DeployContext.Provider value={deploy}>
-      <DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="yours" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />
+      <DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="mine" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />
     </DeployContext.Provider>,
   )
   expect(within(screen.getByRole('article')).getByRole('button', { name: 'Cancel upload to lunch' })).toBeInTheDocument()
 })
 
 test('the card’s picture drifts on hover', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('article').querySelector('.drop-picture-shape')?.getAttribute('class')).toMatch(/group-hover\/card:/)
 })
 
@@ -243,7 +243,7 @@ test('the card’s picture drifts on hover', () => {
 test('a drop the reader can edit has an amber dot on its comments while change requests are open, and a click opens them', async () => {
   const onOpen = vi.fn()
   const busy = drop('busy', { social: { likes: 0, comments: 3, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 2 } })
-  mount(<DropCard drop={busy} me={me} page="yours" onOpen={onOpen} />)
+  mount(<DropCard drop={busy} me={me} page="mine" onOpen={onOpen} />)
   const comments = screen.getByRole('button', { name: '3 comments on busy, 2 unresolved change requests' })
   expect(comments.querySelector('[data-dot]')).toHaveAttribute('data-dot', 'request')
   expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
@@ -262,7 +262,7 @@ test('unread comments on a drop put a blue dot on its comment count', async () =
       return new Response(null, { status: 204 })
     }),
   )
-  renderApp(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const comments = await screen.findByRole('button', { name: '2 comments on lunch, new comments' })
   expect(comments.querySelector('[data-dot]')).toHaveAttribute('data-dot', 'new')
 })
@@ -274,7 +274,7 @@ test('a reader who cannot edit sees no unresolved count, and none shows at zero'
 })
 
 test('no unresolved comments, no count', () => {
-  mount(<DropCard drop={lunch} me={me} page="yours" onOpen={() => {}} />)
+  mount(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
 })
 
@@ -303,6 +303,6 @@ test('the settings gear shows for an editor and an admin on a colleague\'s drop,
 
 test('one open change request is named in the singular', () => {
   const one = drop('one', { social: { likes: 0, comments: 2, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 1 } })
-  mount(<DropCard drop={one} me={me} page="yours" onOpen={() => {}} />)
+  mount(<DropCard drop={one} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('button', { name: '2 comments on one, 1 unresolved change request' })).toBeInTheDocument()
 })

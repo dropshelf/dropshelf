@@ -40,7 +40,7 @@ test('needRank puts the unpublished first, then the expiring, then the rest, the
 })
 
 test('the sort orders are the four the menu offers', () => {
-  expect(SORTS.map((s) => s.label)).toEqual(['Updated', 'Name', 'Expires', 'Likes', 'Needs attention first'])
+  expect(SORTS.map((s) => s.label)).toEqual(['Recently updated', 'Name A-Z', 'Expiring soon', 'Most liked'])
 })
 
 test('sortDrops orders by each key and leaves the input alone', () => {

@@ -47,9 +47,9 @@ function serve(opts: { user?: typeof me; own?: typeof own; ownAfter?: Promise<vo
 // No page repeats its count beside the heading: the sidebar shows it.
 test('Your drops: title with no count, grid by default, list on the toggle, remembered', async () => {
   serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   const title = await screen.findByRole('heading', { level: 1 })
-  expect(title).toHaveTextContent('Your drops')
+  expect(title).toHaveTextContent('My drops')
   expect(await screen.findAllByRole('article')).toHaveLength(3)
   expect(title.parentElement).not.toHaveTextContent(/·/)
   expect(screen.getByRole('status', { name: 'Results' })).toHaveTextContent('3 drops')
@@ -71,7 +71,7 @@ test('Expiring soon lists only drops at warning or danger, soonest first, with t
 
 test('search filters by name and the note says what matched', async () => {
   serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   await userEvent.keyboard('/')
   const field = screen.getByRole('searchbox', { name: 'Search drops' })
@@ -92,7 +92,7 @@ test('search filters by name and the note says what matched', async () => {
 
 test('the filter chips narrow Your drops by visibility', async () => {
   serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   const chips = screen.getByRole('group', { name: 'Filter by state' })
   await userEvent.click(within(chips).getByRole('button', { name: /Restricted/ }))
@@ -102,14 +102,20 @@ test('the filter chips narrow Your drops by visibility', async () => {
 
 test('the sort menu changes the order', async () => {
   serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   expect(await screen.findAllByRole('article')).toHaveLength(3)
-  await userEvent.click(screen.getByRole('button', { name: 'Sort: Updated' }))
-  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Sort: Recently updated' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name A-Z' }))
   const names = screen.getAllByRole('article').map((a) => within(a).getByRole('link', { name: /\.drop\.example\.com$/ }).getAttribute('aria-label'))
   expect(names).toEqual(['lunch.drop.example.com', 'secret.drop.example.com', 'soon.drop.example.com'])
-  // The sort menu and the Grid/List control beside it share the toolbar's 13px text.
-  expect(screen.getByRole('button', { name: /^Sort/ })).toHaveClass('text-label')
+  // The sort button is an icon, like the Layout control beside it, tinted while the order is not
+  // the page's default (design 1.35.0).
+  const button = screen.getByRole('button', { name: 'Sort: Name A-Z' })
+  expect(button).toHaveTextContent(/^$/)
+  expect(button).toHaveClass('bg-accent-soft')
+  await userEvent.click(button)
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Recently updated' }))
+  expect(screen.getByRole('button', { name: 'Sort: Recently updated' })).not.toHaveClass('bg-accent-soft')
 })
 
 test('Home pages with Load more, for a member', async () => {
@@ -135,7 +141,7 @@ test('empty states per page', async () => {
 
 test('selection bar extends, changes visibility and deletes through one request per drop', async () => {
   const calls = serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   await userEvent.click(screen.getByRole('checkbox', { name: 'Select lunch' }))
@@ -162,7 +168,7 @@ test('selection bar extends, changes visibility and deletes through one request 
 
 test('Escape clears the selection', async () => {
   serve()
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   await userEvent.click(screen.getByRole('checkbox', { name: 'Select lunch' }))
@@ -175,7 +181,7 @@ test('Escape clears the selection', async () => {
 // drop with more than a month left keeps it, or Extend would be a way to shorten a life by accident.
 test('Extend leaves drops kept forever and drops with more than a month left alone, and says so', async () => {
   const calls = serve({ own: [...own, kept, long] })
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   await userEvent.click(screen.getByRole('checkbox', { name: 'Select all shown' }))
@@ -203,16 +209,19 @@ test('Home search keeps the cards up and asks once, trimmed and lowercased', asy
 // Home is paged by the server in its own order, newest update first. Sorting a page in the browser
 // would re-order what is on screen each time Load more appends, so Home has no sort menu and no
 // sortable headers.
-test('Home keeps the server order and offers no sort', async () => {
+// Home keeps the server's order, newest first, which is its default; any other order loads the
+// rest of Home and sorts every drop (design 1.35.0).
+test('Home keeps the server order by default, and another sort loads the rest and sorts it all', async () => {
   serve({ everyone: { '': { items: [theirs('b'), theirs('a')], nextCursor: 'c2' }, c2: { items: [theirs('c')] } } })
   renderApp(<Dashboard page="home" />)
   expect(await screen.findAllByRole('article')).toHaveLength(2)
-  expect(screen.queryByRole('button', { name: /^Sort/ })).not.toBeInTheDocument()
-  expect(screen.getAllByRole('article').map((a) => within(a).getByRole('link', { name: /drop\.example\.com/ }).getAttribute('aria-label'))).toEqual(['b.drop.example.com', 'a.drop.example.com'])
-  await userEvent.click(screen.getByRole('button', { name: 'List' }))
-  expect(within(screen.getByRole('table')).queryByRole('button', { name: 'Name' })).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: 'Load more' }))
-  expect(await screen.findAllByRole('row')).toHaveLength(4)
+  const names = () => screen.getAllByRole('article').map((a) => within(a).getByRole('link', { name: /drop\.example\.com/ }).getAttribute('aria-label'))
+  expect(names()).toEqual(['b.drop.example.com', 'a.drop.example.com'])
+  expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: 'Sort: Recently updated' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name A-Z' }))
+  await vi.waitFor(() => expect(names()).toEqual(['a.drop.example.com', 'b.drop.example.com', 'c.drop.example.com']))
+  expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
 })
 
 // The drop zone is on Home as on Your drops, and its bar reads the member's own budget, so it waits
@@ -239,16 +248,22 @@ test('Home keeps its heading for screen readers only, and shows no description',
   expect(screen.queryByText(/made visible to you/)).not.toBeInTheDocument()
 })
 
-test('Your drops keeps its visible title', async () => {
+// Design 1.35.0: no page shows a title or description; the header and the sidebar name it, and
+// the heading stays for screen readers and as the focus target.
+test('the pages show no title or description, and keep the heading for screen readers', async () => {
   serve({})
-  renderApp(<Dashboard page="yours" />)
-  const heading = await screen.findByRole('heading', { level: 1, name: 'Your drops' })
-  expect(heading.closest('.sr-only')).toBeNull()
+  for (const page of ['mine', 'expiring', 'shared', 'bookmarks'] as const) {
+    const { unmount } = renderApp(<Dashboard page={page} />)
+    const heading = await screen.findByRole('heading', { level: 1 })
+    expect(heading.closest('.sr-only')).not.toBeNull()
+    expect(screen.queryByText(/go offline within a week|colleagues have shared with you|what you have bookmarked/)).not.toBeInTheDocument()
+    unmount()
+  }
 })
 
 test('a Private chip narrows Your drops to private ones, and its empty state names it', async () => {
   serve({ own: [...own, drop('vault', { visibility: 'private' })] })
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   const chips = screen.getByRole('group', { name: 'Filter by state' })
   await userEvent.click(within(chips).getByRole('button', { name: /Private/ }))
@@ -266,7 +281,7 @@ test('no Private chip while the instance has not turned private on and no drop i
     if (url.pathname === '/api/v1/me/bookmarks') return new Response(JSON.stringify({ items: [] }))
     return new Response(JSON.stringify({ items: url.searchParams.get('shared') ? [] : own }))
   }))
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   const chips = screen.getByRole('group', { name: 'Filter by state' })
   expect(within(chips).getByRole('button', { name: /Restricted/ })).toBeInTheDocument()
@@ -285,7 +300,7 @@ test('an instance answer without visibility rules renders, with no Private chip'
     if (url.pathname === '/api/v1/me/bookmarks') return new Response(JSON.stringify({ items: [] }))
     return new Response(JSON.stringify({ items: url.searchParams.get('shared') ? [] : own }))
   }))
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   await screen.findAllByRole('article')
   const chips = screen.getByRole('group', { name: 'Filter by state' })
   expect(within(chips).queryByRole('button', { name: /Private/ })).not.toBeInTheDocument()
@@ -295,7 +310,7 @@ test('an instance answer without visibility rules renders, with no Private chip'
 // every session and on every device, not only in the one that uploaded it.
 test('a drop the server says has a waiting version wears it and offers Publish', async () => {
   serve({ own: [drop('lunch', { waitingVersion: { id: 'D5', version: 5 } }), drop('calm')] })
-  renderApp(<Dashboard page="yours" />)
+  renderApp(<Dashboard page="mine" />)
   const card = await screen.findByRole('article', { name: 'lunch.drop.example.com' })
   expect(within(card).getByText('v5 draft')).toBeInTheDocument()
   expect(within(screen.getByRole('article', { name: 'calm.drop.example.com' })).queryByText(/draft/)).not.toBeInTheDocument()

@@ -2,16 +2,17 @@ import { ArrowDownUp, LayoutGrid, List, Search, X } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useKey } from '../../hooks/useKey'
-import { SORTS, type SortKey } from '../../lib/sort'
+import { SORTS, sortLabel, type SortKey } from '../../lib/sort'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import * as Menu from '../ui/Menu'
 import Segmented from '../ui/Segmented'
+import Tooltip from '../ui/Tooltip'
 
 export type Chip = { value: string; label: string; count: number }
 
 /**
- * Toolbar sits under the title and the drop zone bar: the filter chips (Your drops only), search,
+ * Toolbar sits under the drop zone bar: the filter chips (My drops only), search,
  * the sort menu and the Grid or List choice. Search opens with its button or `/` and closes with
  * its own button or Escape when empty; the sort menu is the only way to sort on phones, where the
  * list has no header.
@@ -23,6 +24,7 @@ export default function Toolbar({
   q,
   onQ,
   sort,
+  sortActive = false,
   onSort,
   view,
   onView,
@@ -32,8 +34,9 @@ export default function Toolbar({
   onChip?: (v: string) => void
   q: string
   onQ: (q: string) => void
-  /** sort is absent on Home, which keeps the server's order. */
   sort?: SortKey
+  /** sortActive is a sort other than the page's default, which the button shows by its tint. */
+  sortActive?: boolean
   /** onSort is needed only with sort. */
   onSort?: (k: SortKey) => void
   view: 'grid' | 'list'
@@ -113,14 +116,25 @@ export default function Toolbar({
             </button>
           </div>
         </div>
+        {/* Sort is an icon, drawn like the Layout control beside it: the track's border and grey,
+            8px. A sort other than the page's default tints it with the active colours, so a changed
+            order is visible without words (design 1.35.0). */}
         {sort && (
           <Menu.Root>
-            <Menu.Trigger asChild>
-              <Button variant="outline" className="text-label" aria-label={`Sort: ${SORTS.find((s) => s.key === sort)?.label ?? ''}`}>
-                <ArrowDownUp aria-hidden="true" />
-                {SORTS.find((s) => s.key === sort)?.label}
-              </Button>
-            </Menu.Trigger>
+            <Tooltip label={`Sort: ${sortLabel(sort)}`} side="bottom">
+              <Menu.Trigger
+                aria-label={`Sort: ${sortLabel(sort)}`}
+                className={cn(
+                  'grid size-9 shrink-0 cursor-pointer place-items-center rounded-md border focus-ring',
+                  // One set or the other: cn joins classes and does not drop the ones a later class overrides.
+                  sortActive
+                    ? 'border-accent-line bg-accent-soft text-brand'
+                    : 'bg-muted text-muted-foreground hover:text-foreground aria-expanded:text-foreground',
+                )}
+              >
+                <ArrowDownUp aria-hidden="true" className="size-4" />
+              </Menu.Trigger>
+            </Tooltip>
           <Menu.Content align="start">
             <Menu.Label>Sort by</Menu.Label>
             <Menu.RadioGroup value={sort} onValueChange={(v) => onSort?.(v as SortKey)}>

@@ -1,5 +1,5 @@
 import { Bookmark, Filter, Hourglass, Search, Share2, Users } from 'lucide-react'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { detailOf } from '../api/client'
 import { useAllBookmarks, useBulkDrops, useDrops, useInstance, useMe, useOwnDrops, useSharedDrops } from '../api/queries'
@@ -64,8 +64,8 @@ function Targets({ me, render, baseOf }: { me: User; render: (targets: { possibl
 
 /**
  * Dashboard is the one dashboard page, by Browse item (design 2026-10-17 section 7): the title row
- * with the count, the drop zone bar on Home and Your drops, the toolbar, a note line, and the drops
- * as a grid of cards or the list, with selection on Your drops and Expiring soon. Home pages through
+ * with the count, the drop zone bar on Home and My drops, the toolbar, a note line, and the drops
+ * as a grid of cards or the list, with selection on My drops and Expiring soon. Home pages through
  * the server; the other four read their whole listing and filter and sort it here.
  */
 export default function Dashboard({ page, viewerSlug }: { page: PageKey; viewerSlug?: string }) {
@@ -90,12 +90,13 @@ export default function Dashboard({ page, viewerSlug }: { page: PageKey; viewerS
 
 function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; instance: Instance; viewerSlug?: string }) {
   const p = PAGES[page]
-  // An admin's Home is every drop, the restricted ones nobody shared with them included.
-  const subtitle = page === 'home' && me.admin ? "Every drop on this instance: yours and everyone else's, restricted ones included." : p.subtitle
   const navigate = useNavigate()
   const toast = useToast()
   const [q, setQ] = useState('')
-  const [sort, setSort] = useState<Sort>({ key: page === 'expiring' ? 'expires' : 'updated', desc: false })
+  // Each page has its default order: newest update first, and soonest to go offline on Expiring soon.
+  const sortDefault: SortKey = page === 'expiring' ? 'expires' : 'updated'
+  const [sort, setSort] = useState<Sort>({ key: sortDefault, desc: false })
+  const sortActive = sort.key !== sortDefault || sort.desc
   const [view, setView] = useStored<View>('od.view', 'grid', { read: (r) => (r === '"grid"' ? 'grid' : r === '"list"' ? 'list' : undefined), write: (v) => JSON.stringify(v) })
   const [chip, setChip] = useState('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -111,14 +112,14 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
 
   // One listing per page. All five hooks are called, because a hook cannot be called conditionally,
   // and only the page's own is enabled.
-  const own = useOwnDrops(page === 'yours' || page === 'expiring' || page === 'home')
+  const own = useOwnDrops(page === 'mine' || page === 'expiring' || page === 'home')
   const shared = useSharedDrops(page === 'shared')
   const marks = useAllBookmarks(page === 'bookmarks')
   // Home's search is the server's: the words go out once the typing pauses, trimmed and lowercased
   // the way the browser-side filter reads them, so one search is one request and one cache entry.
   const homeQ = useDebounced(q.trim().toLowerCase(), 250)
   const home = useDrops(true, homeQ, page === 'home')
-  const whole = page === 'yours' || page === 'expiring' ? own : page === 'shared' ? shared : page === 'bookmarks' ? marks : null
+  const whole = page === 'mine' || page === 'expiring' ? own : page === 'shared' ? shared : page === 'bookmarks' ? marks : null
   const listing = whole ?? home
   const now = useMemo(() => new Date(), [])
 
@@ -128,15 +129,21 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     return page === 'expiring' ? expiring(all, now) : all
   }, [page, whole?.data, home.data, now])
 
+  // Sorting Home by anything but its own order needs every page of it.
+  const { hasNextPage: homeMore, isFetchingNextPage: homeFetching, fetchNextPage: homeNext } = home
+  useEffect(() => {
+    if (page === 'home' && sortActive && homeMore && !homeFetching) void homeNext()
+  }, [page, sortActive, homeMore, homeFetching, homeNext])
+
   // Search and the chips are applied here on the whole listings; Home's search is the server's.
   const shown = useMemo(() => {
     let out = base
     if (q && page !== 'home') out = out.filter((d) => d.slug.includes(q.trim().toLowerCase()))
-    if (page === 'yours' && chip !== 'all') out = out.filter((d) => d.visibility === chip)
-    // Home is paged by the server in its order (newest update first); sorting a page here would
-    // re-order what is on screen each time Load more appends, so Home is not sorted in the browser.
-    return page === 'home' ? out : sortDrops(out, sort.key, me.id, now, sort.desc)
-  }, [base, q, page, chip, sort, me.id, now])
+    if (page === 'mine' && chip !== 'all') out = out.filter((d) => d.visibility === chip)
+    // Home is paged by the server in its own order, newest update first, which is the default. Any
+    // other order needs every drop, so Home then loads the rest (below) and sorts them here.
+    return page === 'home' && !sortActive ? out : sortDrops(out, sort.key, me.id, now, sort.desc)
+  }, [base, q, page, chip, sort, sortActive, me.id, now])
   // baseOf is the live version a card shows, what a new version dropped on it is built on.
   const baseOf = (slug: string) => shown.find((d) => d.slug === slug)?.currentDeploy?.id
 
@@ -151,12 +158,12 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     }
     return out
   }, [base, deploy])
-  const selectable = page === 'yours' || page === 'expiring'
-  // The drop zone is on Home and Your drops (design/components/drop-zone.md): the bar, the N key, the
+  const selectable = page === 'mine' || page === 'expiring'
+  // The drop zone is on Home and My drops (design/components/drop-zone.md): the bar, the N key, the
   // placeholder card and the phone's Choose a zip.
-  const dropZone = page === 'yours' || page === 'home'
+  const dropZone = page === 'mine' || page === 'home'
   const chips: Chip[] | undefined =
-    page === 'yours'
+    page === 'mine'
       ? [
           { value: 'all', label: 'All', count: base.length },
           { value: 'public', label: 'Public', count: base.filter((d) => d.visibility === 'public').length },
@@ -277,7 +284,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       <EmptyState
         icon={<Search />}
         title={`No drops match “${q}”`}
-        text={page === 'yours' ? 'Search looks at drop names.' : 'Search looks at drop names and addresses.'}
+        text={page === 'mine' ? 'Search looks at drop names.' : 'Search looks at drop names and addresses.'}
         action={
           <Button variant="outline" onClick={() => setQ('')}>
             Clear search
@@ -285,7 +292,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
         }
       />
     )
-  } else if (shown.length === 0 && page === 'yours' && chip !== 'all') {
+  } else if (shown.length === 0 && page === 'mine' && chip !== 'all') {
     results = (
       <EmptyState
         icon={<Filter />}
@@ -310,7 +317,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           title="Nothing expires this week"
           text="Your drops are all set for more than seven days, or kept forever."
           action={
-            <Link to="/yours" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-subtle focus-ring">
+            <Link to="/mine" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-subtle focus-ring">
               See your drops
             </Link>
           }
@@ -330,7 +337,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
         render={(targets, bind) => (
           <>
             {pendingCard && <div className="mb-3 max-w-xs">{pendingCard}</div>}
-            <DropList drops={shown} me={me} page={page} states={states} sort={page === 'home' ? undefined : sort} onSort={onSort} selectable={selectable} selected={selected} onSelect={setSelected} onOpen={open} onAction={onAction} dragTargets={targets} bind={bind} />
+            <DropList drops={shown} me={me} page={page} states={states} sort={sort} onSort={onSort} selectable={selectable} selected={selected} onSelect={setSelected} onOpen={open} onAction={onAction} dragTargets={targets} bind={bind} />
           </>
         )}
       />
@@ -341,16 +348,14 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
 
   return (
     <FolderDropProvider enabled={dropZone || page === 'expiring'} onDrop={(c, target) => deploy.offer(c, target, target ? baseOf(target) : undefined)}>
-      {/* Home shows no title or description (design system 1.15.0): the breadcrumb and the sidebar
-          already say where you are, so the drop zone leads the page. The heading stays for screen
-          readers and as the focus target after navigation. No page repeats its count beside the
-          heading: the sidebar shows it. */}
-      <div className={cn('mb-4 flex items-start justify-between gap-3', page === 'home' && 'sm:mb-0')}>
-        <div className={cn('min-w-0', page === 'home' && 'sr-only')}>
-          <h1 tabIndex={-1} className="text-2xl leading-8 font-semibold tracking-[-.01em] outline-none">
+      {/* No page shows a title or description (design 1.35.0, as Home since 1.15.0): the header and
+          the sidebar already say where you are, so the page's content leads. The heading stays for
+          screen readers and as the focus target after navigation. */}
+      <div className={cn('flex items-start justify-between gap-3', dropZone && 'mb-4 sm:mb-0')}>
+        <div className="sr-only">
+          <h1 tabIndex={-1} className="outline-none">
             {p.title}
           </h1>
-          {subtitle && page !== 'home' && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
         </div>
         {dropZone && (
           <Button variant="outline" size="sm" onClick={deploy.chooseZip} className="shrink-0 sm:hidden">
@@ -359,14 +364,14 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
         )}
       </div>
       {dropZone && usage && base.length > 0 && <DropBar instance={instance} usage={usage} onChoose={() => deploy.chooseFolder()} onManage={() => setView('list')} />}
-      <Toolbar chips={chips} chip={chip} onChip={setChip} q={q} onQ={setQ} sort={page === 'home' ? undefined : sort.key} onSort={(k) => setSort({ key: k, desc: false })} view={view} onView={setView} />
+      <Toolbar chips={chips} chip={chip} onChip={setChip} q={q} onQ={setQ} sort={sort.key} sortActive={sortActive} onSort={(k) => setSort({ key: k, desc: false })} view={view} onView={setView} />
       {/* The count is said to screen readers only: the sidebar already shows each page's number, so
           the page does not repeat it in a line of its own. A search still announces its matches. */}
       <p role="status" aria-label="Results" className="sr-only">
         {!listing.isPending && !listing.isError && note}
       </p>
       <div className="mt-4">{results}</div>
-      {page === 'home' && home.hasNextPage && (
+      {page === 'home' && !sortActive && home.hasNextPage && (
         <div className="mt-4">
           <Button variant="outline" onClick={() => void home.fetchNextPage()} loading={home.isFetchingNextPage}>
             Load more

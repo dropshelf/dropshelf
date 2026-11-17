@@ -66,7 +66,7 @@ afterEach(() => {
 async function choose() {
   renderApp(
     <DeployProvider instance={instance} me={me}>
-      <Dashboard page="yours" />
+      <Dashboard page="mine" />
     </DeployProvider>,
   )
   await screen.findByRole('heading', { level: 1 })

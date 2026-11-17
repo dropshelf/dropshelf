@@ -111,7 +111,7 @@ function mount(route = '/drops/lunch') {
   return renderApp(
     <Routes>
       <Route path="/" element={<PageRoute />} />
-      <Route path="yours" element={<PageRoute />} />
+      <Route path="mine" element={<PageRoute />} />
       <Route path="drops/:slug" element={<PageRoute />} />
     </Routes>,
     { route },
@@ -380,7 +380,7 @@ test('a drop that could not be loaded is still an error, in an alert', async () 
 // search is the browser's; Home's search is the server's, which this fake does not run.
 test('opening a card keeps the page behind it, and closing returns focus to that card', async () => {
   server({ drops: [lunch, other, mkDrop('lunar')] })
-  mount('/yours')
+  mount('/mine')
   await screen.findAllByRole('article')
   await userEvent.keyboard('/')
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search drops' }), 'lun')
@@ -402,7 +402,7 @@ test('opening a card keeps the page behind it, and closing returns focus to that
 // another way: closing still lands on the card that opened the viewer.
 test('closing returns focus to a named drop’s card', async () => {
   server({ drops: [mkDrop('lunch', { name: 'Lunch vote' }), other] })
-  mount('/yours')
+  mount('/mine')
   await screen.findAllByRole('article')
   await userEvent.click(within(screen.getByRole('article', { name: 'Lunch vote' })).getByRole('link', { name: 'Lunch vote' }))
   await dialog()

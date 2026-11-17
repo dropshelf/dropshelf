@@ -365,7 +365,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
   }, [items, me.id])
   // Your own profile reads like your own pages (the live version on a row's second line), a
   // colleague's like Home (the owner chip there).
-  const page = own ? 'yours' : 'home'
+  const page = own ? 'mine' : 'home'
 
   function open(slug: string, where: OpenWhere) {
     void navigate(`/drops/${encodeURIComponent(slug)}${where === 'overview' ? '' : `#${where}`}`, { state: { page } })
@@ -413,10 +413,10 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
       <EmptyState
         icon={<Layers />}
         title="You have no drops yet."
-        text="Drop a folder on Your drops and it shows up here too."
+        text="Drop a folder on My drops and it shows up here too."
         action={
-          <Link to="/yours" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium no-underline hover:bg-subtle focus-ring">
-            Go to Your drops
+          <Link to="/mine" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium no-underline hover:bg-subtle focus-ring">
+            Go to My drops
           </Link>
         }
       />

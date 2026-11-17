@@ -7,7 +7,7 @@ import { meterOf } from '../../lib/usage'
 import { admin, instance, me } from '../../test/fixtures'
 import { renderApp } from '../../test/render'
 
-const counts = { yours: 11, expiring: 2, shared: 3, bookmarks: 4 }
+const counts = { mine: 11, expiring: 2, shared: 3, bookmarks: 4 }
 const usage = { drops: meterOf(11, 100), storage: meterOf(99e6, 2 ** 30) }
 
 function mount(route = '/', user = me) {
@@ -27,9 +27,9 @@ test('browse items are links named with their counts and the current one is mark
   const browse = within(aside).getByRole('list', { name: 'Browse' })
   expect(within(browse).getAllByRole('link')[0]).toHaveAccessibleName('Home')
   expect(within(browse).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
-  expect(within(browse).getByRole('link', { name: 'Your drops, 11' })).toHaveAttribute('href', '/yours')
+  expect(within(browse).getByRole('link', { name: 'My drops, 11' })).toHaveAttribute('href', '/mine')
   expect(within(browse).getByRole('link', { name: 'Expiring soon, 2' })).toHaveAttribute('aria-current', 'page')
-  expect(within(browse).getByRole('link', { name: 'Your drops, 11' })).not.toHaveAttribute('aria-current')
+  expect(within(browse).getByRole('link', { name: 'My drops, 11' })).not.toHaveAttribute('aria-current')
   expect(within(browse).getByRole('link', { name: 'Shared with me, 3' })).toHaveAttribute('href', '/shared')
   expect(within(browse).getByRole('link', { name: 'Bookmarks, 4' })).toHaveAttribute('href', '/bookmarks')
   expect(within(browse).queryByRole('link', { name: /Everyone/ })).not.toBeInTheDocument()
@@ -38,7 +38,7 @@ test('browse items are links named with their counts and the current one is mark
 test('admins get the same Browse, with no page of their own', () => {
   mount('/', admin)
   const browse = within(screen.getByRole('complementary', { name: 'Sidebar' })).getByRole('list', { name: 'Browse' })
-  expect(within(browse).getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(['/', '/yours', '/expiring', '/shared', '/bookmarks'])
+  expect(within(browse).getAllByRole('link').map((l) => l.getAttribute('href'))).toEqual(['/', '/mine', '/expiring', '/shared', '/bookmarks'])
 })
 
 test('the mark is a plain link home: no current mark, no domain', () => {
@@ -56,7 +56,7 @@ test('collapsing keeps every item named, and ctrl+B toggles it', async () => {
   expect(aside).toHaveAttribute('data-state', 'expanded')
   await userEvent.keyboard('{Control>}b{/Control}')
   expect(aside).toHaveAttribute('data-state', 'collapsed')
-  expect(screen.getByRole('link', { name: 'Your drops, 11' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'My drops, 11' })).toBeInTheDocument()
   expect(localStorage.getItem('od.sidebar')).toBe('false')
   await userEvent.keyboard('{Control>}b{/Control}')
   expect(aside).toHaveAttribute('data-state', 'expanded')

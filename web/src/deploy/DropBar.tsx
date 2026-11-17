@@ -7,7 +7,7 @@ import { formatLimit } from '../lib/format'
 import { storageShort, type Meter } from '../lib/usage'
 
 /**
- * DropBar is the 96px bar under the title on Your drops, and the first thing on Home, which shows no
+ * DropBar is the 96px bar at the top of My drops and of Home, neither of which shows a visible
  * title (design/components/drop-zone.md, design system 1.15.0): "Drop a folder here, or Choose
  * folder" centred, with the rule on a line of its own under it. While a folder is dragged
  * over the page it turns solid and says "Drop to put it online". At the drop limit, or with storage

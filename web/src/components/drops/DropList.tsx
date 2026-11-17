@@ -25,7 +25,7 @@ const headers: Record<Column, { label: string; sort?: SortKey; hidden?: boolean 
 
 /**
  * DropList is the dashboard's List view, built to design/components/drop-list.md: a table of rows,
- * two lines each, with the columns the page asks for and headers that sort both ways. On Your drops
+ * two lines each, with the columns the page asks for and headers that sort both ways. On My drops
  * and Expiring soon rows can be selected: a checkbox, Shift-click for a range, X on a focused row,
  * and the header checkbox for all shown. ↑ and ↓ move between rows; Enter on the name link opens the
  * viewer, as a link does.

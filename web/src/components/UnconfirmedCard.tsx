@@ -168,8 +168,8 @@ export default function UnconfirmedCard({
           ) : (
             <p className="text-sm text-muted-foreground">
               This deploy asked for no name, so there is nothing to look up. Look in{' '}
-              <Link to="/yours" onClick={onLeave} className="font-semibold text-brand underline underline-offset-[3px]">
-                Your drops
+              <Link to="/mine" onClick={onLeave} className="font-semibold text-brand underline underline-offset-[3px]">
+                My drops
               </Link>
               , newest first: if this one is there, the server has it. Deploying the same files again would ask for another name
               and could leave you with two drops.

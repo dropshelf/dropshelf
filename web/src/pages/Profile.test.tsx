@@ -368,7 +368,7 @@ test('my own page with no drops points to Your drops', async () => {
   server({ aliceDrops: [] })
   mount('/users/A')
   expect(await screen.findByText('You have no drops yet.')).toBeInTheDocument()
-  expect(screen.getByRole('link', { name: 'Go to Your drops' })).toHaveAttribute('href', '/yours')
+  expect(screen.getByRole('link', { name: 'Go to My drops' })).toHaveAttribute('href', '/mine')
 })
 
 test('an empty bio on my own page is a prompt that opens the box', async () => {

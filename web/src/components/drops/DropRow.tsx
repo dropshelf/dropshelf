@@ -180,7 +180,7 @@ export default function DropRow({
           </span>
         </Link>
         <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-          {page === 'yours' || page === 'expiring' ? (
+          {page === 'mine' || page === 'expiring' ? (
             <span>{live ? `v${live.version} published · ${formatBytes(live.totalBytes)}` : 'Not published'}</span>
           ) : (
             // The owner opens their profile, above the row's own link.
@@ -194,7 +194,7 @@ export default function DropRow({
               <span className="font-semibold text-foreground">{mine ? 'You' : firstName(drop.owner)}</span>
             </Link>
           )}
-          {page !== 'yours' && page !== 'expiring' && grantWord(drop, me) && <span>· {grantWord(drop, me)}</span>}
+          {page !== 'mine' && page !== 'expiring' && grantWord(drop, me) && <span>· {grantWord(drop, me)}</span>}
           {/* On a phone the time joins line 2, since its column is gone. */}
           <span className="hidden @max-[720px]:inline-flex">· {when}</span>
         </span>

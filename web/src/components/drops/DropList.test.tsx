@@ -16,7 +16,7 @@ function mount(over: Partial<Parameters<typeof DropList>[0]> = {}) {
   const onOpen = vi.fn()
   const onAction = vi.fn()
   const { unmount } = renderApp(
-    <DropList drops={[lunch, never, soon]} me={me} page="yours" states={{}} sort={{ key: 'updated', desc: false }} onSort={onSort} selectable selected={new Set()} onSelect={onSelect} onOpen={onOpen} onAction={onAction} {...over} />,
+    <DropList drops={[lunch, never, soon]} me={me} page="mine" states={{}} sort={{ key: 'updated', desc: false }} onSort={onSort} selectable selected={new Set()} onSelect={onSelect} onOpen={onOpen} onAction={onAction} {...over} />,
   )
   return { onSort, onSelect, onOpen, onAction, unmount }
 }

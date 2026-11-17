@@ -144,7 +144,7 @@ test('a deploy that asked for no name offers no retry at all', () => {
   expect(said).toHaveTextContent('This deploy asked for no name, so there is nothing to look up')
   // The card shows in a dialog and over any page, so it points at the list rather than "below".
   expect(said).not.toHaveTextContent('listed below')
-  expect(screen.getByRole('link', { name: 'Your drops' })).toHaveAttribute('href', '/yours')
+  expect(screen.getByRole('link', { name: 'My drops' })).toHaveAttribute('href', '/mine')
   expect(said).toHaveTextContent('could leave you with two drops')
   expect(doors()).toEqual(['Start over'])
 })
@@ -153,7 +153,7 @@ test('a deploy that asked for no name offers no retry at all', () => {
 test('following the Your drops link leaves the card', async () => {
   const onLeave = vi.fn()
   renderApp(<UnconfirmedCard reason={lost} accepted={false} slug="" redeploy={false} lookup={{ state: 'skipped' }} onCheckAgain={() => {}} onRetry={() => {}} onStartOver={() => {}} onLeave={onLeave} />)
-  await userEvent.click(screen.getByRole('link', { name: 'Your drops' }))
+  await userEvent.click(screen.getByRole('link', { name: 'My drops' }))
   expect(onLeave).toHaveBeenCalled()
 })
 

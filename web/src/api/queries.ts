@@ -117,7 +117,7 @@ async function whole(path: string, params: Record<string, string> = {}): Promise
   }
 }
 
-/** useOwnDrops is every drop the reader owns, which Your drops, Expiring soon and the usage card read. */
+/** useOwnDrops is every drop the reader owns, which My drops, Expiring soon and the usage card read. */
 export function useOwnDrops(enabled = true) {
   return useQuery({ queryKey: keys.ownDrops, queryFn: () => whole('/api/v1/drops'), retry: false, enabled })
 }
