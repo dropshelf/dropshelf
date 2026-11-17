@@ -67,6 +67,7 @@ test('the list says what happened, in the design\'s words', async () => {
   server(items, 2)
   mount()
   await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'All' }))
   for (const sentence of [
     'Kari commented on sales-dashboard',
     'Ola left 2 comments on sales-dashboard',
@@ -112,14 +113,15 @@ test('a grouped resolution says how many', async () => {
   expect(await screen.findByRole('menuitem', { name: /Mona resolved 3 of your comments on q3-report/ })).toBeInTheDocument()
 })
 
-test('opening the bell with the keyboard lands on the newest line, not on Mark all read', async () => {
+test('with the keyboard, the header comes first, then the newest line', async () => {
   server(items, 2)
   mount()
   const bell = await screen.findByRole('button', { name: 'Notifications, 2 unread' })
   bell.focus()
   await userEvent.keyboard('{Enter}')
   await screen.findByRole('menuitem', { name: /Kari commented on sales-dashboard/ })
-  await userEvent.keyboard('{ArrowDown}')
+  // Unread, All, Mark all as read, then the lines, top to bottom as they are drawn.
+  await userEvent.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}')
   await vi.waitFor(() => expect(document.activeElement).toHaveAccessibleName(/Kari commented on sales-dashboard/))
 })
 
@@ -127,6 +129,7 @@ test('unread lines say so in words, read lines do not', async () => {
   server(items, 2)
   mount()
   await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'All' }))
   expect(await screen.findByRole('menuitem', { name: /^Unread, Kari commented on sales-dashboard/ })).toBeInTheDocument()
   expect(screen.getByRole('menuitem', { name: /^Mona resolved your comment on q3-report/ })).toBeInTheDocument()
 })
@@ -163,6 +166,7 @@ test('query lines: waiting for an admin, decided, and blocked, each opening wher
     </Routes>,
   )
   await user.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }))
+  await user.click(await screen.findByRole('menuitemradio', { name: 'All' }))
   expect(await screen.findByRole('menuitem', { name: /A query on sales-dashboard is held for an admin/ })).toHaveTextContent('daily_signups · source sales')
   expect(screen.getByRole('menuitem', { name: /3 queries on q3-report are held for an admin/ })).toBeInTheDocument()
   expect(screen.getByRole('menuitem', { name: /Ada approved daily_signups on sales-dashboard/ })).toBeInTheDocument()
@@ -176,4 +180,29 @@ test('query lines: waiting for an admin, decided, and blocked, each opening wher
   await user.click(await screen.findByRole('menuitem', { name: /A query on sales-dashboard is held for an admin/ }))
   expect(screen.getByTestId('where')).toHaveTextContent('/admin/connectors/queries')
   expect(screen.getByTestId('search')).toHaveTextContent('?drop=sales-dashboard&source=sales&state=pending')
+})
+
+// Design 1.34.0: a filter in the header, Unread or All, opening on Unread while anything is unread.
+test('the panel opens on Unread while anything is unread, with the count, and All splits New and Earlier', async () => {
+  server(items, 2)
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 2 unread' }))
+  const unreadTab = await screen.findByRole('menuitemradio', { name: 'Unread2' })
+  expect(unreadTab).toHaveAttribute('aria-checked', 'true')
+  expect(await screen.findByRole('menuitem', { name: /Kari commented on sales-dashboard/ })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: /Mona resolved your comment/ })).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'All' }))
+  expect(screen.getByRole('group', { name: 'New' })).toBeInTheDocument()
+  expect(screen.getByRole('group', { name: 'Earlier' })).toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: /Mona resolved your comment/ })).toBeInTheDocument()
+})
+
+test('with nothing unread the panel opens on All, Mark all as read waits, and Unread says all caught up', async () => {
+  server(items.map((x) => ({ ...x, read: true })), 0)
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByRole('menuitem', { name: 'Mark all as read' })).toHaveAttribute('aria-disabled', 'true')
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Unread' }))
+  expect(await screen.findByText('You’re all caught up')).toBeInTheDocument()
 })
