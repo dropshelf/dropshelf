@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -125,6 +126,28 @@ func TestTypes(t *testing.T) {
 	_, e := dropsEnv(t)
 	require.Equal(t, ExitOK, e.run("types"), e.err.String())
 	require.Equal(t, "site     A static website: an index.html and the files it uses.\n", e.out.String())
+}
+
+func TestGuidePlatform(t *testing.T) {
+	s := newRealServer(t)
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	require.Equal(t, ExitOK, e.run("guide", "platform"), e.err.String())
+	require.True(t, strings.HasPrefix(e.out.String(), "# Building on the dropshelf platform"), e.out.String()[:80])
+	require.Contains(t, e.out.String(), "/_dropshelf/dropshelf.js")
+	require.Equal(t, ExitOK, e.run("guide", "platform", "--json"), e.err.String())
+	var out struct{ Type, Guide string }
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &out))
+	require.Equal(t, "platform", out.Type)
+	require.Contains(t, out.Guide, "# Building on the dropshelf platform")
+	require.Equal(t, ExitOK, e.run("guide", "site"), e.err.String())
+	require.Contains(t, e.out.String(), "# Sites")
+}
+
+func TestGuideWithoutATypeNamesThePlatformGuide(t *testing.T) {
+	_, e := dropsEnv(t)
+	require.Equal(t, ExitUsage, e.run("guide"))
+	require.Contains(t, e.err.String(), "dropshelf guide platform")
 }
 
 func TestGuideUsesTheLinkedDropsType(t *testing.T) {

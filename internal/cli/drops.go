@@ -26,7 +26,7 @@ func init() {
 	commands["ls"] = command{(*app).ls, "a version's files: ls [--version N]"}
 	commands["cat"] = command{(*app).cat, "a file of a version: cat <path> [--version N]"}
 	commands["types"] = command{(*app).types, "the instance's drop types"}
-	commands["guide"] = command{(*app).guide, "a type's guide: guide [type]"}
+	commands["guide"] = command{(*app).guide, "a type's guide, or the platform guide for pages that use identity, data or uploads: guide [type | platform]"}
 }
 
 // table writes rows as aligned columns.
@@ -412,6 +412,9 @@ func (a *app) types(args []string) error {
 	return a.out(ts, b.String())
 }
 
+// platformGuide is the word guide takes for the platform guide in place of a type.
+const platformGuide = "platform"
+
 func (a *app) guide(args []string) error {
 	fs := a.flags("guide")
 	pos, err := parse(fs, args)
@@ -423,12 +426,19 @@ func (a *app) guide(args []string) error {
 		return err
 	}
 	typ := ""
+	if len(pos) > 0 && pos[0] == platformGuide {
+		g, err := c.PlatformGuide(a.ctx)
+		if err != nil {
+			return err
+		}
+		return a.out(map[string]any{"type": platformGuide, "guide": g}, g)
+	}
 	if len(pos) > 0 {
 		typ = pos[0]
 	} else {
 		slug, _, _, err := a.target()
 		if err != nil {
-			return usage("name the type: dropshelf guide site, or run it in a linked folder")
+			return usage("name the type: dropshelf guide site, or run it in a linked folder; dropshelf guide platform is the platform guide")
 		}
 		d, err := c.Drop(a.ctx, slug)
 		if err != nil {

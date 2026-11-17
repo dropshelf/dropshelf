@@ -263,8 +263,8 @@
     },
     {
       "name": "guide",
-      "summary": "a type's guide",
-      "synopsis": "dropshelf guide [type]",
+      "summary": "a type's guide, or the platform guide for pages that use identity, data or uploads",
+      "synopsis": "dropshelf guide [type | platform]",
       "flags": []
     },
     {

@@ -209,3 +209,14 @@ func (c *Client) Guide(ctx context.Context, typ string) (string, error) {
 	b, err := io.ReadAll(rc)
 	return string(b), err
 }
+
+// PlatformGuide reads the instance's platform guide, Markdown: what a drop's page can call.
+func (c *Client) PlatformGuide(ctx context.Context) (string, error) {
+	rc, err := c.stream(ctx, "/docs/platform.md")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = rc.Close() }()
+	b, err := io.ReadAll(rc)
+	return string(b), err
+}
