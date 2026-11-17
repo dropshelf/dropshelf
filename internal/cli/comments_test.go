@@ -125,6 +125,44 @@ func TestCommentsReplyAndResolve(t *testing.T) {
 	require.Contains(t, e.out.String(), "on two lines")
 }
 
+func TestCommentsAdd(t *testing.T) {
+	s, e := feedback(t)
+	require.Equal(t, ExitOK, e.run("comments", "add", "The footer overlaps", "--change-request", "-d", "lunch"), e.err.String())
+	require.Equal(t, "Added #5 on lunch, a change request.\n", e.out.String())
+	require.ElementsMatch(t, []int{1, 2, 4, 5}, openNumbers(t, s))
+
+	require.Equal(t, ExitOK, e.run("comments", "add", "Nice work", "-d", "lunch"), e.err.String())
+	require.Equal(t, "Added #6 on lunch.\n", e.out.String())
+	require.ElementsMatch(t, []int{1, 2, 4, 5}, openNumbers(t, s), "a comment without --change-request is conversation")
+	require.Equal(t, ExitOK, e.run("comments", "-d", "lunch", "--all"), e.err.String())
+	require.Contains(t, e.out.String(), "Nice work")
+
+	require.Equal(t, ExitOK, e.run("comments", "add", "Wrong year in the title", "--change-request", "-d", "lunch", "--json"), e.err.String())
+	var c client.Comment
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &c))
+	require.Equal(t, 7, *c.Number)
+	require.True(t, c.ChangeRequest)
+
+	e.stdin = "A long request\non two lines"
+	require.Equal(t, ExitOK, e.run("comments", "add", "-", "--change-request", "-d", "lunch"), e.err.String())
+	require.Equal(t, ExitOK, e.run("comments", "-d", "lunch"), e.err.String())
+	require.Contains(t, e.out.String(), "on two lines")
+}
+
+func TestCommentsAddRefusesEmptyText(t *testing.T) {
+	s, e := feedback(t)
+	for _, args := range [][]string{{"comments", "add", "-d", "lunch"}, {"comments", "add", "", "-d", "lunch"}, {"comments", "add", "  ", "-d", "lunch"}, {"comments", "add", "a", "b", "-d", "lunch"}} {
+		require.Equal(t, ExitUsage, e.run(args...), "%v", args)
+	}
+	e.stdin = " \n"
+	require.Equal(t, ExitUsage, e.run("comments", "add", "-", "-d", "lunch"))
+	status, b := s.do(s.alice(), "GET", s.URL+"/api/v1/drops/lunch/comments", "", nil)
+	require.Equal(t, 200, status)
+	var page client.CommentPage
+	require.NoError(t, json.Unmarshal(b, &page))
+	require.Len(t, page.Items, 4, "nothing was posted")
+}
+
 func TestCommentsRefuseBadNumbers(t *testing.T) {
 	s, e := feedback(t)
 	require.Equal(t, ExitUsage, e.run("comments", "resolve", "1,99", "-d", "lunch"))

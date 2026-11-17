@@ -79,7 +79,7 @@
     {
       "name": "comments",
       "summary": "a drop's feedback",
-      "synopsis": "dropshelf comments [--all] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]",
+      "synopsis": "dropshelf comments [--all] | comments add <text> [--change-request] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]",
       "flags": [
         {
           "name": "--all",
@@ -88,6 +88,17 @@
         }
       ],
       "subcommands": [
+        {
+          "name": "comments add",
+          "synopsis": "dropshelf comments add",
+          "flags": [
+            {
+              "name": "--change-request",
+              "value": false,
+              "usage": "ask for a fix: a change request stays open until someone resolves it"
+            }
+          ]
+        },
         {
           "name": "comments reply",
           "synopsis": "dropshelf comments reply",

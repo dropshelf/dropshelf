@@ -158,6 +158,15 @@ dropshelf comments reply 6 "Moved to Thursday." --resolve
 
 To resolve several at once, run `dropshelf comments resolve 4,5`. `--reopen` undoes it.
 
+To leave feedback yourself, write a comment. With `--change-request` it asks for a fix and stays open
+until someone resolves it; without, it is conversation:
+
+```bash
+dropshelf comments add "The footer overlaps the sign-up form." --change-request
+```
+
+A comment written this way has no pin. To pin one to a spot on the page, write it in the dashboard.
+
 You can also say what a version fixes when you push it. The change requests are answered and resolved
 once that version is published, so a draft never closes feedback:
 

@@ -74,6 +74,9 @@ conversation.
   when a version from this folder goes live, however it is published.
 - `dropshelf comments reply 4 "Made it twice as large in v7" --resolve` answers one without a push.
   Never resolve a comment whose fix is not live, and never one you did not fix.
+- To leave feedback yourself, `dropshelf comments add "The footer overlaps the form" --change-request`
+  writes a change request, and the same without `--change-request` writes conversation. It has no
+  pin: a comment is pinned to a spot on the page in the dashboard only.
 
 ## Sharing
 

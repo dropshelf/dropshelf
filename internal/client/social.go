@@ -37,6 +37,17 @@ func (c *Client) Comments(ctx context.Context, slug string, all bool) ([]Comment
 	}
 }
 
+// AddComment writes a top-level comment on a drop, a change request when changeRequest is set.
+func (c *Client) AddComment(ctx context.Context, slug, body string, changeRequest bool) (*Comment, error) {
+	in := CommentCreate{Body: body}
+	if changeRequest {
+		in.ChangeRequest = &changeRequest
+	}
+	var out Comment
+	err := c.JSON(ctx, http.MethodPost, commentsPath(slug), in, &out)
+	return &out, err
+}
+
 // Reply answers a top-level comment, named by its id or its number on the drop.
 func (c *Client) Reply(ctx context.Context, slug, parent, body string) (*Comment, error) {
 	var out Comment

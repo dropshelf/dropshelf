@@ -16,7 +16,7 @@ import (
 // people who wrote them see it.
 
 func init() {
-	commands["comments"] = command{(*app).comments, "a drop's feedback: comments [--all] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]"}
+	commands["comments"] = command{(*app).comments, "a drop's feedback: comments [--all] | comments add <text> [--change-request] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]"}
 }
 
 func (a *app) comments(args []string) error {
@@ -24,12 +24,14 @@ func (a *app) comments(args []string) error {
 	switch sub {
 	case "":
 		return a.commentsList(args)
+	case "add":
+		return a.commentsAdd(rest)
 	case "reply":
 		return a.commentsReply(rest)
 	case "resolve":
 		return a.commentsResolve(rest)
 	}
-	return usage("unknown comments command %q: comments, comments reply <n> <text>, comments resolve <n,...>", sub)
+	return usage("unknown comments command %q: comments, comments add <text>, comments reply <n> <text>, comments resolve <n,...>", sub)
 }
 
 func (a *app) commentsList(args []string) error {
@@ -209,6 +211,52 @@ func numberList(ns []int) string {
 	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
 }
 
+// textArg is a comment's text as the command line gives it: the argument itself, or stdin for "-".
+// Empty text is refused; what names it in the refusal, "comment" or "reply".
+func (a *app) textArg(s, what string) (string, error) {
+	if s == "-" {
+		b, err := io.ReadAll(a.input())
+		if err != nil {
+			return "", err
+		}
+		s = string(b)
+	}
+	if strings.TrimSpace(s) == "" {
+		return "", usage("the %s is empty", what)
+	}
+	return s, nil
+}
+
+// commentsAdd writes a comment on the drop: conversation, or with --change-request something to fix.
+func (a *app) commentsAdd(args []string) error {
+	fs := a.flags("comments add")
+	request := fs.Bool("change-request", false, "ask for a fix: a change request stays open until someone resolves it")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage(`comments add takes the text: dropshelf comments add "The footer overlaps the form" --change-request (or - to read the text from stdin)`)
+	}
+	body, err := a.textArg(pos[0], "comment")
+	if err != nil {
+		return err
+	}
+	c, slug, err := a.dbClient()
+	if err != nil {
+		return err
+	}
+	x, err := c.AddComment(a.ctx, slug, body, *request)
+	if err != nil {
+		return err
+	}
+	text := fmt.Sprintf("Added #%d on %s.", val(x.Number), slug)
+	if x.ChangeRequest {
+		text = fmt.Sprintf("Added #%d on %s, a change request.", val(x.Number), slug)
+	}
+	return a.out(x, text)
+}
+
 func (a *app) commentsReply(args []string) error {
 	fs := a.flags("comments reply")
 	resolve := fs.Bool("resolve", false, "also resolve it, when it is a change request")
@@ -226,16 +274,9 @@ func (a *app) commentsReply(args []string) error {
 	if len(ns) != 1 {
 		return usage("comments reply answers one comment at a time")
 	}
-	body := pos[1]
-	if body == "-" {
-		b, err := io.ReadAll(a.input())
-		if err != nil {
-			return err
-		}
-		body = string(b)
-	}
-	if strings.TrimSpace(body) == "" {
-		return usage("the reply is empty")
+	body, err := a.textArg(pos[1], "reply")
+	if err != nil {
+		return err
 	}
 	c, slug, err := a.dbClient()
 	if err != nil {
