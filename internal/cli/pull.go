@@ -23,7 +23,7 @@ import (
 // publish, pull and checkout (design 2026-11-11 section 7.4).
 
 func init() {
-	commands["publish"] = command{(*app).publishCmd, "make a version live: publish [version] [--force]; no version is this folder's last push"}
+	commands["publish"] = command{(*app).publishCmd, "make a version live: publish [version] [--force] [--resolve N,...]; no version is this folder's last push"}
 	commands["pull"] = command{(*app).pull, "bring what was published into the folder: pull [dir] [--theirs PATH]... [--mine PATH]..."}
 	commands["checkout"] = command{(*app).checkout, "a kept version's files into an empty folder: checkout <version> [dir]"}
 }
@@ -68,12 +68,19 @@ func (m *multi) Set(s string) error { *m = append(*m, s); return nil }
 func (a *app) publishCmd(args []string) error {
 	fs := a.flags("publish")
 	force := fs.Bool("force", false, "publish even though something was published since, replacing it")
+	resolveFlag := fs.String("resolve", "", "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
 	if len(pos) > 1 {
 		return usage("publish takes at most one version")
+	}
+	var resolve []int
+	if *resolveFlag != "" {
+		if resolve, err = parseNumbers(*resolveFlag); err != nil {
+			return err
+		}
 	}
 	slug, l, _, err := a.target()
 	if err != nil {
@@ -82,6 +89,12 @@ func (a *app) publishCmd(args []string) error {
 	c, _, err := a.client()
 	if err != nil {
 		return err
+	}
+	// Refused before anything is published: a wrong number changes nothing.
+	if len(resolve) > 0 {
+		if err := a.checkOpen(c, slug, resolve); err != nil {
+			return err
+		}
 	}
 	versions, err := c.Versions(a.ctx, slug)
 	if err != nil {
@@ -99,14 +112,26 @@ func (a *app) publishCmd(args []string) error {
 		if v, err = findVersion(versions, l.Base); err != nil {
 			return failure("the folder's last push is no longer listed: dropshelf versions lists what can be published")
 		}
+		if v.Status != "ready" && len(resolve) > 0 {
+			// Nothing is published here, so nothing vouches that the fix is in a version: push does.
+			return usage("the folder's last push, v%d, is %s, so there is no draft to publish and nothing was resolved; dropshelf push --resolve %s answers them from this folder",
+				v.Version, versionWord(v), *resolveFlag)
+		}
 		if v.Status != "ready" {
 			return a.out(map[string]any{"slug": slug, "version": v.Version, "live": v.Live},
 				fmt.Sprintf("The folder's last push, v%d, is %s; there is no draft to publish.", v.Version, versionWord(v)))
 		}
 	}
 	if v.Live {
-		a.catchUp(c, slug, versions)
-		return a.out(map[string]any{"slug": slug, "version": v.Version, "live": true}, fmt.Sprintf("v%d of %s is already live.", v.Version, slug))
+		out := map[string]any{"slug": slug, "version": v.Version, "live": true}
+		closed, failed := a.resolveLive(c, slug, v, versions, resolve)
+		if len(resolve) > 0 {
+			out["resolved"] = closed
+			if len(failed) > 0 {
+				out["unresolved"] = unresolvedList(failed)
+			}
+		}
+		return a.out(out, fmt.Sprintf("v%d of %s is already live.", v.Version, slug))
 	}
 	d, err := c.Publish(a.ctx, slug, v.ID, *force)
 	if r := client.RefusalOf(err); r != nil {
@@ -116,8 +141,9 @@ func (a *app) publishCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	// Its fixes are live now: the folder's pending resolves that ride with it are closed.
-	closed, failed, _ := a.catchUp(c, slug, nil)
+	// Its fixes are live now: the folder's pending resolves that ride with it are closed, and the
+	// change requests this publish names.
+	closed, failed := a.resolveLive(c, slug, v, nil, resolve)
 	out := map[string]any{"slug": slug, "version": v.Version, "url": d.URL, "resolved": closed}
 	if len(failed) > 0 {
 		out["unresolved"] = unresolvedList(failed)

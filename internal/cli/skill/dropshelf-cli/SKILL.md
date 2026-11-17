@@ -72,6 +72,8 @@ conversation.
   `dropshelf push --publish --note "Bigger title, from #4" --resolve 4`. When the version is live,
   each comment is answered "Fixed in vN: <note>" and resolved. On a draft they wait, and are resolved
   when a version from this folder goes live, however it is published.
+- When you have pushed a draft to look at its preview first, name them as you publish it:
+  `dropshelf publish --resolve 4`. The answer carries the version's note.
 - `dropshelf comments reply 4 "Made it twice as large in v7" --resolve` answers one without a push.
   Never resolve a comment whose fix is not live, and never one you did not fix.
 - To leave feedback yourself, `dropshelf comments add "The footer overlaps the form" --change-request`

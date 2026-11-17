@@ -347,12 +347,17 @@
     {
       "name": "publish",
       "summary": "make a version live",
-      "synopsis": "dropshelf publish [version] [--force]; no version is this folder's last push",
+      "synopsis": "dropshelf publish [version] [--force] [--resolve N,...]; no version is this folder's last push",
       "flags": [
         {
           "name": "--force",
           "value": false,
           "usage": "publish even though something was published since, replacing it"
+        },
+        {
+          "name": "--resolve",
+          "value": true,
+          "usage": "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live"
         }
       ]
     },
@@ -376,7 +381,7 @@
     {
       "name": "push",
       "summary": "save the folder as a version",
-      "synopsis": "dropshelf push [dir] [--note TEXT] [--publish | --draft] [--dry-run]",
+      "synopsis": "dropshelf push [dir] [--note TEXT] [--publish | --draft] [--resolve N,...] [--dry-run]",
       "flags": [
         {
           "name": "--draft",

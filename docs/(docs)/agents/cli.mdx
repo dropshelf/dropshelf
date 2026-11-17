@@ -133,6 +133,8 @@ After `push` and `status`, the CLI says when there is feedback waiting:
 2 open change requests on team-lunch: dropshelf comments shows them.
 ```
 
+After a push that names no change requests, the line also says that `--resolve` answers them.
+
 To list the open change requests, newest first, with each pin in words, run:
 
 ```bash
@@ -178,6 +180,14 @@ dropshelf push --resolve 4,6 --note "Thursday, and the vegetarian option"
 v6 of team-lunch is a draft; preview at https://v6--team-lunch.drop.example.com. dropshelf publish makes it live.
 #4, #6 will be resolved when v6 goes live.
 ```
+
+To name them when you publish instead, once you have looked at the draft's preview, run:
+
+```bash
+dropshelf publish --resolve 4,6
+```
+
+Each one is answered "Fixed in v6" with the version's note, and resolved.
 
 Only change requests can be resolved. If a number in the list is not an open change request on the
 drop, nothing changes and the CLI says which number.

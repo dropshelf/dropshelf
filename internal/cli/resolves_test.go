@@ -177,6 +177,134 @@ func TestNudgeOnPushAndStatus(t *testing.T) {
 	require.NotContains(t, e.out.String(), "open change request")
 }
 
+// publish --resolve: the draft, preview, publish path answers what the draft fixed.
+
+func TestPublishResolve(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title and the date"), e.err.String())
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Equal(t, ExitOK, e.run("publish", "--resolve", "1,2"), e.err.String())
+	require.Contains(t, e.err.String(), "Resolved #1 and #2 on lunch: the fix is live in v2.")
+	require.Contains(t, e.out.String(), "v2 of lunch is live at")
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title and the date"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Bigger title and the date"}, repliesTo(t, s, 2))
+}
+
+func TestPublishResolveJSONListsWhatItResolved(t *testing.T) {
+	_, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "--resolve", "2", "--json"), e.err.String())
+	var out struct{ Resolved []int }
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &out))
+	require.ElementsMatch(t, []int{1, 2}, out.Resolved, "the folder's pending ones and the ones publish names")
+}
+
+func TestPublishResolveAnswersAPendingNumberOnce(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "--resolve", "1,2"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 2))
+}
+
+func TestPublishResolveRefusesBadNumbersBeforePublishing(t *testing.T) {
+	s, e := withRequests(t)
+	status, b := s.do(s.bob(), "POST", s.URL+"/api/v1/drops/lunch/comments", "application/json", []byte(`{"body":"Love it"}`))
+	require.Equal(t, 201, status, string(b))
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title"), e.err.String())
+	for _, bad := range []string{"3", "1,99", "x"} {
+		require.Equal(t, ExitUsage, e.run("publish", "--resolve", bad), bad)
+	}
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.Contains(t, e.out.String(), "draft", "nothing was published")
+}
+
+func TestARefusedPublishResolvesNothing(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title"), e.err.String())
+	other := another(t, s, "1")
+	realFiles(t, other.dir, map[string]string{"index.html": "<h1>Team lunch on Friday</h1>"})
+	require.Equal(t, ExitOK, other.run("push", "--publish", "--note", "Friday"), other.err.String())
+	require.Equal(t, ExitConflict, e.run("publish", "--resolve", "1,2"), e.err.String())
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Empty(t, repliesTo(t, s, 1))
+}
+
+func TestPublishResolveNeedsNoFolder(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title"), e.err.String())
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	require.Equal(t, ExitOK, other.run("publish", "2", "-d", "lunch", "--resolve", "2"), other.err.String())
+	require.Equal(t, []int{1}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 2))
+}
+
+func TestPublishResolveOnANamedVersionThatIsAlreadyLive(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Bigger title"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "2", "--resolve", "1"), e.err.String())
+	require.Contains(t, e.out.String(), "v2 of lunch is already live.")
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+}
+
+// With no version named and no draft, nothing is published, so nothing says the fix is in a
+// version: a folder edited after its last push would otherwise close a request it never sent.
+func TestPublishResolveWithNoDraftResolvesNothing(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Bigger title"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, with the date</h1>"})
+	require.Equal(t, ExitUsage, e.run("publish", "--resolve", "2"), e.err.String())
+	require.Contains(t, e.err.String(), "nothing was resolved")
+	require.Contains(t, e.err.String(), "dropshelf push --resolve 2")
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Empty(t, repliesTo(t, s, 2))
+}
+
+// A pending number whose resolve failed is the pending file's to retry: publish --resolve naming
+// it too does not answer it a second time.
+func TestPublishResolveLeavesAFailedPendingNumberToItsRetry(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	real := e.http
+	e.http = &http.Client{Transport: failResolve{next: s.HTTP.Transport}}
+	require.Equal(t, ExitOK, e.run("publish", "--resolve", "1"), e.err.String())
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1), "answered once")
+	e.http = real
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1), "the retry resolves without a second reply")
+}
+
+// hint is the copy, pinned here word for word.
+const hint = "A push or publish with --resolve <numbers> answers the ones it fixes."
+
+func TestPushNudgeSaysHowToResolve(t *testing.T) {
+	_, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "One"), e.err.String())
+	require.Contains(t, e.out.String(), "2 open change requests on lunch: dropshelf comments shows them. "+hint)
+	require.Equal(t, ExitOK, e.run("status"), e.err.String())
+	require.NotContains(t, e.out.String(), hint, "status keeps the short line")
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Two", "--resolve", "1"), e.err.String())
+	require.NotContains(t, e.out.String(), hint, "a push that names what it fixes needs no telling")
+	require.Contains(t, e.out.String(), "2 open change requests on lunch: dropshelf comments shows them.")
+}
+
 // failResolve fails every resolve, as an instance that broke after the push went live would.
 type failResolve struct{ next http.RoundTripper }
 

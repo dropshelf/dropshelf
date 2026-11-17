@@ -257,6 +257,67 @@ func openRequests(c *client.Client, a *app, slug string) int {
 	return d.Social.OpenChangeRequests
 }
 
+// howToResolve is what push adds to the nudge when it made a version and named no comments.
+const howToResolve = "A push or publish with --resolve <numbers> answers the ones it fixes."
+
+// pushNudge is the nudge after a push that made a version: it also says how to answer the change
+// requests, unless the push named some.
+func (a *app) pushNudge(out map[string]any, named bool) string {
+	line := a.nudgeLine(out)
+	if line == "" || named {
+		return line
+	}
+	return line + " " + howToResolve
+}
+
+// resolveLive answers and resolves numbers against v, a version that is live: first the folder's
+// pending resolves catch up, then each other named number still open gets the "Fixed in" reply with
+// the version's note, so a number in both is answered once. versions may be nil, to read them.
+func (a *app) resolveLive(c *client.Client, slug string, v *client.Version, versions []client.Version, numbers []int) (closed []int, failed map[int]string) {
+	closed, failed, _ = a.catchUp(c, slug, versions)
+	// A number the pending resolves just closed, or tried to, is theirs: they hold what was
+	// answered, and retry it without a second reply.
+	var mine []int
+	for _, n := range numbers {
+		if _, tried := failed[n]; !tried && !slices.Contains(closed, n) {
+			mine = append(mine, n)
+		}
+	}
+	if len(mine) == 0 {
+		return closed, failed
+	}
+	list, err := c.Comments(a.ctx, slug, false)
+	if err != nil {
+		for _, n := range mine {
+			failed[n] = err.Error()
+		}
+		a.note("%s could not be resolved (%v); dropshelf comments resolve does it.", numberList(mine), err)
+		return closed, failed
+	}
+	open := map[int]bool{}
+	for _, x := range list {
+		if x.Number != nil {
+			open[*x.Number] = true
+		}
+	}
+	var still []int
+	for _, n := range mine {
+		if open[n] {
+			still = append(still, n)
+		}
+	}
+	done, _, bad := a.closeComments(c, slug, still, v.Version, client.Val(v.Note), nil)
+	closed = append(closed, done...)
+	if len(done) > 0 {
+		a.note("Resolved %s on %s: the fix is live in v%d.", numberList(done), slug, v.Version)
+	}
+	for _, n := range sortedKeys(bad) {
+		failed[n] = bad[n]
+		a.note("#%d could not be resolved (%s); dropshelf comments resolve %d does it.", n, bad[n], n)
+	}
+	return closed, failed
+}
+
 // unresolvedList is failed as the JSON output lists it.
 func unresolvedList(failed map[int]string) []map[string]any {
 	out := []map[string]any{}

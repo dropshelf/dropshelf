@@ -34,7 +34,7 @@ const (
 )
 
 func init() {
-	commands["push"] = command{(*app).push, "save the folder as a version: push [dir] [--note TEXT] [--publish | --draft] [--dry-run]"}
+	commands["push"] = command{(*app).push, "save the folder as a version: push [dir] [--note TEXT] [--publish | --draft] [--resolve N,...] [--dry-run]"}
 }
 
 type pushOpts struct {
@@ -289,7 +289,8 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 			out["unresolved"] = unresolvedList(failed)
 		}
 		text := fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url)
-		return a.out(a.withNudge(c, plan.Slug, out), text+a.nudgeLine(out))
+		out = a.withNudge(c, plan.Slug, out)
+		return a.out(out, text+a.pushNudge(out, len(resolve) > 0))
 	}
 	// The list read after the commit is the one that holds the new version, and so its preview.
 	after, _ := c.Versions(a.ctx, plan.Slug)
@@ -315,7 +316,8 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		out["willResolve"] = resolve
 		text += "\n" + drafted(resolve, final.Version)
 	}
-	return a.out(a.withNudge(c, plan.Slug, out), text+a.nudgeLine(out))
+	out = a.withNudge(c, plan.Slug, out)
+	return a.out(out, text+a.pushNudge(out, len(resolve) > 0))
 }
 
 // newDropFields fills in what a first push needs to create the drop.
