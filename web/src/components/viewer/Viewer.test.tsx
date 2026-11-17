@@ -508,6 +508,20 @@ test('a comma turns an entry into a pill, a wrong one blocks Invite until its pi
   expect(within(pills).queryByRole('button', { name: 'Remove ola@example.com' })).not.toBeInTheDocument()
 })
 
+// A space closes an address too, typed or pasted; a name can still be typed with its space to search.
+test('a space after an address turns it into a pill, and a name with a space stays in the field', async () => {
+  server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
+  expect(field).toHaveAttribute('placeholder', 'Add people by email')
+  await userEvent.type(field, 'ola@example.com kari@example.com ')
+  const pills = within(d).getByRole('list', { name: 'Addresses to invite' })
+  expect(within(pills).getAllByRole('listitem').map((li) => li.textContent).filter(Boolean)).toEqual(['ola@example.com', 'kari@example.com'])
+  await userEvent.type(field, 'Kari Nord')
+  expect(field).toHaveValue('Kari Nord')
+})
+
 // Escape in the reply box closes the box, not the viewer: the dialog's own Escape would otherwise
 // run first, on the document, and take the draft with it.
 test('Escape in a reply box closes the box and keeps the viewer', async () => {

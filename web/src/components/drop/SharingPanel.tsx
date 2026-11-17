@@ -6,6 +6,7 @@ import type { Drop, Person, Role, User, Visibility } from '../../api/types'
 import { useDebounced } from '../../hooks/useDebounced'
 import { useToast } from '../../hooks/useToast'
 import Avatar from '../ui/Avatar'
+import { entriesOf } from './entries'
 import { cn } from '../ui/cn'
 
 // The chips always run in this order (design system 1.15.0, Writing: Who can view).
@@ -200,8 +201,8 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                     id={`${id}-invite`}
                     type="text"
                     value={draft}
-                    placeholder={emails.length ? '' : 'Add comma separated emails to invite'}
-                    aria-label="Emails to invite, separated by commas"
+                    placeholder={emails.length ? '' : 'Add people by email'}
+                    aria-label="Emails to invite, separated by commas or spaces"
                     role="combobox"
                     aria-autocomplete="list"
                     aria-expanded={showList}
@@ -223,10 +224,10 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                       const v = e.target.value
                       setListOpen(true)
                       setActive(-1)
-                      // A comma, typed or pasted, closes each entry before it into a pill.
-                      if (v.includes(',')) {
-                        const parts = v.split(',')
-                        commit(parts.slice(0, -1), parts[parts.length - 1].trimStart())
+                      // A comma, or a space after an address, typed or pasted, closes each entry before it into a pill.
+                      const { done, rest } = entriesOf(v)
+                      if (done.length) {
+                        commit(done, rest)
                       } else {
                         setDraft(v)
                         if (error && EMAIL.test(v.trim()) && !emails.some((t) => !EMAIL.test(t))) setError('')

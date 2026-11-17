@@ -5,6 +5,7 @@ import type { Drop, User } from '../../api/types'
 import { useDeploy } from '../../hooks/useDeploy'
 import { useToast } from '../../hooks/useToast'
 import { hostOf } from '../../lib/drops'
+import { firstName } from '../../lib/people'
 import { shortAgo } from '../../lib/expiry'
 import { canEdit, grantWord } from '../../lib/roles'
 import { dateFormat } from '../../lib/retention'
@@ -12,7 +13,7 @@ import ReactionButtons from '../drop/ReactionButtons'
 import type { PageKey } from '../shell/pages'
 import { cn } from '../ui/cn'
 import DropPicture from '../ui/DropPicture'
-import OwnerChip from '../ui/OwnerChip'
+import Avatar from '../ui/Avatar'
 import Tooltip from '../ui/Tooltip'
 import StateBadge from './StateBadge'
 import { TimeBadge } from './TimeBadge'
@@ -27,15 +28,16 @@ const ROLL = 'transition-[translate,opacity] duration-260 ease-[cubic-bezier(.2,
 
 /**
  * DropCard shows one drop in every grid, built to design/components/drop-card.md: the picture first
- * (DropPicture, drawn from the address), the owner chip top left on it and, top right, the state
- * badge and the time badge when fewer than 7 days are left, then two lines: the name, and one row of actions with
- * the visibility and the time.
+ * (DropPicture, drawn from the address) with, top right, the state badge and the time badge when
+ * fewer than 7 days are left, then two lines: the name, and one row with the like, comment and
+ * bookmark buttons (a count only when it is above zero) and, on the right, the owner's picture and the time.
+ * The owner is left out on My drops and Expiring soon, where every drop is yours.
  *
  * The name is a link that stretches over the card, so a click anywhere opens the viewer; every other
  * control is a button above it, never a link inside a link. A named drop shows its name, and hover or
  * keyboard focus rolls the address in its place; a drop with no name shows its slug, and hover or
- * focus adds the rest of the address. Hover and focus also show copy, open and settings, and on touch
- * those and the suffix are always shown. The suffix is display:none at rest, not transparent, so it
+ * focus adds the rest of the address. Hover and focus swap the owner and the time for copy, open and
+ * settings; on touch the owner, the time, settings and the suffix are always shown. The suffix is display:none at rest, not transparent, so it
  * takes no width and never truncates a name that fits.
  */
 export default function DropCard({
@@ -64,6 +66,9 @@ export default function DropCard({
   const dot = useCommentDot(drop)
   const updated = new Date(drop.updatedAt)
   const suffix = host.slice(drop.slug.length)
+  const role = grantWord(drop, me)
+  const showOwner = page !== 'mine' && page !== 'expiring'
+  const ownerName = mine ? 'You' : firstName(drop.owner)
 
   async function copy() {
     try {
@@ -130,8 +135,23 @@ export default function DropCard({
           </Link>
         </h2>
         <div className="-mx-2 mt-auto flex items-center gap-0.5 pt-1.5">
-          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} />
+          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} hideZero />
           <span className="ml-auto flex min-w-0 items-center gap-0.5">
+            {/* The owner's picture alone, before the time and hidden with it on hover and focus. The
+                name and role are its tooltip and are read out ("By Bob, Editor"). Not a link: the
+                viewer's owner chip is the way to the profile. */}
+            {showOwner && (
+              <span
+                title={`${drop.owner.name || drop.owner.email}${role ? ` · ${role}` : ''}`}
+                className="relative z-10 inline-flex shrink-0 items-center px-1 group-hover/card:hidden group-focus-within/card:hidden [@media(hover:none)]:inline-flex"
+              >
+                <Avatar name={drop.owner.name} email={drop.owner.email} userId={drop.owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} />
+                <span className="sr-only">
+                  By {ownerName}
+                  {role ? `, ${role}` : ''}
+                </span>
+              </span>
+            )}
             {drop.visibility === 'restricted' && (
               <span role="img" aria-label="Restricted" title="Restricted" className="relative z-10 inline-flex px-1 text-muted-foreground">
                 <Lock aria-hidden="true" className="size-3.5" />
@@ -177,10 +197,7 @@ export default function DropCard({
       {/* After the body in the DOM so Tab reaches the name first, first on screen by order. */}
       <div className={cn('pointer-events-none relative order-first border-b bg-card', state?.kind === 'failed' && 'grayscale')}>
         <DropPicture slug={drop.slug} drift />
-        <div className="absolute inset-x-2 top-2 flex items-start justify-between gap-1.5">
-          <div className="flex min-w-0">
-            <OwnerChip owner={drop.owner} me={me} role={grantWord(drop, me)} />
-          </div>
+        <div className="absolute inset-x-2 top-2 flex items-start justify-end gap-1.5">
           {/* Everything the drop has to tell its owner sits top right: the state, then the time left. */}
           <div className="flex shrink-0 flex-wrap justify-end gap-1">
             {mine &&

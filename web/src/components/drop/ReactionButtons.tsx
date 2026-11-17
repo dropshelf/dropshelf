@@ -33,8 +33,9 @@ const pill = 'inline-flex h-8 items-center gap-1.5 rounded-full border border-in
  * On the card the comment count sits between them and is the caller's: it is a door into the viewer
  * and not a reaction, so `comments` renders it here only to keep the three in one row. dot is the
  * bell's dot on the icon's corner: amber for unresolved change requests, the like purple for unread comments.
+ * hideZero (the card) shows a count only above zero; the button's name still says "0 likes".
  */
-export default function ReactionButtons({ drop, variant = 'pill', onComments, dot = null }: { drop: Drop; variant?: 'card' | 'pill'; onComments?: () => void; dot?: CommentDot }) {
+export default function ReactionButtons({ drop, variant = 'pill', onComments, dot = null, hideZero = false }: { drop: Drop; variant?: 'card' | 'pill'; onComments?: () => void; dot?: CommentDot; hideZero?: boolean }) {
   const like = useSetLike(drop.slug)
   const mark = useSetBookmark(drop.slug)
   const toast = useToast()
@@ -55,7 +56,7 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           className={cls}
         >
           <Heart aria-hidden="true" />
-          <span aria-hidden="true">{s.likes}</span>
+          {!(hideZero && s.likes === 0) && <span aria-hidden="true">{s.likes}</span>}
         </button>,
       )}
       {onComments && (
@@ -70,7 +71,7 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
             <CommentIcon />
             {dot && <span aria-hidden="true" data-dot={dot} className={cn('absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-card', dot === 'request' ? 'bg-warning-strong' : 'bg-like')} />}
           </span>
-          <span aria-hidden="true">{variant === 'pill' ? `Comments ${s.comments}` : s.comments}</span>
+          {!(hideZero && s.comments === 0) && <span aria-hidden="true">{variant === 'pill' ? `Comments ${s.comments}` : s.comments}</span>}
         </button>
       )}
       {tipped(

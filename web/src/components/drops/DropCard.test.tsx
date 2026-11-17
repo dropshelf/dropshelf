@@ -32,7 +32,29 @@ test('is an article named by the address with one stretched link and separate bu
   expect(within(card).getByRole('button', { name: 'Like lunch, 3 likes' })).toHaveAttribute('aria-pressed', 'false')
   expect(within(card).getByRole('button', { name: '2 comments on lunch' })).toBeInTheDocument()
   expect(within(card).getByRole('button', { name: 'Bookmarked lunch' })).toHaveAttribute('aria-pressed', 'true')
-  expect(within(card).getByText('You')).toBeInTheDocument()
+  // On My drops every drop is yours, so the card leaves the owner out.
+  expect(within(card).queryByText('You')).not.toBeInTheDocument()
+})
+
+// The owner sits in the footer before the time, and both give way to the actions on hover or focus.
+test('the owner is in the footer before the time, says You on yours, and hides with the time on hover', () => {
+  const { unmount } = renderApp(<DropCard drop={lunch} me={me} page="home" onOpen={() => {}} />)
+  const owner = within(screen.getByRole('article')).getByText('By You').parentElement!
+  expect(owner).toHaveAttribute('title')
+  expect(owner.querySelector('.sr-only')).toHaveTextContent('By You')
+  expect(owner).toHaveClass('group-hover/card:hidden', 'group-focus-within/card:hidden')
+  expect(owner.compareDocumentPosition(screen.getByRole('time')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(within(screen.getByRole('article')).queryByRole('link', { name: /profile of/ })).not.toBeInTheDocument()
+  unmount()
+})
+
+// A count shows only above zero; the button's name still says it.
+test('zero likes and zero comments show no number', () => {
+  renderApp(<DropCard drop={drop('quiet', { social: { likes: 0, comments: 0, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 0 } })} me={me} page="home" onOpen={() => {}} />)
+  const like = screen.getByRole('button', { name: 'Like quiet, 0 likes' })
+  const comments = screen.getByRole('button', { name: '0 comments on quiet' })
+  expect(like).not.toHaveTextContent('0')
+  expect(comments).not.toHaveTextContent('0')
 })
 
 test('badges say the state in words', () => {
@@ -63,10 +85,10 @@ test('a healthy drop wears no badge, and one kept forever has no time badge but 
   expect(within(card).getByRole('time')).toBeInTheDocument()
 })
 
-test('the owner chip says You on mine and the first name on theirs, and the time is a time element', () => {
+test('the owner is a picture, read as You on yours and the first name on theirs, and the time is a time element', () => {
   renderApp(<DropCard drop={report} me={me} page="shared" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'report.drop.example.com' })
-  expect(within(card).getByText('Bob')).toBeInTheDocument()
+  expect(within(card).getByText('By Bob')).toHaveClass('sr-only')
   const time = within(card).getByRole('time')
   expect(time).toHaveTextContent('2 h')
   expect(time).toHaveAttribute('datetime', report.updatedAt)
@@ -166,10 +188,10 @@ test('a private drop shows the Private icon', () => {
 
 test('a colleague\'s drop you were added to says your role beside their name, and no other drop does', () => {
   const editing = renderApp(<DropCard drop={theirs('deck', { role: 'editor' })} me={me} page="shared" onOpen={() => {}} />)
-  expect(screen.getByRole('article')).toHaveTextContent('Bob · Editor')
+  expect(screen.getByRole('article')).toHaveTextContent('By Bob, Editor')
   editing.unmount()
   const viewing = renderApp(<DropCard drop={theirs('deck', { role: 'viewer' })} me={me} page="shared" onOpen={() => {}} />)
-  expect(screen.getByRole('article')).toHaveTextContent('Bob · Viewer')
+  expect(screen.getByRole('article')).toHaveTextContent('By Bob, Viewer')
   viewing.unmount()
   const open = renderApp(<DropCard drop={report} me={me} page="home" onOpen={() => {}} />)
   expect(screen.getByRole('article')).not.toHaveTextContent(/Editor|Viewer/)
@@ -178,11 +200,9 @@ test('a colleague\'s drop you were added to says your role beside their name, an
   expect(screen.getByRole('article')).not.toHaveTextContent(/Editor|Viewer|Owner/)
 })
 
-test('a long colleague name truncates before the role does', () => {
+test('the owner\'s full name and role are the picture\'s tooltip', () => {
   renderApp(<DropCard drop={theirs('deck', { role: 'editor', owner: { ...theirs('x').owner, name: 'Bartholomew-Maximilian Berg' } })} me={me} page="shared" onOpen={() => {}} />)
-  const role = within(screen.getByRole('article')).getByText(/· Editor/)
-  expect(role.closest('.truncate')).toBeNull()
-  expect(within(screen.getByRole('article')).getByText('Bartholomew-Maximilian').closest('.truncate')).not.toBeNull()
+  expect(within(screen.getByRole('article')).getByTitle('Bartholomew-Maximilian Berg · Editor')).toBeInTheDocument()
 })
 
 // A named drop shows its name under the picture. On hover or focus the name rolls up and away and

@@ -344,12 +344,11 @@ test('Home counts from the server\'s total, before the last page and while searc
 })
 
 // The owner pill on a card and the owner on a list row open the owner's profile, not the drop.
-test('the owner pill on a card and on a list row opens the owner\'s profile', async () => {
+test('the card names the owner in its footer, and the owner pill on a list row opens their profile', async () => {
   serve({ everyone: { '': { items: [theirs('a')] } } })
   renderApp(<Dashboard page="home" />)
   const card = (await screen.findAllByRole('article'))[0]
-  const chip = within(card).getByRole('link', { name: /profile of/ })
-  expect(chip).toHaveAttribute('href', `/users/${theirs('a').owner.id}`)
+  expect(card).toHaveTextContent(/By\s*Bob/)
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(within(screen.getByRole('table')).getByRole('link', { name: /profile of/ })).toHaveAttribute('href', `/users/${theirs('a').owner.id}`)
 })
