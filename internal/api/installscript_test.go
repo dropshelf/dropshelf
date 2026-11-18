@@ -2,7 +2,6 @@ package api
 
 import (
 	"archive/tar"
-	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
@@ -108,20 +107,6 @@ func tarGz(t *testing.T, folder, binary string, content []byte) []byte {
 	return buf.Bytes()
 }
 
-func zipOfRelease(t *testing.T, folder, binary string, content []byte) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	for name, b := range map[string][]byte{folder + "/" + binary: content, folder + "/LICENSE": []byte("licence")} {
-		w, err := zw.Create(name)
-		require.NoError(t, err)
-		_, err = w.Write(b)
-		require.NoError(t, err)
-	}
-	require.NoError(t, zw.Close())
-	return buf.Bytes()
-}
-
 // runSh runs the rendered install.sh with sh, against the fake release, into a fresh home.
 func runSh(t *testing.T, version string, oauth bool, srv *httptest.Server) (string, string, error) {
 	t.Helper()
@@ -210,8 +195,11 @@ func TestInstallPs1InstallsTheInstancesReleaseAndChecksIt(t *testing.T) {
 		t.Skip("PowerShell (pwsh) is not installed")
 	}
 	folder := "dropshelf_v1.4.2_windows_amd64"
-	exe := []byte("MZ not really a program")
-	archive := zipOfRelease(t, folder, "dropshelf.exe", exe)
+	// The script runs what it installed (dropshelf.exe upgrade). A file PowerShell cannot run is
+	// opened as a document on macOS and Linux, in whatever application takes .exe files, so the
+	// stand-in is a runnable script.
+	exe := []byte("#!/bin/sh\nexit 0\n")
+	archive := zipRunnable(t, folder, "dropshelf.exe", exe)
 	run := func(sums string) (string, string, error) {
 		srv := fakeRelease(t, "v1.4.2", folder+".zip", archive, sums)
 		dir := t.TempDir()
