@@ -176,7 +176,8 @@ Keep the asset's `id` in a document, because assets have no live stream of their
 then see the new photo through the document. To show it, build the address from the id with
 `dropshelf.assets.url(id)`. Do not store the URL itself: any member can write any string into a
 document, so a stored URL could point outside the drop. `onProgress` is called with the fraction
-sent so far, from 0 to 1. `upload` checks
+sent so far, from 0 to 1. To store an asset under another name than the file's, pass
+`{ name }` to `upload`. `upload` checks
 the drop's limits first, so a file that is too large is refused before it is sent.
 `dropshelf.limits()` answers those limits for the page to show.
 

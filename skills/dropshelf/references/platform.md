@@ -216,6 +216,8 @@ const { assets } = await dropshelf.limits();        // { maxFileBytes, maxBytes,
 ```
 
 - `onProgress` is called with the fraction sent so far, from 0 to 1.
+- `upload(file, { name })` stores the asset under that name where the file's own would not do, a
+  pasted image or a resized copy for example.
 - Keep an asset's `id` in a document, never its URL, and build the address when you show it:
   `img.src = dropshelf.assets.url(doc.photo)` answers `/_dropshelf/assets/<id>`. Any member can
   write any string into a document, so a stored URL could point outside the drop.
