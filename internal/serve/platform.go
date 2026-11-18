@@ -147,7 +147,7 @@ func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *
 		panic("serve: embedded client module: " + err.Error()) // the go:embed directive names the file
 	}
 	p.script = b
-	p.mux.HandleFunc("GET /_dropshelf/me", p.me)
+	p.mux.HandleFunc("GET "+mePath, p.me)
 	p.mux.HandleFunc("GET /_dropshelf/users", p.users)
 	p.mux.HandleFunc("GET /_dropshelf/avatar/{id}", p.avatar)
 	p.mux.HandleFunc("GET /_dropshelf/db/{collection}", p.db(p.list))
@@ -277,11 +277,17 @@ type personRepr struct {
 	AvatarURL *string `json:"avatarUrl"`
 }
 
+// mePath is the route that tells a page who its visitor is.
+const mePath = "/_dropshelf/me"
+
 type meRepr struct {
 	ID    string `json:"id"`
 	Email string `json:"email"`
 	personRepr
 	Admin bool `json:"admin"`
+	// CanEdit is whether the visitor may change what other members stored in this drop: its owner,
+	// an editor or an admin. It is the decision the document and asset routes act on.
+	CanEdit bool `json:"canEdit"`
 }
 
 // avatarURL is the uploaded avatar's address on this drop host, keyed by its hash, or nil.
@@ -304,7 +310,7 @@ func (p *Platform) me(w http.ResponseWriter, r *http.Request) {
 		p.storeFailure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, meRepr{ID: u.ID, Email: u.Email, personRepr: person(u), Admin: u.IsAdmin})
+	writeJSON(w, http.StatusOK, meRepr{ID: u.ID, Email: u.Email, personRepr: person(u), Admin: u.IsAdmin, CanEdit: pr.editor})
 }
 
 // users answers names and pictures for up to maxUserLookup ids, unknown ids left out (design 5.6).

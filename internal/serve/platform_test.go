@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -162,7 +163,7 @@ func TestMeAndUsers(t *testing.T) {
 	f.publish(t, "lunch", map[string]string{"index.html": ""})
 	rr := f.platform("GET", "lunch", "/_dropshelf/me", "ALICE", "", nil)
 	require.Equal(t, http.StatusOK, rr.Code)
-	require.JSONEq(t, `{"id":"ALICE","email":"alice@example.com","name":"Alice","picture":"https://pics.example/alice.png","avatarUrl":null,"admin":false}`, rr.Body.String())
+	require.JSONEq(t, `{"id":"ALICE","email":"alice@example.com","name":"Alice","picture":"https://pics.example/alice.png","avatarUrl":null,"admin":false,"canEdit":`+strconv.FormatBool(f.drop.OwnerID == "ALICE")+`}`, rr.Body.String())
 	require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
 	rr = f.platform("GET", "lunch", "/_dropshelf/users?id=ALICE,BOB,NOBODY", "ALICE", "", nil)
 	require.Equal(t, http.StatusOK, rr.Code)
@@ -507,7 +508,7 @@ func TestThePlatformAsksAboutEditingOnlyWhenItMatters(t *testing.T) {
 	require.Equal(t, http.StatusCreated, rr.Code, rr.Body.String())
 	var doc map[string]any
 	decodeJSON(t, rr.Body.Bytes(), &doc)
-	for _, path := range []string{"/_dropshelf/db/votes", "/_dropshelf/db/votes/" + doc["id"].(string), "/_dropshelf/me"} {
+	for _, path := range []string{"/_dropshelf/db/votes", "/_dropshelf/db/votes/" + doc["id"].(string), "/_dropshelf/users?id=BOB"} {
 		rr = f.platform("GET", "lunch", path, "BOB", "", nil)
 		require.Equal(t, http.StatusOK, rr.Code, path)
 	}
@@ -516,4 +517,55 @@ func TestThePlatformAsksAboutEditingOnlyWhenItMatters(t *testing.T) {
 	rr = f.platform("PATCH", "lunch", "/_dropshelf/db/votes/"+doc["id"].(string), "BOB", `{"place":"Tacos"}`, nil)
 	require.Equal(t, http.StatusOK, rr.Code)
 	require.Equal(t, 1, calls, "a change does")
+
+	rr = f.platform("GET", "lunch", "/_dropshelf/me", "BOB", "", nil)
+	require.Equal(t, http.StatusOK, rr.Code)
+	require.Equal(t, 2, calls, "and so does me, which answers canEdit")
+}
+
+// canEditOf is canEdit as /_dropshelf/me answers it for a member.
+func canEditOf(t *testing.T, f *fixture, user string) bool {
+	t.Helper()
+	rr := f.platform("GET", "lunch", "/_dropshelf/me", user, "", nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	var me map[string]any
+	decodeJSON(t, rr.Body.Bytes(), &me)
+	can, ok := me["canEdit"].(bool)
+	require.True(t, ok, "canEdit is always a boolean: %s", rr.Body.String())
+	return can
+}
+
+// TestMeSaysWhetherTheVisitorCanEdit: canEdit is the answer the drop host itself acts on when a
+// member changes someone else's document, so a page's controls and the host's refusals agree.
+func TestMeSaysWhetherTheVisitorCanEdit(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, nil, 5<<20).withPlatform(true)
+	f.publish(t, "lunch", map[string]string{"index.html": ""})
+	require.True(t, canEditOf(t, f, f.drop.OwnerID), "the owner")
+	require.True(t, canEditOf(t, f, "ADMIN"), "an admin")
+	require.False(t, canEditOf(t, f, "BOB"), "a member who can only open it")
+	require.NoError(t, f.st.Grants().Add(ctx, &store.Grant{DropID: f.drop.ID, Email: "bob@example.com", Role: store.RoleViewer, AddedBy: f.drop.OwnerID, AddedAt: f.now}))
+	require.False(t, canEditOf(t, f, "BOB"), "a viewer grant is not an edit")
+	require.NoError(t, f.st.Grants().Add(ctx, &store.Grant{DropID: f.drop.ID, Email: "bob@example.com", Role: store.RoleEditor, AddedBy: f.drop.OwnerID, AddedAt: f.now}))
+	require.True(t, canEditOf(t, f, "BOB"), "an editor")
+}
+
+// failingEdit cannot decide who may edit, as when the grants table does not answer. It says true
+// beside the error, which is what a caller that reads the boolean first would act on.
+type failingEdit struct{ Access }
+
+func (failingEdit) CanEdit(context.Context, string, *store.Drop) (bool, error) {
+	return true, errors.New("grants are unreachable")
+}
+
+// TestMeStillAnswersWhenEditAccessCannotBeDecided: who the visitor is does not depend on the
+// grants table, so me answers through its outage, with canEdit false.
+func TestMeStillAnswersWhenEditAccessCannotBeDecided(t *testing.T) {
+	f := newFixture(t, nil, 5<<20).withPlatform(true)
+	f.publish(t, "lunch", map[string]string{"index.html": ""})
+	f.access = failingEdit{Access: f.access}
+	f.rebind(f.blob, 5<<20)
+	require.False(t, canEditOf(t, f, f.drop.OwnerID))
+	rr := f.platform("PATCH", "lunch", "/_dropshelf/db/votes/x", "BOB", `{"a":1}`, nil)
+	require.GreaterOrEqual(t, rr.Code, 500, "a change still fails closed")
 }

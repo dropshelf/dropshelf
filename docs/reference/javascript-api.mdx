@@ -77,9 +77,14 @@ carries:
 | `picture` | string | The identity provider's picture URL. Absent when there is none. |
 | `avatarUrl` | string or null | The member's uploaded avatar, served by the drop host, or `null`. |
 | `admin` | boolean | Whether the member is an admin on this instance. |
+| `canEdit` | boolean | Whether the member may change what other members stored in this drop: its owner, an editor or an admin. |
 
 The dashboard shows `avatarUrl ?? picture` as the member's picture. No other identity provider claims
 are exposed.
+
+`canEdit` is the same decision the drop host makes when a member changes or deletes another member's
+document or asset. It is read when the page calls `me()`, and the drop host still decides every
+change when it is made.
 
 ### users
 

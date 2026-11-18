@@ -22,7 +22,7 @@ with `status`, `title` and `detail`; the module throws them as `DropshelfError`.
 import dropshelf from '/_dropshelf/dropshelf.js';
 
 const me = await dropshelf.me();
-// { id, email, name, picture?, avatarUrl, admin }
+// { id, email, name, picture?, avatarUrl, admin, canEdit }
 document.querySelector('h1').textContent = `Hi ${me.name}`;
 img.src = me.avatarUrl ?? me.picture ?? '/placeholder.svg';
 
@@ -35,6 +35,10 @@ const people = await dropshelf.users(['01J8...', '01J7...']);
   member's uploaded avatar, served by this drop host at `/_dropshelf/avatar/{id}?v=<hash>`, and is
   `null` when there is none. `avatarUrl ?? picture` is the picture the dashboard shows. `admin` is
   the member's flag on this instance.
+- `canEdit` is whether the visitor may change what other members stored in this drop: its owner,
+  an editor or an admin. Use it to show a control only to those who can use it, for example
+  `del.hidden = !(doc.createdBy === me.id || me.canEdit)`. It is read when the page asks, so treat
+  it as a hint: the drop host decides every change when it is made.
 - `users` labels members by id, up to 100 per call, with the same three fields; the module caches
   answers for the page's lifetime. Use it to show who created a document rather than storing a
   name in the document, since names change and any writer could store any name.
@@ -61,7 +65,8 @@ await votes.delete(id);
   `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`; neither starts with `_`.
 - The data belongs to the drop, not to a deploy: a redeploy or a publish keeps it.
 - Anyone who can open the drop can read and create. Only a document's creator, the drop's owner, an
-  editor or an admin can update or delete it. Reads follow the drop's visibility.
+  editor or an admin can update or delete it: `me.canEdit` is true for the last three. Reads follow
+  the drop's visibility.
 - Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
   or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.
   `list` answers `{ items, next }`; pass `next` back as `after` with the same query, or call

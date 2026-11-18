@@ -240,7 +240,7 @@ function connect(source) {
 }
 
 const dropshelf = {
-  /** the visitor: { id, email, name, picture?, avatarUrl, admin } */
+  /** the visitor: { id, email, name, picture?, avatarUrl, admin, canEdit } */
   me: (opts = {}) => call('GET', '/_dropshelf/me', undefined, opts.signal),
   /** { name, picture?, avatarUrl } per user id, cached for the page's lifetime; unknown ids are left out */
   async users(ids) {

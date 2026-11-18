@@ -82,6 +82,13 @@ A document's id that is a member's id belongs to that member, so nobody else can
 Anyone who can open the drop can read and create documents. Only a document's creator, the drop's
 owner, an editor or an admin can change or delete it.
 
+To show a control only to the people who can use it, check the visitor. `me.canEdit` is true for the
+drop's owner, an editor and an admin:
+
+```js
+deleteButton.hidden = !(doc.createdBy === me.id || me.canEdit);
+```
+
 `sync` holds one connection per collection. Keep the number of synced collections small, because a
 browser allows about six HTTP/1.1 connections per host.
 

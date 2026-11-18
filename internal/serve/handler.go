@@ -883,14 +883,23 @@ func (h *Handler) servePlatform(w http.ResponseWriter, r *http.Request, p *auth.
 		WriteProblem(w, r, http.StatusNotFound, "Not found", "This drop expired on "+drop.ExpiresAt.Format(time.RFC1123)+".")
 		return
 	}
-	// Whether the visitor may edit decides two things only: a version host, and a change to another
-	// member's document. Every other request is answered without asking, so reads and creates cost
-	// no grants query and keep working through a grants-table outage.
+	// Whether the visitor may edit decides three things only: a version host, a change to another
+	// member's document, and what me tells the page. Every other request is answered without
+	// asking, so reads and creates cost no grants query and keep working through a grants-table
+	// outage.
 	version := PreviewVersionFromContext(r.Context())
+	tellsPage := r.Method == http.MethodGet && r.URL.Path == mePath
 	editor := false
-	if version > 0 || r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodDelete {
+	if version > 0 || tellsPage || r.Method == http.MethodPatch || r.Method == http.MethodPut || r.Method == http.MethodDelete {
 		var err error
-		if editor, err = h.access.CanEdit(r.Context(), p.UserID, drop); err != nil {
+		editor, err = h.access.CanEdit(r.Context(), p.UserID, drop)
+		switch {
+		case err != nil && tellsPage && version == 0:
+			// Who the visitor is does not hang on the grants table: me answers through its outage,
+			// saying the visitor cannot edit, and every change is still decided where it is made.
+			h.log.Warn("platform edit access could not be decided; me answers canEdit false", "slug", slug, "user", p.UserID, "error", err)
+			editor = false
+		case err != nil:
 			h.log.Error("platform edit access could not be decided", "slug", slug, "user", p.UserID, "error", err)
 			h.platform.storeFailure(w, r, err)
 			return
