@@ -408,3 +408,31 @@ func TestADraftPushSaysThePreviewWritesLiveData(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Three"), e.err.String())
 	require.NotContains(t, e.out.String(), "live data", "a push that goes live has no preview to warn about")
 }
+
+// The instance decides a new drop's visibility unless the push names one, so the push that made the
+// drop says who can open it; later pushes do not repeat it.
+func TestAFirstPushSaysWhoCanOpenTheDrop(t *testing.T) {
+	s := newRealServer(t)
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	realFiles(t, e.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, e.run("push", "--type", "site", "--slug", "fresh", "--visibility", "public", "--note", "One"), e.err.String())
+	require.Contains(t, e.out.String(), "It is Public: every member can open it. dropshelf share changes that.")
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Two"), e.err.String())
+	require.NotContains(t, e.out.String(), "dropshelf share changes that")
+
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	realFiles(t, other.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, other.run("push", "--type", "site", "--slug", "quiet", "--visibility", "restricted", "--note", "One", "--json"), other.err.String())
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(other.out.Bytes(), &out))
+	require.Equal(t, "restricted", out["visibility"])
+
+	byDefault := newTEnv(t)
+	s.signIn(byDefault, s.alice())
+	realFiles(t, byDefault.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, byDefault.run("push", "--type", "site", "--slug", "plain", "--note", "One"), byDefault.err.String())
+	require.Regexp(t, `It is (Public|Restricted|Private): .* dropshelf share changes that\.`, byDefault.out.String(), "the instance's default is said too")
+}

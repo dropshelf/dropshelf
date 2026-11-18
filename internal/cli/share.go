@@ -25,6 +25,18 @@ var visibilityHelp = map[string]string{
 	"public":     "every member can open it. Invite people to let them edit.",
 }
 
+// newDropOpenTo is who can open a drop as its first push says it, by visibility.
+var newDropOpenTo = map[string]string{
+	"private":    "only you and admins can open it",
+	"restricted": "only you, the people you share it with and admins can open it",
+	"public":     "every member can open it",
+}
+
+// openTo is the line a first push adds about the new drop's visibility.
+func openTo(visibility string) string {
+	return fmt.Sprintf("It is %s: %s. dropshelf share changes that.", visibilityLabel[visibility], newDropOpenTo[visibility])
+}
+
 var roleLabel = map[string]string{"viewer": "Can view", "editor": "Can edit"}
 
 // parseAddresses reads addresses given as arguments, split on commas and spaces, once each whatever

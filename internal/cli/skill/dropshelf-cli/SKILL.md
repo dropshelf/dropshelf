@@ -33,6 +33,9 @@ dropshelf publish                                                        # makes
 - To work on a drop that already exists, start in a new empty folder: `dropshelf link <slug>` writes
   the live files into it and links it. `dropshelf checkout -d <slug> <version> <dir>` does the same
   with another version.
+- A first push says who can open the new drop, such as "It is Public: every member can open it."
+  The instance chose that. Tell the person, and when the content is not for everyone add
+  `--visibility restricted` to the first push.
 - Pass `--note` on every push: one line on what the version changes and which comment or request it
   answers.
 - After the first, a push is a draft unless you add `--publish`.

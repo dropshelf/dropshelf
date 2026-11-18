@@ -71,7 +71,11 @@ dropshelf push --type site --slug team-lunch --note "First version"
 
 ```text
 v1 of team-lunch is live at https://team-lunch.drop.example.com.
+It is Public: every member can open it. dropshelf share changes that.
 ```
+
+The second line says who can open the new drop. The instance decides that unless the push names it
+with `--visibility`.
 
 After that, `dropshelf push` sends only the files that changed, as a new version. The version is a
 draft until you publish it, with a preview address of its own:

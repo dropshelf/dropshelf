@@ -289,6 +289,11 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 			out["unresolved"] = unresolvedList(failed)
 		}
 		text := fmt.Sprintf("v%d of %s is live at %s.", final.Version, plan.Slug, url)
+		// A push that made the drop says who can open it: the instance chose, unless --visibility did.
+		if l == nil && final.Drop != nil && visibilityLabel[final.Drop.Visibility] != "" {
+			out["visibility"] = final.Drop.Visibility
+			text += "\n" + openTo(final.Drop.Visibility)
+		}
 		out = a.withNudge(c, plan.Slug, out)
 		return a.out(out, text+a.pushNudge(out, len(resolve) > 0))
 	}
