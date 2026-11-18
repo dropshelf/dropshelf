@@ -163,6 +163,11 @@ no `limit`: narrow a large collection with `where`. For a long list shown a page
 server-sent-events connection per synced collection; keep the number small, since a browser allows
 about six connections per host on HTTP/1.1.
 
+An import, a delete of several documents or a wipe from outside the page, which is how
+`dropshelf db put`, `import`, `rm` and `wipe` write, reaches open pages as one `reset` rather than
+a change per document. `sync` then lists again after a random pause of up to 10 seconds, so a write
+made from a terminal can take that long to show in a page.
+
 ## Accept uploaded assets
 
 A drop can take assets from its visitors, screenshots, photos, audio, video and documents, with no
