@@ -430,6 +430,12 @@ func TestAFirstPushSaysWhoCanOpenTheDrop(t *testing.T) {
 	require.NoError(t, json.Unmarshal(other.out.Bytes(), &out))
 	require.Equal(t, "restricted", out["visibility"])
 
+	draft := newTEnv(t)
+	s.signIn(draft, s.alice())
+	realFiles(t, draft.dir, map[string]string{"index.html": "one"})
+	require.Equal(t, ExitOK, draft.run("push", "--type", "site", "--slug", "later", "--draft", "--visibility", "public", "--note", "One"), draft.err.String())
+	require.Contains(t, draft.out.String(), "When published it is Public: every member can open it. dropshelf share changes that.", "a first push as a draft says it too")
+
 	byDefault := newTEnv(t)
 	s.signIn(byDefault, s.alice())
 	realFiles(t, byDefault.dir, map[string]string{"index.html": "one"})

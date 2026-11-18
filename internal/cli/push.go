@@ -292,7 +292,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		// A push that made the drop says who can open it: the instance chose, unless --visibility did.
 		if l == nil && final.Drop != nil && visibilityLabel[final.Drop.Visibility] != "" {
 			out["visibility"] = final.Drop.Visibility
-			text += "\n" + openTo(final.Drop.Visibility)
+			text += "\n" + openTo(final.Drop.Visibility, true)
 		}
 		out = a.withNudge(c, plan.Slug, out)
 		return a.out(out, text+a.pushNudge(out, len(resolve) > 0))
@@ -317,6 +317,13 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		text += "; preview at " + preview
 	}
 	text += ". dropshelf publish makes it live."
+	// A push that made the drop as a draft says who will be able to open it, as a live one does.
+	if l == nil {
+		if d, err := c.Drop(a.ctx, plan.Slug); err == nil && visibilityLabel[d.Visibility] != "" {
+			out["visibility"] = d.Visibility
+			text += "\n" + openTo(d.Visibility, false)
+		}
+	}
 	if preview != "" {
 		text += "\n" + previewWritesLive
 	}

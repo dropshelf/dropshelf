@@ -32,9 +32,14 @@ var newDropOpenTo = map[string]string{
 	"public":     "every member can open it",
 }
 
-// openTo is the line a first push adds about the new drop's visibility.
-func openTo(visibility string) string {
-	return fmt.Sprintf("It is %s: %s. dropshelf share changes that.", visibilityLabel[visibility], newDropOpenTo[visibility])
+// openTo is the line a first push adds about the new drop's visibility: what it is now that the
+// drop is live, or what it will be when a first draft is published.
+func openTo(visibility string, live bool) string {
+	start := "It is"
+	if !live {
+		start = "When published it is"
+	}
+	return fmt.Sprintf("%s %s: %s. dropshelf share changes that.", start, visibilityLabel[visibility], newDropOpenTo[visibility])
 }
 
 var roleLabel = map[string]string{"viewer": "Can view", "editor": "Can edit"}
