@@ -125,6 +125,24 @@ afterwards, and tell the person what you added or deleted.
   `dropshelf assets pull -o ../lunch-votes-backup/assets/` when assets are involved. Tell the person
   where the backup is. A change of looks alone needs none.
 
+## Check a page without a browser
+
+`dropshelf fetch` requests a path on the drop's own address, signed in as the person the CLI is
+signed in as. Use it to check your work when you have no signed-in browser; `curl` on a drop's
+address answers 401, because it carries no sign-in.
+
+- `dropshelf fetch /` prints the page as the drop serves it, and `dropshelf fetch / --version 3`
+  reads a draft's preview.
+- `dropshelf fetch /_dropshelf/me` shows who the page sees and whether they can edit.
+- `dropshelf fetch /_dropshelf/db/votes` lists a collection as the page reads it. With
+  `--data '{"place":"Pho"}'` it creates a document as the page would, and `-X PATCH` or
+  `-X DELETE` on `/_dropshelf/db/votes/<id>` changes or deletes one.
+- `dropshelf fetch /_dropshelf/assets --file photo.png` uploads a file as a visitor would.
+
+It runs no JavaScript: it shows what the page is sent and what the page's calls answer, not what
+the page draws. Say so when you report what you tested. What it writes is the drop's live data, on
+a preview too, so mark test entries and remove them.
+
 ## Exit codes
 
 0 done; 1 failed; 2 the command was used wrong; 3 not signed in; 4 refused because something changed

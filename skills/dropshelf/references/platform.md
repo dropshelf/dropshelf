@@ -320,3 +320,7 @@ el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 A personal access token works on a drop host too: an agent or a CI job can
 `curl -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" -d '{"place":"Pho"}' "$DROP_URL/_dropshelf/db/votes"`,
 attributed to the token's user, with the same rules as the browser. A revoked token stops at once.
+
+With the CLI signed in there is no token to handle: `dropshelf fetch /_dropshelf/db/votes` sends the
+same request as the signed-in member, `--data` and `-X` write, `--file` uploads, and
+`--version 3` asks a draft's preview. It is how to check a page's data calls without a browser.

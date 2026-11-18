@@ -267,6 +267,48 @@
       "flags": []
     },
     {
+      "name": "fetch",
+      "summary": "request a path on the drop's own address, signed in as you",
+      "synopsis": "dropshelf fetch [path] [-X METHOD] [--data TEXT | --file PATH] [--version N]",
+      "flags": [
+        {
+          "name": "-H",
+          "value": true,
+          "usage": "a request header, as Name: value; may be repeated"
+        },
+        {
+          "name": "-X",
+          "value": true,
+          "usage": "the method; GET when omitted, POST with --data or --file"
+        },
+        {
+          "name": "--data",
+          "value": true,
+          "usage": "the request body, sent as application/json; - reads it from stdin"
+        },
+        {
+          "name": "--file",
+          "value": true,
+          "usage": "a file to send as the body, as an upload to /_dropshelf/assets takes it"
+        },
+        {
+          "name": "-o",
+          "value": true,
+          "usage": "write the answer's body to this file instead of the terminal"
+        },
+        {
+          "name": "--type",
+          "value": true,
+          "usage": "the body's content type, when it is not JSON or not what the file's name says"
+        },
+        {
+          "name": "--version",
+          "value": true,
+          "usage": "request a version's preview address instead of the live drop"
+        }
+      ]
+    },
+    {
       "name": "get",
       "summary": "one drop",
       "synopsis": "dropshelf get [slug]",

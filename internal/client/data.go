@@ -218,3 +218,47 @@ func (c *Client) AssetBytes(ctx context.Context, dropURL, assetURL string) (io.R
 	}
 	return res.Body, nil
 }
+
+// DropRequest sends one request to a drop's own host, dropURL, with the client's token: a page of
+// the drop, or a route under /_dropshelf/, as the signed-in member. reqPath is a path on that host
+// and nothing else, and a redirect is not followed, so the token goes nowhere but the drop's host.
+// size is the body's length, or -1. The response comes back whatever its status; the caller closes it.
+func (c *Client) DropRequest(ctx context.Context, dropURL, method, reqPath string, body io.Reader, size int64, header http.Header) (*http.Response, error) {
+	base, err := url.Parse(dropURL)
+	if err != nil {
+		return nil, err
+	}
+	ref, err := url.Parse(reqPath)
+	if err != nil || ref.IsAbs() || ref.Host != "" || !strings.HasPrefix(reqPath, "/") || strings.HasPrefix(reqPath, "//") || strings.Contains(reqPath, "\\") {
+		return nil, fmt.Errorf("%q is not a path on the drop's own address: give one that starts with /", reqPath)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base.ResolveReference(ref).String(), body)
+	if err != nil {
+		return nil, err
+	}
+	if size >= 0 {
+		req.ContentLength = size
+	}
+	for k, vs := range header {
+		for _, v := range vs {
+			req.Header.Add(k, v)
+		}
+	}
+	if c.UserAgent != "" {
+		req.Header.Set("User-Agent", c.UserAgent)
+	}
+	tok := ""
+	if c.Token != nil {
+		if tok, err = c.Token(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if tok == "" {
+		// Without a sign-in the drop's host would answer its sign-in page, never the drop.
+		return nil, ErrNotSignedIn
+	}
+	req.Header.Set("Authorization", "Bearer "+tok)
+	hc := *c.http()
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return hc.Do(req)
+}

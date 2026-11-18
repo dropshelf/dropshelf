@@ -198,6 +198,29 @@ Each one is answered "Fixed in v6" with the version's note, and resolved.
 Only change requests can be resolved. If a number in the list is not an open change request on the
 drop, nothing changes and the CLI says which number.
 
+## Check a drop from the terminal
+
+To read a page as the drop serves it, without a browser, run:
+
+```bash
+dropshelf fetch /
+```
+
+`dropshelf fetch` requests a path on the drop's own address, signed in as you. A plain `curl` to that
+address answers 401, because it carries no sign-in. Add `--version 3` to read a draft's preview.
+
+The same command calls the routes a page's script calls. To see who the page sees, and to create a
+document as the page would, run:
+
+```bash
+dropshelf fetch /_dropshelf/me
+dropshelf fetch /_dropshelf/db/votes --data '{"place":"Pho"}'
+```
+
+`-X` sets the method, such as `-X PATCH` or `-X DELETE`, and `--file photo.png` sends a file, which is
+how `/_dropshelf/assets` takes an upload. `fetch` runs no JavaScript, so it shows what the page is
+sent, not what it draws. What it writes is the drop's live data, on a preview too.
+
 ## Share a drop
 
 `dropshelf share` shows and changes who can open a drop, like the dashboard's sharing panel:
