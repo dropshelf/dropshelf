@@ -111,6 +111,9 @@ afterwards, and tell the person what you added or deleted.
   `dropshelf db` shows which collections are shared, and `--off` takes it back. Tell the person you
   shared it.
 - `dropshelf assets` lists what visitors uploaded; `dropshelf assets pull -o <folder>` downloads them.
+- To remove what a test left behind, `dropshelf db rm <collection> <id>... --yes` deletes documents
+  and `dropshelf assets rm <id>... --yes` deletes assets. Delete only entries you made, unless the
+  person asked for more.
 - Before a risky publish (one that changes the shape of stored documents, renames or drops a
   collection, rewrites or deletes documents, or changes how assets are named or used), back up outside
   the site's folder, so the next push does not publish the backup:
