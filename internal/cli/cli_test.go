@@ -203,7 +203,7 @@ func TestWhoami(t *testing.T) {
 	e := newTEnv(t)
 	e.signedIn(s)
 	require.Equal(t, ExitOK, e.run("whoami"))
-	require.Equal(t, "Alice <alice@example.com> on "+s.URL+"\n", e.out.String())
+	require.Equal(t, "Alice <alice@example.com> on "+s.URL+"\nMember id: U1\n", e.out.String(), "the id a page sees as me.id, and a per-member document's id")
 	require.Equal(t, ExitOK, e.run("whoami", "--json"))
 	require.JSONEq(t, `{"instance":"`+s.URL+`","id":"U1","email":"alice@example.com","name":"Alice"}`, e.out.String())
 }

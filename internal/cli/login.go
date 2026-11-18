@@ -241,7 +241,7 @@ func (a *app) whoami(args []string) error {
 		return err
 	}
 	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
-		fmt.Sprintf("%s on %s", who(me), instance))
+		fmt.Sprintf("%s on %s\nMember id: %s", who(me), instance, me.ID))
 }
 
 // callbackPage is what the browser shows when the sign-in comes back to the loopback: the terminal
