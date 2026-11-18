@@ -137,6 +137,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("UsersListAndTokensAll", func(t *testing.T) { testUsersListAndTokensAll(t, open) })
 	t.Run("Docs", func(t *testing.T) { testDocs(t, open) })
 	t.Run("DocOwnership", func(t *testing.T) { testDocOwnership(t, open) })
+	t.Run("DocSharedCollections", func(t *testing.T) { testDocSharedCollections(t, open) })
 	t.Run("DocQuotas", func(t *testing.T) { testDocQuotas(t, open) })
 	t.Run("DocConcurrentCreates", func(t *testing.T) { testDocConcurrentCreates(t, open) })
 	t.Run("DocRevOrder", func(t *testing.T) { testDocRevOrder(t, open) })

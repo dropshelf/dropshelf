@@ -812,6 +812,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drops/{slug}/db/{collection}/shared": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Share a collection
+         * @description Owner, editor or admin. From then on anyone who can open the drop may change and delete the collection's documents on the drop host, where otherwise only a document's creator, the drop's owner, an editor or an admin may. A document stored under a member's own id stays that member's. The collection need not hold a document yet. A wipe keeps the rule. Sharing a collection that is shared changes nothing. The change is an audit event.
+         */
+        put: operations["shareCollection"];
+        post?: never;
+        /**
+         * Stop sharing a collection
+         * @description Owner, editor or admin. The collection's documents go back to the default: only a document's creator, the drop's owner, an editor or an admin may change or delete it. Nothing stored changes. The change is an audit event.
+         */
+        delete: operations["unshareCollection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/deploys": {
         parameters: {
             query?: never;
@@ -1467,6 +1491,8 @@ export interface components {
             docs: number;
             /** @description The collection. */
             name: string;
+            /** @description Whether anyone who can open the drop may change and delete the collection's documents on the drop host, not only each document's creator. Set with shareCollection. A shared collection is listed even when it holds no document. */
+            shared: boolean;
         };
         Comment: {
             /** @description The spot on the page a top-level comment is pinned to; null on a comment without a pin, and always null on a reply. */
@@ -6148,6 +6174,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+        };
+    };
+    shareCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The collection. */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Shared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a collection name. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    unshareCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The collection. */
+                collection: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No longer shared. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not a collection name. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

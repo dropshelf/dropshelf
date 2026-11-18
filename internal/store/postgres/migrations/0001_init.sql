@@ -352,6 +352,17 @@ CREATE TABLE db_usage (
 
 CREATE SEQUENCE docs_events_seq;
 
+-- Collections whose documents anyone who can open the drop may update and delete, not only their
+-- creator. A row is the rule; a collection without one keeps the default. The collection need not
+-- hold a document, and wiping it keeps the row.
+CREATE TABLE shared_collections (
+  drop_id     TEXT        NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+  collection  TEXT        NOT NULL,
+  shared_by   TEXT        NOT NULL REFERENCES users(id),
+  shared_at   TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (drop_id, collection)
+);
+
 -- Assets a drop's visitors upload (design 2026-10-04 section 15). The object is at
 -- drops/<drop_id>/_assets/<id>; a pending row is a reservation whose bytes already count in
 -- asset_usage, so two concurrent uploads cannot both pass the drop's cap. The reaper releases pending

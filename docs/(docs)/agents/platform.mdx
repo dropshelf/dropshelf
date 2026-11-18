@@ -89,6 +89,27 @@ drop's owner, an editor and an admin:
 deleteButton.hidden = !(doc.createdBy === me.id || me.canEdit);
 ```
 
+### Let everyone change the same documents
+
+A checklist or a board needs every visitor to change the same documents, not only their own. To allow
+that, share the collection. The drop's owner or an editor runs this once:
+
+```bash
+dropshelf db share items
+```
+
+From then on anyone who can open the drop can `patch`, `put` and `delete` the documents in `items`,
+and each document's `updatedBy` says who changed it last. A document under a member's own id still
+belongs to that member. `dropshelf db` lists which collections are shared, and
+`dropshelf db share items --off` gives the documents back to their creators.
+
+A page cannot share a collection, because then any visitor could, and it cannot ask whether one is
+shared. Share the collection before you publish the page that needs it, and have that page show its
+edit controls to every visitor, not only to the creator and to `me.canEdit`.
+
+An export holds the documents, not the sharing. After you restore a backup into a new drop, share the
+collection again.
+
 `sync` holds one connection per collection. Keep the number of synced collections small, because a
 browser allows about six HTTP/1.1 connections per host.
 

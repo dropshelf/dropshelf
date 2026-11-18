@@ -158,6 +158,12 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "wipeCollection", call: func() call {
 			return call{method: "DELETE", path: "/api/v1/drops/ev-one/db/votes", user: "alice"}
 		}, event: "drop.db.wipe", target: func() string { return "ev-one" }},
+		{op: "shareCollection", call: func() call {
+			return call{method: "PUT", path: "/api/v1/drops/ev-one/db/items/shared", user: "alice", contentType: "application/json"}
+		}, event: "drop.db.share", target: func() string { return "ev-one" }},
+		{op: "unshareCollection", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/drops/ev-one/db/items/shared", user: "alice"}
+		}, event: "drop.db.unshare", target: func() string { return "ev-one" }},
 		{op: "deleteDropAsset", setup: func() { f.seedAsset(t, "ev-one", "01EVFILEEVFILEEVFILEEVFILE", "ALICE", 3, f.now) }, call: func() call {
 			return call{method: "DELETE", path: "/api/v1/drops/ev-one/assets/01EVFILEEVFILEEVFILEEVFILE", user: "alice"}
 		}, event: "drop.asset.delete", target: func() string { return "ev-one" }},

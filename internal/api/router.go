@@ -103,6 +103,8 @@ func (h *handlers) routes() []route {
 		{"GET", "/api/v1/drops/{slug}/db/{collection}/docs", "listDocuments", h.listDocuments},
 		{"DELETE", "/api/v1/drops/{slug}/db/{collection}/docs", "deleteDocuments", h.deleteDocuments},
 		{"DELETE", "/api/v1/drops/{slug}/db/{collection}", "wipeCollection", h.wipeCollection},
+		{"PUT", "/api/v1/drops/{slug}/db/{collection}/shared", "shareCollection", h.shareCollection},
+		{"DELETE", "/api/v1/drops/{slug}/db/{collection}/shared", "unshareCollection", h.unshareCollection},
 		{"PATCH", "/api/v1/drops/{slug}", "updateDrop", h.patchDrop},
 		{"DELETE", "/api/v1/drops/{slug}", "deleteDrop", h.deleteDrop},
 		{"POST", "/api/v1/drops/{slug}/deploys", "redeployDrop", h.redeploy},

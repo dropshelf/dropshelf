@@ -127,6 +127,16 @@ func (c *Client) Wipe(ctx context.Context, slug, coll string) error {
 	return c.Do(ctx, http.MethodDelete, collPath(slug, coll), nil, "", nil)
 }
 
+// SetShared shares a collection, so anyone who can open the drop may change and delete its
+// documents, or takes that back.
+func (c *Client) SetShared(ctx context.Context, slug, coll string, shared bool) error {
+	method := http.MethodPut
+	if !shared {
+		method = http.MethodDelete
+	}
+	return c.Do(ctx, method, collPath(slug, coll)+"/shared", nil, "", nil)
+}
+
 // Assets lists every uploaded asset of a drop, page after page, and its usage.
 func (c *Client) Assets(ctx context.Context, slug string) ([]DropAsset, *DropAssetPageUsage, error) {
 	var all []DropAsset

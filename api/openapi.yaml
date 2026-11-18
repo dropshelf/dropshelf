@@ -153,10 +153,14 @@ components:
                 name:
                     description: The collection.
                     type: string
+                shared:
+                    description: Whether anyone who can open the drop may change and delete the collection's documents on the drop host, not only each document's creator. Set with shareCollection. A shared collection is listed even when it holds no document.
+                    type: boolean
             required:
                 - name
                 - docs
                 - bytes
+                - shared
             type: object
         Comment:
             properties:
@@ -5332,6 +5336,107 @@ paths:
                                 $ref: '#/components/schemas/ImportReport'
                     description: The final state is over a drop limit; nothing was written.
             summary: Import documents into a collection
+    /api/v1/drops/{slug}/db/{collection}/shared:
+        delete:
+            description: 'Owner, editor or admin. The collection''s documents go back to the default: only a document''s creator, the drop''s owner, an editor or an admin may change or delete it. Nothing stored changes. The change is an audit event.'
+            operationId: unshareCollection
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The collection.
+                  in: path
+                  name: collection
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: No longer shared.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not a collection name.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Stop sharing a collection
+        put:
+            description: Owner, editor or admin. From then on anyone who can open the drop may change and delete the collection's documents on the drop host, where otherwise only a document's creator, the drop's owner, an editor or an admin may. A document stored under a member's own id stays that member's. The collection need not hold a document yet. A wipe keeps the rule. Sharing a collection that is shared changes nothing. The change is an audit event.
+            operationId: shareCollection
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The collection.
+                  in: path
+                  name: collection
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: Shared.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not a collection name.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The caller is not the drop's owner, an editor or an admin, or the request failed the CSRF check.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Share a collection
     /api/v1/drops/{slug}/deploys:
         get:
             description: Newest first, every status. Anyone who may see the drop may list them. live marks the one serving; ready is a draft; superseded was live once; a purged version is history only.

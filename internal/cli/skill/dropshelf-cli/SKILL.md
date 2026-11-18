@@ -104,6 +104,12 @@ afterwards, and tell the person what you added or deleted.
 
 - `dropshelf db` reads and changes the drop's documents: `dropshelf db find <collection>`,
   `dropshelf db get <collection> <id>`, `dropshelf db export --all -o <folder>`.
+- On a page, a member who cannot edit the drop can change only the documents they created. When a
+  page needs everyone to change the same documents (a shared checklist, a board), run
+  `dropshelf db share <collection>` before you publish it: then anyone who can open the drop can
+  change and delete that collection's documents, and the page shows its edit controls to everyone.
+  `dropshelf db` shows which collections are shared, and `--off` takes it back. Tell the person you
+  shared it.
 - `dropshelf assets` lists what visitors uploaded; `dropshelf assets pull -o <folder>` downloads them.
 - Before a risky publish (one that changes the shape of stored documents, renames or drops a
   collection, rewrites or deletes documents, or changes how assets are named or used), back up outside

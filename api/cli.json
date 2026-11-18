@@ -132,7 +132,7 @@
     {
       "name": "db",
       "summary": "a drop's documents",
-      "synopsis": "dropshelf db [find|get|put|export|import|rm|wipe] ...",
+      "synopsis": "dropshelf db [find|get|put|export|import|rm|wipe|share] ...",
       "flags": [],
       "subcommands": [
         {
@@ -244,6 +244,17 @@
               "name": "--yes",
               "value": false,
               "usage": "really delete every document"
+            }
+          ]
+        },
+        {
+          "name": "db share",
+          "synopsis": "dropshelf db share <coll> [--off]",
+          "flags": [
+            {
+              "name": "--off",
+              "value": false,
+              "usage": "stop sharing it: only a document's creator and the drop's editors may change it"
             }
           ]
         }

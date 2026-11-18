@@ -67,6 +67,14 @@ await votes.delete(id);
 - Anyone who can open the drop can read and create. Only a document's creator, the drop's owner, an
   editor or an admin can update or delete it: `me.canEdit` is true for the last three. Reads follow
   the drop's visibility.
+- For documents everyone works on, a checklist or a board, share the collection: the drop's owner
+  or an editor runs `dropshelf db share <collection>` once, or sends
+  `PUT $DROPSHELF_URL/api/v1/drops/<slug>/db/<collection>/shared`. Then anyone who can open the drop
+  can `patch`, `put` and `delete` its documents, and `updatedBy` says who did. A document under a
+  member's own id stays that member's. A page cannot share a collection itself and cannot ask
+  whether one is shared, so share it before the page needs it, and have that page show its edit
+  controls to every visitor. A backup taken with `dropshelf db export` holds the documents, not
+  the sharing: share the collection again after restoring into a new drop.
 - Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
   or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.
   `list` answers `{ items, next }`; pass `next` back as `after` with the same query, or call

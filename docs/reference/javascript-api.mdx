@@ -127,7 +127,9 @@ A body that names one of these six fields is refused with a 400. An id that is a
 to that member: only they may create a document under it.
 
 Anyone who can open the drop can read and create documents. Only a document's creator, the drop's
-owner, an editor or an admin can change or delete it. The data belongs to the drop, not to a version,
+owner, an editor or an admin can change or delete it. In a shared collection anyone who can open the
+drop can, except for a document under another member's own id. The drop's owner or an editor shares a
+collection with `dropshelf db share <collection>`. The data belongs to the drop, not to a version,
 so publishing or rolling back keeps it.
 
 ### ListParams

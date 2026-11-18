@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -162,6 +163,47 @@ func current(ctx context.Context, q querier, dropID, collection, id string) (cre
 	return createdBy, size, notFoundIfNoRows(err)
 }
 
+// mayChange decides whether by may update or delete a document that createdBy created: its creator
+// and an editor always, and anyone in a shared collection unless the document sits under a user's
+// own id, which stays that user's. The caller holds the document's row lock, and its statement
+// names createdBy again, so the row the decision was made for is the row that changes.
+func mayChange(ctx context.Context, q querier, dropID, collection, id, createdBy string, by store.Actor) (bool, error) {
+	if createdBy == by.UserID || by.Editor {
+		return true, nil
+	}
+	var shared, reserved bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM shared_collections WHERE drop_id = $1 AND collection = $2),
+		EXISTS (SELECT 1 FROM users WHERE id = $3 AND id <> $4)`, dropID, collection, id, by.UserID).Scan(&shared, &reserved)
+	return shared && !reserved, err
+}
+
+// SetShared writes or removes the collection's row in shared_collections, under the drop's usage
+// lock, which every document write holds before it reads the rule: a write that started before an
+// unshare has finished by the time the unshare answers, and one that starts after sees it.
+func (r *docs) SetShared(ctx context.Context, dropID, collection string, shared bool, by string, now time.Time) (bool, error) {
+	changed := false
+	err := r.write(ctx, func(q querier) error {
+		if _, _, err := lockUsage(ctx, q, dropID); err != nil {
+			return err
+		}
+		var res sql.Result
+		var err error
+		if shared {
+			res, err = q.ExecContext(ctx, `INSERT INTO shared_collections (drop_id, collection, shared_by, shared_at) VALUES ($1, $2, $3, $4)
+				ON CONFLICT (drop_id, collection) DO NOTHING`, dropID, collection, by, ms(now))
+		} else {
+			res, err = q.ExecContext(ctx, `DELETE FROM shared_collections WHERE drop_id = $1 AND collection = $2`, dropID, collection)
+		}
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		changed = n > 0
+		return err
+	})
+	return changed, err
+}
+
 // nullKeys is the top-level keys a patch removes: the ones whose value is JSON null. `||` alone would
 // keep them with a null value.
 func nullKeys(merge json.RawMessage) ([]string, error) {
@@ -202,13 +244,17 @@ func (r *docs) Patch(ctx context.Context, dropID, collection, id string, merge j
 		if err != nil {
 			return err
 		}
-		if createdBy != by.UserID && !by.Editor {
+		may, err := mayChange(ctx, q, dropID, collection, id, createdBy, by)
+		if err != nil {
+			return err
+		}
+		if !may {
 			return store.ErrForbidden
 		}
 		var newSize int64
 		out, err = scanDocAnd(q.QueryRowContext(ctx, `UPDATE docs SET data = (data - $4::text[]) || ($5::jsonb - $4::text[]), rev = nextval('docs_events_seq'), updated_by = $6, updated_at = $7
-			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $6 OR $8) RETURNING `+docCols+`, octet_length(data::text)`,
-			dropID, collection, id, keys, string(merge), by.UserID, ms(now), by.Editor), &newSize)
+			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND created_by = $8 AND $9 RETURNING `+docCols+`, octet_length(data::text)`,
+			dropID, collection, id, keys, string(merge), by.UserID, ms(now), createdBy, may), &newSize)
 		if err != nil {
 			return err
 		}
@@ -240,13 +286,17 @@ func (r *docs) Put(ctx context.Context, dropID, collection, id string, data json
 		if err != nil {
 			return err
 		}
-		if createdBy != by.UserID && !by.Editor {
+		may, err := mayChange(ctx, q, dropID, collection, id, createdBy, by)
+		if err != nil {
+			return err
+		}
+		if !may {
 			return store.ErrForbidden
 		}
 		var newSize int64
 		out, err = scanDocAnd(q.QueryRowContext(ctx, `UPDATE docs SET data = $4::jsonb, rev = nextval('docs_events_seq'), updated_by = $5, updated_at = $6
-			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $5 OR $7) RETURNING `+docCols+`, octet_length(data::text)`,
-			dropID, collection, id, string(data), by.UserID, ms(now), by.Editor), &newSize)
+			WHERE drop_id = $1 AND collection = $2 AND id = $3 AND created_by = $7 AND $8 RETURNING `+docCols+`, octet_length(data::text)`,
+			dropID, collection, id, string(data), by.UserID, ms(now), createdBy, may), &newSize)
 		if err != nil {
 			return err
 		}
@@ -270,10 +320,14 @@ func (r *docs) Delete(ctx context.Context, dropID, collection, id string, by sto
 		if err != nil {
 			return err
 		}
-		if createdBy != by.UserID && !by.Editor {
+		may, err := mayChange(ctx, q, dropID, collection, id, createdBy, by)
+		if err != nil {
+			return err
+		}
+		if !may {
 			return store.ErrForbidden
 		}
-		res, err := q.ExecContext(ctx, `DELETE FROM docs WHERE drop_id = $1 AND collection = $2 AND id = $3 AND (created_by = $4 OR $5)`, dropID, collection, id, by.UserID, by.Editor)
+		res, err := q.ExecContext(ctx, `DELETE FROM docs WHERE drop_id = $1 AND collection = $2 AND id = $3 AND created_by = $4 AND $5`, dropID, collection, id, createdBy, may)
 		if err != nil {
 			return err
 		}
@@ -296,7 +350,11 @@ func (r *docs) Usage(ctx context.Context, dropID string) (store.DocUsage, error)
 }
 
 func (r *docs) Collections(ctx context.Context, dropID string) ([]store.CollectionStat, error) {
-	rows, err := r.db.q.QueryContext(ctx, `SELECT collection, COUNT(*), COALESCE(SUM(octet_length(data::text)), 0) FROM docs WHERE drop_id = $1 GROUP BY collection ORDER BY collection`, dropID)
+	// A shared collection is listed with no documents too: its rule is there to be seen and undone.
+	rows, err := r.db.q.QueryContext(ctx, `SELECT COALESCE(d.collection, s.collection) AS name, COALESCE(d.docs, 0), COALESCE(d.bytes, 0), s.collection IS NOT NULL
+		FROM (SELECT collection, COUNT(*) AS docs, COALESCE(SUM(octet_length(data::text)), 0) AS bytes FROM docs WHERE drop_id = $1 GROUP BY collection) d
+		FULL OUTER JOIN (SELECT collection FROM shared_collections WHERE drop_id = $1) s ON s.collection = d.collection
+		ORDER BY name`, dropID)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +362,7 @@ func (r *docs) Collections(ctx context.Context, dropID string) ([]store.Collecti
 	var out []store.CollectionStat
 	for rows.Next() {
 		var c store.CollectionStat
-		if err := rows.Scan(&c.Name, &c.Docs, &c.Bytes); err != nil {
+		if err := rows.Scan(&c.Name, &c.Docs, &c.Bytes, &c.Shared); err != nil {
 			return nil, err
 		}
 		out = append(out, c)

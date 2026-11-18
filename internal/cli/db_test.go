@@ -29,7 +29,7 @@ func dbEnv(t *testing.T) (*clitest.Server, *tenv) {
 func TestDbListsCollections(t *testing.T) {
 	_, e := dbEnv(t)
 	require.Equal(t, ExitOK, e.run("db", "-d", "votes"), e.err.String())
-	require.Contains(t, e.out.String(), "COLLECTION  DOCS  BYTES\nballots     2     20\nrooms       1     10\n")
+	require.Contains(t, e.out.String(), "COLLECTION  DOCS  BYTES  SHARED\nballots     2     20     no\nrooms       1     10     no\n")
 	require.Contains(t, e.out.String(), "In all: 3 documents")
 }
 

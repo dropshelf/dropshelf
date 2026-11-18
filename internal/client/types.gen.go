@@ -81,6 +81,8 @@ type CollectionStat struct {
 	Docs  int   `json:"docs"`
 	// The collection.
 	Name string `json:"name"`
+	// Whether anyone who can open the drop may change and delete the collection's documents on the drop host, not only each document's creator. Set with shareCollection. A shared collection is listed even when it holds no document.
+	Shared bool `json:"shared"`
 }
 
 type Comment struct {

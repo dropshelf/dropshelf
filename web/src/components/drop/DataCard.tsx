@@ -36,6 +36,7 @@ export default function DataCard({ drop }: { drop: Drop }) {
                 <b className="block truncate font-mono text-label font-semibold">{c.name}</b>
                 <span className="block truncate text-xs text-muted-foreground">
                   {formatCount(c.docs, 'record')} · {bytes(c.bytes)}
+                  {c.shared ? ' · anyone can edit' : ''}
                 </span>
               </span>
               <a

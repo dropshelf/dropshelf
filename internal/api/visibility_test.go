@@ -122,6 +122,8 @@ var dropPathRoutes = []call{
 	{method: "POST", path: "/api/v1/drops/%s/db/" + gatedCollection + "/import", body: "{}", contentType: "application/x-ndjson"},
 	{method: "GET", path: "/api/v1/drops/%s/db/" + gatedCollection + "/docs"},
 	{method: "DELETE", path: "/api/v1/drops/%s/db/" + gatedCollection + "/docs", body: `{"ids":["a"]}`},
+	{method: "PUT", path: "/api/v1/drops/%s/db/" + gatedCollection + "/shared", contentType: "application/json"},
+	{method: "DELETE", path: "/api/v1/drops/%s/db/" + gatedCollection + "/shared"},
 	{method: "GET", path: "/api/v1/drops/%s/assets"},
 	{method: "DELETE", path: "/api/v1/drops/%s/assets/" + gatedCommentID},
 	{method: "GET", path: "/api/v1/drops/%s/queries"},

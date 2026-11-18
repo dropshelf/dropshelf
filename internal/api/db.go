@@ -27,6 +27,9 @@ type CollectionRepr struct {
 	Name  string `json:"name"`
 	Docs  int    `json:"docs"`
 	Bytes int64  `json:"bytes"`
+	// Shared is whether anyone who can open the drop may change and delete the collection's
+	// documents, not only their creator.
+	Shared bool `json:"shared"`
 }
 
 // dbDrop is editedDrop behind the switch and, when a collection is named, its check.
@@ -79,7 +82,7 @@ func (h *handlers) dropDB(w http.ResponseWriter, r *http.Request) {
 	}
 	out := DropDBRepr{Docs: usage.Docs, Bytes: usage.Bytes, Limits: lim, Collections: make([]CollectionRepr, 0, len(stats))}
 	for _, s := range stats {
-		out.Collections = append(out.Collections, CollectionRepr{Name: s.Name, Docs: s.Docs, Bytes: s.Bytes})
+		out.Collections = append(out.Collections, CollectionRepr{Name: s.Name, Docs: s.Docs, Bytes: s.Bytes, Shared: s.Shared})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -141,5 +144,35 @@ func (h *handlers) wipeCollection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.dropEvent(r, "drop.db.wipe", drop, drop.Slug, map[string]any{"collection": c, "docs": n})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// shareCollection and unshareCollection set who may change a collection's documents on the drop
+// host: anyone who can open the drop, or only each document's creator and the drop's editors. The
+// rule is the drop's editors' to set, never the page's, so a visitor cannot open up a collection.
+func (h *handlers) shareCollection(w http.ResponseWriter, r *http.Request) { h.setShared(w, r, true) }
+
+func (h *handlers) unshareCollection(w http.ResponseWriter, r *http.Request) {
+	h.setShared(w, r, false)
+}
+
+func (h *handlers) setShared(w http.ResponseWriter, r *http.Request, shared bool) {
+	drop, c, ok := h.dbDrop(w, r, true)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	changed, err := h.Store.Docs().SetShared(r.Context(), drop.ID, c, shared, p.UserID, h.Now().UTC())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if changed {
+		event := "drop.db.unshare"
+		if shared {
+			event = "drop.db.share"
+		}
+		h.dropEvent(r, event, drop, drop.Slug, map[string]any{"collection": c})
+	}
 	w.WriteHeader(http.StatusNoContent)
 }

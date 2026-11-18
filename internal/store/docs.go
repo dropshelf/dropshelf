@@ -22,7 +22,8 @@ type Doc struct {
 
 // Actor is who is writing: the principal's user id, and whether they may edit the drop (owner, editor
 // or admin), which the handler decides from access.CanEdit and the statement carries. Editor is what
-// lets them update or delete another member's document.
+// lets them update or delete another member's document. In a shared collection (SetShared) every
+// actor may, except under another user's own id.
 type Actor struct {
 	UserID string
 	Editor bool
@@ -61,6 +62,9 @@ type CollectionStat struct {
 	Name  string
 	Docs  int
 	Bytes int64
+	// Shared is whether anyone who can open the drop may change and delete the collection's
+	// documents, not only their creator.
+	Shared bool
 }
 
 type DocUsage struct {
@@ -163,6 +167,11 @@ type DocRepo interface {
 	Delete(ctx context.Context, dropID, collection, id string, by Actor) error
 	Collections(ctx context.Context, dropID string) ([]CollectionStat, error)
 	Usage(ctx context.Context, dropID string) (DocUsage, error)
+	// SetShared makes a collection shared, or takes that back, and reports whether it changed. In a
+	// shared collection anyone who can open the drop may update and delete a document, where
+	// otherwise only its creator and an editor may; a document under a user's own id stays that
+	// user's. The collection need not hold a document yet, and a wipe keeps the rule.
+	SetShared(ctx context.Context, dropID, collection string, shared bool, by string, now time.Time) (bool, error)
 	DeleteCollection(ctx context.Context, dropID, collection string) (int, error)
 	DeleteByDrop(ctx context.Context, dropID string) error
 	// Export calls fn for every document of the collection in ascending created_at, id.

@@ -70,6 +70,55 @@ func TestDropDBUsageExportAndWipe(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rr.Code, "a collection name is checked")
 }
 
+func TestShareACollection(t *testing.T) {
+	f := newFixture(t)
+	var buf bytes.Buffer
+	f.deps.Log = slog.New(slog.NewJSONHandler(&buf, nil))
+	f.h = New(f.deps)
+	f.deployDrop(t, "alice", "lunch")
+	f.seedDocs(t, "lunch", "votes", 2)
+	shared := func() map[string]bool {
+		t.Helper()
+		rr, body := f.do(t, call{method: "GET", path: "/api/v1/drops/lunch/db", user: "alice"})
+		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+		out := map[string]bool{}
+		for _, c := range body["collections"].([]any) {
+			m := c.(map[string]any)
+			out[m["name"].(string)] = m["shared"].(bool)
+		}
+		return out
+	}
+	require.Equal(t, map[string]bool{"votes": false}, shared(), "shared is always there, false by default")
+
+	rr, _ := f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/db/items/shared", user: "bob", contentType: "application/json"})
+	require.Equal(t, http.StatusForbidden, rr.Code, "a member who can only open the drop may not open up its data")
+	rr, _ = f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/db/_x/shared", user: "alice", contentType: "application/json"})
+	require.Equal(t, http.StatusBadRequest, rr.Code, "a collection name is checked")
+
+	rr, _ = f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/db/items/shared", user: "alice", contentType: "application/json"})
+	require.Equal(t, http.StatusNoContent, rr.Code, rr.Body.String())
+	rr, _ = f.do(t, call{method: "PUT", path: "/api/v1/drops/lunch/db/items/shared", user: "alice", contentType: "application/json"})
+	require.Equal(t, http.StatusNoContent, rr.Code, "again is fine")
+	require.Equal(t, map[string]bool{"items": true, "votes": false}, shared(), "a shared collection is listed before it holds a document")
+
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/lunch/db/items/shared", user: "admin"})
+	require.Equal(t, http.StatusNoContent, rr.Code, "an admin may take it back")
+	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/lunch/db/items/shared", user: "alice"})
+	require.Equal(t, http.StatusNoContent, rr.Code)
+	require.Equal(t, map[string]bool{"votes": false}, shared())
+
+	var events []string
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var rec map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &rec))
+		if e, _ := rec["event"].(string); strings.HasPrefix(e, "drop.db.") {
+			require.Equal(t, "items", rec["details"].(map[string]any)["collection"])
+			events = append(events, e)
+		}
+	}
+	require.Equal(t, []string{"drop.db.share", "drop.db.unshare"}, events, "each change is an event once; a repeat that changes nothing is none")
+}
+
 func TestDropDBRoutesAreOffWithTheSwitch(t *testing.T) {
 	f := newFixture(t)
 	f.deps.Instance.Platform.DB = PlatformDBRepr{Enabled: false}

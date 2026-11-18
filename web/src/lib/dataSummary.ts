@@ -9,9 +9,11 @@ type Limits = NonNullable<Instance['platform']['db']['limits']>
  * cap is the drop's own when the server sends one, the instance's otherwise.
  */
 export function savedSummary(d: DropDB, limits: Limits): string {
-  if (d.collections.length === 0) return 'Nothing saved yet'
+  // A collection anyone can edit is listed before it holds a record; the summary counts what is saved.
+  const saved = d.collections.filter((c) => c.docs > 0).length
+  if (saved === 0) return 'Nothing saved yet'
   const max = d.limits?.maxBytesPerDrop ?? limits.maxBytesPerDrop
-  return `${formatCount(d.collections.length, 'collection')} · ${formatCount(d.docs, 'record')} · ${bytes(d.bytes)} of ${bytes(max)}`
+  return `${formatCount(saved, 'collection')} · ${formatCount(d.docs, 'record')} · ${bytes(d.bytes)} of ${bytes(max)}`
 }
 
 /**

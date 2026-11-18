@@ -40,8 +40,12 @@ test('a row per collection with its records, Export, and Clear behind a confirma
 // The closed row's summary (design system 1.16.0): records, not documents, against the drop's own
 // byte cap when the server sends one (design 2026-10-04 section 14.1), the instance's otherwise.
 test('the summary counts collections and records against the byte cap, the drop\'s own when set', () => {
-  const d = { docs: 1204, bytes: 236_000, limits, collections: [{ name: 'pins', docs: 48, bytes: 12_000 }, { name: 'reactions', docs: 1156, bytes: 224_000 }] }
+  const d = { docs: 1204, bytes: 236_000, limits, collections: [{ name: 'pins', docs: 48, bytes: 12_000, shared: false }, { name: 'reactions', docs: 1156, bytes: 224_000, shared: false }] }
   expect(savedSummary(d, limits)).toBe('2 collections · 1,204 records · 236 kB of 67.1 MB')
   expect(savedSummary({ ...d, limits: { ...limits, maxBytesPerDrop: 2000000 } }, limits)).toMatch(/of 2 MB$/)
   expect(savedSummary({ ...d, collections: [] }, limits)).toBe('Nothing saved yet')
+  // A collection anyone can edit is listed while it is still empty, and is not counted as saved data.
+  const empty = { name: 'items', docs: 0, bytes: 0, shared: true }
+  expect(savedSummary({ ...d, collections: [...d.collections, empty] }, limits)).toMatch(/^2 collections · /)
+  expect(savedSummary({ ...d, docs: 0, bytes: 0, collections: [empty] }, limits)).toBe('Nothing saved yet')
 })

@@ -117,6 +117,92 @@ func testDocOwnership(t *testing.T, open Opener) {
 	require.False(t, created, "a manager replaces it")
 }
 
+// A shared collection lets anyone who can open the drop change and delete its documents, not only
+// their creator. A document under a member's own id stays that member's, and other collections of
+// the drop are untouched.
+func testDocSharedCollections(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, member, st := docDrop(t, s)
+	mine := store.Actor{UserID: member.ID}
+	other := store.Actor{UserID: owner.ID}
+	manager := store.Actor{UserID: owner.ID, Editor: true}
+	lim := store.DocLimits{MaxCollectionsPerDrop: 10, MaxDocsPerDrop: 100, MaxDocsPerMember: 100, MaxBytesPerDrop: 1 << 20, MaxDocBytes: 4096}
+	create := func(coll, id, data string) {
+		t.Helper()
+		_, err := s.Docs().Create(ctx, &store.Doc{DropID: st.ID, Collection: coll, ID: id, Data: raw(data), CreatedBy: member.ID, UpdatedBy: member.ID, CreatedAt: T, UpdatedAt: T}, mine, lim)
+		require.NoError(t, err)
+	}
+	create("items", "a", `{"text":"Tag the release"}`)
+	create("items", "b", `{"text":"Write the notes"}`)
+	create("items", "c", `{"text":"Tell the team"}`)
+	create("notes", "n", `{"text":"mine"}`)
+	create("items", member.ID, `{"seat":4}`)
+
+	_, err := s.Docs().Patch(ctx, st.ID, "items", "a", raw(`{"done":true}`), other, T, lim)
+	require.ErrorIs(t, err, store.ErrForbidden, "not shared yet")
+
+	changed, err := s.Docs().SetShared(ctx, st.ID, "items", true, owner.ID, T)
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = s.Docs().SetShared(ctx, st.ID, "items", true, owner.ID, T.Add(time.Hour))
+	require.NoError(t, err)
+	require.False(t, changed, "sharing it twice changes nothing")
+
+	p, err := s.Docs().Patch(ctx, st.ID, "items", "a", raw(`{"done":true}`), other, T.Add(time.Second), lim)
+	require.NoError(t, err, "another member updates it")
+	require.Equal(t, owner.ID, p.UpdatedBy, "and is the one recorded")
+	require.Equal(t, member.ID, p.CreatedBy)
+	_, created, err := s.Docs().Put(ctx, st.ID, "items", "b", raw(`{"text":"Write the release notes"}`), other, T, lim)
+	require.NoError(t, err, "replaces it")
+	require.False(t, created)
+	require.NoError(t, s.Docs().Delete(ctx, st.ID, "items", "c", other), "and deletes it")
+
+	_, err = s.Docs().Patch(ctx, st.ID, "notes", "n", raw(`{"x":1}`), other, T, lim)
+	require.ErrorIs(t, err, store.ErrForbidden, "another collection of the drop is not shared")
+
+	// A member's own id is still that member's, shared or not.
+	_, err = s.Docs().Patch(ctx, st.ID, "items", member.ID, raw(`{"seat":9}`), other, T, lim)
+	require.ErrorIs(t, err, store.ErrForbidden)
+	_, _, err = s.Docs().Put(ctx, st.ID, "items", member.ID, raw(`{"seat":9}`), other, T, lim)
+	require.ErrorIs(t, err, store.ErrForbidden)
+	require.ErrorIs(t, s.Docs().Delete(ctx, st.ID, "items", member.ID, other), store.ErrForbidden)
+	_, err = s.Docs().Patch(ctx, st.ID, "items", member.ID, raw(`{"seat":5}`), manager, T, lim)
+	require.NoError(t, err, "an editor still may")
+
+	// The listing says which collections are shared, one with no documents included.
+	_, err = s.Docs().SetShared(ctx, st.ID, "empty", true, owner.ID, T)
+	require.NoError(t, err)
+	stats, err := s.Docs().Collections(ctx, st.ID)
+	require.NoError(t, err)
+	got := map[string]store.CollectionStat{}
+	for _, c := range stats {
+		got[c.Name] = c
+	}
+	require.Len(t, stats, 3)
+	require.Equal(t, []string{"empty", "items", "notes"}, []string{stats[0].Name, stats[1].Name, stats[2].Name}, "by name")
+	require.True(t, got["empty"].Shared)
+	require.Zero(t, got["empty"].Docs)
+	require.True(t, got["items"].Shared)
+	require.Equal(t, 3, got["items"].Docs)
+	require.False(t, got["notes"].Shared)
+
+	// A wipe empties the collection and keeps its rule; unsharing restores the default.
+	_, err = s.Docs().DeleteCollection(ctx, st.ID, "items")
+	require.NoError(t, err)
+	create("items", "z", `{"text":"again"}`)
+	_, err = s.Docs().Patch(ctx, st.ID, "items", "z", raw(`{"done":true}`), other, T, lim)
+	require.NoError(t, err, "still shared after a wipe")
+	changed, err = s.Docs().SetShared(ctx, st.ID, "items", false, owner.ID, T)
+	require.NoError(t, err)
+	require.True(t, changed)
+	changed, err = s.Docs().SetShared(ctx, st.ID, "items", false, owner.ID, T)
+	require.NoError(t, err)
+	require.False(t, changed)
+	_, err = s.Docs().Patch(ctx, st.ID, "items", "z", raw(`{"done":false}`), other, T, lim)
+	require.ErrorIs(t, err, store.ErrForbidden, "the creator's again")
+}
+
 func testDocQuotas(t *testing.T, open Opener) {
 	s := openStore(t, open)
 	ctx := context.Background()

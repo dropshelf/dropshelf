@@ -278,3 +278,41 @@ func TestRealBrowserSignInApprovesOnTheConsentPage(t *testing.T) {
 	require.Equal(t, ExitOK, e.run("logout"), e.err.String())
 	require.Equal(t, ExitSignIn, e.run("whoami"))
 }
+
+// db share lets every member who can open the drop change a collection's documents on its page,
+// and --off gives them back to their creators.
+func TestRealDbShare(t *testing.T) {
+	s := newRealServer(t)
+	alice, bob := s.alice(), s.bob()
+	s.addDrop(alice, "lunch", map[string]string{"index.html": "<h1>Release</h1>"})
+	s.makePublic(alice, "lunch")
+	status, b := s.do(alice, "POST", s.dropURL("lunch")+"/_dropshelf/db/items", "application/json", []byte(`{"text":"Tag the release"}`))
+	require.Equal(t, http.StatusCreated, status, string(b))
+	var doc struct{ ID string }
+	require.NoError(t, json.Unmarshal(b, &doc))
+	tick := func() int {
+		t.Helper()
+		status, _ := s.do(bob, "PATCH", s.dropURL("lunch")+"/_dropshelf/db/items/"+doc.ID, "application/json", []byte(`{"done":true}`))
+		return status
+	}
+	require.Equal(t, http.StatusForbidden, tick(), "another member's document, by default")
+
+	e := newTEnv(t)
+	s.signIn(e, alice)
+	require.Equal(t, ExitOK, e.run("db", "share", "items", "-d", "lunch"), e.err.String())
+	require.Equal(t, "items is shared: anyone who can open lunch can change and delete its documents. A document under a member's own id stays theirs.\n", e.out.String())
+	require.Equal(t, http.StatusOK, tick(), "a shared collection")
+	require.Equal(t, ExitOK, e.run("db", "-d", "lunch"), e.err.String())
+	require.Regexp(t, `COLLECTION\s+DOCS\s+BYTES\s+SHARED\nitems\s+1\s+\d+\s+yes\n`, e.out.String())
+	require.Equal(t, ExitOK, e.run("db", "-d", "lunch", "--json"), e.err.String())
+	require.Contains(t, e.out.String(), `"shared": true`)
+
+	require.Equal(t, ExitOK, e.run("db", "share", "items", "--off", "-d", "lunch", "--json"), e.err.String())
+	require.JSONEq(t, `{"slug":"lunch","collection":"items","shared":false}`, e.out.String())
+	require.Equal(t, http.StatusForbidden, tick(), "the creator's again")
+
+	viewer := newTEnv(t)
+	s.signIn(viewer, bob)
+	require.NotEqual(t, ExitOK, viewer.run("db", "share", "items", "-d", "lunch"), "only the drop's editors set the rule")
+	require.Equal(t, ExitUsage, e.run("db", "share", "-d", "lunch"))
+}

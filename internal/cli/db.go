@@ -17,7 +17,7 @@ import (
 // dropshelf db (design 2026-11-11 section 7.7), over the routes of the data migration design.
 
 func init() {
-	commands["db"] = command{(*app).db, "a drop's documents: db [find|get|put|export|import|rm|wipe] ..."}
+	commands["db"] = command{(*app).db, "a drop's documents: db [find|get|put|export|import|rm|wipe|share] ..."}
 }
 
 const dbUsage = `dropshelf db                                  collections, counts, bytes and limits
@@ -29,7 +29,8 @@ dropshelf db export --all -o DIR              one DIR/<coll>.jsonl per collectio
 dropshelf db import <coll> FILE [--force] [--yes]
 dropshelf db import DIR [--force] [--yes]     each <coll>.jsonl, each atomic on its own
 dropshelf db rm <coll> <id>... | --from FILE [--force] --yes
-dropshelf db wipe <coll> --yes`
+dropshelf db wipe <coll> --yes
+dropshelf db share <coll> [--off]             anyone who can open the drop may change its documents`
 
 func (a *app) db(args []string) error {
 	sub, rest := a.subcommand(args)
@@ -51,6 +52,8 @@ func (a *app) db(args []string) error {
 		return a.dbRm(rest)
 	case "wipe":
 		return a.dbWipe(rest)
+	case "share":
+		return a.dbShare(rest)
 	}
 	return usage("unknown db command %q:\n%s", sub, dbUsage)
 }
@@ -80,13 +83,44 @@ func (a *app) dbUsage(args []string) error {
 	}
 	rows := [][]string{}
 	for _, col := range d.Collections {
-		rows = append(rows, []string{col.Name, fmt.Sprint(col.Docs), fmt.Sprint(col.Bytes)})
+		shared := "no"
+		if col.Shared {
+			shared = "yes"
+		}
+		rows = append(rows, []string{col.Name, fmt.Sprint(col.Docs), fmt.Sprint(col.Bytes), shared})
 	}
-	text := table([]string{"COLLECTION", "DOCS", "BYTES"}, rows) + fmt.Sprintf("In all: %d documents, %d bytes.\n", d.Docs, d.Bytes)
+	text := table([]string{"COLLECTION", "DOCS", "BYTES", "SHARED"}, rows) + fmt.Sprintf("In all: %d documents, %d bytes.\n", d.Docs, d.Bytes)
 	if d.Limits.MaxDocsPerDrop > 0 {
 		text += fmt.Sprintf("Limits: %d documents, %d bytes per drop.\n", d.Limits.MaxDocsPerDrop, d.Limits.MaxBytesPerDrop)
 	}
 	return a.out(d, text)
+}
+
+// dbShare shares a collection: anyone who can open the drop may then change and delete its
+// documents on the drop's page, where by default only a document's creator and the drop's editors
+// may. --off takes it back.
+func (a *app) dbShare(args []string) error {
+	fs := a.flags("db share")
+	off := fs.Bool("off", false, "stop sharing it: only a document's creator and the drop's editors may change it")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 {
+		return usage("db share takes a collection: dropshelf db share checklist")
+	}
+	c, slug, err := a.dbClient()
+	if err != nil {
+		return err
+	}
+	if err := c.SetShared(a.ctx, slug, pos[0], !*off); err != nil {
+		return err
+	}
+	text := fmt.Sprintf("%s is shared: anyone who can open %s can change and delete its documents. A document under a member's own id stays theirs.", pos[0], slug)
+	if *off {
+		text = fmt.Sprintf("%s is no longer shared: only a document's creator, and the owner, editors and admins of %s, can change or delete it.", pos[0], slug)
+	}
+	return a.out(map[string]any{"slug": slug, "collection": pos[0], "shared": !*off}, text)
 }
 
 // whereOps maps the CLI's operators to the API's, longest first.
