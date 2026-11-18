@@ -178,6 +178,10 @@ await dropshelf.assets.delete(f.id);
 const { assets } = await dropshelf.limits();        // { maxFileBytes, maxBytes, usedBytes }
 ```
 
+- `onProgress` is called with the fraction sent so far, from 0 to 1.
+- Keep an asset's `id` in a document, never its URL, and build the address when you show it:
+  `img.src = dropshelf.assets.url(doc.photo)` answers `/_dropshelf/assets/<id>`. Any member can
+  write any string into a document, so a stored URL could point outside the drop.
 - The body is the file itself. An asset is at most `maxFileBytes` and the drop holds at most `maxBytes`
   in all. Read both from `dropshelf.limits()`, which answers this drop's limits, rather than assuming
   them. A full drop is a 507, too large a file a 413, too many uploads a 429,
