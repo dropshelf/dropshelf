@@ -108,6 +108,10 @@ afterwards, and tell the person what you added or deleted.
   page needs everyone to change the same documents (a shared checklist, a board), run
   `dropshelf db share <collection>` before you publish it: then anyone who can open the drop can
   change and delete that collection's documents, and the page shows its edit controls to everyone.
+  On a new drop, where a first push goes live at once, the order is
+  `dropshelf push --draft --type site --slug <slug>`, then `dropshelf db share <collection>`, then
+  `dropshelf publish`. A collection with one document per member, under the member's own id, needs
+  no sharing.
   `dropshelf db` shows which collections are shared, and `--off` takes it back. Tell the person you
   shared it.
 - `dropshelf assets` lists what visitors uploaded; `dropshelf assets pull -o <folder>` downloads them.
