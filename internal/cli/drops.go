@@ -81,11 +81,15 @@ func (a *app) slugArg(pos []string) (string, error) {
 	return slug, err
 }
 
-// behindLive is what versions says of a draft that publish would refuse: it was started from a
-// version that is no longer the live one. behindLiveNote says what to do about it.
+// What versions says of a draft that publish would refuse, and what to do about it. A draft the
+// live version was built on, a first try that a later push from the same line replaced, needs
+// nothing. Any other was started from a version that is no longer live: someone published in
+// between, and its changes are not in what is live.
 const (
-	behindLive     = "no, behind live"
-	behindLiveNote = "A draft behind live was started from a version that is no longer the live one. To publish its changes, run dropshelf pull in its folder, then push again; dropshelf publish <version> --force replaces what is live with it."
+	replacedDraft     = "no, replaced"
+	replacedDraftNote = "A replaced draft is one the live version was built on, so live already holds its changes: leave it, old drafts are pruned."
+	behindLive        = "no, behind live"
+	behindLiveNote    = "A draft behind live was started from a version that is no longer the live one. To publish its changes, run dropshelf pull in its folder, then push again; dropshelf publish <version> --force replaces what is live with it."
 )
 
 func (a *app) get(args []string) error {
@@ -137,7 +141,21 @@ func (a *app) versions(args []string) error {
 		return err
 	}
 	rows := [][]string{}
-	behind := false
+	behind, replaced := false, false
+	// underLive is the versions the live one was built on, by following each version's base.
+	underLive := map[string]bool{}
+	byID := map[string]*client.Version{}
+	var at *client.Version
+	for i := range vs {
+		byID[vs[i].ID] = &vs[i]
+		if vs[i].Live {
+			at = &vs[i]
+		}
+	}
+	for at != nil && at.Base != nil && !underLive[*at.Base] {
+		underLive[*at.Base] = true
+		at = byID[*at.Base]
+	}
 	for i := range vs {
 		v := &vs[i]
 		can := "-"
@@ -146,6 +164,9 @@ func (a *app) versions(args []string) error {
 			can = "live"
 		case client.Val(v.Publishable):
 			can = "yes"
+		case v.Status == "ready" && underLive[v.ID]:
+			can = replacedDraft
+			replaced = true
 		case v.Status == "ready":
 			can = behindLive
 			behind = true
@@ -156,6 +177,9 @@ func (a *app) versions(args []string) error {
 		vs = []client.Version{}
 	}
 	text := table([]string{"VERSION", "STATUS", "BY", "AGE", "PUBLISHABLE", "NOTE"}, rows)
+	if replaced {
+		text += replacedDraftNote + "\n"
+	}
 	if behind {
 		text += behindLiveNote + "\n"
 	}

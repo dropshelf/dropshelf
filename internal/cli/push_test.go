@@ -437,22 +437,39 @@ func TestAFirstPushSaysWhoCanOpenTheDrop(t *testing.T) {
 	require.Regexp(t, `It is (Public|Restricted|Private): .* dropshelf share changes that\.`, byDefault.out.String(), "the instance's default is said too")
 }
 
-// versions says why a draft cannot be published as it is, and what to do, where it once said only
-// "pull first".
-func TestVersionsExplainsADraftBehindLive(t *testing.T) {
+// versions says why a draft cannot be published as it is, and what to do. A draft the live version
+// was built on needs nothing; one whose changes are not in what is live needs a pull.
+func TestVersionsExplainsADraftThatCannotBePublished(t *testing.T) {
 	s := newRealServer(t)
 	s.addDrop(s.alice(), "lunch", map[string]string{"index.html": "one"})
 	e := newTEnv(t)
 	s.signIn(e, s.alice())
 	require.Equal(t, ExitOK, e.run("link", "lunch"), e.err.String())
 	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
-	require.NotContains(t, e.out.String(), "behind live", "nothing to explain while every version is publishable")
+	require.NotContains(t, e.out.String(), "draft", "nothing to explain while every version is publishable")
+
+	// v2 is a draft, and v3 from the same folder is built on it and goes live: v2 is replaced.
 	realFiles(t, e.dir, map[string]string{"index.html": "two"})
 	require.Equal(t, ExitOK, e.run("push", "--note", "Two"), e.err.String())
 	realFiles(t, e.dir, map[string]string{"index.html": "three"})
 	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Three"), e.err.String())
 	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
-	require.Regexp(t, `v2\s+draft\s+.*no, behind live\s+Two`, e.out.String())
-	require.Contains(t, e.out.String(), "A draft behind live was started from a version that is no longer the live one.")
+	require.Regexp(t, `v2\s+draft\s+.*no, replaced\s+Two`, e.out.String())
+	require.Contains(t, e.out.String(), "A replaced draft is one the live version was built on, so live already holds its changes")
+	require.NotContains(t, e.out.String(), "behind live")
 	require.NotContains(t, e.out.String(), "pull first")
+
+	// This folder pushes v4 as a draft. Another folder, on v3, publishes v5: v4 is numbered below
+	// the live version and its changes are not in it, so it is behind live, not replaced.
+	realFiles(t, e.dir, map[string]string{"index.html": "four"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Four"), e.err.String())
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	require.Equal(t, ExitOK, other.run("checkout", "-d", "lunch", "3"), other.err.String())
+	realFiles(t, other.dir, map[string]string{"about.html": "about"})
+	require.Equal(t, ExitOK, other.run("push", "--publish", "--note", "About"), other.err.String())
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.Regexp(t, `v4\s+draft\s+.*no, behind live\s+Four`, e.out.String())
+	require.Regexp(t, `v2\s+draft\s+.*no, replaced\s+Two`, e.out.String(), "v2 is still under the live line")
+	require.Contains(t, e.out.String(), "A draft behind live was started from a version that is no longer the live one.")
 }
