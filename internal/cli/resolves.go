@@ -83,28 +83,68 @@ func (a *app) pending() []pendingResolve {
 }
 
 // addPending records numbers a deploy of slug will resolve when it, or a later version from the
-// folder, goes live. A number already pending for the drop stays in its first record, so it is
-// answered once.
+// folder, goes live. A number is pending once, so it is answered once. A push that names a pending
+// number again with a note takes the number over: it keeps the versions that already held its fix
+// and is answered with the later note. Named again without a note, it stays as it was. Numbers are
+// never merged into one record across sources, so no number rides with a version that came before
+// its own fix: each record that gives numbers up gets a successor of its own, and numbers new to
+// the folder get a record that starts at this deploy.
 func (a *app) addPending(slug string, numbers []int, deploy, note string) error {
 	p := a.pending()
-	already := map[int]bool{}
+	named := map[int]bool{}
+	for _, n := range numbers {
+		named[n] = true
+	}
+	takeOver := strings.TrimSpace(note) != ""
+	pendingNow := map[int]bool{}
+	var keep, taken []pendingResolve
 	for _, r := range p {
-		if r.Slug == slug {
-			for _, n := range r.Numbers {
-				already[n] = true
+		if r.Slug != slug {
+			keep = append(keep, r)
+			continue
+		}
+		succ := pendingResolve{Slug: slug, Deploys: append([]string(nil), r.Deploys...), Note: note}
+		var rest, restReplied []int
+		for _, n := range r.Numbers {
+			pendingNow[n] = true
+			if named[n] && takeOver {
+				succ.Numbers = append(succ.Numbers, n)
+			} else {
+				rest = append(rest, n)
 			}
 		}
-	}
-	var fresh []int
-	for _, n := range numbers {
-		if !already[n] {
-			fresh = append(fresh, n)
+		for _, n := range r.Replied {
+			if named[n] && takeOver {
+				succ.Replied = append(succ.Replied, n)
+			} else {
+				restReplied = append(restReplied, n)
+			}
+		}
+		if len(rest) > 0 {
+			r.Numbers, r.Replied = rest, restReplied
+			keep = append(keep, r)
+		}
+		if len(succ.Numbers) > 0 {
+			if !contains(succ.Deploys, deploy) {
+				succ.Deploys = append(succ.Deploys, deploy)
+			}
+			taken = append(taken, succ)
 		}
 	}
-	if len(fresh) == 0 {
+	fresh := pendingResolve{Slug: slug, Deploys: []string{deploy}, Note: note}
+	for _, n := range numbers {
+		if !pendingNow[n] {
+			fresh.Numbers = append(fresh.Numbers, n)
+		}
+	}
+	if len(taken) == 0 && len(fresh.Numbers) == 0 {
 		return nil
 	}
-	return writePending(a.env.Dir, append(p, pendingResolve{Slug: slug, Numbers: fresh, Deploys: []string{deploy}, Note: note}))
+	keep = append(keep, taken...)
+	if len(fresh.Numbers) > 0 {
+		keep = append(keep, fresh)
+	}
+	return writePending(a.env.Dir, keep)
 }
 
 // carryPending adds a version the folder just pushed to every pending record: it holds everything

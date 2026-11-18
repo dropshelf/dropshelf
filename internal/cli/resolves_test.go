@@ -177,6 +177,51 @@ func TestNudgeOnPushAndStatus(t *testing.T) {
 	require.NotContains(t, e.out.String(), "open change request")
 }
 
+// A comment named again by a later push is answered with that push's note, the last word on what
+// fixed it; one the later push does not name keeps the note it was given.
+func TestTheAnswerCarriesTheLastNoteThatNamedTheComment(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title, and the date", "--resolve", "1,2"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=bigger>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Title twice as large", "--resolve", "1"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v3: Title twice as large"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v3: Bigger title, and the date"}, repliesTo(t, s, 2))
+}
+
+// A comment a later push names for the first time rides with that push's version and the ones after
+// it, never with an earlier draft that another comment was pending on: publishing the earlier draft
+// answers only what it fixed.
+func TestALaterCommentDoesNotRideWithAnEarlierDraft(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title and the date", "--resolve", "1,2"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "2"), e.err.String())
+	require.Equal(t, []int{2}, openNumbers(t, s), "v2 holds the title's fix, not the date's")
+	require.Len(t, repliesTo(t, s, 1), 1)
+	require.Empty(t, repliesTo(t, s, 2))
+	require.Equal(t, ExitOK, e.run("publish", "3", "--force"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v3: Bigger title and the date"}, repliesTo(t, s, 2))
+	require.Len(t, repliesTo(t, s, 1), 1, "answered once")
+}
+
+// Named again without a note, a pending comment keeps the note it has.
+func TestNamingAPendingCommentWithoutANoteKeepsItsNote(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Bigger title", "--resolve", "1"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=bigger>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--resolve", "1,2"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Equal(t, []string{"Fixed in v3: Bigger title"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v3."}, repliesTo(t, s, 2))
+}
+
 // publish --resolve: the draft, preview, publish path answers what the draft fixed.
 
 func TestPublishResolve(t *testing.T) {
