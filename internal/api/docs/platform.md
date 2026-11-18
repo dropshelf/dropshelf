@@ -63,6 +63,11 @@ await votes.delete(id);
 - Documents are JSON objects. The server sets `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`
   and `updatedAt`; a body naming them is a 400. Collections match `[a-z0-9][a-z0-9_-]{0,63}`, ids
   `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`; neither starts with `_`.
+- `create(data, { id })` creates the document under an id you choose, a 409 when it exists. It is
+  how to put a deleted document back under its old id.
+- One document per member, `put(me.id, ...)`, holds only if the page counts it that way: any member
+  can also `create` other documents in the collection. Tally the documents whose `id` equals their
+  `createdBy`, and ignore the rest.
 - The data belongs to the drop, not to a deploy: a redeploy or a publish keeps it.
 - Anyone who can open the drop can read and create. Only a document's creator, the drop's owner, an
   editor or an admin can update or delete it: `me.canEdit` is true for the last three. Reads follow
@@ -73,7 +78,7 @@ await votes.delete(id);
   can `patch`, `put` and `delete` its documents, and `updatedBy` says who did. A document under a
   member's own id stays that member's. A page cannot share a collection itself and cannot ask
   whether one is shared, so share it before the page needs it, and have that page show its edit
-  controls to every visitor. A backup taken with `dropshelf db export` holds the documents, not
+  controls to every visitor. A collection of per-member documents needs no sharing. A backup taken with `dropshelf db export` holds the documents, not
   the sharing: share the collection again after restoring into a new drop.
 - Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
   or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.
@@ -163,6 +168,12 @@ const stop = votes.sync({ where: [['place', 'eq', 'Taco Truck']], onChange: item
 // The lower-level stream, for a page that keeps its own state.
 const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelete: id => remove(id), onReset });
 ```
+
+`sync` and `subscribe` both take `onError(err)`. An error whose `err.reason` is `'unauthenticated'`
+(the visitor's sign-in ended) or `'refused'` (the drop is gone, or closed to them) means the stream
+has stopped for good. Any other error is one failed connection, and the stream connects again on its
+own. `sync` calls `onChange` when something changed, not when the stream reconnects, so clear an
+error banner from `subscribe`'s `onReady`, which runs every time the stream is connected.
 
 `sync` is the right call for a tally, a board or a dashboard: it lists, applies live changes by
 `rev`, and starts over on a `reset`. It loads every document that matches, 200 at a time, and takes

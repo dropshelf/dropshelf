@@ -1,6 +1,6 @@
 # Sites
 
-A site is a static website: an `index.html` at the top of a folder and the files it uses, served at the drop's own address under the instance's domain. Only signed-in members of the organisation can open it. A site may use the platform (who the visitor is, stored documents, uploaded assets, company data); the platform guide, `/docs/platform.md`, says how.
+A site is a static website: an `index.html` at the top of a folder and the files it uses, served at the drop's own address under the instance's domain. Only signed-in members of the organisation can open it, and its visibility says which of them: a Public drop is open to every member, never to the internet. A site may use the platform (who the visitor is, stored documents, uploaded assets, company data); the platform guide, `/docs/platform.md`, says how.
 
 <!-- instance -->
 Check `GET /api/v1/instance` for this instance's limits: `limits` for a version's size and `deploy` for how many versions are kept.
