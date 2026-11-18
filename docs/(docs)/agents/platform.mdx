@@ -177,9 +177,12 @@ then see the new photo through the document. To show it, build the address from 
 `dropshelf.assets.url(id)`. Do not store the URL itself: any member can write any string into a
 document, so a stored URL could point outside the drop. `onProgress` is called with the fraction
 sent so far, from 0 to 1. To store an asset under another name than the file's, pass
-`{ name }` to `upload`. `upload` checks
-the drop's limits first, so a file that is too large is refused before it is sent.
-`dropshelf.limits()` answers those limits for the page to show.
+`{ name }` to `upload`. `upload` checks the drop's limits first, so a file that is too large is
+refused before it is sent. `dropshelf.limits()` answers those limits for the page to show.
+
+An asset and the document that names it are separate. After an upload, create the document at once,
+and delete the asset if that fails. To remove one, delete the document first and the asset second, so
+a failure between the two leaves an unused asset, not a broken picture.
 
 Images, audio and video open in the page. Every other file, SVG, HTML and PDF included, downloads
 when opened in a tab.
