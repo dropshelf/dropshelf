@@ -50,6 +50,10 @@ func (a *app) assets(args []string) error {
 		list = []client.DropAsset{}
 	}
 	text := table([]string{"ID", "NAME", "TYPE", "SIZE", "BY", "AGE"}, rows)
+	if len(list) == 0 {
+		// A header over nothing reads as a listing that failed.
+		text = "No assets on " + slug + ".\n"
+	}
 	if usage != nil {
 		text += fmt.Sprintf("Using %d of %d bytes; one asset may be at most %d bytes.\n", usage.UsedBytes, usage.MaxBytes, usage.MaxFileBytes)
 	}

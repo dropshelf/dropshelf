@@ -34,6 +34,20 @@ func TestAssetsListsWithUsage(t *testing.T) {
 	require.Contains(t, e.out.String(), "Using 16 of 1048576 bytes")
 }
 
+// A drop with no assets says so, where a header over no rows reads as a listing that failed.
+func TestAssetsSaysWhenThereAreNone(t *testing.T) {
+	s := clitest.New(t)
+	s.LocalHosts = true
+	s.AddDrop("bare", clitest.Alice, map[string]string{"index.html": "x"})
+	e := newTEnv(t)
+	e.signedIn(s)
+	require.Equal(t, ExitOK, e.run("assets", "-d", "bare"), e.err.String())
+	require.True(t, strings.HasPrefix(e.out.String(), "No assets on bare.\n"), e.out.String())
+	require.NotContains(t, e.out.String(), "NAME")
+	require.Equal(t, ExitOK, e.run("assets", "-d", "bare", "--json"), e.err.String())
+	require.Contains(t, e.out.String(), `"items": []`)
+}
+
 func TestAssetsGetSendsTheTokenToTheDropHost(t *testing.T) {
 	s, e := assetsEnv(t)
 	require.Equal(t, ExitOK, e.run("assets", "get", "A1", "-d", "board"), e.err.String())
