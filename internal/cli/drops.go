@@ -81,6 +81,13 @@ func (a *app) slugArg(pos []string) (string, error) {
 	return slug, err
 }
 
+// behindLive is what versions says of a draft that publish would refuse: it was started from a
+// version that is no longer the live one. behindLiveNote says what to do about it.
+const (
+	behindLive     = "no, behind live"
+	behindLiveNote = "A draft behind live was started from a version that is no longer the live one. To publish its changes, run dropshelf pull in its folder, then push again; dropshelf publish <version> --force replaces what is live with it."
+)
+
 func (a *app) get(args []string) error {
 	fs := a.flags("get")
 	pos, err := parse(fs, args)
@@ -130,6 +137,7 @@ func (a *app) versions(args []string) error {
 		return err
 	}
 	rows := [][]string{}
+	behind := false
 	for i := range vs {
 		v := &vs[i]
 		can := "-"
@@ -139,14 +147,19 @@ func (a *app) versions(args []string) error {
 		case client.Val(v.Publishable):
 			can = "yes"
 		case v.Status == "ready":
-			can = "pull first"
+			can = behindLive
+			behind = true
 		}
 		rows = append(rows, []string{fmt.Sprintf("v%d", v.Version), versionWord(v), v.CreatedBy.Display(), ago(a.env.Now(), v.CreatedAt), can, client.Val(v.Note)})
 	}
 	if vs == nil {
 		vs = []client.Version{}
 	}
-	return a.out(vs, table([]string{"VERSION", "STATUS", "BY", "AGE", "PUBLISHABLE", "NOTE"}, rows))
+	text := table([]string{"VERSION", "STATUS", "BY", "AGE", "PUBLISHABLE", "NOTE"}, rows)
+	if behind {
+		text += behindLiveNote + "\n"
+	}
+	return a.out(vs, text)
 }
 
 // versionFlag resolves --version, or the live version when it is empty.

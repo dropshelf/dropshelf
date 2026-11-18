@@ -436,3 +436,23 @@ func TestAFirstPushSaysWhoCanOpenTheDrop(t *testing.T) {
 	require.Equal(t, ExitOK, byDefault.run("push", "--type", "site", "--slug", "plain", "--note", "One"), byDefault.err.String())
 	require.Regexp(t, `It is (Public|Restricted|Private): .* dropshelf share changes that\.`, byDefault.out.String(), "the instance's default is said too")
 }
+
+// versions says why a draft cannot be published as it is, and what to do, where it once said only
+// "pull first".
+func TestVersionsExplainsADraftBehindLive(t *testing.T) {
+	s := newRealServer(t)
+	s.addDrop(s.alice(), "lunch", map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	require.Equal(t, ExitOK, e.run("link", "lunch"), e.err.String())
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.NotContains(t, e.out.String(), "behind live", "nothing to explain while every version is publishable")
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Two"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "three"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Three"), e.err.String())
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.Regexp(t, `v2\s+draft\s+.*no, behind live\s+Two`, e.out.String())
+	require.Contains(t, e.out.String(), "A draft behind live was started from a version that is no longer the live one.")
+	require.NotContains(t, e.out.String(), "pull first")
+}
