@@ -95,7 +95,9 @@ conversation.
 ## A drop's data
 
 A version is a set of files. Pushing, pulling and publishing never touch the drop's documents or
-uploaded assets, and a draft's preview uses the live data.
+uploaded assets, and a draft's preview uses the live data: a vote, an upload or a delete you make
+while testing a preview changes what visitors see. Test with entries marked as tests, remove them
+afterwards, and tell the person what you added or deleted.
 
 - `dropshelf db` reads and changes the drop's documents: `dropshelf db find <collection>`,
   `dropshelf db get <collection> <id>`, `dropshelf db export --all -o <folder>`.

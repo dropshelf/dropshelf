@@ -393,3 +393,18 @@ func TestPushToAnotherDropThanTheLinkIsRefused(t *testing.T) {
 	require.Len(t, s.Plans(), plans, "nothing was planned")
 	require.Equal(t, ExitOK, e.run("push", "-d", "site"), e.err.String())
 }
+
+// A draft's preview serves the draft's files over the drop's live data, and the push says so.
+func TestADraftPushSaysThePreviewWritesLiveData(t *testing.T) {
+	s := newRealServer(t)
+	s.addDrop(s.alice(), "lunch", map[string]string{"index.html": "one"})
+	e := newTEnv(t)
+	s.signIn(e, s.alice())
+	require.Equal(t, ExitOK, e.run("link", "lunch"), e.err.String())
+	realFiles(t, e.dir, map[string]string{"index.html": "two"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Two"), e.err.String())
+	require.Contains(t, e.out.String(), "The preview reads and writes the drop's live data: what you save or delete there, visitors see.")
+	realFiles(t, e.dir, map[string]string{"index.html": "three"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Three"), e.err.String())
+	require.NotContains(t, e.out.String(), "live data", "a push that goes live has no preview to warn about")
+}

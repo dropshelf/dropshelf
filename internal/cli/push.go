@@ -312,6 +312,9 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		text += "; preview at " + preview
 	}
 	text += ". dropshelf publish makes it live."
+	if preview != "" {
+		text += "\n" + previewWritesLive
+	}
 	if len(resolve) > 0 {
 		out["willResolve"] = resolve
 		text += "\n" + drafted(resolve, final.Version)
@@ -321,6 +324,10 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 }
 
 // newDropFields fills in what a first push needs to create the drop.
+// previewWritesLive is what a draft push says about its preview: the files are the draft's, the
+// documents and assets are the drop's one live set.
+const previewWritesLive = "The preview reads and writes the drop's live data: what you save or delete there, visitors see."
+
 func (a *app) newDropFields(body *client.Plan, o pushOpts) error {
 	typ := o.typ
 	if typ == "" {
