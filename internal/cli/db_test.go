@@ -173,6 +173,22 @@ func TestDbFindLimitPagesPast200(t *testing.T) {
 	require.Equal(t, 2, pages)
 }
 
+// An empty answer is said on stderr, so it is not mistaken for a failure and stdout stays JSON Lines.
+func TestDbFindSaysWhenNothingMatches(t *testing.T) {
+	s, e := dbEnv(t)
+	s.SetDocs("votes", "ballots", clitest.Doc{"id": "a", "rev": int64(1), "place": "Pho"})
+	require.Equal(t, ExitOK, e.run("db", "find", "empty", "-d", "votes"), e.err.String())
+	require.Empty(t, e.out.String())
+	require.Equal(t, "No documents in empty.\n", e.err.String())
+	require.Equal(t, ExitOK, e.run("db", "find", "empty", "--where", "place==Tacos", "-d", "votes"), e.err.String())
+	require.Equal(t, "No documents in empty match.\n", e.err.String())
+	require.Equal(t, ExitOK, e.run("db", "find", "empty", "-d", "votes", "--json"), e.err.String())
+	require.Equal(t, "[]\n", e.out.String())
+	require.Empty(t, e.err.String(), "--json answers an empty list and no note")
+	require.Equal(t, ExitOK, e.run("db", "find", "ballots", "-d", "votes"), e.err.String())
+	require.Empty(t, e.err.String())
+}
+
 // The usage names --yes for db rm, which deletes nothing without it.
 func TestDbUsageNamesYesForRm(t *testing.T) {
 	e := newTEnv(t)

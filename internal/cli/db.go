@@ -176,6 +176,14 @@ func (a *app) dbFind(args []string) error {
 		}
 		cursor = *p.NextCursor
 	}
+	if len(docs) == 0 && !a.json {
+		// On stderr: stdout stays JSON Lines, and silence is not mistaken for a failure.
+		if len(w) > 0 {
+			a.note("No documents in %s match.", pos[0])
+		} else {
+			a.note("No documents in %s.", pos[0])
+		}
+	}
 	return a.printDocs(docs)
 }
 
