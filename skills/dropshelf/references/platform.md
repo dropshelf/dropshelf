@@ -171,6 +171,30 @@ no `limit`: narrow a large collection with `where`. For a long list shown a page
 server-sent-events connection per synced collection; keep the number small, since a browser allows
 about six connections per host on HTTP/1.1.
 
+```js
+// A long list, a page at a time: list reads the pages, subscribe brings what changes meanwhile.
+const photos = dropshelf.db.collection('photos');
+const shown = new Map();                     // id -> document
+let next = null;                             // the cursor of the next older page
+const keep = (d) => { const have = shown.get(d.id); if (!have || have.rev < d.rev) shown.set(d.id, d); };
+async function more() {
+  const page = await photos.list({ orderBy: 'createdAt', order: 'desc', limit: 30, after: next });
+  page.items.forEach(keep);
+  next = page.next;                          // null on the last page: hide "Load more"
+  render([...shown.values()]);
+}
+const stop = photos.subscribe({
+  onChange: (d) => { keep(d); render([...shown.values()]); },               // created or changed
+  onDelete: (id) => { shown.delete(id); render([...shown.values()]); },
+  onReset: () => { shown.clear(); next = null; more(); },                   // start again from the first page
+});
+await more();
+```
+
+`render` sorts what it is given, since a change can arrive for any document. A cursor is a place in
+the order, so it stays good while documents are added and deleted; pass it back with the same
+`where`, `orderBy` and `order`. Documents with the same `createdAt` are ordered by `id`.
+
 An import, a delete of several documents or a wipe from outside the page, which is how
 `dropshelf db put`, `import`, `rm` and `wipe` write, reaches open pages as one `reset` rather than
 a change per document. `sync` then lists again after a random pause of up to 10 seconds, so a write
