@@ -1,5 +1,5 @@
 import type { Drop } from '../api/types'
-import { expiryOf } from './expiry'
+import { timeBadge } from './expiry'
 
 export type SortKey = 'updated' | 'name' | 'expires' | 'likes' | 'attention'
 
@@ -20,16 +20,31 @@ export function sortLabel(key: SortKey): string {
 }
 
 /**
- * needRank is the attention order of the Status header: what needs the reader (not published) first, then
- * what is about to go offline, then the rest of their own, then colleagues' drops, which need nothing
- * from them.
+ * needRank is the Status header's order: a drop whose Status cell says something first (the reader's own
+ * draft on any drop, or on their own drops Not published or time running out), then the rest. Within
+ * each, the drop that goes offline soonest comes first, as on Expiring soon.
  */
-export function needRank(drop: Drop, meId: string, now: Date = new Date()): 0 | 1 | 2 | 3 {
-  if (drop.owner.id !== meId) return 3
-  if (drop.currentDeploy === null) return 0
-  const level = expiryOf(drop, now).level
-  return level === 'warning' || level === 'danger' || level === 'expired' ? 1 : 2
+export function needRank(drop: Drop, meId: string, now: Date = new Date()): 0 | 1 {
+  if (drop.waitingVersion) return 0
+  if (drop.owner.id !== meId) return 1
+  return drop.currentDeploy === null || timeBadge(drop, now) !== null ? 0 : 1
 }
+
+/**
+ * NATURAL is each sort's own direction before a second click reverses it: newest, most liked and the
+ * attention order first, A to Z and the soonest end first. The headers draw it, so the arrow says what
+ * the list shows: down for descending (newest first), up for ascending (A to Z).
+ */
+export const NATURAL: Record<SortKey, 'ascending' | 'descending'> = { updated: 'descending', likes: 'descending', name: 'ascending', expires: 'ascending', attention: 'ascending' }
+
+/** direction is how a sort, reversed or not, actually orders the list. */
+export function direction(key: SortKey, desc: boolean): 'ascending' | 'descending' {
+  const n = NATURAL[key]
+  return desc ? (n === 'ascending' ? 'descending' : 'ascending') : n
+}
+
+/** nameOf is what the Name column shows and sorts by: the drop's name, else its slug. */
+const nameOf = (d: Drop) => d.name || d.slug
 
 const far = Number.POSITIVE_INFINITY
 
@@ -52,7 +67,7 @@ function sorted(drops: Drop[], key: SortKey, meId: string, now: Date): Drop[] {
     case 'updated':
       return out.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime() || a.slug.localeCompare(b.slug))
     case 'name':
-      return out.sort((a, b) => a.slug.localeCompare(b.slug))
+      return out.sort((a, b) => nameOf(a).localeCompare(nameOf(b)) || a.slug.localeCompare(b.slug))
     case 'expires':
       return out.sort((a, b) => msLeft(a, now) - msLeft(b, now) || a.slug.localeCompare(b.slug))
     case 'likes':

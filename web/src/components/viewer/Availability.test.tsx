@@ -29,7 +29,7 @@ function server(status = 200) {
   return calls
 }
 
-const group = () => screen.getByRole('radiogroup', { name: 'Online availability' })
+const group = () => screen.getByRole('radiogroup', { name: 'Stays online' })
 
 test('the heading shows the drop’s real end, and the notes are gone', () => {
   server()
@@ -49,6 +49,9 @@ test('a preset is sent at once; Custom sends nothing until Set, then closes and 
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   expect(within(group()).getByRole('radio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true')
   const date = screen.getByLabelText('Online until')
+  // The date takes the row's spare room, and no line repeats the longest end: the field's max holds it.
+  expect(date).toHaveClass('flex-1')
+  expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
   // Picking a date sends nothing; only Set does, and it sends the whole days to that date.
   fireEvent.change(date, { target: { value: isoDay(new Date(Date.now() + 45 * DAY)) } })
   expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
@@ -77,6 +80,9 @@ test('an editor sees the choices that end sooner dimmed, and sending them is not
   expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   expect(screen.getByLabelText('Online until')).toHaveAttribute('min', isoDay(end))
+  // An editor is told only who can end it sooner.
+  expect(screen.getByText('Only the owner or an admin can make it end sooner.')).toBeInTheDocument()
+  expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
 })
 
 test('the arrow keys move the choice and skip the dimmed ones', async () => {

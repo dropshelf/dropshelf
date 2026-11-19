@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { Drop } from '../api/types'
-import { needRank, SORTS, sortDrops } from './sort'
+import { direction, needRank, SORTS, sortDrops } from './sort'
 
 const now = new Date('2026-09-07T12:00:00Z')
 const at = (h: number) => new Date(now.getTime() + h * 3600_000).toISOString()
@@ -32,11 +32,23 @@ const healthy = drop('alpha', { updatedAt: at(-10) })
 const theirs = drop('gamma', { owner: { id: 'B', email: 'b@example.com', name: 'Bob' }, role: null, updatedAt: at(-0.5), expiresAt: at(24) })
 const all = [healthy, theirs, unpublished, expiring]
 
-test('needRank puts the unpublished first, then the expiring, then the rest, then colleagues', () => {
+test('needRank puts a drop whose Status says something first: the reader\'s draft anywhere, their unpublished and expiring', () => {
   expect(needRank(unpublished, 'A', now)).toBe(0)
-  expect(needRank(expiring, 'A', now)).toBe(1)
-  expect(needRank(healthy, 'A', now)).toBe(2)
-  expect(needRank(theirs, 'A', now)).toBe(3)
+  expect(needRank(expiring, 'A', now)).toBe(0)
+  expect(needRank(drop('d', { waitingVersion: { id: 'W', version: 2 } }), 'A', now)).toBe(0)
+  expect(needRank({ ...theirs, waitingVersion: { id: 'W', version: 2 } }, 'A', now)).toBe(0)
+  expect(needRank(healthy, 'A', now)).toBe(1)
+  // A colleague's drop running out says nothing to the reader.
+  expect(needRank(theirs, 'A', now)).toBe(1)
+})
+
+test('direction says how the list is ordered, so the header draws the right arrow', () => {
+  expect(direction('updated', false)).toBe('descending')
+  expect(direction('likes', false)).toBe('descending')
+  expect(direction('name', false)).toBe('ascending')
+  expect(direction('expires', false)).toBe('ascending')
+  expect(direction('updated', true)).toBe('ascending')
+  expect(direction('name', true)).toBe('descending')
 })
 
 test('the sort orders are the four the menu offers', () => {
@@ -47,7 +59,10 @@ test('sortDrops orders by each key and leaves the input alone', () => {
   expect(sortDrops(all, 'updated', 'A', now).map((d) => d.slug)).toEqual(['gamma', 'beta', 'zeta', 'alpha'])
   expect(sortDrops(all, 'name', 'A', now).map((d) => d.slug)).toEqual(['alpha', 'beta', 'gamma', 'zeta'])
   expect(sortDrops([healthy, drop('pinned', { expiresAt: null, retention: 'forever' }), expiring], 'expires', 'A', now).map((d) => d.slug)).toEqual(['beta', 'alpha', 'pinned'])
-  expect(sortDrops(all, 'attention', 'A', now).map((d) => d.slug)).toEqual(['zeta', 'beta', 'alpha', 'gamma'])
+  // A status first, the soonest end first within it: beta ends in 2 days, zeta in 20; then gamma (1 day), alpha.
+  expect(sortDrops(all, 'attention', 'A', now).map((d) => d.slug)).toEqual(['beta', 'zeta', 'gamma', 'alpha'])
+  // Name sorts by what the column shows, the drop's name before its slug.
+  expect(sortDrops([drop('aaa', { name: 'Zoo' }), drop('zzz', { name: 'Apple' })], 'name', 'A', now).map((d) => d.slug)).toEqual(['zzz', 'aaa'])
   expect(sortDrops(all, 'name', 'A', now, true).map((d) => d.slug)).toEqual(['zeta', 'gamma', 'beta', 'alpha'])
   expect(all.map((d) => d.slug)).toEqual(['alpha', 'gamma', 'zeta', 'beta'])
 })

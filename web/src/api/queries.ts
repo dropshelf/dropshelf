@@ -23,6 +23,7 @@ export const keys = {
   comments: (slug: string) => ['comments', slug] as const,
   mentionable: (slug: string, q: string) => ['mentionable', slug, q] as const,
   invitable: (slug: string, q: string) => ['invitable', slug, q] as const,
+  invitableMembers: (q: string) => ['invitable-members', q] as const,
   bookmarks: ['bookmarks'] as const,
   // The whole listings the dashboard pages read, under the prefixes every mutation already
   // invalidates: a write to any drop refreshes them with the paged listings.
@@ -480,6 +481,18 @@ export function useInvitable(slug: string, q: string, enabled: boolean) {
   return useQuery({
     queryKey: keys.invitable(slug, q),
     queryFn: () => api<{ items: Owner[] }>(`/api/v1/drops/${enc(slug)}/invitable?q=${encodeURIComponent(q)}`),
+    select: (p) => p.items,
+    enabled,
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  })
+}
+
+/** useInvitableMembers is the publish dialog's invite suggestions, before the drop exists: active members but the caller. */
+export function useInvitableMembers(q: string, enabled: boolean) {
+  return useQuery({
+    queryKey: keys.invitableMembers(q),
+    queryFn: () => api<{ items: Owner[] }>(`/api/v1/invitable?q=${encodeURIComponent(q)}`),
     select: (p) => p.items,
     enabled,
     placeholderData: keepPreviousData,

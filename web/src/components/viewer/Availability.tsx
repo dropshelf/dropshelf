@@ -15,7 +15,7 @@ const segment =
   'relative inline-flex h-[30px] min-w-0 flex-[1_1_auto] cursor-pointer items-center justify-center rounded-inner px-1.5 text-label font-medium whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:text-foreground focus-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-muted-foreground motion-reduce:transition-none dark:aria-checked:bg-pressed'
 
 /**
- * Availability is the viewer's Online availability (design components/drop-viewer.md, Settings 2;
+ * Availability is the viewer's Stays online section (design components/drop-viewer.md, Settings 2;
  * variation A of the availability exploration): the heading with the drop's real end on the right,
  * "Until Sun 29 Nov", then one segmented row of the instance's presets, Forever when it is allowed,
  * and Custom. Custom opens a date picker with Set; a date is sent only on Set, never as it is typed,
@@ -169,7 +169,7 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
     <div className="@container/avail space-y-2">
       <div className="flex items-baseline justify-between gap-2">
         <h3 id={headingId} className="text-label font-semibold">
-          Online availability
+          Stays online
         </h3>
         {/* The drop's real end, read from the drop: no note under the control is needed. */}
         {end && (
@@ -183,32 +183,39 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
         {values.map(radio)}
       </div>
       {picking && (
+        // The row fills the panel: the label, the date taking the room left, then Set, 96px wide so the
+        // date is not drawn out across the panel. The date input's
+        // max holds the longest end, so no line repeats it; an editor is told only who can end it sooner.
         <form
-          className="flex flex-wrap items-center gap-2"
+          className="space-y-2"
           onSubmit={(e) => {
             e.preventDefault()
             if (dayOk) send(`${pickedDays}d`, () => setPicking(false))
           }}
         >
-          <label htmlFor={`${id}-day`} className="text-label text-muted-foreground">
-            Online until
-          </label>
-          <input
-            id={`${id}-day`}
-            type="date"
-            value={day}
-            min={minDay}
-            max={maxDay}
-            onChange={(e) => setDay(e.target.value)}
-            aria-describedby={`${id}-hint`}
-            className="h-8 rounded-md border border-input bg-card px-2 text-label hover:border-input-hover outline-none focus:border-ring"
-          />
-          <Button type="submit" size="sm" disabled={!dayOk} loading={sending !== null}>
-            Set
-          </Button>
-          <p id={`${id}-hint`} className="basis-full text-xs text-muted-foreground">
-            {owner ? `Up to ${max} days from today.` : `From the current end to ${max} days from today. ${sooner}`}
-          </p>
+          <div className="flex items-center gap-2">
+            <label htmlFor={`${id}-day`} className="shrink-0 text-label text-muted-foreground">
+              Online until
+            </label>
+            <input
+              id={`${id}-day`}
+              type="date"
+              value={day}
+              min={minDay}
+              max={maxDay}
+              onChange={(e) => setDay(e.target.value)}
+              aria-describedby={owner ? undefined : `${id}-hint`}
+              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-label hover:border-input-hover outline-none focus:border-ring"
+            />
+            <Button type="submit" size="sm" disabled={!dayOk} loading={sending !== null} className="w-24 shrink-0">
+              Set
+            </Button>
+          </div>
+          {!owner && (
+            <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+              {sooner}
+            </p>
+          )}
         </form>
       )}
     </div>

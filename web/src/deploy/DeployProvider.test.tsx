@@ -90,7 +90,7 @@ test('offering a folder runs the checks and opens the dialog for a new drop', as
     </DeployProvider>,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Offer' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const dialog = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('portfolio')
   expect(dialog).toHaveTextContent('2 files')
 })
@@ -153,7 +153,7 @@ test('stateOf maps the phase onto the card of the drop being uploaded', async ()
   expect(screen.getByText('pending:no state:{"kind":"waiting","version":6}')).toBeInTheDocument()
 })
 
-test('a folder picked through the input goes to the dialog, and Put it online starts the flow', async () => {
+test('a folder picked through the input goes to the dialog, and Publish starts the flow', async () => {
   stubFetch()
   const start = flow({ name: 'idle' })
   renderApp(
@@ -162,10 +162,10 @@ test('a folder picked through the input goes to the dialog, and Put it online st
     </DeployProvider>,
   )
   await userEvent.upload(screen.getByTestId('folder-input'), new File(['<h1>'], 'index.html'))
-  const dialog = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const dialog = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(dialog).toHaveTextContent('1 file')
   expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(start).toHaveBeenCalledWith(expect.objectContaining({ slug: '', retention: '30d', visibility: 'public', publish: true }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
@@ -197,10 +197,10 @@ test('the next new drop is not prefilled with the last name asked for', async ()
     </DeployProvider>,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Offer' }))
-  const first = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const first = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(within(first).getByRole('textbox', { name: 'Address' })).toHaveValue('portfolio')
   await within(first).findByText('Available')
-  await userEvent.click(within(first).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(first).getByRole('button', { name: 'Publish' }))
   expect(start).toHaveBeenCalledTimes(1)
   // Back to idle (the run finished), then another folder.
   rerender(
@@ -209,7 +209,7 @@ test('the next new drop is not prefilled with the last name asked for', async ()
     </DeployProvider>,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Offer' }))
-  const second = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const second = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(within(second).getByRole('textbox', { name: 'Address' })).toHaveValue('blog')
 })
 
@@ -231,7 +231,7 @@ test('Try again on a failed version sends the same folder as a version again', a
   )
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
   await vi.waitFor(() => expect(vi.mocked(useDeployFlow).mock.results.at(-1)?.value.start).toHaveBeenCalledWith(expect.objectContaining({ redeploySlug: 'lunch', publish: false })))
-  expect(screen.queryByRole('dialog', { name: 'Put a folder online' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: 'Publish a folder' })).not.toBeInTheDocument()
 })
 
 test('a draft outcome toast offers Publish, which publishes that deploy', async () => {
@@ -243,7 +243,7 @@ test('a draft outcome toast offers Publish, which publishes that deploy', async 
     </DeployProvider>,
   )
   const region = await screen.findByRole('region', { name: 'Notifications' })
-  await vi.waitFor(() => expect(region).toHaveTextContent('v6 of lunch is a draft'))
+  await vi.waitFor(() => expect(region).toHaveTextContent('Draft v6 of lunch'))
   await userEvent.click(within(region).getByRole('button', { name: 'Publish' }))
   await vi.waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.path === '/api/v1/drops/lunch/deploys/D9/publish')).toBe(true))
 })
@@ -416,11 +416,11 @@ test('another folder offered while the dialog is open gets its own address', asy
     </DeployProvider>,
   )
   await userEvent.click(screen.getByRole('button', { name: 'Offer lunch' }))
-  const first = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const first = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(within(first).getByRole('textbox', { name: 'Address' })).toHaveValue('lunch-site')
   // Behind the modal, as the dialog's own Choose another folder is the real door; the offer is the same call.
   fireEvent.click(screen.getByRole('button', { name: 'Offer team', hidden: true }))
-  const second = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const second = await screen.findByRole('dialog', { name: 'Publish a folder' })
   await vi.waitFor(() => expect(within(second).getByRole('textbox', { name: 'Address' })).toHaveValue('team-page'))
 })
 
@@ -467,7 +467,7 @@ test('a refused Publish from the toast shows who published since, and Publish an
     </DeployProvider>,
   )
   const region = await screen.findByRole('region', { name: 'Notifications' })
-  await vi.waitFor(() => expect(region).toHaveTextContent('v8 of lunch is a draft'))
+  await vi.waitFor(() => expect(region).toHaveTextContent('Draft v8 of lunch'))
   await userEvent.click(within(region).getByRole('button', { name: 'Publish' }))
   const dialog = await screen.findByRole('dialog', { name: 'Something was published since' })
   const anyway = within(dialog).getByRole('button', { name: /Publish anyway/ })

@@ -684,3 +684,20 @@ test('a name goes in the query, a description is a PATCH after the 202, and a re
   await waitFor(() => expect(result.current.phase.name).toBe('done'))
   expect(vi.mocked(api).mock.calls[0]).toEqual(['/api/v1/drops/lunch', { method: 'PATCH', body: { description: '' } }])
 })
+
+// People asked for under Restricted are added once the drop exists, one request each, and a refused
+// one is a warning naming the address: the drop is online either way.
+test('invites are added after the 202, one each, and a refused one is a warning', async () => {
+  vi.mocked(upload).mockResolvedValue(accepted)
+  vi.mocked(api)
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new ApiError({ type: 'about:blank', title: 'Not a member', status: 422, detail: 'No member has that address.' }))
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce(live)
+  const { result } = renderHook(() => useDeployFlow(), { wrapper })
+  await act(() => result.current.start({ collection: files, slug: 'lunch', retention: '7d', visibility: 'restricted', publish: true, invites: { emails: ['kari@example.com', 'nobody@example.com'], role: 'editor' } }))
+  await waitFor(() => expect(result.current.phase.name).toBe('done'))
+  expect(vi.mocked(api).mock.calls[0]).toEqual(['/api/v1/drops/lunch/people', { method: 'POST', body: { email: 'kari@example.com', role: 'editor' } }])
+  expect(vi.mocked(api).mock.calls[1]).toEqual(['/api/v1/drops/lunch/people', { method: 'POST', body: { email: 'nobody@example.com', role: 'editor' } }])
+  if (result.current.phase.name === 'done') expect(result.current.phase.warnings).toEqual(['nobody@example.com was not added: No member has that address.'])
+})

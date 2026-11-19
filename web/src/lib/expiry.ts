@@ -87,6 +87,18 @@ const dayMonth = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'shor
  * shortAgo is the card's time since the last update: "now" under a minute, then "5 min", "2 h",
  * "3 d" up to six days, then the date. The full date lives in the element's title and datetime.
  */
+/**
+ * updatedAgo is the time since a change as the viewer's Overview says it, in the version rows' words
+ * (agoCompact): "2h ago" for a week, then "on 19 Jun", with the year when it is not this one, and
+ * "just now" under a minute. Empty when the date is missing.
+ */
+export function updatedAgo(date: Date, now: Date = new Date()): string {
+  const a = agoCompact(date, now)
+  if (!a) return ''
+  if (a === 'now') return 'just now'
+  return /^\d+[mhd]$/.test(a) ? `${a} ago` : `on ${a}`
+}
+
 export function shortAgo(date: Date, now: Date = new Date()): string {
   // A date the server did not send (an empty string in a fixture, a field a future server drops)
   // is nothing to say, not a thrown RangeError on every card.

@@ -1,5 +1,6 @@
-import { ChevronDown, Eye, FileText, Plus } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown, CircleAlert, Plus } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { detailOf } from '../../api/client'
 import { useDropVersions } from '../../api/queries'
 import { usePublishWithDialog } from './usePublishWithDialog'
@@ -45,6 +46,21 @@ const dotClass: Record<Kind, string> = {
 }
 // The rail: a 2px line through the dots, from the first dot's middle to the last one's.
 const rail = "relative before:absolute before:top-0 before:bottom-0 before:left-[7px] before:w-0.5 before:content-[''] first:before:top-[18px] last:before:bottom-[calc(100%-18px)] only:before:hidden"
+/** onHover hides a row's action until the row is hovered or holds the focus; on touch it always shows. */
+const onHover = 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100'
+
+/** PreviewIcon is a page with a magnifier at its lower right, drawn like the lucide icons beside it. */
+function PreviewIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M11 22H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8l6 6v3" />
+      <path d="M14 2v4a2 2 0 0 0 2 2h4" />
+      <circle cx="15" cy="16" r="3.5" />
+      <path d="m17.5 18.5 3.5 3.5" />
+    </svg>
+  )
+}
+
 const quiet = 'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-pressed hover:text-foreground focus-ring aria-expanded:bg-pressed aria-expanded:text-foreground [&>svg]:size-4'
 
 /**
@@ -56,9 +72,11 @@ const quiet = 'grid size-7 shrink-0 place-items-center rounded-md text-muted-for
  * V, a draft badge) opens both. A drop with nothing published shows every version, with no folds.
  *
  * Each row is the number and its state in words, then the compact time, who, from where and how
- * big. A version's note, the line an agent or the CLI wrote on what it changes, opens from a note
- * icon on the row. Preview (an eye) and Publish are on the row's first line: always on a draft,
- * on hover or focus on a previous version, and always on touch. A manager can preview any version
+ * big. The row's first line ends with its actions, in this order: the note (an exclamation mark),
+ * the line an agent or the CLI wrote on what the version changes; Preview (a page with a magnifier);
+ * and Publish. The note shows on hover or focus on every row, and stays while it is open; Preview
+ * and Publish show always on a draft and on hover or focus on a previous version. All of them
+ * always show on touch. A manager can preview any version
  * that still has its files and publish one; everyone else reads. The drop's own address is never
  * touched by a preview and always serves the live version.
  *
@@ -197,18 +215,19 @@ function Row({ v, canManage, onPreview, busy, onPublish }: { v: Version; canMana
   const who = v.source === 'demo' ? v.createdBy.name || v.createdBy.email : firstName(v.createdBy)
   const canPreview = canManage && !v.live && !!v.previewUrl
   const canPublish = canManage && !v.live && !v.purged && (v.status === 'ready' || v.status === 'superseded')
-  // A waiting draft keeps its actions in sight; a previous version shows them on hover or focus.
-  const hidden = kind === 'prev' && 'opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 [@media(hover:none)]:opacity-100'
+  // A waiting draft keeps Preview and Publish in sight; a previous version shows them on hover or
+  // focus, and every row its note.
+  const hidden = kind === 'prev' && onHover
   return (
-    <li className={cn(rail, 'group/row flex gap-3 py-2 before:bg-border')} title={`${v.createdBy.name || v.createdBy.email} · ${source} · ${formatCount(v.fileCount, 'file')}, ${formatBytes(v.totalBytes)}`}>
+    <li className={cn(rail, 'group/row flex gap-3 py-2 before:bg-border')} title={`${v.createdBy.name || v.createdBy.email} · ${source} · ${formatCount(v.fileCount, 'file')}, ${v.purged ? 'was ' : ''}${formatBytes(v.totalBytes)}`}>
       <span aria-hidden="true" className={cn('relative z-10 mt-0.5 size-4 shrink-0 rounded-full', dotClass[kind])} />
       <div className="min-w-0 flex-1">
         <div className="flex min-h-5 items-center gap-2">
           <span className="font-mono text-label leading-5 font-semibold tabular-nums">{`v${v.version}`}</span>
           {word[kind] && <span className={cn('text-xs font-semibold whitespace-nowrap', wordClass[kind])}>{word[kind]}</span>}
-          {/* The note is last, so its icon lines up at the right edge on every row, whether or not
-              the row's Preview and Publish (kept in place while hidden) are beside it. */}
+          {/* Note, Preview, Publish, left to right; hidden ones keep their place, so nothing moves on hover. */}
           <span className="-my-1 ml-auto flex items-center gap-1">
+            {v.note && <NoteButton v={v} who={who} source={source} />}
             {(canPreview || canPublish) && (
               <span className={cn('flex items-center gap-1 transition-opacity duration-[120ms] motion-reduce:transition-none', hidden)}>
                 {/* Every action names its version: a history of ten rows otherwise announces ten
@@ -228,7 +247,7 @@ function Row({ v, canManage, onPreview, busy, onPublish }: { v: Version; canMana
                       }}
                       className={quiet}
                     >
-                      <Eye aria-hidden="true" />
+                      <PreviewIcon />
                     </a>
                   </Tooltip>
                 )}
@@ -239,11 +258,11 @@ function Row({ v, canManage, onPreview, busy, onPublish }: { v: Version; canMana
                 )}
               </span>
             )}
-            {v.note && <NoteButton v={v} who={who} source={source} />}
           </span>
         </div>
         <p className="mt-0.5 truncate text-xs text-muted-foreground">
-          {[agoCompact(new Date(v.createdAt)), `${who}${source !== 'Dashboard' ? ` via ${source}` : ''}`, formatBytes(v.totalBytes)].join(' · ')}
+          {/* A version whose files are gone takes no room, so it shows no size; the tooltip keeps what it was. */}
+          {[agoCompact(new Date(v.createdAt)), `${who}${source !== 'Dashboard' ? ` via ${source}` : ''}`, v.purged ? null : formatBytes(v.totalBytes)].filter(Boolean).join(' · ')}
         </p>
         {v.status === 'failed' && v.error && <p className="mt-0.5 text-xs text-danger">{v.error}</p>}
       </div>
@@ -256,14 +275,38 @@ function Row({ v, canManage, onPreview, busy, onPublish }: { v: Version; canMana
  * note in a small popover under it, with who wrote it, from where and when, and moving away hides it
  * again; a click (or Enter) pins it open until a second click, Escape or a press elsewhere. While it
  * is open, Escape closes the note and not the viewer.
+ *
+ * The popover is drawn in a portal at the dialog's root, fixed under the icon with its right edge on
+ * the icon's, so it opens over the website beside the panel instead of being cut off by the panel's
+ * scroll. It takes no pointer, so the page under it still gets the press that closes it.
  */
 function NoteButton({ v, who, source }: { v: Version; who: string; source: string }) {
   const id = useId()
   const [pinned, setPinned] = useState(false)
   const [hover, setHover] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
+  const button = useRef<HTMLButtonElement>(null)
   const timer = useRef<number | undefined>(undefined)
+  const [spot, setSpot] = useState<{ top: number; right: number; host: HTMLElement } | null>(null)
   const open = pinned || hover
+  // Placed under the icon, and kept there while the panel scrolls or the window changes size.
+  useLayoutEffect(() => {
+    if (!open) return
+    const place = () => {
+      const b = button.current
+      if (!b) return
+      const r = b.getBoundingClientRect()
+      // Inside the viewer's dialog, so it stays part of what a screen reader may read there.
+      setSpot({ top: r.bottom + 4, right: Math.max(8, window.innerWidth - r.right), host: b.closest<HTMLElement>('[role="dialog"]') ?? document.body })
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open])
   useEffect(() => {
     if (!pinned) return
     const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setPinned(false)
@@ -279,7 +322,8 @@ function NoteButton({ v, who, source }: { v: Version; who: string; source: strin
   return (
     <span
       ref={box}
-      className="relative"
+      // Shown with the row's other actions on hover or focus, and kept while it is open.
+      className={cn('relative transition-opacity duration-[120ms] motion-reduce:transition-none', !open && onHover)}
       // A mouse only: on touch the tap is the click, which pins it.
       onPointerEnter={(e) => {
         if (e.pointerType !== 'mouse') return
@@ -293,6 +337,7 @@ function NoteButton({ v, who, source }: { v: Version; who: string; source: strin
       }}
     >
       <button
+        ref={button}
         type="button"
         aria-label={`Note on v${v.version}`}
         aria-expanded={open}
@@ -304,16 +349,24 @@ function NoteButton({ v, who, source }: { v: Version; who: string; source: strin
         }}
         className={quiet}
       >
-        <FileText aria-hidden="true" />
+        <CircleAlert aria-hidden="true" />
       </button>
-      {open && (
-        <span id={`${id}-note`} role="note" className="absolute top-8 right-0 z-20 block w-64 rounded-card border bg-popover p-3 text-left text-label leading-[18px] text-popover-foreground shadow-lg">
-          <span className="mb-1 block text-xs font-semibold text-muted-foreground">
-            {`${who}${source !== 'Dashboard' ? ` via ${source}` : ''} · ${agoCompact(new Date(v.createdAt))}`}
-          </span>
-          {v.note}
-        </span>
-      )}
+      {open &&
+        spot &&
+        createPortal(
+          <span
+            id={`${id}-note`}
+            role="note"
+            style={{ top: spot.top, right: spot.right }}
+            className="pointer-events-none fixed z-50 block w-64 max-w-[calc(100vw-16px)] rounded-card border bg-popover p-3 text-left text-label leading-[18px] text-popover-foreground shadow-lg"
+          >
+            <span className="mb-1 block text-xs font-semibold text-muted-foreground">
+              {`${who}${source !== 'Dashboard' ? ` via ${source}` : ''} · ${agoCompact(new Date(v.createdAt))}`}
+            </span>
+            {v.note}
+          </span>,
+          spot.host,
+        )}
     </span>
   )
 }

@@ -39,9 +39,9 @@ test.describe.serial('deploy lifecycle', () => {
     expect(await drop.evaluate(() => document.body.dataset.loaded)).toBe('true')
     await drop.close()
 
-    // A day of retention, as asked for in the dialog: Online availability says so, and when it goes offline.
+    // A day of retention, as asked for in the dialog: Stays online says so, and when it goes offline.
     await v.getByRole('tab', { name: 'Settings' }).click()
-    const keep = v.getByRole('radiogroup', { name: 'Online availability' })
+    const keep = v.getByRole('radiogroup', { name: 'Stays online' })
     await expect(keep.getByRole('radio', { name: '1 day', exact: true })).toBeChecked()
     // The drop's real end sits on the heading row, with when it goes offline as its title.
     await expect(v.getByText(/^Until /)).toHaveAttribute('title', /^Goes offline /)
@@ -61,7 +61,7 @@ test.describe.serial('deploy lifecycle', () => {
   test('extend retention to forever', async ({ page }) => {
     await login(page, 'admin@example.com')
     await page.goto(`/drops/${slug}#keep`)
-    const keep = viewer(page, slug).getByRole('radiogroup', { name: 'Online availability' })
+    const keep = viewer(page, slug).getByRole('radiogroup', { name: 'Stays online' })
     const saved = page.waitForResponse((r) => r.url().endsWith(`/api/v1/drops/${slug}`) && r.request().method() === 'PATCH')
     // The viewer's choices are a segmented radio group of buttons, pressed directly.
     await keep.getByRole('radio', { name: 'Forever', exact: true }).click()
@@ -71,7 +71,7 @@ test.describe.serial('deploy lifecycle', () => {
     await expect(viewer(page, slug).getByText(/^Until /)).toHaveCount(0)
     // What the server kept, rather than what the control shows: a fresh read of the drop says forever.
     await page.reload()
-    await expect(viewer(page, slug).getByRole('radiogroup', { name: 'Online availability' }).getByRole('radio', { name: 'Forever' })).toBeChecked()
+    await expect(viewer(page, slug).getByRole('radiogroup', { name: 'Stays online' }).getByRole('radio', { name: 'Forever' })).toBeChecked()
   })
 
   test('delete, then the drop answers with the branded 404', async ({ page }) => {

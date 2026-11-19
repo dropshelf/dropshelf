@@ -17,6 +17,7 @@ function serveSlug(answer: unknown) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes('/api/v1/slugs/')) return new Response(JSON.stringify(answer))
+      if (String(input).includes('/api/v1/invitable')) return new Response(JSON.stringify({ items: [{ id: 'K', email: 'kari@example.com', name: 'Kari Nordmann' }] }))
       return new Response('{}', { status: 404 })
     }),
   )
@@ -35,42 +36,65 @@ function mount(collection: Collection, over: Partial<Parameters<typeof DeployDia
   renderApp(
     <DeployDialog pending={{ collection, forSlug: null, check: checkCollection(collection, instance.limits) }} instance={instance} onPut={onPut} onDiscard={() => {}} onUseRoot={onUseRoot} onChooseAnother={onChooseAnother} {...over} />,
   )
-  return { onPut, onUseRoot, onChooseAnother, dialog: screen.getByRole('dialog', { name: 'Put a folder online' }) }
+  return { onPut, onUseRoot, onChooseAnother, dialog: screen.getByRole('dialog', { name: 'Publish a folder' }) }
 }
 
-test('prefills the name from the folder, shows the defaults line and puts it online on Enter', async () => {
+test('prefills the address from the folder, shows the remembered choices and publishes on Enter', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['My Site/index.html', 'My Site/a.css']))
   const name = within(dialog).getByRole('textbox', { name: 'Address' })
   expect(name).toHaveValue('my-site')
   expect(dialog).toHaveTextContent('My Site')
   expect(dialog).toHaveTextContent('2 files')
-  expect(dialog).toHaveTextContent('Keep for 1 month · Public')
+  // Stays online and Who can view are open, as the viewer's tracks, with the end on the heading row.
+  expect(within(dialog).getByRole('radio', { name: '1 month' })).toBeChecked()
+  expect(within(dialog).getByRole('radio', { name: 'Public' })).toBeChecked()
+  expect(dialog).toHaveTextContent(/Stays online\s*Until /)
   expect(await within(dialog).findByText('Available')).toBeInTheDocument()
   await userEvent.type(name, '{Enter}')
-  expect(onPut).toHaveBeenCalledWith({ slug: 'my-site', retention: '30d', visibility: 'public' })
+  expect(onPut).toHaveBeenCalledWith({ slug: 'my-site', retention: '30d', visibility: 'public', publish: true })
 })
 
-test('Change reveals Keep for and Who can see it and remembers them', async () => {
+test('Stays online and Who can view are chosen in place and remembered', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['dist/index.html']))
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
   await userEvent.click(within(dialog).getByRole('radio', { name: '1 week' }))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
   expect(localStorage.getItem('od.deploy.retention')).toBe('"7d"')
   expect(localStorage.getItem('od.deploy.visibility')).toBe('"restricted"')
   await within(dialog).findByText('Available')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
-  expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: '7d', visibility: 'restricted' })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: '7d', visibility: 'restricted', publish: true })
 })
 
-test('a failed check disables Put it online and focuses the one button', async () => {
+// Publish as draft uploads v1 without making it live; the card then reads Draft v1.
+test('Publish as draft sends the same choices as a draft', async () => {
+  serveSlug({ available: true })
+  const { onPut, dialog } = mount(folder(['dist/index.html']))
+  await within(dialog).findByText('Available')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish as draft' }))
+  expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: '30d', visibility: 'public', publish: false })
+})
+
+test('Custom stays chosen and sends the days to the picked date', async () => {
+  serveSlug({ available: true })
+  const { onPut, dialog } = mount(folder(['dist/index.html']))
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Custom' }))
+  expect(within(dialog).getByRole('radio', { name: 'Custom' })).toBeChecked()
+  expect(within(dialog).getByLabelText('Online until')).toBeInTheDocument()
+  await within(dialog).findByText('Available')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ retention: '30d' }))
+})
+
+test('a failed check disables Publish and Publish as draft and focuses the one button', async () => {
   serveSlug({ available: true })
   const { onUseRoot, dialog } = mount(folder(['portfolio/dist/index.html', 'portfolio/dist/a.css']))
   expect(within(dialog).getByRole('alert')).toHaveTextContent('No index.html at the top of portfolio. It is in portfolio/dist.')
   const use = within(dialog).getByRole('button', { name: 'Use dist' })
   expect(use).toHaveFocus()
-  expect(within(dialog).getByRole('button', { name: 'Put it online' })).toBeDisabled()
+  expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled()
+  expect(within(dialog).getByRole('button', { name: 'Publish as draft' })).toBeDisabled()
   await userEvent.click(use)
   expect(onUseRoot).toHaveBeenCalled()
 })
@@ -87,9 +111,9 @@ test('an empty address is fine: the server picks one', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['index.html']))
   expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('')
-  expect(dialog).toHaveTextContent('Leave this empty and the server picks an address.')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
-  expect(onPut).toHaveBeenCalledWith({ slug: '', retention: '30d', visibility: 'public' })
+  expect(dialog).toHaveTextContent('Empty picks an address for you.')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  expect(onPut).toHaveBeenCalledWith({ slug: '', retention: '30d', visibility: 'public', publish: true })
 })
 
 const page = '<html><head><title>Lunch vote</title><meta name="description" content="Where we eat"></head></html>'
@@ -98,17 +122,17 @@ const folderWithPage = (html: string): Collection => {
   return { kind: 'files', files, totalBytes: html.length, hasIndex: true }
 }
 
-// Behind Change there are two optional fields, Name and Description, prefilled from the folder's
+// Under the Name and description disclosure there are two optional fields, Name and Description, prefilled from the folder's
 // index.html (design 2026-10-18 section 2). What the dialog sends: a field that was prefilled or
 // typed into goes as it stands (cleared is "", which the server stores as none); a field that is
 // empty and was never touched goes as undefined, so the server takes the page's.
-test("Change reveals Name and Description, prefilled from the folder's index.html, and put carries them", async () => {
+test("Name and description reveals the two fields, prefilled from the folder's index.html, and put carries them", async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   expect(await screen.findByDisplayValue('Lunch vote')).toBeInTheDocument()
   expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Where we eat')
-  await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   // The name goes with the create for free; an untouched description is left to the server's own
   // fill from the same page, which saves a second request.
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ name: 'Lunch vote' }))
@@ -118,10 +142,10 @@ test("Change reveals Name and Description, prefilled from the folder's index.htm
 test('an edited description is sent', async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   const description = await screen.findByDisplayValue('Where we eat')
   await userEvent.type(description, ' on Fridays')
-  await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ description: 'Where we eat on Fridays' }))
 })
 
@@ -129,7 +153,6 @@ test('an edited description is sent', async () => {
 test('Private is not offered while the instance has not turned it on', async () => {
   serveSlug({ available: true })
   const { dialog } = mount(folder(['dist/index.html']), { instance: { ...instance, visibility: { allowPrivate: false } } })
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
   expect(within(dialog).getByRole('radio', { name: 'Restricted' })).toBeInTheDocument()
   expect(within(dialog).queryByRole('radio', { name: 'Private' })).not.toBeInTheDocument()
 })
@@ -137,32 +160,31 @@ test('Private is not offered while the instance has not turned it on', async () 
 test('a cleared prefilled name is sent empty, and an untouched empty one is not sent', async () => {
   serveSlug({ available: true })
   const first = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   await screen.findByDisplayValue('Lunch vote')
   await userEvent.clear(screen.getByRole('textbox', { name: 'Name' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   expect(first.onPut).toHaveBeenCalledWith(expect.objectContaining({ name: '' }))
 })
 
 test('an untouched empty name on a folder without a title is not sent', async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage('<h1>no title</h1>'))
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
-  await userEvent.click(screen.getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
+  await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   const req = onPut.mock.calls[0][0]
   expect(req.name).toBeUndefined()
   expect(req.description).toBeUndefined()
 })
 
-test('Change offers Private, and put carries it', async () => {
+test('Who can view offers Private, and put carries it', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['dist/index.html']))
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Private' }))
   expect(dialog).toHaveTextContent('Only you and admins can open it.')
   expect(localStorage.getItem('od.deploy.visibility')).toBe('"private"')
   await within(dialog).findByText('Available')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }))
 })
 
@@ -173,7 +195,7 @@ test('a page that is not UTF-8 prefills nothing', async () => {
   const latin1 = new Uint8Array([...new TextEncoder().encode('<title>caf'), 0xe9, ...new TextEncoder().encode('</title>')])
   const files = [{ path: 'index.html', file: new File([latin1], 'index.html', { type: 'text/html' }) }]
   mount({ kind: 'files', files, totalBytes: latin1.length, hasIndex: true })
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   await new Promise((r) => setTimeout(r, 50))
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('')
 })
@@ -185,7 +207,7 @@ test('the prefill comes from the root index.html, not one deeper in the folder',
     { path: 'dist/index.html', file: new File(['<title>Lunch vote</title>'], 'index.html', { type: 'text/html' }) },
   ]
   mount({ kind: 'files', files, totalBytes: 40, hasIndex: true })
-  await userEvent.click(screen.getByRole('button', { name: 'Change' }))
+  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   expect(await screen.findByDisplayValue('Lunch vote')).toBeInTheDocument()
 })
 
@@ -195,8 +217,41 @@ test('a remembered Private falls back to Restricted while the instance does not 
   serveSlug({ available: true })
   localStorage.setItem('od.deploy.visibility', '"private"')
   const { onPut, dialog } = mount(folder(['dist/index.html']), { instance: { ...instance, visibility: { allowPrivate: false } } })
-  expect(dialog).toHaveTextContent('Keep for 1 month · Restricted')
+  expect(within(dialog).getByRole('radio', { name: 'Restricted' })).toBeChecked()
   await within(dialog).findByText('Available')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'restricted' }))
+})
+
+// Restricted asks who in the dialog: addresses close into pills, one that is not an address keeps
+// Publish off, and the people go with the put, to be added once the drop exists.
+test('Restricted offers the people to add, and put carries them with their access', async () => {
+  serveSlug({ available: true })
+  const { onPut, dialog } = mount(folder(['dist/index.html']))
+  expect(within(dialog).queryByRole('combobox', { name: /People to add/ })).not.toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
+  const field = within(dialog).getByRole('combobox', { name: /People to add/ })
+  await userEvent.type(field, 'kari@example.com, nope ')
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('nope is not an email address.')
+  await within(dialog).findByText('Available')
+  expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Remove nope' }))
+  await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Access for the people you add' }), 'editor')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'restricted', invites: { emails: ['kari@example.com'], role: 'editor' } }))
+})
+
+// Before the drop exists the members come from GET /api/v1/invitable; a pick is a pill, and the
+// browser's own suggestions are off so they do not cover the list.
+test('the invite field suggests members, and a pick becomes a pill', async () => {
+  serveSlug({ available: true })
+  const { dialog } = mount(folder(['dist/index.html']))
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
+  const field = within(dialog).getByRole('combobox', { name: /People to add/ })
+  expect(field).toHaveAttribute('autocomplete', 'off')
+  await userEvent.type(field, 'kar')
+  const option = await within(dialog).findByRole('option', { name: /Kari Nordmann/ })
+  await userEvent.keyboard('{ArrowDown}{Enter}')
+  expect(option).not.toBeInTheDocument()
+  expect(within(dialog).getByRole('list', { name: 'People to add' })).toHaveTextContent('kari@example.com')
 })

@@ -1,4 +1,4 @@
-import { CalendarPlus, Copy, ExternalLink, EyeOff, Hourglass, Lock, Radio, Settings } from 'lucide-react'
+import { Copy, ExternalLink, EyeOff, Hourglass, Lock, Settings } from 'lucide-react'
 import { Fragment } from 'react'
 import { Link } from 'react-router'
 import type { Drop, User } from '../../api/types'
@@ -6,7 +6,6 @@ import { useDeploy } from '../../hooks/useDeploy'
 import { useToast } from '../../hooks/useToast'
 import { hostOf } from '../../lib/drops'
 import { shortAgo, timeBadge, timeLeft } from '../../lib/expiry'
-import { formatBytes } from '../../lib/format'
 import { firstName } from '../../lib/people'
 import { dateFormat } from '../../lib/retention'
 import { canEdit, grantWord } from '../../lib/roles'
@@ -14,7 +13,6 @@ import ReactionButtons from '../drop/ReactionButtons'
 import type { PageKey } from '../shell/pages'
 import Avatar from '../ui/Avatar'
 import Badge from '../ui/Badge'
-import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
 import { cn } from '../ui/cn'
 import DropPicture from '../ui/DropPicture'
@@ -24,12 +22,17 @@ import { stateWords, type CardState, type OpenWhere } from './state'
 import StateBadge from './StateBadge'
 import { useCommentDot } from './commentDot'
 
+// The name rolls up and away and the address rolls in from below, as on the card (DropCard's ROLL).
+const ROLL = 'transition-[translate,opacity] duration-260 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none'
+
 const quick = 'relative z-10 grid size-[26px] place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground active:bg-pressed focus-ring [&>svg]:size-4'
 
 /**
- * DropRow is one row of the list, built to design/components/drop-list.md: two lines, 64px, with
- * the columns the page asks for. The name is the row's one link and covers it; every other control
- * is a button above it. Hover-only actions also show on focus within the row, and always on touch.
+ * DropRow is one row of the list, built to design/components/drop-list.md: 64px, with the columns the
+ * page asks for: Name, Owner, Status, Updated (Expires on Expiring soon) and Activity, then copy, open
+ * and settings on hover. The name is the row's one link and covers it; every other control is a
+ * button above it. The name rolls to the address on hover or focus, as on the card. Hover-only
+ * actions also show on focus within the row, and always on touch.
  */
 export default function DropRow({
   drop,
@@ -40,7 +43,6 @@ export default function DropRow({
   selected,
   onSelect,
   onOpen,
-  onAction,
   dragTarget = 'idle',
   bind,
   onKey,
@@ -55,7 +57,6 @@ export default function DropRow({
   selected: boolean
   onSelect: (checked: boolean, shift: boolean) => void
   onOpen: (where: OpenWhere) => void
-  onAction: (action: 'publish' | 'extend') => void
   dragTarget?: 'idle' | 'possible' | 'over'
   bind?: Record<string, unknown>
 }) {
@@ -65,8 +66,8 @@ export default function DropRow({
   const mine = drop.owner.id === me.id
   const dot = useCommentDot(drop)
   const updated = new Date(drop.updatedAt)
-  const live = drop.currentDeploy
-  const words = mine ? stateWords(drop, state) : null
+  // A state of the reader's own (their draft, their upload) shows on anyone's drop; Not published is the owner's.
+  const words = mine || state ? stateWords(drop, state) : null
   const time = mine ? timeBadge(drop) : null
 
   async function copy() {
@@ -78,19 +79,20 @@ export default function DropRow({
     }
   }
 
+  // Restricted or Private follows the name, inside the row's link, which says it in its name.
+  const visWord = drop.visibility === 'restricted' ? 'Restricted' : drop.visibility === 'private' ? 'Private' : null
   const visibility =
     drop.visibility === 'restricted' ? (
-      <span role="img" aria-label="Restricted" title="Restricted" className="inline-flex">
+      <span role="img" aria-label="Restricted" title="Restricted" className="inline-flex shrink-0 text-muted-foreground">
         <Lock aria-hidden="true" className="size-3.5" />
       </span>
     ) : drop.visibility === 'private' ? (
-      <span role="img" aria-label="Private" title="Private" className="inline-flex">
+      <span role="img" aria-label="Private" title="Private" className="inline-flex shrink-0 text-muted-foreground">
         <EyeOff aria-hidden="true" className="size-3.5" />
       </span>
     ) : null
   const when = (
     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground tabular-nums">
-      {visibility}
       <time dateTime={drop.updatedAt} title={`Updated ${dateFormat.format(updated)}`}>
         {shortAgo(updated)}
       </time>
@@ -98,7 +100,7 @@ export default function DropRow({
   )
 
   // Status: the one thing the drop needs, in words, or nothing. A waiting version opens Versions;
-  // time left opens Keep online, with a decorative life bar under it.
+  // time left opens Stays online.
   let status: React.ReactNode = null
   if (words && (state?.kind === 'waiting' || state?.kind === 'uploading')) {
     status = (
@@ -116,32 +118,27 @@ export default function DropRow({
     status = <StateBadge drop={drop} state={state} />
   } else if (time) {
     status = (
-      <span className="flex flex-col gap-1">
-        <button type="button" aria-label={time.text} title={time.text} onClick={() => onOpen('keep')} className="self-start rounded-full focus-ring">
-          <Badge tone={time.tone} icon={<Hourglass aria-hidden="true" />}>
-            {time.short}
-          </Badge>
-        </button>
-        <span aria-hidden="true" className={cn('h-1 w-[72px] overflow-hidden rounded-full', time.tone === 'warning' ? 'bg-warning-soft' : 'bg-danger-soft')}>
-          <span className={cn('block h-full', time.tone === 'warning' ? 'bg-warning-strong' : 'bg-danger-strong')} style={{ width: `${Math.max(4, Math.round(time.fraction * 100))}%` }} />
-        </span>
-      </span>
+      <button type="button" aria-label={time.text} title={time.text} onClick={() => onOpen('keep')} className="rounded-full focus-ring">
+        <Badge tone={time.tone} icon={<Hourglass aria-hidden="true" />}>
+          {time.short}
+        </Badge>
+      </button>
     )
   }
 
-  // At rest, the one action the drop needs: Publish for a draft version, Extend when expiring.
-  const rest =
-    mine && state?.kind === 'waiting' ? (
-      <Button variant="outline" size="sm" aria-label={`Publish ${drop.slug}`} onClick={() => onAction('publish')} className="relative z-10">
-        <Radio aria-hidden="true" />
-        Publish
-      </Button>
-    ) : mine && time && live ? (
-      <Button variant="outline" size="sm" aria-label={`Extend ${drop.slug}`} onClick={() => onAction('extend')} className="relative z-10">
-        <CalendarPlus aria-hidden="true" />
-        Extend
-      </Button>
-    ) : null
+  const owner = (
+    // The owner opens their profile, above the row's own link.
+    <Link
+      to={`/users/${encodeURIComponent(drop.owner.id)}`}
+      aria-label={`${mine ? 'You' : firstName(drop.owner)}: profile of ${drop.owner.name || drop.owner.email}`}
+      onClick={(e) => e.stopPropagation()}
+      className="relative z-10 inline-flex max-w-full items-center gap-1.5 rounded-sm text-xs hover:underline focus-ring"
+    >
+      <Avatar name={drop.owner.name} email={drop.owner.email} userId={drop.owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} />
+      <span className="truncate font-semibold text-foreground">{mine ? 'You' : firstName(drop.owner)}</span>
+      {grantWord(drop, me) && <span className="shrink-0 text-muted-foreground">· {grantWord(drop, me)}</span>}
+    </Link>
+  )
 
   const cells: Record<Column, React.ReactNode> = {
     select: (
@@ -168,38 +165,47 @@ export default function DropRow({
         <Link
           to={`/drops/${encodeURIComponent(drop.slug)}`}
           state={{ page }}
-          aria-label={host}
-          title={host}
+          aria-label={`${drop.name ?? host}${visWord ? `, ${visWord}` : ''}`}
+          aria-describedby={drop.name ? `${host}-address` : undefined}
+          title={drop.name ?? host}
           data-host={host}
           onKeyDown={onKey}
           className="row-link block truncate font-mono text-label leading-5 font-semibold text-muted-foreground no-underline outline-none after:absolute after:inset-0 after:content-['']"
         >
-          <span className="text-foreground">{drop.slug}</span>
-          <span aria-hidden="true" className="hidden font-normal group-hover/row:inline group-focus-within/row:inline [@media(hover:none)]:inline">
-            {host.slice(drop.slug.length)}
-          </span>
-        </Link>
-        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
-          {page === 'mine' || page === 'expiring' ? (
-            <span>{live ? `v${live.version} published · ${formatBytes(live.totalBytes)}` : 'Not published'}</span>
+          {drop.name ? (
+            // The name, then Restricted or Private; on hover or focus both roll up and away and the address
+            // rolls in from below, across the whole cell, as on the card.
+            <span className="relative block h-5 overflow-hidden">
+              <span className={cn('flex min-w-0 items-center gap-1.5 font-sans text-sm leading-5 text-foreground group-hover/row:-translate-y-full group-hover/row:opacity-0 group-focus-within/row:-translate-y-full group-focus-within/row:opacity-0', ROLL)}>
+                <span className="truncate">{drop.name}</span>
+                {visibility}
+              </span>
+              <span id={`${host}-address`} aria-hidden="true" className={cn('absolute inset-0 block translate-y-full truncate opacity-0 group-hover/row:translate-y-0 group-hover/row:opacity-100 group-focus-within/row:translate-y-0 group-focus-within/row:opacity-100', ROLL)}>
+                <span className="text-foreground">{drop.slug}</span>
+                <span className="font-normal">{host.slice(drop.slug.length)}</span>
+              </span>
+            </span>
           ) : (
-            // The owner opens their profile, above the row's own link.
-            <Link
-              to={`/users/${encodeURIComponent(drop.owner.id)}`}
-              aria-label={`${mine ? 'You' : firstName(drop.owner)}: profile of ${drop.owner.name || drop.owner.email}`}
-              onClick={(e) => e.stopPropagation()}
-              className="relative z-10 inline-flex items-center gap-1 rounded-sm hover:underline focus-ring"
-            >
-              <Avatar name={drop.owner.name} email={drop.owner.email} userId={drop.owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} className="size-4 text-[7px]" />
-              <span className="font-semibold text-foreground">{mine ? 'You' : firstName(drop.owner)}</span>
-            </Link>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate">
+                <span className="text-foreground">{drop.slug}</span>
+                <span aria-hidden="true" className="hidden font-normal group-hover/row:inline group-focus-within/row:inline [@media(hover:none)]:inline">
+                  {host.slice(drop.slug.length)}
+                </span>
+              </span>
+              {visibility}
+            </span>
           )}
-          {page !== 'mine' && page !== 'expiring' && grantWord(drop, me) && <span>· {grantWord(drop, me)}</span>}
-          {/* On a phone the time joins line 2, since its column is gone. */}
-          <span className="hidden @max-[720px]:inline-flex">· {when}</span>
+        </Link>
+        {/* On a phone the owner and the time join a second line, since their columns are gone. The owner is
+            words here; its profile link is the Owner column's. */}
+        <span className="hidden flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground @max-[720px]:flex">
+          {page !== 'mine' && page !== 'expiring' && <span className="font-semibold text-foreground">{mine ? 'You' : firstName(drop.owner)}</span>}
+          {when}
         </span>
       </td>
     ),
+    owner: <td className="w-[168px] min-w-0 px-2 py-2 @max-[720px]:hidden">{owner}</td>,
     updated: <td className="w-[84px] px-2 py-2 whitespace-nowrap @max-[720px]:hidden">{when}</td>,
     expires: (
       <td className="w-[112px] px-2 py-2 text-xs whitespace-nowrap text-muted-foreground" title={drop.expiresAt ? `Until ${dateFormat.format(new Date(drop.expiresAt))}` : undefined}>
@@ -208,35 +214,32 @@ export default function DropRow({
     ),
     status: <td className="w-[168px] px-2 py-2 @max-[720px]:w-auto">{status}</td>,
     likes: (
-      <td className="w-[104px] px-1 py-2 whitespace-nowrap">
+      <td className="w-[128px] px-1 py-2 whitespace-nowrap">
         <span className="flex items-center gap-0.5">
-          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} />
+          <ReactionButtons drop={drop} variant="card" onComments={() => onOpen('comments')} dot={dot} hideZero />
         </span>
       </td>
     ),
     actions: (
-      <td className={cn('px-2 py-2 text-right whitespace-nowrap @max-[720px]:hidden', mine ? 'w-[212px]' : 'w-[140px]')}>
-        <span className="flex items-center justify-end gap-1">
-          {rest}
-          <span className="hidden items-center gap-0.5 group-hover/row:flex group-focus-within/row:flex [@media(hover:none)]:flex">
-            <Tooltip label="Copy address">
-              <button type="button" aria-label="Copy address" onClick={() => void copy()} className={quick}>
-                <Copy aria-hidden="true" />
+      <td className="w-[104px] px-2 py-2 text-right whitespace-nowrap @max-[720px]:hidden">
+        <span className="hidden items-center justify-end gap-0.5 group-hover/row:flex group-focus-within/row:flex [@media(hover:none)]:flex">
+          <Tooltip label="Copy address">
+            <button type="button" aria-label="Copy address" onClick={() => void copy()} className={quick}>
+              <Copy aria-hidden="true" />
+            </button>
+          </Tooltip>
+          <Tooltip label="Open in new tab">
+            <a href={drop.url} target="_blank" rel="noopener noreferrer" aria-label="Open in new tab" className={quick}>
+              <ExternalLink aria-hidden="true" />
+            </a>
+          </Tooltip>
+          {canEdit(drop, me) && (
+            <Tooltip label="Settings">
+              <button type="button" aria-label={`Settings for ${drop.slug}`} onClick={() => onOpen('settings')} className={quick}>
+                <Settings aria-hidden="true" />
               </button>
             </Tooltip>
-            <Tooltip label="Open in new tab">
-              <a href={drop.url} target="_blank" rel="noopener noreferrer" aria-label="Open in new tab" className={quick}>
-                <ExternalLink aria-hidden="true" />
-              </a>
-            </Tooltip>
-            {canEdit(drop, me) && (
-              <Tooltip label="Settings">
-                <button type="button" aria-label={`Settings for ${drop.slug}`} onClick={() => onOpen('settings')} className={quick}>
-                  <Settings aria-hidden="true" />
-                </button>
-              </Tooltip>
-            )}
-          </span>
+          )}
         </span>
       </td>
     ),

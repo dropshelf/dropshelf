@@ -14,11 +14,10 @@ function mount(over: Partial<Parameters<typeof DropList>[0]> = {}) {
   const onSort = vi.fn()
   const onSelect = vi.fn()
   const onOpen = vi.fn()
-  const onAction = vi.fn()
   const { unmount } = renderApp(
-    <DropList drops={[lunch, never, soon]} me={me} page="mine" states={{}} sort={{ key: 'updated', desc: false }} onSort={onSort} selectable selected={new Set()} onSelect={onSelect} onOpen={onOpen} onAction={onAction} {...over} />,
+    <DropList drops={[lunch, never, soon]} me={me} page="mine" states={{}} sort={{ key: 'updated', desc: false }} onSort={onSort} selectable selected={new Set()} onSelect={onSelect} onOpen={onOpen} {...over} />,
   )
-  return { onSort, onSelect, onOpen, onAction, unmount }
+  return { onSort, onSelect, onOpen, unmount }
 }
 
 /** headerNames is each column header's accessible name: its text, or its checkbox's label. */
@@ -29,19 +28,19 @@ function headerNames() {
 test('one row per drop with the columns of the page and a name link that covers the row', () => {
   mount()
   const table = screen.getByRole('table')
-  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Updated', 'Status', 'Likes', 'Actions'])
+  // My drops: every drop is yours, so there is no Owner column.
+  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Status', 'Updated', 'Activity', 'Actions'])
   const row = within(table).getByRole('row', { name: /lunch\.drop\.example\.com/ })
   expect(within(row).getByRole('link', { name: 'lunch.drop.example.com' })).toHaveAttribute('href', '/drops/lunch')
-  expect(row).toHaveTextContent('v4 published · 3.9 MB')
   expect(within(row).getByRole('button', { name: 'Like lunch, 3 likes' })).toBeInTheDocument()
   expect(within(row).getByRole('button', { name: '2 comments on lunch' })).toBeInTheDocument()
   expect(within(table).getByRole('row', { name: /never/ })).toHaveTextContent('Not published')
 })
 
-test('a shared page shows the owner chip, no Status and no checkbox', () => {
+test('a shared page shows the Owner column, no Status and no checkbox', () => {
   mount({ drops: [report], page: 'shared', selectable: false })
   const table = screen.getByRole('table')
-  expect(headerNames()).toEqual(['Picture', 'Name', 'Updated', 'Likes', 'Actions'])
+  expect(headerNames()).toEqual(['Picture', 'Name', 'Owner', 'Updated', 'Activity', 'Actions'])
   expect(within(table).queryByRole('checkbox')).not.toBeInTheDocument()
   expect(within(table).getByRole('row', { name: /report/ })).toHaveTextContent('Bob')
 })
@@ -49,7 +48,7 @@ test('a shared page shows the owner chip, no Status and no checkbox', () => {
 test('Expiring soon has an Expires column instead of Updated and no Likes', () => {
   mount({ drops: [soon], page: 'expiring' })
   const table = screen.getByRole('table')
-  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Expires', 'Status', 'Actions'])
+  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Status', 'Expires', 'Actions'])
   expect(within(within(table).getByRole('row', { name: /soon/ })).getByRole('button', { name: '5 days left' })).toHaveTextContent(/^5d$/)
 })
 
@@ -59,27 +58,44 @@ test('headers sort and reverse, with aria-sort', async () => {
   expect(name).toHaveAttribute('aria-sort', 'ascending')
   await userEvent.click(within(name).getByRole('button'))
   expect(onSort).toHaveBeenCalledWith('name')
-  await userEvent.click(within(screen.getByRole('columnheader', { name: 'Likes' })).getByRole('button'))
+  await userEvent.click(within(screen.getByRole('columnheader', { name: 'Activity' })).getByRole('button'))
   expect(onSort).toHaveBeenCalledWith('likes')
   expect(screen.getByRole('columnheader', { name: 'Updated' })).not.toHaveAttribute('aria-sort')
 })
 
-test('status shows the one thing the drop needs and the action at rest', async () => {
-  const { onAction, onOpen } = mount({ states: { lunch: { kind: 'waiting', version: 5 } } })
+// Newest first is descending: the Updated header says so and points down; reversed, it points up.
+test('the arrow and aria-sort follow how the list is ordered', () => {
+  const first = mount({ sort: { key: 'updated', desc: false } })
+  const updated = screen.getByRole('columnheader', { name: 'Updated' })
+  expect(updated).toHaveAttribute('aria-sort', 'descending')
+  expect(updated.querySelector('svg')).toHaveClass('lucide-chevron-down')
+  first.unmount()
+  mount({ sort: { key: 'updated', desc: true } })
+  expect(screen.getByRole('columnheader', { name: 'Updated' })).toHaveAttribute('aria-sort', 'ascending')
+})
+
+test('status shows the one thing the drop needs, with no Publish or Extend and no bar', async () => {
+  const { onOpen } = mount({ states: { lunch: { kind: 'waiting', version: 5 } } })
   const table = screen.getByRole('table')
   const waiting = within(table).getByRole('row', { name: /lunch/ })
-  expect(within(waiting).getByRole('button', { name: 'v5 draft' })).toBeInTheDocument()
-  await userEvent.click(within(waiting).getByRole('button', { name: 'Publish lunch' }))
-  expect(onAction).toHaveBeenCalledWith('lunch', 'publish')
-  await userEvent.click(within(waiting).getByRole('button', { name: 'v5 draft' }))
+  await userEvent.click(within(waiting).getByRole('button', { name: 'Draft v5' }))
   expect(onOpen).toHaveBeenCalledWith('lunch', 'versions')
-  const unpublished = within(table).getByRole('row', { name: /never/ })
-  expect(unpublished).toHaveTextContent('Not published')
-  expect(within(unpublished).queryByRole('button', { name: /Publish|Extend/ })).not.toBeInTheDocument()
+  expect(within(table).getByRole('row', { name: /never/ })).toHaveTextContent('Not published')
   const expiring = within(table).getByRole('row', { name: /soon/ })
-  expect(within(expiring).getByRole('button', { name: '5 days left' })).toBeInTheDocument()
-  await userEvent.click(within(expiring).getByRole('button', { name: 'Extend soon' }))
-  expect(onAction).toHaveBeenCalledWith('soon', 'extend')
+  await userEvent.click(within(expiring).getByRole('button', { name: '5 days left' }))
+  expect(onOpen).toHaveBeenCalledWith('soon', 'keep')
+  expect(within(table).queryByRole('button', { name: /^(Publish|Extend) / })).not.toBeInTheDocument()
+  expect(within(expiring).getByRole('button', { name: '5 days left' }).nextElementSibling).toBeNull()
+})
+
+// A named drop shows its name, which rolls to its address on hover; Restricted follows the name.
+test('the Name column shows the name, rolls to the address, and is followed by the visibility', () => {
+  mount({ drops: [drop('lunch', { name: 'Team lunch', visibility: 'restricted' })] })
+  const link = screen.getByRole('link', { name: 'Team lunch, Restricted' })
+  expect(link).toHaveTextContent('Team lunch')
+  expect(link.querySelector('[id$="-address"]')).toHaveTextContent('lunch.drop.example.com')
+  // The icon sits right after the name, in the line that rolls away.
+  expect(within(link).getByText('Team lunch').nextElementSibling).toHaveAccessibleName('Restricted')
 })
 
 test('selection: checkbox, shift ranges and the header checkbox', async () => {
@@ -127,7 +143,7 @@ test('a truncated name in a row ends in dots the colour of the suffix', () => {
 
 // Without a sort, the headers are plain text: Home keeps the server's order.
 test('headers are plain text when the list is given no sort', () => {
-  renderApp(<DropList drops={[lunch]} me={me} page="home" states={{}} onSort={() => {}} selectable={false} selected={new Set()} onSelect={() => {}} onOpen={() => {}} onAction={() => {}} />)
+  renderApp(<DropList drops={[lunch]} me={me} page="home" states={{}} onSort={() => {}} selectable={false} selected={new Set()} onSelect={() => {}} onOpen={() => {}} />)
   const table = screen.getByRole('table')
   expect(within(table).queryByRole('button', { name: 'Name' })).not.toBeInTheDocument()
   expect(within(table).getByRole('columnheader', { name: 'Name' })).toBeInTheDocument()
@@ -169,4 +185,11 @@ test('the settings button shows for an editor and an admin on a colleague\'s dro
   first.unmount()
   mount({ drops: [viewed], page: 'home', me: { ...me, admin: true } })
   expect(screen.getByRole('button', { name: 'Settings for viewed' })).toBeInTheDocument()
+})
+
+// As on the card, a count shows only above zero; the button's name still says it.
+test('a row shows like and comment counts only above zero', () => {
+  mount({ drops: [drop('quiet')] })
+  const like = within(screen.getByRole('row', { name: /quiet/ })).getByRole('button', { name: 'Like quiet, 0 likes' })
+  expect(like).not.toHaveTextContent('0')
 })

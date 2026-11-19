@@ -97,7 +97,7 @@ const offlineDay = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'nu
 const offlineTime = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' })
 
 /**
- * offlineAt is when a drop goes offline in the viewer's Online availability: "Wed 28 Oct 2026 at
+ * offlineAt is when a drop goes offline in the viewer's Stays online: "Wed 28 Oct 2026 at
  * 08:00 CET", in the reader's own time zone, named, so the time is never ambiguous.
  */
 export function offlineAt(d: Date): string {

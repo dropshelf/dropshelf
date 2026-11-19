@@ -70,7 +70,7 @@ test('badges say the state in words', () => {
   expect(screen.getByRole('button', { name: '10 hours left' })).toHaveTextContent(/^10h$/)
   three.unmount()
   const four = renderApp(<DropCard drop={drop('z')} me={me} page="mine" state={{ kind: 'waiting', version: 5 }} onOpen={() => {}} />)
-  expect(screen.getByText('v5 draft')).toBeInTheDocument()
+  expect(screen.getByText('Draft v5')).toBeInTheDocument()
   four.unmount()
   renderApp(<DropCard drop={drop('w')} me={me} page="mine" state={{ kind: 'uploading', percent: 40 }} onOpen={() => {}} />)
   expect(screen.getByText('Uploading 40%')).toBeInTheDocument()
@@ -325,4 +325,16 @@ test('one open change request is named in the singular', () => {
   const one = drop('one', { social: { likes: 0, comments: 2, likedByMe: false, bookmarkedByMe: false, openChangeRequests: 1 } })
   mount(<DropCard drop={one} me={me} page="mine" onOpen={() => {}} />)
   expect(screen.getByRole('button', { name: '2 comments on one, 1 unresolved change request' })).toBeInTheDocument()
+})
+
+// The server names only the reader's own draft as waiting, so its uploader sees the draft on a colleague's drop;
+// the colleague's own badges (Not published, the time left) stay theirs.
+test('the reader\'s own draft on a colleague\'s drop shows its badge, and nothing else of theirs does', () => {
+  const d = theirs('lunch', { expiresAt: inHours(30) })
+  const view = renderApp(<DropCard drop={d} me={me} page="home" state={{ kind: 'waiting', version: 4 }} onOpen={() => {}} />)
+  expect(screen.getByText('Draft v4')).toBeInTheDocument()
+  expect(screen.queryByText(/\d+h$/)).not.toBeInTheDocument()
+  view.unmount()
+  renderApp(<DropCard drop={theirs('lunch', { currentDeploy: null })} me={me} page="home" onOpen={() => {}} />)
+  expect(screen.queryByText('Not published')).not.toBeInTheDocument()
 })

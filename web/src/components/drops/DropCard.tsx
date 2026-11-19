@@ -198,9 +198,11 @@ export default function DropCard({
       <div className={cn('pointer-events-none relative order-first border-b bg-card', state?.kind === 'failed' && 'grayscale')}>
         <DropPicture slug={drop.slug} drift />
         <div className="absolute inset-x-2 top-2 flex items-start justify-end gap-1.5">
-          {/* Everything the drop has to tell its owner sits top right: the state, then the time left. */}
+          {/* Everything the drop has to tell its owner sits top right: the state, then the time left. A
+              state of the reader's own (their draft, their upload) shows on anyone's drop: the server
+              names only the reader's own draft as waiting. */}
           <div className="flex shrink-0 flex-wrap justify-end gap-1">
-            {mine &&
+            {(mine || state) &&
               (state?.kind === 'failed' || state?.kind === 'unconfirmed' || state?.kind === 'unwatched' ? (
                 <button type="button" onClick={deploy.showOutcome} className="pointer-events-auto rounded-full focus-ring">
                   <StateBadge drop={drop} state={state} />

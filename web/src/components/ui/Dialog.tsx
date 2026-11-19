@@ -100,12 +100,15 @@ export default function Dialog({
               <ToastEcho />
               {description ? <RD.Description className="mt-1 text-sm text-muted-foreground">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
             </div>
-            <RD.Close aria-label="Close" className="-mt-1 -mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+            {/* The X's right edge lines up with the content's: the 36px button reaches 14px past it,
+                its 10px padding and the glyph's own 4px inside its 16px box. */}
+            <RD.Close aria-label="Close" className="-mt-1 -mr-3.5 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
               <X className="size-4" aria-hidden="true" />
             </RD.Close>
           </div>
           <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-2 pb-6">{children}</div>
-          {footer && <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-subtle px-6 py-3">{footer}</div>}
+          {/* The footer's own ground follows the panel's bottom corners, or it paints square ones over them. */}
+          {footer && <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t bg-subtle px-6 py-3">{footer}</div>}
         </RD.Content>
       </RD.Portal>
     </RD.Root>

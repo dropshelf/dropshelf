@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, UploadUnresolved, api, upload } from '../api/client'
 import { invalidateListings, keys } from '../api/queries'
 import { isDeploy, isDrop } from '../api/types'
-import type { Deploy, Drop, User, Visibility } from '../api/types'
+import type { Deploy, Drop, Role, User, Visibility } from '../api/types'
 import type { Collection } from '../lib/collect'
 import { zipFiles } from '../lib/zip'
 
@@ -83,6 +83,8 @@ export type StartOptions = {
   name?: string
   /** description is a PATCH after the 202: the create's body is the zip and its query is no place for a sentence. */
   description?: string
+  /** invites are people added to a new drop after the 202, one request each, with the access they get. */
+  invites?: { emails: string[]; role: Role }
 }
 
 // One poll's own budget. The server bounds it by server.timeouts.longPollMax, 60s by default, and
@@ -451,6 +453,17 @@ export function useDeployFlow() {
             await api<unknown>(`/api/v1/drops/${encodeURIComponent(accepted.drop.slug)}`, { method: 'PATCH', body: { description: o.description } })
           } catch (e) {
             warnings.push(`The description was not saved: ${messageOf(e)}`)
+          }
+        }
+        // The people asked for in the dialog, added the same way the viewer's Invite adds them. Each is
+        // its own request, and a refusal is a warning that names the address: the drop is online anyway.
+        if (o.invites && !o.redeploySlug) {
+          for (const email of o.invites.emails) {
+            try {
+              await api<unknown>(`/api/v1/drops/${encodeURIComponent(accepted.drop.slug)}/people`, { method: 'POST', body: { email, role: o.invites.role } })
+            } catch (e) {
+              warnings.push(`${email} was not added: ${messageOf(e)}`)
+            }
           }
         }
         await watch(accepted, warnings, work.signal, set)

@@ -165,3 +165,25 @@ func TestWhoCanBeInvited(t *testing.T) {
 	rr, _ = f.do(t, call{method: "GET", path: "/api/v1/drops/team/invitable", user: "kari"})
 	require.Equal(t, 404, rr.Code, "someone who cannot see the drop does not learn it exists")
 }
+
+// TestWhoCanBeInvitedToANewDrop: before a drop exists, the publish dialog suggests every active member
+// but the caller, by name or email, to any member.
+func TestWhoCanBeInvitedToANewDrop(t *testing.T) {
+	f := newFixture(t)
+	f.users["kari"] = f.principalLike(t, "bob", "KARI", "kari@example.com")
+	f.principalLike(t, "bob", "DAN", "dan@example.com")
+	require.NoError(t, f.st.Users().SetDisabled(context.Background(), "DAN", &f.now))
+	ids := func(user, q string) []string {
+		rr, out := f.do(t, call{method: "GET", path: "/api/v1/invitable?q=" + q, user: user})
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		got := []string{}
+		for _, it := range out["items"].([]any) {
+			got = append(got, it.(map[string]any)["id"].(string))
+		}
+		return got
+	}
+	require.NotContains(t, ids("alice", ""), "DAN", "a disabled member is not offered")
+	require.NotContains(t, ids("alice", ""), "ALICE", "nor the caller")
+	require.Contains(t, ids("alice", ""), "KARI")
+	require.Equal(t, []string{"KARI"}, ids("bob", "KARI@"), "by email, any case")
+}

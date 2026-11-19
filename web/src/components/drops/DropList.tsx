@@ -2,7 +2,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react'
 import { useRef, type KeyboardEvent } from 'react'
 import type { Drop, User } from '../../api/types'
 import { inField } from '../../hooks/useKey'
-import type { SortKey } from '../../lib/sort'
+import { direction, type SortKey } from '../../lib/sort'
 import type { PageKey } from '../shell/pages'
 import Checkbox from '../ui/Checkbox'
 import { cn } from '../ui/cn'
@@ -16,10 +16,11 @@ const headers: Record<Column, { label: string; sort?: SortKey; hidden?: boolean 
   select: { label: 'Select all shown' },
   picture: { label: 'Picture', hidden: true },
   name: { label: 'Name', sort: 'name' },
+  owner: { label: 'Owner' },
   updated: { label: 'Updated', sort: 'updated' },
   expires: { label: 'Expires', sort: 'expires' },
   status: { label: 'Status', sort: 'attention' },
-  likes: { label: 'Likes', sort: 'likes' },
+  likes: { label: 'Activity', sort: 'likes' },
   actions: { label: 'Actions', hidden: true },
 }
 
@@ -41,7 +42,6 @@ export default function DropList({
   selected,
   onSelect,
   onOpen,
-  onAction,
   dragTargets,
   bind,
 }: {
@@ -57,7 +57,6 @@ export default function DropList({
   selected: Set<string>
   onSelect: (next: Set<string>) => void
   onOpen: (slug: string, where: OpenWhere) => void
-  onAction: (slug: string, action: 'publish' | 'extend') => void
   dragTargets?: { possible: boolean; over: string | null }
   bind?: (slug: string) => Record<string, unknown>
 }) {
@@ -107,13 +106,14 @@ export default function DropList({
               const h = headers[c]
               const active = h.sort !== undefined && sort?.key === h.sort
               return (
-                <th key={c} scope="col" aria-sort={active && sort ? (sort.desc ? 'descending' : 'ascending') : undefined} className={cn('px-2 font-medium', c === 'name' && 'px-3', c === 'actions' && 'text-right')}>
+                <th key={c} scope="col" aria-sort={active && sort ? direction(sort.key, sort.desc) : undefined} className={cn('px-2 font-medium', c === 'name' && 'px-3', c === 'actions' && 'text-right')}>
                   {c === 'select' ? (
                     <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-2" />
                   ) : h.sort && sort ? (
                     <button type="button" onClick={() => onSort?.(h.sort!)} className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-ring">
                       {h.label}
-                      {active && sort && (sort.desc ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}
+                      {/* The arrow says how the list is ordered: down for descending (newest first), up for ascending (A to Z). */}
+                      {active && sort && (direction(sort.key, sort.desc) === 'descending' ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}
                     </button>
                   ) : (
                     <span className={h.hidden ? 'sr-only' : undefined}>{h.label}</span>
@@ -138,7 +138,6 @@ export default function DropList({
                 selected={selected.has(d.slug)}
                 onSelect={(on, shift) => select(d.slug, on, shift)}
                 onOpen={(where) => onOpen(d.slug, where)}
-                onAction={(action) => onAction(d.slug, action)}
                 dragTarget={target}
                 bind={mine && bind ? bind(d.slug) : undefined}
                 onKey={onKeyDown}

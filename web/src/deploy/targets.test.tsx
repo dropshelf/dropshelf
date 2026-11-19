@@ -76,7 +76,7 @@ test('dropping on my card starts a new version without the dialog', async () => 
   fireEvent.dragEnter(document.body, { dataTransfer: files })
   fireEvent.drop(mine, { dataTransfer: files })
   await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ redeploySlug: 'lunch', publish: false })))
-  expect(screen.queryByRole('dialog', { name: 'Put a folder online' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: 'Publish a folder' })).not.toBeInTheDocument()
 })
 
 test('dropping on my row in the list does the same', async () => {

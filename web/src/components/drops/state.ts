@@ -14,10 +14,10 @@ export type CardState =
   | { kind: 'dropped' }
 
 /** Where a click on a card lands in the viewer. */
-export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'keep' | 'name' | 'data'
+export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'keep' | 'access' | 'name' | 'data'
 
 /**
- * stateWords is the badge for a drop's state, in the design's words: "v5 draft", "Not published",
+ * stateWords is the badge for a drop's state, in the design's words: "Draft v5", "Not published",
  * "Uploading 40%", "Upload failed", "Still publishing", "Not confirmed". null is a healthy drop,
  * which wears no badge: quiet means fine. The "dropped" state is the ring, not a badge.
  */
@@ -26,7 +26,7 @@ export function stateWords(drop: Drop, state?: CardState): { text: string; tone:
   if (state?.kind === 'failed') return { text: 'Upload failed', tone: 'danger', icon: 'alert' }
   if (state?.kind === 'unwatched') return { text: 'Still publishing', tone: 'neutral', icon: 'dashed' }
   if (state?.kind === 'unconfirmed') return { text: 'Not confirmed', tone: 'warning', icon: 'alert' }
-  if (state?.kind === 'waiting') return { text: `v${state.version} draft`, tone: 'warning', icon: 'pen' }
+  if (state?.kind === 'waiting') return { text: `Draft v${state.version}`, tone: 'neutral', icon: 'pen' }
   if (drop.currentDeploy === null) return { text: 'Not published', tone: 'warning', icon: 'pen' }
   return null
 }

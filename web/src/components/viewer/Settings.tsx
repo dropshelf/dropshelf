@@ -14,7 +14,7 @@ import UploadRow from '../../deploy/UploadRow'
 
 /**
  * Settings is the panel's second tab, on drops the reader can edit, in the design's order: Name and
- * description, which share one Save since they are typed; then Online availability, Who can view and
+ * description, which share one Save since they are typed; then Stays online, Who can view and
  * Versions, each acting at once (the API has one call per setting), so there is no Save bar for the
  * panel, a recorded deviation. Then Data, Address and Delete this drop (design system 1.16.0): there
  * is no footer and no second sheet.
@@ -59,7 +59,7 @@ export default function Settings({ drop, me, instance, versions, onPreview, onDe
           {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
           <Availability key={drop.slug} drop={drop} rules={instance.retention} owner={administer} headingId="keep-heading" />
         </section>
-        <section aria-labelledby="see-heading" className="space-y-2">
+        <section data-section="access" tabIndex={-1} aria-labelledby="see-heading" className="space-y-2 outline-none">
           <h3 id="see-heading" className={sectionLabel}>
             Who can view
           </h3>

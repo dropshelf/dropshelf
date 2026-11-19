@@ -185,11 +185,6 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     void navigate(`/drops/${encodeURIComponent(slug)}${hash}`, { state: { page } })
   }
 
-  function onAction(slug: string, action: 'publish' | 'extend') {
-    if (action === 'publish') open(slug, 'versions')
-    else bulk.extend.mutate({ slugs: [slug], retention: extendTo(instance) }, { onSuccess: () => toast.show(`${slug} extended`), onError: (e) => toast.show(detailOf(e), [], { role: 'alert' }) })
-  }
-
   const slugs = [...selected]
   const busy = bulk.extend.isPending || bulk.setVisibility.isPending || bulk.remove.isPending
   // Extend and visibility leave the selection standing, so a second action can follow; a delete
@@ -338,7 +333,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
         render={(targets, bind) => (
           <>
             {pendingCard && <div className="mb-3 max-w-xs">{pendingCard}</div>}
-            <DropList drops={shown} me={me} page={page} states={states} sort={sort} onSort={onSort} selectable={selectable} selected={selected} onSelect={setSelected} onOpen={open} onAction={onAction} dragTargets={targets} bind={bind} />
+            <DropList drops={shown} me={me} page={page} states={states} sort={sort} onSort={onSort} selectable={selectable} selected={selected} onSelect={setSelected} onOpen={open} dragTargets={targets} bind={bind} />
           </>
         )}
       />

@@ -71,7 +71,7 @@ async function choose() {
   )
   await screen.findByRole('heading', { level: 1 })
   await userEvent.upload(screen.getByTestId('folder-input'), new File(['<h1>'], 'index.html'))
-  return screen.findByRole('dialog', { name: 'Put a folder online' })
+  return screen.findByRole('dialog', { name: 'Publish a folder' })
 }
 
 /** named fills the name in, so the upload has something the lookup can ask about. */
@@ -87,7 +87,7 @@ test('a live deploy shows progress on the placeholder, then the toast with Copy 
   poll = () => Promise.resolve(new Response(JSON.stringify(live)))
   const dialog = await choose()
   await named(dialog, 'lunch')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   const toast = await screen.findByRole('region', { name: 'Notifications' })
   await waitFor(() => expect(toast).toHaveTextContent('lunch is online'))
   expect(within(toast).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
@@ -101,8 +101,8 @@ test('a refused name stays in the dialog with the server sentence under the fiel
   vi.mocked(upload).mockRejectedValue(new ApiError({ type: 'about:blank', title: 'Slug taken', status: 409, detail: 'Another live drop uses this name.' }))
   const dialog = await choose()
   await named(dialog, 'lunch')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
-  const again = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  const again = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(await within(again).findByRole('alert')).toHaveTextContent('Another live drop uses this name.')
   expect(within(again).getByRole('textbox', { name: 'Address' })).toHaveValue('lunch')
   expect(again).toHaveTextContent('1 file')
@@ -112,7 +112,7 @@ test('a refused name stays in the dialog with the server sentence under the fiel
   Object.defineProperty(team, 'webkitRelativePath', { value: 'team-page/index.html' })
   // The input sits behind the modal; the dialog's Choose another folder is what opens it.
   await userEvent.setup({ pointerEventsCheck: 0 }).upload(screen.getByTestId('folder-input'), team)
-  const fresh = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const fresh = await screen.findByRole('dialog', { name: 'Publish a folder' })
   await waitFor(() => expect(within(fresh).getByRole('textbox', { name: 'Address' })).toHaveValue('team-page'))
   expect(within(fresh).queryByText('Another live drop uses this name.')).not.toBeInTheDocument()
 })
@@ -121,7 +121,7 @@ test('an upload with no answer and no drop shows Not confirmed on the placeholde
   vi.mocked(upload).mockRejectedValue(lost())
   const dialog = await choose()
   await named(dialog, 'lunch')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   const card = await screen.findByRole('article', { name: /lunch, Not confirmed/ })
   await userEvent.click(within(card).getByRole('button', { name: 'Not confirmed' }))
   const outcome = await screen.findByRole('dialog', { name: 'Not confirmed' })
@@ -133,7 +133,7 @@ test('an upload with no answer and no drop shows Not confirmed on the placeholde
   // Try again reopens the dialog with the same files and the name it asked for, which is the whole
   // of why a second attempt is safe.
   await userEvent.click(within(outcome).getByRole('button', { name: /try again/i }))
-  const back = await screen.findByRole('dialog', { name: 'Put a folder online' })
+  const back = await screen.findByRole('dialog', { name: 'Publish a folder' })
   expect(within(back).getByRole('textbox', { name: 'Address' })).toHaveValue('lunch')
   expect(back).toHaveTextContent('1 file')
   expect(upload).toHaveBeenCalledTimes(1)
@@ -142,7 +142,7 @@ test('an upload with no answer and no drop shows Not confirmed on the placeholde
 test('an upload with no answer and a generated name points at the list and offers no retry', async () => {
   vi.mocked(upload).mockRejectedValue(lost())
   const dialog = await choose()
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   const card = await screen.findByRole('article', { name: /Not confirmed/ })
   await userEvent.click(within(card).getByRole('button', { name: 'Not confirmed' }))
   const outcome = await screen.findByRole('dialog', { name: 'Not confirmed' })
@@ -156,7 +156,7 @@ test('a lost poll shows Still publishing and Check again resumes it', async () =
   vi.mocked(upload).mockResolvedValue(accepted)
   const dialog = await choose()
   await named(dialog, 'lunch')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   // Three retries with a growing pause, so this waits longer than the default second.
   const card = await screen.findByRole('article', { name: /lunch, Still publishing/ }, { timeout: 8000 })
   await userEvent.click(within(card).getByRole('button', { name: 'Still publishing' }))
@@ -174,7 +174,7 @@ test('a failed deploy shows Upload failed and Details opens the reason', async (
   listing = () => [drop]
   const dialog = await choose()
   await named(dialog, 'lunch')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Put it online' }))
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   const toast = await screen.findByRole('region', { name: 'Notifications' })
   await waitFor(() => expect(toast).toHaveTextContent('The archive had no index.html.'))
   // The drop is in the listing, so its own card wears the badge rather than a placeholder.

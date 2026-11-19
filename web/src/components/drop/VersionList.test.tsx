@@ -124,8 +124,9 @@ test('a note opens from its icon, and a draft that cannot go live now still has 
   expect(await screen.findByRole('note')).toHaveTextContent('Fixed the header (#2)')
   await userEvent.unhover(icon)
   await vi.waitFor(() => expect(screen.queryByRole('note')).not.toBeInTheDocument())
-  // The note is the last thing on the row's line, so its icon lines up at the right edge.
-  expect(icon.closest('span.relative')?.nextElementSibling).toBeNull()
+  // Note, Preview, Publish: the note comes first on the row's line.
+  expect(icon.closest('span.relative')?.previousElementSibling).toBeNull()
+  expect(icon.closest('span.relative')?.nextElementSibling).toContainElement(screen.getByRole('button', { name: 'Publish version v4' }))
   // The published version carries no note here, so it has no icon.
   expect(screen.queryByRole('button', { name: 'Note on v3' })).not.toBeInTheDocument()
 })
@@ -162,4 +163,16 @@ test('Cancel in the refusal leaves no error behind', async () => {
   await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   await vi.waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+// A version whose files are gone takes no storage, so its row shows no size; the tooltip keeps what it was.
+test('a version whose files are removed shows no size, and its tooltip says what it was', async () => {
+  const gone = { ...liveV, id: 'D2', version: 2, status: 'superseded', live: false, purged: true, previewUrl: undefined, createdAt: at(60) } as Version
+  server([liveV, gone])
+  renderApp(<Harness open />)
+  const row = (await screen.findByText('Files removed')).closest('li') as HTMLElement
+  expect(row).not.toHaveTextContent('1.5 kB')
+  expect(row.getAttribute('title')).toMatch(/was 1\.5 kB$/)
+  const live = screen.getByText('Published').closest('li') as HTMLElement
+  expect(live).toHaveTextContent('1.5 kB')
 })

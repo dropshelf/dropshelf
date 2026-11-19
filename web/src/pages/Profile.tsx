@@ -434,8 +434,6 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
         selected={NO_SELECTION}
         onSelect={() => {}}
         onOpen={open}
-        // Publish opens Versions, as everywhere; Extend opens Keep online, where the time badge leads.
-        onAction={(slug, action) => open(slug, action === 'publish' ? 'versions' : 'keep')}
       />
     )
   } else {

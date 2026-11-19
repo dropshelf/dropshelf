@@ -18,16 +18,17 @@ import ToastEcho from '../ui/ToastEcho'
 import Tooltip from '../ui/Tooltip'
 import Panel, { type Tab } from './Panel'
 import Stage, { type Width } from './Stage'
+import { framable, stageUrl } from './stageAddress'
 import { useCommentMode } from './useCommentMode'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
 
-/** whereOf reads the door out of the address: #comments, #settings, #versions, #keep, #name, and #data or #query-<name>. */
+/** whereOf reads the door out of the address: #comments, #settings, #versions, #keep, #access, #name, and #data or #query-<name>. */
 function whereOf(hash: string): OpenWhere {
   const h = hash.replace(/^#/, '')
   if (commentOf(hash)) return 'comments'
   if (h === 'data' || h.startsWith('query-')) return 'data'
-  return h === 'comments' || h === 'settings' || h === 'versions' || h === 'keep' || h === 'name' ? h : 'overview'
+  return h === 'comments' || h === 'settings' || h === 'versions' || h === 'keep' || h === 'access' || h === 'name' ? h : 'overview'
 }
 
 /** commentOf is the comment a notification opened, from #comment-<id> (design 2026-10-24 section 3.5). */
@@ -44,7 +45,7 @@ function commentOf(hash: string): string | undefined {
 
 /** settingsDoor says whether a door opens the Settings tab. */
 function settingsDoor(w: OpenWhere): boolean {
-  return w === 'settings' || w === 'versions' || w === 'keep' || w === 'name' || w === 'data'
+  return w === 'settings' || w === 'versions' || w === 'keep' || w === 'access' || w === 'name' || w === 'data'
 }
 
 /**
@@ -67,6 +68,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const [width, setWidth] = useState<Width>('desktop')
   const [panel, setPanel] = useStored<boolean>('od.viewer.panel', true)
   const [preview, setPreview] = useState<Version | null>(null)
+  const [reload, setReload] = useState(0)
   const content = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLIFrameElement>(null)
   const where = whereOf(location.hash)
@@ -142,7 +144,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
       if (!root) return null
       if (where === 'comments') return root.querySelector<HTMLElement>('[data-comment-box]')
       if (where === 'name') return root.querySelector<HTMLElement>('[data-section="name"] input')
-      if (where === 'versions' || where === 'keep') return root.querySelector<HTMLElement>(`[data-section="${where}"]`)
+      if (where === 'versions' || where === 'keep' || where === 'access') return root.querySelector<HTMLElement>(`[data-section="${where}"]`)
       // A query a notification opened is ringed by the Data section once its list has loaded.
       if (where === 'data') return root.querySelector<HTMLElement>('[data-section="data"] [data-ringed]') ?? root.querySelector<HTMLElement>('[data-section="data"]')
       return null
@@ -274,6 +276,11 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                 drop={drop.data}
                 me={me}
                 versions={items}
+                url={stageUrl(drop.data, preview, comments.frameAt)}
+                edit={edit}
+                canReload={framable(drop.data, preview)}
+                onReload={() => setReload((n) => n + 1)}
+                onCopy={(url) => void copy(url)}
                 width={width}
                 onWidth={setWidth}
                 panel={panel}
@@ -287,7 +294,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                   width={width}
                   preview={preview}
                   onBackToLive={() => setPreview(null)}
-                  onCopy={(url) => void copy(url)}
+                  reload={reload}
                   frameRef={frame}
                   onFrameLoad={comments.onFrameLoad}
                   commenting={comments.picking}

@@ -58,7 +58,7 @@ function lifetimes(rules: Instance['tokens']): string[] {
 const dayFormat = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 const day = (iso: string) => dayFormat.format(new Date(iso))
 
-// The drop viewer's Online availability tiles (RetentionSelector's tile): 40px, an 8px radius, muted
+// The drop viewer's Stays online tiles (RetentionSelector's tile): 40px, an 8px radius, muted
 // text; the chosen length takes the brand border, doubled with an inset ring, the soft fill and
 // semibold brand text. The radio inside is sr-only, so the focus ring is drawn from its focus.
 const tile =

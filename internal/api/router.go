@@ -135,6 +135,7 @@ func (h *handlers) routes() []route {
 		{"GET", "/api/v1/users/{id}/avatar", "getAvatar", h.getAvatar},
 		{"GET", "/api/v1/drops/{slug}/mentionable", "listMentionable", h.listMentionable},
 		{"GET", "/api/v1/drops/{slug}/invitable", "listInvitable", h.listInvitable},
+		{"GET", "/api/v1/invitable", "listInvitableMembers", h.listInvitableMembers},
 		{"GET", "/api/v1/drops/{slug}/people", "listPeople", h.listPeople},
 		{"POST", "/api/v1/drops/{slug}/people", "addPerson", h.addPerson},
 		{"DELETE", "/api/v1/drops/{slug}/people/{email}", "removePerson", h.removePerson},

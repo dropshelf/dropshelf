@@ -6135,6 +6135,37 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Instance settings the dashboard needs
+    /api/v1/invitable:
+        get:
+            description: 'Any member. The publish dialog''s invite suggestions, before the drop exists: active members other than the caller, whose name or email holds q in any case, by name, at most 8. The people are added with POST /api/v1/drops/{slug}/people once the drop is created; an address with no account can be added too.'
+            operationId: listInvitableMembers
+            parameters:
+                - description: Part of a name or an email. Empty matches everyone.
+                  in: query
+                  name: q
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/MentionablePage'
+                    description: At most 8 people.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Members a new drop can be shared with
     /api/v1/me:
         get:
             operationId: getMe

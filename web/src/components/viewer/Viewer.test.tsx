@@ -134,20 +134,38 @@ test('is a modal dialog named by the address with the website framed when public
 
 // The address bar: Reload outside the box on the left, Copy address inside it on the right, copying
 // what the box shows.
-test('Copy address sits in the address box and copies the address shown', async () => {
+// Design 1.39.0: one row, as a browser draws it. Close, Reload, then the field with who can view, the
+// address and Copy address. The address shows nowhere else in the viewer.
+test('the header field holds who can view, the address and Copy address, which copies it', async () => {
   server()
   const writeText = vi.fn(() => Promise.resolve())
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   mount()
   const d = await dialog()
-  const address = within(d).getByText('https://lunch.drop.example.com', { selector: 'span' })
-  const box = address.parentElement as HTMLElement
-  expect(within(box).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
-  expect(within(box).queryByRole('button', { name: 'Reload' })).not.toBeInTheDocument()
-  expect(box.previousElementSibling).toHaveAccessibleName('Reload')
-  expect(within(d.querySelector('header') as HTMLElement).queryByRole('button', { name: 'Copy address' })).not.toBeInTheDocument()
-  await userEvent.click(within(box).getByRole('button', { name: 'Copy address' }))
+  const header = d.querySelector('header') as HTMLElement
+  const field = within(header).getByRole('heading', { name: 'lunch.drop.example.com' }).parentElement as HTMLElement
+  // Who can view is a word, with no icon.
+  expect(within(field).getByRole('button', { name: 'Public. Change who can view' }).querySelector('svg')).toBeNull()
+  expect(field.previousElementSibling).toHaveAccessibleName('Reload')
+  expect(within(d).getAllByRole('button', { name: 'Copy address' })).toHaveLength(1)
+  expect(within(d).queryByText('https://lunch.drop.example.com')).not.toBeInTheDocument()
+  await userEvent.click(within(field).getByRole('button', { name: 'Copy address' }))
   expect(writeText).toHaveBeenCalledWith('https://lunch.drop.example.com')
+})
+
+test('who can view in the header opens Settings at Who can view, and is a label for readers', async () => {
+  server()
+  const owner = mount()
+  let d = await dialog()
+  await userEvent.click(within(d).getByRole('button', { name: 'Public. Change who can view' }))
+  await waitFor(() => expect(d.querySelector('[data-section="access"]')).toHaveFocus())
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  owner.unmount()
+  server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
+  mount()
+  d = await dialog()
+  expect(within(d).queryByRole('button', { name: /Change who can view/ })).not.toBeInTheDocument()
+  expect(within(d.querySelector('header') as HTMLElement).getByText('Public')).toBeInTheDocument()
 })
 
 // The drop's host sees the reader's sign-in in a frame from the dashboard (checked on
@@ -173,8 +191,8 @@ test('a drop with nothing published shows its picture and Open website instead o
   expect(d).toHaveTextContent('Nothing is published yet.')
 })
 
-// Tiles, spaced (design 1.32.0): the tab row is 52px, as tall as the website's address bar beside it
-// so their rules line up; the open tab on a filled 8px tile, words only, with one rule under the row.
+// Tiles, spaced (design 1.32.0): the tab row is 52px; the open tab on a filled 8px tile, words only,
+// with one rule under the row. There is no address bar beside it (1.39.0): Reload is in the header.
 test('the panel tabs are tiles set apart from the header, words only', async () => {
   server()
   mount('/drops/lunch#comments')
@@ -185,9 +203,7 @@ test('the panel tabs are tiles set apart from the header, words only', async () 
   expect(overview).toHaveClass('rounded-md', 'data-[state=active]:bg-muted', 'cursor-pointer')
   expect(overview.querySelector('svg')).toBeNull()
   expect(overview).toHaveTextContent(/^Overview$/)
-  // The address bar is the same 52px row with its rule.
-  const bar = within(d).getByRole('button', { name: 'Reload' }).parentElement!
-  expect(bar).toHaveClass('h-13', 'border-b')
+  expect(within(d.querySelector('header') as HTMLElement).getByRole('button', { name: 'Reload' })).toBeInTheDocument()
 })
 
 test('Overview has the reactions, the comment count and the comments; the comment door focuses the box', async () => {
@@ -222,8 +238,11 @@ test('the needs-you card offers Publish for a draft version and Extend under 7 d
   const first = mount()
   const d = await dialog()
   const need = await within(d).findByRole('region', { name: 'Needs you' })
-  expect(need).toHaveTextContent('v4 is a draft')
+  expect(need).toHaveTextContent('Draft v4')
+  // A draft is neutral; time running out is the warning.
+  expect(need).toHaveClass('bg-muted')
   expect(within(need).getByRole('link', { name: 'Preview' })).toHaveAttribute('href', 'https://v4--lunch.preview.example.com')
+  expect(need.querySelectorAll('a svg, button svg')).toHaveLength(0)
   await userEvent.click(within(need).getByRole('button', { name: 'Publish v4' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/deploys/D4/publish'))).toBe(true))
   first.unmount()
@@ -232,6 +251,11 @@ test('the needs-you card offers Publish for a draft version and Extend under 7 d
   const d2 = await dialog()
   const need2 = await within(d2).findByRole('region', { name: 'Needs you' })
   expect(need2).toHaveTextContent('5 days left')
+  expect(need2).toHaveClass('bg-warning-soft')
+  // The actions sit on the right, the filled one last.
+  expect(within(need2).getAllByRole('button').map((b) => b.textContent)).toEqual(['Other lengths', 'Extend 1 month'])
+  // Words only: the card's actions carry no icons.
+  expect(need2.querySelectorAll('button svg')).toHaveLength(0)
   await userEvent.click(within(need2).getByRole('button', { name: 'Extend 1 month' }))
   await waitFor(() => expect(more.some((c) => c.method === 'PATCH' && c.body?.retention === '30d')).toBe(true))
   await userEvent.click(within(need2).getByRole('button', { name: 'Other lengths' }))
@@ -275,8 +299,8 @@ test('#versions lands on Settings with the versions opened, and New version and 
 })
 
 // Design 1.33.0: each section's content sits in a muted box under a 13px label, with no border;
-// Online availability has no box, its track is its own.
-test('Settings sections sit in muted boxes, all but Online availability', async () => {
+// Stays online has no box, its track is its own.
+test('Settings sections sit in muted boxes, all but Stays online', async () => {
   server()
   mount('/drops/lunch#settings')
   const d = await dialog()
@@ -286,15 +310,15 @@ test('Settings sections sit in muted boxes, all but Online availability', async 
     expect(box(name)).not.toBeNull()
     expect(box(name)).not.toHaveClass('border')
   }
-  const keep = await within(d).findByRole('radiogroup', { name: 'Online availability' })
+  const keep = await within(d).findByRole('radiogroup', { name: 'Stays online' })
   expect(keep.closest('.rounded-card.bg-muted')).toBeNull()
 })
 
-test('Settings: Online availability saves on change, Who can view patches the visibility, and Settings has no footer', async () => {
+test('Settings: Stays online saves on change, Who can view patches the visibility, and Settings has no footer', async () => {
   const calls = server()
   mount('/drops/lunch#settings')
   const d = await dialog()
-  const keep = await within(d).findByRole('radiogroup', { name: 'Online availability' })
+  const keep = await within(d).findByRole('radiogroup', { name: 'Stays online' })
   await userEvent.click(within(keep).getByRole('radio', { name: '1 week' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.retention === '7d')).toBe(true))
   await userEvent.click(within(d).getByRole('radio', { name: 'Restricted' }))
@@ -563,14 +587,22 @@ test('Add one opens Settings at the name, and again after the reader went back t
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
 })
 
-test('the header says the reader\'s role on a colleague\'s drop they were added to', async () => {
+// Design 1.39.0: who owns the drop and when it changed are under the title in the Overview, not in the header.
+test('the Overview names the owner and the reader\'s role on a colleague\'s drop they were added to', async () => {
   server({ drops: [mkDrop('lunch', { owner: bob, role: 'editor' }), other] })
   const editor = mount()
-  expect((await dialog()).querySelector('header')).toHaveTextContent('Bob · Editor')
+  let d = await dialog()
+  expect(within(d).getByRole('link', { name: 'Bob Berg' })).toHaveAttribute('href', '/users/B')
+  expect(within(d).getByText('· Editor')).toBeInTheDocument()
+  // The owner line comes after the description.
+  const line = within(d).getByText('· Editor').parentElement as HTMLElement
+  expect(line.previousElementSibling?.tagName).toBe('P')
+  expect(d.querySelector('header')).not.toHaveTextContent(/Bob|Editor/)
   editor.unmount()
   server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
   mount()
-  expect((await dialog()).querySelector('header')).not.toHaveTextContent(/Editor|Viewer/)
+  d = await dialog()
+  expect(within(d).queryByText(/· (Editor|Viewer)/)).not.toBeInTheDocument()
 })
 
 // Going to the Name field focuses it, and focus scrolls every scrollable ancestor to show it. A panel
@@ -930,3 +962,15 @@ describe('comment on page', () => {
     await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2))
     delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
   })})
+
+// A draft is its uploader's: on a colleague's drop the uploader gets the draft card and the header pill,
+// and the time card stays the owner's.
+test('the reader\'s own draft on a colleague\'s drop gets the draft card and pill, not the time card', async () => {
+  server({ drops: [{ ...mkDrop('lunch', { owner: bob, role: 'editor', expiresAt: inHours(30), currentDeploy: lunch.currentDeploy }), waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV] })
+  mount()
+  const d = await dialog()
+  const need = await within(d).findByRole('region', { name: 'Needs you' })
+  expect(need).toHaveTextContent('Draft v4')
+  expect(need).not.toHaveTextContent('left')
+  expect(within(d.querySelector('header') as HTMLElement).getByRole('button', { name: 'Draft v4. Open versions' })).toBeInTheDocument()
+})

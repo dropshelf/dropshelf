@@ -177,7 +177,7 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     [canPin, path, located, setPins, focus, unreachable],
   )
 
-  const unavailable = canPin ? null : preview ? 'Comments on the page work on the published version' : bridge.available === false ? "This drop can't take comments on the page" : 'Pin to page'
+  const unavailable = canPin ? null : preview ? 'Pinning is available once published' : bridge.available === false ? "This drop can't take comments on the page" : 'Pin to page'
   return {
     picking: picking && canPin,
     pins,

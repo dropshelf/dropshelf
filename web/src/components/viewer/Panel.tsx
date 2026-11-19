@@ -63,7 +63,8 @@ export default function Panel({
   return (
     <aside aria-label="Details" className="flex h-[48%] shrink-0 flex-col border-t bg-card min-[760px]:h-auto min-[760px]:w-[320px] min-[760px]:border-t-0 min-[760px]:border-l min-[900px]:w-[380px]">
       <div aria-hidden="true" className="mx-auto mt-2 h-1 w-10 rounded-full bg-border min-[760px]:hidden" />
-      {mine && <NeedsYou drop={drop} instance={instance} versions={versions} onPreview={onPreview} onOtherLengths={() => onGo('keep')} />}
+      {/* The draft card goes to whoever uploaded the draft (the server names only the reader's own); the time card to the owner. */}
+      {(mine || drop.waitingVersion) && <NeedsYou drop={drop} owner={mine} instance={instance} versions={versions} onPreview={onPreview} onOtherLengths={() => onGo('keep')} />}
       <RTabs.Root value={edit ? tab : 'overview'} onValueChange={(v) => onTab(v as Tab)} className="flex min-h-0 flex-1 flex-col">
         <RTabs.List aria-label="Panel" className="flex h-13 shrink-0 items-center gap-1 border-b px-3">
           <RTabs.Trigger value="overview" className={tabClass}>

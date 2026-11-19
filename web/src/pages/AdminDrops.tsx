@@ -54,7 +54,7 @@ export default function AdminDrops() {
  * Drops is every live drop (design components/admin.md, Drops): Expiring, Size and Owner as labelled
  * filters, a search by address on the right, the note line, and a table whose rows hold facts and
  * open the drop's overlay, where transfer, online availability and delete live. Rows can be selected
- * for the same three, one request per drop: Transfer… to one new owner, Online availability… and
+ * for the same three, one request per drop: Transfer… to one new owner, Stays online… and
  * Delete…, which asks once and names the count.
  *
  * The owner filter is typed as an address, with the member suggestion field, and sent as an id,
@@ -203,7 +203,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
                 {items.map((d) => {
                   const on = sel.has(d.slug)
                   return (
-                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'h-14 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring data-[selected]:bg-accent-soft')}>
+                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'group/drow h-14 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring data-[selected]:bg-accent-soft')}>
                       <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
                         <Checkbox label={`Select ${d.slug}`} hideLabel checked={on} onClick={(e) => sel.toggle(d.slug, !on, e.shiftKey)} className="relative z-10" />
                       </td>
@@ -216,11 +216,19 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
                             lastOpened.current = d.slug
                             setOpen(d)
                           }}
-                          className="block max-w-full truncate text-left font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-['']"
+                          // Named by the slug, as its checkbox and the overlay it opens are.
+                          aria-label={d.slug}
+                          className={cn('block max-w-full truncate text-left font-semibold outline-none after:absolute after:inset-0 after:content-[\'\']', d.name ? 'text-sm' : 'font-mono text-[13px]')}
                         >
-                          {d.slug}
+                          {/* The name on top, the address under it; the address's suffix shows on hover or focus. A
+                              drop with no name leads with its address. */}
+                          {d.name || <Address d={d} />}
                         </button>
-                        <span className="block truncate text-xs text-muted-foreground">{d.name || hostOf(d)}</span>
+                        {d.name && (
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                            <Address d={d} />
+                          </span>
+                        )}
                       </td>
                       <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>
                         <Link to={`/users/${encodeURIComponent(d.owner.id)}`} aria-label={`${d.owner.name || d.owner.email}, profile`} className="relative z-10 inline-flex max-w-full items-center gap-1.5 hover:underline focus-ring">
@@ -259,7 +267,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
         </button>
         <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'retention', drops: chosen })}>
           <Clock aria-hidden="true" />
-          Online availability…
+          Stays online…
         </button>
         <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'delete', drops: chosen })}>
           <Trash2 aria-hidden="true" />
@@ -464,7 +472,7 @@ function RetentionMany({
       onOpenChange={(o) => {
         if (!o) onCancel()
       }}
-      title={`Online availability for ${drops(list.length)}`}
+      title={`Stays online for ${drops(list.length)}`}
       description="The expiry is counted from when you save this change."
       fallbackFocus={fallbackFocus}
     >
@@ -547,5 +555,15 @@ function DeleteMany({
         </p>
       )}
     </Dialog>
+  )
+}
+
+/** Address is a drop's slug, with the rest of its address, ".drop.example.com", while its row is hovered or focused. */
+function Address({ d }: { d: Drop }) {
+  return (
+    <>
+      {d.slug}
+      <span className="hidden group-hover/drow:inline group-focus-within/drow:inline">{hostOf(d).slice(d.slug.length)}</span>
+    </>
   )
 }

@@ -132,7 +132,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       setAsked(req.slug)
       setCurrent({ slug: req.slug || null, forSlug: null, folder: folderName(c) })
       setPending(null)
-      void flow.start({ collection: c, slug: req.slug, retention: req.retention, visibility: req.visibility, publish: true, name: req.name, description: req.description })
+      void flow.start({ collection: c, slug: req.slug, retention: req.retention, visibility: req.visibility, publish: req.publish ?? true, name: req.name, description: req.description, invites: req.invites })
     },
     [pending, held, flow],
   )
@@ -237,7 +237,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
             },
           )
         }
-        toast.show(`v${p.deploy.version} of ${slug} is a draft`, [{ label: 'Publish', onClick: () => publish() }])
+        toast.show(`Draft v${p.deploy.version} of ${slug}`, [{ label: 'Publish', onClick: () => publish() }])
         return
       }
       toast.show(`${slug} is online`, [

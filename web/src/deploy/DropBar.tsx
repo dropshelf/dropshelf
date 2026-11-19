@@ -40,7 +40,7 @@ export default function DropBar({ instance, usage, onChoose, onManage }: { insta
         ) : (
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
             Drop a folder here, or
-            <Button variant="outline" size="sm" onClick={onChoose}>
+            <Button size="sm" onClick={onChoose}>
               Choose folder
             </Button>
           </p>

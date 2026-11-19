@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { agoCompact, agoShort, expiryOf, lifeFraction, relative, shortAgo, timeLeft } from './expiry'
+import { agoCompact, agoShort, expiryOf, lifeFraction, relative, shortAgo, timeLeft, updatedAgo } from './expiry'
 
 const now = new Date('2026-09-07T12:00:00Z')
 const at = (h: number) => new Date(now.getTime() + h * 3600_000).toISOString()
@@ -94,4 +94,15 @@ test('agoCompact is a comment time: now, 2m, 2h, 2d, then the date, with the yea
   expect(agoCompact(before(2 * 86_400_000), at)).toBe('2d')
   expect(agoCompact(before(10 * 86_400_000), at)).toBe('29 Oct')
   expect(agoCompact(new Date('2025-10-12T12:00:00Z'), at)).toBe('12 Oct 2025')
+})
+
+test('updatedAgo says the time since a change in the version rows\' words', () => {
+  const now = new Date('2026-11-18T12:00:00Z')
+  expect(updatedAgo(new Date(now.getTime() - 30_000), now)).toBe('just now')
+  expect(updatedAgo(new Date(now.getTime() - 5 * 60_000), now)).toBe('5m ago')
+  expect(updatedAgo(new Date(now.getTime() - 2 * 3_600_000), now)).toBe('2h ago')
+  expect(updatedAgo(new Date(now.getTime() - 3 * 86_400_000), now)).toBe('3d ago')
+  expect(updatedAgo(new Date('2026-09-09T10:00:00Z'), now)).toMatch(/^on 9 Sept?$/)
+  expect(updatedAgo(new Date('2025-09-09T10:00:00Z'), now)).toMatch(/^on 9 Sept? 2025$/)
+  expect(updatedAgo(new Date(''), now)).toBe('')
 })

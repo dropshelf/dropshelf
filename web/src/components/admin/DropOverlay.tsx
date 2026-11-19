@@ -21,7 +21,7 @@ type Mode = null | 'transfer' | 'delete'
 
 /**
  * DropOverlay is one drop in the system's overlay (design components/admin.md, Drop overlay): its
- * facts, Owner with Transfer… as a form inside the window, Online availability with the retention
+ * facts, Owner with Transfer… as a form inside the window, Stays online with the retention
  * chips and its own Save, and Delete drop… in the foot, beside Open in the viewer and Open website.
  * Delete turns the foot into its question; a deploy in flight refuses it there, with the server's
  * sentence.
@@ -207,7 +207,7 @@ export default function DropOverlay({
             </Button>
           )}
         </Section>
-        <Section id={`${ids}-availability`} title="Online availability" help="The expiry is counted from when you save this change.">
+        <Section id={`${ids}-availability`} title="Stays online" help="The expiry is counted from when you save this change.">
           {instance.data && (
             <form
               className="grid gap-3"

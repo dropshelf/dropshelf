@@ -8,6 +8,7 @@ import { useToast } from '../../hooks/useToast'
 import Avatar from '../ui/Avatar'
 import { entriesOf } from './entries'
 import { cn } from '../ui/cn'
+import { roleMenu } from '../ui/roleMenu'
 
 // The chips always run in this order (design system 1.15.0, Writing: Who can view).
 const ORDER: Visibility[] = ['private', 'restricted', 'public']
@@ -22,20 +23,18 @@ const roleLabel: Record<Role, string> = { viewer: 'Can view', editor: 'Can edit'
 // its own words; this only keeps Invite off until every entry could be one.
 const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
-// One segment of the same compact track as Online availability (design system 1.30.0): 30px in a 34px
+// One segment of the same compact track as Stays online (design system 1.30.0): 30px in a 34px
 // track, the chosen one raised on the card surface. A real radio with sr-only styling, so it is reachable
 // and the arrow keys move between the three.
 const chip =
   'inline-flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-center rounded-inner px-2 text-label font-medium text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
-// [field-sizing:content] fits a menu to the choice it shows, so the field keeps the room.
-const menu = 'h-[30px] cursor-pointer rounded-md border border-input bg-card pr-8 pl-2 text-label [field-sizing:content] hover:border-input-hover outline-none focus:border-ring'
 
 const tokensOf = (v: string) => v.split(',').map((s) => s.trim()).filter(Boolean)
 
 /**
  * SharingPanel is Who can view, the third section of the viewer's Settings
  * (design/components/drop-viewer.md, Settings 3): a segmented track of Private, Restricted and
- * Public, in that order, the same compact track as Online availability. Private shows nothing more. Restricted and Public show who can open it, an invite
+ * Public, in that order, the same compact track as Stays online. Private shows nothing more. Restricted and Public show who can open it, an invite
  * field and People with access. The list is kept while the drop is private and counts again once it
  * is shared, since a grant counts on every visibility.
  *
@@ -244,7 +243,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                 </li>
               </ul>
               {(emails.length > 0 || draft.length > 0) && (
-                <select aria-label="Access for the people you invite" value={roleNow} onChange={(e) => setRole(e.target.value as Role)} className={cn(menu, 'shrink-0')}>
+                <select aria-label="Access for the people you invite" value={roleNow} onChange={(e) => setRole(e.target.value as Role)} className={cn(roleMenu, 'shrink-0')}>
                   <option value="viewer">Can view</option>
                   <option value="editor">Can edit</option>
                 </select>
@@ -316,7 +315,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                 </span>
                 {/* Named with the address: a list of ten otherwise announces ten menus with nothing
                     to tell them apart. */}
-                <select aria-label={`Access for ${p.email}`} value={p.role} disabled={add.isPending || remove.isPending} onChange={(e) => changeAccess(p, e.target.value)} className={cn(menu, 'border-transparent bg-transparent hover:border-input')}>
+                <select aria-label={`Access for ${p.email}`} value={p.role} disabled={add.isPending || remove.isPending} onChange={(e) => changeAccess(p, e.target.value)} className={cn(roleMenu, 'shrink-0')}>
                   <option value="editor">{roleLabel.editor}</option>
                   <option value="viewer">{roleLabel.viewer}</option>
                   <option disabled>──────</option>

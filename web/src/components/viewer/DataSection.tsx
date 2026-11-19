@@ -96,7 +96,6 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
       <h3 id="data-heading" className="text-label font-semibold">
         Data
       </h3>
-      <p className="text-xs text-muted-foreground">What this drop saves, the assets people upload to it, and what it reads from connected sources.</p>
       <div className="divide-y overflow-hidden rounded-card bg-muted">
         {limits && (
           <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}

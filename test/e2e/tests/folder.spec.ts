@@ -50,11 +50,11 @@ test.describe.serial('a nested folder publishes at its own paths', () => {
     // A directory path, which is what the webkitdirectory input takes: the browser fills in
     // webkitRelativePath for every file under it, project/docs/... here, exactly as a drop would.
     await page.getByTestId('folder-input').setInputFiles(nestedFolder())
-    const dialog = page.getByRole('dialog', { name: 'Put a folder online' })
+    const dialog = page.getByRole('dialog', { name: 'Publish a folder' })
     // Nothing would sit at the published root, and the dialog says so, names the folder that holds
     // the index, and will not put the folder online as it is.
     await expect(dialog.getByRole('alert')).toHaveText('No index.html at the top of project. It is in project/docs.')
-    const put = dialog.getByRole('button', { name: 'Put it online' })
+    const put = dialog.getByRole('button', { name: 'Publish' })
     await expect(put).toBeDisabled()
     await dialog.getByRole('button', { name: 'Use docs' }).click()
     await expect(dialog.getByRole('alert')).toHaveCount(0)

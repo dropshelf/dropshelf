@@ -250,8 +250,8 @@ test('selected drops go to one new owner, and their online availability changes 
   await waitFor(() => expect(transfers.map((t) => t.url)).toEqual(['/api/v1/admin/drops/lunch/transfer', '/api/v1/admin/drops/notes/transfer']))
   expect(await screen.findByText('2 drops now belong to carol@example.com.')).toBeInTheDocument()
 
-  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Online availability…' }))
-  const ret = await screen.findByRole('dialog', { name: 'Online availability for 2 drops' })
+  await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Stays online…' }))
+  const ret = await screen.findByRole('dialog', { name: 'Stays online for 2 drops' })
   await userEvent.click(within(ret).getByRole('radio', { name: '1 week' }))
   await userEvent.click(within(ret).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(patches).toEqual([{ slug: 'lunch', body: { retention: '7d' } }, { slug: 'notes', body: { retention: '7d' } }]))
@@ -298,4 +298,17 @@ test('an owner still being looked up is a new scope, so the selection does not c
   await userEvent.click(screen.getByRole('button', { name: 'Clear owner' }))
   expect(within(await lunchRow()).getByRole('checkbox', { name: 'Select lunch' })).not.toBeChecked()
   expect(screen.queryByRole('region', { name: 'Selection' })).not.toBeInTheDocument()
+})
+
+// The name leads the row and the address follows it, its suffix only on hover or focus; a drop with no
+// name leads with its address.
+test('a row shows the name, then the address with its suffix kept for hover', async () => {
+  server({ drops: [{ ...lunch, name: 'Lunch vote' }] })
+  render()
+  const row = await lunchRow()
+  const button = within(row).getByRole('button', { name: 'lunch' })
+  expect(button).toHaveTextContent(/^Lunch vote$/)
+  const address = button.nextElementSibling as HTMLElement
+  expect(address).toHaveTextContent('lunch.drop.example.com')
+  expect(address.querySelector('span')).toHaveClass('hidden', 'group-hover/drow:inline')
 })

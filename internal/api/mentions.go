@@ -125,6 +125,23 @@ func (h *handlers) listInvitable(w http.ResponseWriter, r *http.Request) {
 	})})
 }
 
+// listInvitableMembers is the publish dialog's invite suggestions, for a drop that does not exist yet:
+// the active members other than the caller, who will own it, whose name or email holds q in any case,
+// by name, at most mentionableLimit. Any member may ask, as any member who can publish may add people
+// to their own drop; every member already shows in the @ list of any public drop, so this tells the
+// caller nothing new about who is a member.
+func (h *handlers) listInvitableMembers(w http.ResponseWriter, r *http.Request) {
+	users, err := h.Store.Users().List(r.Context())
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	me := principal(r).UserID
+	writeJSON(w, http.StatusOK, map[string]any{"items": matchingPeople(users, r.URL.Query().Get("q"), func(u *store.User) bool {
+		return u.ID != me && u.DisabledAt == nil
+	})})
+}
+
 // matchingPeople is the users keep allows whose name or email holds q in any case, by name (the email
 // for someone without one), at most mentionableLimit.
 func matchingPeople(users []store.User, q string, keep func(*store.User) bool) []OwnerRepr {

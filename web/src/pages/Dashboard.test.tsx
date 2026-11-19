@@ -308,21 +308,25 @@ test('an instance answer without visibility rules renders, with no Private chip'
 
 // A version waiting to be made live comes from the server now, so a card says so in
 // every session and on every device, not only in the one that uploaded it.
-test('a drop the server says has a waiting version wears it and offers Publish', async () => {
+test('a drop the server says has a waiting version wears it, and its list row opens Versions from the badge', async () => {
   serve({ own: [drop('lunch', { waitingVersion: { id: 'D5', version: 5 } }), drop('calm')] })
   renderApp(<Dashboard page="mine" />)
   const card = await screen.findByRole('article', { name: 'lunch.drop.example.com' })
-  expect(within(card).getByText('v5 draft')).toBeInTheDocument()
+  expect(within(card).getByText('Draft v5')).toBeInTheDocument()
   expect(within(screen.getByRole('article', { name: 'calm.drop.example.com' })).queryByText(/draft/)).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
-  expect(screen.getByRole('button', { name: 'Publish lunch' })).toBeInTheDocument()
+  // The list has no Publish of its own (1.39.0): the badge is the door to Versions.
+  expect(screen.getByRole('button', { name: 'Draft v5' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'Publish lunch' })).not.toBeInTheDocument()
 })
 
-test('a colleague\'s waiting version is theirs to make live, so their card wears nothing', async () => {
+// The server names only the reader's own draft as waiting (store.DeployRepo.Waiting), so a waiting
+// version on a colleague's drop is one the reader uploaded there: its uploader sees the draft.
+test('the reader\'s own draft on a colleague\'s drop shows on its card', async () => {
   serve({ everyone: { '': { items: [theirs('deck', { waitingVersion: { id: 'D2', version: 2 } })] } } })
   renderApp(<Dashboard page="home" />)
   const card = await screen.findByRole('article', { name: 'deck.drop.example.com' })
-  expect(within(card).queryByText(/draft/)).not.toBeInTheDocument()
+  expect(within(card).getByText('Draft v2')).toBeInTheDocument()
 })
 
 // With the server's total, Home's count, said to screen readers, is the whole count from the first

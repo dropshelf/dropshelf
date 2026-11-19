@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Visibility } from '../api/types'
+import type { Role, Visibility } from '../api/types'
 import type { CardState } from '../components/drops/state'
 import type { Check } from '../lib/checks'
 import type { Collection } from '../lib/collect'
@@ -12,7 +12,7 @@ export type Pending = { collection: Collection; forSlug: string | null; check: C
  * PutRequest is what the deploy dialog asks for. name and description are undefined when the field
  * was never touched and empty, so the server takes the page's; "" is a person's "none".
  */
-export type PutRequest = { slug: string; retention: string; visibility: Visibility; name?: string; description?: string }
+export type PutRequest = { slug: string; retention: string; visibility: Visibility; name?: string; description?: string; /** publish false uploads the first version as a draft; absent, it goes live. */ publish?: boolean; /** invites are added once the drop exists. */ invites?: { emails: string[]; role: Role } }
 
 export type DeployApi = {
   phase: Phase
