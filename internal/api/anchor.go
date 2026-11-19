@@ -12,7 +12,9 @@ import (
 
 // An anchor is the pin a comment is placed with (design 2026-10-24 section 5.2). The pin script writes
 // it inside the drop's page, where the drop's own JavaScript could have written it instead, so the
-// server checks its shape and sizes and stores it as given: it never interprets the selector.
+// server checks its shape and sizes and stores it as given: it never interprets the selector. A pin
+// can also be placed without a viewer, by naming the element (design 2026-11-20 part 2): that one
+// has no box and no width.
 const (
 	anchorMaxPathBytes     = 1024
 	anchorMaxSelectorBytes = 512
@@ -46,8 +48,8 @@ type anchorShape struct {
 	Selector *string      `json:"selector"`
 	Tag      *string      `json:"tag"`
 	Text     string       `json:"text"`
-	Box      *anchorBox   `json:"box"`
-	Width    *int         `json:"width"`
+	Box      *anchorBox   `json:"box,omitempty"`
+	Width    *int         `json:"width,omitempty"`
 	Point    *anchorPoint `json:"point,omitempty"`
 }
 
@@ -67,11 +69,16 @@ func validateAnchor(raw json.RawMessage) (json.RawMessage, error) {
 	if err := dec.Decode(&a); err != nil || a == nil || dec.More() {
 		return nil, errAnchor
 	}
-	if a.Path == nil || a.Selector == nil || a.Tag == nil || a.Box == nil || a.Width == nil {
+	if a.Path == nil || a.Selector == nil || a.Tag == nil {
+		return nil, errAnchor
+	}
+	// Where the element was and how wide the frame was come from a viewer, together. A pin placed
+	// without one, by naming the element, has neither. Nothing places a pin from them.
+	if (a.Box == nil) != (a.Width == nil) {
 		return nil, errAnchor
 	}
 	b := a.Box
-	if b.X == nil || b.Y == nil || b.W == nil || b.H == nil {
+	if b != nil && (b.X == nil || b.Y == nil || b.W == nil || b.H == nil) {
 		return nil, errAnchor
 	}
 	share := func(v float64) bool { return !math.IsNaN(v) && v >= 0 && v <= 1 }
@@ -86,8 +93,8 @@ func validateAnchor(raw json.RawMessage) (json.RawMessage, error) {
 		!anchorTag.MatchString(*a.Tag),
 		utf8.RuneCountInString(a.Text) > anchorMaxTextRunes,
 		hasControl(*a.Path) || hasControl(*a.Selector) || hasControl(a.Text),
-		!share(*b.X) || !share(*b.W) || !pixels(*b.Y) || !pixels(*b.H),
-		*a.Width < 1 || *a.Width > anchorMaxWidth:
+		b != nil && (!share(*b.X) || !share(*b.W) || !pixels(*b.Y) || !pixels(*b.H)),
+		a.Width != nil && (*a.Width < 1 || *a.Width > anchorMaxWidth):
 		return nil, errAnchor
 	}
 	var out bytes.Buffer

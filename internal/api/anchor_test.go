@@ -37,6 +37,23 @@ func TestAnchorShape(t *testing.T) {
 	require.NoError(t, err, "a point inside the element")
 	require.Contains(t, string(out), `"point":{"x":0.25,"y":1}`, "the point is kept")
 
+	// A pin placed without a viewer names the element and has no box and no width (design
+	// 2026-11-20 part 2); the two come together or not at all, and none is made up for it.
+	var named map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal([]byte(exampleAnchor), &named))
+	delete(named, "box")
+	delete(named, "width")
+	bare, err := json.Marshal(named)
+	require.NoError(t, err)
+	out, err = validateAnchor(bare)
+	require.NoError(t, err, "no box and no width")
+	require.NotContains(t, string(out), "box")
+	require.NotContains(t, string(out), "width")
+	_, err = validateAnchor(json.RawMessage(anchorWith(t, "box", "")))
+	require.Error(t, err, "a width without a box")
+	_, err = validateAnchor(json.RawMessage(anchorWith(t, "width", "")))
+	require.Error(t, err, "a box without a width")
+
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) }
 	for name, raw := range map[string]string{
 		"path over 1024 bytes":      anchorWith(t, "path", q("/"+strings.Repeat("p", 1024))),

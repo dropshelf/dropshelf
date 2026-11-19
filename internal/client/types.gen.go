@@ -24,25 +24,25 @@ type AdminUserPage struct {
 	Items []AdminUser `json:"items"`
 }
 
-// Anchor: Where a comment is pinned, as the pin script in the viewer wrote it. Stored as given; the selector is never interpreted.
+// Anchor: Where a comment is pinned: as the pin script in the viewer wrote it, or as a client that names the element wrote it. Stored as given; the selector is never interpreted. A pin is shown on the element the selector finds when its tag matches and its visible text starts with text.
 type Anchor struct {
-	// Where the element was: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000.
-	Box AnchorBox `json:"box"`
+	// Optional, and given together with width. Where the element was when a viewer placed the pin: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000. Absent on a pin placed without a viewer.
+	Box *AnchorBox `json:"box,omitempty"`
 	// The page key: the pathname without a trailing index.html, a trailing slash only for /, plus the hash when it starts with #/ or #!. Starts with /, at most 1024 bytes.
 	Path string `json:"path"`
 	// Optional. Where in the element the click landed, as shares of its width (x) and height (y), from 0 to 1; the pin's tip sits there. Without it the pin sits in the element's top right corner.
 	Point *AnchorPoint `json:"point,omitempty"`
-	// A CSS selector for the element, built from ids and nth-of-type, never class names. At most 512 bytes.
+	// A CSS selector for the element. The viewer builds it from ids and nth-of-type, never class names; a client that names the element may write any selector a browser takes. At most 512 bytes.
 	Selector string `json:"selector"`
 	// The element's tag name, lowercase.
 	Tag string `json:"tag"`
 	// The element's visible text, whitespace collapsed, at most 200 characters. May be empty, as for an image.
 	Text string `json:"text"`
-	// The frame's width in pixels when the pin was placed.
-	Width int `json:"width"`
+	// Optional, and given together with box. The frame's width in pixels when a viewer placed the pin.
+	Width *int `json:"width,omitempty"`
 }
 
-// AnchorBox: Where the element was: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000.
+// AnchorBox: Optional, and given together with width. Where the element was when a viewer placed the pin: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000. Absent on a pin placed without a viewer.
 type AnchorBox struct {
 	H float64 `json:"h"`
 	W float64 `json:"w"`

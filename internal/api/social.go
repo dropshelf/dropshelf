@@ -238,7 +238,7 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 		a, err := validateAnchor(body.Anchor)
 		if err != nil {
 			WriteProblem(w, r, http.StatusBadRequest, "Invalid anchor",
-				"anchor must be {path, selector, tag, text, box: {x, y, w, h}, width} within the limits the API documents.")
+				"anchor must be {path, selector, tag, text}, with box: {x, y, w, h} and width together or neither, within the limits the API documents.")
 			return
 		}
 		anchor = a

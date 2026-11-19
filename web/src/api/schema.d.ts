@@ -1441,10 +1441,10 @@ export interface components {
         AdminUserPage: {
             items: components["schemas"]["AdminUser"][];
         };
-        /** @description Where a comment is pinned, as the pin script in the viewer wrote it. Stored as given; the selector is never interpreted. */
+        /** @description Where a comment is pinned: as the pin script in the viewer wrote it, or as a client that names the element wrote it. Stored as given; the selector is never interpreted. A pin is shown on the element the selector finds when its tag matches and its visible text starts with text. */
         Anchor: {
-            /** @description Where the element was: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000. */
-            box: {
+            /** @description Optional, and given together with width. Where the element was when a viewer placed the pin: x and w are shares of the document's width, from 0 to 1; y and h are pixels from the document's top, from 0 to 10000000. Absent on a pin placed without a viewer. */
+            box?: {
                 h: number;
                 w: number;
                 x: number;
@@ -1457,14 +1457,14 @@ export interface components {
                 x: number;
                 y: number;
             };
-            /** @description A CSS selector for the element, built from ids and nth-of-type, never class names. At most 512 bytes. */
+            /** @description A CSS selector for the element. The viewer builds it from ids and nth-of-type, never class names; a client that names the element may write any selector a browser takes. At most 512 bytes. */
             selector: string;
             /** @description The element's tag name, lowercase. */
             tag: string;
             /** @description The element's visible text, whitespace collapsed, at most 200 characters. May be empty, as for an image. */
             text: string;
-            /** @description The frame's width in pixels when the pin was placed. */
-            width: number;
+            /** @description Optional, and given together with box. The frame's width in pixels when a viewer placed the pin. */
+            width?: number;
         };
         CatalogRelation: {
             columns: {
