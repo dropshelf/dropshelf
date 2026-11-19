@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dropshelf/dropshelf/internal/client"
 )
@@ -544,11 +546,13 @@ func (a *app) dbRm(args []string) error {
 		if err != nil {
 			return err
 		}
-	} else if len(pos)-1 > maxDelete {
+	} else if ids, bad := rmIDs(pos[1:]); bad != "" {
+		return usage("%q is not a document id: ids are letters, digits, - and _, one per argument or separated by spaces or commas", bad)
+	} else if len(ids) > maxDelete {
 		return usage("one delete takes at most %d ids", maxDelete)
 	} else if !*yes {
-		return a.rmNeedsYes(len(pos)-1, pos[0])
-	} else if r, err = c.DeleteDocs(a.ctx, slug, pos[0], pos[1:], nil, *force); err != nil {
+		return a.rmNeedsYes(len(ids), pos[0])
+	} else if r, err = c.DeleteDocs(a.ctx, slug, pos[0], ids, nil, *force); err != nil {
 		return err
 	}
 	var failed error
@@ -586,6 +590,28 @@ func (a *app) dbWipe(args []string) error {
 	}
 	return a.out(map[string]any{"collection": pos[0], "wiped": true}, "Wiped "+pos[0]+".")
 }
+
+// rmIDs is the ids db rm was given, each once. Ids hold no spaces or commas, so an argument that
+// holds several, as a shell variable does when the shell does not split it, is taken apart. bad is
+// the first one that is no document id.
+func rmIDs(args []string) (ids []string, bad string) {
+	seen := map[string]bool{}
+	for _, arg := range args {
+		for _, id := range strings.FieldsFunc(arg, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+			if !docIDPattern.MatchString(id) {
+				return nil, id
+			}
+			if !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids, ""
+}
+
+// docIDPattern is the server's rule for a document id.
+var docIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // rmNeedsYes is db rm without --yes: it deletes nothing and says how many it would, like rm, db wipe
 // and assets rm.

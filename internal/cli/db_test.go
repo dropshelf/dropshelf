@@ -196,6 +196,20 @@ func TestDbUsageNamesYesForRm(t *testing.T) {
 	require.Contains(t, e.err.String(), "dropshelf db rm <coll> <id>... | --from FILE [--force] --yes\n")
 }
 
+// Ids given together in one argument, as an unsplit shell variable gives them, are taken apart, a
+// repeat counts once, and a word that is no id is named before anything is sent.
+func TestDbRmTakesIdsGivenTogether(t *testing.T) {
+	s, e := dbEnv(t)
+	s.SetDocs("votes", "coll", clitest.Doc{"id": "a", "rev": int64(1)}, clitest.Doc{"id": "b", "rev": int64(1)}, clitest.Doc{"id": "c", "rev": int64(1)}, clitest.Doc{"id": "d", "rev": int64(1)})
+	require.Equal(t, ExitUsage, e.run("db", "rm", "coll", "a b", "c,a", "-d", "votes"))
+	require.Contains(t, e.err.String(), "db rm deletes 3 documents from coll", "a, b and c, each once")
+	require.Equal(t, ExitUsage, e.run("db", "rm", "coll", "a b", "no/good", "--yes", "-d", "votes"))
+	require.Contains(t, e.err.String(), `"no/good" is not a document id`)
+	require.Len(t, s.Docs("votes", "coll"), 4, "nothing was deleted")
+	require.Equal(t, ExitOK, e.run("db", "rm", "coll", "a b\nc", "--yes", "-d", "votes"), e.err.String())
+	require.Len(t, s.Docs("votes", "coll"), 1)
+}
+
 // db rm deletes nothing without --yes, like rm, db wipe and assets rm.
 func TestDbRmAsksForYes(t *testing.T) {
 	s, e := dbEnv(t)
