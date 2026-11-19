@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -21,7 +22,7 @@ import (
 // or on a draft's preview. It runs no JavaScript: it shows what the page is sent, not what it draws.
 
 func init() {
-	commands["fetch"] = command{(*app).fetchCmd, "request a path on the drop's own address, signed in as you: fetch [path] [-X METHOD] [--data TEXT | --file PATH] [--version N]"}
+	commands["fetch"] = command{(*app).fetchCmd, "request a path on the drop's own address, signed in as you: fetch [path] [-X METHOD] [--data TEXT | --file PATH] [--version N] [-i]"}
 }
 
 func (a *app) fetchCmd(args []string) error {
@@ -32,6 +33,7 @@ func (a *app) fetchCmd(args []string) error {
 	ctype := fs.String("type", "", "the body's content type, when it is not JSON or not what the file's name says")
 	version := fs.String("version", "", "request a version's preview address instead of the live drop")
 	out := fs.String("o", "", "write the answer's body to this file instead of the terminal")
+	include := fs.Bool("i", false, "print the answer's status line and headers before its body")
 	var headers multi
 	fs.Var(&headers, "H", "a request header, as Name: value; may be repeated")
 	pos, err := parse(fs, args)
@@ -151,7 +153,14 @@ func (a *app) fetchCmd(args []string) error {
 	if err != nil {
 		return err
 	}
-	doc := map[string]any{"status": res.StatusCode, "contentType": res.Header.Get("Content-Type"), "url": host + reqPath}
+	names := make([]string, 0, len(res.Header))
+	shown := map[string]string{}
+	for name, values := range res.Header {
+		names = append(names, name)
+		shown[name] = strings.Join(values, ", ")
+	}
+	sort.Strings(names)
+	doc := map[string]any{"status": res.StatusCode, "contentType": res.Header.Get("Content-Type"), "url": host + reqPath, "headers": shown}
 	loc := res.Header.Get("Location")
 	if loc != "" {
 		doc["location"] = loc
@@ -190,6 +199,20 @@ func (a *app) fetchCmd(args []string) error {
 			return detailed(fail, doc)
 		}
 		return a.out(doc, "")
+	}
+	if *include {
+		var head strings.Builder
+		fmt.Fprintf(&head, "%s %s\n", res.Proto, res.Status)
+		for _, name := range names {
+			fmt.Fprintf(&head, "%s: %s\n", name, shown[name])
+		}
+		head.WriteString("\n")
+		if _, err := io.WriteString(a.env.Stdout, head.String()); err != nil {
+			return err
+		}
+	} else if fail == nil && len(answer) == 0 {
+		// A write that answers nothing, a delete for one, is said to have worked.
+		a.note("%s %s answered %s.", m, reqPath, res.Status)
 	}
 	// The body as it came, binary included, and nothing else on stdout: it may be piped.
 	if !saved {

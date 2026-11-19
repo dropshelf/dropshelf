@@ -269,7 +269,7 @@
     {
       "name": "fetch",
       "summary": "request a path on the drop's own address, signed in as you",
-      "synopsis": "dropshelf fetch [path] [-X METHOD] [--data TEXT | --file PATH] [--version N]",
+      "synopsis": "dropshelf fetch [path] [-X METHOD] [--data TEXT | --file PATH] [--version N] [-i]",
       "flags": [
         {
           "name": "-H",
@@ -290,6 +290,11 @@
           "name": "--file",
           "value": true,
           "usage": "a file to send as the body, as an upload to /_dropshelf/assets takes it"
+        },
+        {
+          "name": "-i",
+          "value": false,
+          "usage": "print the answer's status line and headers before its body"
         },
         {
           "name": "-o",

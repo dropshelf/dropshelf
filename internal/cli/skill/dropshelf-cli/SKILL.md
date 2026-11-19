@@ -135,8 +135,10 @@ address answers 401, because it carries no sign-in.
   reads a draft's preview.
 - `dropshelf fetch /_dropshelf/me` shows who the page sees and whether they can edit.
 - `dropshelf fetch /_dropshelf/db/votes` lists a collection as the page reads it. With
-  `--data '{"place":"Pho"}'` it creates a document as the page would, and `-X PATCH` or
-  `-X DELETE` on `/_dropshelf/db/votes/<id>` changes or deletes one.
+  `--data '{"place":"Pho"}'` it creates a document as the page would. On
+  `/_dropshelf/db/votes/<id>`, `-X PATCH` merges fields in, `-X PUT` replaces the document or
+  creates it under that id (the page's `put`), and `-X DELETE` deletes it.
+- `-i` prints the answer's status line and headers before its body.
 - `dropshelf fetch /_dropshelf/assets --file photo.png` uploads a file as a visitor would.
 
 It runs no JavaScript: it shows what the page is sent and what the page's calls answer, not what

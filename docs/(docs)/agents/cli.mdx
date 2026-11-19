@@ -217,8 +217,9 @@ dropshelf fetch /_dropshelf/me
 dropshelf fetch /_dropshelf/db/votes --data '{"place":"Pho"}'
 ```
 
-`-X` sets the method, such as `-X PATCH` or `-X DELETE`, and `--file photo.png` sends a file, which is
-how `/_dropshelf/assets` takes an upload. `fetch` runs no JavaScript, so it shows what the page is
+`-X` sets the method, such as `-X PATCH`, `-X PUT` or `-X DELETE`, and `--file photo.png` sends a
+file, which is how `/_dropshelf/assets` takes an upload. `-i` prints the answer's status line and
+headers before its body. `fetch` runs no JavaScript, so it shows what the page is
 sent, not what it draws. What it writes is the drop's live data, on a preview too.
 
 ## Share a drop

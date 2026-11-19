@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,31 @@ func TestFetchSaysWhatWasRefused(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(bob.out.Bytes(), &failed), bob.out.String())
 	require.Equal(t, 403, failed.Error.Details.Status)
+}
+
+// -i shows the status and the headers, and a write that answers no body is said to have worked.
+func TestFetchShowsTheStatusAndSaysWhenAWriteWorked(t *testing.T) {
+	_, e := fetchEnv(t)
+	require.Equal(t, ExitOK, e.run("fetch", "/about.html", "-i"), e.err.String())
+	require.Regexp(t, `^HTTP/1\.1 200 OK\n`, e.out.String())
+	require.Regexp(t, `(?m)^Content-Type: text/html`, e.out.String())
+	require.True(t, strings.HasSuffix(e.out.String(), "\n\n<p>About</p>"), e.out.String())
+
+	require.Equal(t, ExitOK, e.run("fetch", "/_dropshelf/db/items", "--data", `{"text":"x"}`), e.err.String())
+	var doc struct{ ID string }
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &doc))
+	require.Empty(t, e.err.String(), "an answer with a body needs no note")
+	require.Equal(t, ExitOK, e.run("fetch", "/_dropshelf/db/items/"+doc.ID, "-X", "DELETE"), e.err.String())
+	require.Empty(t, e.out.String())
+	require.Equal(t, "DELETE /_dropshelf/db/items/"+doc.ID+" answered 204 No Content.\n", e.err.String())
+
+	require.Equal(t, ExitOK, e.run("fetch", "/about.html", "--json"), e.err.String())
+	var got struct {
+		Status  int
+		Headers map[string]string
+	}
+	require.NoError(t, json.Unmarshal(e.out.Bytes(), &got))
+	require.Contains(t, got.Headers["Content-Type"], "text/html")
 }
 
 // -o keeps an answer in a file, and a refusal never replaces what the file held.
