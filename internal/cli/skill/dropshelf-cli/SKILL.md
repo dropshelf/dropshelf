@@ -84,8 +84,12 @@ conversation.
   `--resolve 4,5` answers both with the version's note, so use it only when that note answers each
   of them. `--resolve '4,5=One fix for both'` shares one answer.
 - To leave feedback yourself, `dropshelf comments add "The footer overlaps the form" --change-request`
-  writes a change request, and the same without `--change-request` writes conversation. It has no
-  pin: a comment is pinned to a spot on the page in the dashboard only.
+  writes a change request, and the same without `--change-request` writes conversation.
+- Pin a change request to the element it is about with `--on` and a CSS selector, by id where the
+  page has one: `dropshelf comments add "Too small" --change-request --on '#title'`. `--page /about`
+  names another page. The selector must find one element in the live page as the drop serves it.
+  For an element the page's script draws, such as a row of a list, pin its container (`--on '#list'`)
+  or add `--tag li`, which posts the pin unchecked.
 
 ## Sharing
 

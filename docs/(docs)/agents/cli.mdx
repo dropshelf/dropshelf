@@ -172,7 +172,17 @@ until someone resolves it; without, it is conversation:
 dropshelf comments add "The footer overlaps the sign-up form." --change-request
 ```
 
-A comment written this way has no pin. To pin one to a spot on the page, write it in the dashboard.
+To pin the comment to an element of the live page, name the element with a CSS selector:
+
+```bash
+dropshelf comments add "The title is too small." --change-request --on '#title'
+```
+
+`--page /about` names another page. The CLI reads the page as the drop serves it and posts the
+comment when the selector finds one element. It runs no JavaScript, so for an element the page's
+script draws, add `--tag` with the element's tag name, such as `--tag li`: the pin is then posted
+unchecked and shows once the page has drawn the element. A pin placed this way sits in the
+element's top right corner. To pin a spot inside an element, write the comment in the dashboard.
 
 You can also say what a version fixes when you push it. The change requests are answered and resolved
 once that version is published, so a draft never closes feedback:

@@ -79,7 +79,7 @@
     {
       "name": "comments",
       "summary": "a drop's feedback",
-      "synopsis": "dropshelf comments [--all] | comments add <text> [--change-request] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]",
+      "synopsis": "dropshelf comments [--all] | comments add <text> [--change-request] [--on SELECTOR] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]",
       "flags": [
         {
           "name": "--all",
@@ -96,6 +96,26 @@
               "name": "--change-request",
               "value": false,
               "usage": "ask for a fix: a change request stays open until someone resolves it"
+            },
+            {
+              "name": "--on",
+              "value": true,
+              "usage": "pin the comment to an element of the live page, named by a CSS selector such as '#title'"
+            },
+            {
+              "name": "--page",
+              "value": true,
+              "usage": "with --on, the page the element is on; / when omitted"
+            },
+            {
+              "name": "--tag",
+              "value": true,
+              "usage": "with --on, the element's tag name, for one the page's script draws, which the CLI cannot see"
+            },
+            {
+              "name": "--text",
+              "value": true,
+              "usage": "with --on, how the element's text starts as a visitor sees it: the pin then shows only on an element whose text starts so, and follows it if the selector breaks"
             }
           ]
         },

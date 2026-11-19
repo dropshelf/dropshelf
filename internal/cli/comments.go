@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ import (
 // people who wrote them see it.
 
 func init() {
-	commands["comments"] = command{(*app).comments, "a drop's feedback: comments [--all] | comments add <text> [--change-request] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]"}
+	commands["comments"] = command{(*app).comments, "a drop's feedback: comments [--all] | comments add <text> [--change-request] [--on SELECTOR] | comments reply <n> <text> [--resolve] | comments resolve <n,...> [--reopen]"}
 }
 
 func (a *app) comments(args []string) error {
@@ -110,8 +111,12 @@ var pinWords = map[string]string{
 	"textarea": "the field", "select": "the menu", "video": "the video", "nav": "the menu", "form": "the form",
 }
 
-// pinMaxText is how much of the pinned element's text pinWhere shows.
-const pinMaxText = 60
+// pinMaxText is how much of the pinned element's text pinWhere shows, and pinMaxSelector the longest
+// selector it shows.
+const (
+	pinMaxText     = 60
+	pinMaxSelector = 60
+)
 
 // pinWhere is where a pinned comment points, in words: on /, the heading "Team lunch". "" without a pin.
 func pinWhere(p *client.Anchor) string {
@@ -132,6 +137,11 @@ func pinWhere(p *client.Anchor) string {
 			t = string([]rune(t)[:pinMaxText]) + "..."
 		}
 		s += ` "` + t + `"`
+	}
+	// A selector that names an id or a class is something to search the page's source for; a path
+	// of nth-of-type steps is not.
+	if strings.ContainsAny(p.Selector, "#.") && len(p.Selector) <= pinMaxSelector {
+		s += " (" + p.Selector + ")"
 	}
 	return s
 }
@@ -231,9 +241,16 @@ func (a *app) textArg(s, what string) (string, error) {
 func (a *app) commentsAdd(args []string) error {
 	fs := a.flags("comments add")
 	request := fs.Bool("change-request", false, "ask for a fix: a change request stays open until someone resolves it")
+	on := fs.String("on", "", "pin the comment to an element of the live page, named by a CSS selector such as '#title'")
+	page := fs.String("page", "", "with --on, the page the element is on; / when omitted")
+	tag := fs.String("tag", "", "with --on, the element's tag name, for one the page's script draws, which the CLI cannot see")
+	pinned := fs.String("text", "", "with --on, how the element's text starts as a visitor sees it: the pin then shows only on an element whose text starts so, and follows it if the selector breaks")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *on == "" && (*page != "" || *tag != "" || *pinned != "") {
+		return usage("--page, --tag and --text go with --on, which names the element to pin the comment to")
 	}
 	if len(pos) != 1 {
 		return usage(`comments add takes the text: dropshelf comments add "The footer overlaps the form" --change-request (or - to read the text from stdin)`)
@@ -246,15 +263,32 @@ func (a *app) commentsAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	x, err := c.AddComment(a.ctx, slug, body, *request)
+	var anchor *client.Anchor
+	checked := true
+	if *on != "" {
+		// The pin is settled before the comment is written: a selector that finds nothing posts nothing.
+		if anchor, checked, err = a.pinFor(c, slug, *on, *page, *tag, *pinned); err != nil {
+			return err
+		}
+	}
+	x, err := c.AddComment(a.ctx, slug, body, *request, anchor)
+	if p, ok := err.(*client.Problem); ok && anchor != nil && p.Status == http.StatusBadRequest && p.Title == "Invalid anchor" {
+		return failure("this instance does not take a pin placed from the CLI yet, so the comment was not posted; post it without --on, or pin it in the dashboard")
+	}
 	if err != nil {
 		return err
 	}
-	text := fmt.Sprintf("Added #%d on %s.", val(x.Number), slug)
+	text := fmt.Sprintf("Added #%d on %s", val(x.Number), slug)
 	if x.ChangeRequest {
-		text = fmt.Sprintf("Added #%d on %s, a change request.", val(x.Number), slug)
+		text += ", a change request"
 	}
-	return a.out(x, text)
+	if where := pinWhere(x.Anchor); where != "" {
+		text += ", pinned " + where
+	}
+	if !checked {
+		a.note("The page as the drop serves it has no element for %s, so the pin is on your word: it shows once the page's script has drawn the element.", *on)
+	}
+	return a.out(x, text+".")
 }
 
 func (a *app) commentsReply(args []string) error {

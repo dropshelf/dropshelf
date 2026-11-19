@@ -37,9 +37,10 @@ func (c *Client) Comments(ctx context.Context, slug string, all bool) ([]Comment
 	}
 }
 
-// AddComment writes a top-level comment on a drop, a change request when changeRequest is set.
-func (c *Client) AddComment(ctx context.Context, slug, body string, changeRequest bool) (*Comment, error) {
-	in := CommentCreate{Body: body}
+// AddComment writes a top-level comment on a drop, a change request when changeRequest is set, and
+// pinned to anchor when there is one.
+func (c *Client) AddComment(ctx context.Context, slug, body string, changeRequest bool, anchor *Anchor) (*Comment, error) {
+	in := CommentCreate{Body: body, Anchor: anchor}
 	if changeRequest {
 		in.ChangeRequest = &changeRequest
 	}

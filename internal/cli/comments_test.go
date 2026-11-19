@@ -33,6 +33,11 @@ func TestPinWhere(t *testing.T) {
 	require.Equal(t, `on /, the page`, pinWhere(&client.Anchor{Path: "/", Tag: "html", Text: "Team lunch Friday at 11:30"}), "a pin on the whole page names no text")
 	require.Equal(t, `on /about, the page`, pinWhere(&client.Anchor{Path: "/about", Tag: "body", Text: "x"}))
 	require.Empty(t, pinWhere(nil))
+	// A selector with an id or a class is shown, to search the page's source for; a path of steps is not.
+	require.Equal(t, `on /, the button "Add" (#add)`, pinWhere(&client.Anchor{Path: "/", Tag: "button", Text: "Add", Selector: "#add"}))
+	require.Equal(t, `on /, the list item (ul.rows > li:first-child)`, pinWhere(&client.Anchor{Path: "/", Tag: "li", Selector: "ul.rows > li:first-child"}))
+	require.Equal(t, `on /, the heading "Team lunch"`, pinWhere(&client.Anchor{Path: "/", Tag: "h1", Text: "Team lunch", Selector: "body > main > div:nth-of-type(2) > h1"}))
+	require.Equal(t, `on /, the button`, pinWhere(&client.Anchor{Path: "/", Tag: "button", Selector: "#" + strings.Repeat("a", 60)}), "a long one is left out")
 }
 
 const pinOnHeading = `{"path":"/","selector":"#t","tag":"h1","text":"Team lunch","box":{"x":0.1,"y":20,"w":0.5,"h":18},"width":1280}`
@@ -82,7 +87,7 @@ func TestCommentsListsOpenChangeRequests(t *testing.T) {
 	out := e.out.String()
 	require.Less(t, strings.Index(out, "#2  Bob"), strings.Index(out, "#1  Bob"), "newest activity first:\n%s", out)
 	require.Contains(t, out, "change request")
-	require.Contains(t, out, `on /, the heading "Team lunch"`)
+	require.Contains(t, out, `on /, the heading "Team lunch" (#t)`)
 	require.Contains(t, out, "Make the title bigger")
 	require.Contains(t, out, "↳ Alice")
 	require.Contains(t, out, "and maybe teal?")
