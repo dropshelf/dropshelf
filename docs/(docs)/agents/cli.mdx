@@ -195,6 +195,16 @@ dropshelf publish --resolve 4,6
 
 Each one is answered "Fixed in v6" with the version's note, and resolved.
 
+To give each change request its own answer, write the answer after the number. `--resolve` may be
+repeated, on `push` and on `publish`:
+
+```bash
+dropshelf publish --resolve '4=Moved to Thursday' --resolve '6=Added the vegetarian option'
+```
+
+A number alone is answered with the version's note. `--resolve '4,6=One fix for both'` gives two the
+same answer.
+
 Only change requests can be resolved. If a number in the list is not an open change request on the
 drop, nothing changes and the CLI says which number.
 

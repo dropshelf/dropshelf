@@ -23,7 +23,7 @@ import (
 // publish, pull and checkout (design 2026-11-11 section 7.4).
 
 func init() {
-	commands["publish"] = command{(*app).publishCmd, "make a version live: publish [version] [--force] [--resolve N,...]; no version is this folder's last push"}
+	commands["publish"] = command{(*app).publishCmd, "make a version live: publish [version] [--force] [--resolve N,... | N=TEXT]...; no version is this folder's last push"}
 	commands["pull"] = command{(*app).pull, "bring what was published into the folder: pull [dir] [--theirs PATH]... [--mine PATH]..."}
 	commands["checkout"] = command{(*app).checkout, "a kept version's files into an empty folder: checkout <version> [dir]"}
 }
@@ -44,6 +44,15 @@ func (a *app) target() (string, *Link, FileList, error) {
 		return "", nil, nil, usage("this folder is not linked to a drop: run dropshelf link <slug>, or pass -d <slug>")
 	}
 	return l.Slug, l, base, nil
+}
+
+// numbersArg is numbers as --resolve takes them: 4,5,6.
+func numbersArg(ns []int) string {
+	parts := make([]string, len(ns))
+	for i, n := range ns {
+		parts[i] = strconv.Itoa(n)
+	}
+	return strings.Join(parts, ",")
 }
 
 // findVersion resolves a version as a person names it: a number, v3, or an id.
@@ -68,7 +77,8 @@ func (m *multi) Set(s string) error { *m = append(*m, s); return nil }
 func (a *app) publishCmd(args []string) error {
 	fs := a.flags("publish")
 	force := fs.Bool("force", false, "publish even though something was published since, replacing it")
-	resolveFlag := fs.String("resolve", "", "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live")
+	var resolveFlag multi
+	fs.Var(&resolveFlag, "resolve", resolveUsage)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -76,12 +86,13 @@ func (a *app) publishCmd(args []string) error {
 	if len(pos) > 1 {
 		return usage("publish takes at most one version")
 	}
-	var resolve []int
-	if *resolveFlag != "" {
-		if resolve, err = parseNumbers(*resolveFlag); err != nil {
+	var groups []resolveGroup
+	if len(resolveFlag) > 0 {
+		if groups, err = parseResolves(resolveFlag); err != nil {
 			return err
 		}
 	}
+	resolve := numbersOf(groups)
 	slug, l, _, err := a.target()
 	if err != nil {
 		return err
@@ -92,6 +103,9 @@ func (a *app) publishCmd(args []string) error {
 	}
 	// Refused before anything is published: a wrong number changes nothing.
 	if len(resolve) > 0 {
+		if err := a.checkAnswers(c, groups); err != nil {
+			return err
+		}
 		if err := a.checkOpen(c, slug, resolve); err != nil {
 			return err
 		}
@@ -115,7 +129,7 @@ func (a *app) publishCmd(args []string) error {
 		if v.Status != "ready" && len(resolve) > 0 {
 			// Nothing is published here, so nothing vouches that the fix is in a version: push does.
 			return usage("the folder's last push, v%d, is %s, so there is no draft to publish and nothing was resolved; dropshelf push --resolve %s answers them from this folder",
-				v.Version, versionWord(v), *resolveFlag)
+				v.Version, versionWord(v), numbersArg(resolve))
 		}
 		if v.Status != "ready" {
 			return a.out(map[string]any{"slug": slug, "version": v.Version, "live": v.Live},
@@ -124,7 +138,7 @@ func (a *app) publishCmd(args []string) error {
 	}
 	if v.Live {
 		out := map[string]any{"slug": slug, "version": v.Version, "live": true}
-		closed, failed := a.resolveLive(c, slug, v, versions, resolve)
+		closed, failed := a.resolveLive(c, slug, v, versions, groups)
 		if len(resolve) > 0 {
 			out["resolved"] = closed
 			if len(failed) > 0 {
@@ -143,7 +157,7 @@ func (a *app) publishCmd(args []string) error {
 	}
 	// Its fixes are live now: the folder's pending resolves that ride with it are closed, and the
 	// change requests this publish names.
-	closed, failed := a.resolveLive(c, slug, v, nil, resolve)
+	closed, failed := a.resolveLive(c, slug, v, nil, groups)
 	out := map[string]any{"slug": slug, "version": v.Version, "url": d.URL, "resolved": closed}
 	if len(failed) > 0 {
 		out["unresolved"] = unresolvedList(failed)

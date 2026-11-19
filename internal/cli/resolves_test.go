@@ -222,6 +222,126 @@ func TestNamingAPendingCommentWithoutANoteKeepsItsNote(t *testing.T) {
 	require.Equal(t, []string{"Fixed in v3."}, repliesTo(t, s, 2))
 }
 
+// An answer per comment: --resolve N=text (design 2026-11-20 part 1).
+
+func TestParseResolves(t *testing.T) {
+	groups, err := parseResolves([]string{"4,5", "6=The title is twice as large", "7, 8 = Same bug = both", "5=Added the date"})
+	require.NoError(t, err)
+	require.Equal(t, []resolveGroup{
+		{Numbers: []int{4}},
+		{Numbers: []int{5}, Answer: "Added the date"},
+		{Numbers: []int{6}, Answer: "The title is twice as large"},
+		{Numbers: []int{7, 8}, Answer: "Same bug = both"},
+	}, groups, "the first = ends the numbers; named with and without an answer, the answer wins")
+	require.Equal(t, []int{4, 5, 6, 7, 8}, numbersOf(groups))
+	for _, bad := range [][]string{{"4="}, {"4=  "}, {"=x"}, {"x=y"}, {"4=one\ntwo"}, {"4=A", "4=B"}, {""}} {
+		_, err := parseResolves(bad)
+		require.Error(t, err, "%q", bad)
+	}
+	same, err := parseResolves([]string{"4=A", "4=A", "4"})
+	require.NoError(t, err)
+	require.Equal(t, []resolveGroup{{Numbers: []int{4}, Answer: "A"}}, same, "the same answer twice is one answer")
+}
+
+func TestPushResolveGivesEachCommentItsAnswer(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "Title and date", "--resolve", "1=The title is twice as large", "--resolve", "2"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: The title is twice as large"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Title and date"}, repliesTo(t, s, 2), "a number with no answer gets the version's note")
+}
+
+func TestOneAnswerForSeveralComments(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--resolve", "1,2=Both came from one wrong heading"), e.err.String())
+	require.Equal(t, []string{"Fixed in v2: Both came from one wrong heading"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Both came from one wrong heading"}, repliesTo(t, s, 2))
+}
+
+// On a draft each answer waits with its number, in the file's existing shape: one record per answer,
+// the answer as its note, so an older CLI in the same folder loses nothing.
+func TestAnAnswerWaitsWithItsDraft(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Title and date", "--resolve", "1=Bigger title", "--resolve", "2=Added the date"), e.err.String())
+	require.Contains(t, e.out.String(), "#1, #2 will be resolved when v2 goes live.")
+	b, err := os.ReadFile(filepath.Join(e.dir, ".dropshelf", "resolves.json"))
+	require.NoError(t, err)
+	var recs []map[string]any
+	require.NoError(t, json.Unmarshal(b, &recs))
+	require.Len(t, recs, 2)
+	for _, r := range recs {
+		require.NotContains(t, r, "answers")
+		require.ElementsMatch(t, []string{"slug", "numbers", "deploys", "note"}, keysOf(r))
+	}
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+	require.Equal(t, ExitOK, e.run("publish"), e.err.String())
+	require.Equal(t, []string{"Fixed in v2: Bigger title"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Added the date"}, repliesTo(t, s, 2))
+}
+
+func keysOf(m map[string]any) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+// An answer given on publish is the last word: it replaces what waited for that comment, and the
+// others keep theirs.
+func TestAnAnswerOnPublishReplacesWhatWaited(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Title and date", "--resolve", "1,2"), e.err.String())
+	require.Equal(t, ExitOK, e.run("publish", "--resolve", "1=Twice as large now"), e.err.String())
+	require.Empty(t, openNumbers(t, s))
+	require.Equal(t, []string{"Fixed in v2: Twice as large now"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Title and date"}, repliesTo(t, s, 2))
+}
+
+func TestPublishGivesEachCommentItsAnswerWithNoFolder(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch, 12 May</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--note", "Title and date"), e.err.String())
+	other := newTEnv(t)
+	s.signIn(other, s.alice())
+	require.Equal(t, ExitOK, other.run("publish", "2", "-d", "lunch", "--resolve", "1=Bigger", "--resolve", "2=Dated"), other.err.String())
+	require.Equal(t, []string{"Fixed in v2: Bigger"}, repliesTo(t, s, 1))
+	require.Equal(t, []string{"Fixed in v2: Dated"}, repliesTo(t, s, 2))
+}
+
+// A bad answer is refused before anything is sent or published.
+func TestABadAnswerChangesNothing(t *testing.T) {
+	s, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	long := strings.Repeat("x", 100_000)
+	for _, bad := range [][]string{{"--resolve", "1="}, {"--resolve", "1=A", "--resolve", "1=B"}, {"--resolve", "1=one\ntwo"}, {"--resolve", "1=" + long}} {
+		require.Equal(t, ExitUsage, e.run(append([]string{"push", "--publish", "--note", "x"}, bad...)...), "%v", bad[:1])
+	}
+	require.Contains(t, e.err.String(), "too long")
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.NotContains(t, e.out.String(), "v2", "nothing was pushed")
+	require.ElementsMatch(t, []int{1, 2}, openNumbers(t, s))
+
+	require.Equal(t, ExitOK, e.run("push", "--note", "x"), e.err.String())
+	require.Equal(t, ExitUsage, e.run("publish", "--resolve", "1="+long))
+	require.Equal(t, ExitOK, e.run("versions"), e.err.String())
+	require.Regexp(t, `v2\s+draft`, e.out.String(), "nothing was published")
+}
+
+// The hint for a folder with no draft names the numbers, never the raw flag with its answers.
+func TestTheNoDraftHintNamesNumbersOnly(t *testing.T) {
+	_, e := withRequests(t)
+	realFiles(t, e.dir, map[string]string{"index.html": "<h1 class=big>Team lunch</h1>"})
+	require.Equal(t, ExitOK, e.run("push", "--publish", "--note", "x"), e.err.String())
+	require.Equal(t, ExitUsage, e.run("publish", "--resolve", "1=It's bigger", "--resolve", "2"))
+	require.Contains(t, e.err.String(), "dropshelf push --resolve 1,2 ")
+	require.NotContains(t, e.err.String(), "It's bigger")
+}
+
 // publish --resolve: the draft, preview, publish path answers what the draft fixed.
 
 func TestPublishResolve(t *testing.T) {

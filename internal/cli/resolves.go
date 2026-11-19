@@ -35,6 +35,154 @@ type pendingResolve struct {
 	Replied []int `json:"replied,omitempty"`
 }
 
+// A resolveGroup is change requests a push or publish names with --resolve and the answer they
+// share (design 2026-11-20 part 1): "" for the version's own note.
+type resolveGroup struct {
+	Numbers []int
+	Answer  string
+}
+
+// answerRoom is what "Fixed in v<number>: " may take of a reply, so an answer is checked against the
+// instance's comment limit before anything is sent.
+const answerRoom = 24
+
+// parseResolves reads the --resolve values of one command. A value is numbers, 4 or 4,5,6, or
+// numbers and an answer for them, 4=The title is twice as large: the first = ends the numbers. A
+// number named with and without an answer takes the answer; two different answers for one number
+// are refused. The groups come back in the order the numbers were first named, one per answer.
+func parseResolves(values []string) ([]resolveGroup, error) {
+	answers := map[int]string{}
+	var order []int
+	for _, v := range values {
+		list, answer, has := strings.Cut(v, "=")
+		numbers, err := parseNumbers(list)
+		if err != nil {
+			return nil, err
+		}
+		answer = strings.TrimSpace(answer)
+		switch {
+		case has && answer == "":
+			return nil, usage("--resolve %s= has no answer after the =: give one, or name the number alone", strings.TrimSpace(list))
+		case strings.ContainsAny(answer, "\r\n"):
+			return nil, usage("an answer is one line: --resolve %s= has a line break in it", strings.TrimSpace(list))
+		}
+		for _, n := range numbers {
+			was, seen := answers[n]
+			switch {
+			case !seen:
+				order = append(order, n)
+				answers[n] = answer
+			case was != "" && answer != "" && was != answer:
+				return nil, usage("#%d is given two answers; give it one", n)
+			case answer != "":
+				answers[n] = answer
+			}
+		}
+	}
+	var groups []resolveGroup
+	at := map[string]int{}
+	for _, n := range order {
+		i, ok := at[answers[n]]
+		if !ok {
+			i = len(groups)
+			at[answers[n]] = i
+			groups = append(groups, resolveGroup{Answer: answers[n]})
+		}
+		groups[i].Numbers = append(groups[i].Numbers, n)
+	}
+	return groups, nil
+}
+
+// numbersOf is every number the groups name, in the order they were named.
+func numbersOf(groups []resolveGroup) []int {
+	var out []int
+	for _, g := range groups {
+		out = append(out, g.Numbers...)
+	}
+	return out
+}
+
+// checkAnswers refuses an answer the instance would not take as a reply, before anything is sent.
+func (a *app) checkAnswers(c *client.Client, groups []resolveGroup) error {
+	limit := 0
+	for _, g := range groups {
+		if g.Answer == "" {
+			continue
+		}
+		if limit == 0 {
+			inst, err := c.Instance(a.ctx)
+			if err != nil {
+				return err
+			}
+			if limit = inst.Social.MaxCommentBytes - answerRoom; limit <= 0 {
+				return nil // the instance names no limit the CLI can check against
+			}
+		}
+		if len(g.Answer) > limit {
+			return usage("the answer for %s is too long: %d bytes, and a reply holds at most %d", numberList(g.Numbers), len(g.Answer), limit)
+		}
+	}
+	return nil
+}
+
+// noteFor is the note a group's pending record carries: its answer, or the push's note.
+func (g resolveGroup) noteFor(note string) string {
+	if g.Answer != "" {
+		return g.Answer
+	}
+	return note
+}
+
+// addPendingGroups records each group against deploy: one record per answer, in the file's one
+// shape, so an older CLI working in the folder keeps every answer.
+func (a *app) addPendingGroups(slug string, groups []resolveGroup, deploy, note string) error {
+	for _, g := range groups {
+		if err := a.addPending(slug, g.Numbers, deploy, g.noteFor(note)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// releasePending takes numbers out of the folder's pending resolves for slug, so that what named
+// them last answers them. A number already answered whose resolve failed stays: its record retries
+// the resolve without a second reply.
+func (a *app) releasePending(slug string, numbers []int) {
+	l, _, err := ReadLink(a.env.Dir)
+	if err != nil || l == nil || l.Slug != slug || len(numbers) == 0 {
+		return
+	}
+	p := a.pending()
+	if len(p) == 0 {
+		return
+	}
+	var keep []pendingResolve
+	changed := false
+	for _, r := range p {
+		if r.Slug != slug {
+			keep = append(keep, r)
+			continue
+		}
+		var rest []int
+		for _, n := range r.Numbers {
+			if slices.Contains(numbers, n) && !slices.Contains(r.Replied, n) {
+				changed = true
+				continue
+			}
+			rest = append(rest, n)
+		}
+		if len(rest) > 0 {
+			r.Numbers = rest
+			keep = append(keep, r)
+		}
+	}
+	if changed {
+		if err := writePending(a.env.Dir, keep); err != nil {
+			a.note("The pending resolves could not be saved: %v", err)
+		}
+	}
+}
+
 // readPending is the folder's pending resolves; none when the file is missing.
 func readPending(dir string) ([]pendingResolve, error) {
 	b, err := os.ReadFile(filepath.Join(dir, linkDir, pendingFile))
@@ -310,52 +458,98 @@ func (a *app) pushNudge(out map[string]any, named bool) string {
 	return line + " " + howToResolve
 }
 
-// resolveLive answers and resolves numbers against v, a version that is live: first the folder's
-// pending resolves catch up, then each other named number still open gets the "Fixed in" reply with
-// the version's note, so a number in both is answered once. versions may be nil, to read them.
-func (a *app) resolveLive(c *client.Client, slug string, v *client.Version, versions []client.Version, numbers []int) (closed []int, failed map[int]string) {
+// resolveLive answers and resolves the groups against v, a version that is live. A number named
+// here with an answer is taken out of the folder's pending resolves first, since the answer is the
+// last word on it. Then the pending resolves catch up, and each named number still open gets the
+// "Fixed in" reply with its answer, or with the version's note, so a number in both is answered
+// once. versions may be nil, to read them.
+func (a *app) resolveLive(c *client.Client, slug string, v *client.Version, versions []client.Version, groups []resolveGroup) (closed []int, failed map[int]string) {
+	var answered []int
+	for _, g := range groups {
+		if g.Answer != "" {
+			answered = append(answered, g.Numbers...)
+		}
+	}
+	a.releasePending(slug, answered)
 	closed, failed, _ = a.catchUp(c, slug, versions)
+	if len(groups) == 0 {
+		return closed, failed
+	}
 	// A number the pending resolves just closed, or tried to, is theirs: they hold what was
 	// answered, and retry it without a second reply.
-	var mine []int
-	for _, n := range numbers {
-		if _, tried := failed[n]; !tried && !slices.Contains(closed, n) {
-			mine = append(mine, n)
+	theirs := func(n int) bool {
+		_, tried := failed[n]
+		return tried || slices.Contains(closed, n)
+	}
+	var open map[int]bool
+	for _, g := range groups {
+		var mine []int
+		for _, n := range g.Numbers {
+			if !theirs(n) {
+				mine = append(mine, n)
+			}
 		}
-	}
-	if len(mine) == 0 {
-		return closed, failed
-	}
-	list, err := c.Comments(a.ctx, slug, false)
-	if err != nil {
+		if len(mine) == 0 {
+			continue
+		}
+		if open == nil {
+			list, err := c.Comments(a.ctx, slug, false)
+			if err != nil {
+				var rest []int
+				for _, n := range numbersOf(groups) {
+					if !theirs(n) {
+						failed[n] = err.Error()
+						rest = append(rest, n)
+					}
+				}
+				a.note("%s could not be resolved (%v); dropshelf comments resolve does it.", numberList(rest), err)
+				return closed, failed
+			}
+			open = map[int]bool{}
+			for _, x := range list {
+				if x.Number != nil {
+					open[*x.Number] = true
+				}
+			}
+		}
+		var still []int
 		for _, n := range mine {
-			failed[n] = err.Error()
+			if open[n] {
+				still = append(still, n)
+			}
 		}
-		a.note("%s could not be resolved (%v); dropshelf comments resolve does it.", numberList(mine), err)
-		return closed, failed
-	}
-	open := map[int]bool{}
-	for _, x := range list {
-		if x.Number != nil {
-			open[*x.Number] = true
+		done, answered, bad := a.closeComments(c, slug, still, v.Version, g.noteFor(client.Val(v.Note)), nil)
+		closed = append(closed, done...)
+		a.keepForRetry(slug, v.ID, g.noteFor(client.Val(v.Note)), sortedKeys(bad), answered)
+		if len(done) > 0 {
+			a.note("Resolved %s on %s: the fix is live in v%d.", numberList(done), slug, v.Version)
 		}
-	}
-	var still []int
-	for _, n := range mine {
-		if open[n] {
-			still = append(still, n)
+		for _, n := range sortedKeys(bad) {
+			failed[n] = bad[n]
+			a.note("#%d could not be resolved (%s); dropshelf comments resolve %d does it.", n, bad[n], n)
 		}
-	}
-	done, _, bad := a.closeComments(c, slug, still, v.Version, client.Val(v.Note), nil)
-	closed = append(closed, done...)
-	if len(done) > 0 {
-		a.note("Resolved %s on %s: the fix is live in v%d.", numberList(done), slug, v.Version)
-	}
-	for _, n := range sortedKeys(bad) {
-		failed[n] = bad[n]
-		a.note("#%d could not be resolved (%s); dropshelf comments resolve %d does it.", n, bad[n], n)
 	}
 	return closed, failed
+}
+
+// keepForRetry records numbers a live version could not close as pending resolves of the folder, so
+// its next command that reads the drop tries again with the same answer; replied are the ones whose
+// reply went in, which a retry only resolves. Outside a folder linked to slug there is nowhere to
+// keep them, and the note that names dropshelf comments resolve is all there is.
+func (a *app) keepForRetry(slug, deploy, note string, failed, replied []int) {
+	l, _, err := ReadLink(a.env.Dir)
+	if err != nil || l == nil || l.Slug != slug || len(failed) == 0 {
+		return
+	}
+	rec := pendingResolve{Slug: slug, Numbers: failed, Deploys: []string{deploy}, Note: note}
+	for _, n := range replied {
+		if slices.Contains(failed, n) {
+			rec.Replied = append(rec.Replied, n)
+		}
+	}
+	if err := writePending(a.env.Dir, append(a.pending(), rec)); err != nil {
+		a.note("The pending resolves could not be saved: %v", err)
+	}
 }
 
 // unresolvedList is failed as the JSON output lists it.
@@ -448,12 +642,13 @@ func (a *app) nudgeLine(out map[string]any) string {
 // unchangedPush answers a push that had nothing new to send. Numbers it was asked to resolve are
 // recorded against the folder's base, which holds the fix: resolved at once when the base is or
 // was live, else when it, or a later version from the folder, goes live.
-func (a *app) unchangedPush(c *client.Client, slug, base string, resolve []int, note string, out map[string]any, text string) error {
+func (a *app) unchangedPush(c *client.Client, slug, base string, groups []resolveGroup, note string, out map[string]any, text string) error {
+	resolve := numbersOf(groups)
 	if len(resolve) > 0 && base == "" {
 		a.note("Nothing was pushed, so there is no version to resolve %s with; push the fix first.", numberList(resolve))
 	}
 	if len(resolve) > 0 && base != "" {
-		if err := a.addPending(slug, resolve, base, note); err != nil {
+		if err := a.addPendingGroups(slug, groups, base, note); err != nil {
 			a.note("The comments to resolve could not be recorded: %v", err)
 		}
 		versions, _ := c.Versions(a.ctx, slug)

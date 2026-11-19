@@ -34,13 +34,17 @@ const (
 )
 
 func init() {
-	commands["push"] = command{(*app).push, "save the folder as a version: push [dir] [--note TEXT] [--publish | --draft] [--resolve N,...] [--dry-run]"}
+	commands["push"] = command{(*app).push, "save the folder as a version: push [dir] [--note TEXT] [--publish | --draft] [--resolve N,... | N=TEXT]... [--dry-run]"}
 }
 
 type pushOpts struct {
-	note, typ, slug, name, visibility, retention, resolve string
-	publish, draft, dryRun                                bool
+	note, typ, slug, name, visibility, retention string
+	resolve                                      multi
+	publish, draft, dryRun                       bool
 }
+
+// resolveUsage is the --resolve flag's help on push and publish.
+const resolveUsage = "the change requests this version fixes, as 4 or 4,5,6, answered with the version's note, or 4=TEXT to give one its own answer; may be repeated"
 
 // folderArg makes a positional folder the one the command works in.
 func (a *app) folderArg(pos []string) error {
@@ -73,7 +77,7 @@ func (a *app) push(args []string) error {
 	fs.StringVar(&o.name, "name", "", "a new drop's name")
 	fs.StringVar(&o.visibility, "visibility", "", "a new drop's visibility: public, restricted or private")
 	fs.StringVar(&o.retention, "retention", "", "a new drop's retention: 1d to 365d, or forever")
-	fs.StringVar(&o.resolve, "resolve", "", "the change requests this version fixes, as 4 or 4,5,6: answered and resolved once it is live")
+	fs.Var(&o.resolve, "resolve", resolveUsage)
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -138,12 +142,17 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		return err
 	}
 	// The change requests this version fixes are checked before anything is sent.
+	var groups []resolveGroup
 	var resolve []int
-	if o.resolve != "" {
+	if len(o.resolve) > 0 {
 		if l == nil {
 			return usage("--resolve answers a drop's change requests, and a first push creates the drop, which has none yet")
 		}
-		if resolve, err = parseNumbers(o.resolve); err != nil {
+		if groups, err = parseResolves(o.resolve); err != nil {
+			return err
+		}
+		resolve = numbersOf(groups)
+		if err := a.checkAnswers(c, groups); err != nil {
 			return err
 		}
 		if err := a.checkOpen(c, l.Slug, resolve); err != nil {
@@ -161,7 +170,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	if l != nil && l.Base != "" && diff.Empty() {
 		a.leftOutNote(tree)
-		return a.unchangedPush(c, l.Slug, l.Base, resolve, o.note,
+		return a.unchangedPush(c, l.Slug, l.Base, groups, o.note,
 			map[string]any{"unchanged": true, "slug": l.Slug, "base": l.Base, "leftOut": tree.Skipped}, "Nothing changed since the folder's base; nothing was pushed.")
 	}
 
@@ -211,7 +220,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 		if l != nil {
 			base = l.Base
 		}
-		return a.unchangedPush(c, slug, base, resolve, o.note,
+		return a.unchangedPush(c, slug, base, groups, o.note,
 			map[string]any{"unchanged": true, "slug": slug, "leftOut": tree.Skipped}, "Nothing changed: the folder already holds what its base holds.")
 	}
 	if err := a.sendNeeded(c, plan.Deploy, plan.Need, tree.Files); err != nil {
@@ -270,7 +279,7 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	// The version holds the folder's fixes: the ones this push names, and those still waiting.
 	if len(resolve) > 0 {
-		if err := a.addPending(plan.Slug, resolve, final.ID, o.note); err != nil {
+		if err := a.addPendingGroups(plan.Slug, groups, final.ID, o.note); err != nil {
 			a.note("The comments to resolve could not be recorded: %v", err)
 		}
 	}
