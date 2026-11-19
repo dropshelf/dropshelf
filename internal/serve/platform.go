@@ -130,7 +130,7 @@ func platformRequestFrom(ctx context.Context) platformRequest {
 }
 
 func NewPlatform(cfg PlatformConfig, st store.Store, now func() time.Time, log *slog.Logger) *Platform {
-	p := &Platform{Cfg: cfg, Store: st, Users: st.Users(), Now: now, Log: log, mux: http.NewServeMux(), scheme: "https"}
+	p := &Platform{Cfg: cfg, Store: st, Users: st.Users(), Now: now, Log: quietCancel(log), mux: http.NewServeMux(), scheme: "https"}
 	if u, err := url.Parse(cfg.PublicBaseURL); err == nil && u.Scheme != "" {
 		p.scheme = u.Scheme
 	}

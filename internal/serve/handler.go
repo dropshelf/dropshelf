@@ -169,7 +169,7 @@ type Handler struct {
 // caller because its directory is a deployment concern, and because a cache that cannot be created is
 // a startup failure the caller has to report.
 func New(cfg Config, drops *SlugCache, manifests *ManifestCache, rows DropReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger, plat *Platform) *Handler {
-	h := &Handler{cfg: cfg, framing: frameAncestors(cfg.DashboardURL), drops: drops, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: log, platform: plat, freshTTL: time.Second}
+	h := &Handler{cfg: cfg, framing: frameAncestors(cfg.DashboardURL), drops: drops, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: quietCancel(log), platform: plat, freshTTL: time.Second}
 	if plat != nil {
 		plat.Blob = b
 		// Files obey the threshold site objects do: a large one streams from the bucket every time.

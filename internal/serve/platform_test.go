@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -548,6 +549,31 @@ func TestMeSaysWhetherTheVisitorCanEdit(t *testing.T) {
 	require.False(t, canEditOf(t, f, "BOB"), "a viewer grant is not an edit")
 	require.NoError(t, f.st.Grants().Add(ctx, &store.Grant{DropID: f.drop.ID, Email: "bob@example.com", Role: store.RoleEditor, AddedBy: f.drop.OwnerID, AddedAt: f.now}))
 	require.True(t, canEditOf(t, f, "BOB"), "an editor")
+}
+
+// TestACancelledRequestIsNotAnError: a visitor who closes the tab mid-request cancels its context,
+// and whatever the request waited on answers with that. Nothing failed, so nothing is logged as an
+// error: the line is there at Debug. A failure for a request still waiting is an error as before.
+func TestACancelledRequestIsNotAnError(t *testing.T) {
+	f := newFixture(t, nil, 5<<20).withPlatform(true)
+	f.publish(t, "lunch", map[string]string{"index.html": ""})
+	buf := f.captureLog(slog.LevelDebug)
+
+	for _, path := range []string{"/_dropshelf/db/votes", "/_dropshelf/me", "/"} {
+		r := f.platformRequest("GET", "lunch", path, "ALICE", "", nil)
+		ctx, cancel := context.WithCancel(r.Context())
+		cancel()
+		f.serve(r.WithContext(ctx))
+	}
+	require.NotContains(t, buf.String(), "level=ERROR", "the visitor left: %s", buf.String())
+	require.Contains(t, buf.String(), "level=DEBUG", "the cancelled request is still on record")
+	require.Contains(t, buf.String(), "context canceled")
+
+	f.access = failingEdit{Access: f.access}
+	f.rebind(f.blob, 5<<20)
+	rr := f.platform("PATCH", "lunch", "/_dropshelf/db/votes/x", "BOB", `{"a":1}`, nil)
+	require.GreaterOrEqual(t, rr.Code, 500)
+	require.Contains(t, buf.String(), "level=ERROR", "a failure for a request still waiting is an error")
 }
 
 // failingEdit cannot decide who may edit, as when the grants table does not answer. It says true
