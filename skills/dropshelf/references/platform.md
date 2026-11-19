@@ -172,8 +172,10 @@ const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelet
 `sync` and `subscribe` both take `onError(err)`. An error whose `err.reason` is `'unauthenticated'`
 (the visitor's sign-in ended) or `'refused'` (the drop is gone, or closed to them) means the stream
 has stopped for good. Any other error is one failed connection, and the stream connects again on its
-own. `sync` calls `onChange` when something changed, not when the stream reconnects, so clear an
-error banner from `subscribe`'s `onReady`, which runs every time the stream is connected.
+own. `sync` calls `onChange` once when the first list has loaded, with an empty array when the
+collection is empty, and after that whenever something changed. It does not call it when the stream
+reconnects, so clear an error banner from `subscribe`'s `onReady`, which runs every time the stream
+is connected.
 
 `sync` is the right call for a tally, a board or a dashboard: it lists, applies live changes by
 `rev`, and starts over on a `reset`. It loads every document that matches, 200 at a time, and takes
