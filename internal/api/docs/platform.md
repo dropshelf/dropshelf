@@ -78,7 +78,9 @@ await votes.delete(id);
   can `patch`, `put` and `delete` its documents, and `updatedBy` says who did. A document under a
   member's own id stays that member's. A page cannot share a collection itself and cannot ask
   whether one is shared, so share it before the page needs it, and have that page show its edit
-  controls to every visitor. A collection of per-member documents needs no sharing. A backup taken with `dropshelf db export` holds the documents, not
+  controls to every visitor. A collection of per-member documents needs no sharing. A first push
+  goes live at once, so for a new drop the order is `dropshelf push --draft --type site --slug <slug>`,
+  then `dropshelf db share <collection>`, then `dropshelf publish`. A backup taken with `dropshelf db export` holds the documents, not
   the sharing: share the collection again after restoring into a new drop.
 - Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
   or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.

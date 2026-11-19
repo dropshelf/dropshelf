@@ -107,6 +107,15 @@ A page cannot share a collection, because then any visitor could, and it cannot 
 shared. Share the collection before you publish the page that needs it, and have that page show its
 edit controls to every visitor, not only to the creator and to `me.canEdit`.
 
+A first push goes live at once, and a collection can only be shared on a drop that exists. For a new
+drop, push it as a draft, share the collection, then publish:
+
+```bash
+dropshelf push --draft --type site --slug release-checklist
+dropshelf db share items
+dropshelf publish
+```
+
 An export holds the documents, not the sharing. After you restore a backup into a new drop, share the
 collection again.
 
