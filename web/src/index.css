@@ -71,14 +71,16 @@
   --inverse: #0F172A;
   --inverse-foreground: #FFFFFF;
   --inverse-accent: #5EEAD4;
-  /* The viewer's toolbar sits on a page whose colours are not ours, so it is dark in both themes. */
-  --dock: #0F172A;
-  --dock-foreground: #F1F5F9;
-  --dock-muted: #A3B1C6;
-  --dock-line: rgb(255 255 255 / .16);
-  --dock-hover: rgb(255 255 255 / .1);
-  --dock-accent: #5EEAD4;
-  --dock-accent-soft: rgb(94 234 212 / .16);
+  /* The viewer's toolbar is drawn on the menu surface and follows the theme. It has names of its
+     own because it sits on a page whose colours are not ours, so its surface may need to differ
+     from a menu's one day. */
+  --dock: var(--popover);
+  --dock-foreground: var(--foreground);
+  --dock-muted: var(--muted-foreground);
+  --dock-line: var(--border);
+  --dock-hover: var(--muted);
+  --dock-accent: var(--brand);
+  --dock-accent-soft: var(--accent-soft);
   --code: #0F172A;
   --code-fg: #E2E8F0;
   --success: #146C3C; --success-soft: #ECFDF3; --success-line: #A7E3BF;
@@ -131,8 +133,6 @@
   --inverse: #F1F5F9;
   --inverse-foreground: #0F172A;
   --inverse-accent: #115E59;
-  --dock: #2A3850;
-  --dock-line: #475569;
   --code: #0C1424;
   --code-fg: #E2E8F0;
   --success: #7EE2A8; --success-soft: #0E2A1D; --success-line: #1F4D34;

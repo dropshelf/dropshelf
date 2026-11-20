@@ -29,8 +29,8 @@ const widths: { value: Width; label: string; icon: ReactNode }[] = [
 
 /**
  * Toolbar is the pill that floats over the website in the viewer: Pin a comment, then the device
- * widths. It is drawn by the viewer on a layer over the frame, never by the page, and it is dark in
- * both themes because the page under it has colours of its own.
+ * widths. It is drawn by the viewer on a layer over the frame, never by the page, on the menu surface
+ * with a border and a shadow, so it follows the theme and stands off the page under it.
  *
  * Pin a comment does what the comment box's Pin to page and M do. While a spot is being picked the
  * toolbar says how to pick and how to stop, in place of the widths, and the same button stays where
