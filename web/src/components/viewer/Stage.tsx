@@ -57,40 +57,48 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
           </Button>
         </div>
       )}
-      <div className="flex min-h-0 flex-1 justify-center overflow-auto p-4">
-        <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm', widths[width])}>
-          {frame ? (
-            <>
-              {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-card" />}
-              <iframe
-                key={`${url}#${reload}#${at?.n ?? 0}`}
-                ref={frameRef}
-                title={`${drop.slug} website`}
-                src={url}
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                onLoad={() => {
-                  setLoaded(true)
-                  onFrameLoad?.()
-                }}
-                className={cn('h-full w-full border-0 transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
-              />
-              {/* The layer lets clicks through to the page; only the toolbar itself takes them. */}
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
-                <Toolbar width={width} onWidth={onWidth} pin={pin} />
+      <div className="relative flex min-h-0 flex-1">
+        {/* The toolbar is pinned to the stage, 12px above where the frame ends (the stage's 16px of
+            padding and 12 more), not placed inside the frame: a frame taller than a small screen
+            scrolls, and the toolbar has to stay in sight. It comes before the frame in the document
+            so the keyboard reaches it without crossing the whole website. The layer lets clicks
+            through to the page; only the toolbar itself takes them. */}
+        {frame && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-7 z-10 flex justify-center px-3">
+            <Toolbar width={width} onWidth={onWidth} pin={pin} />
+          </div>
+        )}
+        <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto p-4">
+          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm', widths[width])}>
+            {frame ? (
+              <>
+                {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-card" />}
+                <iframe
+                  key={`${url}#${reload}#${at?.n ?? 0}`}
+                  ref={frameRef}
+                  title={`${drop.slug} website`}
+                  src={url}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  onLoad={() => {
+                    setLoaded(true)
+                    onFrameLoad?.()
+                  }}
+                  className={cn('h-full w-full border-0 transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
+                />
+              </>
+            ) : (
+              <div className="flex h-full flex-col">
+                <DropPicture slug={drop.slug} />
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+                  <p>{drop.currentDeploy === null ? 'Nothing is published yet.' : 'This version has no address of its own to show here.'}</p>
+                  <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-subtle focus-ring [&_svg]:size-4">
+                    <ExternalLink aria-hidden="true" />
+                    Open website
+                  </a>
+                </div>
               </div>
-            </>
-          ) : (
-            <div className="flex h-full flex-col">
-              <DropPicture slug={drop.slug} />
-              <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-                <p>{drop.currentDeploy === null ? 'Nothing is published yet.' : 'This version has no address of its own to show here.'}</p>
-                <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-subtle focus-ring [&_svg]:size-4">
-                  <ExternalLink aria-hidden="true" />
-                  Open website
-                </a>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

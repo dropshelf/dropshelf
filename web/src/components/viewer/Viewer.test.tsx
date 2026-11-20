@@ -1053,6 +1053,23 @@ describe('the toolbar over the website', () => {
     expect(within(d).queryByText(hint)).not.toBeInTheDocument()
   })
 
+  test('comes before the website in the tab order, so the keyboard does not cross the whole page to reach it', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    const frame = within(d).getByTitle('lunch website')
+    expect(toolbar(d).compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  test('is pinned to the stage, not inside the frame, so a frame taller than a small screen cannot hide it', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    const wrapper = within(d).getByTitle('lunch website').parentElement as HTMLElement
+    expect(wrapper).toHaveClass('overflow-hidden')
+    expect(wrapper.contains(toolbar(d))).toBe(false)
+  })
+
   test('a drop with nothing published has no toolbar', async () => {
     server({ drops: [mkDrop('lunch', { currentDeploy: null }), other] })
     mount()
