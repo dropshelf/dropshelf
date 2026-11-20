@@ -435,3 +435,48 @@ test('a pin inside an inner scroll container follows it', async ({ page }) => {
   await frame.evaluate(() => { document.getElementById('box')!.scrollTop = 80 })
   await expect.poll(() => drift(frame, { three: '#three' })).toBeLessThanOrEqual(1)
 })
+
+// ---- links that leave the drop ----
+const STRANGER = 'http://127.0.0.1:7113'
+
+test('a link that leaves the drop opens in a new tab, an ordinary one, and the frame stays where it was', async ({ page }) => {
+  const frame = await open(page, '/links')
+  const [tab] = await Promise.all([page.waitForEvent('popup'), frame.locator('#out').click()])
+  await tab.waitForURL(STRANGER + '/away')
+  expect(frame.url()).toContain('/links')
+  expect(await tab.evaluate(() => window.opener)).toBeNull()
+  // A tab that inherited the frame's sandbox could not show a dialog: confirm() would answer false at once.
+  tab.once('dialog', (d) => void d.accept())
+  expect(await tab.evaluate(() => confirm('still here?'))).toBe(true)
+})
+
+test('a click on markup inside such a link, and a link that asks for the whole tab, open a new tab too', async ({ page }) => {
+  const frame = await open(page, '/links')
+  const [first] = await Promise.all([page.waitForEvent('popup'), frame.locator('#inner').click()])
+  await first.waitForURL(STRANGER + '/nested')
+  const [second] = await Promise.all([page.waitForEvent('popup'), frame.locator('#top').click()])
+  await second.waitForURL(STRANGER + '/top')
+  expect(page.url()).toBe('http://localhost:7111/')
+  expect(frame.url()).toContain('/links')
+})
+
+test('a link to another page of the drop, and a link the page handles itself, are left alone', async ({ page }) => {
+  let tabs = 0
+  page.on('popup', () => tabs++)
+  const frame = await open(page, '/links')
+  await frame.locator('#handled').click()
+  await expect.poll(() => frame.evaluate(() => document.body.dataset.handled)).toBe('yes')
+  await frame.locator('#in').click()
+  await expect.poll(() => page.frames().some((f) => f.url().startsWith(DROP + '/form'))).toBe(true)
+  expect(tabs).toBe(0)
+})
+
+test("a page the drop frames itself keeps its links: only the dashboard's frame is changed", async ({ page }) => {
+  let tabs = 0
+  page.on('popup', () => tabs++)
+  await open(page, '/nest')
+  const inner = page.frames().find((f) => f.url().startsWith(DROP + '/links'))!
+  await inner.locator('#out').click()
+  await expect.poll(() => page.frames().some((f) => f.url() === STRANGER + '/away')).toBe(true)
+  expect(tabs).toBe(0)
+})

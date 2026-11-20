@@ -78,7 +78,10 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
                   ref={frameRef}
                   title={`${drop.slug} website`}
                   src={url}
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                    // A tab the drop opens escapes the sandbox, so it is an ordinary tab, as one opened from
+                  // the drop's own address is. The frame still cannot move this tab: there is no
+                  // allow-top-navigation.
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
                   onLoad={() => {
                     setLoaded(true)
                     onFrameLoad?.()

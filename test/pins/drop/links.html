@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Links</title></head>
+<body>
+<p><a id="out" href="http://127.0.0.1:7113/away">A link to another site</a></p>
+<p><a id="nested" href="http://127.0.0.1:7113/nested"><b id="inner">A link around other markup</b></a></p>
+<p><a id="top" href="http://127.0.0.1:7113/top" target="_top">A link that asks for the whole tab</a></p>
+<p><a id="in" href="/form">A link to another page of this drop</a></p>
+<p><a id="handled" href="http://127.0.0.1:7113/handled">A link the page handles itself</a></p>
+<script>
+  document.getElementById('handled').addEventListener('click', (e) => {
+    e.preventDefault()
+    document.body.dataset.handled = 'yes'
+  })
+</script>
+</body></html>

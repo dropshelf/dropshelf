@@ -421,6 +421,31 @@
     else if (e.key === 'Escape') post({ type: 'od:key', key: 'Escape' })
   }, true)
 
+  // ---- links that leave the drop ----
+  // A link to another site would load in this frame, and most sites refuse to be framed, the
+  // dashboard among them, so the frame would show an error. Once the dashboard has spoken, a plain
+  // click on such a link opens a new tab instead. A link the page handled itself, one that already
+  // names a window of its own, a download, a click with a modifier held and an address that is not a
+  // web address are all left as they are. This listens on the window, after the page's own handlers.
+  addEventListener('click', (e) => {
+    if (!parentOrigin || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+    const a = e.composedPath().find((n) => n instanceof Element && (n.localName === 'a' || n.localName === 'area') && n.hasAttribute('href'))
+    if (!a || a.hasAttribute('download')) return
+    const target = (a.getAttribute('target') || '').toLowerCase()
+    if (target && target !== '_self' && target !== '_parent' && target !== '_top') return
+    // An SVG link's href is an object with the address in baseVal.
+    const href = typeof a.href === 'string' ? a.href : a.href && a.href.baseVal
+    let url
+    try {
+      url = new URL(href, location.href)
+    } catch {
+      return
+    }
+    if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return
+    e.preventDefault()
+    window.open(url.href, '_blank', 'noopener')
+  })
+
   // ---- navigation inside the page ----
   let lastKey = pageKey()
   const navigated = () => {
