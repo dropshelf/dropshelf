@@ -1,23 +1,85 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Welcome to dropshelf</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
-  img { width: 64px; height: 64px; border-radius: 50%; vertical-align: middle; margin-right: .5rem; }
-  code { background: #f2f2f2; padding: .1rem .3rem; }
+  @font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  /* The dropshelf design system's colours, light and dark, so a demo looks at home beside the dashboard. */
+  :root {
+    color-scheme: light dark;
+    --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A; --muted: #475569; --subtle: #F1F5F9; --line: #E2E8F0; --control: #7B8AA0;
+    --brand: #115E59; --primary: #115E59; --primary-hover: #134E5A; --on-primary: #FFFFFF; --ring: #0D9488;
+    --tint: #F0FDFA; --tint-line: #CCFBF1;
+    --shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 1px 1px rgb(15 23 42 / 4%);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0F172A; --card: #162033; --ink: #F1F5F9; --muted: #A3B1C6; --subtle: #1E293B; --line: #263347; --control: #64748B;
+      --brand: #5EEAD4; --primary: #14B8A6; --primary-hover: #5EEAD4; --on-primary: #0F172A; --ring: #5EEAD4;
+      --tint: #11302F; --tint-line: #1D4A47;
+      --shadow: 0 0 0 1px #2E3B52;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--brand); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  code { font: 12px/18px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+
+  /* One calm column: the mark, a greeting, what this is, and three ways on. */
+  main { max-width: 30rem; margin: 0 auto; padding: clamp(2.5rem, 12vh, 7rem) 1rem 3rem; }
+  .mark { display: block; width: 40px; height: 40px; margin-bottom: 1.5rem; }
+  h1 { margin: 0 0 .5rem; font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -.015em; }
+  h1 img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; vertical-align: -5px; margin-right: .625rem; }
+  .lede { margin: 0 0 1.5rem; font-size: 16px; line-height: 24px; color: var(--muted); }
+  .ways { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+  .ways li { position: relative; display: flex; align-items: center; gap: .75rem; padding: .875rem 1rem; }
+  .ways li + li { border-top: 1px solid var(--line); }
+  .ways li:hover { background: var(--subtle); }
+  .ways .ic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--tint); color: var(--brand); }
+  .ways svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ways .txt { flex: 1; min-width: 0; }
+  .ways a { color: var(--ink); font-weight: 600; text-decoration: none; }
+  /* The whole row is the link's target. */
+  .ways a::after { content: ""; position: absolute; inset: 0; }
+  .ways a:focus-visible { outline: none; }
+  .ways li:has(a:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+  .ways p { margin: 0; font-size: 13px; color: var(--muted); }
+  .ways .go { flex: none; color: var(--muted); }
+  .note { margin: 1rem 0 0; padding: .75rem 1rem; border-radius: 12px; background: var(--subtle); font-size: 13px; color: var(--muted); }
 </style>
-<h1 id="hi">Hi</h1>
-<p>This is a demo drop your operator installed with dropshelf. It is a site, a folder of static files with one
-script: the page asked the drop host who you are, and got your name and picture back. Nothing else
-runs behind it.</p>
-<ul>
-  <li><a id="dash" href="/">Open the dashboard</a> and drop a folder of your own.</li>
-  <li><a id="agents" href="/">The agents guide</a>: how an agent deploys a drop here.</li>
-  <li><a id="platform" href="/">The platform guide</a>: how a site's page knows its visitor and stores data.</li>
-</ul>
-<p id="admin" hidden>You are an admin. Remove this demo from its drop page, or with
-<code>dropshelf-server rm demo-welcome --yes</code> inside the cluster.</p>
+<main>
+  <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="2" y="2" width="20" height="20" rx="6" fill="#115E59"/>
+    <path d="M7.5 16h9" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="12" cy="10.5" r="3" fill="#BE9BFF"/>
+  </svg>
+  <h1 id="hi">Hi</h1>
+  <p class="lede">This is a demo drop your operator installed with dropshelf. It is a site, a folder of static files with one
+  script: the page asked the drop host who you are, and got your name and picture back. Nothing else
+  runs behind it.</p>
+  <ul class="ways">
+    <li>
+      <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span>
+      <div class="txt"><a id="dash" href="/">Open the dashboard</a><p>Drop a folder of your own.</p></div>
+      <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </li>
+    <li>
+      <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></svg></span>
+      <div class="txt"><a id="agents" href="/">The agents guide</a><p>How an agent deploys a drop here.</p></div>
+      <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </li>
+    <li>
+      <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg></span>
+      <div class="txt"><a id="platform" href="/">The platform guide</a><p>How a site's page knows its visitor and stores data.</p></div>
+      <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>
+    </li>
+  </ul>
+  <p id="admin" class="note" hidden>You are an admin. Remove this demo from its drop page, or with
+  <code>dropshelf-server rm demo-welcome --yes</code> inside the cluster.</p>
+</main>
 <script type="module">
   import dropshelf from '/_dropshelf/dropshelf.js'
   // The dashboard is this origin with the drop's own label removed: demo-welcome.drop.example.com
