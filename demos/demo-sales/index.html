@@ -1,34 +1,93 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Signups</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 48rem; margin: 3rem auto; padding: 0 1rem; color: #1f2937; }
-  h1 { margin-bottom: .25rem; }
-  .muted { color: #6b7280; font-size: .875rem; }
-  svg { width: 100%; height: 220px; display: block; margin: 1rem 0; }
-  svg rect { fill: #0d9488; }
-  svg text { font-size: 10px; fill: #6b7280; }
-  table { border-collapse: collapse; margin-top: 1rem; }
-  th, td { text-align: left; padding: .25rem 1.5rem .25rem 0; border-bottom: 1px solid #e5e7eb; }
-  td.n { text-align: right; font-variant-numeric: tabular-nums; }
-  .error { background: #fef6e7; border: 1px solid #f5d08a; padding: .75rem 1rem; border-radius: .5rem; }
+  @font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  /* The dropshelf design system's colours, light and dark, so a demo looks at home beside the dashboard. */
+  :root {
+    color-scheme: light dark;
+    --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A; --muted: #475569; --subtle: #F1F5F9; --line: #E2E8F0; --control: #7B8AA0;
+    --brand: #115E59; --primary: #115E59; --primary-hover: #134E5A; --on-primary: #FFFFFF; --ring: #0D9488;
+    --tint: #F0FDFA; --tint-line: #CCFBF1;
+    --shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 1px 1px rgb(15 23 42 / 4%);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0F172A; --card: #162033; --ink: #F1F5F9; --muted: #A3B1C6; --subtle: #1E293B; --line: #263347; --control: #64748B;
+      --brand: #5EEAD4; --primary: #14B8A6; --primary-hover: #5EEAD4; --on-primary: #0F172A; --ring: #5EEAD4;
+      --tint: #11302F; --tint-line: #1D4A47;
+      --shadow: 0 0 0 1px #2E3B52;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--brand); }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  code { font: 12px/18px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+
+  main { max-width: 52rem; margin: 0 auto; padding: 2.5rem 1rem 3rem; }
+  h1 { margin: 0 0 .25rem; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; }
+  h2 { margin: 0 0 .75rem; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .muted { margin: 0; color: var(--muted); max-width: 40rem; }
+  .card { margin-top: 1rem; padding: 1rem 1.25rem 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+
+  /* Three numbers read off the first query. */
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+  .tile { padding: 1rem 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .tile dt { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .tile dd { margin: .25rem 0 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+  .tile small { display: block; font-size: 12px; line-height: 16px; font-weight: 400; letter-spacing: 0; color: var(--muted); }
+
+  svg { width: 100%; height: 220px; display: block; overflow: visible; }
+  svg rect { fill: var(--ring); }
+  svg rect:hover { fill: var(--brand); }
+  svg line { stroke: var(--line); }
+  svg text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 0 0 .5rem; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+  td { padding: .625rem 0; border-top: 1px solid var(--line); }
+  th.n, td.n { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.name { width: 1%; padding-right: 1.5rem; font-weight: 600; white-space: nowrap; }
+  /* The bar takes whatever the name and the number leave. */
+  td.bar { width: 98%; padding-right: 1.5rem; }
+  .track { height: 6px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: 999px; background: var(--ring); }
+
+  .error { margin: 1.5rem 0 0; padding: .75rem 1rem; border-radius: 12px; background: #FEF6E7; border: 1px solid #F5D08A; color: #7A3E00; }
+  @media (prefers-color-scheme: dark) { .error { background: #2A1F0B; border-color: #5B4214; color: #F5C77A; } }
 </style>
-<h1>Signups</h1>
-<p class="muted">A demo drop reading company data: two named queries on the demo warehouse, which an admin
-connected as a source. <span id="fetched"></span></p>
-<p id="error" class="error" hidden></p>
-<h2>By day</h2>
-<svg id="chart" role="img" aria-label="Signups per day"></svg>
-<h2>By channel</h2>
-<table>
-  <thead><tr><th>Channel</th><th>Signups</th></tr></thead>
-  <tbody id="channels"></tbody>
-</table>
+<main>
+  <h1>Signups</h1>
+  <p class="muted">A demo drop reading company data: two named queries on the demo warehouse, which an admin
+  connected as a source. <span id="fetched"></span></p>
+  <p id="error" class="error" hidden></p>
+  <dl class="tiles" id="tiles" hidden>
+    <div class="tile"><dt>Signups</dt><dd id="total"></dd></div>
+    <div class="tile"><dt>Best day</dt><dd id="best"></dd></div>
+    <div class="tile"><dt>Daily average</dt><dd id="average"></dd></div>
+  </dl>
+  <section class="card">
+    <h2>By day</h2>
+    <svg id="chart" role="img" aria-label="Signups per day"></svg>
+  </section>
+  <section class="card">
+    <h2>By channel</h2>
+    <table>
+      <thead><tr><th>Channel</th><th><span hidden>Share</span></th><th class="n">Signups</th></tr></thead>
+      <tbody id="channels"></tbody>
+    </table>
+  </section>
+</main>
 <script type="module">
   import dropshelf from '/_dropshelf/dropshelf.js'
   const sales = dropshelf.connect('demo-warehouse')
   const svgNS = 'http://www.w3.org/2000/svg'
+  const fmt = (n) => Math.round(n).toLocaleString()
 
   function show(err) {
     const box = document.getElementById('error')
@@ -38,17 +97,39 @@ connected as a source. <span id="fetched"></span></p>
     box.hidden = false
   }
 
+  function tiles(rows) {
+    if (rows.length === 0) return
+    const counts = rows.map((r) => Number(r.signups))
+    const total = counts.reduce((a, b) => a + b, 0)
+    const top = rows[counts.indexOf(Math.max(...counts))]
+    document.getElementById('total').textContent = fmt(total)
+    const best = document.getElementById('best')
+    best.textContent = fmt(Number(top.signups))
+    const when = document.createElement('small')
+    when.textContent = String(top.day)
+    best.append(when)
+    document.getElementById('average').textContent = fmt(total / rows.length)
+    document.getElementById('tiles').hidden = false
+  }
+
   function chart(rows) {
     const svg = document.getElementById('chart')
     const max = Math.max(1, ...rows.map((r) => Number(r.signups)))
     const w = 100 / Math.max(rows.length, 1)
+    const base = document.createElementNS(svgNS, 'line')
+    base.setAttribute('x1', '0')
+    base.setAttribute('x2', '100%')
+    base.setAttribute('y1', '200.5')
+    base.setAttribute('y2', '200.5')
+    svg.append(base)
     rows.forEach((r, i) => {
       const h = (Number(r.signups) / max) * 190
       const bar = document.createElementNS(svgNS, 'rect')
-      bar.setAttribute('x', `${i * w + w * 0.1}%`)
-      bar.setAttribute('width', `${w * 0.8}%`)
+      bar.setAttribute('x', `${i * w + w * 0.15}%`)
+      bar.setAttribute('width', `${w * 0.7}%`)
       bar.setAttribute('y', String(200 - h))
       bar.setAttribute('height', String(h))
+      bar.setAttribute('rx', '2')
       const tip = document.createElementNS(svgNS, 'title')
       tip.textContent = `${r.day}: ${r.signups}`
       bar.append(tip)
@@ -58,7 +139,7 @@ connected as a source. <span id="fetched"></span></p>
       for (const [r, anchor, x] of [[rows[0], 'start', '0'], [rows[rows.length - 1], 'end', '100%']]) {
         const label = document.createElementNS(svgNS, 'text')
         label.setAttribute('x', x)
-        label.setAttribute('y', '215')
+        label.setAttribute('y', '217')
         label.setAttribute('text-anchor', anchor)
         label.textContent = r.day
         svg.append(label)
@@ -68,20 +149,31 @@ connected as a source. <span id="fetched"></span></p>
 
   function table(rows) {
     const body = document.getElementById('channels')
+    const max = Math.max(1, ...rows.map((r) => Number(r.signups)))
     for (const r of rows) {
       const tr = document.createElement('tr')
       const name = document.createElement('td')
+      name.className = 'name'
       name.textContent = r.channel
+      const bar = document.createElement('td')
+      bar.className = 'bar'
+      const track = document.createElement('div')
+      track.className = 'track'
+      const fill = document.createElement('i')
+      fill.style.width = `${(Number(r.signups) / max) * 100}%`
+      track.append(fill)
+      bar.append(track)
       const n = document.createElement('td')
       n.className = 'n'
-      n.textContent = String(r.signups)
-      tr.append(name, n)
+      n.textContent = fmt(Number(r.signups))
+      tr.append(name, bar, n)
       body.append(tr)
     }
   }
 
   try {
     const [byDay, byChannel] = await Promise.all([sales.run('signups_by_day'), sales.run('signups_by_channel')])
+    tiles(byDay.objects())
     chart(byDay.objects())
     table(byChannel.objects())
     document.getElementById('fetched').textContent = `Read ${new Date(byDay.fetchedAt).toLocaleString()}.`
