@@ -117,7 +117,8 @@ Scripts and CI use the CLI or the REST API with a personal access token. See
 [reference](https://dropshelf.ai/docs/reference).
 
 Every instance serves its own guides, so they always match the running version: `/docs/agents.md`
-for agents, `/docs/platform.md` for building interactive drops, `/openapi.json` and `/llms.txt`.
+for agents, `/docs/platform.md` for building interactive drops, with its short start at
+`/docs/platform-patterns.md`, `/openapi.json` and `/llms.txt`.
 The same agent guide ships as an Agent Skill in [`skills/dropshelf`](skills/dropshelf/SKILL.md).
 
 ## Features

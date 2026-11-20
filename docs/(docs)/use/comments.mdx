@@ -64,6 +64,18 @@ Pins work on the published version, not while you preview another one. When a ne
 each pin finds its element again, and a comment whose element is gone says so. Pins of resolved
 change requests are hidden until you open the comment.
 
+## Comment from the CLI
+
+The `dropshelf` CLI posts a comment on the drop its folder is linked to. Add `--change-request` to
+ask for a fix, and `--on` with a CSS selector to pin the comment to one element of the published
+page:
+
+```bash
+dropshelf comments add "The title is too small." --change-request --on '#title'
+```
+
+The [CLI guide](/docs/agents/cli) covers the `comments` commands.
+
 ## Reply and react
 
 Select **Reply** on a comment to answer it. Replies sit under the comment, one level deep, and have
@@ -90,8 +102,16 @@ dropshelf push --resolve 4,6 --note "Thursday, and the vegetarian option"
 ```
 
 Each change request gets a reply that names the version, such as "Fixed in v7", with your note. It is
-resolved once that version is live, not before, so a draft never closes feedback. The
-[CLI guide](/docs/agents/cli) covers `push` and the `comments` commands.
+resolved once that version is live, not before, so a draft never closes feedback.
+
+To give one change request its own answer in place of the note, write the answer after its number.
+`dropshelf publish` takes `--resolve` too, for a draft you looked at first:
+
+```bash
+dropshelf publish --resolve '4=Moved to Thursday' --resolve '6=Added the vegetarian option'
+```
+
+The [CLI guide](/docs/agents/cli) covers `push`, `publish` and the `comments` commands.
 
 ### Let your agent work through them
 
