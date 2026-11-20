@@ -8,5 +8,23 @@ import _ "embed"
 //go:embed skill/dropshelf-cli/SKILL.md
 var skillMD []byte
 
+// skillPatterns is the skill's one reference, the platform patterns: the short start for a page that
+// knows its visitor, stores data or takes uploads. An agent opens it when the task needs it, where
+// SKILL.md is read for every task. It is the same text the instance serves at
+// /docs/platform-patterns.md and the dropshelf skill carries; a test holds the three together.
+//
+//go:embed skill/dropshelf-cli/references/platform-patterns.md
+var skillPatterns []byte
+
+// A skillRef is a file of the skill beside SKILL.md: Path inside the skill's folder, with forward
+// slashes, and Name as dropshelf skills show takes it.
+type skillRef struct {
+	Name, Path string
+	Body       []byte
+}
+
+// skillRefs are the skill's references, in the order they are written.
+var skillRefs = []skillRef{{Name: "platform-patterns", Path: "references/platform-patterns.md", Body: skillPatterns}}
+
 // skillName is the skill's name, its folder's name in every agent's skills directory.
 const skillName = "dropshelf-cli"

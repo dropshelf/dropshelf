@@ -178,5 +178,6 @@ If you are another agent, skip the install and read `dropshelf skills show`.
 
 To learn how to use it, read `dropshelf --help`, then `dropshelf types` and `dropshelf guide <type>`
 for the kind of drop you are making, and {{.BaseURL}}/docs/agents.md. For a page that knows its
-visitor or stores data, read `dropshelf guide platform`. People's feedback on a drop is in
+visitor or stores data, read `dropshelf skills show platform-patterns` first; `dropshelf guide platform`
+is the full reference. People's feedback on a drop is in
 `dropshelf comments`, and `dropshelf share` shows and changes who can open it.

@@ -149,8 +149,11 @@ A drop is `public` unless you say otherwise: pass `visibility=restricted` on the
 A site's page can ask who its visitor is and, when the instance enables them, store and sync JSON
 documents and accept uploaded assets with no backend, through `/_dropshelf/dropshelf.js` on the drop's
 own host. Before writing
-such a site, read `references/platform.md`, served at `$DROPSHELF_URL/docs/platform.md`;
-over MCP it is the `get_platform_guide` tool. It carries the instance's switches and limits.
+such a site, read `references/platform-patterns.md`, served at
+`$DROPSHELF_URL/docs/platform-patterns.md`: four patterns and the rules that bite. The full
+reference is `references/platform.md`, served at `$DROPSHELF_URL/docs/platform.md`;
+over MCP it is the `get_platform_guide` tool. It carries the instance's switches and limits, and
+what the patterns leave out, such as paging and changing the shape of stored documents.
 
 ## Read company data
 
@@ -234,9 +237,9 @@ With a shell as well, it uses both: MCP for control and curl, with an upload tic
   guide rendered for this instance, `dropshelf://instance` is the instance's limits, rules and
   platform switches, and `dropshelf://drops/{slug}` is one drop.
 - The server's instructions say what this instance enables, and it serves this skill through the
-  MCP Skills extension (`skills/list`, `skills/get`), so a host that supports it loads this file and
-  `references/platform.md` from the instance, verified by digest, with nothing copied from a
-  repository.
+  MCP Skills extension (`skills/list`, `skills/get`), so a host that supports it loads this file,
+  `references/platform-patterns.md` and `references/platform.md` from the instance, verified by
+  digest, with nothing copied from a repository.
 
 A taken name comes back as a tool error whose structured content carries `suggestions`. A drop you
 may not see is "no such drop".

@@ -224,6 +224,96 @@ func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
 	require.Contains(t, got, "## Read company data")
 }
 
+// The platform patterns are one text with three copies: the one this binary serves, the one in the
+// repository's dropshelf skill, and the one the CLI's skill carries (design 2026-11-20 part 3).
+func TestPlatformPatternsAreOneText(t *testing.T) {
+	served, err := os.ReadFile("docs/platform-patterns.md")
+	require.NoError(t, err)
+	require.Equal(t, served, PlatformPatterns())
+	for _, twin := range []string{"../../skills/dropshelf/references/platform-patterns.md", "../cli/skill/dropshelf-cli/references/platform-patterns.md"} {
+		b, err := os.ReadFile(twin)
+		require.NoError(t, err)
+		require.Equal(t, string(served), string(b), twin)
+	}
+}
+
+// The patterns are the short start and the guide is the reference: every call the patterns name is
+// one the guide documents on the same thing, and one the module a page imports defines, so the short
+// form cannot teach what the full one does not hold or what does not exist.
+func TestThePlatformGuideCoversEveryCallThePatternsName(t *testing.T) {
+	patterns := string(PlatformPatterns())
+	guide := string(PlatformGuide())
+	module, err := os.ReadFile("../serve/platform_runtime/dropshelf.js")
+	require.NoError(t, err)
+
+	// The last section lists every call, grouped by what it is called on.
+	_, list, ok := strings.Cut(patterns, "## The calls\n")
+	require.True(t, ok, "the patterns end with the list of calls")
+	list, _, _ = strings.Cut(list, "\nTo check a page's calls")
+	groups := map[string][]string{} // "dropshelf", "collection" or "assets" -> method names
+	on := ""
+	call := regexp.MustCompile("`(?:dropshelf\\.)?([a-zA-Z]+)\\(")
+	for _, line := range strings.Split(list, "\n") {
+		switch {
+		case strings.HasPrefix(line, "- `dropshelf.me()`"):
+			on = "dropshelf"
+		case strings.HasPrefix(line, "- A collection"):
+			on = "collection"
+			line = strings.SplitN(line, ":", 2)[1]
+		case strings.HasPrefix(line, "- `dropshelf.assets`"):
+			on = "assets"
+			line = strings.SplitN(line, ":", 2)[1]
+		}
+		for _, m := range call.FindAllStringSubmatch(line, -1) {
+			groups[on] = append(groups[on], m[1])
+		}
+	}
+	require.ElementsMatch(t, []string{"me", "users", "limits"}, groups["dropshelf"])
+	require.Subset(t, groups["collection"], []string{"create", "get", "put", "patch", "delete", "list", "sync", "subscribe"})
+	require.Subset(t, groups["assets"], []string{"upload", "delete", "url"})
+
+	// How the guide writes a call on each: dropshelf.me(, votes.put( and the like, assets.upload(.
+	inGuide := map[string]func(name string) *regexp.Regexp{
+		"dropshelf":  func(n string) *regexp.Regexp { return regexp.MustCompile(`dropshelf\.` + n + `\(`) },
+		"collection": func(n string) *regexp.Regexp { return regexp.MustCompile(`(?:votes|photos|items)\.` + n + `\(`) },
+		"assets":     func(n string) *regexp.Regexp { return regexp.MustCompile(`assets\.` + n + `\(`) },
+	}
+	// How the module defines one: name( in a class or an object, name: for a function value, or
+	// .prototype.name = for the two added to a collection.
+	defined := func(n string) bool {
+		return regexp.MustCompile(`(?m)^\s*(?:async\s+)?` + n + `\(|\b` + n + `:\s*(?:async\s*)?\(|\.prototype\.` + n + `\s*=|\b` + n + `,\s*$|^\s*` + n + `,`).Match(module)
+	}
+	for on, names := range groups {
+		for _, n := range names {
+			require.Regexp(t, inGuide[on](n), guide, "the patterns list %s on %s, which the platform guide does not show", n, on)
+			require.True(t, defined(n), "the patterns list %s, which /_dropshelf/dropshelf.js does not define", n)
+		}
+	}
+	// Every call the patterns' code makes is one of the listed ones.
+	listed := map[string]bool{}
+	for _, names := range groups {
+		for _, n := range names {
+			listed[n] = true
+		}
+	}
+	// The list names how a collection is opened in the line that introduces its calls.
+	require.Contains(t, list, "`dropshelf.db.collection(name)`")
+	require.Contains(t, guide, "dropshelf.db.collection(")
+	listed["collection"] = true
+	code := regexp.MustCompile("(?s)```js\n(.*?)```").FindAllStringSubmatch(patterns, -1)
+	require.NotEmpty(t, code)
+	used := regexp.MustCompile(`(?:dropshelf(?:\.[a-z]+)*|votes|items|photos)\.([a-zA-Z]+)\(`)
+	for _, block := range code {
+		for _, m := range used.FindAllStringSubmatch(block[1], -1) {
+			require.True(t, listed[m[1]], "the patterns' code calls %s, which their own list of calls leaves out", m[1])
+		}
+	}
+	for _, field := range []string{"canEdit", "createdBy", "updatedBy", "avatarUrl", "onProgress", "onChange", "onError", "onReady", "onReset", "onDelete", "orderBy"} {
+		require.Contains(t, patterns, field)
+		require.Contains(t, guide, field, "the patterns name %s, which the platform guide does not", field)
+	}
+}
+
 // TestEveryDiscoveryPathIsServed keeps DiscoveryPaths, which the server mounts and the naming guard
 // reads, the same list as the files the handler serves.
 func TestEveryDiscoveryPathIsServed(t *testing.T) {

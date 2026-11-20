@@ -54,6 +54,7 @@ A drop can store and sync small amounts of data with no backend:
 const votes = dropshelf.db.collection('votes');
 await votes.create({ place: 'Taco Truck' });             // -> { id, rev, place, createdBy, createdAt, ... }
 await votes.put(me.id, { place: 'Taco Truck' });         // one document per member: an id that is a member's is theirs
+const vote = await votes.get(id);                        // one document, a 404 when there is none
 await votes.patch(id, { score: 5, note: null });         // sets score, removes note
 const page = await votes.list({ where: [['place', 'eq', 'Taco Truck']], orderBy: 'createdAt', order: 'desc', limit: 50 });
 const people = await dropshelf.users(page.items.map(v => v.createdBy));

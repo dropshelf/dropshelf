@@ -43,9 +43,10 @@ func TestSkillsAreListedAndVerifiable(t *testing.T) {
 	entry := list.Skills[0]
 	require.Equal(t, skillURI, entry.URI)
 	require.Equal(t, map[string]string{"name": "dropshelf", "description": api.SkillDescription}, entry.Frontmatter)
-	require.Len(t, entry.Resources, 2)
+	require.Len(t, entry.Resources, 3)
 	require.Equal(t, skillURI, entry.Resources[0].URI)
-	require.Equal(t, skillRefURI, entry.Resources[1].URI)
+	require.Equal(t, skillStartURI, entry.Resources[1].URI, "the short start comes before the full reference")
+	require.Equal(t, skillRefURI, entry.Resources[2].URI)
 	for _, f := range entry.Resources {
 		r, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: f.URI})
 		require.NoError(t, err, f.URI)
@@ -57,6 +58,9 @@ func TestSkillsAreListedAndVerifiable(t *testing.T) {
 	ref, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: skillRefURI})
 	require.NoError(t, err)
 	require.Contains(t, ref.Contents[0].Text, "# platform", "the reference is the rendered guide, this instance's copy")
+	start, err := s.ReadResource(ctx, &mcp.ReadResourceParams{URI: skillStartURI})
+	require.NoError(t, err)
+	require.Contains(t, start.Contents[0].Text, "# Platform patterns", "the short start is served as it is")
 
 	got, err := mcp.CallCustomMethod[*skillsGetParams, *skillsGetResult](ctx, s, "skills/get", &skillsGetParams{URI: skillURI})
 	require.NoError(t, err)

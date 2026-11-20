@@ -17,8 +17,11 @@ version from only the files that changed. A version is a draft until it is publi
   type's guide: what the folder holds, what is checked, and the rules for publishing. Read it before
   you create or change a drop of that type. The guide comes from the instance, so it is always the
   instance's own rules and limits.
-- To build a site that knows who its visitor is, stores and syncs data or takes uploads, run
-  `dropshelf guide platform` first: it prints the instance's platform guide, with its limits.
+- To build a site that knows who its visitor is, stores and syncs data or takes uploads, first read
+  `references/platform-patterns.md` beside this file (`dropshelf skills show platform-patterns`
+  prints it): four patterns and the rules that bite. `dropshelf guide platform` is the full
+  reference; run it for this instance's limits and for what the patterns leave out, such as paging,
+  company data and changing the shape of stored documents.
 
 ## Publish a folder
 

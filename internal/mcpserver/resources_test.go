@@ -69,7 +69,7 @@ func TestResourcesAreListed(t *testing.T) {
 	}
 	require.Equal(t, map[string]string{"dropshelf://docs/agents": "text/markdown", "dropshelf://instance": "application/json",
 		"dropshelf://docs/platform": "text/markdown", "skill://dropshelf/SKILL.md": "text/markdown",
-		"skill://dropshelf/references/platform.md": "text/markdown"}, uris)
+		"skill://dropshelf/references/platform.md": "text/markdown", "skill://dropshelf/references/platform-patterns.md": "text/markdown"}, uris)
 	tmpl, err := s.ListResourceTemplates(context.Background(), nil)
 	require.NoError(t, err)
 	require.Len(t, tmpl.ResourceTemplates, 2)

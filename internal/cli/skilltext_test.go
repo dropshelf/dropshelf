@@ -72,8 +72,29 @@ func checkCLIText(t *testing.T, where, text string) {
 	}
 }
 
+// withoutJS is text without its ```js blocks: a page's script names dropshelf as a module, not as a
+// command.
+func withoutJS(text string) string {
+	var out []string
+	skip := false
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case skip:
+			skip = strings.TrimSpace(line) != "```"
+		case strings.TrimSpace(line) == "```js":
+			skip = true
+		default:
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 func TestTheSkillsNameOnlyRealCommandsAndFlags(t *testing.T) {
 	checkCLIText(t, "the CLI skill", string(skillMD))
+	for _, r := range skillRefs {
+		checkCLIText(t, "the CLI skill's "+r.Name, withoutJS(string(r.Body)))
+	}
 	mcp, err := os.ReadFile("../../skills/dropshelf/SKILL.md")
 	require.NoError(t, err)
 	section := string(mcp)[strings.Index(string(mcp), "## With the CLI"):]

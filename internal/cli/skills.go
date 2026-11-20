@@ -12,7 +12,7 @@ import (
 // copy, prints it, and removes it. At a terminal it asks before it writes; without one it never asks.
 
 func init() {
-	commands["skills"] = command{(*app).skills, "the dropshelf-cli skill for your agents: skills [status | install | upgrade | show | remove] [--agent ids] [--yes]"}
+	commands["skills"] = command{(*app).skills, "the dropshelf-cli skill for your agents: skills [status | install | upgrade | show [reference] | remove] [--agent ids] [--yes]"}
 }
 
 // A skillResult is what happened, or would happen, to the copy in one skills folder.
@@ -33,12 +33,38 @@ func (a *app) skills(args []string) error {
 	case "upgrade":
 		return a.skillsUpgrade(rest)
 	case "show":
-		_, err := a.env.Stdout.Write(skillMD)
-		return err
+		return a.skillsShow(rest)
 	case "remove":
 		return a.skillsRemove(rest)
 	}
 	return usage("unknown skills command %q: skills, skills install, skills upgrade, skills show, skills remove", sub)
+}
+
+// skillsShow prints the skill, or one of its references by name, for an agent that reads the skill
+// from the CLI instead of from a folder.
+func (a *app) skillsShow(args []string) error {
+	fs := a.flags("skills show")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, r := range skillRefs {
+		names = append(names, r.Name)
+	}
+	switch {
+	case len(pos) == 0:
+		_, err := a.env.Stdout.Write(skillMD)
+		return err
+	case len(pos) == 1:
+		for _, r := range skillRefs {
+			if r.Name == pos[0] || r.Path == pos[0] {
+				_, err := a.env.Stdout.Write(r.Body)
+				return err
+			}
+		}
+	}
+	return usage("skills show takes nothing, for the skill, or one of its references: %s", strings.Join(names, ", "))
 }
 
 func (a *app) skillsStatus(args []string) error {

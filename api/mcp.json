@@ -3805,6 +3805,12 @@
       "description": "A file of the dropshelf skill, as skills/list lists it."
     },
     {
+      "uri": "skill://dropshelf/references/platform-patterns.md",
+      "name": "skill://dropshelf/references/platform-patterns.md",
+      "mimeType": "text/markdown",
+      "description": "A file of the dropshelf skill, as skills/list lists it."
+    },
+    {
       "uri": "skill://dropshelf/references/platform.md",
       "name": "skill://dropshelf/references/platform.md",
       "mimeType": "text/markdown",

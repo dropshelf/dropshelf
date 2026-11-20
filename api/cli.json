@@ -602,7 +602,7 @@
     {
       "name": "skills",
       "summary": "the dropshelf-cli skill for your agents",
-      "synopsis": "dropshelf skills [status | install | upgrade | show | remove] [--agent ids] [--yes]",
+      "synopsis": "dropshelf skills [status | install | upgrade | show [reference] | remove] [--agent ids] [--yes]",
       "flags": [],
       "subcommands": [
         {

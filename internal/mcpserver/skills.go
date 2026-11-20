@@ -14,13 +14,14 @@ import (
 )
 
 // The MCP Skills extension (SEP-2640, design section 10) on the pinned SDK's custom methods:
-// skills/list and skills/get answer one skill, dropshelf, whose two files are ordinary resources
+// skills/list and skills/get answer one skill, dropshelf, whose three files are ordinary resources
 // with digests computed once from the bytes served. When the SDK's own skills package lands, its
 // AddHandlers replaces the two handlers here and nothing on the wire changes.
 const (
 	skillsExtension = "io.modelcontextprotocol/skills"
 	skillURI        = "skill://dropshelf/SKILL.md"
 	skillRefURI     = "skill://dropshelf/references/platform.md"
+	skillStartURI   = "skill://dropshelf/references/platform-patterns.md"
 	skillTTLMs      = 300000
 )
 
@@ -63,15 +64,17 @@ type skillsGetResult struct {
 	mcp.Cacheable
 }
 
-// skillFiles are the two files served, bytes fixed at startup. SKILL.md is the frontmatter composed
+// skillFiles are the three files served, bytes fixed at startup. SKILL.md is the frontmatter composed
 // from api.SkillDescription plus the agents guide, which is the repository's
 // skills/dropshelf/SKILL.md byte for byte (the parity test holds the frontmatter to those two
-// fields); the reference is the platform guide rendered for this instance.
+// fields); the references are the platform patterns, the same on every instance, and the platform
+// guide rendered for this one.
 func (s *server) skillFiles() map[string][]byte {
 	head := "---\nname: dropshelf\ndescription: " + api.SkillDescription + "\n---\n"
 	return map[string][]byte{
-		skillURI:    append([]byte(head), s.cfg.AgentsGuide...),
-		skillRefURI: s.cfg.PlatformGuide,
+		skillURI:      append([]byte(head), s.cfg.AgentsGuide...),
+		skillStartURI: api.PlatformPatterns(),
+		skillRefURI:   s.cfg.PlatformGuide,
 	}
 }
 
@@ -87,12 +90,13 @@ func (s *server) skillEntry(files map[string][]byte) skillEntry {
 		Frontmatter: map[string]string{"name": "dropshelf", "description": api.SkillDescription},
 		Resources: []skillFile{
 			{URI: skillURI, Digest: digest(files[skillURI]), Size: len(files[skillURI])},
+			{URI: skillStartURI, Digest: digest(files[skillStartURI]), Size: len(files[skillStartURI])},
 			{URI: skillRefURI, Digest: digest(files[skillRefURI]), Size: len(files[skillRefURI])},
 		},
 	}
 }
 
-// skills registers the two files as resources and the two methods. The capability itself is
+// skills registers the three files as resources and the two methods. The capability itself is
 // declared in New, on the ServerOptions, because the SDK reads capabilities from there.
 func (s *server) skills(srv *mcp.Server) {
 	files := s.skillFiles()

@@ -146,7 +146,7 @@ func (s *server) platformGuideTool(srv *mcp.Server) {
 		// The pointer comes first for a host that drops embedded resources, so the model still learns
 		// where the guide is. Claude Code passes the resource's text on, which is checked live.
 		pointer := &mcp.TextContent{Text: "The platform guide follows as the resource " + platformGuideURI + ". If it is not shown, read that resource, or GET " +
-			strings.TrimSuffix(s.cfg.PublicBaseURL, "/") + "/docs/platform.md."}
+			strings.TrimSuffix(s.cfg.PublicBaseURL, "/") + "/docs/platform.md. It is the full reference; its short start, four patterns and the rules that bite, is the resource " + skillStartURI + "."}
 		return &mcp.CallToolResult{Content: []mcp.Content{pointer, &mcp.EmbeddedResource{Resource: s.platformGuide()}}}, nil, nil
 	})
 }

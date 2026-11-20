@@ -213,6 +213,7 @@ func TestGetPlatformGuideHandsOverTheGuideResource(t *testing.T) {
 	require.True(t, ok, "a text pointer first, for a host that drops embedded resources: %T", res.Content[0])
 	require.Contains(t, pointer.Text, "dropshelf://docs/platform")
 	require.Contains(t, pointer.Text, "https://drop.example.com/docs/platform.md")
+	require.Contains(t, pointer.Text, "skill://dropshelf/references/platform-patterns.md", "and where the short start is")
 	embedded, ok := res.Content[1].(*mcp.EmbeddedResource)
 	require.True(t, ok, "then the resource, embedded: %T", res.Content[1])
 	require.Equal(t, "dropshelf://docs/platform", embedded.Resource.URI)

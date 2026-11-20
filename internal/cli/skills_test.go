@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -110,6 +111,14 @@ func placeCopy(t *testing.T, folder string, body []byte, version string, marked 
 	t.Helper()
 	dir := mkdir(t, folder, "dropshelf-cli")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), body, 0o644))
+	// A copy of this CLI's own skill is whole: its references are there too.
+	if bytes.Equal(body, skillMD) {
+		for _, r := range skillRefs {
+			at := filepath.Join(dir, filepath.FromSlash(r.Path))
+			require.NoError(t, os.MkdirAll(filepath.Dir(at), 0o755))
+			require.NoError(t, os.WriteFile(at, r.Body, 0o644))
+		}
+	}
 	if version != "" {
 		sum := sha256.Sum256(marked)
 		b, _ := json.Marshal(map[string]string{"version": version, "sha256": hex.EncodeToString(sum[:])})
@@ -166,6 +175,156 @@ func TestCopyStates(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(f, "dropshelf-cli", "SKILL.md"), old, 0o644))
 	got, _ = a.copyState(f)
 	require.Equal(t, stateNotOurs, got, "other bytes with a marker missing its checksum")
+}
+
+// The skill carries a reference beside SKILL.md (design 2026-11-20 part 3). A copy is current only
+// with it, a copy an earlier CLI wrote without it is older and an upgrade completes it, and one a
+// person changed or took away is edited and left alone.
+func TestTheSkillsReferenceIsPartOfTheCopy(t *testing.T) {
+	e, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	dir := filepath.Join(folder, "dropshelf-cli")
+	ref := filepath.Join(dir, "references", "platform-patterns.md")
+	require.NoError(t, a.writeCopy(folder))
+	b, err := os.ReadFile(ref)
+	require.NoError(t, err)
+	require.Equal(t, skillPatterns, b)
+	var m marker
+	mb, err := os.ReadFile(filepath.Join(dir, ".dropshelf.json"))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(mb, &m))
+	require.Equal(t, sha(skillPatterns), m.Files["references/platform-patterns.md"])
+
+	// An earlier CLI's copy: the same SKILL.md, its own marker with no references, no reference.
+	writeMarker := func(version string, files map[string]string) {
+		t.Helper()
+		out, err := json.Marshal(marker{Version: version, SHA256: sha(skillMD), Files: files})
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(dir, ".dropshelf.json"), out, 0o644))
+	}
+	require.NoError(t, os.Remove(ref))
+	writeMarker("v0.1.0", nil)
+	state, _ := a.copyState(folder)
+	require.Equal(t, stateOlder, state, "an earlier CLI's copy has no reference")
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	state, _ = a.copyState(folder)
+	require.Equal(t, stateCurrent, state)
+	_, err = os.Stat(ref)
+	require.NoError(t, err)
+
+	// A reference a person changed makes the copy edited, which an upgrade leaves alone.
+	require.NoError(t, os.WriteFile(ref, []byte("my own notes"), 0o644))
+	state, _ = a.copyState(folder)
+	require.Equal(t, stateEdited, state)
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	b, err = os.ReadFile(ref)
+	require.NoError(t, err)
+	require.Equal(t, "my own notes", string(b))
+
+	// So does one a person took away: it is not put back behind their back.
+	require.NoError(t, os.Remove(ref))
+	state, _ = a.copyState(folder)
+	require.Equal(t, stateEdited, state, "the marker names a reference that is gone")
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	_, err = os.Stat(ref)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	// Removing the copy takes the reference and its folder with it.
+	require.NoError(t, a.writeCopy(folder))
+	require.NoError(t, a.removeCopy(folder))
+	_, err = os.Stat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist, "nothing is left behind")
+}
+
+// A newer CLI's copy stays, even when its SKILL.md is this CLI's word for word and only its
+// reference differs: an older CLI never puts its own reference over a newer one.
+func TestANewerCopysReferenceIsNotReplaced(t *testing.T) {
+	e, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	dir := filepath.Join(folder, "dropshelf-cli")
+	ref := filepath.Join(dir, "references", "platform-patterns.md")
+	extra := filepath.Join(dir, "references", "another.md")
+	require.NoError(t, a.writeCopy(folder))
+	newer := []byte("the patterns as a newer CLI wrote them")
+	require.NoError(t, os.WriteFile(ref, newer, 0o644))
+	require.NoError(t, os.WriteFile(extra, []byte("a reference this CLI does not know"), 0o644))
+	out, err := json.Marshal(marker{Version: "v99.0.0", SHA256: sha(skillMD), Files: map[string]string{
+		"references/platform-patterns.md": sha(newer), "references/another.md": sha([]byte("a reference this CLI does not know")),
+		"../escape.md": "x", "references/deep/er.md": "x"}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".dropshelf.json"), out, 0o644))
+	state, version := a.copyState(folder)
+	require.Equal(t, stateNewer, state)
+	require.Equal(t, "v99.0.0", version)
+	require.Equal(t, ExitOK, e.run("skills", "upgrade"), e.err.String())
+	b, err := os.ReadFile(ref)
+	require.NoError(t, err)
+	require.Equal(t, string(newer), string(b), "left as the newer CLI wrote it")
+
+	// Removing it takes the references its marker names too, and only those inside the folder.
+	outside := filepath.Join(folder, "escape.md")
+	require.NoError(t, os.WriteFile(outside, []byte("not the skill's"), 0o644))
+	require.NoError(t, a.removeCopy(folder))
+	_, err = os.Stat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist, "the newer CLI's extra reference went with the copy")
+	_, err = os.Stat(outside)
+	require.NoError(t, err, "a path that leaves the skill's folder is never removed")
+}
+
+// SKILL.md alone with this CLI's text, as dropshelf skills show sent to a file leaves it, is the
+// CLI's own: an install completes it.
+func TestTheSkillAloneWithNoMarkerIsCompleted(t *testing.T) {
+	e, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	dir := mkdir(t, folder, "dropshelf-cli")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), skillMD, 0o644))
+	state, _ := a.copyState(folder)
+	require.Equal(t, stateOlder, state)
+	require.Equal(t, ExitOK, e.run("skills", "install", "--yes", "--agent", "claude-code"), e.err.String())
+	state, _ = a.copyState(folder)
+	require.Equal(t, stateCurrent, state)
+}
+
+// A references folder that is a symlink is someone's own: nothing is read, written or deleted
+// through it.
+func TestASymlinkedReferencesFolderIsLeftAlone(t *testing.T) {
+	_, a, home := skillEnv(t)
+	folder := filepath.Join(home, ".claude", "skills")
+	dir := filepath.Join(folder, "dropshelf-cli")
+	require.NoError(t, a.writeCopy(folder))
+	shared := t.TempDir()
+	kept := filepath.Join(shared, "platform-patterns.md")
+	require.NoError(t, os.WriteFile(kept, skillPatterns, 0o644))
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, "references")))
+	require.NoError(t, os.Symlink(shared, filepath.Join(dir, "references")))
+
+	state, _ := a.copyState(folder)
+	require.Equal(t, stateNotOurs, state)
+	require.NoError(t, a.removeCopy(folder))
+	_, err := os.Stat(kept)
+	require.NoError(t, err, "nothing was deleted through the link")
+	_, err = os.Stat(filepath.Join(dir, "SKILL.md"))
+	require.NoError(t, err, "a copy that is not ours is not removed")
+
+	before, err := os.ReadFile(filepath.Join(dir, ".dropshelf.json"))
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("theirs"), 0o644))
+	err = a.writeCopy(folder)
+	require.ErrorContains(t, err, "nothing was written")
+	b, rerr := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	require.NoError(t, rerr)
+	require.Equal(t, "theirs", string(b), "a refusal leaves the folder as it was")
+	after, rerr := os.ReadFile(filepath.Join(dir, ".dropshelf.json"))
+	require.NoError(t, rerr)
+	require.Equal(t, before, after)
+}
+
+func TestSkillsShowPrintsAReference(t *testing.T) {
+	e, _, _ := skillEnv(t)
+	require.Equal(t, ExitOK, e.run("skills", "show", "platform-patterns"), e.err.String())
+	require.Equal(t, string(skillPatterns), e.out.String())
+	require.Equal(t, ExitUsage, e.run("skills", "show", "nope"))
+	require.Contains(t, e.err.String(), "platform-patterns")
 }
 
 // writeCopy's marker names this CLI and the checksum of what it wrote.

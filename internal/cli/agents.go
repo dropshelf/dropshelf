@@ -175,6 +175,9 @@ const (
 type marker struct {
 	Version string `json:"version"`
 	SHA256  string `json:"sha256"`
+	// Files is the SHA-256 of each reference the CLI wrote beside SKILL.md, by its path in the
+	// skill's folder. A copy from a CLI that wrote none has none.
+	Files map[string]string `json:"files,omitempty"`
 }
 
 const markerFile = ".dropshelf.json"
@@ -199,7 +202,7 @@ func (a *app) copyState(folder string) (skillState, string) {
 		// A folder with anything in it but the CLI's own files is someone else's.
 		entries, _ := os.ReadDir(dir)
 		for _, en := range entries {
-			if en.Name() != markerFile && !strings.HasPrefix(en.Name(), ".SKILL.md.") && !strings.HasPrefix(en.Name(), "."+markerFile+".") {
+			if en.Name() != markerFile && en.Name() != refsDir && !strings.HasPrefix(en.Name(), ".SKILL.md.") && !strings.HasPrefix(en.Name(), "."+markerFile+".") {
 				return stateNotOurs, ""
 			}
 		}
@@ -209,15 +212,48 @@ func (a *app) copyState(folder string) (skillState, string) {
 	if b, merr := os.ReadFile(filepath.Join(dir, markerFile)); merr == nil {
 		_ = json.Unmarshal(b, &m)
 	}
+	// A references folder that is a symlink, or no folder, is someone's own: the CLI neither reads
+	// nor writes nor deletes through it.
+	if !ownFolder(filepath.Join(dir, refsDir)) {
+		return stateNotOurs, ""
+	}
+	// The references on disk, read once: absent for one that is not there.
+	refs := map[string][]byte{}
+	refsCurrent := true
+	for _, r := range skillRefs {
+		b, rerr := os.ReadFile(filepath.Join(dir, filepath.FromSlash(r.Path)))
+		if rerr == nil {
+			refs[r.Path] = b
+		}
+		refsCurrent = refsCurrent && rerr == nil && bytes.Equal(b, r.Body)
+	}
+	ours := err == nil && bytes.Equal(body, skillMD)
 	switch {
-	case err == nil && bytes.Equal(body, skillMD):
-		// Current whatever the marker says, so a write cut short between the two files is not "edited".
+	case ours && refsCurrent:
+		// Current whatever the marker says, so a write cut short before the marker is not "edited".
 		return stateCurrent, m.Version
+	case m.SHA256 == "" && ours:
+		// This CLI's SKILL.md with no marker: a first write cut short, or dropshelf skills show sent
+		// to a file. It is the CLI's own text, so an install or an upgrade completes it.
+		return stateOlder, m.Version
 	case m.SHA256 == "":
 		return stateNotOurs, ""
-	case err != nil || sha(body) != m.SHA256:
+	case err != nil || (sha(body) != m.SHA256 && !ours):
 		return stateEdited, m.Version
 	}
+	// A reference the marker names is as the CLI that wrote the marker left it, or a person changed
+	// it or took it away. The marker is written last, so a missing one is not a write cut short.
+	for path, want := range m.Files {
+		b, ok := refs[path]
+		if refBody(path) == nil {
+			continue // a newer CLI's reference, which this one does not read
+		}
+		if (!ok || sha(b) != want) && !bytes.Equal(b, refBody(path)) {
+			return stateEdited, m.Version
+		}
+	}
+	// The version decides the rest, before anything else is read into it: a newer CLI's copy stays,
+	// even one whose SKILL.md is the same as this CLI's and whose reference is not.
 	theirs, ok1 := compat.Parse(m.Version)
 	mine, ok2 := compat.Parse(a.env.Version)
 	switch {
@@ -230,24 +266,66 @@ func (a *app) copyState(folder string) (skillState, string) {
 	return stateOlder, m.Version
 }
 
-// writeCopy writes this CLI's skill into <folder>/dropshelf-cli: SKILL.md, then the marker, each to a
-// dot-named temporary file in that folder and renamed into place. It never writes through a
+// refsDir is the folder of the skill's references, inside the skill's own.
+const refsDir = "references"
+
+// ownFolder reports whether path is a plain folder or not there at all: something the CLI may make
+// and write into. A symlink or a file is not.
+func ownFolder(path string) bool {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	return err == nil && fi.Mode()&os.ModeSymlink == 0 && fi.IsDir()
+}
+
+// writeCopy writes this CLI's skill into <folder>/dropshelf-cli: SKILL.md, its references, then the
+// marker, each to a dot-named temporary file beside it and renamed into place. It never writes through a
 // symlinked dropshelf-cli.
 func (a *app) writeCopy(folder string) error {
 	dir := filepath.Join(folder, skillName)
 	if fi, err := os.Lstat(dir); err == nil && (fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir()) {
 		return fmt.Errorf("%s is not a folder this CLI made; nothing was written", dir)
 	}
+	// Checked before anything is written, so a refusal leaves the folder as it was.
+	if !ownFolder(filepath.Join(dir, refsDir)) {
+		return fmt.Errorf("%s is not a folder this CLI made; nothing was written", filepath.Join(dir, refsDir))
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	b, _ := json.MarshalIndent(marker{Version: a.env.Version, SHA256: sha(skillMD)}, "", "  ")
-	for _, f := range []struct {
+	mark := marker{Version: a.env.Version, SHA256: sha(skillMD), Files: map[string]string{}}
+	type file struct {
 		name string
 		body []byte
-	}{{"SKILL.md", skillMD}, {markerFile, append(b, '\n')}} {
-		if err := writeAtomically(filepath.Join(dir, f.name), f.body); err != nil {
+	}
+	files := []file{{"SKILL.md", skillMD}}
+	for _, r := range skillRefs {
+		files = append(files, file{filepath.FromSlash(r.Path), r.Body})
+		mark.Files[r.Path] = sha(r.Body)
+	}
+	b, _ := json.MarshalIndent(mark, "", "  ")
+	// The marker last: a write cut short leaves the older marker, and the next upgrade finishes.
+	files = append(files, file{markerFile, append(b, '\n')})
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if sub := filepath.Dir(path); sub != dir {
+			if err := os.MkdirAll(sub, 0o755); err != nil {
+				return err
+			}
+		}
+		if err := writeAtomically(path, f.body); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// refBody is this CLI's reference at path in the skill's folder, or nil.
+func refBody(path string) []byte {
+	for _, r := range skillRefs {
+		if r.Path == path {
+			return r.Body
 		}
 	}
 	return nil
@@ -273,17 +351,41 @@ func writeAtomically(path string, body []byte) error {
 	return nil
 }
 
-// removeCopy removes the CLI's own copy from <folder>/dropshelf-cli: its two files, then the folder
-// if nothing else is left in it. Anything a person put there stays.
+// removeCopy removes the CLI's own copy from <folder>/dropshelf-cli: its files, then the folders
+// if nothing else is left in them. Anything a person put there stays.
 func (a *app) removeCopy(folder string) error {
 	if st, _ := a.copyState(folder); st == stateNone || st == stateNotOurs {
 		return nil
 	}
 	dir := filepath.Join(folder, skillName)
-	for _, f := range []string{"SKILL.md", markerFile} {
+	// Its references are the ones this CLI knows and the ones the copy's marker names, which a
+	// newer CLI may have written: each a plain file directly in the references folder.
+	refs := map[string]bool{}
+	for _, r := range skillRefs {
+		refs[r.Path] = true
+	}
+	var m marker
+	if b, err := os.ReadFile(filepath.Join(dir, markerFile)); err == nil {
+		_ = json.Unmarshal(b, &m)
+	}
+	for path := range m.Files {
+		if name, ok := strings.CutPrefix(path, refsDir+"/"); ok && name != "" && name == filepath.Base(name) && !strings.HasPrefix(name, ".") {
+			refs[path] = true
+		}
+	}
+	files := []string{"SKILL.md"}
+	if ownFolder(filepath.Join(dir, refsDir)) {
+		for path := range refs {
+			files = append(files, filepath.FromSlash(path))
+		}
+	}
+	for _, f := range append(files, markerFile) {
 		if err := os.Remove(filepath.Join(dir, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	}
+	if ownFolder(filepath.Join(dir, refsDir)) {
+		_ = os.Remove(filepath.Join(dir, refsDir)) // only when empty
 	}
 	_ = os.Remove(dir) // only when empty
 	return nil
