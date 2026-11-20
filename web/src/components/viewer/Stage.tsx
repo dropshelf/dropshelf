@@ -5,6 +5,7 @@ import { cn } from '../ui/cn'
 import Button from '../ui/Button'
 import DropPicture from '../ui/DropPicture'
 import { framable, stageUrl } from './stageAddress'
+import Toolbar, { type ToolbarPin } from './Toolbar'
 
 export type Width = 'desktop' | 'tablet' | 'phone'
 
@@ -21,19 +22,22 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * count it bumps.
  *
  * frameRef and onFrameLoad hand the frame to the pin bridge (usePinBridge), which talks to the pin
- * script inside it and starts its handshake on every load. While a spot is being picked, a hint over
- * the frame says how to pick and how to stop (design 2026-10-24 section 16).
+ * script inside it and starts its handshake on every load. The toolbar floats over the frame's lower
+ * edge with Pin a comment and the widths; while a spot is being picked it says how to pick and how
+ * to stop (design 2026-10-24 section 16). A drop with no frame has no toolbar.
  */
-export default function Stage({ drop, width, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, commenting = false, at }: {
+export default function Stage({ drop, width, onWidth, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, pin, at }: {
   drop: Drop
   /** reload is a count the header's Reload bumps; each new value loads the page again. */
   reload?: number
   width: Width
+  onWidth: (w: Width) => void
   preview: Version | null
   onBackToLive: () => void
   frameRef?: RefObject<HTMLIFrameElement | null>
   onFrameLoad?: () => void
-  commenting?: boolean
+  /** pin is the toolbar's Pin a comment: whether a spot is being picked, whether one can be, and the toggle. */
+  pin: ToolbarPin
   /** at is a page of the live drop to show instead of its front page, and a count that reloads it when asked again. */
   at?: { path: string; n: number }
 }) {
@@ -70,13 +74,10 @@ export default function Stage({ drop, width, preview, onBackToLive, reload = 0, 
                 }}
                 className={cn('h-full w-full border-0 transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
               />
-              {commenting && (
-                <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
-                  <p role="status" className="rounded-full bg-inverse px-3 py-1.5 text-xs font-medium text-inverse-foreground shadow-md">
-                    Click the part you mean · Esc to stop
-                  </p>
-                </div>
-              )}
+              {/* The layer lets clicks through to the page; only the toolbar itself takes them. */}
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-3">
+                <Toolbar width={width} onWidth={onWidth} pin={pin} />
+              </div>
             </>
           ) : (
             <div className="flex h-full flex-col">

@@ -281,8 +281,6 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                 canReload={framable(drop.data, preview)}
                 onReload={() => setReload((n) => n + 1)}
                 onCopy={(url) => void copy(url)}
-                width={width}
-                onWidth={setWidth}
                 panel={panel}
                 onPanel={() => setPanel(!panel)}
                 onClose={close}
@@ -292,12 +290,13 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                 <Stage
                   drop={drop.data}
                   width={width}
+                  onWidth={setWidth}
                   preview={preview}
                   onBackToLive={() => setPreview(null)}
                   reload={reload}
                   frameRef={frame}
                   onFrameLoad={comments.onFrameLoad}
-                  commenting={comments.picking}
+                  pin={{ picking: comments.picking, canPin: comments.canPin, why: comments.why, onToggle: comments.toggle }}
                   at={comments.frameAt}
                 />
                 {panel && (

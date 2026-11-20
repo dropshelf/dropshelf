@@ -1,14 +1,12 @@
-import { Copy, ExternalLink, Hourglass, Monitor, PanelRight, PenLine, RotateCw, Smartphone, Tablet, X } from 'lucide-react'
+import { Copy, ExternalLink, Hourglass, PanelRight, PenLine, RotateCw, X } from 'lucide-react'
 import type { Drop, User, Version, Visibility } from '../../api/types'
 import { timeBadge } from '../../lib/expiry'
 import { waitingVersion } from '../../lib/versions'
 import { cn } from '../ui/cn'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
-import Segmented from '../ui/Segmented'
 import Tooltip from '../ui/Tooltip'
 import type { OpenWhere } from '../drops/state'
-import type { Width } from './Stage'
 
 const visWord: Record<Visibility, string> = { public: 'Public', restricted: 'Restricted', private: 'Private' }
 
@@ -18,9 +16,9 @@ const visWord: Record<Visibility, string> = { public: 'Public', restricted: 'Res
  * Over the website: Close and Reload, then the field, which reaches the right edge of the website's
  * frame and holds who can view, the address the stage shows, a status pill only when something needs
  * attention, and Copy address. The field is the only place the viewer shows the address; the owner
- * and the time since the update are in the Overview. Over the panel, at its right: the device widths,
- * Open website (the one filled button) and the panel toggle. No previous and next buttons: the arrow
- * keys do that.
+ * and the time since the update are in the Overview. Over the panel, at its right: Open website (the
+ * one filled button) and the panel toggle. The device widths are in the toolbar over the website
+ * (Toolbar). No previous and next buttons: the arrow keys do that.
  *
  * Who can view leads the field as a word, with no icon, where a browser shows its padlock. For anyone
  * with Settings it is a button to Who can view there; for everyone else it is a label. Below 560px
@@ -35,8 +33,6 @@ export default function ViewerHeader({
   canReload,
   onReload,
   onCopy,
-  width,
-  onWidth,
   panel,
   onPanel,
   onClose,
@@ -52,8 +48,6 @@ export default function ViewerHeader({
   canReload: boolean
   onReload: () => void
   onCopy: (url: string) => void
-  width: Width
-  onWidth: (w: Width) => void
   panel: boolean
   onPanel: () => void
   onClose: () => void
@@ -124,17 +118,6 @@ export default function ViewerHeader({
       </div>
       {/* Over the panel, as wide as it is while it shows, so the tools sit above it. */}
       <div className={cn('flex shrink-0 items-center justify-end gap-2 pr-3', panel && 'min-[760px]:w-[320px] min-[900px]:w-[380px]')}>
-        <Segmented
-          label="Width"
-          value={width}
-          onChange={(v) => onWidth(v as Width)}
-          className="hidden lg:inline-flex"
-          options={[
-            { value: 'desktop', label: 'Desktop', icon: <Monitor aria-hidden="true" />, hideLabel: true },
-            { value: 'tablet', label: 'Tablet', icon: <Tablet aria-hidden="true" />, hideLabel: true },
-            { value: 'phone', label: 'Phone', icon: <Smartphone aria-hidden="true" />, hideLabel: true },
-          ]}
-        />
         <a href={drop.url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary-hover focus-ring max-[559px]:w-9 max-[559px]:justify-center max-[559px]:px-0 [&_svg]:size-4">
           <ExternalLink aria-hidden="true" />
           <span className="max-[559px]:sr-only">Open website</span>

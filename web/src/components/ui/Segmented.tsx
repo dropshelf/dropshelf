@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { cn } from './cn'
 
 /**
- * Segmented is one choice among a few, shown side by side: Grid or List, the viewer's device widths.
+ * Segmented is one choice among a few, shown side by side: Grid or List.
  * It is a group of pressed buttons rather than radios because each is a real button with a name, and
  * the pressed one is drawn on the card surface with a small shadow, as the design's selectors are.
  * The group is the button height (h-9) and the items fill it, so the control lines up with the sort

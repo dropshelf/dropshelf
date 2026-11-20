@@ -6,6 +6,10 @@ import { usePinBridge, type Picked } from './usePinBridge'
 export type CommentMode = {
   /** Picking a spot on the website: the crosshair and the hint are on. */
   picking: boolean
+  /** A spot can be picked now: the live version shows and the pin script has answered. */
+  canPin: boolean
+  /** Why a spot cannot be picked, once that is known; null while it can be, or the answer is still out. */
+  why: string | null
   /** The thread's way to the frame's pins, while pins can be shown. */
   pins: ThreadPins | undefined
   /** The comment box's pin icon and attached spot, absent on a drop with no website. */
@@ -177,9 +181,13 @@ export function useCommentMode({ frame, drop, slug, preview, onClose, onPinClick
     [canPin, path, located, setPins, focus, unreachable],
   )
 
-  const unavailable = canPin ? null : preview ? 'Pinning is available once published' : bridge.available === false ? "This drop can't take comments on the page" : 'Pin to page'
+  const why = canPin ? null : preview ? 'Pinning is available once published' : bridge.available === false ? "This drop can't take comments on the page" : null
+  // The comment box's icon keeps its own name as its tooltip while the answer is still out.
+  const unavailable = canPin ? null : (why ?? 'Pin to page')
   return {
     picking: picking && canPin,
+    canPin,
+    why,
     pins,
     boxPin: framed
       ? {

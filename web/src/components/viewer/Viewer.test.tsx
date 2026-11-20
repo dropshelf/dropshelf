@@ -974,3 +974,90 @@ test('the reader\'s own draft on a colleague\'s drop gets the draft card and pil
   expect(need).not.toHaveTextContent('left')
   expect(within(d.querySelector('header') as HTMLElement).getByRole('button', { name: 'Draft v4. Open versions' })).toBeInTheDocument()
 })
+
+describe('the toolbar over the website', () => {
+  const toolbar = (d: HTMLElement) => within(d).getByRole('toolbar', { name: 'Drop tools' })
+  const pinTool = (d: HTMLElement) => within(toolbar(d)).getByRole('button', { name: 'Pin a comment' })
+
+  test('holds the widths, which are no longer in the header', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    expect(within(toolbar(d)).getByRole('group', { name: 'Width' })).toBeInTheDocument()
+    expect(within(d.querySelector('header') as HTMLElement).queryByRole('group', { name: 'Width' })).not.toBeInTheDocument()
+  })
+
+  test('choosing Phone narrows the frame', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    const wrapper = within(d).getByTitle('lunch website').parentElement as HTMLElement
+    expect(wrapper).toHaveClass('w-full')
+    await userEvent.click(within(toolbar(d)).getByRole('button', { name: 'Phone' }))
+    expect(wrapper).toHaveClass('w-[390px]')
+    expect(within(toolbar(d)).getByRole('button', { name: 'Phone' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  test('Pin a comment starts picking, shows the hint in the toolbar, and keeps the focus', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinTool(d))
+    expect(lastMode()).toBe(true)
+    expect(within(toolbar(d)).getByRole('status')).toHaveTextContent(hint)
+    expect(pinTool(d)).toHaveAttribute('aria-pressed', 'true')
+    expect(pinTool(d)).toHaveFocus()
+  })
+
+  test('Esc stops picking before it closes the viewer', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinTool(d))
+    await userEvent.keyboard('{Escape}')
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(pinTool(d)).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test('a pick from the toolbar attaches the spot to the comment box', async () => {
+    server()
+    mount()
+    const d = await dialog()
+    await userEvent.click(pinTool(d))
+    act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
+    expect(await within(d).findByRole('button', { name: 'Remove the spot' })).toBeInTheDocument()
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+  })
+
+  test('is disabled, with the reason, while a version is previewed', async () => {
+    server({ drops: [{ ...lunch, waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV, oldV] })
+    mount()
+    const d = await dialog()
+    const need = await within(d).findByRole('region', { name: 'Needs you' })
+    await userEvent.click(within(need).getByRole('link', { name: 'Preview' }))
+    await waitFor(() => expect(pinTool(d)).toHaveAttribute('aria-disabled', 'true'))
+    await userEvent.hover(pinTool(d))
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Pinning is available once published')
+    await userEvent.click(pinTool(d))
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+  })
+
+  test('is disabled when the page does not answer', async () => {
+    bridge.available = false
+    server()
+    mount()
+    const d = await dialog()
+    expect(pinTool(d)).toHaveAttribute('aria-disabled', 'true')
+    await userEvent.click(pinTool(d))
+    expect(within(d).queryByText(hint)).not.toBeInTheDocument()
+  })
+
+  test('a drop with nothing published has no toolbar', async () => {
+    server({ drops: [mkDrop('lunch', { currentDeploy: null }), other] })
+    mount()
+    const d = await dialog()
+    expect(d).toHaveTextContent('Nothing is published yet.')
+    expect(within(d).queryByRole('toolbar')).not.toBeInTheDocument()
+  })
+})
