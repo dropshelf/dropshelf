@@ -104,23 +104,7 @@ func (p *Platform) connect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	d, ok := connector.LookupDriver(src.Driver)
-	if !ok {
-		p.connectFailure(w, r, manager, fmt.Errorf("no driver %q in this build", src.Driver))
-		return
-	}
-	prepared, err := connector.PreparedFrom(q, d.Bind())
-	if err != nil {
-		p.connectFailure(w, r, manager, err)
-		return
-	}
-	now := p.Now()
-	args, err := connector.ParseArgs(prepared, r.URL.Query(), now)
-	var pe *connector.ParamError
-	if errors.As(err, &pe) {
-		WriteProblem(w, r, http.StatusBadRequest, "Bad parameter", pe.Error())
-		return
-	}
+	kind, err := connector.KindOf(src)
 	if err != nil {
 		p.connectFailure(w, r, manager, err)
 		return
@@ -128,7 +112,7 @@ func (p *Platform) connect(w http.ResponseWriter, r *http.Request) {
 	// Viewer parameters come from the member's row: a visitor's cookie names the member and nothing
 	// else of them.
 	viewer := connector.Viewer{UserID: pr.principal.UserID, Email: pr.principal.Email}
-	if len(prepared.ViewerParams) > 0 && pr.principal.UserID != "" {
+	if len(q.ViewerParams) > 0 && pr.principal.UserID != "" {
 		u, err := p.Users.Get(ctx, pr.principal.UserID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
 			p.storeFailure(w, r, err)
@@ -138,7 +122,16 @@ func (p *Platform) connect(w http.ResponseWriter, r *http.Request) {
 			viewer.Email, viewer.User = u.Email, u
 		}
 	}
-	args = connector.FillViewer(prepared, args, viewer, d.Bind())
+	args, err := kind.Args(q, src, r.URL.Query(), viewer, p.Now())
+	var pe *connector.ParamError
+	if errors.As(err, &pe) {
+		WriteProblem(w, r, http.StatusBadRequest, "Bad parameter", pe.Error())
+		return
+	}
+	if err != nil {
+		p.connectFailure(w, r, manager, err)
+		return
+	}
 
 	cacheFor := src.CacheDefault
 	if q.Cache != nil {

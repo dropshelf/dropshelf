@@ -108,7 +108,7 @@ func (e *checkEnv) deploy(t *testing.T, d *store.Drop) *store.Deploy {
 func (e *checkEnv) deployFile(t *testing.T, p auth.Principal, d *store.Drop, file string) []connector.QueryState {
 	t.Helper()
 	ctx := context.Background()
-	qs, err := e.c.Check(ctx, p, d.ID, d.Visibility, []byte(file))
+	qs, err := e.c.Check(ctx, p, d.ID, d.Visibility, []byte(file), connector.CheckOptions{})
 	require.NoError(t, err)
 	dep := e.deploy(t, d)
 	var states []connector.QueryState
@@ -130,7 +130,7 @@ const signups = `queries:
 
 func TestCheckerAcceptsAQuery(t *testing.T) {
 	e := newCheckEnv(t)
-	qs, err := e.c.Check(context.Background(), e.owner, "", store.VisibilityPublic, []byte(signups))
+	qs, err := e.c.Check(context.Background(), e.owner, "", store.VisibilityPublic, []byte(signups), connector.CheckOptions{})
 	require.NoError(t, err)
 	require.Len(t, qs, 1)
 	q := qs[0].Query
@@ -174,13 +174,13 @@ func TestCheckerRefusals(t *testing.T) {
 		"bad file":          {"queries: [", store.VisibilityPublic, e.owner, "queries.yaml"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := e.c.Check(ctx, tc.p, "", tc.visibility, []byte(tc.file))
+			_, err := e.c.Check(ctx, tc.p, "", tc.visibility, []byte(tc.file), connector.CheckOptions{})
 			var ce *connector.CheckError
 			require.ErrorAs(t, err, &ce)
 			require.Contains(t, ce.Error(), tc.want)
 		})
 	}
-	_, err := e.c.Check(ctx, e.owner, "", store.VisibilityRestricted, []byte(q("secret", "SELECT day FROM marketing.daily_signups")))
+	_, err := e.c.Check(ctx, e.owner, "", store.VisibilityRestricted, []byte(q("secret", "SELECT day FROM marketing.daily_signups")), connector.CheckOptions{})
 	require.NoError(t, err, "a restricted drop may use a restricted-only source")
 }
 
@@ -188,7 +188,7 @@ func TestCheckerRefusesAnUnchangedQueryToSomeoneWhoMayNotUseItsSource(t *testing
 	e := newCheckEnv(t)
 	d, _ := e.drop(t, "dash", store.VisibilityPublic)
 	e.deployFile(t, e.owner, d, signups)
-	_, err := e.c.Check(context.Background(), e.stranger, d.ID, d.Visibility, []byte(signups))
+	_, err := e.c.Check(context.Background(), e.stranger, d.ID, d.Visibility, []byte(signups), connector.CheckOptions{})
 	var ce *connector.CheckError
 	require.ErrorAs(t, err, &ce, "whoever deploys a drop with a source on it must be allowed to use it (6.2)")
 	require.Contains(t, ce.Error(), "sales")
@@ -288,7 +288,7 @@ func TestAnEscapeStringHidesNothing(t *testing.T) {
 		`SELECT E'\''; DELETE FROM marketing.daily_signups`,
 	} {
 		file := "queries:\n  q:\n    source: sales\n    sql: |\n      " + sql + "\n"
-		_, err := e.c.Check(context.Background(), e.owner, "", store.VisibilityPublic, []byte(file))
+		_, err := e.c.Check(context.Background(), e.owner, "", store.VisibilityPublic, []byte(file), connector.CheckOptions{})
 		var ce *connector.CheckError
 		require.ErrorAs(t, err, &ce, sql)
 	}
@@ -303,13 +303,13 @@ func warehouseQuery(sql string) string {
 func TestAViewsTablesAreReadOnlyThroughIt(t *testing.T) {
 	e := newCheckEnv(t)
 	ctx := context.Background()
-	qs, err := e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery("SELECT * FROM marketing.region_totals")))
+	qs, err := e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery("SELECT * FROM marketing.region_totals")), connector.CheckOptions{})
 	require.NoError(t, err)
 	require.Equal(t, []store.GrantRef{{Kind: "crew", Value: "marketing"}}, whoOnly(qs[0].Query.BoundTo))
 	require.Contains(t, string(qs[0].Query.Relations), "revenue_by_region", "the planner reports the table behind the view")
 	require.Contains(t, string(qs[0].Query.Named), "region_totals")
 
-	_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery("SELECT * FROM sales.revenue_by_region")))
+	_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery("SELECT * FROM sales.revenue_by_region")), connector.CheckOptions{})
 	var ce *connector.CheckError
 	require.ErrorAs(t, err, &ce)
 	require.Contains(t, ce.Error(), "sales.revenue_by_region")
@@ -330,7 +330,7 @@ func TestAViewsTablesAreReadOnlyThroughIt(t *testing.T) {
 		_, err = e.c.CheckAdHoc(ctx, e.warehouse, who, sql)
 		require.ErrorAs(t, err, &ce, sql)
 		require.Contains(t, ce.Error(), "Unicode", sql)
-		_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery(strings.ReplaceAll(sql, `"`, `\"`))))
+		_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(warehouseQuery(strings.ReplaceAll(sql, `"`, `\"`))), connector.CheckOptions{})
 		require.ErrorAs(t, err, &ce, sql)
 	}
 }
@@ -341,7 +341,7 @@ func TestTheGrantsVersionWaitsForAChangeInFlight(t *testing.T) {
 	e := newCheckEnv(t)
 	ctx := context.Background()
 	d, _ := e.drop(t, "race2", store.VisibilityPublic)
-	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(warehouseQuery("SELECT * FROM marketing.daily_signups")))
+	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(warehouseQuery("SELECT * FROM marketing.daily_signups")), connector.CheckOptions{})
 	require.NoError(t, err)
 	changing, commit := make(chan struct{}), make(chan struct{})
 	done := make(chan error, 1)
@@ -382,12 +382,12 @@ func TestAnUnchangedQueryIsBoundByTheNewDeployer(t *testing.T) {
 	file := warehouseQuery("SELECT region, email FROM sales.region_owners")
 	e.deployFile(t, e.owner, d, file)
 
-	_, err := e.c.Check(ctx, e.marketer, d.ID, d.Visibility, []byte(file))
+	_, err := e.c.Check(ctx, e.marketer, d.ID, d.Visibility, []byte(file), connector.CheckOptions{})
 	var ce *connector.CheckError
 	require.ErrorAs(t, err, &ce)
 	require.Contains(t, ce.Error(), "query q reads sales.region_owners, which none of your grants on source warehouse covers; your scope: marketing.*")
 
-	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(file))
+	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(file), connector.CheckOptions{})
 	require.NoError(t, err)
 	require.Equal(t, []store.GrantRef{{Kind: "crew", Value: "sales"}}, whoOnly(qs[0].Query.BoundTo))
 	require.Contains(t, string(qs[0].Query.Relations), "region_owners", "an unchanged query carries its recorded relations")
@@ -399,7 +399,7 @@ func TestADeployRacingAGrantChangeIsRefused(t *testing.T) {
 	e := newCheckEnv(t)
 	ctx := context.Background()
 	d, _ := e.drop(t, "race", store.VisibilityPublic)
-	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(warehouseQuery("SELECT * FROM marketing.daily_signups")))
+	qs, err := e.c.Check(ctx, e.owner, d.ID, d.Visibility, []byte(warehouseQuery("SELECT * FROM marketing.daily_signups")), connector.CheckOptions{})
 	require.NoError(t, err)
 	_, err = e.st.Connectors().SetGrants(ctx, e.warehouse.ID, []store.SourceGrant{{Kind: "crew", Value: "sales", All: true}}, e.warehouse.GrantsVersion)
 	require.NoError(t, err)
@@ -429,7 +429,7 @@ func TestRulesComeFromTheGrant(t *testing.T) {
 	_ = ok
 	file := warehouseQuery("SELECT * FROM marketing.daily_signups")
 
-	_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(file))
+	_, err = e.c.Check(ctx, e.marketer, "", store.VisibilityPublic, []byte(file), connector.CheckOptions{})
 	var ce *connector.CheckError
 	require.ErrorAs(t, err, &ce, "the marketing grant is for restricted and private drops")
 	require.Contains(t, ce.Error(), "crew:marketing")

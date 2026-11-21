@@ -176,14 +176,14 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 	if !sourceName.MatchString(in.Name) {
 		return inputErr("A source name is lower-case letters, digits, _ and -, starting with a letter or digit, at most 64 characters.")
 	}
-	d, ok := connector.LookupDriver(in.Driver)
+	kind, ok := connector.KindForDriver(in.Driver)
 	if !ok {
-		return inputErr("Driver %q is not one this server has: %s.", in.Driver, strings.Join(connector.DriverNames(), ", "))
+		return inputErr("Driver %q is not one this server has: %s.", in.Driver, strings.Join(connector.SourceDrivers(), ", "))
 	}
-	if err := d.ValidateConfig(in.Config); err != nil {
+	if err := kind.ValidateSource(in.Driver, in.Config); err != nil {
 		return inputErr("%v", err)
 	}
-	src.Name, src.Driver, src.Kind, src.Config = in.Name, in.Driver, d.Kind(), in.Config
+	src.Name, src.Driver, src.Kind, src.Config = in.Name, in.Driver, kind.Name(), in.Config
 	switch {
 	case in.Secret != nil && connector.IsSecretRef(*in.Secret):
 		if err := connector.CheckSecretRef(*in.Secret); err != nil {
@@ -191,7 +191,7 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 		}
 		src.SecretRef, src.SecretSealed = *in.Secret, nil
 	case in.Secret != nil:
-		if err := d.ValidateSecret([]byte(*in.Secret)); err != nil {
+		if err := kind.ValidateSecret(in.Driver, []byte(*in.Secret)); err != nil {
 			return inputErr("%v", err)
 		}
 		sealed, err := s.Connectors.Sealer().Seal([]byte(*in.Secret))
@@ -199,7 +199,7 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 			return err
 		}
 		src.SecretSealed, src.SecretRef = sealed, ""
-	case create:
+	case create && kind.SecretRequired():
 		return inputErr("A new source needs its credential.")
 	}
 	if in.Grants != nil || create {

@@ -28,7 +28,7 @@ type stubChecker struct {
 	publishOK error
 }
 
-func (s *stubChecker) Check(_ context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]connector.CheckedQuery, error) {
+func (s *stubChecker) Check(_ context.Context, p auth.Principal, dropID, visibility string, file []byte, _ connector.CheckOptions) ([]connector.CheckedQuery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.checked = append(s.checked, dropID+"|"+visibility+"|"+string(file))

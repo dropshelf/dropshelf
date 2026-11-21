@@ -53,7 +53,7 @@ func refuse(query, format string, args ...any) error {
 // (section 6.2); a query whose source, SQL and parameters the drop already has an approval for was
 // checked before and is not planned again; every other one is planned, kept to its source's scope
 // and described.
-func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]CheckedQuery, error) {
+func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte, opts CheckOptions) ([]CheckedQuery, error) {
 	defs, err := ParseQueryFile(file)
 	if err != nil {
 		return nil, refuse("", "%v", err)
@@ -78,60 +78,15 @@ func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibilit
 			}
 			sources[def.Source] = src
 		}
-		who := WhoOf(p, groups)
-		if !MayUse(who, src) {
-			return nil, refuse(def.Name, "query %s uses source %s, which you may not use; ask an admin for a grant on it", def.Name, src.Name)
-		}
-		if def.Cache != 0 && def.Cache < src.CacheMin {
-			return nil, refuse(def.Name, "query %s asks for cache %s, below source %s's minimum of %s", def.Name, def.Cache, src.Name, src.CacheMin)
-		}
-		d, ok := LookupDriver(src.Driver)
-		if !ok {
-			return nil, refuse(def.Name, "query %s uses source %s, whose driver %s this server does not have", def.Name, src.Name, src.Driver)
-		}
-		prepared, _, err := Prepare(def, d.Bind(), d.DeniedFunctions())
-		if err == nil {
-			err = viewerParamsServed(def.Name, prepared)
-		}
+		k, err := KindOf(src)
 		if err != nil {
+			return nil, refuse(def.Name, "query %s uses source %s, whose kind %s this server does not have", def.Name, src.Name, src.Kind)
+		}
+		if err := k.ValidateDef(def); err != nil {
 			return nil, refuse(def.Name, "%v", err)
 		}
-		q := store.DropQuery{Name: def.Name, SourceID: src.ID, SQL: def.SQL, SQLHash: Hash(src.ID, prepared), ViewerParams: prepared.ViewerParams}
-		if q.Params, err = json.Marshal(nonNil(prepared.Params)); err != nil {
-			return nil, err
-		}
-		if def.Cache != 0 {
-			cache := def.Cache
-			q.Cache = &cache
-		}
-		var pl planned
-		if done, err := c.unchanged(ctx, dropID, src, q.SQLHash, &pl); err != nil {
-			return nil, err
-		} else if !done {
-			if pl, err = c.plan(ctx, def.Name, src, d, prepared, def.SQL); err != nil {
-				return nil, err
-			}
-		}
-		// A public drop binds only to grants for any drop; when only a restricted-only grant covers
-		// the query, the refusal says so (grants addendum 10).
-		eligible := src.Grants
-		if visibility == store.VisibilityPublic {
-			eligible = ForAnyDrop(src.Grants)
-		}
-		if q.BoundTo, err = Bind(who, eligible, pl.cat, pl.rels, pl.named, def.As); err != nil {
-			if visibility == store.VisibilityPublic {
-				if bound, err2 := Bind(who, src.Grants, pl.cat, pl.rels, pl.named, def.As); err2 == nil {
-					return nil, refuse(def.Name, "query %s runs under %s, whose grant on source %s is for restricted or private drops only; restrict the drop first",
-						def.Name, RefsWords(bound), src.Name)
-				}
-			}
-			return nil, notCovered(def.Name, src, err)
-		}
-		q.Columns = pl.cols
-		if q.Relations, err = json.Marshal(nonNilRels(pl.rels)); err != nil {
-			return nil, err
-		}
-		if q.Named, err = json.Marshal(nonNilRels(pl.named)); err != nil {
+		q, err := k.Check(ctx, c, CheckInput{Principal: p, Who: WhoOf(p, groups), DropID: dropID, Visibility: visibility, Def: def, Source: src, Options: opts})
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, CheckedQuery{Query: q, Source: src})
@@ -304,10 +259,18 @@ func (c *Checker) Record(ctx context.Context, tx store.Store, dropID, deployID, 
 		return nil, err
 	}
 	states := make([]QueryState, 0, len(qs))
-	for _, q := range qs {
+	for i, q := range qs {
+		k, err := KindOf(q.Source)
+		if err != nil {
+			return nil, err
+		}
 		state := store.QueryApproved
-		if Holds(q.Query.BoundTo, q.Source.Grants) {
+		if k.Holds(q.Query, q.Source) {
 			state = store.QueryPending
+		}
+		rec := Recorded{DropID: dropID, DeployID: deployID, By: by, Query: rows[i], Source: q.Source, Now: now}
+		if err := k.OnRecord(ctx, tx, rec); err != nil {
+			return nil, err
 		}
 		a := &store.QueryApproval{DropID: dropID, SourceID: q.Source.ID, SQLHash: q.Query.SQLHash, State: state, DecidedAt: now, FirstName: q.Query.Name}
 		created, err := tx.Connectors().EnsureApproval(ctx, a)
@@ -400,7 +363,11 @@ func (c *Checker) PublishAllowed(ctx context.Context, drop *store.Drop, deployID
 			}
 			sources[q.SourceID] = src
 		}
-		if len(RestrictedBound(q.BoundTo, src.Grants)) > 0 && !seen[src.Name] {
+		k, err := KindOf(src)
+		if err != nil {
+			return err
+		}
+		if k.RestrictedOnly(q, src) && !seen[src.Name] {
 			seen[src.Name] = true
 			names = append(names, src.Name)
 		}

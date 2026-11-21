@@ -234,7 +234,7 @@ type QueryChecker interface {
 	// Check parses and checks a queries file for a deploy by p to a drop with this visibility; dropID
 	// is "" for a new drop. A refusal is a *connector.CheckError, which the deploy answers as a
 	// ValidationError.
-	Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]connector.CheckedQuery, error)
+	Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte, opts connector.CheckOptions) ([]connector.CheckedQuery, error)
 	// Record stores the version's queries and creates the approvals they lack, inside the deploy's
 	// transaction; by is the deployer.
 	Record(ctx context.Context, tx store.Store, dropID, deployID, by string, qs []connector.CheckedQuery, now time.Time) ([]connector.QueryState, error)
@@ -285,7 +285,7 @@ func (s *Service) queriesFor(ctx context.Context, t Tree, insp *Inspection, p au
 	if drop != nil {
 		dropID = drop.ID
 	}
-	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file)
+	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file, connector.CheckOptions{})
 	var ce *connector.CheckError
 	if errors.As(err, &ce) {
 		return nil, nil, invalid("%s", ce.Msg)

@@ -62,6 +62,9 @@ type RunRequest struct {
 	CacheFor time.Duration
 	Manager  bool
 	Info     RunInfo
+	// As is the member whose connection the run uses, for a kind whose sources sign each member
+	// in; it is part of the cache key. Empty for a source with a credential of its own.
+	As string
 }
 
 // Answer is an encoded answer and when it was fetched; Body holds columns and rows, and the caller
@@ -352,7 +355,7 @@ func (rt *Runtime) key(req RunRequest) (string, error) {
 		viewer = req.ViewerID
 	}
 	return req.Source.ID + "|" + strconv.FormatUint(ep, 10) + "." + strconv.FormatUint(gs, 10) + "." + strconv.FormatUint(gh, 10) +
-		"|" + req.Query.SQLHash + "|" + viewer + "|" + string(args), nil
+		"|" + req.Query.SQLHash + "|" + viewer + "|" + string(args) + "|" + req.As, nil
 }
 
 // Run answers a stored query from the cache or from the source (design sections 9 to 11).
@@ -445,8 +448,7 @@ func (rt *Runtime) pruneBudgetsLocked(now time.Time) {
 }
 
 func (rt *Runtime) runOnce(ctx context.Context, req RunRequest, key string) (*Answer, error) {
-	start := rt.now()
-	p, err := rt.acquire(ctx, req.Source)
+	k, err := KindOf(req.Source)
 	if err != nil {
 		rt.count(req, 0, false, err)
 		if rt.m != nil {
@@ -454,45 +456,12 @@ func (rt *Runtime) runOnce(ctx context.Context, req RunRequest, key string) (*An
 		}
 		return nil, err
 	}
-	defer rt.release(p)
-	timer := time.NewTimer(req.Source.Timeout)
-	select {
-	case p.slots <- struct{}{}:
-		timer.Stop()
-	case <-timer.C:
-		rt.count(req, 0, false, ErrBusy)
-		if rt.m != nil {
-			rt.m.ConnectorRun(req.Source.Name, "busy", 0)
-		}
-		return nil, ErrBusy
-	case <-ctx.Done():
-		timer.Stop()
-		return nil, ctx.Err()
-	}
-	defer func() { <-p.slots }()
-	if rt.m != nil {
-		rt.m.ConnectorInFlight(req.Source.Name, 1)
-		defer rt.m.ConnectorInFlight(req.Source.Name, -1)
-	}
-	d, _ := LookupDriver(req.Source.Driver)
-	prepared, err := PreparedFrom(req.Query, d.Bind())
-	if err != nil {
-		rt.count(req, 0, false, err)
-		return nil, err
-	}
-	enc := newEncoder(req.Source.MaxBytes)
-	lim := Limits{MaxRows: req.Source.MaxRows, MaxBytes: req.Source.MaxBytes, Timeout: req.Source.Timeout}
-	err = p.src.Run(ctx, prepared, req.Args, lim, req.Info, enc)
-	took := rt.now().Sub(start)
-	rt.count(req, took, false, err)
-	if rt.m != nil {
-		rt.m.ConnectorRun(req.Source.Name, resultLabel(err), took)
-	}
+	body, err := k.Run(ctx, rt, req)
 	if err != nil {
 		return nil, err
 	}
 	fetched := rt.now()
-	a := &Answer{Body: enc.body(), FetchedAt: fetched, CachedUntil: fetched.Add(req.CacheFor)}
+	a := &Answer{Body: body, FetchedAt: fetched, CachedUntil: fetched.Add(req.CacheFor)}
 	if req.CacheFor > 0 {
 		// Stored under the key computed before the run: an invalidation since then bumped a
 		// generation, so this entry can never be found again (Review Focus 1).
