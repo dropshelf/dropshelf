@@ -349,6 +349,19 @@ To fix it, either:
 
 Rolling back to a version that was live before is never refused.
 
+## `Query blocked` on a drop that calls an MCP server
+
+A drop's page shows no data, and its call is refused with 403 and the code `blocked`. The drop's
+**Settings** tab says why under **Data**.
+
+This happens when an admin unticks the query's tool on the source, or the source stops allowing it.
+
+To fix it, tick the tool again on the source's **Tools** tab, change the source's **Allow**
+setting, or publish a version without the query.
+
+A visitor whose own connection is missing gets `connect_required` instead, and one whose sign-in ran
+out gets `reconnect_required`. They connect again on **Connections**.
+
 ## `the database at ... is at migration`
 
 A toolbox command exits 1 with:

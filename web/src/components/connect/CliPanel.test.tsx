@@ -26,7 +26,7 @@ test('the line for the agent names this instance, says what it does, and is one 
 
 test('without OAuth the tab asks for a token typed into the terminal, never a browser sign-in', () => {
   renderApp(<CliTab instance={inst(false)} />)
-  expect(screen.getByRole('link', { name: 'Tokens' })).toHaveAttribute('href', '/tokens')
+  expect(screen.getByRole('link', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   expect(screen.getByText(/paste the token there, never into the chat/i)).toBeInTheDocument()
   expect(screen.queryByText(/browser/i)).toBeNull()
 })

@@ -1,6 +1,8 @@
 package connector
 
 import (
+	"context"
+
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -62,4 +64,51 @@ func MatchingGrants(w Who, grants []store.SourceGrant) []store.SourceGrant {
 func MayUse(w Who, src *store.ConnectorSource) bool {
 	_, ok := ScopeFor(w, src.Grants)
 	return ok
+}
+
+// Call is one run of a drop's call for one visitor. VisitorID is "" for a visitor who is not
+// signed in.
+type Call struct {
+	DropID    string
+	Source    *store.ConnectorSource
+	Query     *store.DropQuery
+	VisitorID string
+}
+
+// RunAs is whose connection serves a call, and the word the answer's access field carries. Member
+// is "" when the call runs on nobody's connection.
+type RunAs struct {
+	Member string
+	Access string
+}
+
+// AccessResolver answers whose connection serves one call. It reads through st, the store it is
+// given.
+type AccessResolver func(ctx context.Context, st store.Store, c Call) (RunAs, error)
+
+var accessResolver AccessResolver = OwnAccess
+
+// RegisterAccess replaces the access resolver. It is called from init, before any request; nil
+// restores OwnAccess. A resolver may run a call on another member's connection; the built-in one
+// runs it on the visitor's own.
+func RegisterAccess(r AccessResolver) {
+	if r == nil {
+		r = OwnAccess
+	}
+	accessResolver = r
+}
+
+// ResolveAccess answers whose connection serves c, as the registered resolver decides. Every call
+// a drop makes on a source that signs members in asks here.
+func ResolveAccess(ctx context.Context, st store.Store, c Call) (RunAs, error) {
+	return accessResolver(ctx, st, c)
+}
+
+// OwnAccess is the built-in resolver: a call runs on the visitor's own connection, and on a server
+// that asks nobody to sign in with no credential at all.
+func OwnAccess(_ context.Context, _ store.Store, c Call) (RunAs, error) {
+	if SourceNeedsNoSignIn(c.Source) {
+		return RunAs{Access: "none"}, nil
+	}
+	return RunAs{Member: c.VisitorID, Access: "viewer"}, nil
 }

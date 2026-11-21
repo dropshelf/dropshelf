@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 // The module the drop hosts serve; imported from the Go tree so one file is tested and shipped.
 import dropshelf, { DropshelfError } from '../../../internal/serve/platform_runtime/dropshelf.js'
+import type { CallResult } from '../../../internal/serve/platform_runtime/dropshelf.js'
 
 type Listener = (ev: MessageEvent) => void
 
@@ -462,6 +463,33 @@ describe('connect', () => {
     expect(err).toBeInstanceOf(DropshelfError)
     expect(err.status).toBe(403)
     expect(err.detail).toContain('waiting for approval')
+  })
+  test('a tool call answers with result and whose access ran it, and objects() is the result when it is rows', async () => {
+    respond(() => json({ result: [{ day: '2026-11-01', sales: 12 }, { day: '2026-11-02', sales: 7 }], access: 'author', fetchedAt: 'f', cachedUntil: 'c' }))
+    const res = await dropshelf.connect('company-mcp').run<CallResult>('by_day', { day: '2026-11-01' })
+    expect(res.access).toBe('author')
+    expect(res.result).toHaveLength(2)
+    expect(res.objects()).toEqual([{ day: '2026-11-01', sales: 12 }, { day: '2026-11-02', sales: 7 }])
+  })
+  test('objects() says so when a tool call did not answer with rows', async () => {
+    respond(() => json({ result: { total: 19 }, access: 'author', fetchedAt: 'f', cachedUntil: 'c' }))
+    const res = await dropshelf.connect('company-mcp').run<CallResult>('total')
+    expect(res.result).toEqual({ total: 19 })
+    expect(() => res.objects()).toThrow(TypeError)
+    respond(() => json({ result: [1, 2], access: 'author', fetchedAt: 'f', cachedUntil: 'c' }))
+    const list = await dropshelf.connect('company-mcp').run('numbers')
+    expect(() => list.objects()).toThrow(TypeError)
+  })
+  test('a refusal carries the code a page branches on', async () => {
+    respond(() => json({ title: 'Query blocked', detail: 'Query q is blocked.', status: 403, code: 'blocked' }, 403))
+    const err = await dropshelf.connect('company-mcp').run('q').catch((e) => e)
+    expect(err).toBeInstanceOf(DropshelfError)
+    expect(err.code).toBe('blocked')
+  })
+  test('a refusal without a code has an empty one', async () => {
+    respond(() => json({ title: 'Not found', status: 404 }, 404))
+    const plain = await dropshelf.connect('company-mcp').run('q').catch((e) => e)
+    expect(plain.code).toBe('')
   })
   test('a parameter left undefined is not sent', async () => {
     const urls: string[] = []

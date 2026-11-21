@@ -40,6 +40,8 @@ export function useSelection(keys: string[], scope: string) {
   }
   const clear = () => setPicked(new Set())
   const setAll = (on: boolean) => setPicked(on ? new Set(keys) : new Set())
+  /** setMany selects or clears some of the rows at once: one group's header checkbox. */
+  const setMany = (some: string[], on: boolean) => setPicked(new Set(on ? [...selected, ...some] : selected.filter((k) => !some.includes(k))))
 
   useKey('Escape', clear, { enabled: selected.length > 0 })
 
@@ -50,6 +52,7 @@ export function useSelection(keys: string[], scope: string) {
     has: (key: string) => set.has(key),
     toggle,
     setAll,
+    setMany,
     clear,
     /** all is the header checkbox's state: true, 'indeterminate' or false. */
     all: (keys.length > 0 && selected.length === keys.length ? true : selected.length > 0 ? 'indeterminate' : false) as boolean | 'indeterminate',

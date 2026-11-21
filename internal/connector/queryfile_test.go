@@ -104,3 +104,115 @@ func TestQueryFileAs(t *testing.T) {
 		require.ErrorContains(t, err, "query q", bad)
 	}
 }
+
+const callExample = `queries:
+  sales_by_day:
+    source: company-mcp
+    tool: metrics_run_query
+    args:
+      query: '{"exploreName":"orders","operator":"{{channel_op}}","values":["{{channel}}"],"limit":1000}'
+      limit: 1000
+      from: 2026-11-01
+      nested: { b: [1, true, null, 2.5], a: "x" }
+    params:
+      channel:    { type: enum, values: ["", Partner, Online], default: "" }
+      channel_op: { type: enum, values: [equals, notEquals], default: notEquals }
+    cache: 15m
+`
+
+func TestParseCall(t *testing.T) {
+	qs, err := ParseQueryFile([]byte(callExample))
+	require.NoError(t, err)
+	require.Len(t, qs, 1)
+	q := qs[0]
+	require.Equal(t, "metrics_run_query", q.Tool)
+	require.Equal(t, "", q.SQL)
+	require.Equal(t, 15*time.Minute, q.Cache)
+	// Canonical JSON: keys sorted at every depth, a YAML date kept as the text that was written.
+	require.Equal(t, `{"from":"2026-11-01","limit":1000,"nested":{"a":"x","b":[1,true,null,2.5]},`+
+		`"query":"{\"exploreName\":\"orders\",\"operator\":\"{{channel_op}}\",\"values\":[\"{{channel}}\"],\"limit\":1000}"}`, string(q.Args))
+	require.Len(t, q.Params, 2)
+}
+
+func TestParseCallWithoutArgs(t *testing.T) {
+	qs, err := ParseQueryFile([]byte("queries:\n  q: { source: s, tool: whoami }\n"))
+	require.NoError(t, err)
+	require.Equal(t, `{}`, string(qs[0].Args), "a tool that takes nothing is called with an empty object")
+}
+
+func TestParseNeitherSQLNorTool(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"neither":        {"queries:\n  q: { source: s }\n", "has no sql and no tool"},
+		"both":           {"queries:\n  q: { source: s, sql: SELECT 1, tool: t }\n", "both sql and tool"},
+		"args with sql":  {"queries:\n  q: { source: s, sql: SELECT 1, args: { a: 1 } }\n", "args"},
+		"args not a map": {"queries:\n  q: { source: s, tool: t, args: [1, 2] }\n", "mapping"},
+		"non-string key": {"queries:\n  q: { source: s, tool: t, args: { 1: a } }\n", "key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseQueryFile([]byte(tc.doc))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+			require.Contains(t, err.Error(), "query q")
+		})
+	}
+}
+
+func TestSQLKindRefusesTool(t *testing.T) {
+	qs, err := ParseQueryFile([]byte("queries:\n  q: { source: s, tool: whoami }\n"))
+	require.NoError(t, err)
+	err = sqlKind{}.ValidateDef(qs[0])
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "tool")
+	sqlDefs, err := ParseQueryFile([]byte("queries:\n  q: { source: s, sql: SELECT 1 }\n"))
+	require.NoError(t, err)
+	require.NoError(t, sqlKind{}.ValidateDef(sqlDefs[0]))
+}
+
+// Anchors and aliases have no use in a call's arguments, and a YAML node is read without the cycle
+// and growth checks a decode into Go values gets: an alias to its own parent would never end, and a
+// few hundred bytes of nested aliases expand to gigabytes.
+func TestParseCallRefusesAliases(t *testing.T) {
+	for name, doc := range map[string]string{
+		"an alias to its own parent": "queries:\n  q:\n    source: s\n    tool: t\n    args: &a {x: [*a]}\n",
+		"nested aliases": "queries:\n  q:\n    source: s\n    tool: t\n    args:\n      l0: &l0 [1,1,1,1,1,1,1,1,1,1]\n" +
+			"      l1: &l1 [*l0,*l0,*l0,*l0,*l0,*l0,*l0,*l0,*l0,*l0]\n      l2: &l2 [*l1,*l1,*l1,*l1,*l1,*l1,*l1,*l1,*l1,*l1]\n" +
+			"      l3: [*l2,*l2,*l2,*l2,*l2,*l2,*l2,*l2,*l2,*l2]\n",
+		"a plain alias": "queries:\n  q:\n    source: s\n    tool: t\n    args:\n      a: &v x\n      b: *v\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseQueryFile([]byte(doc))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), "anchor")
+			require.Contains(t, err.Error(), "query q")
+		})
+	}
+}
+
+func TestParseCallArgsLimits(t *testing.T) {
+	for name, tc := range map[string]struct{ doc, want string }{
+		"a key twice": {"queries:\n  q: { source: s, tool: t, args: { a: 1, a: 2 } }\n", "twice"},
+		"a merge key": {"queries:\n  q:\n    source: s\n    tool: t\n    args:\n      <<: { a: 1 }\n", "merge"},
+		"over 64 KiB": {"queries:\n  q: { source: s, tool: t, args: { a: '" + strings.Repeat("x", 65<<10) + "' } }\n", "64 KiB"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseQueryFile([]byte(tc.doc))
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.want)
+		})
+	}
+	deep := strings.Repeat("[", 200) + "1" + strings.Repeat("]", 200)
+	_, err := ParseQueryFile([]byte("queries:\n  q: { source: s, tool: t, args: { a: " + deep + " } }\n"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "deep")
+}
+
+// A number written with a huge exponent is a few bytes here and megabytes of digits wherever a
+// store or a server writes it out in full, so it is not taken as a number at all.
+func TestParseCallRefusesNumbersNoFloatHolds(t *testing.T) {
+	_, err := ParseQueryFile([]byte("queries:\n  q: { source: s, tool: t, args: { a: !!float 1e131000 } }\n"))
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "number")
+	qs, err := ParseQueryFile([]byte("queries:\n  q: { source: s, tool: t, args: { a: 2.5, b: 12, c: 1e3 } }\n"))
+	require.NoError(t, err)
+	require.JSONEq(t, `{"a":2.5,"b":12,"c":1e3}`, string(qs[0].Args))
+}

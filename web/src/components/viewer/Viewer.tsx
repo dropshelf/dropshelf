@@ -298,6 +298,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                   onFrameLoad={comments.onFrameLoad}
                   pin={{ picking: comments.picking, canPin: comments.canPin, why: comments.why, onToggle: comments.toggle }}
                   at={comments.frameAt}
+                  dataOn={instance.platform?.connectors?.enabled === true && !preview}
+                  onDataChanged={() => setReload((n) => n + 1)}
                 />
                 {panel && (
                   <Panel

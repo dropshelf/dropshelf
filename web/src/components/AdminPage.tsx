@@ -15,8 +15,7 @@ const tabs = [
 
 /**
  * AdminPage is the frame the admin screens share (design components/admin.md, Frame): the check that
- * the reader is an admin, one heading, Admin, at the page title's size with a line saying what it
- * holds, the tabs under it, each a link at its own address with the current one marked for screen
+ * the reader is an admin, one heading, Admin, kept for screen readers and not drawn, the tabs, each a link at its own address with the current one marked for screen
  * readers, and the tab's own heading for screen readers, which is what title names.
  *
  * The check comes first and the screen's own content is rendered only after it, so a member who is
@@ -51,11 +50,12 @@ export default function AdminPage({ title, children }: { title: string; children
 
   return (
     <div>
-      <h1 ref={heading} tabIndex={-1} className="text-2xl leading-8 font-semibold tracking-[-0.01em] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand">
+      {/* The page's heading is not drawn: the bar above already says Admin and the tabs say where.
+          It stays for screen readers, and as the place a closed window hands the focus back to. */}
+      <h1 ref={heading} tabIndex={-1} className="sr-only">
         Admin
       </h1>
-      <p className="mt-1 text-sm text-muted-foreground">Members, every drop on this instance, and what it runs with.</p>
-      <nav aria-label="Admin" className="mt-5 mb-6 flex gap-5 overflow-x-auto border-b text-sm">
+      <nav aria-label="Admin" className="mb-6 flex gap-5 overflow-x-auto border-b text-sm">
         {tabs.filter((t) => !t.connectors || instance.data?.platform?.connectors?.enabled).map((t) => (
           <NavLink
             key={t.to}

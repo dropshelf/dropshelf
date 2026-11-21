@@ -70,7 +70,25 @@ export function sortGrants<T extends { kind: string; value?: string }>(gs: T[]):
 }
 
 /** driverName is the driver as the page says it. */
-export const driverName = (d: string) => (d === 'snowflake' ? 'Snowflake' : d === 'postgres' ? 'Postgres' : d)
+export const driverName = (d: string) => (d === 'snowflake' ? 'Snowflake' : d === 'postgres' ? 'Postgres' : d === 'mcp' ? 'MCP server' : d)
+
+/** kindWord is a source's kind in words, which every row, header and query shows beside its icon. */
+export const kindWord = (kind: string) => (kind === 'mcp' ? 'MCP server' : 'Database')
+
+/** signInWord is how members sign in to an MCP server, as its row and header say it. */
+export const signInWord = (auth: string | number | undefined) => (auth === 'none' ? 'No sign-in' : auth === 'token' ? 'Token' : 'OAuth')
+
+/** sourcePath is a source's page, at one of its tabs. */
+export const sourcePath = (name: string, tab?: string) => `/admin/connectors/sources/${encodeURIComponent(name)}${tab ? `/${tab}` : ''}`
+
+/**
+ * runsWith is whose access a query that calls an MCP server runs with: each visitor's own, or
+ * nobody's on a server that asks for no sign-in.
+ */
+export function runsWith(source?: ConnectorSource): { who: string; how: string; sentence: string } {
+  if (source && mcpConfigOf(source).auth === 'none') return { who: 'Nobody', how: 'No sign-in', sentence: "nobody's access" }
+  return { who: 'Each visitor', how: 'Their own access', sentence: "each visitor's own access" }
+}
 
 type Config = Record<string, string | number | undefined>
 
@@ -79,10 +97,16 @@ export const configOf = (s: ConnectorSource) => s.config as unknown as Config
 
 /** pointsTo is where a source points: db.internal:5432/sales, or the Snowflake account. */
 export function pointsTo(driver: string, c: Config): string {
+  if (driver === 'mcp') return String(c.url ?? '')
   if (driver === 'snowflake') return String(c.account ?? '')
   const port = c.port ? `:${c.port}` : ''
   return `${c.host ?? ''}${port}/${c.database ?? ''}`
 }
+
+/** McpConfig is the driver fields of a source that is an MCP server. */
+export type McpConfig = { url?: string; auth?: string; allow?: string; oauthClientId?: string; oauthIssuer?: string; tools?: string[]; drops?: string; policy?: string; access?: string }
+
+export const mcpConfigOf = (s: ConnectorSource): McpConfig => (s.config ?? {}) as unknown as McpConfig
 
 export type Unit = 's' | 'm' | 'h'
 

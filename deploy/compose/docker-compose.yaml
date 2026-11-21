@@ -167,6 +167,15 @@ services:
       timeout: 5s
       retries: 20
 
+  # A demo MCP server for trying MCP sources: an admin adds http://demo-mcp:8090/mcp as a source,
+  # and each demo user connects with the token demo-<name> (demo-admin, demo-user, ...). It is the
+  # app image running another verb, and it keeps nothing.
+  demo-mcp:
+    profiles: ["dex"]
+    image: ghcr.io/dropshelf/dropshelf:dev
+    command: ["demo", "mcp-server"]
+    read_only: true
+
   dropshelf-dex:
     profiles: ["dex"]
     build:

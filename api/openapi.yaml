@@ -291,6 +291,33 @@ components:
                 - at
                 - version
             type: object
+        Connection:
+            properties:
+                auth:
+                    description: 'How you sign in: oauth or token.'
+                    type: string
+                connectedAt:
+                    description: When you connected.
+                    format: date-time
+                    type: string
+                lastError:
+                    description: Why the connection needs a sign-in, when it does.
+                    type: string
+                source:
+                    description: The source's name.
+                    type: string
+                state:
+                    description: connected, needs_reauth when the server no longer accepts your sign-in, or empty when you are not connected.
+                    type: string
+                url:
+                    description: The MCP server's address.
+                    type: string
+            required:
+                - source
+                - url
+                - auth
+                - state
+            type: object
         ConnectorSource:
             properties:
                 cacheDefault:
@@ -302,12 +329,15 @@ components:
                 config:
                     description: The driver's fields, never the credential.
                     type: object
+                connections:
+                    description: 'For an MCP server: how many members are connected. On the list and on one source read.'
+                    type: integer
                 createdAt:
                     description: When it was connected.
                     format: date-time
                     type: string
                 driver:
-                    description: postgres or snowflake.
+                    description: postgres, snowflake or mcp.
                     type: string
                 grants:
                     items:
@@ -321,7 +351,7 @@ components:
                     description: The source id.
                     type: string
                 kind:
-                    description: sql.
+                    description: sql for a database, mcp for an MCP server.
                     type: string
                 maxBytes:
                     format: int64
@@ -334,7 +364,7 @@ components:
                     description: The name queries files use.
                     type: string
                 secret:
-                    description: set, or env:NAME when the credential is read from the server's environment.
+                    description: set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret.
                     type: string
                 timeout:
                     description: A duration such as 30s.
@@ -418,12 +448,14 @@ components:
                 roleWider:
                     description: The role can read more than the grants admit, and no grant is everything; the role is the hard limit.
                     type: boolean
+                tools:
+                    description: 'For an MCP server: every tool it offers, read with your own connection. The counts below are for a database.'
+                    items:
+                        $ref: '#/components/schemas/SourceTool'
+                    type: array
             required:
                 - ok
                 - error
-                - relations
-                - covered
-                - roleWider
             type: object
         DeleteDocuments:
             properties:
@@ -656,6 +688,25 @@ components:
                 - createdAt
                 - updatedAt
             type: object
+        DropAccess:
+            properties:
+                sources:
+                    items:
+                        properties:
+                            connected:
+                                description: Whether you are connected to it.
+                                type: boolean
+                            name:
+                                description: The source's name.
+                                type: string
+                        required:
+                            - name
+                            - connected
+                        type: object
+                    type: array
+            required:
+                - sources
+            type: object
         DropAsset:
             properties:
                 createdAt:
@@ -815,6 +866,9 @@ components:
                         - pending
                         - denied
                         - blocked
+                    type: string
+                tool:
+                    description: 'For a query that calls an MCP server: the tool it calls.'
                     type: string
                 viewerParams:
                     items:
@@ -1331,6 +1385,23 @@ components:
             type: object
         MemberSource:
             properties:
+                allow:
+                    description: 'For an MCP server: readonly lets a query call every tool that says of itself that it only reads; listed lets it call the tools in tools; all lets it call every tool, including one that writes.'
+                    enum:
+                        - readonly
+                        - listed
+                        - all
+                    type: string
+                auth:
+                    description: 'For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to.'
+                    enum:
+                        - oauth
+                        - token
+                        - none
+                    type: string
+                connected:
+                    description: 'For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.'
+                    type: boolean
                 driver:
                     type: string
                 grants:
@@ -1339,11 +1410,17 @@ components:
                         $ref: '#/components/schemas/SourceGrant'
                     type: array
                 kind:
+                    description: sql for a database, mcp for an MCP server.
                     type: string
                 name:
                     type: string
                 scope:
                     $ref: '#/components/schemas/Scope'
+                tools:
+                    description: 'For an MCP server whose allow is listed: the tools a query may call.'
+                    items:
+                        type: string
+                    type: array
             required:
                 - name
                 - kind
@@ -1716,14 +1793,14 @@ components:
                     description: When it was read.
                     format: date-time
                     type: string
+                result:
+                    description: 'For a tool call: what the tool returned. A statement answers columns and rows.'
                 rows:
                     items:
                         items: {}
                         type: array
                     type: array
             required:
-                - columns
-                - rows
                 - fetchedAt
             type: object
         QueryApproval:
@@ -1777,7 +1854,7 @@ components:
                         - name
                     type: object
                 sql:
-                    description: The newest version's SQL.
+                    description: The newest version's SQL; empty for a query that calls an MCP server.
                     type: string
                 state:
                     enum:
@@ -1788,6 +1865,9 @@ components:
                     type: string
                 stats7d:
                     $ref: '#/components/schemas/QueryStats'
+                tool:
+                    description: 'For a query that calls an MCP server: the tool it calls.'
+                    type: string
             required:
                 - drop
                 - source
@@ -1913,6 +1993,66 @@ components:
             required:
                 - schema
             type: object
+        ServerProbe:
+            properties:
+                auth:
+                    description: 'How members would sign in: none is a server that asks nobody to. Empty when the check cannot say.'
+                    enum:
+                        - oauth
+                        - token
+                        - none
+                        - ""
+                    type: string
+                issuer:
+                    description: The sign-in server found, for a source with a client id of its own.
+                    type: string
+                registersClients:
+                    description: The sign-in server registers clients itself, so the source needs no client id.
+                    type: boolean
+                steps:
+                    items:
+                        properties:
+                            detail:
+                                description: One sentence on how the step went.
+                                type: string
+                            id:
+                                description: 'The step: reaching the server, finding where members sign in, checking that sign-in server.'
+                                enum:
+                                    - connect
+                                    - signin
+                                    - provider
+                                type: string
+                            state:
+                                description: 'none: looked, and the server describes none. skipped: an earlier step settled it.'
+                                enum:
+                                    - ok
+                                    - failed
+                                    - none
+                                    - skipped
+                                type: string
+                        required:
+                            - id
+                            - state
+                            - detail
+                        type: object
+                    type: array
+                tools:
+                    description: 'For a server that asks nobody to sign in: how many tools it offers, and how many say of themselves that they only read.'
+                    properties:
+                        offered:
+                            type: integer
+                        readOnly:
+                            type: integer
+                    required:
+                        - offered
+                        - readOnly
+                    type: object
+            required:
+                - steps
+                - auth
+                - issuer
+                - registersClients
+            type: object
         Settings:
             properties:
                 config:
@@ -2009,8 +2149,66 @@ components:
                 - value
                 - all
             type: object
+        SourceMember:
+            properties:
+                connectedAt:
+                    description: When they connected.
+                    format: date-time
+                    type: string
+                disabled:
+                    description: The member is disabled.
+                    type: boolean
+                email:
+                    type: string
+                id:
+                    description: The member's id.
+                    type: string
+                lastError:
+                    description: Why the connection needs a sign-in, when it does.
+                    type: string
+                name:
+                    type: string
+                state:
+                    description: 'needs_reauth: the server no longer accepts the sign-in.'
+                    enum:
+                        - connected
+                        - needs_reauth
+                    type: string
+            required:
+                - id
+                - name
+                - email
+                - state
+                - connectedAt
+            type: object
+        SourceTool:
+            properties:
+                description:
+                    description: What the server says the tool does.
+                    type: string
+                inputSchema:
+                    description: The JSON Schema of the tool's arguments, when the server gives one.
+                    type: object
+                name:
+                    description: The tool's name, as a query's tool names it.
+                    type: string
+                readOnly:
+                    description: The tool says it only reads.
+                    type: boolean
+                writes:
+                    description: The tool describes itself and does not say it only reads. A drop may not call it.
+                    type: boolean
+            required:
+                - name
+                - description
+                - readOnly
+                - writes
+            type: object
         SourceUsage:
             properties:
+                blocked:
+                    description: Queries that are blocked, of drops out of the trash.
+                    type: integer
                 drops:
                     description: Drops with a kept version that reads the source.
                     type: integer
@@ -2698,6 +2896,56 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: What a source's role can read
+    /api/v1/admin/connectors/{id}/members:
+        get:
+            description: 'Admin only. Every member''s connection to a source that signs each member in: who they are and whether the connection works. It carries no token. A database answers an empty list.'
+            operationId: listConnectorMembers
+            parameters:
+                - description: The source id.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                properties:
+                                    members:
+                                        items:
+                                            $ref: '#/components/schemas/SourceMember'
+                                        type: array
+                                required:
+                                    - members
+                                type: object
+                    description: The members.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an admin.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: List the members connected to an MCP server
     /api/v1/admin/connectors/{id}/recheck:
         post:
             description: 'Admin only. Re-checks every query on the source against its grants now, as a grant change does: for after a re-check that used an old catalog or none.'
@@ -2806,6 +3054,55 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Test a connector source
+    /api/v1/admin/connectors/probe:
+        post:
+            description: 'Admin only. Checks an address before it is added as a source: whether an MCP server answers there, whether it says where members sign in, and whether that sign-in server names itself and registers clients. It sends no credential, follows no redirect and saves nothing. A step that failed is an answer, not an error response. What it finds is what the server says of itself: that members can sign in is shown only when one connects.'
+            operationId: probeConnectorServer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            properties:
+                                url:
+                                    description: The address where the server accepts MCP requests.
+                                    type: string
+                            required:
+                                - url
+                            type: object
+                description: The address.
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ServerProbe'
+                    description: The steps and what was found.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No address, or one that is too long.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not an admin, or the request failed the CSRF check.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Check an MCP server's address
     /api/v1/admin/connectors/test:
         post:
             description: 'Admin only. Test connection before a save: signs in with the fields in the body, on a connection of its own, and counts the catalog against the grants in the body as the stored test does. With ?source=, the body is laid over that source and its stored credential is used when the body has none. Stores nothing.'
@@ -3519,6 +3816,188 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Move every drop of a member to another
+    /api/v1/connections:
+        get:
+            description: Every MCP server an admin has connected, with whether you are connected to it. A query that calls a server's tools runs with a member's own connection, so the server decides what each member sees. 404 when connectors are off.
+            operationId: listConnections
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                properties:
+                                    connections:
+                                        items:
+                                            $ref: '#/components/schemas/Connection'
+                                        type: array
+                                required:
+                                    - connections
+                                type: object
+                    description: The connections.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Your connections
+    /api/v1/connections/{source}:
+        delete:
+            description: Forgets your connection to an MCP server. Drops that call it stop loading data for you until you connect again.
+            operationId: disconnectSource
+            parameters:
+                - description: The source's name.
+                  in: path
+                  name: source
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "204":
+                    description: Disconnected.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: You have no connection to that source.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Disconnect from a source
+    /api/v1/connections/{source}/connect:
+        post:
+            description: 'Connects you to an MCP server. For a server that takes a token, send the token: it is checked against the server and stored sealed; the answer is 204. For a server that signs in with OAuth, send returnTo or nothing: the answer is the address to open in the browser, and the sign-in ends back on this instance. A token is never returned by any route.'
+            operationId: connectSource
+            parameters:
+                - description: The source's name.
+                  in: path
+                  name: source
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            properties:
+                                returnTo:
+                                    description: A path on this instance to land on once connected; the Connections page when omitted.
+                                    type: string
+                                token:
+                                    description: The token, for a server that takes one.
+                                    type: string
+                            type: object
+                description: A token, or where to return to.
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                properties:
+                                    authorizeUrl:
+                                        description: The server's sign-in page.
+                                        type: string
+                                required:
+                                    - authorizeUrl
+                                type: object
+                    description: Where to send the browser.
+                "204":
+                    description: Connected with the token.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: The server refused the token or the sign-in could not start; the detail says why.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Connect to a source
+    /api/v1/connections/callback:
+        get:
+            description: 'Where an MCP server''s sign-in page sends the browser back. It answers with a redirect: to the path the sign-in was started with, or to the Connections page with what went wrong. A browser that is no longer signed in gets 401. Not called by clients.'
+            operationId: connectCallback
+            parameters:
+                - description: The server's code.
+                  in: query
+                  name: code
+                  required: false
+                  schema:
+                    type: string
+                - description: The state this instance sent.
+                  in: query
+                  name: state
+                  required: false
+                  schema:
+                    type: string
+                - description: The server's refusal.
+                  in: query
+                  name: error
+                  required: false
+                  schema:
+                    type: string
+            responses:
+                "303":
+                    description: On to the page the sign-in began from, or to the Connections page.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            security:
+                - session: []
+            summary: Finish a sign-in
     /api/v1/connectors:
         get:
             description: The connector sources the caller may use in a drop's queries, each with the caller's own scope on it. No connection details. 404 when connectors are off.
@@ -3575,18 +4054,24 @@ paths:
                                 properties:
                                     driver:
                                         type: string
+                                    kind:
+                                        type: string
                                     name:
                                         type: string
                                     relations:
                                         items:
                                             $ref: '#/components/schemas/CatalogRelation'
                                         type: array
+                                    tools:
+                                        description: 'For an MCP server: the tools a query may call, with their argument schemas, read with your own connection.'
+                                        items:
+                                            $ref: '#/components/schemas/SourceTool'
+                                        type: array
                                 required:
                                     - name
                                     - driver
-                                    - relations
                                 type: object
-                    description: The scope's catalog.
+                    description: The scope's catalog, or for an MCP server its tools.
                 "401":
                     content:
                         application/problem+json:
@@ -3599,6 +4084,12 @@ paths:
                             schema:
                                 $ref: '#/components/schemas/Problem'
                     description: Unknown slug or id.
+                "409":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: An MCP server you are not connected to; code is connect_required or reconnect_required.
                 "502":
                     content:
                         application/problem+json:
@@ -3628,6 +4119,9 @@ paths:
                     application/json:
                         schema:
                             properties:
+                                args:
+                                    description: The tool's arguments.
+                                    type: object
                                 params:
                                     additionalProperties:
                                         type: string
@@ -3636,10 +4130,11 @@ paths:
                                 sql:
                                     description: One SELECT in the source's dialect.
                                     type: string
-                            required:
-                                - sql
+                                tool:
+                                    description: 'For an MCP server: one of the tools the source allows. It runs once with your own connection.'
+                                    type: string
                             type: object
-                description: The statement.
+                description: The statement, or for an MCP server the tool and its args.
                 required: true
             responses:
                 "200":
@@ -4326,6 +4821,43 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Change retention, name or visibility
+    /api/v1/drops/{slug}/access:
+        get:
+            description: 'For a drop whose queries call an MCP server that signs each member in: each such server, and whether you are connected to it. Every call runs with each visitor''s own connection, so these are the connections you need to load the drop''s data. 404 for a drop with no such query, or one you may not open.'
+            operationId: getDropAccess
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/DropAccess'
+                    description: The servers.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug or id.
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: The servers a drop's calls sign you in to
     /api/v1/drops/{slug}/assets:
         get:
             description: Owner, editor or admin. The assets the drop's visitors uploaded, newest first, and the drop's usage against its effective caps. 404 when the instance does not enable uploaded assets.

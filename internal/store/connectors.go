@@ -43,6 +43,9 @@ const (
 	GrantEmail    = "email"
 	GrantEveryone = "everyone"
 	GrantRole     = "role"
+	// GrantMember is what a query bound to one member's connection runs under: the value is the
+	// member's id. It is a binding only; no grant on a source has this kind.
+	GrantMember = "member"
 )
 
 // SourceGrant is who may use a source and what they may read: everything the role reads (All), or
@@ -80,7 +83,33 @@ func (r GrantRef) Names(g SourceGrant) bool { return r.ID != "" && r.ID == g.ID 
 // RefOf is a binding to g.
 func RefOf(g SourceGrant) GrantRef { return GrantRef{ID: g.ID, Kind: g.Kind, Value: g.Value} }
 
-// ConnectorSource is one connected database. Exactly one of SecretSealed and SecretRef is set.
+// The states of a member's connection to a source that signs each member in.
+const (
+	ConnConnected   = "connected"
+	ConnNeedsReauth = "needs_reauth"
+)
+
+// Connection is one member's sign-in to one source. SecretSealed is the token set, sealed like a
+// source's credential; nothing returns it.
+type Connection struct {
+	SourceID, UserID        string
+	SecretSealed            []byte
+	State, LastError        string
+	ExpiresAt               *time.Time
+	ConnectedAt, LastUsedAt time.Time
+}
+
+// ConsentKey names one query of a drop, by its source and hash, that a member confirmed.
+type ConsentKey struct{ SourceID, SQLHash string }
+
+// Consent is one member's confirmation of one query of a drop.
+type Consent struct {
+	DropID, SourceID, SQLHash, UserID string
+	ConfirmedAt                       time.Time
+}
+
+// ConnectorSource is one connected source. A database has exactly one of SecretSealed and SecretRef;
+// a source whose members each sign in may have neither.
 type ConnectorSource struct {
 	ID, Name, Kind, Driver string
 	// Config is the driver's non-secret fields.
@@ -106,8 +135,12 @@ type ConnectorSource struct {
 // author's text; SQLHash keys its approval (design section 8.5).
 type DropQuery struct {
 	DeployID, Name, SourceID, SQL, SQLHash string
-	Params                                 json.RawMessage
-	ViewerParams                           []string
+	// Tool and Args are a tool call: the row of a source whose kind calls tools has these and no
+	// SQL. SQLHash is the row's hash whichever it is.
+	Tool         string
+	Args         json.RawMessage
+	Params       json.RawMessage
+	ViewerParams []string
 	// Cache is the query's own cache time; nil means the source's default.
 	Cache   *time.Duration
 	Columns json.RawMessage
@@ -151,8 +184,10 @@ type SourceQuery struct {
 type ServedQuery struct {
 	DropID, DropSlug, SourceID, SQLHash, Name, State, PriorState string
 	Reason, DeployedBy                                           string
-	Relations, Named                                             json.RawMessage
-	BoundTo                                                      []GrantRef
+	// Tool is the tool a call names, empty for a statement.
+	Tool             string
+	Relations, Named json.RawMessage
+	BoundTo          []GrantRef
 }
 
 // SourceUsage is a source's footprint on the admin's list: the drops out of the trash with a kept
@@ -160,13 +195,17 @@ type ServedQuery struct {
 // admin, and the errors of its runs on one day.
 type SourceUsage struct {
 	Drops, Waiting int
-	ErrorsDay      int64
+	// Blocked is its queries that are blocked, of drops out of the trash.
+	Blocked   int
+	ErrorsDay int64
 }
 
 // ApprovalRow is one line of the admin's Queries list.
 type ApprovalRow struct {
 	QueryApproval
 	DropSlug, SourceName, SQL, DeployedBy string
+	// Tool is the tool a call names, empty for a statement.
+	Tool string
 	// BoundTo is what the query runs under, from the same version as SQL.
 	BoundTo []GrantRef
 	// Stats7d sums the seven days up to ApprovalListOptions.Now.
@@ -207,6 +246,9 @@ type ConnectorRepo interface {
 	// UpdateSource writes every field but its grants, CreatedBy and CreatedAt. ErrNotFound when missing.
 	UpdateSource(ctx context.Context, s *ConnectorSource) error
 	GetSource(ctx context.Context, id string) (*ConnectorSource, error)
+	// LockSource is GetSource holding the row until the transaction ends, so that a change to the
+	// source and a write that depends on what it says cannot pass each other.
+	LockSource(ctx context.Context, id string) (*ConnectorSource, error)
 	GetSourceByName(ctx context.Context, name string) (*ConnectorSource, error)
 	ListSources(ctx context.Context) ([]ConnectorSource, error)
 	// DeleteSource refuses with an *InUseError while a version that is not purged names the source,
@@ -256,6 +298,42 @@ type ConnectorRepo interface {
 	DeleteStatsBefore(ctx context.Context, day time.Time) (int, error)
 	// DeleteByDrop removes a drop's approvals and stats, for the drop purge.
 	DeleteByDrop(ctx context.Context, dropID string) error
+	// PutConnection stores a member's connection to a source, replacing the one they had.
+	PutConnection(ctx context.Context, c *Connection) error
+	GetConnection(ctx context.Context, sourceID, userID string) (*Connection, error)
+	// LockConnection reads a connection and holds its row until the transaction ends, so one
+	// refresh of a rotating token runs at a time.
+	LockConnection(ctx context.Context, sourceID, userID string) (*Connection, error)
+	ConnectionsByUser(ctx context.Context, userID string) ([]Connection, error)
+	// ConnectionsBySource lists every member's connection to one source, oldest first.
+	ConnectionsBySource(ctx context.Context, sourceID string) ([]Connection, error)
+	CountConnections(ctx context.Context, sourceID string) (int, error)
+	SetConnectionState(ctx context.Context, sourceID, userID, state, lastError string) error
+	TouchConnection(ctx context.Context, sourceID, userID string, at time.Time) error
+	DeleteConnection(ctx context.Context, sourceID, userID string) error
+	// DeleteConnections forgets every member's connection to a source, and returns how many.
+	DeleteConnections(ctx context.Context, sourceID string) (int, error)
+	// DeleteSourceConsents forgets every member's confirmation of a source's queries.
+	DeleteSourceConsents(ctx context.Context, sourceID string) error
+	// ResealConnection swaps a connection's sealed token set, if it is still from.
+	ResealConnection(ctx context.Context, sourceID, userID string, from, to []byte) (bool, error)
+	// AllConnections lists every connection, for resealing.
+	AllConnections(ctx context.Context) ([]Connection, error)
+
+	// PutConsents records that a member confirmed these queries of a drop.
+	PutConsents(ctx context.Context, dropID, userID string, keys []ConsentKey, at time.Time) error
+	// MissingConsents returns the keys the member has not confirmed for the drop, in the order given.
+	MissingConsents(ctx context.Context, dropID, userID string, keys []ConsentKey) ([]ConsentKey, error)
+	// QueryConsents lists every member's confirmations of a drop's queries, newest first.
+	QueryConsents(ctx context.Context, dropID string) ([]Consent, error)
+	// DeleteDropConsents forgets a member's confirmations of a drop's queries; userID "" forgets
+	// every member's.
+	DeleteDropConsents(ctx context.Context, dropID, userID string) error
+	// AccessChoice is a member's stored choice for a drop, "" when they made none.
+	AccessChoice(ctx context.Context, dropID, userID string) (string, error)
+	// SetAccessChoice stores the choice; "" removes it.
+	SetAccessChoice(ctx context.Context, dropID, userID, access string) error
+
 	// NotifyInvalidation announces payload to every replica's runtime; inside a transaction it is
 	// sent when the transaction commits.
 	NotifyInvalidation(ctx context.Context, payload string) error

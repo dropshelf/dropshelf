@@ -36,11 +36,11 @@ export function CliTab({ instance }: { instance: Instance }) {
         </p>
       ) : (
         <p className="text-label text-muted-foreground">
-          Create a token on the{' '}
-          <Link to="/tokens" className={link}>
-            Tokens
+          Create a token on{' '}
+          <Link to="/connections" className={link}>
+            Connections
           </Link>{' '}
-          page first. Then paste this into Claude Code, Codex or any agent with a terminal.
+          first. Then paste this into Claude Code, Codex or any agent with a terminal.
         </p>
       )}
       <CommandBox text={agentLine(instance.baseURL)} label="Copy the line for your agent" />

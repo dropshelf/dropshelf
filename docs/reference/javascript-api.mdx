@@ -57,6 +57,7 @@ Every refusal rejects with a `DropshelfError`, which extends `Error`:
 | `title` | string | A short title for the refusal. |
 | `detail` | string | What to change, when there is something to change. Read it first. |
 | `reason` | string | Set by `subscribe` and `sync` only: `unauthenticated` or `refused`. |
+| `code` | string | Set by `connect(...).run` only: a short name for the refusal, listed under [Query errors](#query-errors). |
 | `message` | string | The title and the detail together. |
 
 An aborted call rejects with the signal's reason, as `fetch` does. A visitor who may not open the drop
@@ -274,11 +275,12 @@ query the drop declares in `_dropshelf/queries.yaml`:
 
 | Method | Arguments | Returns |
 | --- | --- | --- |
-| `run(name, params?, opts?)` | The query's name; an object of parameter values; `opts.signal` | `Promise<QueryResult>` |
+| `run(name, params?, opts?)` | The query's name; an object of parameter values; `opts.signal` | `Promise<QueryResult>`, or `Promise<CallResult>` for a tool call |
 
 Parameters travel in the query string. A value of `undefined` or `null` is left out, and the query's
-default applies. The page never sends SQL. [Company data in a drop](/docs/use/company-data) explains
-the queries file.
+default applies. The page never sends SQL or names a tool. [Company data in a drop](/docs/use/company-data)
+explains the queries file, and [Use an MCP server's data in a drop](/docs/use/mcp-data) explains
+tool calls.
 
 ### QueryResult
 
@@ -296,6 +298,20 @@ Column types are `string`, `int`, `number`, `bool`, `date`, `timestamp`, `json` 
 arrives as base64. Every decimal, and every integer beyond JavaScript's safe range, arrives as a string
 so no digit is lost.
 
+### CallResult
+
+A query that calls an MCP server's tool answers these fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `result` | any | What the tool returned: its structured content, or its text, parsed when the text is JSON. |
+| `access` | string | Whose access ran the call: `viewer` for the visitor's own, `none` for a server that asks nobody to sign in. |
+| `fetchedAt` | string | When the server was called, in RFC 3339. |
+| `cachedUntil` | string | When the cached answer expires, in RFC 3339. |
+| `objects()` | function | The result, when it is a list of objects. Otherwise it throws a `TypeError`. |
+
+In TypeScript, name the type on the call: `run<CallResult>('open_tickets')`.
+
 ### Query errors
 
 `run` can reject with these statuses:
@@ -310,6 +326,23 @@ so no digit is lost.
 | 502 | The source failed. |
 | 503 | The source is answering as many queries as it may. Retry after `Retry-After`. |
 | 504 | The query ran longer than the source allows. |
+
+The error's `code` field names the refusal, so a page can tell them apart without reading the text:
+
+| Code | Status | Meaning |
+| --- | --- | --- |
+| `bad_parameter` | 400 | A parameter is missing or has the wrong type. |
+| `pending` | 403 | The query waits for an admin. |
+| `denied` | 403 | An admin denied the query. |
+| `blocked` | 403 | The access the query runs with no longer covers it, or its source does not allow the tool it calls. |
+| `connect_required` | 403 | The visitor is not connected to the MCP server the call runs on. |
+| `reconnect_required` | 403 | The visitor must sign in to the MCP server again. |
+| `too_large` | 422 | The answer has too many rows or is too large. |
+| `rate_limited` | 429 | The drop ran too many queries this minute. |
+| `source_failed` | 502 | The source could not be reached or failed. |
+| `tool_error` | 502 | The MCP server's tool reported an error. |
+| `busy` | 503 | The source is answering as many queries as it may. |
+| `timeout` | 504 | The query ran longer than the source allows. |
 
 ## Rules the drop host enforces
 

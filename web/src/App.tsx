@@ -24,7 +24,7 @@ import Dashboard from './pages/Dashboard'
 import PageRoute from './pages/PageRoute'
 import Profile from './pages/Profile'
 import SignedOut from './pages/SignedOut'
-import Tokens from './pages/Tokens'
+import Connections from './pages/Connections'
 
 /**
  * whyNot turns a failed request into the failure screen's heading and line (design/components/sign-in.md,
@@ -110,7 +110,7 @@ function crumbsFor(location: { pathname: string; state: unknown }, admin: boolea
     const from = (location.state as { page?: PageKey } | null)?.page
     return [PAGES[from && from in PAGES ? from : 'home'].title, decodeURIComponent(pathname.split('/')[2] ?? '')]
   }
-  if (pathname === '/tokens') return ['Tokens']
+  if (pathname === '/connections') return ['Connections']
   if (pathname === '/connect') return ['Connect your agent']
   if (pathname.startsWith('/users/')) return ['Profile']
   if (admin && ADMIN_PATH.test(pathname)) return ['Admin']
@@ -205,7 +205,9 @@ export default function App() {
               <Route path="expiring" element={<PageRoute />} />
               <Route path="shared" element={<PageRoute />} />
               <Route path="bookmarks" element={<PageRoute />} />
-              <Route path="tokens" element={<Tokens />} />
+              {/* Tokens joined the Connections page; its old address still lands there. */}
+              <Route path="tokens" element={<Navigate to="/connections" replace />} />
+              <Route path="connections" element={<Connections />} />
               <Route path="connect" element={<Dashboard page="home" />} />
               <Route path="drops/:slug" element={<PageRoute />} />
               <Route path="drops/:slug/update" element={<UpdateRedirect />} />

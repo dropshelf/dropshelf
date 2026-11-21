@@ -234,13 +234,13 @@ type QueryChecker interface {
 	// Check parses and checks a queries file for a deploy by p to a drop with this visibility; dropID
 	// is "" for a new drop. A refusal is a *connector.CheckError, which the deploy answers as a
 	// ValidationError.
-	Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte, opts connector.CheckOptions) ([]connector.CheckedQuery, error)
+	Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]connector.CheckedQuery, error)
 	// Record stores the version's queries and creates the approvals they lack, inside the deploy's
 	// transaction; by is the deployer.
 	Record(ctx context.Context, tx store.Store, dropID, deployID, by string, qs []connector.CheckedQuery, now time.Time) ([]connector.QueryState, error)
 	// Carry gives a new version the queries of the version it is built on, unchanged, inside the
 	// deploy's transaction, and answers their states. Nothing is checked again: the rows keep the
-	// grants and the member they were deployed under (design 2026-11-11 section 6.4).
+	// grants they were deployed under (design 2026-11-11 section 6.4).
 	Carry(ctx context.Context, tx store.Store, dropID, deployID string, rows []store.DropQuery, now time.Time) ([]connector.QueryState, error)
 	// PublishAllowed refuses publishing a version that runs a query under a restricted-only grant
 	// while the drop is visible to everyone.
@@ -285,10 +285,10 @@ func (s *Service) queriesFor(ctx context.Context, t Tree, insp *Inspection, p au
 	if drop != nil {
 		dropID = drop.ID
 	}
-	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file, connector.CheckOptions{})
+	qs, err := s.Queries.Check(ctx, p, dropID, visibility, file)
 	var ce *connector.CheckError
 	if errors.As(err, &ce) {
-		return nil, nil, invalid("%s", ce.Msg)
+		return nil, nil, &ValidationError{Msg: ce.Msg}
 	}
 	return qs, nil, err
 }

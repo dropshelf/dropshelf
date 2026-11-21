@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import { Route, Routes } from 'react-router'
 import AdminConnectors from './AdminConnectors'
-import { approval, connectorServer } from '../test/connectorServer'
+import { approval, connectorServer, mcpSource, salesSource } from '../test/connectorServer'
 import { renderApp } from '../test/render'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -39,7 +39,12 @@ test('the Queries tab lists what needs attention first, with what each runs unde
   expect(within(waiting).getByText('Waiting')).toBeInTheDocument()
   expect(within(waiting).getByText('data-analytics')).toBeInTheDocument()
   expect(within(waiting).getByText('412')).toBeInTheDocument()
-  expect(within(waiting).getByText('180 ms')).toBeInTheDocument()
+  // The drop is the query's second line, and the source says its kind in a word beside its icon.
+  expect(within(waiting).getByText('sales-dashboard')).toBeInTheDocument()
+  expect(within(waiting).getByText('sales')).toBeInTheDocument()
+  expect(within(waiting).getByText('Database')).toBeInTheDocument()
+  // Average, Slowest and Deployed by are in the query's window, so the table fits the page.
+  expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['', 'Query', 'Source', 'State', 'Runs under', 'Runs, 7 d', 'Errors, 7 d', 'Last run', 'Actions'])
   expect(within(waiting).getByRole('button', { name: 'Approve daily_signups on sales-dashboard' })).toBeInTheDocument()
   expect(within(rows[1]).getByText(/which no longer covers sales\.revenue_by_region/)).toBeInTheDocument()
   expect(within(rows[1]).queryByRole('button', { name: /^Approve/ })).not.toBeInTheDocument()
@@ -91,7 +96,7 @@ test('a blocked query offers its grant, and Deny only', async () => {
   await user.click(await screen.findByRole('button', { name: 'costs_raw' }))
   const dialog = await screen.findByRole('dialog', { name: 'costs_raw' })
   expect(within(dialog).getByText(/It runs under crew:data-analytics, which no longer covers sales\.revenue_by_region\./)).toBeInTheDocument()
-  expect(within(dialog).getByRole('link', { name: 'Edit the grant of data-analytics' })).toHaveAttribute('href', '/admin/connectors/grants?source=sales&open=sales%2Fcrew%3Adata-analytics')
+  expect(within(dialog).getByRole('link', { name: 'Edit the grant of data-analytics' })).toHaveAttribute('href', '/admin/connectors/sources/sales/grants?open=sales%2Fcrew%3Adata-analytics')
   expect(within(dialog).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   expect(within(dialog).getByRole('button', { name: 'Deny…' })).toBeInTheDocument()
 })
@@ -200,4 +205,70 @@ test('a refused batch Approve stays in its notice and never opens the Deny quest
   await user.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Deny…' }))
   const dialog = await screen.findByRole('dialog', { name: 'Deny 2 queries' })
   expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('a query that calls an MCP server shows its tool, and no statement', async () => {
+  const user = userEvent.setup()
+  connectorServer({ queries: [approval({ name: 'open_tickets', sql: '', tool: 'search_tickets', state: 'approved' } as never)] })
+  page('/admin/connectors/queries')
+  await user.click(await screen.findByRole('button', { name: 'open_tickets' }))
+  const dialog = await screen.findByRole('dialog', { name: 'open_tickets' })
+  expect(dialog).toHaveTextContent('Calls search_tickets on the MCP server')
+  expect(within(dialog).queryByRole('region', { name: 'SQL of open_tickets' })).toBeNull()
+})
+
+test('a query that calls an MCP server says its kind, its tool and that it runs with each visitor\'s own access', async () => {
+  const user = userEvent.setup()
+  const tool = (over: object) => approval({ source: { id: 'MCP1', name: 'tickets' }, sql: '', tool: 'search_tickets', state: 'approved', boundTo: [], ...over })
+  connectorServer({
+    sources: [salesSource(), mcpSource(), mcpSource({ id: 'MCP2', name: 'status-feed' }, { auth: 'none' })],
+    queries: [
+      tool({ hash: 'T1', name: 'open_tickets' }),
+      tool({ hash: 'T2', name: 'my_tickets' }),
+      tool({ hash: 'T3', name: 'uptime', source: { id: 'MCP2', name: 'status-feed' }, tool: 'status' }),
+    ],
+  })
+  page()
+  const table = await screen.findByRole('table', { name: 'Queries' })
+  const row = (name: string) => within(table).getByRole('button', { name }).closest('tr') as HTMLElement
+  const kari = row('open_tickets')
+  expect(within(kari).getByText('MCP server')).toBeInTheDocument()
+  expect(within(kari).getByText('search_tickets')).toBeInTheDocument()
+  expect(within(kari).getByText("Runs with each visitor's own access")).toBeInTheDocument()
+  // Each visitor's own access, or nobody's where the server asks for no sign-in.
+  expect(within(row('my_tickets')).getByText("Runs with each visitor's own access")).toBeInTheDocument()
+  expect(within(row('uptime')).getByText("Runs with nobody's access")).toBeInTheDocument()
+  expect(within(row('uptime')).getByText('No sign-in')).toBeInTheDocument()
+
+  await user.click(within(table).getByRole('button', { name: 'open_tickets' }))
+  expect(await screen.findByRole('dialog', { name: 'open_tickets' })).toHaveTextContent("Runs with: each visitor's own access")
+})
+
+test('Blocked carries its count beside Waiting, from what the sources report', async () => {
+  connectorServer({ sources: [salesSource({ usage: { ...salesSource().usage!, blocked: 2 } })] })
+  page()
+  await screen.findByRole('table', { name: 'Queries' })
+  expect(screen.getByRole('radio', { name: 'Waiting' }).closest('label')).toHaveTextContent('Waiting1')
+  expect(screen.getByRole('radio', { name: 'Blocked' }).closest('label')).toHaveTextContent('Blocked2')
+})
+
+test('a source\'s Queries tab is that source\'s queries, filtered in its own address', async () => {
+  const user = userEvent.setup()
+  const s = connectorServer({
+    sources: [salesSource(), mcpSource()],
+    queries: [approval(), approval({ hash: 'T1', name: 'open_tickets', source: { id: 'MCP1', name: 'tickets' }, sql: '', tool: 'search_tickets', state: 'approved', boundTo: [] })],
+  })
+  page('/admin/connectors/sources/tickets/queries?state=approved')
+  const table = await screen.findByRole('table', { name: 'Queries' })
+  expect(s.calls.filter((c) => c.url.startsWith('/api/v1/admin/queries')).at(-1)!.url).toBe('/api/v1/admin/queries?state=approved&source=MCP1')
+  expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).not.toContain('Source')
+  expect(within(table).queryByRole('button', { name: 'daily_signups' })).not.toBeInTheDocument()
+  // An MCP server takes no grants, so there is nothing to run under to filter by.
+  expect(screen.queryByRole('combobox', { name: 'Runs under' })).not.toBeInTheDocument()
+  // The query opens over the source's page, and closing it returns there.
+  await user.click(within(table).getByRole('button', { name: 'open_tickets' }))
+  const dialog = await screen.findByRole('dialog', { name: 'open_tickets' })
+  await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+  expect(within(screen.getByRole('tablist', { name: 'tickets' })).getByRole('tab', { name: 'Queries' })).toHaveAttribute('aria-selected', 'true')
 })

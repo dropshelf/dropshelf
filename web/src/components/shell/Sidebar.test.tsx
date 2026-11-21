@@ -62,11 +62,11 @@ test('collapsing keeps every item named, and ctrl+B toggles it', async () => {
   expect(aside).toHaveAttribute('data-state', 'expanded')
 })
 
-test('the account row opens the menu with Profile, Tokens, What can I drop? and Sign out', async () => {
+test('the account row opens the menu with Profile, Connections, What can I drop? and Sign out', async () => {
   mount('/')
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   expect(await screen.findByRole('menuitem', { name: 'Profile' })).toHaveAttribute('href', '/users/A')
-  expect(screen.getByRole('menuitem', { name: 'Tokens' })).toHaveAttribute('href', '/tokens')
+  expect(screen.getByRole('menuitem', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   expect(screen.getByRole('menuitem', { name: 'What can I drop?' })).toBeInTheDocument()
   const signOut = screen.getByRole('menuitem', { name: 'Sign out' })
   expect(signOut.closest('form')).toHaveAttribute('action', '/auth/logout')
@@ -83,7 +83,7 @@ test('the account row opens the menu with Profile, Tokens, What can I drop? and 
 test('an admin is offered the admin panel from the account menu, a member is not', async () => {
   const member = mount('/')
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
-  expect(await screen.findByRole('menuitem', { name: 'Tokens' })).toBeInTheDocument()
+  expect(await screen.findByRole('menuitem', { name: 'Connections' })).toBeInTheDocument()
   expect(screen.queryByRole('menuitem', { name: 'Admin' })).not.toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
   member.unmount()
@@ -172,13 +172,13 @@ test('a mouse resting on the collapsed rail leaves it collapsed', async () => {
   expect(within(aside).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
 
-// The account menu is grouped by what each item is about: you (Profile, Tokens), the instance
+// The account menu is grouped by what each item is about: you (Profile, Connections), the instance
 // (Admin), the app (Theme, What can I drop?), then Sign out alone, with a line between groups.
-test('the account menu runs Profile, Tokens, Admin, Theme, What can I drop?, Sign out, in groups', async () => {
+test('the account menu runs Profile, Connections, Admin, Theme, What can I drop?, Sign out, in groups', async () => {
   mount('/', admin)
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   const menu = await screen.findByRole('menu')
   const items = within(menu).getAllByRole('menuitem').map((i) => i.textContent?.trim())
-  expect(items).toEqual(['Profile', 'Tokens', 'Admin', 'Theme', 'What can I drop?', 'Sign out'])
+  expect(items).toEqual(['Profile', 'Connections', 'Admin', 'Theme', 'What can I drop?', 'Sign out'])
   expect(within(menu).getAllByRole('separator')).toHaveLength(3)
 })

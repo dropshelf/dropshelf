@@ -1,4 +1,4 @@
-import { AlertCircle, AlertTriangle } from 'lucide-react'
+import { AlertCircle, AlertTriangle, Database, Server } from 'lucide-react'
 import type { ReactNode } from 'react'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -72,3 +72,16 @@ export function FieldError({ id, children }: { id: string; children: ReactNode }
   )
 }
 
+
+/**
+ * KindTile is a source's kind as its icon: a database or an MCP server. It is always beside the
+ * kind's word or under a heading that says it, so the kind is never told by the picture alone.
+ */
+export function KindTile({ kind, size = 'sm' }: { kind: string; size?: 'sm' | 'lg' }) {
+  const Icon = kind === 'mcp' ? Server : Database
+  return (
+    <span aria-hidden="true" className={cn('grid shrink-0 place-items-center rounded-md border bg-subtle text-muted-foreground', size === 'lg' ? 'size-10 [&_svg]:size-5' : 'size-6 [&_svg]:size-3.5')}>
+      <Icon />
+    </span>
+  )
+}

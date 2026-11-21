@@ -88,8 +88,7 @@ func (a *app) push(args []string) error {
 	if o.publish && o.draft {
 		return usage("--publish and --draft cannot both be given")
 	}
-	err = a.pushOnce(o, true)
-	return err
+	return a.pushOnce(o, true)
 }
 
 // busyWait is how long a commit waits after a 503 before trying again, and busyTries how often it

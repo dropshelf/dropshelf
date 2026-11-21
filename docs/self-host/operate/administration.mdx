@@ -170,6 +170,9 @@ To offboard a member from a terminal:
    at least once, and their own limits on drops and storage are not checked. If a transfer stops
    partway, run the same command again to move the rest.
 
+   A query that ran with the leaver's connection to an MCP server now waits for the new owner. They
+   are told in the bell, and [confirm it from the drop's Data section](/docs/use/mcp-data#when-a-query-stops).
+
 3. List their tokens, then revoke each one by the id in the first column:
 
    ```bash

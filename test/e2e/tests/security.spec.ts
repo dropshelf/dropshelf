@@ -54,15 +54,15 @@ test.describe.serial('a drop cannot act on the control plane', () => {
     // attack's own navigation is still in flight in this one, and what the browser does with it
     // differs by browser, so navigating this page over it would be a race rather than a test.
     const dashboard = await page.context().newPage()
-    await dashboard.goto('/tokens')
+    await dashboard.goto('/connections')
     // The list having loaded, rather than the page having rendered. The heading is on screen while
-    // the read is still in flight and when it has failed (web/src/pages/Tokens.tsx), so waiting for
+    // the read is still in flight and when it has failed (web/src/components/connections/TokenLists.tsx), so waiting for
     // it and then asserting absence would pass having never seen a token list, which is the emptiest
     // possible way for a security case to be green. The table and the empty-state line are each
     // rendered only from a successful read, so one of the two on screen is the list itself, and only
     // then does no row named stolen mean that nothing was created.
-    const list = dashboard.getByRole('table')
-    const empty = dashboard.getByText('No tokens yet')
+    const list = dashboard.getByRole('table', { name: /^Tokens/ })
+    const empty = dashboard.getByText('No tokens yet.')
     await expect(list.or(empty)).toBeVisible()
     await expect(dashboard.getByRole('row', { name: /stolen/ })).toHaveCount(0)
     await dashboard.close()

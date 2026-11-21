@@ -124,3 +124,77 @@ func mustJSON(t *testing.T, v any) string {
 	require.NoError(t, err)
 	return string(b)
 }
+
+func newHarnessMCP(t *testing.T) *harness {
+	t.Helper()
+	return newHarnessOpts(t, harnessOpts{connectors: true, mcp: true})
+}
+
+func TestListSourcesToolShowsConnected(t *testing.T) {
+	h := newHarnessMCP(t)
+	find := func(user string) map[string]any {
+		res := call(t, h.session(t, user), "list_sources", nil)
+		require.False(t, res.IsError, text(res))
+		for _, s := range res.StructuredContent.(map[string]any)["sources"].([]any) {
+			if m := s.(map[string]any); m["name"] == "company-mcp" {
+				return m
+			}
+		}
+		t.Fatalf("%s is not shown company-mcp", user)
+		return nil
+	}
+	alice := find("alice")
+	require.Equal(t, "mcp", alice["kind"])
+	require.Equal(t, true, alice["connected"])
+	require.ElementsMatch(t, []any{"sales_by_day", "whoami"}, alice["tools"])
+	require.Equal(t, false, find("bob")["connected"], "an MCP server is every member's to use; each connects for themselves")
+}
+
+func TestDescribeSourceOnAnMCPServerIsItsTools(t *testing.T) {
+	h := newHarnessMCP(t)
+	res := call(t, h.session(t, "alice"), "describe_source", map[string]any{"name": "company-mcp"})
+	require.False(t, res.IsError, text(res))
+	require.Contains(t, text(res), "2 tools")
+	tools := res.StructuredContent.(map[string]any)["tools"].([]any)
+	require.Len(t, tools, 2)
+	require.NotNil(t, tools[0].(map[string]any)["inputSchema"], "with each tool's arguments, so a call names real ones")
+
+	res = call(t, h.session(t, "bob"), "describe_source", map[string]any{"name": "company-mcp"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "/connections", "a member who is not connected is told where to connect")
+	require.Equal(t, "connect_required", res.StructuredContent.(map[string]any)["code"])
+}
+
+func TestRunQueryCallsAToolOnTheCallersConnection(t *testing.T) {
+	h := newHarnessMCP(t)
+	res := call(t, h.session(t, "alice"), "run_query", map[string]any{"source": "company-mcp", "tool": "whoami", "args": map[string]any{}})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, map[string]any{"subject": "alice"}, res.StructuredContent.(map[string]any)["result"])
+
+	res = call(t, h.session(t, "alice"), "run_query", map[string]any{"source": "company-mcp", "tool": "create_note"})
+	require.True(t, res.IsError, "a tool the source does not allow")
+	res = call(t, h.session(t, "alice"), "run_query", map[string]any{"source": "company-mcp", "sql": "SELECT 1"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "tool")
+	res = call(t, h.session(t, "alice"), "run_query", map[string]any{"source": "sales", "sql": "SELECT count(*) AS n FROM marketing.daily_signups"})
+	require.False(t, res.IsError, text(res))
+}
+
+// A version with calls is written with no confirmation: each viewer's call runs on their own
+// connection.
+func TestWritingCallsNeedsNoConfirmation(t *testing.T) {
+	h := newHarnessMCP(t)
+	files := []any{
+		map[string]any{"path": "index.html", "content": "<h1>sales</h1>"},
+		map[string]any{"path": "_dropshelf/queries.yaml", "content": "queries:\n  me: { source: company-mcp, tool: whoami }\n"},
+	}
+	args := map[string]any{"slug": "sales", "type": "site", "note": "first", "files": files}
+	res := call(t, h.session(t, "alice"), "write_drop_files", args)
+	require.False(t, res.IsError, text(res))
+}
+
+func TestInstructionsNameTheCallFlow(t *testing.T) {
+	instr := Instructions(api.InstanceRepr{Platform: api.PlatformRepr{Connectors: api.PlatformConnectorsRepr{Enabled: true}}})
+	require.Contains(t, instr, "tool")
+	require.Contains(t, instr, "calls run as the viewer")
+}

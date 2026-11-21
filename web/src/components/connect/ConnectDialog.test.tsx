@@ -91,7 +91,7 @@ test('without OAuth, every MCP client is told to use a token', async () => {
   const { dialog } = mount(false, 'mcp')
   expect(within(dialog).getByText(/claude mcp add .* --header "Authorization: Bearer YOUR_TOKEN"/)).toBeInTheDocument()
   expect(within(dialog).queryByText('claude mcp login dropshelf')).not.toBeInTheDocument()
-  expect(within(dialog).getAllByRole('link', { name: 'Tokens' })[0]).toHaveAttribute('href', '/tokens')
+  expect(within(dialog).getAllByRole('link', { name: 'Connections' })[0]).toHaveAttribute('href', '/connections')
   await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Your client' }), 'codex-cli')
   expect(within(dialog).getByText('codex mcp add dropshelf --url https://drop.example.com/mcp --bearer-token-env-var DROPSHELF_TOKEN')).toBeInTheDocument()
 })
@@ -110,7 +110,7 @@ test('every command is in the same box, with a Copy named for what it copies', a
   for (const b of within(dialog).getAllByRole('button', { name: /^Copy the/ })) expect(b).toHaveTextContent('Copy')
 })
 
-test('the foot lists the sign-ins with when each was last used, and Manage goes to Tokens', async () => {
+test('the foot lists the sign-ins with when each was last used, and Manage goes to Connections', async () => {
   const hour = 3_600_000
   serveTokens([
     { id: 't1', name: 'Claude Code', prefix: 'od_', createdAt: '', expiresAt: '', lastUsedAt: new Date(Date.now() - 2 * hour).toISOString(), oauth: { client: 'Claude Code', renewsUntil: '' } },
@@ -123,7 +123,7 @@ test('the foot lists the sign-ins with when each was last used, and Manage goes 
   expect(rows.map((r) => r.textContent)).toEqual(['Claude Code · active 2 hours ago', 'dropshelf CLI · not used yet'])
   expect(within(dialog).queryByText(/CI/)).toBeNull()
   const manage = within(dialog).getByRole('link', { name: 'Manage' })
-  expect(manage).toHaveAttribute('href', '/tokens')
+  expect(manage).toHaveAttribute('href', '/connections')
   await userEvent.click(manage)
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })
@@ -139,6 +139,6 @@ test('with no sign-ins the dialog has no foot', async () => {
 test('following a link inside a tab closes the dialog, so the page is not left under a modal', async () => {
   serveTokens()
   const { onOpenChange, dialog } = mount(false, 'mcp')
-  await userEvent.click(within(dialog).getAllByRole('link', { name: 'Tokens' })[0])
+  await userEvent.click(within(dialog).getAllByRole('link', { name: 'Connections' })[0])
   expect(onOpenChange).toHaveBeenCalledWith(false)
 })

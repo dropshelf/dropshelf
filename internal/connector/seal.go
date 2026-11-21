@@ -40,6 +40,18 @@ func (s *Sealer) Open(sealed []byte) ([]byte, error) {
 	return v, nil
 }
 
+// SealSignIn seals what a member's sign-in to a source must remember until they return from it, as
+// a value fit for a cookie. It is encrypted, not only signed: it holds what the browser must not read.
+func (s *Sealer) SealSignIn(v any) (string, error) { return s.codec.Seal(auth.SealConnectorSignIn, v) }
+
+// OpenSignIn opens a SealSignIn value into v. It never says why a value did not open.
+func (s *Sealer) OpenSignIn(sealed string, v any) error {
+	if s == nil || s.codec.Open(auth.SealConnectorSignIn, sealed, v) != nil {
+		return errors.New("connector: the sign-in does not open")
+	}
+	return nil
+}
+
 var (
 	// ErrBadSecretRef is a reference that is not ${DROPSHELF_CONNECTOR_…}. The prefix keeps an admin
 	// from pointing a source at their own database with the session secret as its password.

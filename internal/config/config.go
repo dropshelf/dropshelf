@@ -460,6 +460,16 @@ type ConnectorsConfig struct {
 	// The settings a new source starts with. An admin changes them per source, never above 100,000
 	// rows, `50MB`, a `5m` timeout or 32 connections.
 	Defaults ConnectorDefaults `yaml:"defaults"`
+	// Sources that are MCP servers.
+	MCP ConnectorsMCPConfig `yaml:"mcp"`
+}
+
+// ConnectorsMCPConfig is the instance's settings for sources that are MCP servers.
+type ConnectorsMCPConfig struct {
+	// Whether an admin may connect an MCP server at an `http://` address. Off, a source's address
+	// must be `https://`. Turn it on only for servers inside your own network that are served
+	// without TLS: members' tokens are sent to the address as they are.
+	AllowHTTP bool `yaml:"allowHTTP"`
 }
 
 // ConnectorDefaults is what a new source starts with; an admin changes them per source, within the

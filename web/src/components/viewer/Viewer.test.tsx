@@ -998,6 +998,8 @@ describe('the toolbar over the website', () => {
     expect(wrapper).toHaveClass('w-full')
     await userEvent.click(within(toolbar(d)).getByRole('button', { name: 'Phone' }))
     expect(wrapper).toHaveClass('w-[390px]')
+    // The frame eases to its new width, and does not for someone who asked for less motion.
+    expect(wrapper).toHaveClass('transition-[width]', 'motion-reduce:transition-none')
     expect(within(toolbar(d)).getByRole('button', { name: 'Phone' })).toHaveAttribute('aria-pressed', 'true')
   })
 

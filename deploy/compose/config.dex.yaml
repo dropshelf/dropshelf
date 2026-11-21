@@ -50,6 +50,9 @@ platform:
 # DROPSHELF_CONNECTORS_SECRETS in docker-compose.yaml, a published dev-only value.
 connectors:
   enabled: true
+  # The demo MCP server in this stack is served without TLS, inside the Compose network.
+  mcp:
+    allowHTTP: true
 
 # Private drops (design 2026-10-18 section 4). On here: these configs run one replica, so no older
 # binary reads a private row during an upgrade (https://dropshelf.ai/docs/self-host/operate/upgrade).

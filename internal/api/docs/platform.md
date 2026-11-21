@@ -318,6 +318,54 @@ el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
   too large an answer (aggregate or add a `LIMIT`), 429 too many queries this minute and 503 the
   source is busy (both with `Retry-After`), 502 the source failed, 504 the query ran too long.
 
+### A source that is an MCP server
+
+A source can be an MCP server an admin has added (`kind: mcp` in `list_sources`). Its queries call a
+tool in place of running SQL, and each call runs with a member's own connection to the server, so
+the server decides what that member sees. No grant applies.
+
+```yaml
+queries:
+  open_tickets:
+    source: tickets                   # an MCP source: describe_source lists its tools and their arguments
+    tool: search_tickets              # a tool the source allows: by default, any that says it only reads
+    args:                             # the tool's arguments, as an object
+      status: open
+      team: "{{team}}"
+    params:
+      team: { type: enum, values: [support, sales], default: support }
+```
+
+```js
+const res = await dropshelf.connect('tickets').run('open_tickets', { team: 'sales' });
+// { result, access: 'viewer' | 'none', fetchedAt, cachedUntil }
+```
+
+- A source lets a drop call every tool that says of itself that it only reads (`allow: readonly` in
+  `list_sources`), only the tools its admin listed (`allow: listed`), or every tool it has
+  (`allow: all`). On a `readonly` source a tool that writes, or says nothing about itself, never
+  runs, and a publish says so when it can reach the server. On an `all` source a query may call a
+  tool that writes.
+- A source with `auth: none` asks nobody to sign in: there is nothing to connect to, and visitors
+  share one cached answer unless the query has viewer parameters. The answer has
+  `access: "none"`.
+- `result` is what the tool returned: its structured content, or its text, parsed when it is JSON.
+- A visitor changes only declared parameters. `{{name}}` as a whole argument takes any type; inside
+  longer text it takes `enum`, `int`, `number`, `bool`, `date` or `timestamp`, never `string`.
+  `{{viewer_id}}` and `{{viewer_email}}` are whole arguments only. `args` is at most 64 KB and takes
+  no YAML anchors or aliases.
+- On a server that signs members in, a call runs with each visitor's own connection, so every
+  visitor sees what their access returns. Publishing needs no connection and no confirmation.
+  Answers are cached per visitor, and `access` in the answer is `viewer`.
+- A visitor connects with `dropshelf connections connect <source>`, or on **Connections** in the
+  dashboard's account menu. **Data** in the dashboard's toolbar lists the servers a drop calls. A
+  visitor with no connection gets code `connect_required`; one whose sign-in ran out gets
+  `reconnect_required`.
+- A call is blocked (403, code `blocked`) for everyone while its source does not allow its tool.
+- Every refusal of `run` carries a `code`: `bad_parameter`, `pending`, `denied`, `blocked`,
+  `connect_required`, `reconnect_required`, `too_large`, `rate_limited`, `source_failed`,
+  `tool_error`, `busy`, `timeout`.
+
 ## Rules the drop host enforces
 
 - `GET` and `HEAD` for pages; any method under `/_dropshelf/`. A request whose `Sec-Fetch-Site` is

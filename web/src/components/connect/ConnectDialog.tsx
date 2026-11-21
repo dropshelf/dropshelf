@@ -39,8 +39,8 @@ function McpTab({ mcp }: { mcp: Instance['mcp'] }) {
   const id = useId()
   const url = mcp.url
   const tokens = (
-    <Link to="/tokens" className={link}>
-      Tokens
+    <Link to="/connections" className={link}>
+      Connections
     </Link>
   )
   let rows: ReactNode
@@ -122,7 +122,7 @@ function McpTab({ mcp }: { mcp: Instance['mcp'] }) {
   }
   return (
     <div className="space-y-2.5">
-      {!mcp.oauth && <p className="text-label text-muted-foreground">Create a token on the {tokens} page first.</p>}
+      {!mcp.oauth && <p className="text-label text-muted-foreground">Create a token on {tokens} first.</p>}
       <Row label="Client">
         <select id={`${id}-client`} aria-label="Your client" value={client} onChange={(e) => setClient(e.target.value as ClientKey)} className={select}>
           {clients.map((c) => (
@@ -156,7 +156,7 @@ function SignIns({ signIns }: { signIns: Token[] }) {
         ))}
         {signIns.length > 2 && <li className="text-muted-foreground">and {signIns.length - 2} more</li>}
       </ul>
-      <Link to="/tokens" className={link}>
+      <Link to="/connections" className={link}>
         Manage
       </Link>
     </div>

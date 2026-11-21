@@ -30,7 +30,9 @@ type Limits struct {
 }
 
 // ValidationError is a user-facing rejection. It maps to HTTP 422.
-type ValidationError struct{ Msg string }
+type ValidationError struct {
+	Msg string
+}
 
 func (e *ValidationError) Error() string { return e.Msg }
 

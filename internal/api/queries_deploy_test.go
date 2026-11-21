@@ -14,7 +14,7 @@ import (
 
 type answeringChecker struct{}
 
-func (answeringChecker) Check(context.Context, auth.Principal, string, string, []byte, connector.CheckOptions) ([]connector.CheckedQuery, error) {
+func (answeringChecker) Check(context.Context, auth.Principal, string, string, []byte) ([]connector.CheckedQuery, error) {
 	return []connector.CheckedQuery{{Query: store.DropQuery{Name: "signups"}, Source: &store.ConnectorSource{Name: "sales"}}}, nil
 }
 func (answeringChecker) Record(context.Context, store.Store, string, string, string, []connector.CheckedQuery, time.Time) ([]connector.QueryState, error) {

@@ -150,6 +150,30 @@
       "flags": []
     },
     {
+      "name": "connections",
+      "summary": "your connections to MCP servers",
+      "synopsis": "dropshelf connections [connect|disconnect] ...",
+      "flags": [],
+      "subcommands": [
+        {
+          "name": "connections connect",
+          "synopsis": "dropshelf connections connect",
+          "flags": [
+            {
+              "name": "--token",
+              "value": false,
+              "usage": "connect with a token read from stdin, for a server that takes one"
+            }
+          ]
+        },
+        {
+          "name": "connections disconnect",
+          "synopsis": "dropshelf connections disconnect",
+          "flags": []
+        }
+      ]
+    },
+    {
       "name": "db",
       "summary": "a drop's documents",
       "synopsis": "dropshelf db [find|get|put|export|import|rm|wipe|share] ...",

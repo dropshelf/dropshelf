@@ -27,8 +27,10 @@ type sourceIn struct {
 
 type runQueryIn struct {
 	Source string            `json:"source" jsonschema:"the source's name, as list_sources gives it"`
-	SQL    string            `json:"sql" jsonschema:"one SELECT in the source's dialect; :name placeholders take values from params"`
+	SQL    string            `json:"sql,omitempty" jsonschema:"for a database: one SELECT in the source's dialect; :name placeholders take values from params"`
 	Params map[string]string `json:"params,omitempty" jsonschema:"values for the :name placeholders, as strings"`
+	Tool   string            `json:"tool,omitempty" jsonschema:"for an MCP server: one of the tools the source allows, as describe_source lists them"`
+	Args   map[string]any    `json:"args,omitempty" jsonschema:"the tool's arguments, as its input schema in describe_source names them"`
 }
 
 func (s *server) connectorTools() []toolSpec {
@@ -73,7 +75,7 @@ func (s *server) sourceCall(ctx context.Context, hdr http.Header, tok, method, p
 }
 
 func (s *server) listSourcesTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "list_sources", Description: "The company data sources you may read from a drop: each with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (" + connector.PolicyWords() + ") and visibility (restricted: only restricted or private drops may run queries under that grant). Call describe_source for its tables.",
+	t := &mcp.Tool{Name: "list_sources", Description: "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (" + connector.PolicyWords() + ") and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. Call describe_source for a source's tables or tools.",
 		Annotations: readOnly, OutputSchema: map[string]any{"type": "object", "required": []any{"sources"},
 			"properties": map[string]any{"sources": map[string]any{"type": "array", "items": portable(api.ResolvedSchema("MemberSource"))}}}}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, any, error) {
@@ -105,7 +107,7 @@ func (s *server) listSourcesTool(srv *mcp.Server) {
 }
 
 func (s *server) describeSourceTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "describe_source", Description: "The tables and views your grants on a source admit, with their columns and types, so the SQL you write names real things. A table you may read only through a view is not listed: read it through the view. No rows; run_query reads some.",
+	t := &mcp.Tool{Name: "describe_source", Description: "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. No rows; run_query reads some.",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in sourceIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -116,26 +118,43 @@ func (s *server) describeSourceTool(srv *mcp.Server) {
 		if err != nil || fail != nil {
 			return fail, nil, err
 		}
+		if tools, isTools := out["tools"].([]any); isTools {
+			return ok(fmt.Sprintf("%s: %d tools a query may call", in.Name, len(tools)), out), out, nil
+		}
 		rels, _ := out["relations"].([]any)
 		return ok(fmt.Sprintf("%s: %d tables and views you may read", in.Name, len(rels)), out), out, nil
 	})
 }
 
 func (s *server) runQueryTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "run_query", Description: "Run one SELECT on a source you may use, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows. For writing a drop's queries: try the SQL here, then put it in _dropshelf/queries.yaml. Viewer parameters (:viewer_email and the like) are your own.",
+	t := &mcp.Tool{Name: "run_query", Description: "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned.",
 		Annotations: readOnly, OutputSchema: queryAnswerSchema()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in runQueryIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err
 		}
-		body, err := json.Marshal(map[string]any{"sql": in.SQL, "params": in.Params})
+		payload := map[string]any{"sql": in.SQL, "params": in.Params}
+		if in.Tool != "" {
+			if in.SQL != "" {
+				return invalidInput("give sql for a database or tool for an MCP server, not both"), nil, nil
+			}
+			args := in.Args
+			if args == nil {
+				args = map[string]any{}
+			}
+			payload = map[string]any{"tool": in.Tool, "args": args}
+		}
+		body, err := json.Marshal(payload)
 		if err != nil {
 			return nil, nil, err
 		}
 		out, fail, err := s.sourceCall(ctx, outer(req.Extra), tok, "POST", sourcePath(in.Source)+"/run", in.Source, body)
 		if err != nil || fail != nil {
 			return fail, nil, err
+		}
+		if in.Tool != "" {
+			return ok(fmt.Sprintf("%s answered on %s, with your own connection", in.Tool, in.Source), out), out, nil
 		}
 		rows, _ := out["rows"].([]any)
 		what := "rows"
@@ -158,6 +177,12 @@ func queryAnswerSchema() map[string]any {
 	rows := s["properties"].(map[string]any)["rows"].(map[string]any)
 	row := rows["items"].(map[string]any)
 	row["items"] = map[string]any{"anyOf": cell, "description": "a cell: text, a number, true or false, null, or a json column's value"}
+	// A tool call's result is whatever the tool returned: the same spelling, for the same reason.
+	if props, ok := s["properties"].(map[string]any); ok {
+		if _, has := props["result"]; has {
+			props["result"] = map[string]any{"anyOf": cell, "description": "for a tool call on an MCP server: what the tool returned"}
+		}
+	}
 	return s
 }
 

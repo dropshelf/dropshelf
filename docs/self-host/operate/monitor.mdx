@@ -68,7 +68,7 @@ Every metric name starts with `dropshelf_`. The metrics worth knowing are these:
 | `dropshelf_cache_errors_total` | `cache`, `op` | Cache failures, with `op` set to `fill`, `open` or `evict`. |
 | `dropshelf_blob_ops_total`, `dropshelf_blob_op_errors_total` | `op` | Calls to the object store, and the ones that failed. |
 | `dropshelf_blob_op_duration_seconds` | `op` | How long object store calls take. |
-| `dropshelf_connector_runs_total` | `source`, `result` | Queries run against a connector source, with `result` set to `ok`, `timeout`, `too_large`, `busy` or `error`. |
+| `dropshelf_connector_runs_total` | `source`, `result` | Queries run against a connector source, a database or an MCP server, with `result` set to `ok`, `timeout`, `too_large`, `busy` or `error`. |
 | `dropshelf_connector_runs_in_flight` | `source` | Queries running now. At the source's `maxConcurrent`, visitors get 503. |
 | `dropshelf_build_info` | `version`, `commit` | Which release is answering. |
 

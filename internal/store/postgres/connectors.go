@@ -210,6 +210,15 @@ func (r *connectors) GetSource(ctx context.Context, id string) (*store.Connector
 	return r.getOne(ctx, "id = $1", id)
 }
 
+func (r *connectors) LockSource(ctx context.Context, id string) (*store.ConnectorSource, error) {
+	return r.getOne(ctx, "id = $1 FOR UPDATE", id)
+}
+
+func (r *connectors) DeleteSourceConsents(ctx context.Context, sourceID string) error {
+	_, err := r.q.ExecContext(ctx, `DELETE FROM query_consents WHERE source_id = $1`, sourceID)
+	return err
+}
+
 func (r *connectors) GetSourceByName(ctx context.Context, name string) (*store.ConnectorSource, error) {
 	return r.getOne(ctx, "name = $1", name)
 }
@@ -284,16 +293,19 @@ func (r *connectors) DeleteSource(ctx context.Context, id string) error {
 	return affectedOrNotFound(res)
 }
 
-const queryCols = "deploy_id, name, source_id, sql, sql_hash, params, to_json(viewer_params), cache_ms, columns, relations, named, bound_to"
+const queryCols = "deploy_id, name, source_id, COALESCE(sql, ''), COALESCE(tool, ''), args, sql_hash, params, to_json(viewer_params), cache_ms, columns, relations, named, bound_to"
 
 func scanQuery(r scanner) (*store.DropQuery, error) {
 	var q store.DropQuery
-	var params, viewer, columns, relations, named, bound []byte
+	var params, viewer, columns, relations, named, bound, args []byte
 	var cache sql.NullInt64
-	if err := r.Scan(&q.DeployID, &q.Name, &q.SourceID, &q.SQL, &q.SQLHash, &params, &viewer, &cache, &columns, &relations, &named, &bound); err != nil {
+	if err := r.Scan(&q.DeployID, &q.Name, &q.SourceID, &q.SQL, &q.Tool, &args, &q.SQLHash, &params, &viewer, &cache, &columns, &relations, &named, &bound); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	q.Params, q.Columns = json.RawMessage(params), json.RawMessage(columns)
+	if len(args) > 0 {
+		q.Args = json.RawMessage(args)
+	}
 	q.Relations, q.Named = json.RawMessage(relations), json.RawMessage(named)
 	if err := json.Unmarshal(bound, &q.BoundTo); err != nil {
 		return nil, err
@@ -336,11 +348,20 @@ func (r *connectors) PutDeployQueries(ctx context.Context, deployID string, qs [
 		if err != nil {
 			return err
 		}
+		// A row is a statement or a call: the empty one of the two is stored as NULL, and the table
+		// refuses a row with both or neither.
+		var stmt, tool, args any
+		if q.SQL != "" {
+			stmt = q.SQL
+		}
+		if q.Tool != "" {
+			tool, args = q.Tool, jsonOrEmpty(q.Args, "{}")
+		}
 		if _, err := r.q.ExecContext(ctx, `INSERT INTO drop_queries (deploy_id, name, source_id, sql, sql_hash, params, viewer_params, cache_ms, columns,
-				relations, named, bound_to)
-			VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12)`,
-			deployID, q.Name, q.SourceID, q.SQL, q.SQLHash, jsonOrEmpty(q.Params, "[]"), viewer, cache, jsonOrEmpty(q.Columns, "[]"),
-			jsonOrEmpty(q.Relations, "[]"), jsonOrEmpty(q.Named, "[]"), string(boundJSON)); err != nil {
+				relations, named, bound_to, tool, args)
+			VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, $11, $12, $13, $14)`,
+			deployID, q.Name, q.SourceID, stmt, q.SQLHash, jsonOrEmpty(q.Params, "[]"), viewer, cache, jsonOrEmpty(q.Columns, "[]"),
+			jsonOrEmpty(q.Relations, "[]"), jsonOrEmpty(q.Named, "[]"), string(boundJSON), tool, args); err != nil {
 			return err
 		}
 	}
@@ -433,15 +454,15 @@ const servingRow = `FROM drop_queries q JOIN deploys d ON d.id = q.deploy_id
 
 // latestQuery is a drop's query's SQL and who deployed it, from its serving version, or from its
 // newest version of any status when none serves it, so a list never shows a query without its SQL.
-const latestQuery = `(SELECT q.sql, d.created_by, q.params, q.bound_to FROM drop_queries q JOIN deploys d ON d.id = q.deploy_id
+const latestQuery = `(SELECT COALESCE(q.sql, '') AS sql, COALESCE(q.tool, '') AS tool, d.created_by, q.params, q.bound_to FROM drop_queries q JOIN deploys d ON d.id = q.deploy_id
 	WHERE d.drop_id = a.drop_id AND q.source_id = a.source_id AND q.sql_hash = a.sql_hash
 	ORDER BY (d.purged_at IS NULL AND d.status IN ('live', 'ready', 'superseded')) DESC,
 		COALESCE(d.id = drops.current_deploy_id, false) DESC, d.version DESC LIMIT 1)`
 
 const servedCols = `SELECT a.drop_id, drops.slug, a.source_id, a.sql_hash, s.name, a.state, COALESCE(a.prior_state, ''), a.reason, s.created_by,
-	s.relations, s.named, s.bound_to
+	s.relations, s.named, s.bound_to, s.tool
 	FROM query_approvals a JOIN drops ON drops.id = a.drop_id
-	JOIN LATERAL (SELECT q.name, d.created_by, q.relations, q.named, q.bound_to ` + servingRow + `) s ON true
+	JOIN LATERAL (SELECT q.name, d.created_by, q.relations, q.named, q.bound_to, COALESCE(q.tool, '') AS tool ` + servingRow + `) s ON true
 	WHERE a.state <> 'denied' AND drops.deleted_at IS NULL AND `
 
 func (r *connectors) served(ctx context.Context, where string, arg any) ([]store.ServedQuery, error) {
@@ -455,7 +476,7 @@ func (r *connectors) served(ctx context.Context, where string, arg any) ([]store
 		var q store.ServedQuery
 		var relations, named, bound []byte
 		if err := rows.Scan(&q.DropID, &q.DropSlug, &q.SourceID, &q.SQLHash, &q.Name, &q.State, &q.PriorState, &q.Reason, &q.DeployedBy,
-			&relations, &named, &bound); err != nil {
+			&relations, &named, &bound, &q.Tool); err != nil {
 			return nil, err
 		}
 		q.Relations, q.Named = json.RawMessage(relations), json.RawMessage(named)
@@ -544,7 +565,7 @@ func (r *connectors) ListApprovals(ctx context.Context, opts store.ApprovalListO
 		where = "WHERE " + strings.Join(conds, " AND ")
 	}
 	args = append(args, limit+1)
-	rows, err := r.q.QueryContext(ctx, `SELECT `+approvalCols+`, drops.slug, s.name, COALESCE(l.sql, ''), COALESCE(l.created_by, ''), COALESCE(l.bound_to, '[]'),
+	rows, err := r.q.QueryContext(ctx, `SELECT `+approvalCols+`, drops.slug, s.name, COALESCE(l.sql, ''), COALESCE(l.tool, ''), COALESCE(l.created_by, ''), COALESCE(l.bound_to, '[]'),
 			COALESCE(st.runs, 0), COALESCE(st.cache_hits, 0), COALESCE(st.errors, 0), COALESCE(st.total_ms, 0), COALESCE(st.max_ms, 0), st.last_run_at,
 			COALESCE(st.last_error, '')
 		FROM query_approvals a JOIN drops ON drops.id = a.drop_id JOIN connector_sources s ON s.id = a.source_id
@@ -566,7 +587,7 @@ func (r *connectors) ListApprovals(ctx context.Context, opts store.ApprovalListO
 		var last sql.NullTime
 		var bound []byte
 		if err := rows.Scan(scanApprovalInto(&row.QueryApproval, &prior, &by, &row.DecidedAt, &row.FirstName, &row.DropSlug, &row.SourceName,
-			&row.SQL, &row.DeployedBy, &bound, &row.Stats7d.Runs, &row.Stats7d.CacheHits, &row.Stats7d.Errors, &row.Stats7d.TotalMS, &row.Stats7d.MaxMS,
+			&row.SQL, &row.Tool, &row.DeployedBy, &bound, &row.Stats7d.Runs, &row.Stats7d.CacheHits, &row.Stats7d.Errors, &row.Stats7d.TotalMS, &row.Stats7d.MaxMS,
 			&last, &row.Stats7d.LastError)...); err != nil {
 			return store.Page[store.ApprovalRow]{}, err
 		}
@@ -629,6 +650,8 @@ func (r *connectors) SourceUsage(ctx context.Context, day time.Time) (map[string
 				WHERE q.source_id = s.id AND d.purged_at IS NULL AND d.status IN ('live', 'ready', 'superseded') AND dr.deleted_at IS NULL),
 			(SELECT count(*) FROM query_approvals a JOIN drops dr ON dr.id = a.drop_id
 				WHERE a.source_id = s.id AND a.state = 'pending' AND dr.deleted_at IS NULL),
+			(SELECT count(*) FROM query_approvals a JOIN drops dr ON dr.id = a.drop_id
+				WHERE a.source_id = s.id AND a.state = 'blocked' AND dr.deleted_at IS NULL),
 			(SELECT COALESCE(sum(st.errors), 0) FROM query_stats st WHERE st.source_id = s.id AND st.day = $1::date)
 		FROM connector_sources s`, day.UTC().Format(time.DateOnly))
 	if err != nil {
@@ -639,7 +662,7 @@ func (r *connectors) SourceUsage(ctx context.Context, day time.Time) (map[string
 	for rows.Next() {
 		var id string
 		var u store.SourceUsage
-		if err := rows.Scan(&id, &u.Drops, &u.Waiting, &u.ErrorsDay); err != nil {
+		if err := rows.Scan(&id, &u.Drops, &u.Waiting, &u.Blocked, &u.ErrorsDay); err != nil {
 			return nil, err
 		}
 		out[id] = u
@@ -717,4 +740,190 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+const connectionCols = "source_id, user_id, secret_sealed, state, expires_at, connected_at, last_used_at, last_error"
+
+func scanConnection(r scanner) (*store.Connection, error) {
+	var c store.Connection
+	var expires sql.NullTime
+	if err := r.Scan(&c.SourceID, &c.UserID, &c.SecretSealed, &c.State, &expires, &c.ConnectedAt, &c.LastUsedAt, &c.LastError); err != nil {
+		return nil, notFoundIfNoRows(err)
+	}
+	if expires.Valid {
+		t := expires.Time
+		c.ExpiresAt = &t
+	}
+	return &c, nil
+}
+
+func (r *connectors) PutConnection(ctx context.Context, c *store.Connection) error {
+	_, err := r.q.ExecContext(ctx, `INSERT INTO connector_connections (`+connectionCols+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (source_id, user_id) DO UPDATE SET secret_sealed = EXCLUDED.secret_sealed, state = EXCLUDED.state,
+			expires_at = EXCLUDED.expires_at, connected_at = EXCLUDED.connected_at, last_used_at = EXCLUDED.last_used_at,
+			last_error = EXCLUDED.last_error`,
+		c.SourceID, c.UserID, c.SecretSealed, c.State, c.ExpiresAt, c.ConnectedAt, c.LastUsedAt, c.LastError)
+	return err
+}
+
+func (r *connectors) GetConnection(ctx context.Context, sourceID, userID string) (*store.Connection, error) {
+	return scanConnection(r.q.QueryRowContext(ctx, `SELECT `+connectionCols+` FROM connector_connections WHERE source_id = $1 AND user_id = $2`,
+		sourceID, userID))
+}
+
+func (r *connectors) LockConnection(ctx context.Context, sourceID, userID string) (*store.Connection, error) {
+	return scanConnection(r.q.QueryRowContext(ctx, `SELECT `+connectionCols+` FROM connector_connections
+		WHERE source_id = $1 AND user_id = $2 FOR UPDATE`, sourceID, userID))
+}
+
+func (r *connectors) connections(ctx context.Context, query string, args ...any) ([]store.Connection, error) {
+	rows, err := r.q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Connection{}
+	for rows.Next() {
+		c, err := scanConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *c)
+	}
+	return out, rows.Err()
+}
+
+func (r *connectors) ConnectionsByUser(ctx context.Context, userID string) ([]store.Connection, error) {
+	return r.connections(ctx, `SELECT `+connectionCols+` FROM connector_connections WHERE user_id = $1 ORDER BY source_id`, userID)
+}
+
+func (r *connectors) ConnectionsBySource(ctx context.Context, sourceID string) ([]store.Connection, error) {
+	return r.connections(ctx, `SELECT `+connectionCols+` FROM connector_connections WHERE source_id = $1 ORDER BY connected_at, user_id`, sourceID)
+}
+
+func (r *connectors) AllConnections(ctx context.Context) ([]store.Connection, error) {
+	return r.connections(ctx, `SELECT `+connectionCols+` FROM connector_connections ORDER BY source_id, user_id`)
+}
+
+func (r *connectors) CountConnections(ctx context.Context, sourceID string) (int, error) {
+	var n int
+	err := r.q.QueryRowContext(ctx, `SELECT count(*) FROM connector_connections WHERE source_id = $1`, sourceID).Scan(&n)
+	return n, err
+}
+
+func (r *connectors) SetConnectionState(ctx context.Context, sourceID, userID, state, lastError string) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE connector_connections SET state = $3, last_error = $4 WHERE source_id = $1 AND user_id = $2`,
+		sourceID, userID, state, lastError)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *connectors) TouchConnection(ctx context.Context, sourceID, userID string, at time.Time) error {
+	res, err := r.q.ExecContext(ctx, `UPDATE connector_connections SET last_used_at = $3 WHERE source_id = $1 AND user_id = $2`,
+		sourceID, userID, at)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *connectors) DeleteConnection(ctx context.Context, sourceID, userID string) error {
+	res, err := r.q.ExecContext(ctx, `DELETE FROM connector_connections WHERE source_id = $1 AND user_id = $2`, sourceID, userID)
+	if err != nil {
+		return err
+	}
+	return affectedOrNotFound(res)
+}
+
+func (r *connectors) DeleteConnections(ctx context.Context, sourceID string) (int, error) {
+	res, err := r.q.ExecContext(ctx, `DELETE FROM connector_connections WHERE source_id = $1`, sourceID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
+func (r *connectors) ResealConnection(ctx context.Context, sourceID, userID string, from, to []byte) (bool, error) {
+	res, err := r.q.ExecContext(ctx, `UPDATE connector_connections SET secret_sealed = $4
+		WHERE source_id = $1 AND user_id = $2 AND secret_sealed = $3`, sourceID, userID, from, to)
+	if err != nil {
+		return false, err
+	}
+	return affected(res)
+}
+
+func (r *connectors) PutConsents(ctx context.Context, dropID, userID string, keys []store.ConsentKey, at time.Time) error {
+	for _, k := range keys {
+		if _, err := r.q.ExecContext(ctx, `INSERT INTO query_consents (drop_id, source_id, sql_hash, user_id, confirmed_at)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`, dropID, k.SourceID, k.SQLHash, userID, at); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r *connectors) MissingConsents(ctx context.Context, dropID, userID string, keys []store.ConsentKey) ([]store.ConsentKey, error) {
+	missing := []store.ConsentKey{}
+	for _, k := range keys {
+		var one int
+		err := r.q.QueryRowContext(ctx, `SELECT 1 FROM query_consents WHERE drop_id = $1 AND source_id = $2 AND sql_hash = $3 AND user_id = $4`,
+			dropID, k.SourceID, k.SQLHash, userID).Scan(&one)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			missing = append(missing, k)
+		case err != nil:
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
+func (r *connectors) QueryConsents(ctx context.Context, dropID string) ([]store.Consent, error) {
+	rows, err := r.q.QueryContext(ctx, `SELECT drop_id, source_id, sql_hash, user_id, confirmed_at FROM query_consents
+		WHERE drop_id = $1 ORDER BY confirmed_at DESC, user_id, source_id, sql_hash`, dropID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := []store.Consent{}
+	for rows.Next() {
+		var c store.Consent
+		if err := rows.Scan(&c.DropID, &c.SourceID, &c.SQLHash, &c.UserID, &c.ConfirmedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *connectors) DeleteDropConsents(ctx context.Context, dropID, userID string) error {
+	if userID == "" {
+		_, err := r.q.ExecContext(ctx, `DELETE FROM query_consents WHERE drop_id = $1`, dropID)
+		return err
+	}
+	_, err := r.q.ExecContext(ctx, `DELETE FROM query_consents WHERE drop_id = $1 AND user_id = $2`, dropID, userID)
+	return err
+}
+
+func (r *connectors) AccessChoice(ctx context.Context, dropID, userID string) (string, error) {
+	var access string
+	err := r.q.QueryRowContext(ctx, `SELECT access FROM drop_access_choices WHERE drop_id = $1 AND user_id = $2`, dropID, userID).Scan(&access)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return access, err
+}
+
+func (r *connectors) SetAccessChoice(ctx context.Context, dropID, userID, access string) error {
+	if access == "" {
+		_, err := r.q.ExecContext(ctx, `DELETE FROM drop_access_choices WHERE drop_id = $1 AND user_id = $2`, dropID, userID)
+		return err
+	}
+	_, err := r.q.ExecContext(ctx, `INSERT INTO drop_access_choices (drop_id, user_id, access) VALUES ($1, $2, $3)
+		ON CONFLICT (drop_id, user_id) DO UPDATE SET access = EXCLUDED.access`, dropID, userID, access)
+	return err
 }

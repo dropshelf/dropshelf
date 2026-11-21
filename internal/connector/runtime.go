@@ -139,6 +139,8 @@ type Runtime struct {
 	budget       map[string][]time.Time
 	counters     map[statKey]*store.QueryStat
 	lastPrune    time.Time
+	// slots are the concurrent-run limits of sources whose kind keeps no pool, by source and limit.
+	slots map[string]chan struct{}
 }
 
 // NewRuntime builds a replica's runtime. Close it at shutdown.
@@ -633,3 +635,47 @@ func (rt *Runtime) FlushLoop(ctx context.Context) {
 		}
 	}
 }
+
+// Slot takes one of a source's concurrent runs for a kind that keeps no pool of its own, waiting up
+// to the source's timeout: ErrBusy when none frees in time. release must follow.
+func (rt *Runtime) Slot(ctx context.Context, src *store.ConnectorSource) (release func(), err error) {
+	n := max(src.MaxConcurrent, 1)
+	rt.mu.Lock()
+	if rt.slots == nil {
+		rt.slots = map[string]chan struct{}{}
+	}
+	key := src.ID + "|" + strconv.Itoa(n)
+	ch := rt.slots[key]
+	if ch == nil {
+		ch = make(chan struct{}, n)
+		rt.slots[key] = ch
+	}
+	rt.mu.Unlock()
+	timer := time.NewTimer(src.Timeout)
+	defer timer.Stop()
+	select {
+	case ch <- struct{}{}:
+		return func() { <-ch }, nil
+	case <-timer.C:
+		return nil, ErrBusy
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Observe counts one run that reached its source and records its metrics, for a kind outside this
+// package: what the sql kind does for itself.
+func (rt *Runtime) Observe(req RunRequest, start time.Time, err error) {
+	took := rt.now().Sub(start)
+	rt.count(req, took, false, err)
+	if rt.m != nil {
+		label := resultLabel(err)
+		if errors.Is(err, ErrBusy) {
+			label = "busy"
+		}
+		rt.m.ConnectorRun(req.Source.Name, label, took)
+	}
+}
+
+// Clock is the runtime's clock, for a kind that times its own runs.
+func (rt *Runtime) Clock() time.Time { return rt.now() }

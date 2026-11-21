@@ -40,6 +40,10 @@ const (
 	// section 6.3). It is sealed with connectors.secrets, a codec of its own, and the kind keeps it
 	// from ever opening as a cookie even if the same secret were configured for both.
 	SealConnectorSecret CookieKind = "connector-secret"
+
+	// SealConnectorSignIn is a member's sign-in to a source between its start and their return,
+	// sealed with connectors.secrets: a kind of its own, so it never opens as a credential.
+	SealConnectorSignIn CookieKind = "connector-signin"
 )
 
 // ErrBadCookie is the only error Open and Read report for a value that does not verify. Every failure

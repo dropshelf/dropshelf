@@ -68,6 +68,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		"sendPlanFiles":          "same",
 		"testConnectorSource":    "signs in and reads the catalog; it changes nothing",
 		"testConnectorFields":    "signs in with typed fields and reads the catalog; it stores nothing",
+		"probeConnectorServer":   "asks an address how it signs members in; it stores nothing",
 		"runQuery":               "a read; it is counted in the query stats, not the event log",
 		"recheckConnectorSource": "its events are per query it blocks or restores (query.block, query.unblock), none when nothing changes",
 	}
@@ -174,6 +175,12 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "updateConnectorSource", call: func() call {
 			return call{method: "PATCH", path: "/api/v1/admin/connectors/" + sourceID, user: "admin", body: `{"maxRows":50}`, contentType: "application/json"}
 		}, event: "connector.source.update", target: func() string { return "ev-src" }},
+		{op: "connectSource", setup: func() { withMCPSource(t, f, "ev-mcp", "token") }, call: func() call {
+			return call{method: "POST", path: "/api/v1/connections/ev-mcp/connect", user: "alice", body: `{"token":"tok-alice"}`, contentType: "application/json"}
+		}, event: "connector.connection.create", target: func() string { return "ev-mcp" }},
+		{op: "disconnectSource", call: func() call {
+			return call{method: "DELETE", path: "/api/v1/connections/ev-mcp", user: "alice"}
+		}, event: "connector.connection.delete", target: func() string { return "ev-mcp" }},
 		{op: "approveQuery", setup: func() {
 			sourceID2, hash2 := connectorDrop(t, f, "alice@example.com", store.QueryPending)
 			d, err := f.st.Drops().GetBySlug(context.Background(), "dash")

@@ -103,8 +103,12 @@ func (c *Client) WaitDeploy(ctx context.Context, deployID string) (*Deploy, erro
 // Publish makes a version live; force replaces what was published since it was started.
 func (c *Client) Publish(ctx context.Context, slug, deployID string, force bool) (*Drop, error) {
 	path := dropPath(slug) + "/deploys/" + url.PathEscape(deployID) + "/publish"
+	q := url.Values{}
 	if force {
-		path += "?force=true"
+		q.Set("force", "true")
+	}
+	if len(q) > 0 {
+		path += "?" + q.Encode()
 	}
 	var d Drop
 	if err := c.Do(ctx, http.MethodPost, path, nil, "application/json", &d); err != nil {

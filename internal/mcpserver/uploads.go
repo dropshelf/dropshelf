@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -73,11 +75,15 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 				return invalidInput("no drop is named " + in.Slug + "; to create it give its type, such as site"), nil, nil
 			}
 		}
-		body := map[string]string{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": in.Base, "note": in.Note}
+		body := map[string]any{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": in.Base, "note": in.Note}
 		if in.Type != "" {
 			body["type"] = in.Type
 		}
-		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/upload-tickets", jsonBody(body), "application/json")
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		res, err := s.c.do(ctx, hdr, tok, "POST", "/api/v1/upload-tickets", bytes.NewReader(raw), "application/json")
 		if err != nil {
 			return nil, nil, err
 		}

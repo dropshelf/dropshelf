@@ -346,7 +346,10 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
           onChooseAnother={() => chooseFolder(shown.forSlug ?? undefined)}
         />
       )}
-      <OutcomeDialog open={outcomeOpen && !refusedBefore} onOpenChange={setOutcomeOpen} />
+      <OutcomeDialog
+        open={outcomeOpen && !refusedBefore}
+        onOpenChange={setOutcomeOpen}
+      />
       {refused && (
         <LiveMovedDialog
           refusal={refused.refusal}

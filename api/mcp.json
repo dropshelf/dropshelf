@@ -596,7 +596,7 @@
     },
     {
       "name": "describe_source",
-      "description": "The tables and views your grants on a source admit, with their columns and types, so the SQL you write names real things. A table you may read only through a view is not listed: read it through the view. No rows; run_query reads some.",
+      "description": "What a source holds, so the query you write names real things. For a database: the tables and views your grants admit, with their columns and types; a table you may read only through a view is not listed, so read it through the view. For an MCP server: the tools a query may call, each with its description and the schema of its arguments, read with your own connection; if you are not connected the error says where to connect. No rows; run_query reads some.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -965,6 +965,10 @@
                     "denied",
                     "blocked"
                   ],
+                  "type": "string"
+                },
+                "tool": {
+                  "description": "For a query that calls an MCP server: the tool it calls.",
                   "type": "string"
                 },
                 "viewerParams": {
@@ -1765,7 +1769,7 @@
     },
     {
       "name": "list_sources",
-      "description": "The company data sources you may read from a drop: each with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (open serves a drop's queries at once) and visibility (restricted: only restricted or private drops may run queries under that grant). Call describe_source for its tables.",
+      "description": "The company data sources you may read from a drop. A database (kind sql) comes with its driver (the SQL dialect), your scope on it (everything, or the schemas and tables your grants name), and the grants that name you with their rules: policy (open serves a drop's queries at once) and visibility (restricted: only restricted or private drops may run queries under that grant). An MCP server (kind mcp) comes with which tools a query may call (allow readonly: every tool that says it only reads; allow listed: the ones in tools; allow all: every tool, including one that writes) and whether you are connected (auth none needs no connection): its queries run with a member's own connection, so the server decides what each member sees. Call describe_source for a source's tables or tools.",
       "inputSchema": {
         "additionalProperties": false,
         "type": "object"
@@ -1775,6 +1779,28 @@
           "sources": {
             "items": {
               "properties": {
+                "allow": {
+                  "description": "For an MCP server: readonly lets a query call every tool that says of itself that it only reads; listed lets it call the tools in tools; all lets it call every tool, including one that writes.",
+                  "enum": [
+                    "readonly",
+                    "listed",
+                    "all"
+                  ],
+                  "type": "string"
+                },
+                "auth": {
+                  "description": "For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to.",
+                  "enum": [
+                    "oauth",
+                    "token",
+                    "none"
+                  ],
+                  "type": "string"
+                },
+                "connected": {
+                  "description": "For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.",
+                  "type": "boolean"
+                },
                 "driver": {
                   "type": "string"
                 },
@@ -1848,6 +1874,7 @@
                   "type": "array"
                 },
                 "kind": {
+                  "description": "sql for a database, mcp for an MCP server.",
                   "type": "string"
                 },
                 "name": {
@@ -1886,6 +1913,13 @@
                     "all"
                   ],
                   "type": "object"
+                },
+                "tools": {
+                  "description": "For an MCP server whose allow is listed: the tools a query may call.",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 }
               },
               "required": [
@@ -2816,10 +2850,15 @@
     },
     {
       "name": "run_query",
-      "description": "Run one SELECT on a source you may use, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows. For writing a drop's queries: try the SQL here, then put it in _dropshelf/queries.yaml. Viewer parameters (:viewer_email and the like) are your own.",
+      "description": "Try a query before putting it in a drop's _dropshelf/queries.yaml. On a database: one SELECT, checked as a deploy checks a drop's queries (your scope, a view's tables only through the view, read only, no denied functions), never cached, at most 100 rows; viewer parameters (:viewer_email and the like) are your own. On an MCP server: one tool the source allows, with its args, called once with your own connection; the answer's result is what the tool returned.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
+          "args": {
+            "additionalProperties": true,
+            "description": "the tool's arguments, as its input schema in describe_source names them",
+            "type": "object"
+          },
           "params": {
             "additionalProperties": {
               "type": "string"
@@ -2832,13 +2871,16 @@
             "type": "string"
           },
           "sql": {
-            "description": "one SELECT in the source's dialect; :name placeholders take values from params",
+            "description": "for a database: one SELECT in the source's dialect; :name placeholders take values from params",
+            "type": "string"
+          },
+          "tool": {
+            "description": "for an MCP server: one of the tools the source allows, as describe_source lists them",
             "type": "string"
           }
         },
         "required": [
-          "source",
-          "sql"
+          "source"
         ],
         "type": "object"
       },
@@ -2866,6 +2908,29 @@
             "description": "When it was read.",
             "format": "date-time",
             "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "object"
+              },
+              {
+                "type": "array"
+              }
+            ],
+            "description": "for a tool call on an MCP server: what the tool returned"
           },
           "rows": {
             "items": {
@@ -2898,8 +2963,6 @@
           }
         },
         "required": [
-          "columns",
-          "rows",
           "fetchedAt"
         ],
         "type": "object"

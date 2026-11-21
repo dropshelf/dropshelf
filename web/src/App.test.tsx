@@ -142,7 +142,8 @@ test('the shell routes to each page, and an unknown path offers the way back', a
     '/api/v1/me/bookmarks': json({ items: [] }),
   }))
   const tokens = renderApp(<App />, { route: '/tokens' })
-  expect(await screen.findByRole('heading', { level: 1, name: /tokens/i })).toBeInTheDocument()
+  // The old Tokens address lands on the page that took the tokens in.
+  expect(await screen.findByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument()
   tokens.unmount()
   // A drop's address opens the viewer over the dashboard.
   const detail = renderApp(<App />, { route: '/drops/lunch' })

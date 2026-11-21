@@ -24,6 +24,8 @@ import (
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/connector/connectortest"
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind/mcptest"
 	_ "github.com/dropshelf/dropshelf/internal/connector/postgres"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/lifecycletest"
@@ -87,6 +89,9 @@ type harnessOpts struct {
 	wrap       func(http.Handler) http.Handler
 	db         bool
 	connectors bool
+	// mcp adds, to connectors, a test MCP server as the source company-mcp, allowing sales_by_day
+	// and whoami, with the admin and alice connected to it.
+	mcp bool
 }
 
 func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
@@ -143,6 +148,30 @@ func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
 			Grants: []store.SourceGrant{{Kind: store.GrantEmail, Value: "alice@example.com", Scope: []store.ScopeEntry{{Schema: "marketing"}}}}})
 		require.NoError(t, err)
 		t.Cleanup(adminSvc.WaitRechecks)
+		if o.mcp {
+			fake := mcptest.New()
+			hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fake.Handler().ServeHTTP(w, r) }))
+			t.Cleanup(hs.Close)
+			fake.Base = hs.URL
+			hs.Config.Handler = fake.Handler()
+			client := &mcpkind.Client{Store: db, Sealer: rt.Sealer(), Now: func() time.Time { return now }, AllowHTTP: true, OnLost: adminSvc.ConnectionLost}
+			mcpkind.Setup(mcpkind.Options{Client: client, PublicURL: "https://drop.example.com", AllowHTTP: true})
+			t.Cleanup(func() { mcpkind.Setup(mcpkind.Options{}) })
+			adminSvc.MCP, adminSvc.PublicURL = client, "https://drop.example.com"
+			fake.AddToken("tok-admin", "admin")
+			fake.AddToken("tok-alice", "alice")
+			adminActor := admin.Actor{Kind: obs.ActorUser, UserID: "ADMIN", Source: obs.SourceAPI}
+			cfg := func(tools ...string) admin.SourceInput {
+				raw, _ := json.Marshal(map[string]any{"url": fake.URL(), "auth": "token", "tools": tools})
+				return admin.SourceInput{Name: "company-mcp", Driver: mcpkind.Driver, Config: raw}
+			}
+			src, err := adminSvc.CreateSource(ctx, adminActor, cfg())
+			require.NoError(t, err)
+			require.NoError(t, adminSvc.ConnectWithToken(ctx, adminActor, "company-mcp", "tok-admin"))
+			_, _, err = adminSvc.UpdateSource(ctx, adminActor, src.ID, cfg("sales_by_day", "whoami"))
+			require.NoError(t, err)
+			require.NoError(t, adminSvc.ConnectWithToken(ctx, admin.Actor{Kind: obs.ActorUser, UserID: "ALICE", Source: obs.SourceAPI}, "company-mcp", "tok-alice"))
+		}
 	}
 	svc.Init()
 	t.Cleanup(svc.Wait)

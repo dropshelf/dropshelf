@@ -203,7 +203,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
                 {items.map((d) => {
                   const on = sel.has(d.slug)
                   return (
-                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'group/drow h-14 focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring data-[selected]:bg-accent-soft')}>
+                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'group/drow h-14 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring data-[selected]:bg-accent-soft')}>
                       <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
                         <Checkbox label={`Select ${d.slug}`} hideLabel checked={on} onClick={(e) => sel.toggle(d.slug, !on, e.shiftKey)} className="relative z-10" />
                       </td>

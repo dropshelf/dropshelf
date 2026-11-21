@@ -301,7 +301,8 @@ func (s *server) written(ctx context.Context, hdr http.Header, tok string, acc a
 	switch status {
 	case "failed":
 		msg, _ := final["error"].(string)
-		return toolError("the version was refused: "+msg, map[string]any{"status": http.StatusUnprocessableEntity, "title": "version refused", "detail": msg, "deploy": id}), nil, nil
+		structured := map[string]any{"status": http.StatusUnprocessableEntity, "title": "version refused", "detail": msg, "deploy": id}
+		return toolError("the version was refused: "+msg, structured), nil, nil
 	case "planned":
 		return toolError("a file this version was to copy is no longer kept; write again giving every file's content",
 			map[string]any{"status": http.StatusConflict, "title": "files needed", "deploy": id}), nil, nil

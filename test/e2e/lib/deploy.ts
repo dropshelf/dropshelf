@@ -28,21 +28,22 @@ export function online(page: Page, slug: string): Locator {
 
 /**
  * deployZip puts a zip online through the dashboard, the way a person does: the zip goes into the
- * shell's zip picker, the "Put a folder online" dialog opens with the address, which is filled and
- * checked, the optional settings are changed when asked for, and Put it online sends it. It returns
+ * shell's zip picker, the "Publish a folder" dialog opens with the address, which is filled and
+ * checked, the optional settings are changed when asked for, and Publish sends it. It returns
  * once the dashboard says the drop is live.
  */
 export async function deployZip(page: Page, opts: { slug: string; zip: Buffer; retention?: string; name?: string }) {
   await page.getByTestId('zip-input').setInputFiles({ name: 'site.zip', mimeType: 'application/zip', buffer: opts.zip })
-  const dialog = page.getByRole('dialog', { name: 'Put a folder online' })
+  const dialog = page.getByRole('dialog', { name: 'Publish a folder' })
   await dialog.getByRole('textbox', { name: 'Address' }).fill(opts.slug)
   await expect(dialog.getByText('Available', { exact: true })).toBeVisible()
-  if (opts.retention !== undefined || opts.name !== undefined) {
-    await dialog.getByRole('button', { name: 'Change' }).click()
-    if (opts.retention !== undefined) await pickRetention(dialog, opts.retention)
-    if (opts.name !== undefined) await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(opts.name)
+  if (opts.retention !== undefined) await pickRetention(dialog, opts.retention)
+  if (opts.name !== undefined) {
+    // The name sits behind its own fold, which is closed until asked for.
+    await dialog.getByRole('button', { name: /^Name and description/ }).click()
+    await dialog.getByRole('textbox', { name: 'Name', exact: true }).fill(opts.name)
   }
-  await dialog.getByRole('button', { name: 'Put it online' }).click()
+  await dialog.getByRole('button', { name: 'Publish', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(online(page, opts.slug)).toHaveCount(1, { timeout: 60_000 })
 }

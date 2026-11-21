@@ -9,6 +9,8 @@ export class DropshelfError extends Error {
     this.status = status
     this.title = problem.title || ''
     this.detail = problem.detail || ''
+    // a short, stable word for the refusal where it has one, such as blocked or bad_parameter
+    this.code = typeof problem.code === 'string' ? problem.code : ''
   }
 }
 
@@ -218,10 +220,14 @@ const assets = {
 
 // connect reads company data through a connector source an admin set up (connectors design
 // 2026-10-26 section 9). A query is called by the name it has in the drop's _dropshelf/queries.yaml;
-// the page never sends SQL. Parameters travel in the query string; undefined and null are left out.
+// the page never sends SQL, a tool's name or its arguments. Parameters travel in the query string;
+// undefined and null are left out.
 function connect(source) {
   return {
-    /** runs a named query: { columns: [{ name, type }], rows: [[...]], fetchedAt, cachedUntil, objects() } */
+    /**
+     * runs a named query. A statement answers { columns: [{ name, type }], rows: [[...]], fetchedAt,
+     * cachedUntil }; a tool call answers { result, access, fetchedAt, cachedUntil }. Both have objects().
+     */
     async run(name, params = {}, opts = {}) {
       const q = new URLSearchParams()
       for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null) q.append(k, String(v))
@@ -230,9 +236,12 @@ function connect(source) {
       const res = await call('GET', path, undefined, opts.signal)
       return {
         ...res,
-        /** rows as objects keyed by column name */
+        /** the rows as objects: keyed by column name for a statement, the result itself for a tool call that answered with rows */
         objects() {
-          return (res.rows || []).map((row) => Object.fromEntries(res.columns.map((c, i) => [c.name, row[i]])))
+          if (!('result' in res)) return (res.rows || []).map((row) => Object.fromEntries(res.columns.map((c, i) => [c.name, row[i]])))
+          const isRow = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+          if (Array.isArray(res.result) && res.result.every(isRow)) return res.result
+          throw new TypeError('this tool call did not answer with a list of objects; read result instead')
         },
       }
     },

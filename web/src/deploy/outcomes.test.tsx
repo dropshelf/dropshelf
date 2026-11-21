@@ -183,3 +183,4 @@ test('a failed deploy shows Upload failed and Details opens the reason', async (
   const outcome = await screen.findByRole('dialog', { name: 'The upload failed' })
   expect(within(outcome).getByRole('alert')).toHaveTextContent('The archive had no index.html.')
 })
+

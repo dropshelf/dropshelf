@@ -231,6 +231,50 @@ To show daily sign-ups:
 [Company data in a drop](/docs/use/company-data) explains sources, grants, parameter types and
 caching.
 
+## Read an MCP server
+
+A source can also be an MCP server an admin has added. A drop then declares the tool calls it makes,
+and each call runs with a member's own connection to the server.
+
+To list open tickets:
+
+1. Declare the call in `_dropshelf/queries.yaml`, with `tool` and `args` in place of `sql`:
+
+   ```yaml
+   queries:
+     open_tickets:
+       source: tickets
+       tool: search_tickets
+       args:
+         status: open
+         team: "{{team}}"
+       params:
+         team: { type: enum, values: [support, sales], default: support }
+   ```
+
+2. Run it from the page by name:
+
+   ```js
+   const answer = await dropshelf.connect('tickets').run('open_tickets', { team: 'sales' });
+   const tickets = answer.result;
+   ```
+
+3. Publish the drop. Each visitor's call runs with their own connection to the server.
+
+These rules hold for every call:
+
+- `tool` is one tool the source allows. `describe_source` over MCP lists them with their arguments.
+- `args` is an object, at most 64 KB as JSON. It takes no YAML anchors or aliases.
+- A `{{name}}` placeholder is filled from a declared parameter. As a whole argument, it takes any
+  type. Inside longer text, it takes an enum, a number, a boolean, a date or a timestamp.
+- `{{viewer_id}}` and `{{viewer_email}}` are filled from the signed-in visitor, as a whole argument
+  only.
+- The answer's `result` is what the tool returned, and `access` is `viewer`, or `none` on a server
+  that asks nobody to sign in.
+
+[Use an MCP server's data in a drop](/docs/use/mcp-data) explains connecting and what each visitor
+sees.
+
 ## Confirm it worked
 
 Open the drop's address while signed in. The page greets you by name. With drop data on, open the
@@ -240,6 +284,7 @@ page in two tabs and vote in one: the tally changes in both.
 
 - [In-page JavaScript API](/docs/reference/javascript-api)
 - [Company data in a drop](/docs/use/company-data)
+- [Use an MCP server's data in a drop](/docs/use/mcp-data)
 - [The dropshelf CLI](/docs/agents/cli)
 - [Turn on optional features](/docs/self-host/configure/features)
 - [Connect an agent](/docs/agents/connect)

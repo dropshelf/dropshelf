@@ -164,3 +164,11 @@ export type QueryStateName = QueryApproval['state']
 export type SourceSaved = ConnectorSource & { impact: Impact | null; recheckError?: string }
 /** QueryFilters are the Queries tab's filters, as the address and the API carry them. */
 export type QueryFilters = { state?: QueryStateName; source?: string; under?: string; drop?: string }
+/** Connection is one MCP server as a member sees it: whether they are connected, and how they sign in. */
+export type Connection = Schemas['Connection']
+/** SourceTool is one tool an MCP server offers, with what it says about itself. */
+export type SourceTool = Schemas['SourceTool']
+/** SourceMember is one member connected to an MCP server, as its Members tab lists them. */
+export type SourceMember = Schemas['SourceMember']
+/** DropAccess is the servers a drop's calls sign the member asking in to. */
+export type DropAccess = Schemas['DropAccess']

@@ -5,7 +5,8 @@ import { cn } from '../ui/cn'
 import Button from '../ui/Button'
 import DropPicture from '../ui/DropPicture'
 import { framable, stageUrl } from './stageAddress'
-import Toolbar, { type ToolbarPin } from './Toolbar'
+import DataSources from './DataSources'
+import Toolbar, { tool, type ToolbarPin } from './Toolbar'
 
 export type Width = 'desktop' | 'tablet' | 'phone'
 
@@ -26,7 +27,11 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * edge with Pin a comment and the widths; while a spot is being picked it says how to pick and how
  * to stop (design 2026-10-24 section 16). A drop with no frame has no toolbar.
  */
-export default function Stage({ drop, width, onWidth, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, pin, at }: {
+export default function Stage({ drop, width, onWidth, preview, onBackToLive, reload = 0, frameRef, onFrameLoad, pin, at, dataOn = false, onDataChanged = () => {} }: {
+  /** dataOn says the instance has connectors, so the toolbar may list the servers the drop's data comes from. */
+  dataOn?: boolean
+  /** onDataChanged loads the page again, once something in the Data item changed what it loads. */
+  onDataChanged?: () => void
   drop: Drop
   /** reload is a count the header's Reload bumps; each new value loads the page again. */
   reload?: number
@@ -65,11 +70,11 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
             through to the page; only the toolbar itself takes them. */}
         {frame && (
           <div className="pointer-events-none absolute inset-x-0 bottom-7 z-10 flex justify-center px-3">
-            <Toolbar width={width} onWidth={onWidth} pin={pin} />
+            <Toolbar width={width} onWidth={onWidth} pin={pin} data={dataOn ? <DataSources slug={drop.slug} toolClass={tool} onChanged={onDataChanged} /> : undefined} />
           </div>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto p-4">
-          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm', widths[width])}>
+          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm transition-[width] duration-300 ease-out motion-reduce:transition-none', widths[width])}>
             {frame ? (
               <>
                 {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-card" />}

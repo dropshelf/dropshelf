@@ -39,23 +39,9 @@ func ParseArgs(p Prepared, q url.Values, now time.Time) ([]any, error) {
 			return nil, &ParamError{Name: k, Msg: "is given more than once"}
 		}
 	}
-	values := map[string]any{}
-	for _, d := range p.Params {
-		raw, given := q[d.Name]
-		var text string
-		switch {
-		case given:
-			text = raw[0]
-		case d.Default != nil:
-			text = *d.Default
-		default:
-			return nil, &ParamError{Name: d.Name, Msg: "is required"}
-		}
-		v, err := parseValue(d, text, now)
-		if err != nil {
-			return nil, err
-		}
-		values[d.Name] = v
+	values, err := paramValues(p.Params, q, now)
+	if err != nil {
+		return nil, err
 	}
 	args := make([]any, len(p.Binds))
 	for i, name := range p.Binds {
@@ -136,3 +122,57 @@ func FillViewer(p Prepared, args []any, v Viewer, style BindStyle) []any {
 	}
 	return out
 }
+
+// ParseValues reads a request's query string against declared parameters and returns each one's
+// value by name, defaults filled in. A parameter that is not declared, one in the visitor's
+// namespace, or a key given twice is a *ParamError, as in ParseArgs.
+func ParseValues(params []Param, q url.Values, now time.Time) (map[string]any, error) {
+	byName := map[string]bool{}
+	for _, d := range params {
+		byName[d.Name] = true
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if isViewerParam(k) {
+			return nil, &ParamError{Name: k, Msg: "is filled by dropshelf from the visitor and cannot be passed"}
+		}
+		if !byName[k] {
+			return nil, &ParamError{Name: k, Msg: "is not a parameter of this query"}
+		}
+		if len(q[k]) > 1 {
+			return nil, &ParamError{Name: k, Msg: "is given more than once"}
+		}
+	}
+	return paramValues(params, q, now)
+}
+
+// paramValues is each declared parameter's value: the request's, else its default, else an error.
+func paramValues(params []Param, q url.Values, now time.Time) (map[string]any, error) {
+	values := map[string]any{}
+	for _, d := range params {
+		raw, given := q[d.Name]
+		var text string
+		switch {
+		case given:
+			text = raw[0]
+		case d.Default != nil:
+			text = *d.Default
+		default:
+			return nil, &ParamError{Name: d.Name, Msg: "is required"}
+		}
+		v, err := parseValue(d, text, now)
+		if err != nil {
+			return nil, err
+		}
+		values[d.Name] = v
+	}
+	return values, nil
+}
+
+// ViewerValue is one visitor parameter's value: a string, or a list of strings for a list
+// parameter. A name nothing fills is nil.
+func ViewerValue(name string, v Viewer) any { return viewerValue(name, v, BindNumbered) }

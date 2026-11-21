@@ -31,6 +31,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/connector"
 
 	// The connector drivers register themselves (connectors design 2026-10-26 section 12).
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	_ "github.com/dropshelf/dropshelf/internal/connector/postgres"
 	_ "github.com/dropshelf/dropshelf/internal/connector/snowflake"
 	"github.com/dropshelf/dropshelf/internal/deploy"
@@ -473,6 +474,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// connectors channel.
 	var connectors *connector.Runtime
 	var connURL, connChan string
+	var mcpClient *mcpkind.Client
 	if cfg.Connectors.Enabled {
 		pg, ok := st.(*postgres.DB)
 		if !ok {
@@ -486,6 +488,9 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 			_ = st.Close()
 			return nil, err
 		}
+		// Sources that are MCP servers: members' own connections, and the calls made on them.
+		mcpClient = &mcpkind.Client{Store: st, Sealer: connectors.Sealer(), Now: now, AllowHTTP: cfg.Connectors.MCP.AllowHTTP}
+		mcpkind.Setup(mcpkind.Options{Client: mcpClient, PublicURL: cfg.Server.PublicBaseURL, AllowHTTP: cfg.Connectors.MCP.AllowHTTP})
 		connURL, connChan = pg.URL(), pg.ConnectorsChannel()
 		svc.Queries = ConnectorChecker(st, connectors)
 		plat.Connectors = connectors
@@ -499,6 +504,11 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	instance := api.InstanceFromConfig(cfg, version.Version)
 	adminSvc := &admin.Service{Store: st, Deploys: svc, Log: log.With("component", "admin"), Now: now,
 		Connectors: connectors, ConnectorDefaults: cfg.Connectors.Defaults, Rechecks: &admin.Rechecks{}}
+	if mcpClient != nil {
+		adminSvc.MCP, adminSvc.PublicURL = mcpClient, cfg.Server.PublicBaseURL
+		// A run that finds a member's connection refused forgets what it was known to offer.
+		mcpClient.OnLost = adminSvc.ConnectionLost
+	}
 	if connectors != nil {
 		// A version that starts or stops serving re-checks what its drop's queries run under.
 		svc.OnServingChange, rp.OnServingChange = adminSvc.RecheckDrop, adminSvc.RecheckDrop

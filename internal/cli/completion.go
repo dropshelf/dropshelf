@@ -22,10 +22,11 @@ func init() {
 // subcommands are the commands that dispatch on a subcommand, and those subcommands. A test runs
 // every one of them, so a name here that the command does not know fails the build.
 var subcommands = map[string][]string{
-	"db":       {"find", "get", "put", "export", "import", "rm", "wipe", "share"},
-	"assets":   {"get", "pull", "rm"},
-	"skills":   {"status", "install", "upgrade", "show", "remove"},
-	"comments": {"add", "reply", "resolve"},
+	"db":          {"find", "get", "put", "export", "import", "rm", "wipe", "share"},
+	"assets":      {"get", "pull", "rm"},
+	"skills":      {"status", "install", "upgrade", "show", "remove"},
+	"comments":    {"add", "reply", "resolve"},
+	"connections": {"connect", "disconnect"},
 }
 
 var shells = []string{"bash", "zsh", "fish", "powershell"}

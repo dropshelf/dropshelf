@@ -1,4 +1,4 @@
-import { Info, Key, LogOut, Monitor, Moon, MoreVertical, Shield, Sun, User as UserIcon } from 'lucide-react'
+import { Info, LogOut, Monitor, Moon, MoreVertical, Plug, Shield, Sun, User as UserIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { Instance, User } from '../../api/types'
@@ -71,9 +71,9 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
             </Link>
           </Menu.Item>
           <Menu.Item asChild>
-            <Link to="/tokens">
-              <Key aria-hidden="true" className="size-4" />
-              Tokens
+            <Link to="/connections">
+              <Plug aria-hidden="true" className="size-4" />
+              Connections
             </Link>
           </Menu.Item>
           {me.admin && (

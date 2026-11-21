@@ -109,6 +109,10 @@
       "description": "The settings a new source starts with. An admin changes them per source, never above 100,000 rows, `50MB`, a `5m` timeout or 32 connections."
     },
     {
+      "key": "connectors.mcp",
+      "description": "Sources that are MCP servers."
+    },
+    {
       "key": "cache",
       "description": "The drop host's object cache on disk and its manifest cache in memory."
     },
@@ -888,6 +892,13 @@
       "type": "size",
       "default": "5MB",
       "description": "The largest answer one query may return, at most `50MB`."
+    },
+    {
+      "key": "connectors.mcp.allowHTTP",
+      "env": "DROPSHELF_CONNECTORS_MCP_ALLOW_HTTP",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether an admin may connect an MCP server at an `http://` address. Off, a source's address must be `https://`. Turn it on only for servers inside your own network that are served without TLS: members' tokens are sent to the address as they are."
     },
     {
       "key": "cache.dir",

@@ -178,7 +178,7 @@ func TestSourceListCarriesUsage(t *testing.T) {
 	sourceID, _ := connectorDrop(t, f, "alice@example.com", store.QueryPending)
 	src, err := f.st.Connectors().GetSource(context.Background(), sourceID)
 	require.NoError(t, err)
-	want := map[string]any{"grants": float64(1), "drops": float64(1), "waiting": float64(1), "errorsDay": float64(0),
+	want := map[string]any{"grants": float64(1), "drops": float64(1), "waiting": float64(1), "blocked": float64(0), "errorsDay": float64(0),
 		"grantQueries": []any{map[string]any{"id": src.Grants[0].ID, "kind": "email", "value": "alice@example.com", "queries": float64(1)}}}
 	rr, out := f.do(t, call{method: "GET", path: "/api/v1/admin/connectors", user: "admin"})
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())

@@ -14,6 +14,10 @@ type problem struct {
 	Title  string `json:"title"`
 	Status int    `json:"status"`
 	Detail string `json:"detail"`
+	// Code names a refusal the caller acts on by more than reading it, and ConnectURL is where to
+	// connect when that is what it asks.
+	Code       string `json:"code,omitempty"`
+	ConnectURL string `json:"connectUrl,omitempty"`
 }
 
 func decode(res *http.Response, v any) error { return json.NewDecoder(res.Body).Decode(v) }
@@ -38,6 +42,12 @@ func (s *server) fail(ctx context.Context, hdr http.Header, tok string, res *htt
 		p = problem{Title: fmt.Sprintf("%d %s", res.StatusCode, http.StatusText(res.StatusCode)), Detail: p.Detail}
 	}
 	structured := map[string]any{"status": res.StatusCode, "title": p.Title, "detail": p.Detail}
+	if p.Code != "" {
+		structured["code"] = p.Code
+	}
+	if p.ConnectURL != "" {
+		structured["connectUrl"] = p.ConnectURL
+	}
 	msg := p.Title
 	if p.Detail != "" {
 		msg += ": " + p.Detail

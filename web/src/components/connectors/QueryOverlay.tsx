@@ -5,7 +5,7 @@ import { detailOf } from '../../api/client'
 import { useDecideQuery, useQueryNote, useRecheck } from '../../api/connectors'
 import type { ConnectorSource, QueryApproval } from '../../api/types'
 import { relative } from '../../lib/expiry'
-import { NOTE_MAX, bindingSentence, listWords, noteLength, plural, queryKey, refKey, shortMs, whoName } from '../../lib/connectors'
+import { NOTE_MAX, bindingSentence, listWords, noteLength, plural, queryKey, refKey, runsWith, shortMs, sourcePath, whoName } from '../../lib/connectors'
 import { policyUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import CopyButton from '../ui/CopyButton'
@@ -157,8 +157,8 @@ export default function QueryOverlay({
   })()
   const firstGrant = q.boundTo.find((r) => r.kind !== 'role')
   const grantLink = firstGrant && grantOf(firstGrant)
-    ? { to: `/admin/connectors/grants?${new URLSearchParams({ source: q.source.name, open: `${q.source.name}/${refKey(firstGrant)}` })}`, text: `Edit the grant of ${whoName(firstGrant)}` }
-    : { to: `/admin/connectors/grants?${new URLSearchParams({ source: q.source.name })}`, text: `See the grants on ${q.source.name}` }
+    ? { to: `${sourcePath(q.source.name, 'grants')}?${new URLSearchParams({ open: `${q.source.name}/${refKey(firstGrant)}` })}`, text: `Edit the grant of ${whoName(firstGrant)}` }
+    : { to: sourcePath(q.source.name, 'grants'), text: `See the grants on ${q.source.name}` }
   const st = q.stats7d
 
   return (
@@ -332,7 +332,15 @@ export default function QueryOverlay({
           )}
         </section>
 
-        <section className="space-y-2">
+        {q.tool && (
+          <section className="space-y-1">
+            <h3 className="text-sm font-semibold">Tool</h3>
+            <p className="text-sm">
+              Calls <code className="font-mono">{q.tool}</code> on the MCP server {q.source.name}.
+            </p>
+          </section>
+        )}
+        <section className="space-y-2" hidden={!!q.tool}>
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">SQL</h3>
             <CopyButton text={q.sql} label="Copy" />
@@ -369,10 +377,17 @@ export default function QueryOverlay({
         </section>
 
         <section className="space-y-1 text-sm">
-          <p>
-            <span className="text-muted-foreground">Runs under: </span>
-            {bindingSentence(q.boundTo)}
-          </p>
+          {q.tool ? (
+            <p>
+              <span className="text-muted-foreground">Runs with: </span>
+              {runsWith(source).sentence}
+            </p>
+          ) : (
+            <p>
+              <span className="text-muted-foreground">Runs under: </span>
+              {bindingSentence(q.boundTo)}
+            </p>
+          )}
           {q.deployedBy && (
             <p>
               <span className="text-muted-foreground">Deployed by: </span>

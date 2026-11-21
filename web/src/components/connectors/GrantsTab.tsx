@@ -7,7 +7,7 @@ import { grantKindUI, policyUI } from '../../lib/extend'
 import { Slot } from '../Slot'
 import { useAdminUsers } from '../../api/queries'
 import type { GrantRef, SourceGrant } from '../../api/types'
-import { grantName, parseRef, plural, refKey, rowKeys, sameRef, scopeWords, sortGrants } from '../../lib/connectors'
+import { grantName, parseRef, plural, refKey, rowKeys, sameRef, scopeWords, sortGrants, sourcePath } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { Select } from '../ui/Input'
 import Overlay from '../ui/Overlay'
@@ -25,25 +25,31 @@ const th = 'whitespace-nowrap px-3 py-2 font-medium'
 type Row = { source: string; grant: SourceGrant; queries: number }
 
 /**
- * GrantsTab is every grant on every source in one table (design connectors.md, Grants): who may use
- * what, what each may read, their rules and how many queries run under them. Filters live in the
- * address, so a source's grant count and its overlay can lead here; &new opens the grant overlay to
- * add one and &open=source/kind:value opens one.
+ * GrantsTab is the grants in one table: who may use what, what each may read, their rules and how
+ * many queries run under them. On a database's page (fixed) it is that database's grants, with no
+ * Source column and no filters. Without it, it is All grants: every grant of every database,
+ * filtered by source and by person in the address. ?new opens the grant overlay to add one and
+ * ?open=source/kind:value opens one, over whichever page this is.
  */
-export default function GrantsTab() {
-  const sources = useSources()
+export default function GrantsTab({ fixed }: { fixed?: string }) {
+  const every = useSources()
+  // Grants are for databases. An MCP server signs each member in and decides what they see itself,
+  // so it takes none and is not offered here.
+  const sources = { ...every, data: every.data?.filter((x) => x.kind !== 'mcp') }
   const users = useAdminUsers()
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
   const location = useLocation()
-  const saved = (location.state as { saved?: Saved } | null)?.saved
+  const { saved, added } = (location.state as { saved?: Saved; added?: string } | null) ?? {}
+  // Right after a database is added the next step is one key away: Add grant takes the focus, once.
+  const led = useRef(false)
   const [ringKey, setRingKey] = useState<string | null>(saved?.ring ? `${saved.source}/${refKey(saved.ring)}` : null)
   // Where the focus returns when a grant window closes: the saved row, else the row or button that opened it.
   const backTo = useRef<string | null>(null)
   const people = useMemo(() => peopleOf(users.data?.items), [users.data])
 
-  const source = params.get('source') ?? ''
-  const who = params.get('who') ?? ''
+  const source = fixed ?? params.get('source') ?? ''
+  const who = fixed ? '' : (params.get('who') ?? '')
   const opening = params.get('open')
   const adding = params.has('new')
 
@@ -61,7 +67,7 @@ export default function GrantsTab() {
     [sources.data],
   )
   const rows = all.filter((r) => (!source || r.source === source) && (!who || refKey(r.grant) === who))
-  const filtered = !!(source || who)
+  const filtered = !fixed && !!(source || who)
   const grantees = sortGrants(
     all
       .filter((r) => !source || r.source === source)
@@ -112,8 +118,9 @@ export default function GrantsTab() {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex items-center gap-2 text-sm">
+      <div className="flex flex-wrap items-center gap-3">
+        {fixed && <p className="text-sm text-muted-foreground">{sources.data ? plural(rows.length, 'grant') : ''}</p>}
+        {!fixed && <label className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Source</span>
           <Select aria-label="Source" className="h-8" value={source} onChange={(e) => setFilter('source', e.target.value)}>
             <option value="">Any</option>
@@ -123,8 +130,8 @@ export default function GrantsTab() {
               </option>
             ))}
           </Select>
-        </label>
-        <label className="flex items-center gap-2 text-sm">
+        </label>}
+        {!fixed && <label className="flex items-center gap-2 text-sm">
           <span className="text-muted-foreground">Who</span>
           <Select aria-label="Who" className="h-8" value={who} onChange={(e) => setFilter('who', e.target.value)}>
             <option value="">Any</option>
@@ -134,8 +141,8 @@ export default function GrantsTab() {
               </option>
             ))}
           </Select>
-        </label>
-        {!noSources && all.length > 0 && (
+        </label>}
+        {!noSources && (fixed ? rows.length > 0 : all.length > 0) && (
           <Button data-add-grant="" className="ml-auto" onClick={() => {
             backTo.current = null
             openWindow({ new: '' })
@@ -145,21 +152,39 @@ export default function GrantsTab() {
           </Button>
         )}
       </div>
-      <p className="text-sm text-muted-foreground">{sources.data ? (filtered ? `${plural(rows.length, 'grant')} ${rows.length === 1 ? 'matches' : 'match'}` : plural(all.length, 'grant')) : ''}</p>
-      <Slot name="grants.notice" kinds={[...new Set(all.map((r) => r.grant.kind))]} />
-      {saved && <SavedNotice key={location.key} saved={saved} />}
+      {!fixed && <p className="text-sm text-muted-foreground">{sources.data ? (filtered ? `${plural(rows.length, 'grant')} ${rows.length === 1 ? 'matches' : 'match'}` : plural(all.length, 'grant')) : ''}</p>}
+      <Slot name="grants.notice" kinds={[...new Set((fixed ? rows : all).map((r) => r.grant.kind))]} />
+      {saved && <SavedNotice key={location.key} saved={saved} onPage={!!fixed} />}
       {sources.isPending && <SkeletonRows label="Loading grants" rows={5} />}
       {sources.isError && <LoadFailed what="The grants could not be loaded." detail={detailOf(sources.error)} onRetry={() => void sources.refetch()} />}
       {noSources && (
         <EmptyState
           icon={<Database aria-hidden="true" />}
-          title="No sources yet"
-          help="A grant is given on a source. Add a source first."
-          action={<Button onClick={() => navigate('/admin/connectors/new')}>Add source</Button>}
+          title="No databases yet"
+          help="A grant is given on a database."
+          action={<Button onClick={() => navigate('/admin/connectors/new')}>Add database</Button>}
         />
       )}
       {sources.data && !noSources && rows.length === 0 && (
-        source && !who && all.every((r) => r.source !== source) ? (
+        fixed ? (
+          <EmptyState
+            icon={<Users aria-hidden="true" />}
+            title="Admins only until you add a grant"
+            action={
+              <Button
+                data-add-grant=""
+                ref={(el) => {
+                  if (!el || !added || led.current) return
+                  led.current = true
+                  el.focus()
+                }}
+                onClick={() => openWindow({ new: '' })}
+              >
+                Add grant
+              </Button>
+            }
+          />
+        ) : source && !who && all.every((r) => r.source !== source) ? (
           <EmptyState
             icon={<Users aria-hidden="true" />}
             title={`${source} has no grants yet`}
@@ -170,7 +195,7 @@ export default function GrantsTab() {
           <EmptyState
             icon={<Users aria-hidden="true" />}
             title="No grants yet"
-            help="Only admins can use your sources until you add a grant. A grant says who may use a source, what they may read and how their queries are approved."
+            help="Only admins can use your databases until you add a grant."
             action={<Button onClick={() => openWindow({ new: '' })}>Add grant</Button>}
           />
         ) : (
@@ -182,7 +207,7 @@ export default function GrantsTab() {
           <table aria-label="Grants" className={cn(fold.table, 'min-w-3xl')}>
             <thead className={fold.thead}>
               <tr>
-                <th scope="col" className={th}>Source</th>
+                {!fixed && <th scope="col" className={th}>Source</th>}
                 <th scope="col" className={th}>Who</th>
                 <th scope="col" className={th}>What they may read</th>
                 <th scope="col" className={th}>Rules</th>
@@ -197,7 +222,7 @@ export default function GrantsTab() {
                 const ringed = ringKey === key
                 return (
                   <tr key={key} className={cn(fold.row, ringed && 'outline-2 -outline-offset-2 outline-ring')}>
-                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{r.source}</td>
+                    {!fixed && <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{r.source}</td>}
                     <td className={cn('px-3 py-1.5 @max-[720px]:order-first', fold.main)}>
                       <div className="flex items-center gap-2">
                         <GranteePicture r={r.grant} people={people} />
@@ -234,7 +259,7 @@ export default function GrantsTab() {
                     <td className={cn('px-3 py-1.5 text-right text-sm tabular-nums', fold.end)}>
                       {r.queries > 0 ? (
                         <Link
-                          to={`/admin/connectors/queries?source=${encodeURIComponent(r.source)}&under=${encodeURIComponent(refKey(r.grant))}`}
+                          to={fixed ? `${sourcePath(r.source, 'queries')}?under=${encodeURIComponent(refKey(r.grant))}` : `/admin/connectors/queries?source=${encodeURIComponent(r.source)}&under=${encodeURIComponent(refKey(r.grant))}`}
                           aria-label={`${plural(r.queries, 'query', 'queries')} run under ${nm}`}
                           className="relative z-10 underline-offset-2 hover:underline focus-ring"
                         >
@@ -267,6 +292,7 @@ export default function GrantsTab() {
           key={opening ?? `new:${source}`}
           sources={sources.data}
           sourceName={openRef?.source ?? (source || undefined)}
+          fixed={!!fixed}
           open={openRef?.ref}
           users={users.data?.items ?? []}
           people={people}
@@ -303,7 +329,7 @@ export function NoteMark({ name, note, onOpen }: { name: string; note: string; o
  * blocked queries as a link to them, what runs again, and for an old or missing catalog a warning
  * with Check again. A re-check that could not run is an alert that takes the focus.
  */
-function SavedNotice({ saved }: { saved: Saved }) {
+function SavedNotice({ saved, onPage }: { saved: Saved; onPage: boolean }) {
   const recheck = useRecheck()
   const [checked, setChecked] = useState<string | null>(null)
   const alertRef = useRef<HTMLDivElement>(null)
@@ -352,7 +378,7 @@ function SavedNotice({ saved }: { saved: Saved }) {
       {blocked > 0 && (
         <>
           {' '}
-          <Link to={`/admin/connectors/queries?${new URLSearchParams({ state: 'blocked', source: saved.source })}`} className="text-brand underline underline-offset-2 focus-ring">
+          <Link to={onPage ? `${sourcePath(saved.source, 'queries')}?state=blocked` : `/admin/connectors/queries?${new URLSearchParams({ state: 'blocked', source: saved.source })}`} className="text-brand underline underline-offset-2 focus-ring">
             {`${plural(blocked, 'query', 'queries')} ${blocked === 1 ? 'was' : 'were'} blocked`}
           </Link>
           {i?.restored ? ` and ${i.restored} ${i.restored === 1 ? 'runs' : 'run'} again.` : '.'}

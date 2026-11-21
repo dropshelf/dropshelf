@@ -20,7 +20,9 @@ type Kind interface {
 	// Owns reports whether a source with this driver name is of this kind.
 	Owns(driver string) bool
 	// ValidateSource checks a source's driver and config before it is saved.
-	ValidateSource(driver string, cfg json.RawMessage) error
+	// stored is the config the source carries now, nil for a new one: a rule this build does not
+	// have may stay on the source that already has it.
+	ValidateSource(driver string, cfg, stored json.RawMessage) error
 	// ValidateSecret checks a credential typed for a source.
 	ValidateSecret(driver string, secret []byte) error
 	// SecretRequired is whether a new source of this kind needs a credential.
@@ -33,8 +35,6 @@ type Kind interface {
 	Holds(q store.DropQuery, src *store.ConnectorSource) bool
 	// RestrictedOnly is whether q may only serve a restricted or private drop.
 	RestrictedOnly(q store.DropQuery, src *store.ConnectorSource) bool
-	// OnRecord runs in the deploy's transaction for each query it records.
-	OnRecord(ctx context.Context, tx store.Store, r Recorded) error
 	// Args turns a request's values into a run's arguments, the visitor's values filled in. A value
 	// the query's parameters do not admit is a *ParamError.
 	Args(q *store.DropQuery, src *store.ConnectorSource, values url.Values, v Viewer, now time.Time) ([]any, error)
@@ -51,21 +51,6 @@ type CheckInput struct {
 	Visibility string
 	Def        QueryDef
 	Source     *store.ConnectorSource
-	Options    CheckOptions
-}
-
-// CheckOptions are what the writer said about the version.
-type CheckOptions struct {
-	// ShareAccess is the writer's word that the version's queries may run with their access.
-	ShareAccess bool
-}
-
-// Recorded is one query a deploy records.
-type Recorded struct {
-	DropID, DeployID, By string
-	Query                store.DropQuery
-	Source               *store.ConnectorSource
-	Now                  time.Time
 }
 
 // kinds is filled from init and only read after, so it takes no lock.
@@ -123,3 +108,37 @@ func SourceDrivers() []string {
 }
 
 func init() { RegisterKind(sqlKind{}) }
+
+// OwnAccessKind is a kind whose queries a visitor may run on their own connection to the source.
+type OwnAccessKind interface {
+	// OwnAccessAllowed is whether q may run at all on a visitor's own connection: what the source
+	// itself forbids, it forbids for everyone.
+	OwnAccessAllowed(q *store.DropQuery, src *store.ConnectorSource) bool
+}
+
+// OwnAccessAllowed reports whether src's kind lets a visitor run q on their own connection.
+func OwnAccessAllowed(q *store.DropQuery, src *store.ConnectorSource) bool {
+	k, err := KindOf(src)
+	if err != nil {
+		return false
+	}
+	own, ok := k.(OwnAccessKind)
+	return ok && own.OwnAccessAllowed(q, src)
+}
+
+// NoSignIn is a kind some of whose sources ask nobody to sign in.
+type NoSignIn interface {
+	// NoSignIn is whether src asks nobody to sign in: its queries run with no credential and are
+	// bound to no one.
+	NoSignIn(src *store.ConnectorSource) bool
+}
+
+// SourceNeedsNoSignIn reports whether src asks nobody to sign in.
+func SourceNeedsNoSignIn(src *store.ConnectorSource) bool {
+	k, err := KindOf(src)
+	if err != nil {
+		return false
+	}
+	n, ok := k.(NoSignIn)
+	return ok && n.NoSignIn(src)
+}

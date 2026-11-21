@@ -43,6 +43,9 @@ export type SlotProps = {
   'admin.user.actions': { user: AdminUser; fallbackFocus: RefObject<HTMLElement | null> }
   'admin.drop.actions': { slug: string; fallbackFocus: RefObject<HTMLElement | null> }
   'grants.notice': { kinds: string[] }
+  'source.mcp.rules': { access: string; onAccess: (v: string) => void }
+  'viewer.data.access': { slug: string; onChanged: () => void }
+  'drop.data.sources': { slug: string }
   'grant.picker.notice': Record<string, never>
 }
 

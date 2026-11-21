@@ -6,7 +6,7 @@ import { useBulkConnectors, useDecideQuery, useQueryApprovals, useSources } from
 import { BatchStopped, useMe } from '../../api/queries'
 import type { GrantRef, QueryApproval, QueryFilters, QueryStateName } from '../../api/types'
 import { relative } from '../../lib/expiry'
-import { bindingCell, bindingSentence, plural, queryKey, refKey, rowKeys, shortMs, sortGrants } from '../../lib/connectors'
+import { bindingCell, bindingSentence, kindWord, plural, queryKey, refKey, rowKeys, runsWith, sortGrants } from '../../lib/connectors'
 import { grantKindUI } from '../../lib/extend'
 import Button from '../ui/Button'
 import Checkbox from '../ui/Checkbox'
@@ -17,7 +17,7 @@ import { fold } from '../admin/fold'
 import { useSelection } from '../admin/useSelection'
 import { barAction, stoppedSentence } from '../admin/words'
 import { cn } from '../ui/cn'
-import { EmptyState, LoadFailed, SkeletonRows } from './bits'
+import { EmptyState, KindTile, LoadFailed, SkeletonRows } from './bits'
 import { NoteMark } from './GrantsTab'
 import QueryOverlay from './QueryOverlay'
 import StateChip from './StateChip'
@@ -39,24 +39,26 @@ function order(a: QueryApproval, b: QueryApproval): number {
 }
 
 /**
- * QueriesTab is every query of every drop (design connectors.md, Queries): its state, what it runs
- * under and its last seven days, waiting ones first with Approve and Deny at hand. Every filter is in
- * the address; &open=drop/source/hash opens a query's overlay. A source is named in the address and
- * sent to the server by id.
+ * QueriesTab is every query of every drop, across sources: its source with the kind's icon and word,
+ * its state, what it runs under and its last seven days, waiting ones first with Approve and Deny at
+ * hand. A query that calls an MCP server names its tool, and that it runs with each visitor's own
+ * access. On a source's page (fixed) it is that source's queries, with no Source column or filter.
+ * Every filter is in the address; &open=drop/source/hash opens a query's overlay. A source is named
+ * in the address and sent to the server by id.
  *
  * Queries can be selected for the decisions their routes take one at a time (design
  * components/connectors.md, Selection): Approve, for the waiting ones among them, as each waiting
  * row offers it, and Deny… with one optional reason for those not denied yet. A blocked query is
  * never approved: the server refuses it.
  */
-export default function QueriesTab() {
+export default function QueriesTab({ fixed }: { fixed?: string }) {
   const sources = useSources()
   const [params, setParams] = useSearchParams()
   const decide = useDecideQuery()
   const bulk = useBulkConnectors()
   const [denyingMany, setDenyingMany] = useState<QueryApproval[] | null>(null)
   const [notice, setNotice] = useState<{ text: string; alert?: boolean } | null>(null)
-  const sourceName = params.get('source') ?? ''
+  const sourceName = fixed ?? params.get('source') ?? ''
   const source = sources.data?.find((s) => s.name === sourceName)
   const filters: QueryFilters = {
     state: (params.get('state') as QueryStateName | null) ?? undefined,
@@ -90,8 +92,15 @@ export default function QueriesTab() {
       return [fresh.has(k) ? q : { ...q, ...decided[k] }]
     })
   }, [now, list.data, decided])
-  const filtered = !!(filters.state || sourceName || filters.under || filters.drop)
-  const waiting = (sources.data ?? []).reduce((n, s) => n + (s.usage?.waiting ?? 0), 0)
+  const filtered = !!(filters.state || (!fixed && sourceName) || filters.under || filters.drop)
+  const counted = (sources.data ?? []).filter((s) => !fixed || s.name === fixed)
+  const counts: Partial<Record<QueryStateName, number>> = {
+    pending: counted.reduce((n, s) => n + (s.usage?.waiting ?? 0), 0),
+    blocked: counted.reduce((n, s) => n + (s.usage?.blocked ?? 0), 0),
+  }
+  const kindOf = (q: QueryApproval) => sources.data?.find((s) => s.id === q.source.id)?.kind ?? (q.tool ? 'mcp' : 'sql')
+  // Grants are a database's: an MCP server's own page has nothing to run under.
+  const noGrants = !!fixed && source?.kind === 'mcp'
 
   const bindings = useMemo(() => {
     if (source) return [...sortGrants(source.grants).map((g) => ({ kind: g.kind, value: g.value }) as GrantRef), { kind: 'role' } as GrantRef]
@@ -159,29 +168,31 @@ export default function QueriesTab() {
           {states.map((s) => {
             const on = (filters.state ?? '') === s.value
             return (
-              <label key={s.word} className={cn('inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm focus-within:outline-2 focus-within:outline-ring', on ? 'border-accent-line bg-accent-soft font-semibold text-brand-strong' : 'border-input')}>
+              <label key={s.word} className={cn('inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring', on ? 'border-accent-line bg-accent-soft font-semibold text-brand-strong' : 'border-input')}>
                 <input type="radio" name="query-state" aria-label={s.word} className="sr-only" checked={on} onChange={() => setFilter('state', s.value)} />
                 {s.word}
-                {s.value === 'pending' && waiting > 0 && <span className="font-mono text-[11px] tabular-nums">{waiting}</span>}
+                {s.value && !!counts[s.value] && <span className="font-mono text-[11px] tabular-nums">{counts[s.value]}</span>}
               </label>
             )
           })}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Select aria-label="Source" className="h-8" value={sourceName} onChange={(e) => setFilter('source', e.target.value)}>
-            <option value="">Source: Any</option>
-            {(sources.data ?? []).map((s) => (
-              <option key={s.id} value={s.name}>{`Source: ${s.name}`}</option>
-            ))}
-          </Select>
-          <Select aria-label="Runs under" className="h-8" value={filters.under ?? ''} onChange={(e) => setFilter('under', e.target.value)}>
+          {!fixed && (
+            <Select aria-label="Source" className="h-8" value={sourceName} onChange={(e) => setFilter('source', e.target.value)}>
+              <option value="">Source: Any</option>
+              {(sources.data ?? []).map((s) => (
+                <option key={s.id} value={s.name}>{`Source: ${s.name}`}</option>
+              ))}
+            </Select>
+          )}
+          {!noGrants && <Select aria-label="Runs under" className="h-8" value={filters.under ?? ''} onChange={(e) => setFilter('under', e.target.value)}>
             <option value="">Runs under: Any</option>
             {bindings.map((r) => (
               <option key={refKey(r)} value={refKey(r)}>
                 {`Runs under: ${r.kind === 'role' ? 'Role' : r.kind === 'email' ? r.value : grantKindUI(r.kind).short(r.value ?? '')}`}
               </option>
             ))}
-          </Select>
+          </Select>}
           <Input aria-label="Filter by drop" placeholder="Filter by drop" className="h-8 w-[220px]" value={params.get('drop') ?? ''} onChange={(e) => setFilter('drop', e.target.value)} />
         </div>
       </div>
@@ -195,27 +206,23 @@ export default function QueriesTab() {
         (filtered ? (
           <EmptyState icon={<Filter aria-hidden="true" />} title="No queries match these filters" action={<Button variant="outline" onClick={() => setParams(new URLSearchParams())}>Clear filters</Button>} />
         ) : (
-          <EmptyState icon={<Database aria-hidden="true" />} title="No queries yet" help="Queries appear here once a drop that reads a source is deployed." />
+          <EmptyState icon={<Database aria-hidden="true" />} title="No queries yet" help="They appear once a drop that reads a source is deployed." />
         ))}
       {items.length > 0 && (
         <div className={fold.wrap}>
-          <table aria-label="Queries" className={cn(fold.table, 'min-w-[1400px]')}>
+          <table aria-label="Queries" className={cn(fold.table, 'min-w-4xl')}>
             <thead className={fold.thead}>
               <tr>
                 <th scope="col" className="w-10 py-2 pr-0 pl-3">
                   <Checkbox label="Select all shown" hideLabel checked={sel.all} onCheckedChange={(on) => sel.setAll(on === true)} />
                 </th>
-                <th scope="col" className={th}>Drop</th>
-                <th scope="col" className={th}>Source</th>
                 <th scope="col" className={th}>Query</th>
+                {!fixed && <th scope="col" className={th}>Source</th>}
                 <th scope="col" className={th}>State</th>
                 <th scope="col" className={th}>Runs under</th>
                 <th scope="col" className={`${th} text-right`}>Runs, 7 d</th>
                 <th scope="col" className={`${th} text-right`}>Errors, 7 d</th>
-                <th scope="col" className={`${th} text-right`}>Average</th>
-                <th scope="col" className={`${th} text-right`}>Slowest</th>
                 <th scope="col" className={th}>Last run</th>
-                <th scope="col" className={th}>Deployed by</th>
                 <th scope="col" className={th}>
                   <span className="sr-only">Actions</span>
                 </th>
@@ -225,14 +232,16 @@ export default function QueriesTab() {
               {items.map((q) => {
                 const st = q.stats7d
                 const k = queryKey(q)
-                const line2 = q.state === 'blocked' || q.state === 'denied' ? q.reason : ''
+                const why = q.state === 'blocked' || q.state === 'denied' ? q.reason : ''
+                const kind = kindOf(q)
+                const role = q.boundTo.some((r) => r.kind === 'role')
+                const access = q.tool ? runsWith(sources.data?.find((s) => s.id === q.source.id)) : null
+                const under = access ? `Runs with ${access.sentence}` : role ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`
                 return (
                   <tr key={k} data-selected={sel.has(k) || undefined} className={cn(fold.row, fold.selectable, 'data-[selected]:bg-accent-soft')}>
                     <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
                       <Checkbox label={`Select ${q.name} on ${q.drop.slug}`} hideLabel checked={sel.has(k)} onClick={(e) => sel.toggle(k, !sel.has(k), e.shiftKey)} className="relative z-10" />
                     </td>
-                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{q.drop.slug}</td>
-                    <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{q.source.name}</td>
                     <td className={cn('max-w-[320px] px-3 py-1.5 @max-[720px]:order-first @max-[720px]:max-w-none', fold.main)}>
                       <span className="flex items-center gap-1">
                         <button type="button" data-query={k} onKeyDown={rowKeys('data-query')} onClick={() => setFilter('open', k)} className="truncate font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">
@@ -240,17 +249,43 @@ export default function QueriesTab() {
                         </button>
                         {q.note && <NoteMark name={`${q.name} on ${q.drop.slug}`} note={q.note} onOpen={() => setParams(new URLSearchParams({ ...Object.fromEntries(params), open: k, focus: 'note' }))} />}
                       </span>
-                      {line2 && <span className="block truncate text-xs text-muted-foreground">{line2}</span>}
+                      <span className="block truncate text-xs text-muted-foreground">
+                        on <span className="font-mono">{q.drop.slug}</span>
+                        {q.tool && (
+                          <>
+                            , calls <span className="font-mono">{q.tool}</span>
+                          </>
+                        )}
+                      </span>
+                      {why && <span className="block truncate text-xs text-muted-foreground">{why}</span>}
                     </td>
+                    {!fixed && (
+                      <td className={cn('px-3 py-1.5', fold.meta)}>
+                        <span className="flex items-center gap-2">
+                          <KindTile kind={kind} />
+                          <span className="min-w-0">
+                            <span className="block truncate font-mono text-[13px]">{q.source.name}</span>
+                            <span className="block text-xs text-muted-foreground @max-[720px]:inline">{kindWord(kind)}</span>
+                          </span>
+                        </span>
+                      </td>
+                    )}
                     <td className={cn('px-3 py-1.5', fold.end)}>
                       <StateChip state={q.state} />
                     </td>
-                    <td className={cn('max-w-[140px] px-3 py-1.5 text-sm', fold.hide)}>
-                      <span className="sr-only">{q.boundTo.some((r) => r.kind === 'role') ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`}</span>
-                      <span aria-hidden="true" className="flex items-center gap-1 truncate" title={q.boundTo.some((r) => r.kind === 'role') ? "Runs with the role's full access" : `Runs under ${bindingSentence(q.boundTo)}`}>
+                    <td className={cn('max-w-[180px] px-3 py-1.5 text-sm', fold.hide)}>
+                      <span className="sr-only">{under}</span>
+                      {access ? (
+                        <span aria-hidden="true" title={under}>
+                          <span className="block truncate">{access.who}</span>
+                          <span className="block text-xs text-muted-foreground">{access.how}</span>
+                        </span>
+                      ) : (
+                        <span aria-hidden="true" className="flex items-center gap-1 truncate" title={under}>
                           {q.boundTo.length === 1 && <KindIcon kind={q.boundTo[0].kind} />}
                           <span className="truncate">{bindingCell(q.boundTo)}</span>
                         </span>
+                      )}
                     </td>
                     <td className={cn(num, fold.meta)}>
                       {st.runs}
@@ -260,12 +295,7 @@ export default function QueriesTab() {
                       {st.errors}
                       <span className={fold.onPhone}> {st.errors === 1 ? 'error' : 'errors'}</span>
                     </td>
-                    <td className={cn(num, fold.hide)}>{st.runs ? shortMs(st.avgMs) : <span className="sr-only">No runs</span>}</td>
-                    <td className={cn(num, fold.hide)}>{st.runs ? shortMs(st.maxMs) : <span className="sr-only">No runs</span>}</td>
                     <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>{st.lastRunAt ? <span title={st.lastRunAt}>{relative(new Date(), new Date(st.lastRunAt))}</span> : <span className="text-muted-foreground">Never</span>}</td>
-                    <td className={cn('max-w-[180px] truncate px-3 py-1.5 text-sm', fold.hide)} title={q.deployedBy}>
-                      {q.deployedBy}
-                    </td>
                     <td className={cn('relative z-10 px-3 py-1.5 whitespace-nowrap', q.state === 'pending' ? cn(fold.meta, '@max-[720px]:mt-2 @max-[720px]:basis-full') : fold.hide)}>
                       {q.state === 'pending' && (
                         <span className="flex gap-1.5">

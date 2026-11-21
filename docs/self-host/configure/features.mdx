@@ -177,13 +177,13 @@ The public key, without its header and footer lines, is `<public-key>`. The priv
 
 An admin adds each source in the dashboard:
 
-1. Open **Admin > Connectors** and select **Add source**.
+1. Open **Admin > Connectors**, select **Add source**, then **Database**.
 2. Fill in the connection. For Postgres, that is the host, port, database and user, with an SSL mode
    of `verify-full` unless you choose another. For Snowflake, it is the account identifier, user,
    role, warehouse and default database.
 3. Enter the credential: the Postgres password, or the Snowflake private key.
-4. Select **Test connection**, then **Save**.
-5. On the **Grants** tab, say who may use the source: one person, by email address, or **Everyone**.
+4. Select **Test connection**, then **Add source**. The source's page opens on its **Grants** tab.
+5. Select **Add grant** and say who may use the source: one person, by email address, or **Everyone**.
    Each grant covers **Everything** the role reads, or the schemas and tables you tick.
 
 Until a source has a grant, only admins can use it.
@@ -195,6 +195,92 @@ uppercase letters, digits and underscores, such as `SALES`.
 `connectors.defaults` sets the limits a new source starts with, such as the cache time and the most
 rows per query. An admin changes them per source, up to 100,000 rows, 50 MB, a 5 minute timeout and
 32 connections. The [configuration reference](/docs/reference/configuration#connectors) lists them.
+
+### Connect an MCP server
+
+A source can also be an MCP server, such as your ticket system's. It holds no credential of its own.
+Each member signs in to the server themselves, so the server decides what each member sees, and
+grants do not apply to it. A server that asks nobody to sign in can be a source too.
+
+To add one:
+
+1. Open **Admin > Connectors**, select **Add source**, then **MCP server**.
+2. Enter a name and the server's address, which must begin with `https://`.
+3. Wait for the server check. It shows three steps: whether an MCP server answers at the address,
+   where the server says members sign in, and whether that sign-in server registers clients itself.
+4. Select **Add source**. The source's page opens.
+
+The source is ready. Drops may call every tool that says of itself that it only reads, and members
+connect to the server from **Connections** in their account menu.
+
+If the panel asks for a **Client id** in step 3, the sign-in server does not register clients itself.
+Register dropshelf there with the redirect address `<public-url>/api/v1/connections/callback`. Then
+enter the client's id, and its secret if it has one.
+
+The check decides how members sign in:
+
+| What the server says | The source | What members do |
+| --- | --- | --- |
+| It describes a sign-in | OAuth | Sign in on the server's own page |
+| It asks for a credential and describes no sign-in | Token | Paste a token the server issued them |
+| It answers anyone and describes no sign-in | No sign-in | Nothing. Drops call it with no credential |
+
+The check reports what the server says of itself. That members can sign in is shown when the first
+one connects.
+
+If no MCP server answers at the address, or its sign-in server cannot be used, the panel says so and
+the failed step says why. Check the address first. To add the source anyway, select **Continue
+anyway** and choose how members sign in yourself.
+
+### Choose which tools drops may call
+
+By default a drop may call every tool that says of itself that it only reads. dropshelf reads what
+a tool says each time it calls it, so a tool that says it writes, or says nothing, does not run.
+
+The source's **Tools** tab has three choices:
+
+- **Read-only tools**: every tool that says it only reads. This is the default.
+- **Chosen tools**: the tools you tick, and no others.
+- **All tools**: every tool the server has, including tools that write.
+
+<Callout type="warn">
+With **All tools**, a drop can call a tool that changes data on the server. The call runs with a
+member's sign-in.
+</Callout>
+
+To allow a shorter list, or a tool that says nothing about itself:
+
+1. Open the source on **Admin > Connectors**.
+2. On its **Tools** tab, select **Chosen tools**.
+3. If you are not connected to the server, select **Connect and load tools**. The list is read with
+   your own connection.
+4. Tick the tools drops may call.
+5. Select **Save**.
+
+The list is for every drop on the instance, not for you alone. A tool that describes itself and does
+not say it only reads cannot be ticked. A tool that says nothing about itself can, so tick it only
+if you know that it only reads.
+
+To limit the source to restricted and private drops, choose that under **Which drops may use it** on
+the source's **Connection** tab. Its **Members** tab lists who is connected and whose sign-in ran out.
+
+<Callout type="warn">
+Changing a source's address or the way members sign in removes every member's connection and clears
+the ticked tools. Members connect again, and you choose the tools again.
+</Callout>
+
+To allow an MCP server inside your own network that is served without TLS, set
+`connectors.mcp.allowHTTP`:
+
+```yaml
+connectors:
+  enabled: true
+  mcp:
+    allowHTTP: true
+```
+
+Members' tokens are sent to an `http://` address unencrypted, so leave this off for any server
+reached over a network you do not control.
 
 ## Confirm it worked
 

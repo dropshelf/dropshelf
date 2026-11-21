@@ -40,9 +40,14 @@ import (
 // 2 usage.
 
 const usageDemo = `usage: dropshelf-server demo install [--again] [--config path] [--json]
-       --again installs any demo that is missing although demos were installed before`
+       --again installs any demo that is missing although demos were installed before
+       dropshelf-server demo mcp-server [--addr :8090] [--base url] [--users a,b]
+       serves a demo MCP server for the development stack`
 
 func demoCommand(args []string, stdout, stderr io.Writer) int {
+	if len(args) >= 2 && args[1] == "mcp-server" {
+		return demoMCPCommand(args[2:], stdout, stderr)
+	}
 	if len(args) < 2 || args[1] != "install" {
 		_, _ = fmt.Fprintln(stderr, usageDemo)
 		return 2

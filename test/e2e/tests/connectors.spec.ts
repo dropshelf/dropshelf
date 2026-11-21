@@ -44,9 +44,9 @@ async function signedIn(browser: Browser, email: string): Promise<Page> {
   return page
 }
 
-/** addGrant adds one person's grant on the source through the Grants tab's window. */
+/** addGrant adds one person's grant on the source through the window of its Grants tab. */
 async function addGrant(admin: Page, email: string, opts: { everything?: boolean; schema?: string }) {
-  await admin.goto(`${baseURL}/admin/connectors/grants?source=${source}&new`)
+  await admin.goto(`${baseURL}/admin/connectors/sources/${source}/grants?new`)
   const dialog = admin.getByRole('dialog', { name: 'Add grant' })
   await dialog.getByRole('combobox', { name: '2. Who' }).fill(email)
   await dialog.getByRole('option', { name: new RegExp(email.replaceAll('.', '\\.')) }).first().click()
@@ -66,7 +66,7 @@ test.describe.serial('connectors', () => {
   test('an admin connects the warehouse and gives two people grants', async ({ browser }) => {
     const admin = await signedIn(browser, 'admin@example.com')
     await admin.goto(`${baseURL}/admin/connectors/new`)
-    const dialog = admin.getByRole('dialog', { name: 'Add source' })
+    const dialog = admin.getByRole('dialog', { name: 'Add database' })
     await dialog.getByLabel('Name').fill(source)
     await dialog.getByLabel('Host').fill('warehouse')
     await dialog.getByLabel('Database').fill('warehouse')
@@ -77,7 +77,11 @@ test.describe.serial('connectors', () => {
     await expect(dialog.getByText(/Connected as dropshelf_reader\. This role can read \d+ tables and views\./)).toBeVisible()
     await dialog.getByRole('button', { name: 'Add source' }).click()
     await expect(admin.getByText(`${source} was added.`)).toBeVisible()
-    await expect(admin.getByRole('dialog', { name: source }).getByText('Set', { exact: true })).toBeVisible()
+    // The new source is a page, opened on its Grants tab; its credential is on Connection, and never shown.
+    const tabs = admin.getByRole('tablist', { name: source })
+    await expect(tabs.getByRole('tab', { name: 'Grants' })).toHaveAttribute('aria-selected', 'true')
+    await tabs.getByRole('tab', { name: 'Connection' }).click()
+    await expect(admin.getByRole('tabpanel', { name: 'Connection' }).getByText('Set', { exact: true })).toBeVisible()
 
     await addGrant(admin, 'user@example.com', { everything: true })
     await addGrant(admin, 'marketer@example.com', { schema: 'marketing' })
@@ -115,7 +119,7 @@ test.describe.serial('connectors', () => {
     const admin = await signedIn(browser, 'admin@example.com')
     const viewer = await signedIn(browser, 'viewer@example.com')
     const edit = async (choose: (dialog: import('@playwright/test').Locator) => Promise<void>) => {
-      await admin.goto(`${baseURL}/admin/connectors/grants?source=${source}`)
+      await admin.goto(`${baseURL}/admin/connectors/sources/${source}/grants`)
       await admin.getByRole('table', { name: 'Grants' }).getByRole('button', { name: `user@example.com on ${source}` }).click()
       const dialog = admin.getByRole('dialog', { name: 'Edit grant' })
       await choose(dialog)
@@ -131,7 +135,7 @@ test.describe.serial('connectors', () => {
     await viewer.goto(dropURL(salesSlug) + '/')
     await expect(viewer.locator('#state')).toHaveText(/^403 .*blocked since its source's access changed/, { timeout: 15000 })
 
-    await admin.goto(`${baseURL}/admin/connectors/queries?state=blocked&source=${source}`)
+    await admin.goto(`${baseURL}/admin/connectors/sources/${source}/queries?state=blocked`)
     await expect(admin.getByText(/runs under email:user@example\.com, which no longer covers marketing\.daily_signups/)).toBeVisible()
 
     await edit(async (dialog) => {

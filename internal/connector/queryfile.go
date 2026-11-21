@@ -2,11 +2,13 @@ package connector
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +32,10 @@ const (
 // QueryDef is one query as the file declares it. Cache zero is the source's default.
 type QueryDef struct {
 	Name, Source, SQL string
+	// Tool and Args are a tool call, for a source whose kind calls tools: Args is the file's
+	// mapping as canonical JSON, keys sorted. A query has SQL or a Tool, never both.
+	Tool string
+	Args json.RawMessage
 	// As names the grant the query runs under, kind:value, everyone or role; empty lets the deploy
 	// pick (grants addendum 3).
 	As     string
@@ -49,6 +55,8 @@ type fileYAML struct {
 type queryYAML struct {
 	Source string               `yaml:"source"`
 	SQL    string               `yaml:"sql"`
+	Tool   string               `yaml:"tool"`
+	Args   yaml.Node            `yaml:"args"`
 	Params map[string]paramYAML `yaml:"params"`
 	Cache  *string              `yaml:"cache"`
 	As     *string              `yaml:"as"`
@@ -96,10 +104,23 @@ func (q queryYAML) def(name string) (QueryDef, error) {
 	if q.Source == "" {
 		return fail("names no source")
 	}
-	if q.SQL == "" {
-		return fail("has no sql")
+	hasArgs := q.Args.Kind != 0
+	switch {
+	case q.SQL == "" && q.Tool == "":
+		return fail("has no sql and no tool")
+	case q.SQL != "" && q.Tool != "":
+		return fail("has both sql and tool; a query is one statement or one tool call")
+	case q.SQL != "" && hasArgs:
+		return fail("has args, which are for a tool call")
 	}
-	d := QueryDef{Name: name, Source: q.Source, SQL: q.SQL}
+	d := QueryDef{Name: name, Source: q.Source, SQL: q.SQL, Tool: q.Tool}
+	if q.Tool != "" {
+		args, err := argsJSON(&q.Args)
+		if err != nil {
+			return fail("args: %v", err)
+		}
+		d.Args = args
+	}
 	if q.As != nil {
 		as, ok := parseAs(*q.As)
 		if !ok {
@@ -164,4 +185,111 @@ func parseAs(s string) (string, bool) {
 		return "", false
 	}
 	return kind + ":" + v, true
+}
+
+// MaxArgsBytes is the most a tool call's args may take, as canonical JSON.
+const MaxArgsBytes = 64 << 10
+
+// maxArgsDepth is how deep a call's args may nest.
+const maxArgsDepth = 32
+
+// argsJSON is a tool call's args as canonical JSON. It reads the YAML node rather than decoding into
+// Go values, so a scalar keeps the text that was written: an unquoted 2026-11-01 stays that string
+// instead of becoming a timestamp. json.Marshal sorts an object's keys.
+//
+// A node is read without the checks a decode into Go values gets, so the limits are here: no
+// anchors or aliases (an alias can name its own parent, and nested ones grow without bound), a
+// depth, and the size of the result.
+func argsJSON(n *yaml.Node) (json.RawMessage, error) {
+	if n.Kind == 0 {
+		return json.RawMessage(`{}`), nil
+	}
+	if n.Kind != yaml.MappingNode {
+		return nil, errors.New("must be a mapping of argument names to values")
+	}
+	v, err := yamlValue(n, 0)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > MaxArgsBytes {
+		return nil, fmt.Errorf("are %d bytes as JSON; they may be at most 64 KiB", len(b))
+	}
+	return b, nil
+}
+
+func yamlValue(n *yaml.Node, depth int) (any, error) {
+	if n.Kind == yaml.AliasNode || n.Anchor != "" {
+		return nil, fmt.Errorf("line %d: an anchor or an alias is not allowed in args; write the value out", n.Line)
+	}
+	if depth > maxArgsDepth {
+		return nil, fmt.Errorf("line %d: nested too deep; args may nest %d levels", n.Line, maxArgsDepth)
+	}
+	switch n.Kind {
+	case yaml.MappingNode:
+		m := make(map[string]any, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			k := n.Content[i]
+			if k.Kind == yaml.ScalarNode && k.Tag == "!!merge" {
+				return nil, fmt.Errorf("line %d: a merge key is not allowed in args; write the values out", k.Line)
+			}
+			if k.Kind != yaml.ScalarNode || k.Tag != "!!str" || k.Anchor != "" {
+				return nil, fmt.Errorf("line %d: a key must be a plain string", k.Line)
+			}
+			if _, dup := m[k.Value]; dup {
+				return nil, fmt.Errorf("line %d: key %q is given twice", k.Line, k.Value)
+			}
+			v, err := yamlValue(n.Content[i+1], depth+1)
+			if err != nil {
+				return nil, err
+			}
+			m[k.Value] = v
+		}
+		return m, nil
+	case yaml.SequenceNode:
+		out := make([]any, 0, len(n.Content))
+		for _, c := range n.Content {
+			v, err := yamlValue(c, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	case yaml.ScalarNode:
+		switch n.Tag {
+		case "!!null":
+			return nil, nil
+		case "!!bool":
+			var b bool
+			if err := n.Decode(&b); err != nil {
+				return nil, fmt.Errorf("line %d: %v", n.Line, err)
+			}
+			return b, nil
+		case "!!int", "!!float":
+			// Only a number JSON can write stays one; 0x10, .inf and the like stay text.
+			if json.Valid([]byte(n.Value)) {
+				// One no float holds is a few bytes here and megabytes of digits once a store or
+				// a server writes it out in full.
+				if _, err := strconv.ParseFloat(n.Value, 64); err != nil {
+					return nil, fmt.Errorf("line %d: %s is a number too large to send; write it as text", n.Line, brief(n.Value))
+				}
+				return json.Number(n.Value), nil
+			}
+			return n.Value, nil
+		}
+		return n.Value, nil
+	}
+	return nil, fmt.Errorf("line %d: not a value", n.Line)
+}
+
+// brief is the beginning of s, for a message.
+func brief(s string) string {
+	if len(s) > 40 {
+		return s[:40] + "..."
+	}
+	return s
 }

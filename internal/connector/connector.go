@@ -169,6 +169,19 @@ func DeniedCall(names []string, rules []DenyRule) string {
 
 // SourceError is the database's own message. It can name tables and columns, so only a drop's
 // managers on a preview address see it (design section 9).
+// Errors of a source that signs each member in, whatever its kind.
+var (
+	// ErrNotConnected is a member with no connection to the source.
+	ErrNotConnected = errors.New("connector: not connected to the source")
+	// ErrNeedsReauth is a connection the source no longer accepts: the member signs in again.
+	ErrNeedsReauth = errors.New("connector: sign in to the source again")
+	// ErrToolNotAllowed is a tool the source does not let a drop call: not on its list, or one
+	// that does not say of itself that it only reads.
+	ErrToolNotAllowed = errors.New("connector: the source does not allow this tool")
+	// ErrToolFailed is a tool that ran and reported an error; it wraps the tool's own words.
+	ErrToolFailed = errors.New("connector: the tool reported an error")
+)
+
 type SourceError struct{ Msg string }
 
 func (e *SourceError) Error() string { return "connector: the source failed: " + e.Msg }

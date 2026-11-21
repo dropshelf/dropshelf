@@ -54,7 +54,7 @@ test.describe.serial('a nested folder publishes at its own paths', () => {
     // Nothing would sit at the published root, and the dialog says so, names the folder that holds
     // the index, and will not put the folder online as it is.
     await expect(dialog.getByRole('alert')).toHaveText('No index.html at the top of project. It is in project/docs.')
-    const put = dialog.getByRole('button', { name: 'Publish' })
+    const put = dialog.getByRole('button', { name: 'Publish', exact: true })
     await expect(put).toBeDisabled()
     await dialog.getByRole('button', { name: 'Use docs' }).click()
     await expect(dialog.getByRole('alert')).toHaveCount(0)

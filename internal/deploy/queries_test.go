@@ -28,7 +28,7 @@ type stubChecker struct {
 	publishOK error
 }
 
-func (s *stubChecker) Check(_ context.Context, p auth.Principal, dropID, visibility string, file []byte, _ connector.CheckOptions) ([]connector.CheckedQuery, error) {
+func (s *stubChecker) Check(_ context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]connector.CheckedQuery, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.checked = append(s.checked, dropID+"|"+visibility+"|"+string(file))
@@ -209,4 +209,42 @@ func TestChangedQueriesAreCheckedAsTheWriter(t *testing.T) {
 	require.ErrorAs(t, err, &ve)
 	require.Contains(t, ve.Msg, "which you may not use")
 	require.Empty(t, stub.carried)
+}
+
+// baseWithQueries publishes a drop whose queries file is file and stores rows for it as the checker
+// would have, so a later write with the same file has something to carry.
+func baseWithQueries(t *testing.T, e *env, stub *stubChecker, file string, rows ...store.DropQuery) *store.Drop {
+	t.Helper()
+	ctx := context.Background()
+	res, err := e.create(t, e.user, "dash", "", zfile{name: "index.html", body: "x"}, zfile{name: "_dropshelf/queries.yaml", body: file})
+	require.NoError(t, err)
+	e.svc.Wait()
+	src := &store.ConnectorSource{ID: "src1", Name: "company", Kind: "mcp", Driver: "mcp", Config: []byte(`{}`),
+		CacheDefault: time.Minute, CacheMin: time.Minute, Timeout: time.Second, MaxRows: 1, MaxBytes: 1, MaxConcurrent: 1,
+		CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	require.NoError(t, e.st.Connectors().CreateSource(ctx, src))
+	for i := range rows {
+		rows[i].DeployID, rows[i].SourceID = res.Deploy.ID, src.ID
+	}
+	require.NoError(t, e.st.Connectors().PutDeployQueries(ctx, res.Deploy.ID, rows))
+	d, err := e.st.Drops().Get(ctx, res.Drop.ID)
+	require.NoError(t, err)
+	stub.mu.Lock()
+	stub.checked, stub.carried = nil, nil
+	stub.mu.Unlock()
+	return d
+}
+
+// An unchanged queries file is carried, calls included: whoever fixes a typo in the page is not
+// held to the queries again.
+func TestUnchangedFileCarriesItsCalls(t *testing.T) {
+	e := newEnv(t, 4)
+	stub := &stubChecker{}
+	e.svc.Queries = stub
+	d := baseWithQueries(t, e, stub, "same", store.DropQuery{Name: "by_day", Tool: "sales_by_day", Args: []byte(`{}`), SQLHash: "h1"})
+	_, err := e.redeploy(t, e.user, d, false, zfile{name: "index.html", body: "a typo fixed"}, zfile{name: "_dropshelf/queries.yaml", body: "same"})
+	require.NoError(t, err)
+	e.svc.Wait()
+	require.Empty(t, stub.checked, "an unchanged file is not checked again")
+	require.Len(t, stub.carried, 1)
 }

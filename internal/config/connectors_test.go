@@ -109,3 +109,9 @@ func TestConnectorSecretsComeFromTheEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{connectorSecret, connectorSecret + "-old"}, c.Connectors.Secrets)
 }
+
+func TestConnectorsMCPAllowHTTPDefaultsOff(t *testing.T) {
+	if Default().Connectors.MCP.AllowHTTP {
+		t.Fatal("connectors.mcp.allowHTTP must default to off")
+	}
+}

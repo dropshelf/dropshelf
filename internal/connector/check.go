@@ -23,7 +23,9 @@ type CheckedQuery struct {
 
 // CheckError is a queries file refused, in words an agent can act on. It always names the query
 // when there is one.
-type CheckError struct{ Query, Msg string }
+type CheckError struct {
+	Query, Msg string
+}
 
 func (e *CheckError) Error() string { return e.Msg }
 
@@ -53,7 +55,7 @@ func refuse(query, format string, args ...any) error {
 // (section 6.2); a query whose source, SQL and parameters the drop already has an approval for was
 // checked before and is not planned again; every other one is planned, kept to its source's scope
 // and described.
-func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte, opts CheckOptions) ([]CheckedQuery, error) {
+func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibility string, file []byte) ([]CheckedQuery, error) {
 	defs, err := ParseQueryFile(file)
 	if err != nil {
 		return nil, refuse("", "%v", err)
@@ -85,7 +87,7 @@ func (c *Checker) Check(ctx context.Context, p auth.Principal, dropID, visibilit
 		if err := k.ValidateDef(def); err != nil {
 			return nil, refuse(def.Name, "%v", err)
 		}
-		q, err := k.Check(ctx, c, CheckInput{Principal: p, Who: WhoOf(p, groups), DropID: dropID, Visibility: visibility, Def: def, Source: src, Options: opts})
+		q, err := k.Check(ctx, c, CheckInput{Principal: p, Who: WhoOf(p, groups), DropID: dropID, Visibility: visibility, Def: def, Source: src})
 		if err != nil {
 			return nil, err
 		}
@@ -259,7 +261,7 @@ func (c *Checker) Record(ctx context.Context, tx store.Store, dropID, deployID, 
 		return nil, err
 	}
 	states := make([]QueryState, 0, len(qs))
-	for i, q := range qs {
+	for _, q := range qs {
 		k, err := KindOf(q.Source)
 		if err != nil {
 			return nil, err
@@ -267,10 +269,6 @@ func (c *Checker) Record(ctx context.Context, tx store.Store, dropID, deployID, 
 		state := store.QueryApproved
 		if k.Holds(q.Query, q.Source) {
 			state = store.QueryPending
-		}
-		rec := Recorded{DropID: dropID, DeployID: deployID, By: by, Query: rows[i], Source: q.Source, Now: now}
-		if err := k.OnRecord(ctx, tx, rec); err != nil {
-			return nil, err
 		}
 		a := &store.QueryApproval{DropID: dropID, SourceID: q.Source.ID, SQLHash: q.Query.SQLHash, State: state, DecidedAt: now, FirstName: q.Query.Name}
 		created, err := tx.Connectors().EnsureApproval(ctx, a)

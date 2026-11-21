@@ -1,5 +1,5 @@
 import { vi } from 'vitest'
-import type { CatalogRelation, ConnectorSource, ConnectorSourceInput, Impact, Me, QueryApproval, SourceGrant } from '../api/types'
+import type { CatalogRelation, ConnectorSource, ConnectorSourceInput, Impact, Me, QueryApproval, SourceGrant, SourceMember, SourceTool } from '../api/types'
 import { admin, instance } from './fixtures'
 
 /** sales is a Postgres source with three grants, the one most tests start from. */
@@ -39,6 +39,34 @@ export function salesSource(over: Partial<ConnectorSource> = {}): ConnectorSourc
     ...over,
   }
 }
+
+/** tickets is an MCP server members sign in to, which takes every tool that says it only reads. */
+export function mcpSource(over: Partial<ConnectorSource> = {}, config: Record<string, unknown> = {}): ConnectorSource {
+  return salesSource({
+    id: 'MCP1',
+    name: 'tickets',
+    kind: 'mcp',
+    driver: 'mcp',
+    config: { url: 'https://mcp.example.com/mcp', auth: 'oauth', allow: 'readonly', tools: [], drops: 'any', access: 'shared', ...config } as unknown as ConnectorSource['config'],
+    secret: '',
+    grants: [],
+    grantsVersion: 0,
+    connections: 2,
+    usage: { grants: 0, drops: 1, waiting: 0, blocked: 1, errorsDay: 0, grantQueries: [] },
+    ...over,
+  })
+}
+
+export const members: SourceMember[] = [
+  { id: 'K', name: 'Kari Nordmann', email: 'kari@example.com', state: 'connected', connectedAt: '2026-11-02T10:00:00Z' },
+  { id: 'O', name: 'Ola Hansen', email: 'ola@example.com', state: 'needs_reauth', connectedAt: '2026-10-20T10:00:00Z', lastError: 'The sign-in ran out.' },
+]
+
+export const tools: SourceTool[] = [
+  { name: 'whoami', description: 'Who you are.', readOnly: true, writes: false },
+  { name: 'notes', description: 'Notes.', readOnly: false, writes: true },
+  { name: 'create_note', description: 'Adds a note.', readOnly: false, writes: true },
+]
 
 export const catalog: CatalogRelation[] = [
   { schema: 'marketing', name: 'signups', columns: [], view: false },
@@ -83,6 +111,10 @@ type Options = {
   /** restricted makes the next grants save answer the restricted-only 409 with these drops. */
   restricted?: string[]
   test?: { ok: boolean; error?: string; relations?: number; covered?: number; roleWider?: boolean }
+  /** members answers an MCP server's Members tab. */
+  members?: SourceMember[]
+  /** tools is what an MCP server offers; null answers that the admin is not connected. */
+  tools?: SourceTool[] | null
 }
 
 const noImpact: Impact = { blocked: 0, restored: 0, unchecked: 0, drops: 0 }
@@ -130,12 +162,14 @@ export function connectorServer(opts: Options = {}) {
         const t = opts.test ?? { ok: true, relations: 214, covered: 40, roleWider: true }
         return json({ ok: t.ok, error: t.error ?? '', relations: t.relations ?? 0, covered: t.covered ?? 0, roleWider: t.roleWider ?? false })
       }
-      const m = path.match(/^\/api\/v1\/admin\/connectors\/([^/]+)(\/(catalog|recheck|test))?$/)
+      const m = path.match(/^\/api\/v1\/admin\/connectors\/([^/]+)(\/(catalog|recheck|test|members))?$/)
       if (m) {
         const src = state.sources.find((s) => s.id === m[1])
         if (!src) return problem(404, 'Not found', '')
         if (m[3] === 'catalog') return json({ relations: catalog })
         if (m[3] === 'recheck') return json({ impact: opts.impact ?? noImpact })
+        if (m[3] === 'members') return json({ members: opts.members ?? members })
+        if (m[3] === 'test') return opts.tools === null ? problem(409, 'Not connected', 'Connect to it first.') : json({ ok: true, tools: opts.tools ?? tools })
         if (method === 'GET') return json(src)
         if (method === 'DELETE') {
           if ((src.usage?.drops ?? 0) > 0) return problem(409, 'Source in use', 'Kept versions of these drops read this source: sales-dashboard, q3-report. Delete those versions or drops first.', ['sales-dashboard', 'q3-report'])

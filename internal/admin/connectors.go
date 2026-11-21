@@ -91,6 +91,8 @@ var sourceName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 // and tests can wait on. It is a pointer on Service so that the API's copy of the service and the
 // server's share one.
 type Rechecks struct {
+	// tools is each member's view of each MCP source's tools, kept a while.
+	tools toolsCache
 	mu    sync.Mutex
 	locks map[string]*sync.Mutex
 	wg    sync.WaitGroup
@@ -180,7 +182,12 @@ func (s *Service) apply(src *store.ConnectorSource, in SourceInput, create bool)
 	if !ok {
 		return inputErr("Driver %q is not one this server has: %s.", in.Driver, strings.Join(connector.SourceDrivers(), ", "))
 	}
-	if err := kind.ValidateSource(in.Driver, in.Config); err != nil {
+	// src.Config is still what the source carries: the input is put on it below.
+	var stored json.RawMessage
+	if !create && src.Kind == kind.Name() {
+		stored = src.Config
+	}
+	if err := kind.ValidateSource(in.Driver, in.Config, stored); err != nil {
 		return inputErr("%v", err)
 	}
 	src.Name, src.Driver, src.Kind, src.Config = in.Name, in.Driver, kind.Name(), in.Config
@@ -425,6 +432,9 @@ func (s *Service) CreateSource(ctx context.Context, a Actor, in SourceInput) (*s
 	now := s.Now()
 	// CreatedBy is empty for an operator, who is no user.
 	src := &store.ConnectorSource{ID: ulid.Make().String(), CreatedBy: a.UserID, CreatedAt: now, UpdatedAt: now}
+	if err := s.checkMCPInput(ctx, a, nil, in); err != nil {
+		return nil, err
+	}
 	if err := s.apply(src, in, true); err != nil {
 		return nil, err
 	}
@@ -447,14 +457,28 @@ func (s *Service) UpdateSource(ctx context.Context, a Actor, id string, in Sourc
 	if err := s.needConnectors(); err != nil {
 		return nil, nil, err
 	}
+	stored, err := s.Store.Connectors().GetSource(ctx, id)
+	if err != nil {
+		return nil, nil, err
+	}
+	// Read outside the transaction: checking added tools asks the server what they are.
+	if err := s.checkMCPInput(ctx, a, stored, in); err != nil {
+		return nil, nil, err
+	}
 	var src *store.ConnectorSource
-	var grantsChanged, connChanged bool
-	err := s.Store.Tx(ctx, func(tx store.Store) error {
-		cur, err := tx.Connectors().GetSource(ctx, id)
+	var grantsChanged, connChanged, moved bool
+	var dropped int
+	err = s.Store.Tx(ctx, func(tx store.Store) error {
+		// Locked: a member finishing a sign-in holds the same row while it stores their token.
+		cur, err := tx.Connectors().LockSource(ctx, id)
 		if err != nil {
 			return err
 		}
 		before, oldGrants := connectionKey(cur), cur.Grants
+		// The row as this transaction read it, not as it was when the request began: two saves at
+		// once must each be held against what they really replace.
+		was := *cur
+		was.Config = append([]byte(nil), cur.Config...)
 		prev := cur.UpdatedAt
 		if err := s.apply(cur, in, false); err != nil {
 			return err
@@ -501,6 +525,18 @@ func (s *Service) UpdateSource(ctx context.Context, a Actor, id string, in Sourc
 		if err := tx.Connectors().UpdateSource(ctx, cur); err != nil {
 			return err
 		}
+		// Pointed at another server: a token a member was given for the old one must never be
+		// sent to the new one, so every connection goes with the change that makes it wrong.
+		if movedServer(&was, cur) {
+			if dropped, err = tx.Connectors().DeleteConnections(ctx, cur.ID); err != nil {
+				return err
+			}
+			// A member's confirmations were for the server the source named then, not for this one.
+			if err := tx.Connectors().DeleteSourceConsents(ctx, cur.ID); err != nil {
+				return err
+			}
+			moved = true
+		}
 		src = cur
 		return nil
 	})
@@ -508,8 +544,19 @@ func (s *Service) UpdateSource(ctx context.Context, a Actor, id string, in Sourc
 		return nil, nil, err
 	}
 	s.event(a, "connector.source.update", "source", src.Name, sourceDetails(src))
+	if moved {
+		s.forgetSourceTools(src.ID)
+		s.event(a, "connector.connections.drop", "source", src.Name, map[string]any{"connections": dropped})
+	}
 	if connChanged {
 		s.invalidate(ctx, connector.Invalidation{SourceID: src.ID})
+	}
+	if src.Kind != kindSQL {
+		// The tools it allows may have changed, and with them what its calls may do.
+		if connChanged {
+			s.recheckNow(ctx, a, src.ID)
+		}
+		return src, nil, nil
 	}
 	if !grantsChanged {
 		return src, nil, nil
@@ -584,6 +631,10 @@ func approveWaiting(ctx context.Context, tx store.Store, src *store.ConnectorSou
 
 // ErrGrantsChanged is a grant change made over another admin's: the grants moved since they were
 // read. It is a store.ErrConflict.
+// ErrNoCatalog is a source that has no tables to list: one whose members each sign in. Its tools
+// are read with the caller's own connection (SourceTools).
+var ErrNoCatalog = errors.New("admin: this source has tools, read with your own connection, not tables")
+
 var ErrGrantsChanged = fmt.Errorf("%w: the source's grants changed since they were read", store.ErrConflict)
 
 // Impact is what a re-check did, or a dry run would do: queries blocked, restored and blocked as not
@@ -605,6 +656,9 @@ func (s *Service) GrantsImpact(ctx context.Context, id string, grants []store.So
 	cur, err := s.Store.Connectors().GetSource(ctx, id)
 	if err != nil {
 		return Impact{}, err
+	}
+	if cur.Kind != kindSQL {
+		return Impact{}, inputErr("An MCP source takes no grants: the server decides what each member may see.")
 	}
 	g, err := validGrants(grants, cur.Grants)
 	if err != nil {
@@ -743,6 +797,10 @@ func (s *Service) recheck(ctx context.Context, a Actor, sourceID, dropID string,
 	}
 	if len(qs) == 0 {
 		return impact, nil
+	}
+	if src.Kind != kindSQL {
+		// A source whose members each sign in is decided from their connections, not from grants.
+		return s.recheckMembers(ctx, a, src, qs)
 	}
 	grants := src.Grants
 	dry := proposed != nil
@@ -1106,6 +1164,9 @@ func (s *Service) TestSource(ctx context.Context, id string) (TestResult, error)
 	if err != nil {
 		return TestResult{}, err
 	}
+	if src.Kind != kindSQL {
+		return TestResult{}, ErrNoCatalog
+	}
 	s.Connectors.ForgetCatalog(id)
 	err = s.Connectors.With(ctx, src, func(open connector.Source) error { return open.Ping(ctx) })
 	if err != nil {
@@ -1141,6 +1202,9 @@ func (s *Service) TestTyped(ctx context.Context, id string, in SourceInput) (Tes
 	}
 	if err := s.apply(src, in, id == ""); err != nil {
 		return TestResult{}, err
+	}
+	if src.Kind != kindSQL {
+		return TestResult{}, ErrNoCatalog
 	}
 	cat, err := s.Connectors.Probe(ctx, src)
 	if err != nil {
@@ -1181,6 +1245,9 @@ func (s *Service) SourceCatalog(ctx context.Context, id string, scope *connector
 	src, err := s.Store.Connectors().GetSource(ctx, id)
 	if err != nil {
 		return connector.Catalog{}, err
+	}
+	if src.Kind != kindSQL {
+		return connector.Catalog{}, ErrNoCatalog
 	}
 	cat, err := s.Connectors.Catalog(ctx, src)
 	if err != nil || scope == nil {
@@ -1239,7 +1306,31 @@ func (s *Service) Reseal(ctx context.Context, a Actor) (int, error) {
 			}
 		}
 	}
-	s.event(a, "connector.secrets.reseal", "source", "*", map[string]any{"sources": n})
+	// Members' connections are sealed with the same keys, and are resealed the same way: over the
+	// value read, so a member who signed in again meanwhile keeps the one that sign-in sealed.
+	conns, err := s.Store.Connectors().AllConnections(ctx)
+	if err != nil {
+		return n, err
+	}
+	resealed := 0
+	for _, c := range conns {
+		plain, err := s.Connectors.Sealer().Open(c.SecretSealed)
+		if err != nil {
+			return n, fmt.Errorf("a member's connection to source %s: %w", c.SourceID, err)
+		}
+		sealed, err := s.Connectors.Sealer().Seal(plain)
+		if err != nil {
+			return n, err
+		}
+		wrote, err := s.Store.Connectors().ResealConnection(ctx, c.SourceID, c.UserID, c.SecretSealed, sealed)
+		if err != nil {
+			return n, err
+		}
+		if wrote {
+			resealed++
+		}
+	}
+	s.event(a, "connector.secrets.reseal", "source", "*", map[string]any{"sources": n, "connections": resealed})
 	return n, nil
 }
 
@@ -1264,8 +1355,12 @@ func (s *Service) VisibilityAllowed(ctx context.Context, drop *store.Drop, visib
 		if err != nil {
 			return err
 		}
+		kind, err := connector.KindOf(src)
+		if err != nil {
+			return err
+		}
 		if slices.ContainsFunc(qs, func(o store.DropQuery) bool {
-			return o.SourceID == q.SourceID && len(connector.RestrictedBound(o.BoundTo, src.Grants)) > 0
+			return o.SourceID == q.SourceID && kind.RestrictedOnly(o, src)
 		}) {
 			names = append(names, src.Name)
 		}
@@ -1419,6 +1514,11 @@ func (s *Service) SourcesFor(ctx context.Context, p auth.Principal, groups []str
 	}
 	out := []MemberSource{}
 	for _, src := range all {
+		if src.Kind != kindSQL {
+			// Every member may use a source that signs each of them in: it decides what they see.
+			out = append(out, MemberSource{Source: src})
+			continue
+		}
 		who := connector.WhoOf(p, groups)
 		if scope, ok := connector.ScopeFor(who, src.Grants); ok {
 			out = append(out, MemberSource{Source: src, Scope: scope, Grants: connector.MatchingGrants(who, src.Grants)})
@@ -1440,6 +1540,9 @@ func (s *Service) RunAdHoc(ctx context.Context, p auth.Principal, groups []strin
 	src, err := s.Store.Connectors().GetSourceByName(ctx, sourceName)
 	if err != nil {
 		return nil, err
+	}
+	if src.Kind != kindSQL {
+		return nil, inputErr("Source %s is an MCP server: give run_query a tool and its args, not sql.", src.Name)
 	}
 	if !connector.MayUse(connector.WhoOf(p, groups), src) {
 		return nil, store.ErrNotFound

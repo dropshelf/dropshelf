@@ -579,3 +579,26 @@ func TestJoiningARunSpendsNoBudget(t *testing.T) {
 	require.NoError(t, <-first)
 	require.NoError(t, <-joined, "the second visitor joined the run the first started")
 }
+
+// Two runs that differ only in whose connection they use never share a cached answer.
+func TestRunKeyCarriesConnectionOwner(t *testing.T) {
+	rt, err := NewRuntime(RuntimeConfig{CacheBytes: 1 << 20, RunsPerMinutePerDrop: 10, Secrets: []string{"0123456789abcdef0123456789abcdef"}},
+		nil, time.Now, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	req := RunRequest{Source: &store.ConnectorSource{ID: "s"}, Query: &store.DropQuery{SQLHash: "h"}, Args: []any{"a"}}
+	asA, asB := req, req
+	asA.As, asB.As = "member-a", "member-b"
+	ka, _ := rt.key(asA)
+	kb, _ := rt.key(asB)
+	kNone, _ := rt.key(req)
+	if ka == kb || ka == kNone {
+		t.Fatalf("keys collide across connection owners: %q %q %q", ka, kb, kNone)
+	}
+	again, _ := rt.key(asA)
+	if ka != again {
+		t.Fatal("the key is not stable")
+	}
+}

@@ -145,7 +145,7 @@ function Members({ me, heading }: { me: User; heading: RefObject<HTMLHeadingElem
                   const off = u.disabledAt !== null
                   const on = sel.has(u.id)
                   return (
-                    <tr key={u.id} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'focus-within:outline-2 focus-within:-outline-offset-2 focus-within:outline-ring data-[selected]:bg-accent-soft', off && 'text-muted-foreground')}>
+                    <tr key={u.id} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring data-[selected]:bg-accent-soft', off && 'text-muted-foreground')}>
                       <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
                         <Checkbox label={`Select ${u.email}`} hideLabel checked={on} onClick={(e) => sel.toggle(u.id, !on, e.shiftKey)} className="relative z-10" />
                       </td>

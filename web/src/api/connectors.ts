@@ -49,7 +49,7 @@ export function useCreateSource() {
 }
 
 /**
- * useUpdateSource changes a source: its connection and limits from the source overlay, or its whole
+ * useUpdateSource changes a source: its connection and limits from the source's page, or its whole
  * grant list (with grantsVersion, and moves) from the grant overlay. The answer carries the impact of
  * a grant change. Every connector read is refreshed after it, since a grant save re-checks queries.
  */
@@ -98,7 +98,7 @@ export function useRecheck() {
   })
 }
 
-/** useQueryApprovals pages the Queries tab, filtered. A new filter keeps the last answer on screen. */
+/** useQueryApprovals pages the queries, filtered. A new filter keeps the last answer on screen. */
 export function useQueryApprovals(f: QueryFilters, enabled = true) {
   return useInfiniteQuery({
     queryKey: connectorKeys.queries(f),
@@ -168,7 +168,7 @@ export class RecheckStopped extends BatchStopped {
 type QueryRef = { name: string; drop: { id: string; slug: string }; source: { id: string }; hash: string }
 
 /**
- * useBulkConnectors is the Connectors tabs' selection bars: Check again and delete on Sources, and
+ * useBulkConnectors is the Connectors section's selection bars: Check again and delete on Sources, and
  * approve or deny on Queries, one request per source or query over the routes their overlays use.
  * Every connector read is refreshed afterwards, whether or not the batch finished.
  */

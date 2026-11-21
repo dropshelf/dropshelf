@@ -422,7 +422,10 @@ CREATE TABLE connector_sources (
   updated_at     TIMESTAMPTZ NOT NULL,
   -- Moves on every grant change, so a deploy can tell its check is stale (grants addendum 5).
   grants_version BIGINT NOT NULL DEFAULT 0,
-  CHECK ((secret_sealed IS NULL) <> (secret_ref IS NULL))
+  -- A database source has exactly one credential. A source of another kind may keep none: its
+  -- members each sign in.
+  CHECK (secret_sealed IS NULL OR secret_ref IS NULL),
+  CHECK (kind <> 'sql' OR secret_sealed IS NOT NULL OR secret_ref IS NOT NULL)
 );
 
 -- Who may use a source and what each may read (grants addendum 2): a grantee of a kind the application
@@ -452,7 +455,10 @@ CREATE TABLE drop_queries (
   deploy_id     TEXT NOT NULL REFERENCES deploys(id) ON DELETE CASCADE,
   name          TEXT NOT NULL,
   source_id     TEXT NOT NULL REFERENCES connector_sources(id),
-  sql           TEXT NOT NULL,
+  -- A row is a statement or a tool call with its arguments; sql_hash is its hash either way.
+  sql           TEXT,
+  tool          TEXT,
+  args          JSON,
   sql_hash      TEXT NOT NULL,
   params        JSONB NOT NULL,
   viewer_params TEXT[] NOT NULL DEFAULT '{}',
@@ -463,7 +469,9 @@ CREATE TABLE drop_queries (
   relations     JSONB NOT NULL DEFAULT '[]',
   named         JSONB NOT NULL DEFAULT '[]',
   bound_to      JSONB NOT NULL DEFAULT '[]',
-  PRIMARY KEY (deploy_id, name)
+  PRIMARY KEY (deploy_id, name),
+  CHECK ((sql IS NULL) <> (tool IS NULL)),
+  CHECK ((tool IS NULL) = (args IS NULL))
 );
 CREATE INDEX drop_queries_source ON drop_queries(source_id, sql_hash);
 
@@ -481,6 +489,41 @@ CREATE TABLE query_approvals (
   note        TEXT NOT NULL DEFAULT '',  -- the admins' own words, kept across decisions
   PRIMARY KEY (drop_id, source_id, sql_hash)
 );
+
+-- A member's sign-in to a source that signs each member in. secret_sealed is the token set.
+CREATE TABLE connector_connections (
+  source_id     TEXT NOT NULL REFERENCES connector_sources(id) ON DELETE CASCADE,
+  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  secret_sealed BYTEA NOT NULL,
+  state         TEXT NOT NULL CHECK (state IN ('connected', 'needs_reauth')),
+  expires_at    TIMESTAMPTZ,
+  connected_at  TIMESTAMPTZ NOT NULL,
+  last_used_at  TIMESTAMPTZ NOT NULL,
+  last_error    TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (source_id, user_id)
+);
+CREATE INDEX connector_connections_user ON connector_connections (user_id);
+
+-- A member's confirmation of one query of a drop, by its source and hash.
+CREATE TABLE query_consents (
+  drop_id      TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+  source_id    TEXT NOT NULL REFERENCES connector_sources(id) ON DELETE CASCADE,
+  sql_hash     TEXT NOT NULL,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  confirmed_at TIMESTAMPTZ NOT NULL,
+  PRIMARY KEY (drop_id, source_id, sql_hash, user_id)
+);
+CREATE INDEX query_consents_user ON query_consents (user_id);
+CREATE INDEX query_consents_source ON query_consents (source_id, sql_hash);
+
+-- A member's stored choice for one drop. No row is the drop's default.
+CREATE TABLE drop_access_choices (
+  drop_id TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  access  TEXT NOT NULL CHECK (access = 'viewer'),
+  PRIMARY KEY (drop_id, user_id)
+);
+CREATE INDEX drop_access_choices_user ON drop_access_choices (user_id);
 CREATE INDEX query_approvals_decided ON query_approvals(decided_at DESC);
 CREATE INDEX query_approvals_source ON query_approvals(source_id);
 

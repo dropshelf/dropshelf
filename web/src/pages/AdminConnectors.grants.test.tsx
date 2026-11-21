@@ -387,3 +387,25 @@ test('a grant keeps a policy the server does not offer as its current choice', a
   expect(within(dialog).getByRole('radio', { name: /^Open/ })).not.toBeChecked()
   expect(within(dialog).getByRole('button', { name: 'Save' })).toBeDisabled()
 })
+
+test('an MCP server is not offered for grants: it decides what each member sees itself', async () => {
+  const mcp = salesSource({ id: 'SRC9', name: 'tickets', kind: 'mcp', driver: 'mcp', grants: [], config: { url: 'https://mcp.example.com/mcp', auth: 'oauth', tools: [] } as never })
+  connectorServer({ sources: [salesSource(), mcp] })
+  page()
+  const source = await screen.findByRole('combobox', { name: 'Source' })
+  await waitFor(() => expect(within(source).getByRole('option', { name: 'sales' })).toBeInTheDocument())
+  expect(within(source).queryByRole('option', { name: 'tickets' })).toBeNull()
+})
+
+test('on a database\'s page a save that blocks queries links to that database\'s blocked queries', async () => {
+  const user = userEvent.setup()
+  connectorServer({ impact: { blocked: 2, restored: 0, unchecked: 0, drops: 1 } })
+  page('/admin/connectors/sources/sales/grants')
+  await user.click(await screen.findByRole('button', { name: 'kari@example.com on sales' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit grant' })
+  await user.click(within(dialog).getByRole('radio', { name: /^Everything/ }))
+  await user.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(await screen.findByRole('link', { name: '2 queries were blocked' })).toHaveAttribute('href', '/admin/connectors/sources/sales/queries?state=blocked')
+  // Its counts lead to the same page's Queries tab.
+  expect(screen.getByRole('link', { name: '4 queries run under data-analytics on sales' })).toHaveAttribute('href', '/admin/connectors/sources/sales/queries?under=crew%3Adata-analytics')
+})

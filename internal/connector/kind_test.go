@@ -37,7 +37,10 @@ func TestRegisterKindTwicePanics(t *testing.T) {
 }
 
 func TestKindForDriver(t *testing.T) {
-	Register(kindTestDriver{&fakeDriver{}})
+	// Registered once: the registry is the process's, and -count=2 runs this again.
+	if _, ok := LookupDriver("kindtest"); !ok {
+		Register(kindTestDriver{&fakeDriver{}})
+	}
 	k, ok := KindForDriver("kindtest")
 	if !ok || k.Name() != "sql" {
 		t.Fatalf("KindForDriver(kindtest) = %v, %v; want the sql kind", k, ok)

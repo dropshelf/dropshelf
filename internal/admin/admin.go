@@ -12,6 +12,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/retention"
@@ -74,6 +75,10 @@ type Service struct {
 	Connectors        *connector.Runtime
 	ConnectorDefaults config.ConnectorDefaults
 	Invalidate        func(ctx context.Context, inv connector.Invalidation) error
+	// MCP makes calls on sources that are MCP servers and holds members' connections to them; nil
+	// when connectors are off. PublicURL is the dashboard's address.
+	MCP       *mcpkind.Client
+	PublicURL string
 	// Rechecks is the scope re-check bookkeeping, shared by copies of the service; nil makes one.
 	Rechecks *Rechecks
 	// RetryDelay is how long a re-check that blocked queries it could not check waits before it tries

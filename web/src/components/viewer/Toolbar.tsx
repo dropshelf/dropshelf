@@ -18,7 +18,7 @@ export type ToolbarPin = {
 const hint = 'Click the part you mean · Esc to stop'
 
 // A tool is a 32px circle with a 16px icon. Pressed, it takes the toolbar's accent on a quiet tint.
-const tool =
+export const tool =
   'grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-dock-muted hover:bg-dock-hover hover:text-dock-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-dock-accent aria-pressed:bg-dock-accent-soft aria-pressed:text-dock-accent [&_svg]:size-4'
 
 const widths: { value: Width; label: string; icon: ReactNode }[] = [
@@ -40,7 +40,7 @@ const widths: { value: Width; label: string; icon: ReactNode }[] = [
  * The widths and their divider hide together below 1024px, where the frame is too narrow for them
  * to mean anything.
  */
-export default function Toolbar({ width, onWidth, pin }: { width: Width; onWidth: (w: Width) => void; pin: ToolbarPin }) {
+export default function Toolbar({ width, onWidth, pin, data }: { width: Width; onWidth: (w: Width) => void; pin: ToolbarPin; data?: ReactNode }) {
   return (
     <div role="toolbar" aria-label="Drop tools" className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-full border border-dock-line bg-dock px-1.5 text-dock-foreground shadow-lg">
       <Tooltip label={pin.picking ? 'Stop picking' : (pin.why ?? 'Pin a comment')}>
@@ -55,6 +55,7 @@ export default function Toolbar({ width, onWidth, pin }: { width: Width; onWidth
           <PinGlyph />
         </button>
       </Tooltip>
+      {!pin.picking && data}
       {pin.picking ? (
         <p role="status" className="pr-3 pl-1.5 text-label font-medium whitespace-nowrap">
           {hint}

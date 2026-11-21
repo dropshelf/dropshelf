@@ -11,6 +11,7 @@ import { listWords, plural } from '../../lib/connectors'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import StateChip from '../connectors/StateChip'
+import { Slot } from '../Slot'
 
 const UNCHECKED = 'could not be checked'
 
@@ -31,6 +32,7 @@ function runsWords(q: DropQuery): string {
 
 /** underWords is what a query runs under, in a sentence without icons. */
 function underWords(q: DropQuery): string {
+  if (q.tool) return `Calls ${q.tool} with each visitor's own access`
   if (q.boundTo.some((r) => r.kind === 'role')) return "Runs with the role's full access"
   return `Runs under: ${listWords(q.boundTo.map((r) => (r.kind === 'everyone' ? 'Everyone' : (r.value ?? ''))))}`
 }
@@ -119,6 +121,7 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
               </>
             )}>
             <QueryList drop={drop} queries={queries} wanted={wanted} />
+            <Slot name="drop.data.sources" slug={drop.slug} />
           </Row>
         )}
       </div>
@@ -162,6 +165,7 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
     )
   }
   const list = queries.data
+  // A call that waits for a member's access can be run with the reader's own: they manage the drop.
   return (
     <div className="space-y-2">
       {wanted && !list.some((q) => q.name === wanted) && <p className="text-sm text-muted-foreground">That query is no longer in the published version.</p>}
@@ -204,6 +208,7 @@ function StateLine({ q }: { q: DropQuery }) {
         <p className="text-xs">Denied by an admin. No reason was given.</p>
       )
     case 'blocked':
+      if (q.tool) return <p className="text-xs">Blocked. It {q.reason}.</p>
       return q.reason.startsWith(UNCHECKED) ? (
         <p className="text-xs">Blocked. It {q.reason}.</p>
       ) : (

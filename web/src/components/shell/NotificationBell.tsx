@@ -55,7 +55,7 @@ function whereTo(n: Notification): string {
   const ui = notificationUI(n.kind)
   if (ui) return ui.href(n)
   const slug = encodeURIComponent(n.drop.slug)
-  if (n.kind === 'query_decided' || n.kind === 'query_blocked') return `/drops/${slug}#query-${encodeURIComponent(n.query?.name ?? '')}`
+  if (n.kind.startsWith('query_')) return `/drops/${slug}#query-${encodeURIComponent(n.query?.name ?? '')}`
   return `/drops/${slug}#comment-${n.commentId}`
 }
 

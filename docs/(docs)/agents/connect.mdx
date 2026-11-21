@@ -27,12 +27,13 @@ An agent that can run commands in a terminal can use the `dropshelf` CLI instead
 
 The dashboard has the exact commands, with your instance's address already in them:
 
-1. Select **Connect** at the top of the dashboard. The **Connect your agent** dialog opens.
+1. Select **Connect** at the top of the dashboard, then **Your agent** if a menu opens. The
+   **Connect your agent** dialog opens.
 2. Select the **MCP** tab.
 3. In **Client**, choose **Claude Code**, **Codex CLI**, **Codex app** or **Other**.
 
 Each command has its own copy button. When your instance does not offer OAuth sign-in, the dialog
-shows the token commands instead and links the **Tokens** page.
+shows the token commands instead and links the **Connections** page.
 
 ## Sign in with OAuth
 
@@ -70,15 +71,15 @@ The sign-in lasts while you use it. It ends when it goes unused for longer than 
 when an admin disables your account, or when you revoke it. To sign in again, run
 `claude mcp login dropshelf` or `codex mcp login dropshelf`.
 
-Each app you sign in from appears on the **Tokens** page under its own name, where you can revoke
-it. See [Personal access tokens](/docs/use/tokens).
+Each app you sign in from appears on the **Connections** page under **Signed-in apps**, where you
+can sign it out. See [Personal access tokens](/docs/use/tokens).
 
 ## Connect with a personal access token
 
 Use a token for any other MCP client, for a script, or when your instance does not offer OAuth
 sign-in.
 
-1. Create a token on the **Tokens** page. [Personal access tokens](/docs/use/tokens) shows how.
+1. Create a token on the **Connections** page. [Personal access tokens](/docs/use/tokens) shows how.
 2. Point your client at `https://drop.example.com/mcp` over Streamable HTTP.
 3. Have the client send the token on every request as `Authorization: Bearer <token>`.
 

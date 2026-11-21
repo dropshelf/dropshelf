@@ -15,6 +15,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/admin"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -29,6 +30,8 @@ func init() {
 		Route{Method: "PATCH", Path: "/api/v1/admin/connectors/{id}", OperationID: "updateConnectorSource", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).updateConnectorSource }},
 		Route{Method: "DELETE", Path: "/api/v1/admin/connectors/{id}", OperationID: "deleteConnectorSource", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).deleteConnectorSource }},
 		Route{Method: "POST", Path: "/api/v1/admin/connectors/test", OperationID: "testConnectorFields", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).testConnectorFields }},
+		Route{Method: "POST", Path: "/api/v1/admin/connectors/probe", OperationID: "probeConnectorServer", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).probeConnectorServer }},
+		Route{Method: "GET", Path: "/api/v1/admin/connectors/{id}/members", OperationID: "listConnectorMembers", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).listConnectorMembers }},
 		Route{Method: "POST", Path: "/api/v1/admin/connectors/{id}/test", OperationID: "testConnectorSource", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).testConnectorSource }},
 		Route{Method: "POST", Path: "/api/v1/admin/connectors/{id}/recheck", OperationID: "recheckConnectorSource", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).recheckConnectorSource }},
 		Route{Method: "GET", Path: "/api/v1/admin/connectors/{id}/catalog", OperationID: "getConnectorCatalog", Handler: func(d Deps) http.HandlerFunc { return (&handlers{Deps: d}).connectorSourceCatalog }},
@@ -67,6 +70,9 @@ type ConnectorSourceRepr struct {
 	UpdatedAt     time.Time           `json:"updatedAt"`
 	// Usage is on the list and on one source read, not on a write's answer.
 	Usage *SourceUsageRepr `json:"usage,omitempty"`
+	// Connections is how many members are connected, for a source that signs each member in; on the
+	// list and on one source read.
+	Connections *int `json:"connections,omitempty"`
 }
 
 // SourceUsageRepr is what the Sources and Grants tabs count.
@@ -74,6 +80,7 @@ type SourceUsageRepr struct {
 	Grants    int   `json:"grants"`
 	Drops     int   `json:"drops"`
 	Waiting   int   `json:"waiting"`
+	Blocked   int   `json:"blocked"`
 	ErrorsDay int64 `json:"errorsDay"`
 	// GrantQueries is every grant, in the source's order, with the served queries run under it,
 	// then the role when an admin's queries run under it.
@@ -89,7 +96,7 @@ type GrantQueriesRepr struct {
 }
 
 func sourceUsageRepr(src *store.ConnectorSource, u admin.SourceUsage) *SourceUsageRepr {
-	out := &SourceUsageRepr{Grants: len(src.Grants), Drops: u.Drops, Waiting: u.Waiting, ErrorsDay: u.ErrorsDay, GrantQueries: []GrantQueriesRepr{}}
+	out := &SourceUsageRepr{Grants: len(src.Grants), Drops: u.Drops, Waiting: u.Waiting, Blocked: u.Blocked, ErrorsDay: u.ErrorsDay, GrantQueries: []GrantQueriesRepr{}}
 	for _, g := range src.Grants {
 		out.GrantQueries = append(out.GrantQueries, GrantQueriesRepr{ID: g.ID, Kind: g.Kind, Value: g.Value, Queries: u.GrantQueries[g.ID]})
 	}
@@ -101,6 +108,9 @@ func sourceUsageRepr(src *store.ConnectorSource, u admin.SourceUsage) *SourceUsa
 
 func connectorSourceRepr(s *store.ConnectorSource) ConnectorSourceRepr {
 	secret := "set"
+	if len(s.SecretSealed) == 0 && s.SecretRef == "" {
+		secret = "" // a source whose members each sign in may keep none
+	}
 	if s.SecretRef != "" {
 		secret = "env:" + strings.TrimSuffix(strings.TrimPrefix(s.SecretRef, "${"), "}")
 	}
@@ -214,6 +224,8 @@ func (h *handlers) connectorErr(w http.ResponseWriter, r *http.Request, err erro
 	case errors.As(err, &inUse):
 		WriteDropsProblem(w, r, http.StatusConflict, "Source in use",
 			"Kept versions of these drops read this source: "+strings.Join(inUse.Slugs, ", ")+". Delete those versions or drops first.", inUse.Slugs)
+	case errors.Is(err, admin.ErrNoCatalog):
+		WriteProblem(w, r, http.StatusConflict, "No tables", "This source is an MCP server: it has tools, not tables. Save it, connect to it, then load its tools.")
 	case errors.Is(err, admin.ErrGrantsChanged):
 		WriteProblem(w, r, http.StatusConflict, "Grants changed", "Another admin changed this source's grants since you read them. Reload them and save again.")
 	case errors.Is(err, store.ErrConflict):
@@ -241,6 +253,10 @@ func (h *handlers) listConnectorSources(w http.ResponseWriter, r *http.Request) 
 	for i := range srcs {
 		out[i] = connectorSourceRepr(&srcs[i])
 		out[i].Usage = sourceUsageRepr(&srcs[i], usage[srcs[i].ID])
+		if out[i].Connections, err = h.connectionsOf(r, &srcs[i]); err != nil {
+			writeErr(w, r, err)
+			return
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
@@ -282,6 +298,10 @@ func (h *handlers) getConnectorSource(w http.ResponseWriter, r *http.Request) {
 	}
 	out := connectorSourceRepr(src)
 	out.Usage = sourceUsageRepr(src, usage[src.ID])
+	if out.Connections, err = h.connectionsOf(r, src); err != nil {
+		writeErr(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -393,12 +413,100 @@ func (h *handlers) testConnectorSource(w http.ResponseWriter, r *http.Request) {
 	if !h.adminConnectors(w, r) {
 		return
 	}
+	src, err := h.Store.Connectors().GetSource(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	if src.Kind != sqlKind {
+		// A source that signs each member in is tested by reading its tools as the admin asking.
+		tools, err := h.Admin.SourceTools(r.Context(), principal(r), src.Name)
+		if err != nil {
+			h.memberConnErr(w, r, src, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "error": "", "tools": tools})
+		return
+	}
 	res, err := h.Admin.TestSource(r.Context(), r.PathValue("id"))
 	if err != nil {
 		writeErr(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, testOut(res))
+}
+
+// probeConnectorServer checks an address before it is added as a source that signs each member in:
+// whether a server answers there and how it says members sign in. It sends no credential and saves
+// nothing.
+func (h *handlers) probeConnectorServer(w http.ResponseWriter, r *http.Request) {
+	if !h.adminConnectors(w, r) {
+		return
+	}
+	var body struct {
+		URL string `json:"url"`
+	}
+	dec := json.NewDecoder(io.LimitReader(r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"url": "https://..."}.`)
+		return
+	}
+	body.URL = strings.TrimSpace(body.URL)
+	if body.URL == "" || len(body.URL) > 2048 {
+		WriteProblem(w, r, http.StatusBadRequest, "Bad request", "Send the server's address as url, at most 2,048 characters.")
+		return
+	}
+	if h.Admin.MCP == nil {
+		WriteProblem(w, r, http.StatusServiceUnavailable, "Not available", "This instance cannot reach MCP servers.")
+		return
+	}
+	writeJSON(w, http.StatusOK, h.Admin.MCP.Probe(r.Context(), body.URL))
+}
+
+// SourceMemberRepr is one member's connection to a source that signs each member in, as an admin
+// sees it. It carries no token.
+type SourceMemberRepr struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Email       string    `json:"email"`
+	Disabled    bool      `json:"disabled,omitempty"`
+	State       string    `json:"state"`
+	LastError   string    `json:"lastError,omitempty"`
+	ConnectedAt time.Time `json:"connectedAt"`
+}
+
+// listConnectorMembers is who is connected to a source that signs each member in.
+func (h *handlers) listConnectorMembers(w http.ResponseWriter, r *http.Request) {
+	if !h.adminConnectors(w, r) {
+		return
+	}
+	src, err := h.Store.Connectors().GetSource(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	out := []SourceMemberRepr{}
+	if src.Kind == sqlKind {
+		writeJSON(w, http.StatusOK, map[string]any{"members": out})
+		return
+	}
+	conns, err := h.Store.Connectors().ConnectionsBySource(r.Context(), src.ID)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	for _, c := range conns {
+		m := SourceMemberRepr{ID: c.UserID, State: c.State, LastError: c.LastError, ConnectedAt: c.ConnectedAt}
+		if u, err := h.Store.Users().Get(r.Context(), c.UserID); err == nil {
+			m.Name, m.Email, m.Disabled = u.Name, u.Email, u.DisabledAt != nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			writeErr(w, r, err)
+			return
+		}
+		out = append(out, m)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"members": out})
 }
 
 func testOut(res admin.TestResult) map[string]any {
@@ -471,6 +579,10 @@ func (h *handlers) connectorSourceCatalog(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cat, err := h.Admin.SourceCatalog(r.Context(), r.PathValue("id"), nil)
+	if errors.Is(err, admin.ErrNoCatalog) {
+		h.connectorErr(w, r, err)
+		return
+	}
 	if err != nil {
 		var se *connector.SourceError
 		if errors.As(err, &se) {
@@ -501,20 +613,22 @@ func shortDuration(d time.Duration) string {
 
 // ApprovalRowRepr is one line of the admin's Queries list.
 type ApprovalRowRepr struct {
-	Drop       ApprovalDropRepr   `json:"drop"`
-	Source     ApprovalSourceRepr `json:"source"`
-	Name       string             `json:"name"`
-	Hash       string             `json:"hash"`
-	SQL        string             `json:"sql"`
-	State      string             `json:"state"`
-	Reason     string             `json:"reason"`
-	Note       string             `json:"note"`
-	PriorState string             `json:"priorState,omitempty"`
-	DecidedBy  string             `json:"decidedBy,omitempty"`
-	DecidedAt  time.Time          `json:"decidedAt"`
-	DeployedBy string             `json:"deployedBy,omitempty"`
-	BoundTo    []store.GrantRef   `json:"boundTo"`
-	Stats7d    QueryStatsRepr     `json:"stats7d"`
+	Drop   ApprovalDropRepr   `json:"drop"`
+	Source ApprovalSourceRepr `json:"source"`
+	Name   string             `json:"name"`
+	Hash   string             `json:"hash"`
+	SQL    string             `json:"sql"`
+	// Tool is the tool a call names, for a query that calls an MCP server.
+	Tool       string           `json:"tool,omitempty"`
+	State      string           `json:"state"`
+	Reason     string           `json:"reason"`
+	Note       string           `json:"note"`
+	PriorState string           `json:"priorState,omitempty"`
+	DecidedBy  string           `json:"decidedBy,omitempty"`
+	DecidedAt  time.Time        `json:"decidedAt"`
+	DeployedBy string           `json:"deployedBy,omitempty"`
+	BoundTo    []store.GrantRef `json:"boundTo"`
+	Stats7d    QueryStatsRepr   `json:"stats7d"`
 }
 
 type ApprovalDropRepr struct {
@@ -612,8 +726,12 @@ func (h *handlers) listQueryApprovals(w http.ResponseWriter, r *http.Request) {
 	}
 	items := make([]ApprovalRowRepr, 0, len(page.Items))
 	for _, a := range page.Items {
-		row := ApprovalRowRepr{Name: a.FirstName, Hash: a.SQLHash, SQL: a.SQL, State: a.State, Reason: a.Reason, Note: a.Note, PriorState: a.PriorState,
+		row := ApprovalRowRepr{Name: a.FirstName, Hash: a.SQLHash, SQL: a.SQL, Tool: a.Tool, State: a.State, Reason: a.Reason, Note: a.Note, PriorState: a.PriorState,
 			DecidedBy: a.DecidedBy, DecidedAt: a.DecidedAt, DeployedBy: a.DeployedBy, BoundTo: freshRefs(a.BoundTo, grants[a.SourceID]), Stats7d: queryStatsRepr(a.Stats7d)}
+		if a.Tool != "" {
+			// A call runs on each visitor's own connection, under no grant.
+			row.BoundTo = []store.GrantRef{}
+		}
 		row.Drop.ID, row.Drop.Slug = a.DropID, a.DropSlug
 		row.Source.ID, row.Source.Name = a.SourceID, a.SourceName
 		items = append(items, row)
@@ -690,6 +808,13 @@ type memberSourceRepr struct {
 	// Grants are the grants that name the member, with the rules a query of theirs runs under, and
 	// never the admin's note or the grant's id.
 	Grants []store.SourceGrant `json:"grants"`
+	// Tools are the tools a drop may call, and Connected whether the caller is connected, for a
+	// source that signs each member in.
+	Tools     []string `json:"tools,omitempty"`
+	Connected *bool    `json:"connected,omitempty"`
+	// Allow is which tools a drop may call (readonly or listed) and Auth how members sign in.
+	Allow string `json:"allow,omitempty"`
+	Auth  string `json:"auth,omitempty"`
 }
 
 func withoutNotes(gs []store.SourceGrant) []store.SourceGrant {
@@ -758,6 +883,22 @@ func (h *handlers) listMemberSources(w http.ResponseWriter, r *http.Request) {
 	out := make([]memberSourceRepr, len(srcs))
 	for i, s := range srcs {
 		out[i] = memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants)}
+		if s.Source.Kind != sqlKind {
+			cfg, err := mcpkind.StoredConfig(s.Source.Config)
+			if err != nil {
+				writeErr(w, r, err)
+				return
+			}
+			conn, err := h.Store.Connectors().GetConnection(r.Context(), s.Source.ID, principal(r).UserID)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				writeErr(w, r, err)
+				return
+			}
+			// A server that asks nobody to sign in needs no connection.
+			connected := cfg.NoSignIn() || (err == nil && conn.State == store.ConnConnected)
+			out[i].Tools, out[i].Connected = cfg.Tools, &connected
+			out[i].Allow, out[i].Auth = cfg.Allow, cfg.Auth
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"sources": out})
 }
@@ -770,7 +911,8 @@ func (h *handlers) memberSource(w http.ResponseWriter, r *http.Request) (*store.
 		return nil, nil, false
 	}
 	src, err := h.Store.Connectors().GetSourceByName(r.Context(), r.PathValue("name"))
-	if err == nil && !connector.MayUse(connector.WhoOf(principal(r), groups), src) {
+	// A source that signs each member in is every member's to use: it decides what they see.
+	if err == nil && src.Kind == sqlKind && !connector.MayUse(connector.WhoOf(principal(r), groups), src) {
 		err = store.ErrNotFound
 	}
 	if err != nil {
@@ -786,6 +928,15 @@ func (h *handlers) describeMemberSource(w http.ResponseWriter, r *http.Request) 
 	}
 	src, groups, ok := h.memberSource(w, r)
 	if !ok {
+		return
+	}
+	if src.Kind != sqlKind {
+		tools, err := h.Admin.SourceTools(r.Context(), principal(r), src.Name)
+		if err != nil {
+			h.memberConnErr(w, r, src, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"name": src.Name, "kind": src.Kind, "driver": src.Driver, "tools": tools})
 		return
 	}
 	scope, _ := connector.ScopeFor(connector.WhoOf(principal(r), groups), src.Grants)
@@ -820,10 +971,28 @@ func (h *handlers) runMemberQuery(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SQL    string            `json:"sql"`
 		Params map[string]string `json:"params"`
+		Tool   string            `json:"tool"`
+		Args   json.RawMessage   `json:"args"`
 	}
 	dec := json.NewDecoder(io.LimitReader(r.Body, connector.MaxQueriesBytes))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&body); err != nil || strings.TrimSpace(body.SQL) == "" {
+	err := dec.Decode(&body)
+	if src.Kind != sqlKind {
+		if err != nil || strings.TrimSpace(body.Tool) == "" || body.SQL != "" {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid body", fmt.Sprintf(`Source %s is an MCP server. Expected {"tool": "name", "args": {...}}.`, src.Name))
+			return
+		}
+		out, err := h.Admin.RunTool(r.Context(), principal(r), src.Name, body.Tool, body.Args)
+		if err != nil {
+			h.memberConnErr(w, r, src, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = fmt.Fprintf(w, `{"result":%s,"fetchedAt":%q}`, out, h.Admin.Now().UTC().Format(time.RFC3339Nano))
+		return
+	}
+	if err != nil || strings.TrimSpace(body.SQL) == "" || body.Tool != "" {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"sql": "SELECT ...", "params": {"name": "value"}}.`)
 		return
 	}
@@ -880,6 +1049,8 @@ type DropQueryRepr struct {
 	Cache        string             `json:"cache"`
 	BoundTo      []store.GrantRef   `json:"boundTo"`
 	Runs7d       QueryStatsRepr     `json:"runs7d"`
+	// Tool is the tool a query calls on an MCP server; empty for a statement.
+	Tool string `json:"tool,omitempty"`
 }
 
 func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
@@ -965,9 +1136,60 @@ func (h *handlers) listDropQueries(w http.ResponseWriter, r *http.Request) {
 			if q.Cache != nil {
 				cache = shortDuration(*q.Cache)
 			}
-			out = append(out, DropQueryRepr{Name: q.Name, Source: names[q.SourceID], State: state, Reason: row.Reason, Columns: cols,
-				ViewerParams: q.ViewerParams, Cache: cache, BoundTo: freshRefs(q.BoundTo, grants[q.SourceID]), Runs7d: queryStatsRepr(row.Stats7d)})
+			item := DropQueryRepr{Name: q.Name, Source: names[q.SourceID], State: state, Reason: row.Reason, Columns: cols,
+				ViewerParams: q.ViewerParams, Cache: cache, BoundTo: freshRefs(q.BoundTo, grants[q.SourceID]), Runs7d: queryStatsRepr(row.Stats7d), Tool: q.Tool}
+			if q.Tool != "" {
+				// A call runs on each visitor's own connection, under no grant.
+				item.BoundTo = []store.GrantRef{}
+			}
+			out = append(out, item)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"queries": out})
+}
+
+// sqlKind is the kind whose sources are databases; a source of any other kind signs each member in.
+const sqlKind = "sql"
+
+// connectionsOf is how many members are connected to a source that signs each of them in, and nil
+// for a database.
+func (h *handlers) connectionsOf(r *http.Request, src *store.ConnectorSource) (*int, error) {
+	if src.Kind == sqlKind {
+		return nil, nil
+	}
+	n, err := h.Store.Connectors().CountConnections(r.Context(), src.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &n, nil
+}
+
+// memberConnErr answers what reading or calling a source with the caller's own connection can fail
+// with. The caller may use the source, so the server's and the tool's words are theirs to read.
+func (h *handlers) memberConnErr(w http.ResponseWriter, r *http.Request, src *store.ConnectorSource, err error) {
+	var ie *admin.InputError
+	var se *connector.SourceError
+	where := h.PublicOrigin + "/connections"
+	switch {
+	case errors.Is(err, connector.ErrNotConnected):
+		WriteProblemWith(w, r, http.StatusConflict, "Not connected",
+			fmt.Sprintf("You are not connected to source %s. Connect at %s, then try again.", src.Name, where), map[string]any{"code": "connect_required", "connectUrl": where})
+	case errors.Is(err, connector.ErrNeedsReauth):
+		WriteProblemWith(w, r, http.StatusConflict, "Sign in again",
+			fmt.Sprintf("Source %s no longer accepts your sign-in. Sign in again at %s, then try again.", src.Name, where), map[string]any{"code": "reconnect_required", "connectUrl": where})
+	case errors.As(err, &ie):
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid request", ie.Msg)
+	case errors.Is(err, connector.ErrToolNotAllowed):
+		WriteProblem(w, r, http.StatusBadRequest, "Tool not allowed", strings.TrimPrefix(err.Error(), connector.ErrToolNotAllowed.Error()+": ")+".")
+	case errors.Is(err, connector.ErrToolFailed):
+		WriteProblem(w, r, http.StatusBadGateway, "Tool failed", strings.TrimPrefix(err.Error(), connector.ErrToolFailed.Error()+": "))
+	case errors.Is(err, connector.ErrTooLarge):
+		WriteProblem(w, r, http.StatusUnprocessableEntity, "Answer too large", fmt.Sprintf("The answer is larger than %d bytes; ask for less.", src.MaxBytes))
+	case errors.Is(err, connector.ErrTimeout):
+		WriteProblem(w, r, http.StatusGatewayTimeout, "Timed out", fmt.Sprintf("The call ran longer than source %s allows (%s).", src.Name, src.Timeout))
+	case errors.As(err, &se):
+		WriteProblem(w, r, http.StatusBadGateway, "Source failed", se.Msg)
+	default:
+		writeErr(w, r, err)
+	}
 }

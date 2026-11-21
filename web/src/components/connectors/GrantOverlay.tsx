@@ -60,6 +60,7 @@ type Failure = null | { kind: 'conflict' } | { kind: 'restricted'; drops: string
 export default function GrantOverlay({
   sources,
   sourceName,
+  fixed,
   open: opened,
   users,
   people,
@@ -71,6 +72,8 @@ export default function GrantOverlay({
 }: {
   sources: ConnectorSource[]
   sourceName?: string
+  /** fixed is set on a database's own page: the grant is for that database, so the source is text, not a choice. */
+  fixed?: boolean
   open?: GrantRef
   users: AdminUser[]
   people: Map<string, AdminUser>
@@ -482,7 +485,7 @@ export default function GrantOverlay({
           <label htmlFor={`${ids}-source`} className="text-label font-semibold">
             1. Source
           </label>
-          {isEdit ? (
+          {isEdit || fixed ? (
             <p className="text-sm">
               <span className="font-mono">{name}</span>
               <span className="text-muted-foreground"> · {driverName(source?.driver ?? '')}</span>

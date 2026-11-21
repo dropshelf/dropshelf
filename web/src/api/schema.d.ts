@@ -76,6 +76,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/connectors/{id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members connected to an MCP server
+         * @description Admin only. Every member's connection to a source that signs each member in: who they are and whether the connection works. It carries no token. A database answers an empty list.
+         */
+        get: operations["listConnectorMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/connectors/{id}/recheck": {
         parameters: {
             query?: never;
@@ -110,6 +130,26 @@ export interface paths {
          * @description Admin only. Signs in, reads the catalog afresh and counts the tables and views the role can read against those its grants together admit directly. A source that does not answer is ok false with the database's words in error, not an error response.
          */
         post: operations["testConnectorSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/connectors/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check an MCP server's address
+         * @description Admin only. Checks an address before it is added as a source: whether an MCP server answers there, whether it says where members sign in, and whether that sign-in server names itself and registers clients. It sends no credential, follows no redirect and saves nothing. A step that failed is an answer, not an error response. What it finds is what the server says of itself: that members can sign in is shown only when one connects.
+         */
+        post: operations["probeConnectorServer"];
         delete?: never;
         options?: never;
         head?: never;
@@ -356,6 +396,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your connections
+         * @description Every MCP server an admin has connected, with whether you are connected to it. A query that calls a server's tools runs with a member's own connection, so the server decides what each member sees. 404 when connectors are off.
+         */
+        get: operations["listConnections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connections/{source}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Disconnect from a source
+         * @description Forgets your connection to an MCP server. Drops that call it stop loading data for you until you connect again.
+         */
+        delete: operations["disconnectSource"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connections/{source}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect to a source
+         * @description Connects you to an MCP server. For a server that takes a token, send the token: it is checked against the server and stored sealed; the answer is 204. For a server that signs in with OAuth, send returnTo or nothing: the answer is the address to open in the browser, and the sign-in ends back on this instance. A token is never returned by any route.
+         */
+        post: operations["connectSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connections/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish a sign-in
+         * @description Where an MCP server's sign-in page sends the browser back. It answers with a redirect: to the path the sign-in was started with, or to the Connections page with what went wrong. A browser that is no longer signed in gets 401. Not called by clients.
+         */
+        get: operations["connectCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/connectors": {
         parameters: {
             query?: never;
@@ -550,6 +670,26 @@ export interface paths {
          * @description Any subset of the three. Each is written by its own field-scoped statement, so the request is safe to send while a deploy of the same drop is running. A rename frees the old name at once and both names appear in the answer's url. 404 is also the answer for a drop the caller may not see. A body naming type is refused whole: a drop's type is fixed when it is created.
          */
         patch: operations["updateDrop"];
+        trace?: never;
+    };
+    "/api/v1/drops/{slug}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The servers a drop's calls sign you in to
+         * @description For a drop whose queries call an MCP server that signs each member in: each such server, and whether you are connected to it. Every call runs with each visitor's own connection, so these are the connections you need to load the drop's data. 404 for a drop with no such query, or one you may not open.
+         */
+        get: operations["getDropAccess"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/drops/{slug}/assets": {
@@ -1550,6 +1690,23 @@ export interface components {
             /** @description The drop's live version when it was resolved; null when nothing was live. */
             version: number | null;
         };
+        Connection: {
+            /** @description How you sign in: oauth or token. */
+            auth: string;
+            /**
+             * Format: date-time
+             * @description When you connected.
+             */
+            connectedAt?: string;
+            /** @description Why the connection needs a sign-in, when it does. */
+            lastError?: string;
+            /** @description The source's name. */
+            source: string;
+            /** @description connected, needs_reauth when the server no longer accepts your sign-in, or empty when you are not connected. */
+            state: string;
+            /** @description The MCP server's address. */
+            url: string;
+        };
         ConnectorSource: {
             /** @description A duration such as 15m. */
             cacheDefault: string;
@@ -1557,12 +1714,14 @@ export interface components {
             cacheMin: string;
             /** @description The driver's fields, never the credential. */
             config: Record<string, never>;
+            /** @description For an MCP server: how many members are connected. On the list and on one source read. */
+            connections?: number;
             /**
              * Format: date-time
              * @description When it was connected.
              */
             createdAt: string;
-            /** @description postgres or snowflake. */
+            /** @description postgres, snowflake or mcp. */
             driver: string;
             grants: components["schemas"]["SourceGrant"][];
             /**
@@ -1572,7 +1731,7 @@ export interface components {
             grantsVersion: number;
             /** @description The source id. */
             id: string;
-            /** @description sql. */
+            /** @description sql for a database, mcp for an MCP server. */
             kind: string;
             /** Format: int64 */
             maxBytes: number;
@@ -1580,7 +1739,7 @@ export interface components {
             maxRows: number;
             /** @description The name queries files use. */
             name: string;
-            /** @description set, or env:NAME when the credential is read from the server's environment. */
+            /** @description set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret. */
             secret: string;
             /** @description A duration such as 30s. */
             timeout: string;
@@ -1619,14 +1778,16 @@ export interface components {
         };
         ConnectorTest: {
             /** @description How many of them the grants together admit directly. */
-            covered: number;
+            covered?: number;
             /** @description The database's words when ok is false. */
             error: string;
             ok: boolean;
             /** @description Tables and views the role can read. */
-            relations: number;
+            relations?: number;
             /** @description The role can read more than the grants admit, and no grant is everything; the role is the hard limit. */
-            roleWider: boolean;
+            roleWider?: boolean;
+            /** @description For an MCP server: every tool it offers, read with your own connection. The counts below are for a database. */
+            tools?: components["schemas"]["SourceTool"][];
         };
         DeleteDocuments: {
             documents?: {
@@ -1742,6 +1903,14 @@ export interface components {
             /** @description The version waiting to be made live: the newest ready version newer than the live one, or the newest ready version when nothing is live, never one purged or being purged. null when none waits. */
             waitingVersion: components["schemas"]["WaitingVersion"] | null;
         };
+        DropAccess: {
+            sources: {
+                /** @description Whether you are connected to it. */
+                connected: boolean;
+                /** @description The source's name. */
+                name: string;
+            }[];
+        };
         DropAsset: {
             /** Format: date-time */
             createdAt: string;
@@ -1824,6 +1993,8 @@ export interface components {
             source: string;
             /** @enum {string} */
             state: "approved" | "pending" | "denied" | "blocked";
+            /** @description For a query that calls an MCP server: the tool it calls. */
+            tool?: string;
             viewerParams: string[];
         };
         Grant: {
@@ -2057,12 +2228,27 @@ export interface components {
             bio: string;
         };
         MemberSource: {
+            /**
+             * @description For an MCP server: readonly lets a query call every tool that says of itself that it only reads; listed lets it call the tools in tools; all lets it call every tool, including one that writes.
+             * @enum {string}
+             */
+            allow?: "readonly" | "listed" | "all";
+            /**
+             * @description For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to.
+             * @enum {string}
+             */
+            auth?: "oauth" | "token" | "none";
+            /** @description For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection. */
+            connected?: boolean;
             driver: string;
             /** @description The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names. */
             grants: components["schemas"]["SourceGrant"][];
+            /** @description sql for a database, mcp for an MCP server. */
             kind: string;
             name: string;
             scope: components["schemas"]["Scope"];
+            /** @description For an MCP server whose allow is listed: the tools a query may call. */
+            tools?: string[];
         };
         MentionablePage: {
             items: components["schemas"]["Owner"][];
@@ -2258,7 +2444,7 @@ export interface components {
             picture?: string;
         };
         QueryAnswer: {
-            columns: {
+            columns?: {
                 name: string;
                 type: string;
             }[];
@@ -2267,7 +2453,9 @@ export interface components {
              * @description When it was read.
              */
             fetchedAt: string;
-            rows: unknown[][];
+            /** @description For a tool call: what the tool returned. A statement answers columns and rows. */
+            result?: unknown;
+            rows?: unknown[][];
         };
         QueryApproval: {
             boundTo: components["schemas"]["GrantRef"][];
@@ -2295,11 +2483,13 @@ export interface components {
                 id: string;
                 name: string;
             };
-            /** @description The newest version's SQL. */
+            /** @description The newest version's SQL; empty for a query that calls an MCP server. */
             sql: string;
             /** @enum {string} */
             state: "approved" | "pending" | "denied" | "blocked";
             stats7d: components["schemas"]["QueryStats"];
+            /** @description For a query that calls an MCP server: the tool it calls. */
+            tool?: string;
         };
         QueryState: {
             /** @description What it runs under: the grant it was deployed with. */
@@ -2349,6 +2539,36 @@ export interface components {
             schema: string;
             /** @description One table or view in the schema. */
             table?: string;
+        };
+        ServerProbe: {
+            /**
+             * @description How members would sign in: none is a server that asks nobody to. Empty when the check cannot say.
+             * @enum {string}
+             */
+            auth: "oauth" | "token" | "none" | "";
+            /** @description The sign-in server found, for a source with a client id of its own. */
+            issuer: string;
+            /** @description The sign-in server registers clients itself, so the source needs no client id. */
+            registersClients: boolean;
+            steps: {
+                /** @description One sentence on how the step went. */
+                detail: string;
+                /**
+                 * @description The step: reaching the server, finding where members sign in, checking that sign-in server.
+                 * @enum {string}
+                 */
+                id: "connect" | "signin" | "provider";
+                /**
+                 * @description none: looked, and the server describes none. skipped: an earlier step settled it.
+                 * @enum {string}
+                 */
+                state: "ok" | "failed" | "none" | "skipped";
+            }[];
+            /** @description For a server that asks nobody to sign in: how many tools it offers, and how many say of themselves that they only read. */
+            tools?: {
+                offered: number;
+                readOnly: number;
+            };
         };
         Settings: {
             /** @description The effective configuration as YAML, secrets redacted. */
@@ -2401,7 +2621,41 @@ export interface components {
              */
             visibility?: "any" | "restricted";
         };
+        SourceMember: {
+            /**
+             * Format: date-time
+             * @description When they connected.
+             */
+            connectedAt: string;
+            /** @description The member is disabled. */
+            disabled?: boolean;
+            email: string;
+            /** @description The member's id. */
+            id: string;
+            /** @description Why the connection needs a sign-in, when it does. */
+            lastError?: string;
+            name: string;
+            /**
+             * @description needs_reauth: the server no longer accepts the sign-in.
+             * @enum {string}
+             */
+            state: "connected" | "needs_reauth";
+        };
+        SourceTool: {
+            /** @description What the server says the tool does. */
+            description: string;
+            /** @description The JSON Schema of the tool's arguments, when the server gives one. */
+            inputSchema?: Record<string, never>;
+            /** @description The tool's name, as a query's tool names it. */
+            name: string;
+            /** @description The tool says it only reads. */
+            readOnly: boolean;
+            /** @description The tool describes itself and does not say it only reads. A drop may not call it. */
+            writes: boolean;
+        };
         SourceUsage: {
+            /** @description Queries that are blocked, of drops out of the trash. */
+            blocked?: number;
             /** @description Drops with a kept version that reads the source. */
             drops: number;
             /**
@@ -3007,6 +3261,67 @@ export interface operations {
             };
         };
     };
+    listConnectorMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The source id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The members. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        members: components["schemas"]["SourceMember"][];
+                    };
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an admin. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     recheckConnectorSource: {
         parameters: {
             query?: never;
@@ -3121,6 +3436,70 @@ export interface operations {
             };
             /** @description Unknown slug or id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    probeConnectorServer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The address. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The address where the server accepts MCP requests. */
+                    url: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The steps and what was found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerProbe"];
+                };
+            };
+            /** @description No address, or one that is too long. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not an admin, or the request failed the CSRF check. */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3979,6 +4358,234 @@ export interface operations {
             };
         };
     };
+    listConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        connections: components["schemas"]["Connection"][];
+                    };
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    disconnectSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The source's name. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Disconnected. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description You have no connection to that source. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connectSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The source's name. */
+                source: string;
+            };
+            cookie?: never;
+        };
+        /** @description A token, or where to return to. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description A path on this instance to land on once connected; the Connections page when omitted. */
+                    returnTo?: string;
+                    /** @description The token, for a server that takes one. */
+                    token?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Where to send the browser. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The server's sign-in page. */
+                        authorizeUrl: string;
+                    };
+                };
+            };
+            /** @description Connected with the token. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The server refused the token or the sign-in could not start; the detail says why. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    connectCallback: {
+        parameters: {
+            query?: {
+                /** @description The server's code. */
+                code?: string;
+                /** @description The state this instance sent. */
+                state?: string;
+                /** @description The server's refusal. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description On to the page the sign-in began from, or to the Connections page. */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listSources: {
         parameters: {
             query?: never;
@@ -4040,7 +4647,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The scope's catalog. */
+            /** @description The scope's catalog, or for an MCP server its tools. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -4048,8 +4655,11 @@ export interface operations {
                 content: {
                     "application/json": {
                         driver: string;
+                        kind?: string;
                         name: string;
-                        relations: components["schemas"]["CatalogRelation"][];
+                        relations?: components["schemas"]["CatalogRelation"][];
+                        /** @description For an MCP server: the tools a query may call, with their argument schemas, read with your own connection. */
+                        tools?: components["schemas"]["SourceTool"][];
                     };
                 };
             };
@@ -4064,6 +4674,15 @@ export interface operations {
             };
             /** @description Unknown slug or id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An MCP server you are not connected to; code is connect_required or reconnect_required. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4101,16 +4720,20 @@ export interface operations {
             };
             cookie?: never;
         };
-        /** @description The statement. */
+        /** @description The statement, or for an MCP server the tool and its args. */
         requestBody: {
             content: {
                 "application/json": {
+                    /** @description The tool's arguments. */
+                    args?: Record<string, never>;
                     /** @description Values for its placeholders. */
                     params?: {
                         [key: string]: string;
                     };
                     /** @description One SELECT in the source's dialect. */
-                    sql: string;
+                    sql?: string;
+                    /** @description For an MCP server: one of the tools the source allows. It runs once with your own connection. */
+                    tool?: string;
                 };
             };
         };
@@ -4953,6 +5576,56 @@ export interface operations {
             };
             /** @description The new slug is taken or reserved. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getDropAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The servers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DropAccess"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug or id. */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

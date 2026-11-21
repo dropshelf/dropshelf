@@ -5,6 +5,8 @@ export class DropshelfError extends Error {
   status: number
   title: string
   detail: string
+  /** a short, stable word for the refusal where it has one, such as blocked, bad_parameter or tool_error; empty otherwise */
+  code: string
   /** set by subscribe and sync: 'unauthenticated' when the credential is gone, 'refused' for 400, 403 or 404 */
   reason?: 'unauthenticated' | 'refused'
 }
@@ -88,9 +90,22 @@ export type QueryResult = {
   objects(): Record<string, unknown>[]
 }
 
+/** A named tool call's answer: what the tool returned, whose access ran it, when it was read and how long it is cached. */
+export type CallResult = {
+  /** What the tool returned: its structured content, or its text as JSON when it is JSON, or that text. */
+  result: unknown
+  /** Whose access ran the call: viewer for the visitor's own connection, none for a server that asks nobody to sign in, or another word the server gives. */
+  access: 'viewer' | 'none' | (string & {})
+  fetchedAt: string
+  cachedUntil: string
+  /** The result, when it is a list of objects; throws a TypeError otherwise. */
+  objects(): Record<string, unknown>[]
+}
+
 /** A connector source the drop reads through its named queries. */
 export interface Connection {
-  run(name: string, params?: Record<string, string | number | boolean | null | undefined>, opts?: Opts): Promise<QueryResult>
+  /** Runs a named query. A statement answers a QueryResult; for a tool call, ask for run<CallResult>(...). */
+  run<R extends QueryResult | CallResult = QueryResult>(name: string, params?: Record<string, string | number | boolean | null | undefined>, opts?: Opts): Promise<R>
 }
 
 declare const dropshelf: {

@@ -491,6 +491,12 @@ func (p *Platform) limitsRoute(w http.ResponseWriter, r *http.Request) {
 // and sits above this package in the import graph, so this is the fourth small copy the comment in
 // internal/api/problem.go records, kept field for field identical to the others.
 func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, detail string) {
+	WriteProblemCode(w, r, status, "", title, detail)
+}
+
+// WriteProblemCode is WriteProblem with a code: a short, stable word a page branches on, where the
+// title and the detail are for people.
+func WriteProblemCode(w http.ResponseWriter, r *http.Request, status int, code, title, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
@@ -500,5 +506,6 @@ func WriteProblem(w http.ResponseWriter, r *http.Request, status int, title, det
 		Status   int    `json:"status"`
 		Detail   string `json:"detail,omitempty"`
 		Instance string `json:"instance,omitempty"`
-	}{Type: "about:blank", Title: title, Status: status, Detail: detail, Instance: r.URL.Path})
+		Code     string `json:"code,omitempty"`
+	}{Type: "about:blank", Title: title, Status: status, Detail: detail, Instance: r.URL.Path, Code: code})
 }

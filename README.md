@@ -140,8 +140,8 @@ The same agent guide ships as an Agent Skill in [`skills/dropshelf`](skills/drop
   editors.
 - **Live data, no backend.** `dropshelf.js` gives a page its visitor's name, shared data that syncs
   live, and file uploads.
-- **Company data.** A drop can query Postgres or Snowflake through connectors an admin sets up. The
-  credentials stay on the server.
+- **Company data.** A drop can query Postgres or Snowflake, or call the tools of an MCP server,
+  through connectors an admin sets up. The credentials stay on the server.
 - **Nothing gets lost.** Like and bookmark drops, and get a notification when someone comments or
   asks for a change.
 - **A full CLI.** `push`, `publish` and `pull` with change detection, plus comments, sharing and
@@ -153,7 +153,7 @@ dropshelf works with the agents you already use and the infrastructure you alrea
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/works-with-dark.png">
-    <img src="docs/assets/works-with-light.png" alt="What dropshelf works with. Publish from AI agents over MCP, from a terminal or CI with the CLI, from scripts over the REST API, or from the dashboard. It runs on your OIDC sign-in, your S3, GCS or Azure bucket, Postgres and Snowflake connectors, and Kubernetes or Docker with Postgres">
+    <img src="docs/assets/works-with-light.png" alt="What dropshelf works with. Publish from AI agents over MCP, from a terminal or CI with the CLI, from scripts over the REST API, or from the dashboard. It runs on your OIDC sign-in, your S3, GCS or Azure bucket, Postgres, Snowflake and MCP server connectors, and Kubernetes or Docker with Postgres">
   </picture>
 </p>
 

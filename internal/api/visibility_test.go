@@ -127,6 +127,7 @@ var dropPathRoutes = []call{
 	{method: "GET", path: "/api/v1/drops/%s/assets"},
 	{method: "DELETE", path: "/api/v1/drops/%s/assets/" + gatedCommentID},
 	{method: "GET", path: "/api/v1/drops/%s/queries"},
+	{method: "GET", path: "/api/v1/drops/%s/access"},
 }
 
 // gatedCollection is the {collection} of the drop database routes above; the drop is refused

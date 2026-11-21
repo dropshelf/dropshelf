@@ -21,7 +21,7 @@ func (sqlKind) Owns(driver string) bool {
 	return ok
 }
 
-func (sqlKind) ValidateSource(driver string, cfg json.RawMessage) error {
+func (sqlKind) ValidateSource(driver string, cfg, _ json.RawMessage) error {
 	d, ok := LookupDriver(driver)
 	if !ok {
 		return fmt.Errorf("no driver %q in this build", driver)
@@ -39,7 +39,12 @@ func (sqlKind) ValidateSecret(driver string, secret []byte) error {
 
 func (sqlKind) SecretRequired() bool { return true }
 
-func (sqlKind) ValidateDef(QueryDef) error { return nil }
+func (sqlKind) ValidateDef(def QueryDef) error {
+	if def.Tool != "" {
+		return fmt.Errorf("query %s has a tool, and its source %s runs sql", def.Name, def.Source)
+	}
+	return nil
+}
 
 // Check plans one statement, keeps it to its source's scope and binds it to the grants that cover
 // it (design section 8.3, grants addendum 3).
@@ -111,8 +116,6 @@ func (sqlKind) Holds(q store.DropQuery, src *store.ConnectorSource) bool {
 func (sqlKind) RestrictedOnly(q store.DropQuery, src *store.ConnectorSource) bool {
 	return len(RestrictedBound(q.BoundTo, src.Grants)) > 0
 }
-
-func (sqlKind) OnRecord(context.Context, store.Store, Recorded) error { return nil }
 
 func (sqlKind) Args(q *store.DropQuery, src *store.ConnectorSource, values url.Values, v Viewer, now time.Time) ([]any, error) {
 	d, ok := LookupDriver(src.Driver)

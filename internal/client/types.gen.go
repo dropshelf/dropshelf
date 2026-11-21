@@ -141,6 +141,21 @@ type CommentResolved struct {
 	Version *int `json:"version"`
 }
 
+type Connection struct {
+	// How you sign in: oauth or token.
+	Auth string `json:"auth"`
+	// When you connected.
+	ConnectedAt *time.Time `json:"connectedAt,omitempty"`
+	// Why the connection needs a sign-in, when it does.
+	LastError *string `json:"lastError,omitempty"`
+	// The source's name.
+	Source string `json:"source"`
+	// connected, needs_reauth when the server no longer accepts your sign-in, or empty when you are not connected.
+	State string `json:"state"`
+	// The MCP server's address.
+	URL string `json:"url"`
+}
+
 type ConnectorSource struct {
 	// A duration such as 15m.
 	CacheDefault string `json:"cacheDefault"`
@@ -148,23 +163,25 @@ type ConnectorSource struct {
 	CacheMin string `json:"cacheMin"`
 	// The driver's fields, never the credential.
 	Config json.RawMessage `json:"config"`
+	// For an MCP server: how many members are connected. On the list and on one source read.
+	Connections *int `json:"connections,omitempty"`
 	// When it was connected.
 	CreatedAt time.Time `json:"createdAt"`
-	// postgres or snowflake.
+	// postgres, snowflake or mcp.
 	Driver string        `json:"driver"`
 	Grants []SourceGrant `json:"grants"`
 	// Send it back with grants, so a save over another admin's is refused.
 	GrantsVersion int64 `json:"grantsVersion"`
 	// The source id.
 	ID string `json:"id"`
-	// sql.
+	// sql for a database, mcp for an MCP server.
 	Kind          string `json:"kind"`
 	MaxBytes      int64  `json:"maxBytes"`
 	MaxConcurrent int    `json:"maxConcurrent"`
 	MaxRows       int    `json:"maxRows"`
 	// The name queries files use.
 	Name string `json:"name"`
-	// set, or env:NAME when the credential is read from the server's environment.
+	// set, or env:NAME when the credential is read from the server's environment. Empty for an MCP server with no client secret.
 	Secret string `json:"secret"`
 	// A duration such as 30s.
 	Timeout string `json:"timeout"`
@@ -198,14 +215,16 @@ type ConnectorSourceInput struct {
 
 type ConnectorTest struct {
 	// How many of them the grants together admit directly.
-	Covered int `json:"covered"`
+	Covered *int `json:"covered,omitempty"`
 	// The database's words when ok is false.
 	Error string `json:"error"`
 	Ok    bool   `json:"ok"`
 	// Tables and views the role can read.
-	Relations int `json:"relations"`
+	Relations *int `json:"relations,omitempty"`
 	// The role can read more than the grants admit, and no grant is everything; the role is the hard limit.
-	RoleWider bool `json:"roleWider"`
+	RoleWider *bool `json:"roleWider,omitempty"`
+	// For an MCP server: every tool it offers, read with your own connection. The counts below are for a database.
+	Tools []SourceTool `json:"tools,omitempty"`
 }
 
 type DeleteDocuments struct {
@@ -301,6 +320,17 @@ type Drop struct {
 	WaitingVersion *WaitingVersion `json:"waitingVersion"`
 }
 
+type DropAccess struct {
+	Sources []DropAccessSources `json:"sources"`
+}
+
+type DropAccessSources struct {
+	// Whether you are connected to it.
+	Connected bool `json:"connected"`
+	// The source's name.
+	Name string `json:"name"`
+}
+
 type DropAsset struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// The uploader's user id.
@@ -371,7 +401,9 @@ type DropQuery struct {
 	Runs7d  QueryStats         `json:"runs7d"`
 	Source  string             `json:"source"`
 	// One of: approved, pending, denied, blocked.
-	State        string   `json:"state"`
+	State string `json:"state"`
+	// For a query that calls an MCP server: the tool it calls.
+	Tool         *string  `json:"tool,omitempty"`
 	ViewerParams []string `json:"viewerParams"`
 }
 
@@ -635,12 +667,21 @@ type MePatch struct {
 }
 
 type MemberSource struct {
-	Driver string `json:"driver"`
+	// For an MCP server: readonly lets a query call every tool that says of itself that it only reads; listed lets it call the tools in tools; all lets it call every tool, including one that writes. One of: readonly, listed, all.
+	Allow *string `json:"allow,omitempty"`
+	// For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to. One of: oauth, token, none.
+	Auth *string `json:"auth,omitempty"`
+	// For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.
+	Connected *bool  `json:"connected,omitempty"`
+	Driver    string `json:"driver"`
 	// The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names.
 	Grants []SourceGrant `json:"grants"`
-	Kind   string        `json:"kind"`
-	Name   string        `json:"name"`
-	Scope  Scope         `json:"scope"`
+	// sql for a database, mcp for an MCP server.
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Scope Scope  `json:"scope"`
+	// For an MCP server whose allow is listed: the tools a query may call.
+	Tools []string `json:"tools,omitempty"`
 }
 
 type MentionablePage struct {
@@ -830,10 +871,12 @@ type Profile struct {
 }
 
 type QueryAnswer struct {
-	Columns []QueryAnswerColumns `json:"columns"`
+	Columns []QueryAnswerColumns `json:"columns,omitempty"`
 	// When it was read.
-	FetchedAt time.Time           `json:"fetchedAt"`
-	Rows      [][]json.RawMessage `json:"rows"`
+	FetchedAt time.Time `json:"fetchedAt"`
+	// For a tool call: what the tool returned. A statement answers columns and rows.
+	Result json.RawMessage     `json:"result,omitempty"`
+	Rows   [][]json.RawMessage `json:"rows,omitempty"`
 }
 
 type QueryAnswerColumns struct {
@@ -860,11 +903,13 @@ type QueryApproval struct {
 	// An admin's reason, or why it was blocked.
 	Reason string              `json:"reason"`
 	Source QueryApprovalSource `json:"source"`
-	// The newest version's SQL.
+	// The newest version's SQL; empty for a query that calls an MCP server.
 	SQL string `json:"sql"`
 	// One of: approved, pending, denied, blocked.
 	State   string     `json:"state"`
 	Stats7d QueryStats `json:"stats7d"`
+	// For a query that calls an MCP server: the tool it calls.
+	Tool *string `json:"tool,omitempty"`
 }
 
 type QueryApprovalDrop struct {
@@ -924,6 +969,33 @@ type ScopeEntry struct {
 	Table *string `json:"table,omitempty"`
 }
 
+type ServerProbe struct {
+	// How members would sign in: none is a server that asks nobody to. Empty when the check cannot say. One of: oauth, token, none, .
+	Auth string `json:"auth"`
+	// The sign-in server found, for a source with a client id of its own.
+	Issuer string `json:"issuer"`
+	// The sign-in server registers clients itself, so the source needs no client id.
+	RegistersClients bool               `json:"registersClients"`
+	Steps            []ServerProbeSteps `json:"steps"`
+	// For a server that asks nobody to sign in: how many tools it offers, and how many say of themselves that they only read.
+	Tools *ServerProbeTools `json:"tools,omitempty"`
+}
+
+type ServerProbeSteps struct {
+	// One sentence on how the step went.
+	Detail string `json:"detail"`
+	// The step: reaching the server, finding where members sign in, checking that sign-in server. One of: connect, signin, provider.
+	ID string `json:"id"`
+	// none: looked, and the server describes none. skipped: an earlier step settled it. One of: ok, failed, none, skipped.
+	State string `json:"state"`
+}
+
+// ServerProbeTools: For a server that asks nobody to sign in: how many tools it offers, and how many say of themselves that they only read.
+type ServerProbeTools struct {
+	Offered  int `json:"offered"`
+	ReadOnly int `json:"readOnly"`
+}
+
 type Settings struct {
 	// The effective configuration as YAML, secrets redacted.
 	Config string `json:"config"`
@@ -970,7 +1042,37 @@ type SourceGrant struct {
 	Visibility *string `json:"visibility,omitempty"`
 }
 
+type SourceMember struct {
+	// When they connected.
+	ConnectedAt time.Time `json:"connectedAt"`
+	// The member is disabled.
+	Disabled *bool  `json:"disabled,omitempty"`
+	Email    string `json:"email"`
+	// The member's id.
+	ID string `json:"id"`
+	// Why the connection needs a sign-in, when it does.
+	LastError *string `json:"lastError,omitempty"`
+	Name      string  `json:"name"`
+	// needs_reauth: the server no longer accepts the sign-in. One of: connected, needs_reauth.
+	State string `json:"state"`
+}
+
+type SourceTool struct {
+	// What the server says the tool does.
+	Description string `json:"description"`
+	// The JSON Schema of the tool's arguments, when the server gives one.
+	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	// The tool's name, as a query's tool names it.
+	Name string `json:"name"`
+	// The tool says it only reads.
+	ReadOnly bool `json:"readOnly"`
+	// The tool describes itself and does not say it only reads. A drop may not call it.
+	Writes bool `json:"writes"`
+}
+
 type SourceUsage struct {
+	// Queries that are blocked, of drops out of the trash.
+	Blocked *int `json:"blocked,omitempty"`
 	// Drops with a kept version that reads the source.
 	Drops int `json:"drops"`
 	// Errors of its runs today (UTC).
