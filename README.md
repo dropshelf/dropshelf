@@ -54,6 +54,15 @@ the work stays yours when the tools change.
 - **More than static pages.** A drop knows who is visiting, saves data that syncs live and takes
   uploads. You write no backend.
 
+dropshelf works with the agents you already use and the infrastructure you already run:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/works-with-dark.png">
+    <img src="docs/assets/works-with-light.png" alt="What dropshelf works with. Publish from AI agents over MCP, from a terminal or CI with the CLI, from scripts over the REST API, or from the dashboard. It runs on your OIDC sign-in, your S3, GCS or Azure bucket, Postgres, Snowflake and MCP server connectors, and Kubernetes or Docker with Postgres">
+  </picture>
+</p>
+
 ## Features
 
 <p align="center">
@@ -80,15 +89,6 @@ the work stays yours when the tools change.
 - **A full CLI.** `push`, `publish` and `pull` with change detection, plus comments, sharing and
   data from the terminal. Signed releases for macOS, Linux and Windows.
 - **For admins.** Members, every drop, limits, retention presets and connectors in one panel.
-
-dropshelf works with the agents you already use and the infrastructure you already run:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/works-with-dark.png">
-    <img src="docs/assets/works-with-light.png" alt="What dropshelf works with. Publish from AI agents over MCP, from a terminal or CI with the CLI, from scripts over the REST API, or from the dashboard. It runs on your OIDC sign-in, your S3, GCS or Azure bucket, Postgres, Snowflake and MCP server connectors, and Kubernetes or Docker with Postgres">
-  </picture>
-</p>
 
 ## Quick start
 
