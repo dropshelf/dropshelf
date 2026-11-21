@@ -168,8 +168,10 @@ services:
       retries: 20
 
   # A demo MCP server for trying MCP sources: an admin adds http://demo-mcp:8090/mcp as a source,
-  # and each demo user connects with the token demo-<name> (demo-admin, demo-user, ...). It is the
-  # app image running another verb, and it keeps nothing.
+  # and each demo user connects with the token demo-<name> (demo-admin, demo-user, ...). Beside it,
+  # http://demo-mcp:8090/tracker/mcp is a demo issue tracker that asks nobody to sign in, which
+  # dropshelf-server demo install registers as the source demo-tracker for the demo-issues drop. It
+  # is the app image running another verb, and it keeps nothing.
   demo-mcp:
     profiles: ["dex"]
     image: ghcr.io/dropshelf/dropshelf:dev
@@ -190,6 +192,10 @@ services:
         condition: service_healthy
       warehouse:
         condition: service_healthy
+      # The image has no shell or client to probe with, so this waits only for the start. demo
+      # install, which registers the tracker, runs after up has returned.
+      demo-mcp:
+        condition: service_started
     environment:
       DROPSHELF_CONFIG: /config/config.yaml
       DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@postgres:5432/dropshelf?sslmode=disable
@@ -201,6 +207,8 @@ services:
       # credential is a reference to DROPSHELF_CONNECTOR_DEMO, so the server reads it here too.
       DROPSHELF_DEMO_WAREHOUSE_URL: postgres://dropshelf_reader@warehouse:5432/warehouse?sslmode=disable
       DROPSHELF_CONNECTOR_DEMO: reader
+      # The demo tracker: dropshelf-server demo install registers it as the MCP source demo-tracker.
+      DROPSHELF_DEMO_TRACKER_URL: http://demo-mcp:8090/tracker/mcp
       AWS_ACCESS_KEY_ID: dropshelf
       AWS_SECRET_ACCESS_KEY: dropshelf-secret
     volumes:

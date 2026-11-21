@@ -6,8 +6,8 @@
 </p>
 
 <p align="center">
-  <b>dropshelf is an AI-native open-source internal hosting platform: drop a folder or ask your AI
-  agent over MCP, and get a website behind your company login.</b>
+  <b>The open home for your agents' artifacts. Your data, your infrastructure, any agent, any
+  model.</b>
 </p>
 
 <p align="center">
@@ -45,88 +45,21 @@ the work stays yours when the tools change.
   and your drops stay where they are.
 - **Your data stays yours.** It runs on your servers, with your database and your bucket. Nothing
   leaves the company.
+- **Your company's data, live.** A drop can query Postgres or Snowflake, or call the tools of your
+  MCP servers, through connectors an admin sets up. The credentials never leave the server.
 - **Behind your login.** Colleagues sign in with their company account. You choose who can open
   each drop.
 - **Feedback your agent can act on.** A colleague pins a comment on the exact spot. Your agent
   reads it and publishes the fix.
-- **More than static pages.** A drop knows who is visiting, saves data, takes uploads and queries
-  company data. You write no backend.
-- **Cleans up after itself.** You set how long a drop stays online. What nobody extends expires,
-  so nothing is left running.
-
-## Quick start
-
-You need Docker and `make`. Two commands bring up a whole instance on your laptop:
-
-```bash
-git clone https://github.com/dropshelf/dropshelf && cd dropshelf
-make compose-up
-```
-
-The first run builds the image. Then:
-
-1. **Open it.** Go to <http://drop.localhost:8080>. This stack has no sign-in, so the dashboard
-   opens straight away.
-2. **Publish a drop.** Drag the folder `test/fixtures/site` onto the dashboard and select
-   **Publish**. A few seconds later it is live at its own address.
-3. **See what a drop can do.** Open <http://demo-all-hands.drop.localhost:8080> in two tabs. It is
-   a live Q&A board: a question asked in one tab appears in the other.
-4. **Hand it to your agent.** Select **Connect** in the dashboard for the commands, then ask your
-   agent to publish something. [Connect your agent](#connect-your-agent) shows how.
-
-`make compose-dex` runs the same stack behind a real OIDC login, with demo accounts to sign in as.
-The [Quickstart](https://dropshelf.ai/docs/get-started/quickstart) covers both stacks, and what to
-do if `*.localhost` does not resolve.
-
-For a real installation, use the Helm chart:
-
-```bash
-helm install dropshelf oci://ghcr.io/dropshelf/charts/dropshelf --version <version> \
-  -n dropshelf --create-namespace -f values.yaml
-```
-
-[Self-host](https://dropshelf.ai/docs/self-host) covers the identity provider, the bucket, a
-single-host setup without Kubernetes, upgrades and backups. Every configuration key and chart value
-is in the [reference](https://dropshelf.ai/docs/reference).
-
-## Connect your agent
-
-Paste one line into Claude Code, Codex or any agent with a terminal:
-
-```text
-Set me up on dropshelf: curl https://drop.example.com/start.md and follow it.
-```
-
-Your agent installs the `dropshelf` CLI and signs you in. You approve in your browser, so no token
-passes through the chat. **Connect** in the dashboard shows the line with your instance's address.
-
-Then ask for what you need:
-
-- *"Build a dashboard of last week's deploys and put it on dropshelf for 30 days."*
-- *"Fix the comments on deploys."*
-
-Any MCP client can connect to the instance's server at `/mcp` instead. For Claude Code:
-
-```bash
-claude mcp add --transport http -s user dropshelf https://drop.example.com/mcp
-claude mcp login dropshelf
-```
-
-Scripts and CI use the CLI or the REST API with a personal access token. See
-[Publish from CI](https://dropshelf.ai/docs/agents/ci) and the
-[reference](https://dropshelf.ai/docs/reference).
-
-Every instance serves its own guides, so they always match the running version: `/docs/agents.md`
-for agents, `/docs/platform.md` for building interactive drops, with its short start at
-`/docs/platform-patterns.md`, `/openapi.json` and `/llms.txt`.
-The same agent guide ships as an Agent Skill in [`skills/dropshelf`](skills/dropshelf/SKILL.md).
+- **More than static pages.** A drop knows who is visiting, saves data that syncs live and takes
+  uploads. You write no backend.
 
 ## Features
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dashboard-dark.png">
-    <img src="docs/assets/dashboard-light.png" alt="Close-ups of the dashboard: a comment pinned to a page beside its thread, two drop cards, the versions of a drop, who can view a drop and for how long, and the dialog that connects an agent">
+    <img src="docs/assets/dashboard-light.png" alt="Close-ups of the dashboard: a comment pinned to a page beside its thread, two drop cards, the versions of a drop, who can view a drop and for how long, the dialog that connects an agent, a live Q&A drop beside its saved data, and a drop listing issues from an MCP server beside that server's tools">
   </picture>
 </p>
 
@@ -156,6 +89,59 @@ dropshelf works with the agents you already use and the infrastructure you alrea
     <img src="docs/assets/works-with-light.png" alt="What dropshelf works with. Publish from AI agents over MCP, from a terminal or CI with the CLI, from scripts over the REST API, or from the dashboard. It runs on your OIDC sign-in, your S3, GCS or Azure bucket, Postgres, Snowflake and MCP server connectors, and Kubernetes or Docker with Postgres">
   </picture>
 </p>
+
+## Quick start
+
+You need Docker and `make`. Two commands bring up a whole instance on your laptop, with sign-in and
+every demo drop:
+
+```bash
+git clone https://github.com/dropshelf/dropshelf && cd dropshelf
+make compose-dex
+```
+
+The first run builds the image. Then:
+
+1. **Sign in.** Go to <http://drop.localhost:8080> and sign in as `admin@example.com` with the
+   password `123`.
+2. **Open the demo drops.** Your **Home** lists them:
+   - `demo-all-hands`, a Q&A board that updates live in every open tab.
+   - `demo-photo-wall`, a wall of photos everyone pins to.
+   - `demo-sales`, signups charted from a sample database through a connector.
+   - `demo-issues`, an issue tracker read from an MCP server.
+3. **Publish a drop.** Drag the folder `test/fixtures/site` onto the dashboard and select
+   **Publish**. A few seconds later it is live at its own address.
+4. **Hand it to your agent.** Select **Connect** in the dashboard for the commands, then ask your
+   agent to publish something. [Connect your agent](#connect-your-agent) shows how.
+
+To read more, continue with the [Quickstart](https://dropshelf.ai/docs/get-started/quickstart).
+
+[Self-host](https://dropshelf.ai/docs/self-host) covers the identity provider, the bucket, a
+single-host setup without Kubernetes, upgrades and backups. Every configuration key and chart value
+is in the [reference](https://dropshelf.ai/docs/reference).
+
+## Connect your agent
+
+Paste one line into Claude Code, Codex or any agent with a terminal:
+
+```text
+Set me up on dropshelf: curl https://drop.example.com/start.md and follow it.
+```
+
+Your agent installs the `dropshelf` CLI and signs you in. You approve in your browser, so no token
+passes through the chat. **Connect** in the dashboard shows the line with your instance's address.
+
+Then ask for what you need:
+
+- *"Build a dashboard of last week's deploys and put it on dropshelf for 30 days."*
+- *"Fix the comments on deploys."*
+
+Any MCP client can connect to the instance's server at `/mcp` instead. For Claude Code:
+
+```bash
+claude mcp add --transport http -s user dropshelf https://drop.example.com/mcp
+claude mcp login dropshelf
+```
 
 ## Documentation
 

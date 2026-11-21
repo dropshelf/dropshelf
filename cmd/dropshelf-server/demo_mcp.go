@@ -14,10 +14,13 @@ import (
 // demo mcp-server is a small MCP server for the development stack: a few read tools with answers
 // that are easy to recognise, one tool that writes, and a token for each demo user. An admin adds
 // it as a source and members connect with their token, so the whole of MCP sources can be tried
-// without a real server. It keeps nothing and is not for production.
+// without a real server. Beside it, at /tracker/mcp, is the demo tracker, which asks nobody to sign
+// in and which the demo-issues drop reads (demo_tracker.go). It keeps nothing and is not for
+// production.
 
 const usageDemoMCP = `usage: dropshelf-server demo mcp-server [--addr :8090] [--base http://demo-mcp:8090] [--users admin,user]
-       serves a demo MCP server at <base>/mcp; the token of user <name> is demo-<name>`
+       serves a demo MCP server at <base>/mcp; the token of user <name> is demo-<name>
+       and a demo issue tracker that asks for no token at <base>/tracker/mcp`
 
 // demoMCPHandler is the demo server at base, with the token demo-<name> for each user.
 func demoMCPHandler(base string, users []string) http.Handler {
@@ -31,7 +34,10 @@ func demoMCPHandler(base string, users []string) http.Handler {
 			s.AddToken("demo-"+u, u)
 		}
 	}
-	return s.Handler()
+	mux := http.NewServeMux()
+	mux.Handle(trackerPath, trackerHandler())
+	mux.Handle("/", s.Handler())
+	return mux
 }
 
 func demoMCPCommand(args []string, _, stderr io.Writer) int {
@@ -48,7 +54,8 @@ func demoMCPCommand(args []string, _, stderr io.Writer) int {
 		return 2
 	}
 	srv := &http.Server{Addr: *addr, Handler: demoMCPHandler(*base, strings.Split(*users, ",")), ReadHeaderTimeout: 10 * time.Second}
-	_, _ = fmt.Fprintf(stderr, "demo MCP server on %s, at %s/mcp\n", *addr, strings.TrimSuffix(*base, "/"))
+	b := strings.TrimSuffix(*base, "/")
+	_, _ = fmt.Fprintf(stderr, "demo MCP server on %s, at %s/mcp, and the demo tracker at %s%s\n", *addr, b, b, trackerPath)
 	if err := srv.ListenAndServe(); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return 1

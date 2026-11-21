@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Issues</title>
+<style>
+  @font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
+  /* The dropshelf design system's colours, light and dark, so a demo looks at home beside the dashboard. */
+  :root {
+    color-scheme: light dark;
+    --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A; --muted: #475569; --subtle: #F1F5F9; --line: #E2E8F0; --control: #7B8AA0;
+    --brand: #115E59; --primary: #115E59; --primary-hover: #134E5A; --on-primary: #FFFFFF; --ring: #0D9488;
+    --tint: #F0FDFA; --tint-line: #CCFBF1;
+    --high: #B42318; --high-bg: #FEF3F2; --medium: #8A4B00; --medium-bg: #FEF6E7; --low: #475569; --low-bg: #F1F5F9;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0F172A; --card: #162033; --ink: #F1F5F9; --muted: #A3B1C6; --subtle: #1E293B; --line: #263347; --control: #64748B;
+      --brand: #5EEAD4; --primary: #14B8A6; --primary-hover: #5EEAD4; --on-primary: #0F172A; --ring: #5EEAD4;
+      --tint: #11302F; --tint-line: #1D4A47;
+      --high: #FDA29B; --high-bg: #3A1512; --medium: #F5C77A; --medium-bg: #2A1F0B; --low: #A3B1C6; --low-bg: #1E293B;
+    }
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+  code { font: 12px/18px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+
+  main { max-width: 52rem; margin: 0 auto; padding: 2.5rem 1rem 3rem; }
+  h1 { margin: 0 0 .25rem; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; }
+  h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .muted { margin: 0; color: var(--muted); max-width: 40rem; }
+  .card { margin-top: 1rem; padding: 1rem 1.25rem 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .head { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; justify-content: space-between; margin-bottom: .75rem; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 1rem; margin-top: 1.5rem; }
+  .tile { padding: 1rem 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .tile dt { font-size: 12px; line-height: 16px; color: var(--muted); }
+  .tile dd { margin: .25rem 0 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+
+  .filters { display: flex; flex-wrap: wrap; gap: .5rem; }
+  label { display: flex; gap: .375rem; align-items: center; font-size: 12px; color: var(--muted); }
+  select { font: inherit; font-size: 13px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .25rem .5rem; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; padding: 0 .75rem .5rem 0; font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+  td { padding: .625rem .75rem .625rem 0; border-top: 1px solid var(--line); vertical-align: top; }
+  td:last-child, th:last-child { padding-right: 0; }
+  .id { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .title { width: 100%; }
+  .nowrap { white-space: nowrap; }
+  th.n, td.n { width: 1%; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td.name { width: 1%; padding-right: 1.5rem; font-weight: 600; white-space: nowrap; text-transform: capitalize; }
+  td.bar { width: 98%; padding-right: 1.5rem; vertical-align: middle; }
+  .track { height: 6px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
+  .track i { display: block; height: 100%; border-radius: 999px; background: var(--ring); }
+  .pill { display: inline-block; padding: 0 .5rem; border-radius: 999px; font-size: 12px; line-height: 20px; font-weight: 600; }
+  .pill.high { color: var(--high); background: var(--high-bg); }
+  .pill.medium { color: var(--medium); background: var(--medium-bg); }
+  .pill.low { color: var(--low); background: var(--low-bg); }
+  .empty { padding: 1rem 0 0; color: var(--muted); }
+
+  .error { margin: 1.5rem 0 0; padding: .75rem 1rem; border-radius: 12px; background: #FEF6E7; border: 1px solid #F5D08A; color: #7A3E00; }
+  @media (prefers-color-scheme: dark) { .error { background: #2A1F0B; border-color: #5B4214; color: #F5C77A; } }
+  @media (max-width: 36rem) { .hide-narrow { display: none; } }
+</style>
+<main>
+  <h1>Issues</h1>
+  <p class="muted">A demo drop reading an MCP server: two tool calls on the demo tracker, which an admin
+  added as the source <code>demo-tracker</code>. The filters are parameters the page passes to the tool.
+  <span id="fetched"></span></p>
+  <p id="error" class="error" hidden></p>
+  <dl class="tiles" id="tiles" hidden>
+    <div class="tile"><dt>Open</dt><dd id="open"></dd></div>
+    <div class="tile"><dt>In progress</dt><dd id="progress"></dd></div>
+    <div class="tile"><dt>High priority open</dt><dd id="high"></dd></div>
+    <div class="tile"><dt>Closed</dt><dd id="closed"></dd></div>
+  </dl>
+  <section class="card">
+    <div class="head"><h2>Active work by team</h2></div>
+    <table>
+      <thead><tr><th>Team</th><th><span hidden>Share</span></th><th class="n">Active</th></tr></thead>
+      <tbody id="teams"></tbody>
+    </table>
+  </section>
+  <section class="card">
+    <div class="head">
+      <h2>Issues</h2>
+      <div class="filters">
+        <label>Status
+          <select id="status">
+            <option value="open">Open</option>
+            <option value="in_progress">In progress</option>
+            <option value="closed">Closed</option>
+            <option value="all">All</option>
+          </select>
+        </label>
+        <label>Team
+          <select id="team">
+            <option value="all">All</option>
+            <option value="web">Web</option>
+            <option value="server">Server</option>
+            <option value="docs">Docs</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <table>
+      <thead><tr><th>Issue</th><th>Title</th><th class="hide-narrow">Assignee</th><th>Priority</th></tr></thead>
+      <tbody id="issues"></tbody>
+    </table>
+    <p id="none" class="empty" hidden>No issues match.</p>
+  </section>
+</main>
+<script type="module">
+  import dropshelf from '/_dropshelf/dropshelf.js'
+  const tracker = dropshelf.connect('demo-tracker')
+
+  function show(err) {
+    const box = document.getElementById('error')
+    box.textContent = err.status === 403 ? 'This data is waiting for approval. ' + (err.detail ?? '') : 'The data could not be loaded. ' + (err.detail ?? err.message)
+    box.hidden = false
+  }
+
+  function cell(text, className) {
+    const td = document.createElement('td')
+    if (className) td.className = className
+    td.textContent = text
+    return td
+  }
+
+  function summary(s) {
+    document.getElementById('open').textContent = s.open
+    document.getElementById('progress').textContent = s.inProgress
+    document.getElementById('high').textContent = s.highOpen
+    document.getElementById('closed').textContent = s.closed
+    document.getElementById('tiles').hidden = false
+    const body = document.getElementById('teams')
+    const max = Math.max(1, ...s.teams.map((t) => t.active))
+    for (const t of s.teams) {
+      const tr = document.createElement('tr')
+      const bar = document.createElement('td')
+      bar.className = 'bar'
+      const track = document.createElement('div')
+      track.className = 'track'
+      const fill = document.createElement('i')
+      fill.style.width = `${(t.active / max) * 100}%`
+      track.append(fill)
+      bar.append(track)
+      tr.append(cell(t.team, 'name'), bar, cell(String(t.active), 'n'))
+      body.append(tr)
+    }
+  }
+
+  function issues(list) {
+    const body = document.getElementById('issues')
+    body.replaceChildren()
+    for (const is of list) {
+      const tr = document.createElement('tr')
+      const pri = document.createElement('td')
+      const pill = document.createElement('span')
+      pill.className = `pill ${is.priority}`
+      pill.textContent = is.priority
+      pri.append(pill)
+      tr.append(cell(is.id, 'id'), cell(is.title, 'title'), cell(is.assignee, 'nowrap hide-narrow'), pri)
+      body.append(tr)
+    }
+    document.getElementById('none').hidden = list.length > 0
+  }
+
+  // Each change of a filter is a new call: the tool runs with the parameters the visitor chose,
+  // within the values queries.yaml declares.
+  async function load() {
+    const params = { status: document.getElementById('status').value, team: document.getElementById('team').value }
+    try {
+      const res = await tracker.run('issues', params)
+      issues(res.result.issues)
+      document.getElementById('error').hidden = true
+    } catch (err) {
+      show(err)
+    }
+  }
+  document.getElementById('status').addEventListener('change', load)
+  document.getElementById('team').addEventListener('change', load)
+
+  try {
+    const [sum] = await Promise.all([tracker.run('summary'), load()])
+    summary(sum.result)
+    document.getElementById('fetched').textContent = `Read ${new Date(sum.fetchedAt).toLocaleString()}.`
+  } catch (err) {
+    show(err)
+  }
+</script>

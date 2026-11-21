@@ -1,0 +1,16 @@
+# The demo's tool calls, read by the page through dropshelf.connect('demo-tracker'). The source is
+# an MCP server, the demo tracker, which the admin who installed the demos added with auth none:
+# nobody signs in, so every visitor sees the same answers with no connection to make.
+queries:
+  summary:
+    source: demo-tracker
+    tool: issue_summary
+  issues:
+    source: demo-tracker
+    tool: list_issues
+    args:
+      status: "{{status}}"
+      team: "{{team}}"
+    params:
+      status: { type: enum, values: [open, in_progress, closed, all], default: open }
+      team: { type: enum, values: [all, web, server, docs], default: all }

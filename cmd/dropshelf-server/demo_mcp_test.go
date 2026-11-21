@@ -39,3 +39,39 @@ func TestDemoMCPServerUsage(t *testing.T) {
 	require.Equal(t, 2, demoCommand([]string{"demo", "mcp-server", "extra"}, &out, &errs))
 	require.Contains(t, errs.String(), "mcp-server")
 }
+
+// The demo tracker beside it answers with no token at all, so a source with auth none can call it.
+func TestDemoTrackerAsksForNoToken(t *testing.T) {
+	hs := httptest.NewServer(nil)
+	defer hs.Close()
+	hs.Config.Handler = demoMCPHandler(hs.URL, []string{"user"})
+	req, err := http.NewRequest(http.MethodPost, hs.URL+trackerPath, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	res, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = res.Body.Close() }()
+	require.Equal(t, http.StatusOK, res.StatusCode)
+}
+
+// The tracker's tools filter and count the same fixed issues, so the page shows numbers that agree.
+func TestDemoTrackerToolsAgree(t *testing.T) {
+	sum := issueSummary()
+	require.Equal(t, len(listIssues(listIssuesIn{Status: "open"}).Issues), sum.Open)
+	require.Equal(t, len(listIssues(listIssuesIn{Status: "in_progress"}).Issues), sum.InProgress)
+	require.Equal(t, len(listIssues(listIssuesIn{Status: "closed"}).Issues), sum.Closed)
+	require.Len(t, listIssues(listIssuesIn{Status: "all", Team: "all"}).Issues, len(trackerIssues))
+	open := 0
+	for _, tc := range sum.Teams {
+		n := len(listIssues(listIssuesIn{Status: "open", Team: tc.Team}).Issues) + len(listIssues(listIssuesIn{Status: "in_progress", Team: tc.Team}).Issues)
+		require.Equal(t, n, tc.Active, tc.Team)
+		open += tc.Active
+	}
+	require.Equal(t, sum.Open+sum.InProgress, open)
+	for _, is := range listIssues(listIssuesIn{Team: "docs"}).Issues {
+		require.Equal(t, "docs", is.Team)
+	}
+	require.NotNil(t, listIssues(listIssuesIn{Team: "nobody"}).Issues, "an empty answer is a list, not null")
+}

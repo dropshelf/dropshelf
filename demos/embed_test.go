@@ -14,7 +14,10 @@ import (
 // is the shape POST /api/v1/drops takes (design section 12).
 func TestEveryDemoZipsWithIndexAtTheTop(t *testing.T) {
 	slugRe := regexp.MustCompile(`^demo-[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
-	require.Len(t, All, 4)
+	require.Len(t, All, 5)
+	require.Equal(t, "demo-issues", All[4].Slug)
+	require.True(t, All[4].NeedsTracker)
+	require.False(t, All[4].NeedsConnectors, "the issues demo needs no warehouse")
 	require.Equal(t, "demo-sales", All[3].Slug)
 	require.True(t, All[3].NeedsConnectors)
 	require.False(t, All[3].NeedsDB)
@@ -108,4 +111,35 @@ func TestTheSalesDemoCarriesItsQueries(t *testing.T) {
 	q, err := files.ReadFile("demo-sales/_dropshelf/queries.yaml")
 	require.NoError(t, err)
 	require.Contains(t, string(q), "source: demo-warehouse")
+}
+
+// The issues demo carries its tool calls on the demo tracker, and its page builds every node with
+// the DOM, never by parsing HTML from the answer.
+func TestTheIssuesDemoCallsTheTracker(t *testing.T) {
+	var d Demo
+	for _, x := range All {
+		if x.Slug == "demo-issues" {
+			d = x
+		}
+	}
+	b, err := Zip(d)
+	require.NoError(t, err)
+	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	require.NoError(t, err)
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+	}
+	require.True(t, names["_dropshelf/queries.yaml"], "got %v", names)
+	page, err := files.ReadFile("demo-issues/index.html")
+	require.NoError(t, err)
+	require.Contains(t, string(page), "dropshelf.connect('demo-tracker')")
+	for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"} {
+		require.NotContains(t, string(page), sink)
+	}
+	q, err := files.ReadFile("demo-issues/_dropshelf/queries.yaml")
+	require.NoError(t, err)
+	require.Contains(t, string(q), "source: demo-tracker")
+	require.Contains(t, string(q), "tool: list_issues")
+	require.Contains(t, string(q), "tool: issue_summary")
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/auth"
 	"github.com/dropshelf/dropshelf/internal/config"
 	"github.com/dropshelf/dropshelf/internal/connector"
+	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/obs"
 	"github.com/dropshelf/dropshelf/internal/retention"
@@ -115,8 +116,8 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 	svc := server.NewDeployService(cfg, st, bl, time.Now, log.With("component", "deploy"), obs.NewMetrics(nil), nil)
 	host, _ := os.Hostname()
 	d := &demoInstaller{cfg: cfg, st: st, svc: svc, events: eventLog.With("component", "demo"), again: *again, json: *asJSON, stdout: stdout, host: host, now: time.Now}
-	// Connectors, when on: the sales demo's queries meet the check a member's deploy meets, and its
-	// source is registered through the admin service, as an operator.
+	// Connectors, when on: the sales and issues demos' queries meet the check a member's deploy
+	// meets, and their sources are registered through the admin service, as an operator.
 	if cfg.Connectors.Enabled {
 		rt, err := connector.NewRuntime(connector.RuntimeConfig{CacheBytes: 1 << 20, RunsPerMinutePerDrop: 1, Secrets: cfg.Connectors.Secrets},
 			st.Connectors(), time.Now, log.With("component", "connectors"), nil)
@@ -125,6 +126,10 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		defer rt.Close()
+		// MCP sources as the server sees them: the issues demo's tracker is checked against the
+		// instance's connectors.mcp.allowHTTP, and its tools are read when its calls deploy.
+		mcpkind.Setup(mcpkind.Options{Client: &mcpkind.Client{Store: st, Sealer: rt.Sealer(), Now: time.Now, AllowHTTP: cfg.Connectors.MCP.AllowHTTP},
+			PublicURL: cfg.Server.PublicBaseURL, AllowHTTP: cfg.Connectors.MCP.AllowHTTP})
 		svc.Queries = server.ConnectorChecker(st, rt)
 		d.admin = &admin.Service{Store: st, Deploys: svc, Log: eventLog.With("component", "admin"), Now: time.Now,
 			Connectors: rt, ConnectorDefaults: cfg.Connectors.Defaults, Rechecks: &admin.Rechecks{}}
@@ -139,7 +144,7 @@ func demoCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 type demoInstaller struct {
-	// admin registers the sales demo's source; nil when connectors are off.
+	// admin registers the sales and issues demos' sources; nil when connectors are off.
 	admin  *admin.Service
 	cfg    *config.Config
 	st     store.Store
@@ -193,6 +198,10 @@ func (d *demoInstaller) run(ctx context.Context) (int, error) {
 			line.Status, line.Reason = "skipped", "connectors not enabled"
 		case dm.NeedsConnectors && (os.Getenv(demoWarehouseEnv) == "" || os.Getenv(demoSecretEnv) == ""):
 			line.Status, line.Reason = "skipped", "no demo warehouse: set "+demoWarehouseEnv+" and "+demoSecretEnv
+		case dm.NeedsTracker && !d.cfg.Connectors.Enabled:
+			line.Status, line.Reason = "skipped", "connectors not enabled"
+		case dm.NeedsTracker && os.Getenv(demoTrackerEnv) == "":
+			line.Status, line.Reason = "skipped", "no demo tracker: set "+demoTrackerEnv
 		case err == nil:
 			line.Status, line.Reason = "skipped", "name taken"
 			// Ours from an earlier run: it gets any document it is missing, written before it had
@@ -207,6 +216,12 @@ func (d *demoInstaller) run(ctx context.Context) (int, error) {
 		default:
 			if dm.NeedsConnectors {
 				if err := d.ensureWarehouse(ctx); err != nil {
+					line.Status, line.Reason, failed = "failed", err.Error(), true
+					break
+				}
+			}
+			if dm.NeedsTracker {
+				if err := d.ensureTracker(ctx); err != nil {
 					line.Status, line.Reason, failed = "failed", err.Error(), true
 					break
 				}
@@ -388,5 +403,29 @@ func (d *demoInstaller) ensureWarehouse(ctx context.Context) error {
 	_, err = d.admin.CreateSource(ctx, admin.Actor{Kind: obs.ActorOperator, Source: obs.SourceCLI, Host: d.host}, admin.SourceInput{
 		Name: demoSource, Driver: "postgres", Config: cfg, Secret: &ref,
 		Grants: []store.SourceGrant{{Kind: store.GrantEmail, Value: demos.Email, Scope: []store.ScopeEntry{{Schema: "marketing"}}}}})
+	return err
+}
+
+// The issues demo's tracker: the address of demo mcp-server's /tracker/mcp, an MCP server that asks
+// nobody to sign in, so the demo's calls run for every visitor with no connection to make.
+const (
+	demoTrackerEnv    = "DROPSHELF_DEMO_TRACKER_URL"
+	demoTrackerSource = "demo-tracker"
+)
+
+// ensureTracker registers the demo tracker as an MCP source with auth none, allowing every tool
+// that says it only reads, unless a source of that name is there already.
+func (d *demoInstaller) ensureTracker(ctx context.Context) error {
+	if _, err := d.st.Connectors().GetSourceByName(ctx, demoTrackerSource); err == nil {
+		return nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	cfg, err := json.Marshal(map[string]any{"url": os.Getenv(demoTrackerEnv), "auth": mcpkind.AuthNone, "allow": mcpkind.AllowReadOnly})
+	if err != nil {
+		return err
+	}
+	_, err = d.admin.CreateSource(ctx, admin.Actor{Kind: obs.ActorOperator, Source: obs.SourceCLI, Host: d.host}, admin.SourceInput{
+		Name: demoTrackerSource, Driver: mcpkind.Driver, Config: cfg})
 	return err
 }

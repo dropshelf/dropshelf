@@ -13,9 +13,10 @@ import (
 	"strings"
 )
 
-// all: keeps demo-sales/_dropshelf/, which a plain pattern skips as it skips every name starting with _.
+// all: keeps demo-sales/_dropshelf/ and demo-issues/_dropshelf/, which a plain pattern skips as it
+// skips every name starting with _.
 //
-//go:embed welcome all-hands photo-wall all:demo-sales
+//go:embed welcome all-hands photo-wall all:demo-sales all:demo-issues
 var files embed.FS
 
 // The system user that owns the demos: keyed by an identity row like the none driver's local user,
@@ -36,6 +37,9 @@ type Demo struct {
 	NeedsAssets bool // installed only when platform.assets.enabled is true
 	// NeedsConnectors installs it only when connectors.enabled is true and a demo warehouse is named.
 	NeedsConnectors bool
+	// NeedsTracker installs it only when connectors.enabled is true and the demo tracker, an MCP
+	// server that asks nobody to sign in, is named.
+	NeedsTracker bool
 	// Docs are written to the drop's database as its owner once it is live, so only the owner, an
 	// editor or an admin can change them.
 	Docs []Doc
@@ -55,6 +59,7 @@ var All = []Demo{
 	{Slug: "demo-photo-wall", Dir: "photo-wall", Title: "Photo wall", NeedsDB: true, NeedsAssets: true,
 		Docs: []Doc{{Collection: "board", ID: "title", Data: `{"title":"Our photo wall"}`}}},
 	{Slug: "demo-sales", Dir: "demo-sales", Title: "Signups", NeedsConnectors: true},
+	{Slug: "demo-issues", Dir: "demo-issues", Title: "Issues", NeedsTracker: true},
 }
 
 // Zip is the demo folder's contents, index.html at the top, as POST /api/v1/drops takes it. Entries
