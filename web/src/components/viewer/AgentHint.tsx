@@ -39,7 +39,7 @@ export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
         <div className="min-w-0 flex-1">
           <p className="font-semibold">Your agent can fix these for you.</p>
           <p className="text-xs text-muted-foreground">
-            Connect DropShelf to Claude Code or another agent once, and it can read and answer comments.{' '}
+            Connect dropshelf to Claude Code or another agent once, and it can read and answer comments.{' '}
             <Link to="/connect" className="rounded-sm font-semibold text-brand underline underline-offset-[3px] focus-ring">
               Connect an agent
             </Link>

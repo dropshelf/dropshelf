@@ -1,6 +1,6 @@
 apiVersion: v2
 name: dropshelf
-description: Internal static site hosting for one organisation. Drop a folder, get a URL behind the organisation login, let it expire.
+description: "One shelf for your agents' artifacts: open-source internal hosting that any agent publishes to and your team opens behind your company login."
 type: application
 # Both placeholders. The release workflow packages the chart with --version <tag without v> and
 # --app-version <tag>, so a chart version and an image version are one git tag. A checkout renders

@@ -1,6 +1,6 @@
 # dropshelf
 
-> Internal static site hosting for one organisation: upload a zip, get a URL under the instance's domain, only signed-in members can open it, and the drop expires after its retention period unless it is kept forever.
+> dropshelf is one shelf for your agents' artifacts: open-source internal hosting that any agent publishes to and your team opens behind your company login. Drops live under the instance's domain, only signed-in members can open them, and each expires after its retention period unless it is kept forever.
 
 ## Docs
 

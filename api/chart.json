@@ -1,7 +1,7 @@
 {
   "chart": {
     "name": "dropshelf",
-    "description": "Internal static site hosting for one organisation. Drop a folder, get a URL behind the organisation login, let it expire.",
+    "description": "One shelf for your agents' artifacts: open-source internal hosting that any agent publishes to and your team opens behind your company login.",
     "kubeVersion": ">=1.29.0-0"
   },
   "sections": [

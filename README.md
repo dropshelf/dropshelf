@@ -6,8 +6,7 @@
 </p>
 
 <p align="center">
-  <b>The open home for your agents' artifacts. Your data, your infrastructure, any agent, any
-  model.</b>
+  <b>One shelf for your agents' artifacts. Your data, your infrastructure, any agent, any model.</b>
 </p>
 
 <p align="center">
