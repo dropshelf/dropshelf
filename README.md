@@ -25,7 +25,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-dark.gif">
-    <img src="docs/assets/demo-light.gif" alt="An agent publishes a dashboard to dropshelf, a colleague signs in and pins a comment on it, and the agent publishes version 2 with the fix">
+    <img src="docs/assets/demo-light.gif" alt="An agent publishes a dashboard to dropshelf, a colleague signs in and pins a comment on it, the agent publishes version 2 with the fix and resolves the comment, and the colleague closes the drop to see it on the shelf">
   </picture>
 </p>
 
