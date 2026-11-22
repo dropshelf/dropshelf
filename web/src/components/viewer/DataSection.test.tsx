@@ -13,41 +13,81 @@ const on = { ...instance, platform: { ...instance.platform, connectors: { enable
 const runs = { runs: 412, cacheHits: 3, errors: 3, avgMs: 180, maxMs: 900, lastRunAt: '2026-10-26T09:00:00Z' }
 const q = (over: Partial<DropQuery>): DropQuery => ({ name: 'daily_signups', source: 'sales', state: 'approved', reason: '', cache: '1h', boundTo: [{ kind: 'crew', value: 'sales' }], runs7d: runs, columns: [], viewerParams: [], ...over })
 
+const yaml = `queries:
+  # the sales numbers
+  daily_signups:
+    source: sales
+    sql: |
+      SELECT day, count(*) AS signups
+      FROM signups GROUP BY day
+
+  issues:
+    source: tracker
+    tool: list_issues
+    args: { status: open }
+`
+
 function server(queries: DropQuery[]) {
+  const calls: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
+    calls.push(url)
     if (url === '/api/v1/drops/sales-dashboard/queries') return new Response(JSON.stringify({ queries }))
+    if (url === '/api/v1/connectors') return new Response(JSON.stringify({ sources: [
+      { name: 'sales', kind: 'sql', driver: 'postgres', scope: {}, grants: [] },
+      { name: 'tracker', kind: 'mcp', driver: 'mcp', scope: {}, grants: [] },
+    ] }))
+    if (url === '/api/v1/drops/sales-dashboard/deploys/D1/files/_dropshelf/queries.yaml') return new Response(yaml)
     return new Response('{}', { status: 404 })
   }))
+  return calls
 }
 
-test('the live version’s queries, what each runs under, and why one is not running', async () => {
+test('Connected sources counts each state while closed, and opens to its queries by source', async () => {
   server([
     q({}),
-    q({ name: 'spend', state: 'pending', cache: '', boundTo: [{ kind: 'crew', value: 'sales' }, { kind: 'crew', value: 'marketing' }], runs7d: { ...runs, runs: 0, errors: 0 } }),
+    q({ name: 'spend', state: 'pending', runs7d: { ...runs, runs: 0, errors: 0 } }),
     q({ name: 'costs', state: 'denied', reason: 'Costs are confidential.' }),
-    q({ name: 'costs_raw', state: 'blocked', reason: 'runs under email:ana@example.com, which no longer covers marketing.costs', boundTo: [{ kind: 'role' }] }),
+    q({ name: 'issues', source: 'tracker', tool: 'list_issues', state: 'blocked', reason: 'calls tool list_issues, which source tracker no longer allows' }),
   ])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />)
-  // Collapsed by default: the row says how many queries and what needs attention.
   const row = await screen.findByRole('button', { name: /Connected sources/ })
   expect(row).toHaveAttribute('aria-expanded', 'false')
-  await vi.waitFor(() => expect(row).toHaveTextContent('4 queries · 1 waiting for an admin · 1 blocked'))
+  await vi.waitFor(() => expect(row).toHaveTextContent('2 blocked or denied1 waiting for an admin1 running'))
   await userEvent.click(row)
+  const sales = await screen.findByRole('region', { name: 'sales' })
+  // The source's header: its kind, name, driver and worst state.
+  await vi.waitFor(() => expect(sales).toHaveTextContent('salesDatabasePostgresDenied'))
+  const chips = within(within(sales).getByRole('list', { name: 'Queries on sales' })).getAllByRole('button')
+  expect(chips.map((c) => c.textContent)).toEqual(['daily_signups, Running', 'spend, Waiting', 'costs, Denied'])
+  expect(chips[0]).toHaveAttribute('title', 'Running · runs under sales · 412 runs in 7 days, 3 failed. Show the query')
+  const tracker = screen.getByRole('region', { name: 'tracker' })
+  await vi.waitFor(() => expect(tracker).toHaveTextContent('trackerMCP serverBlocked'))
+  expect(within(tracker).getByRole('button', { name: /issues/ })).toHaveAttribute('title', expect.stringContaining('calls list_issues'))
+  // A blocked or denied query's reason, in red.
   const section = screen.getByRole('region', { name: 'Data' })
-  expect(within(section).getByText('The queries of the published version, v4. They change when you deploy.')).toBeInTheDocument()
-  const signups = within(section).getByText('daily_signups').closest('li') as HTMLElement
-  expect(signups).toHaveTextContent('sales · cached 1 h · 412 runs, 3 errors in 7 days')
-  expect(signups).toHaveTextContent('Runs under: sales')
-  const spend = within(section).getByText('spend').closest('li') as HTMLElement
-  expect(spend).toHaveTextContent("sales · the source's cache time · no runs in 7 days")
-  expect(spend).toHaveTextContent('Runs under: sales and marketing')
-  expect(spend).toHaveTextContent('Waiting for an admin')
-  expect(within(section).getByText('costs').closest('li')).toHaveTextContent('Denied by an admin:')
-  const raw = within(section).getByText('costs_raw').closest('li') as HTMLElement
-  expect(raw).toHaveTextContent('Blocked. It runs under email:ana@example.com, which no longer covers marketing.costs.')
-  expect(raw).toHaveTextContent("Runs with the role's full access")
-  expect(raw).toHaveTextContent('An admin can widen that grant, or someone the grants cover can deploy it again.')
+  expect(within(section).getByText(/Costs are confidential\./)).toHaveClass('text-danger')
+  expect(within(section).getByText(/no longer allows/)).toHaveTextContent('issues: calls tool list_issues, which source tracker no longer allows')
+})
+
+test('a query chip shows and hides its own block of the version’s queries.yaml, read once', async () => {
+  const calls = server([q({}), q({ name: 'issues', source: 'tracker', tool: 'list_issues' })])
+  renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />)
+  await userEvent.click(await screen.findByRole('button', { name: /Connected sources/ }))
+  const chip = await screen.findByRole('button', { name: 'daily_signups, Running' })
+  expect(calls).not.toContain('/api/v1/drops/sales-dashboard/deploys/D1/files/_dropshelf/queries.yaml')
+  await userEvent.click(chip)
+  expect(chip).toHaveAttribute('aria-expanded', 'true')
+  const block = await screen.findByRole('region', { name: 'The query daily_signups' })
+  expect(block).toHaveTextContent('_dropshelf/queries.yamlv4')
+  await vi.waitFor(() => expect(block.querySelector('pre')?.textContent).toBe('daily_signups:\n  source: sales\n  sql: |\n    SELECT day, count(*) AS signups\n    FROM signups GROUP BY day'))
+  // Another query swaps in its own block from the same file.
+  await userEvent.click(screen.getByRole('button', { name: 'issues, Running' }))
+  expect(screen.queryByRole('region', { name: 'The query daily_signups' })).not.toBeInTheDocument()
+  expect((await screen.findByRole('region', { name: 'The query issues' })).querySelector('pre')?.textContent).toBe('issues:\n  source: tracker\n  tool: list_issues\n  args: { status: open }')
+  await userEvent.click(screen.getByRole('button', { name: 'issues, Running' }))
+  expect(screen.queryByRole('region', { name: 'The query issues' })).not.toBeInTheDocument()
+  expect(calls.filter((c) => c.endsWith('queries.yaml'))).toHaveLength(1)
 })
 
 test('absent without queries, without a live version, or with connectors off', async () => {
@@ -67,9 +107,9 @@ test('absent without queries, without a live version, or with connectors off', a
 test('a notification’s query opens Connected sources and is ringed', async () => {
   server([q({})])
   renderApp(<DataSection drop={drop('sales-dashboard')} instance={on} />, { route: '/drops/sales-dashboard#query-daily_signups' })
-  const row = (await screen.findByText('daily_signups')).closest('li') as HTMLElement
-  expect(row).toHaveAttribute('data-ringed', 'true')
-  vi.unstubAllGlobals()
+  const chip = await screen.findByRole('button', { name: 'daily_signups, Running' })
+  expect(chip).toHaveAttribute('data-ringed', 'true')
+  await vi.waitFor(() => expect(chip).toHaveFocus())
 })
 
 test('a query gone from the live version is named', async () => {
@@ -78,20 +118,27 @@ test('a query gone from the live version is named', async () => {
   expect(await screen.findByText('That query is no longer in the published version.')).toBeInTheDocument()
 })
 
-// Data (design system 1.16.0): one heading, one collapsed summary row per kind that applies.
-test('saved data and uploaded assets each get a collapsed row with a summary, and open in place', async () => {
-  const all = { ...instance, platform: { connectors: { enabled: false }, db: { enabled: true, limits: { maxCollectionsPerDrop: 50, maxDocsPerDrop: 10000, maxDocsPerMemberPerDrop: 5000, maxDocBytes: 65536, maxBytesPerDrop: 50_000_000, maxImportBytes: 1 << 20, writesPerMinutePerMember: 300, maxSubscribersPerDrop: 500, maxSubscribersPerMember: 20 } }, assets: { enabled: true } } } as typeof instance
+// Saved data and Uploaded assets: each closed row says what it uses of its limit, and opens in place.
+test('saved data and uploaded assets each say their size against the limit, and open in place', async () => {
+  const MB = 2 ** 20
+  const all = { ...instance, platform: { connectors: { enabled: false }, db: { enabled: true, limits: { maxCollectionsPerDrop: 50, maxDocsPerDrop: 10000, maxDocsPerMemberPerDrop: 5000, maxDocBytes: 65536, maxBytesPerDrop: 50 * MB, maxImportBytes: 1 << 20, writesPerMinutePerMember: 300, maxSubscribersPerDrop: 500, maxSubscribersPerMember: 20 } }, assets: { enabled: true } } } as typeof instance
+  const asset = (id: string, type: string, size: number) => ({ id, url: `/_dropshelf/assets/${id}`, name: `${id}.bin`, type, size, createdBy: 'B', createdAt: '2026-10-01T00:00:00Z' })
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
-    if (url === '/api/v1/drops/lunch/db') return new Response(JSON.stringify({ docs: 48, bytes: 12_000, collections: [{ name: 'pins', docs: 48, bytes: 12_000 }] }))
-    if (url.startsWith('/api/v1/drops/lunch/assets')) return new Response(JSON.stringify({ items: [], next: null, usage: { usedBytes: 0, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }))
+    if (url === '/api/v1/drops/lunch/db') return new Response(JSON.stringify({ docs: 48, bytes: 642 * 1024, collections: [{ name: 'pins', docs: 48, bytes: 642 * 1024, shared: false }] }))
+    if (url.startsWith('/api/v1/drops/lunch/assets')) return new Response(JSON.stringify({ items: [asset('a', 'video/mp4', 60 * MB), asset('b', 'image/png', 22 * MB)], next: null, usage: { usedBytes: 82 * MB, maxBytes: 100 * MB, maxFileBytes: 25 * MB } }))
     return new Response('{}', { status: 404 })
   }))
   renderApp(<DataSection drop={drop('lunch')} instance={all} />)
   const saved = await screen.findByRole('button', { name: /Saved data/ })
-  await vi.waitFor(() => expect(saved).toHaveTextContent('1 collection · 48 records · 12 kB of 50 MB'))
+  await vi.waitFor(() => expect(saved).toHaveTextContent('Saved data642 kB / 50 MB'))
   const files = screen.getByRole('button', { name: /Uploaded assets/ })
-  await vi.waitFor(() => expect(files).toHaveTextContent('No assets yet'))
+  await vi.waitFor(() => expect(files).toHaveTextContent('Uploaded assets82 MB / 100 MB'))
+  // Past 80% of the limit the numbers turn amber; the meter is split by type, video first.
+  expect(within(files).getByText('82').parentElement).toHaveClass('text-warning')
+  const meter = files.querySelector('[title^="82 MB of 100 MB used"]') as HTMLElement
+  expect([...meter.children].map((i) => [(i as HTMLElement).className.split(' ').at(-1), (i as HTMLElement).style.width])).toEqual([['bg-accent', '60%'], ['bg-teal-300', '22%']])
+  expect(meter).toHaveAttribute('title', '82 MB of 100 MB used. An asset is at most 25 MB.')
   expect(screen.queryByRole('button', { name: /Connected sources/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('listitem', { name: 'pins' })).not.toBeInTheDocument()
   await userEvent.click(saved)

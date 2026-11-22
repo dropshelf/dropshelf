@@ -125,7 +125,8 @@ test.describe.serial('the drop database', () => {
     await admin.getByRole('dialog', { name: 'Clear questions' }).getByRole('button', { name: 'Clear questions' }).click()
     // An emptied collection leaves the list; the two ballots in upvotes are all that is left.
     await expect(row).toHaveCount(0)
-    await expect(saved).toContainText(/1 collection · 2 records/)
+    await expect(v.getByRole('list', { name: 'Collections' }).getByRole('listitem')).toHaveCount(1)
+    await expect(v.getByRole('listitem', { name: 'upvotes' })).toContainText('2 records')
     // The wipe resets the tab's stream, and sync re-lists after a random pause of up to ten seconds,
     // which is what keeps a wipe from being one simultaneous burst of lists. A ballot's vote on a
     // question that is gone counts for nothing. The member's tab comes to the front first, since a

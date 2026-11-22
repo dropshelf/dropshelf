@@ -2,7 +2,6 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import DataCard from './DataCard'
-import { savedSummary } from '../../lib/dataSummary'
 import { renderApp } from '../../test/render'
 import type { Drop } from '../../api/types'
 
@@ -29,7 +28,8 @@ test('a row per collection with its records, Export, and Clear behind a confirma
   renderApp(<DataCard drop={drop} />)
   const row = await screen.findByRole('listitem', { name: 'votes' })
   expect(row).toHaveTextContent('3 records')
-  expect(within(row).getByRole('link', { name: 'Export' })).toHaveAttribute('href', '/api/v1/drops/lunch/db/votes/export')
+  expect(row).toHaveTextContent('900 B')
+  expect(within(row).getByRole('link', { name: 'Export votes' })).toHaveAttribute('href', '/api/v1/drops/lunch/db/votes/export')
   await userEvent.click(within(row).getByRole('button', { name: 'Clear votes' }))
   const dialog = screen.getByRole('dialog', { name: 'Clear votes' })
   expect(dialog).toHaveTextContent('3 records')
@@ -37,15 +37,21 @@ test('a row per collection with its records, Export, and Clear behind a confirma
   expect(calls).toContain('DELETE /api/v1/drops/lunch/db/votes')
 })
 
-// The closed row's summary (design system 1.16.0): records, not documents, against the drop's own
-// byte cap when the server sends one (design 2026-10-04 section 14.1), the instance's otherwise.
-test('the summary counts collections and records against the byte cap, the drop\'s own when set', () => {
-  const d = { docs: 1204, bytes: 236_000, limits, collections: [{ name: 'pins', docs: 48, bytes: 12_000, shared: false }, { name: 'reactions', docs: 1156, bytes: 224_000, shared: false }] }
-  expect(savedSummary(d, limits)).toBe('2 collections · 1,204 records · 236 kB of 67.1 MB')
-  expect(savedSummary({ ...d, limits: { ...limits, maxBytesPerDrop: 2000000 } }, limits)).toMatch(/of 2 MB$/)
-  expect(savedSummary({ ...d, collections: [] }, limits)).toBe('Nothing saved yet')
-  // A collection anyone can edit is listed while it is still empty, and is not counted as saved data.
-  const empty = { name: 'items', docs: 0, bytes: 0, shared: true }
-  expect(savedSummary({ ...d, collections: [...d.collections, empty] }, limits)).toMatch(/^2 collections · /)
-  expect(savedSummary({ ...d, docs: 0, bytes: 0, collections: [empty] }, limits)).toBe('Nothing saved yet')
+test('a shared collection carries the people icon, named for a screen reader; an empty drop says how a page saves', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ docs: 2, bytes: 640, limits, collections: [
+    { name: 'customer-feedback-from-the-pricing-page-survey', docs: 2, bytes: 640, shared: true },
+    { name: 'items', docs: 0, bytes: 0, shared: false },
+  ] }))))
+  const a = renderApp(<DataCard drop={drop} />)
+  const long = await screen.findByRole('listitem', { name: 'customer-feedback-from-the-pricing-page-survey' })
+  // The name is cut at 22 characters on screen; the whole name is its tooltip.
+  expect(within(long).getByTitle('customer-feedback-from-the-pricing-page-survey')).toHaveClass('truncate')
+  expect(long).toHaveTextContent('Anyone who can open the drop can change its records')
+  expect(long).toHaveTextContent('2 records')
+  expect(long).toHaveTextContent('640 B')
+  expect(screen.getByRole('listitem', { name: 'items' })).not.toHaveTextContent('Anyone who can open')
+  a.unmount()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ docs: 0, bytes: 0, limits, collections: [] }))))
+  renderApp(<DataCard drop={drop} />)
+  expect(await screen.findByText('No data')).toBeInTheDocument()
 })

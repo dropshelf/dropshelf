@@ -2,18 +2,17 @@ import { screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import AssetsCard from './AssetsCard'
-import { assetsSummary } from '../../lib/dataSummary'
 import { renderApp } from '../../test/render'
 import type { Drop } from '../../api/types'
 
 afterEach(() => vi.unstubAllGlobals())
 
 const drop = { slug: 'lunch', type: 'site', url: 'https://lunch.drop.example.com' } as Drop
-const file = (id: string, name: string, size: number, createdBy = 'BOB') => ({ id, url: `/_dropshelf/assets/${id}`, name, type: 'image/png', size, createdBy, createdAt: '2026-10-01T00:00:00Z' })
+const file = (id: string, name: string, size: number, type = 'image/png') => ({ id, url: `/_dropshelf/assets/${id}`, name, type, size, createdBy: 'BOB', createdAt: '2026-10-01T00:00:00Z' })
 
 function server() {
   const calls: string[] = []
-  let items = [file('f1', 'menu.png', 1_000_000), file('f2', 'map.png', 150_000), file('f3', 'logo.png', 50_000, 'ALICE')]
+  let items = [file('f1', 'menu.png', 1_000_000), file('f2', 'map.png', 150_000), file('f3', 'walkthrough.mp4', 5_000_000, 'video/mp4')]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     calls.push(`${init?.method ?? 'GET'} ${url}`)
@@ -22,22 +21,24 @@ function server() {
       return new Response(JSON.stringify({ items, next: null, usage: { usedBytes: used, maxBytes: 500_000_000, maxFileBytes: 25_000_000 } }))
     }
     if (url === '/api/v1/drops/lunch/assets/f1' && init?.method === 'DELETE') { items = items.filter((f) => f.id !== 'f1'); return new Response(null, { status: 204 }) }
-    if (url === '/api/v1/users/BOB') return new Response(JSON.stringify({ id: 'BOB', name: 'Bob', email: 'bob@example.com' }))
-    if (url === '/api/v1/users/ALICE') return new Response(JSON.stringify({ id: 'ALICE', name: 'Alice', email: 'alice@example.com' }))
     return new Response(JSON.stringify({ title: 'Not found', status: 404 }), { status: 404 })
   }))
   return calls
 }
 
-test('shows usage against the cap, a row per asset with an open link, and deletes behind a confirmation', async () => {
+test('a tile per asset, biggest first, an image showing itself, and Delete behind a confirmation', async () => {
   const calls = server()
   renderApp(<AssetsCard drop={drop} />)
-  expect(await screen.findByText('An asset is at most 25 MB.')).toBeInTheDocument()
-  expect(screen.getByRole('progressbar', { name: 'Assets storage used' })).toHaveAttribute('aria-valuenow', '1200000')
+  const list = await screen.findByRole('list', { name: 'Uploaded assets' })
+  expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['walkthrough.mp4', 'menu.png', 'map.png'])
   const row = screen.getByRole('listitem', { name: 'menu.png' })
-  expect(within(row).getByRole('link', { name: 'Open menu.png' })).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/assets/f1')
-  await vi.waitFor(() => expect(row).toHaveTextContent('Bob'))
-  expect(row).toHaveTextContent('1 MB')
+  const open = within(row).getByRole('link', { name: 'Open menu.png' })
+  expect(open).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/assets/f1')
+  expect(open).toHaveAttribute('title', expect.stringMatching(/^menu\.png · 1 MB · uploaded .* ago$/))
+  // An image is its own thumbnail; a video is its type's icon.
+  expect(row.querySelector('img')).toHaveAttribute('src', 'https://lunch.drop.example.com/_dropshelf/assets/f1')
+  expect(screen.getByRole('listitem', { name: 'walkthrough.mp4' }).querySelector('img')).toBeNull()
+  expect(row).toHaveTextContent('1MB')
   await userEvent.click(within(row).getByRole('button', { name: 'Delete menu.png' }))
   const dialog = screen.getByRole('dialog', { name: 'Delete menu.png' })
   await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
@@ -45,11 +46,36 @@ test('shows usage against the cap, a row per asset with an open link, and delete
   expect(calls).toContain('DELETE /api/v1/drops/lunch/assets/f1')
 })
 
-test('an empty drop says how a page uploads', async () => {
+test('the legend by type is also the filter', async () => {
+  server()
+  renderApp(<AssetsCard drop={drop} />)
+  const legend = await screen.findByRole('group', { name: 'Filter by type' })
+  const video = within(legend).getByRole('button', { name: /Video/ })
+  const images = within(legend).getByRole('button', { name: /Images/ })
+  expect(video).toHaveTextContent('Video5 MB')
+  expect(images).toHaveTextContent('Images1.1 MB')
+  expect(within(legend).queryByRole('button', { name: /Other/ })).not.toBeInTheDocument()
+  await userEvent.click(images)
+  expect(images).toHaveAttribute('aria-pressed', 'true')
+  const list = screen.getByRole('list', { name: 'Uploaded assets' })
+  expect(within(list).getAllByRole('listitem').map((li) => li.getAttribute('aria-label'))).toEqual(['menu.png', 'map.png'])
+  await userEvent.click(images)
+  expect(images).toHaveAttribute('aria-pressed', 'false')
+  expect(within(list).getAllByRole('listitem')).toHaveLength(3)
+})
+
+test('Open in a new tab opens the asset on the drop', async () => {
+  server()
+  renderApp(<AssetsCard drop={drop} />)
+  const open = await screen.findByRole('link', { name: 'Open map.png in a new tab' })
+  expect(open).toHaveAttribute('href', 'https://lunch.drop.example.com/_dropshelf/assets/f2')
+  expect(open).toHaveAttribute('target', '_blank')
+})
+
+test('an empty drop says there are no assets', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ items: [], next: null, usage: { usedBytes: 0, maxBytes: 500_000_000, maxFileBytes: 25_000_000 } }))))
   renderApp(<AssetsCard drop={drop} />)
-  expect(await screen.findByText(/No assets yet/)).toBeInTheDocument()
-  expect(screen.getByText('dropshelf.assets.upload(file)')).toBeInTheDocument()
+  expect(await screen.findByText('No assets')).toBeInTheDocument()
 })
 
 test('more pages load on request', async () => {
@@ -80,31 +106,27 @@ test('an asset someone else deleted first leaves the list, with the refusal show
   await userEvent.click(await screen.findByRole('button', { name: 'Delete menu.png' }))
   await userEvent.click(within(screen.getByRole('dialog', { name: 'Delete menu.png' })).getByRole('button', { name: 'Delete' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('No asset with this id on this drop.')
-  expect(await screen.findByText(/No assets yet/)).toBeInTheDocument()
+  expect(await screen.findByText('No assets')).toBeInTheDocument()
 })
 
-test('the first five show, then Show all; the summary counts assets against the cap', async () => {
-  const many = Array.from({ length: 7 }, (_, i) => file(`f${i}`, `photo-${i}.jpg`, 1_000_000))
-  const page = { items: many, next: null, usage: { usedBytes: 7_000_000, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    const url = String(input).replace(/^https?:\/\/[^/]+/, '')
-    if (url.startsWith('/api/v1/drops/lunch/assets')) return new Response(JSON.stringify(page))
-    return new Response(JSON.stringify({ id: 'BOB', name: 'Bob' }))
-  }))
+test('the first eight show, then All', async () => {
+  const many = Array.from({ length: 10 }, (_, i) => file(`f${i}`, `photo-${i}.jpg`, 1_000_000 + i))
+  const page = { items: many, next: null, usage: { usedBytes: 10_000_000, maxBytes: 100_000_000, maxFileBytes: 25_000_000 } }
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(page))))
   renderApp(<AssetsCard drop={drop} />)
   const list = await screen.findByRole('list', { name: 'Uploaded assets' })
-  expect(within(list).getAllByRole('listitem')).toHaveLength(5)
-  await userEvent.click(screen.getByRole('button', { name: 'Show all 7 assets' }))
-  expect(within(list).getAllByRole('listitem')).toHaveLength(7)
-  expect(assetsSummary([page], false)).toBe('7 assets · 7 MB of 100 MB')
-  expect(assetsSummary([page], true)).toBe('7+ assets · 7 MB of 100 MB')
-  expect(assetsSummary([{ ...page, items: [] }], false)).toBe('No assets yet')
+  expect(within(list).getAllByRole('listitem')).toHaveLength(8)
+  expect(within(list).getAllByRole('listitem')[0]).toHaveAccessibleName('photo-9.jpg')
+  await userEvent.click(screen.getByRole('button', { name: 'All 10' }))
+  expect(within(list).getAllByRole('listitem')).toHaveLength(10)
+  await userEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+  expect(within(list).getAllByRole('listitem')).toHaveLength(8)
 })
 
 test('says how long ago each asset was uploaded, not how long until', async () => {
   server()
   renderApp(<AssetsCard drop={drop} />)
-  const row = await screen.findByRole('listitem', { name: 'menu.png' })
-  expect(row).toHaveTextContent(/ago/)
-  expect(row).not.toHaveTextContent(/\bin \d+ days?\b/)
+  const open = await screen.findByRole('link', { name: 'Open menu.png' })
+  expect(open.title).toMatch(/ago$/)
+  expect(open.title).not.toMatch(/\bin \d+ days?\b/)
 })

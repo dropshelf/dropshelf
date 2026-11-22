@@ -1,78 +1,120 @@
 import { ChevronRight, Database, Image, Plug } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { useDropQueries } from '../../api/connectors'
 import { useDropDB, useDropAssets } from '../../api/queries'
 import type { Drop, DropQuery, Instance } from '../../api/types'
-import DataCard from '../drop/DataCard'
+import DataCard, { Size } from '../drop/DataCard'
 import AssetsCard from '../drop/AssetsCard'
-import { assetsSummary, savedSummary } from '../../lib/dataSummary'
-import { listWords, plural } from '../../lib/connectors'
-import Button from '../ui/Button'
+import { assetKinds, bytesByKind } from '../drop/assetKinds'
+import { formatBinary, formatLimit } from '../../lib/format'
 import { cn } from '../ui/cn'
-import StateChip from '../connectors/StateChip'
 import { Slot } from '../Slot'
+import QuerySources from './QuerySources'
 import { sectionHead, sectionTitle } from './box'
-
-const UNCHECKED = 'could not be checked'
-
-/** cacheWords is a query's own cache time as the row says it: "cached 1 h", or the source's. */
-function cacheWords(cache: string): string {
-  const m = cache.match(/^(\d+)([smhd])$/)
-  if (!m) return "the source's cache time"
-  const unit = { s: 's', m: 'min', h: 'h', d: 'd' }[m[2] as 's' | 'm' | 'h' | 'd']
-  return `cached ${m[1]} ${unit}`
-}
-
-/** runsWords is the last seven days in one phrase. */
-function runsWords(q: DropQuery): string {
-  const r = q.runs7d
-  if (!r.runs && !r.errors) return 'no runs in 7 days'
-  return `${plural(r.runs, 'run')}${r.errors ? `, ${plural(r.errors, 'error')}` : ''} in 7 days`
-}
-
-/** underWords is what a query runs under, in a sentence without icons. */
-function underWords(q: DropQuery): string {
-  if (q.tool) return `Calls ${q.tool} with each visitor's own access`
-  if (q.boundTo.some((r) => r.kind === 'role')) return "Runs with the role's full access"
-  return `Runs under: ${listWords(q.boundTo.map((r) => (r.kind === 'everyone' ? 'Everyone' : (r.value ?? ''))))}`
-}
 
 type Kind = 'saved' | 'assets' | 'src'
 
+// At this share of its limit a row's numbers turn amber: it needs attention soon.
+const NEAR = 0.8
+
 /**
- * Row is one kind of data as a summary row (design-system.html, Drop settings, .drows): a 28px tile
- * with the kind's icon, its name and a one-line summary, and a chevron. It is collapsed by default
- * and opens in place; the body mounts only while open, so a closed row costs nothing past its summary.
+ * Row is one kind of data as a smart row (design explorations/data-section-explorations.html): a
+ * grey 28px tile with the kind's icon, its name with its numbers at the right, an optional meter
+ * under them, and a chevron. It is collapsed by default and opens in place; the body mounts only
+ * while open, so a closed row costs nothing past its numbers.
  */
-function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: Kind; icon: ReactNode; title: string; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
+function Row({ kind, icon, title, value, meter, empty, open, onToggle, children }: { kind: Kind; icon: ReactNode; title: string; value: ReactNode; meter?: ReactNode; empty?: string; open: boolean; onToggle: () => void; children: ReactNode }) {
   const id = `data-${kind}`
-  return (
-    <div>
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="grid w-full cursor-pointer grid-cols-[28px_1fr_16px] items-center gap-2.5 px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
-        <span aria-hidden="true" className={cn('grid size-7 place-items-center rounded-md [&_svg]:size-[15px]', kind === 'saved' ? 'bg-accent-soft text-accent-text' : 'bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]')}>
+  // Nothing in it: one quiet word at the right, and nothing to open.
+  if (empty) {
+    return (
+      <div className="grid grid-cols-[28px_minmax(0,1fr)_16px] items-center gap-2.5 p-3">
+        <span aria-hidden="true" className="grid size-7 place-items-center rounded-md bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)] [&_svg]:size-[15px]">
           {icon}
         </span>
-        <span className="grid min-w-0">
+        <span className="flex min-w-0 items-center gap-2">
           <span className="text-label font-medium">{title}</span>
-          <span className="truncate text-xs text-text-muted">{summary}</span>
+          <span className="ml-auto text-xs text-faint">{empty}</span>
+        </span>
+        <span />
+      </div>
+    )
+  }
+  return (
+    <div>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="grid w-full cursor-pointer grid-cols-[28px_minmax(0,1fr)_16px] items-center gap-2.5 p-3 text-left transition-colors duration-[120ms] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+        <span aria-hidden="true" className="grid size-7 place-items-center rounded-md bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)] [&_svg]:size-[15px]">
+          {icon}
+        </span>
+        <span className="grid min-w-0 gap-[7px]">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="text-label font-medium">{title}</span>
+            <span className="ml-auto flex min-w-0 items-center gap-1 font-mono text-xs whitespace-nowrap text-text-muted tabular-nums [&_b]:font-semibold [&_b]:text-text">{value}</span>
+          </span>
+          {meter}
         </span>
         <ChevronRight aria-hidden="true" className={cn('size-4 text-faint transition-transform duration-[120ms] motion-reduce:transition-none', open && 'rotate-90')} />
       </button>
-      <div id={id} hidden={!open} className="pr-3 pb-3 pl-[50px]">
+      <div id={id} hidden={!open} className="px-3 pb-3">
         {open && children}
       </div>
     </div>
   )
 }
 
+/** Meter is a row's 4px bar: parts of a whole, each a share of max. It is a picture of the numbers beside it. */
+function Meter({ parts, max, label }: { parts: { fill: string; bytes: number }[]; max: number; label: string }) {
+  return (
+    <span aria-hidden="true" title={label} className="flex h-1 overflow-hidden rounded-full bg-line-strong">
+      {parts.map((p, i) =>
+        p.bytes > 0 ? <i key={i} className={cn('block h-full first:rounded-l-full', p.fill)} style={{ width: `${Math.max(1, Math.min(100, max > 0 ? (p.bytes / max) * 100 : 0))}%` }} /> : null,
+      )}
+    </span>
+  )
+}
+
+/** Used is "<b>642</b> kB / 50 MB", amber near the limit. */
+function Used({ used, max }: { used: number; max: number }) {
+  return (
+    <span className={cn(max > 0 && used / max >= NEAR && 'text-warning [&_b]:text-warning')}>
+      <Size n={used} format={formatBinary} /> / {formatLimit(max)}
+    </span>
+  )
+}
+
+/** StateCount is one of Connected sources' closed chips: a dot and a count, its meaning in words for a screen reader and on hover. */
+function StateCount({ n, tone, words }: { n: number; tone: 'danger' | 'warning' | 'success'; words: string }) {
+  const tones = { danger: 'bg-danger-soft text-danger', warning: 'bg-warning-soft text-warning', success: 'bg-success-soft text-success' }
+  return (
+    <span title={`${n} ${words}`} className={cn("inline-flex h-5 items-center gap-[5px] rounded-sm px-[7px] font-sans text-[11px] font-medium before:size-1.5 before:shrink-0 before:rounded-full before:bg-current before:content-['']", tones[tone])}>
+      {n}
+      <span className="sr-only">{` ${words}`}</span>
+    </span>
+  )
+}
+
+function SourceCounts({ list }: { list: DropQuery[] }) {
+  const n = (...s: DropQuery['state'][]) => list.filter((q) => s.includes(q.state)).length
+  const bad = n('blocked', 'denied')
+  const waiting = n('pending')
+  const running = n('approved')
+  return (
+    <>
+      {bad > 0 && <StateCount n={bad} tone="danger" words="blocked or denied" />}
+      {waiting > 0 && <StateCount n={waiting} tone="warning" words="waiting for an admin" />}
+      {running > 0 && <StateCount n={running} tone="success" words="running" />}
+    </>
+  )
+}
+
 /**
- * DataSection is Settings' Data (design-system.html, Drop settings; what each row shows is still
- * open, design/explorations/data-section-explorations.html): one
- * heading for everything the drop keeps or reads, and one collapsed summary row per kind that
- * applies. Saved data is the drop database, when the instance has it on; Uploaded assets, when uploaded
- * assets are on; Connected sources, the live version's queries, when connectors are on and there
- * are some. With none of them the section is absent. A notification opens it at #query-<name>,
+ * DataSection is Settings' Data (design explorations/data-section-explorations.html, the final
+ * pick): one heading for everything the drop keeps or reads, and one smart row per kind that applies,
+ * in one rounded group. Saved data, when the instance has the drop database on, says its size against
+ * its limit; Uploaded assets, when uploaded assets are on, its storage against its limit split by
+ * type; Connected sources, when connectors are on and the live version has queries, a chip per state
+ * with its count. With none of them the section is absent. A notification opens it at #query-<name>,
  * which opens Connected sources and rings that query.
  */
 export default function DataSection({ drop, instance, className = '' }: { drop: Drop; instance: Instance; className?: string }) {
@@ -93,8 +135,27 @@ export default function DataSection({ drop, instance, className = '' }: { drop: 
   const showSrc = srcOn && (queries.isPending || queries.isError || srcList.length > 0)
   if (!limits && !assetsOn && !showSrc) return null
 
-  const waiting = srcList.filter((q) => q.state === 'pending').length
-  const blocked = srcList.filter((q) => q.state === 'blocked').length
+  const loading = (q: { isPending: boolean; isError: boolean }) => (q.isPending ? 'Loading' : 'Could not be loaded')
+
+  let savedValue: ReactNode = loading(db)
+  let savedMeter: ReactNode = null
+  if (limits && db.data) {
+    const max = db.data.limits?.maxBytesPerDrop ?? limits.maxBytesPerDrop
+    savedValue = <Used used={db.data.bytes} max={max} />
+    savedMeter = <Meter parts={[{ fill: 'bg-accent', bytes: db.data.bytes }]} max={max} label={`${formatBinary(db.data.bytes)} of ${formatLimit(max)} used`} />
+  }
+  let assetsValue: ReactNode = loading(assets)
+  let assetsMeter: ReactNode = null
+  if (assets.data) {
+    const usage = assets.data.pages[0].usage
+    const by = bytesByKind(assets.data.pages.flatMap((p) => p.items))
+    // What is stored but not listed yet (a later page, an upload in progress) is drawn plain.
+    const rest = Math.max(0, usage.usedBytes - by.video - by.image - by.other)
+    const parts = [...assetKinds.map((k) => ({ fill: k.fill, bytes: by[k.key] })), { fill: 'bg-faint', bytes: rest }]
+    assetsValue = <Used used={usage.usedBytes} max={usage.maxBytes} />
+    assetsMeter = <Meter parts={parts} max={usage.maxBytes} label={`${formatBinary(usage.usedBytes)} of ${formatLimit(usage.maxBytes)} used. An asset is at most ${formatLimit(usage.maxFileBytes)}.`} />
+  }
+  const srcValue: ReactNode = queries.data ? <SourceCounts list={srcList} /> : loading(queries)
   return (
     <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className={cn('outline-none', className)}>
       <div className={sectionHead}>
@@ -105,124 +166,26 @@ export default function DataSection({ drop, instance, className = '' }: { drop: 
       <div className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)] [&>*+*]:shadow-[0_-1px_0_var(--line)]">
         {limits && (
           <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}
-            summary={db.isPending ? 'Loading' : db.isError ? 'Could not be loaded' : savedSummary(db.data, limits)}>
+            value={savedValue} meter={savedMeter} empty={db.data && db.data.collections.length === 0 ? 'No data' : undefined}>
             <DataCard drop={drop} />
           </Row>
         )}
         {assetsOn && (
           <Row kind="assets" icon={<Image />} title="Uploaded assets" open={isOpen('assets')} onToggle={() => toggle('assets')}
-            summary={assets.isPending ? 'Loading' : assets.isError ? 'Could not be loaded' : assetsSummary(assets.data.pages, assets.hasNextPage)}>
+            value={assetsValue} meter={assetsMeter} empty={assets.data && assets.data.pages[0].usage.usedBytes === 0 && assets.data.pages[0].items.length === 0 ? 'No assets' : undefined}>
             <AssetsCard drop={drop} />
           </Row>
         )}
         {showSrc && (
           <Row kind="src" icon={<Plug />} title="Connected sources" open={isOpen('src')} onToggle={() => toggle('src')}
-            summary={queries.isPending ? 'Loading' : queries.isError ? 'Could not be loaded' : (
-              <>
-                {plural(srcList.length, 'query', 'queries')}
-                {waiting > 0 && ` · ${waiting} waiting for an admin`}
-                {blocked > 0 && <span className="text-danger">{` · ${blocked} blocked`}</span>}
-              </>
-            )}>
-            <QueryList drop={drop} queries={queries} wanted={wanted} />
+            value={srcValue}>
+            <QuerySources drop={drop} queries={queries} wanted={wanted} />
             <Slot name="drop.data.sources" slug={drop.slug} />
           </Row>
         )}
       </div>
     </section>
   )
-}
-
-/**
- * QueryList is the body of the Connected sources row (design connectors.md, Data section): the live
- * version's queries, read only, with what each runs under and why one that is not running is not.
- * The drop's managers see a blocked query's reason; the admins' notes never show here.
- */
-function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<typeof useDropQueries>; wanted?: string }) {
-  const ringRef = useRef<HTMLLIElement>(null)
-  // The ringed query comes into view once the list has loaded, as a comment a notification opened does.
-  useEffect(() => {
-    if (!queries.data || !ringRef.current) return
-    ringRef.current.scrollIntoView?.({ block: 'center' })
-    ringRef.current.focus({ preventScroll: true })
-  }, [queries.data, wanted])
-  const version = drop.currentDeploy?.version
-
-  if (queries.isPending) {
-    return (
-      <>
-        <p role="status" className="sr-only">
-          Loading queries
-        </p>
-        <div aria-hidden="true" className="h-12 rounded-md bg-sunken" />
-      </>
-    )
-  }
-  if (queries.isError) {
-    return (
-      <div className="space-y-2">
-        <p className="text-label text-danger">The queries could not be loaded.</p>
-        <Button size="sm" variant="secondary" onClick={() => void queries.refetch()}>
-          Try again
-        </Button>
-      </div>
-    )
-  }
-  const list = queries.data
-  // A call that waits for a member's access can be run with the reader's own: they manage the drop.
-  return (
-    <div className="space-y-2">
-      {wanted && !list.some((q) => q.name === wanted) && <p className="text-label text-text-muted">That query is no longer in the published version.</p>}
-      <ul aria-label="Queries" className="[&>li+li]:shadow-[0_-1px_0_var(--line)]">
-        {list.map((q) => {
-          const ringed = q.name === wanted
-          return (
-            <li ref={ringed ? ringRef : undefined} key={q.name} id={`query-${q.name}`} data-ringed={ringed || undefined} tabIndex={ringed ? -1 : undefined} className={cn('space-y-0.5 rounded-sm py-2 outline-none', ringed && 'px-2 outline-2 -outline-offset-2 outline-focus')}>
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-medium text-text">{q.name}</span>
-                <StateChip state={q.state} />
-              </div>
-              <p className="text-xs text-text-muted">{`${q.source} · ${cacheWords(q.cache)} · ${runsWords(q)}`}</p>
-              <p className="text-xs text-text-muted">{underWords(q)}</p>
-              <StateLine q={q} />
-            </li>
-          )
-        })}
-      </ul>
-      <p className="text-xs text-text-muted">{`The queries of the published version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
-    </div>
-  )
-}
-
-function StateLine({ q }: { q: DropQuery }) {
-  switch (q.state) {
-    case 'pending':
-      return (
-        <p className="text-xs">
-          <span className="text-warning">Waiting for an admin.</span> <span className="text-text-muted">It runs on preview addresses meanwhile.</span>
-        </p>
-      )
-    case 'denied':
-      return q.reason ? (
-        <div className="text-xs">
-          <p>Denied by an admin:</p>
-          <blockquote className="mt-1 rounded-sm bg-sunken px-2 py-1">{q.reason}</blockquote>
-        </div>
-      ) : (
-        <p className="text-xs">Denied by an admin. No reason was given.</p>
-      )
-    case 'blocked':
-      if (q.tool) return <p className="text-xs">Blocked. It {q.reason}.</p>
-      return q.reason.startsWith(UNCHECKED) ? (
-        <p className="text-xs">Blocked. It {q.reason}.</p>
-      ) : (
-        <p className="text-xs">
-          Blocked. It {q.reason}. <span className="text-text-muted">The grant the query runs under no longer covers it. An admin can widen that grant, or someone the grants cover can deploy it again.</span>
-        </p>
-      )
-    default:
-      return null
-  }
 }
 
 function safeDecode(s: string): string | undefined {

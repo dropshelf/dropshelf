@@ -1,0 +1,196 @@
+import { useQuery } from '@tanstack/react-query'
+import { ChevronDown, ChevronUp, Database, FileCode, Plug } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, api, detailOf, problemOf } from '../../api/client'
+import type { useDropQueries } from '../../api/connectors'
+import type { components } from '../../api/schema'
+import type { Drop, DropQuery, QueryStateName } from '../../api/types'
+import { bindingCell, driverName, plural } from '../../lib/connectors'
+import Badge from '../ui/Badge'
+import Button from '../ui/Button'
+import { cn } from '../ui/cn'
+import { queryBlock } from './queryBlock'
+
+type MemberSource = components['schemas']['MemberSource']
+
+const enc = encodeURIComponent
+
+/** The API's four states in the words and tones the Data section uses: blocked and denied are red. */
+const stateLook: Record<QueryStateName, { word: string; tone: 'success' | 'warning' | 'danger'; dot: string }> = {
+  approved: { word: 'Running', tone: 'success', dot: 'bg-success' },
+  pending: { word: 'Waiting', tone: 'warning', dot: 'bg-warning' },
+  denied: { word: 'Denied', tone: 'danger', dot: 'bg-danger' },
+  blocked: { word: 'Blocked', tone: 'danger', dot: 'bg-danger' },
+}
+
+/** worstState is the state a source's header shows: its worst query's. */
+function worstState(qs: DropQuery[]): QueryStateName {
+  for (const s of ['blocked', 'denied', 'pending'] as const) if (qs.some((q) => q.state === s)) return s
+  return 'approved'
+}
+
+/**
+ * useMemberSources is the sources the reader may use (GET /api/v1/connectors), for each source's kind
+ * and driver. It is read once a session; when it fails, a source's kind comes from its queries.
+ */
+function useMemberSources(enabled: boolean) {
+  return useQuery({
+    queryKey: ['memberSources'],
+    enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: () => api<{ sources: MemberSource[] }>('/api/v1/connectors').then((r) => r.sources),
+  })
+}
+
+/**
+ * useQueriesFile is the version's _dropshelf/queries.yaml, read once and only when a query is first
+ * shown. The endpoint answers the file as a download, so it is read as text rather than through api().
+ */
+function useQueriesFile(slug: string, deployId: string | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['queriesFile', slug, deployId],
+    enabled: enabled && !!deployId,
+    retry: false,
+    staleTime: Infinity,
+    queryFn: async ({ signal }) => {
+      const res = await fetch(`/api/v1/drops/${enc(slug)}/deploys/${enc(deployId ?? '')}/files/_dropshelf/queries.yaml`, { credentials: 'same-origin', signal })
+      if (!res.ok) throw new ApiError(await problemOf(res))
+      return res.text()
+    },
+  })
+}
+
+/** whoRuns is whose access or which grant a query runs under, for its tooltip. */
+function whoRuns(q: DropQuery): string {
+  if (q.tool) return `calls ${q.tool}`
+  return `runs under ${bindingCell(q.boundTo)}`
+}
+
+/**
+ * QuerySources is the body of the Connected sources row (design explorations/data-section-explorations.html,
+ * Connected sources 4): the live version's queries grouped by source. Each source is a header with
+ * its kind's icon, its name, its driver and its worst state; its queries are chips with a state dot,
+ * each of which shows or hides that query's own block of the version's queries.yaml. A blocked or
+ * denied query's reason follows in red. A notification's query (#query-name) is ringed.
+ */
+export default function QuerySources({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<typeof useDropQueries>; wanted?: string }) {
+  const sources = useMemberSources(true)
+  const [shown, setShown] = useState<string | null>(null)
+  const file = useQueriesFile(drop.slug, drop.currentDeploy?.id, shown !== null)
+  const ringRef = useRef<HTMLButtonElement>(null)
+  // The ringed query comes into view once the list has loaded, as a comment a notification opened does.
+  useEffect(() => {
+    if (!queries.data || !ringRef.current) return
+    ringRef.current.scrollIntoView?.({ block: 'center' })
+    ringRef.current.focus({ preventScroll: true })
+  }, [queries.data, wanted])
+
+  if (queries.isPending) {
+    return (
+      <>
+        <p role="status" className="sr-only">
+          Loading queries
+        </p>
+        <div aria-hidden="true" className="h-12 rounded-md bg-sunken" />
+      </>
+    )
+  }
+  if (queries.isError) {
+    return (
+      <div className="grid justify-items-start gap-2">
+        <p className="text-label text-danger">The queries could not be loaded.</p>
+        <Button size="sm" variant="secondary" onClick={() => void queries.refetch()}>
+          Try again
+        </Button>
+      </div>
+    )
+  }
+  const list = queries.data
+  const names = [...new Set(list.map((q) => q.source))]
+  const broken = list.filter((q) => q.state === 'blocked' || q.state === 'denied')
+  const version = drop.currentDeploy?.version
+  return (
+    <div className="grid gap-2.5">
+      {wanted && !list.some((q) => q.name === wanted) && <p className="text-label text-text-muted">That query is no longer in the published version.</p>}
+      {names.map((name) => {
+        const qs = list.filter((q) => q.source === name)
+        const src = sources.data?.find((s) => s.name === name)
+        const mcp = src ? src.kind === 'mcp' : qs.some((q) => !!q.tool)
+        const worst = stateLook[worstState(qs)]
+        const open = qs.find((q) => q.name === shown)
+        return (
+          <section key={name} aria-label={name} className="grid gap-1.5">
+            <div className="flex items-center gap-2 pt-0.5">
+              <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
+                {mcp ? <Plug className="size-[13px]" /> : <Database className="size-[13px]" />}
+              </span>
+              <b className="min-w-0 truncate text-label font-medium">{name}</b>
+              {/* The icon's word for a screen reader, unless the driver already says it. */}
+              {!(mcp && src) && <span className="sr-only">{mcp ? 'MCP server' : 'Database'}</span>}
+              {src && <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-muted">{driverName(src.driver)}</span>}
+              <Badge tone={worst.tone} className="ml-auto">
+                {worst.word}
+              </Badge>
+            </div>
+            <ul aria-label={`Queries on ${name}`} className="flex flex-wrap gap-1 pl-[30px]">
+              {qs.map((q) => {
+                const ringed = q.name === wanted
+                const look = stateLook[q.state]
+                const expanded = shown === q.name
+                const Chevron = expanded ? ChevronUp : ChevronDown
+                const runs = q.runs7d.runs ? `${plural(q.runs7d.runs, 'run')} in 7 days${q.runs7d.errors ? `, ${q.runs7d.errors} failed` : ''}` : 'no runs in 7 days'
+                return (
+                  <li key={q.name}>
+                    <button
+                      ref={ringed ? ringRef : undefined}
+                      type="button"
+                      id={`query-${q.name}`}
+                      data-ringed={ringed || undefined}
+                      aria-expanded={expanded}
+                      aria-controls={expanded ? `query-yaml-${q.name}` : undefined}
+                      title={`${look.word} · ${whoRuns(q)} · ${runs}${q.tool ? ` · tool ${q.tool}` : ''}. ${expanded ? 'Hide' : 'Show'} the query`}
+                      onClick={() => setShown(expanded ? null : q.name)}
+                      className={cn(
+                        'inline-flex h-6 cursor-pointer items-center gap-1.5 rounded-sm bg-sunken px-2 font-mono text-[11.5px] font-medium text-text transition-colors duration-[120ms] hover:bg-press focus-ring aria-expanded:bg-press',
+                        ringed && 'outline-2 -outline-offset-2 outline-focus',
+                      )}
+                    >
+                      <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', look.dot)} />
+                      {q.name}
+                      <span className="sr-only">{`, ${look.word}`}</span>
+                      <Chevron aria-hidden="true" className="size-3 text-faint" />
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+            {open && (
+              <div id={`query-yaml-${open.name}`} role="region" aria-label={`The query ${open.name}`} className="mt-0.5 mb-1 grid gap-1.5 rounded-md bg-sunken px-2.5 pt-2 pb-2.5 shadow-[inset_0_0_0_1px_var(--line)]">
+                <span className="flex items-center gap-1.5">
+                  <FileCode aria-hidden="true" className="size-[13px] text-faint" />
+                  <span className="font-mono text-xs font-medium">_dropshelf/queries.yaml</span>
+                  {version !== undefined && <span className="ml-auto font-mono text-xs text-text-muted">v{version}</span>}
+                </span>
+                <YamlBody file={file} name={open.name} />
+              </div>
+            )}
+          </section>
+        )
+      })}
+      {broken.map((q) => (
+        <p key={q.name} className="text-xs text-danger">
+          <span className="font-mono">{q.name}</span>: {q.reason || (q.state === 'denied' ? 'denied by an admin, with no reason given' : 'blocked')}
+        </p>
+      ))}
+    </div>
+  )
+}
+
+function YamlBody({ file, name }: { file: ReturnType<typeof useQueriesFile>; name: string }) {
+  if (file.isPending) return <p role="status" className="text-xs text-text-muted">Loading the query</p>
+  if (file.isError) return <p role="alert" className="text-xs text-danger">The query file could not be loaded. {detailOf(file.error)}</p>
+  const block = queryBlock(file.data, name)
+  if (block === undefined) return <p className="text-xs text-text-muted">This query was not found in the version's file.</p>
+  return <pre className="m-0 overflow-x-auto font-mono text-[11.5px]/[18px] whitespace-pre text-text">{block}</pre>
+}

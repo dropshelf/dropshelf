@@ -1,3 +1,4 @@
+import { Download, Eraser, Users } from 'lucide-react'
 import { useState } from 'react'
 import { detailOf } from '../../api/client'
 import { useDropDB, useWipeCollection } from '../../api/queries'
@@ -8,10 +9,19 @@ import { buttonClass } from '../ui/buttonClass'
 import Dialog from '../ui/Dialog'
 
 /**
- * DataCard is the body of the Saved data row: what the drop's pages have saved in its database, a
- * row per collection with Export and Clear, and Clear behind a confirmation that names the count.
- * The API calls them documents; the interface says records, and clears a collection rather than
- * wiping it (design system 1.16.0, Writing). Settings renders it only when the instance enables the
+ * onHover is the row's actions as the design system's floating bar (design-system.html, Comments:
+ * the actions float at the right end of their row): a small raised bar with a shadow, over the row's
+ * numbers, shown on hover or focus, so a hidden pair takes no room from the name. On touch they
+ * always show, in the row, with no bar.
+ */
+const onHover = 'flex shrink-0 gap-0.5 opacity-0 transition-[opacity,translate] duration-[120ms] group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:hover)]:absolute [@media(hover:hover)]:top-1/2 [@media(hover:hover)]:right-0 [@media(hover:hover)]:-translate-y-[calc(50%-2px)] [@media(hover:hover)]:rounded-md [@media(hover:hover)]:bg-surface [@media(hover:hover)]:p-0.5 [@media(hover:hover)]:shadow-e2 dark:[@media(hover:hover)]:bg-raised [@media(hover:hover)]:group-hover:-translate-y-1/2 [@media(hover:hover)]:group-focus-within:-translate-y-1/2 [@media(hover:none)]:opacity-100'
+
+/**
+ * DataCard is the body of the Saved data row (design explorations/data-section-explorations.html,
+ * Saved data 5): a row per collection with its name, a people icon when the collection is shared
+ * (anyone who can open the drop may change its records), how many records it holds and what they
+ * take, and Export and Clear on hover. Clear asks first and names the count. The API calls them
+ * documents; the interface says records. Settings renders it only when the instance enables the
  * drop database.
  */
 export default function DataCard({ drop }: { drop: Drop }) {
@@ -25,29 +35,46 @@ export default function DataCard({ drop }: { drop: Drop }) {
   return (
     <div>
       {d.collections.length === 0 ? (
-        <p className="text-xs text-text-muted">
-          Nothing saved yet. A page saves with <code className="font-mono">dropshelf.db.collection(name)</code>.
-        </p>
+        <p className="text-xs text-faint">No data</p>
       ) : (
         <ul aria-label="Collections" className="[&>li+li]:shadow-[0_-1px_0_var(--line)]">
           {d.collections.map((c) => (
-            <li key={c.name} aria-label={c.name} className="flex min-h-8 items-center gap-2 py-1">
-              <span className="min-w-0 flex-1">
-                <b className="block truncate font-mono text-xs font-medium text-text">{c.name}</b>
-                <span className="block truncate text-xs text-text-muted">
-                  {formatCount(c.docs, 'record')} · {bytes(c.bytes)}
-                  {c.shared ? ' · anyone can edit' : ''}
+            <li key={c.name} aria-label={c.name} className="group relative flex min-h-9 items-center gap-2.5">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                <span title={c.name} className="max-w-[22ch] min-w-0 truncate font-mono text-[12.5px] font-medium text-text">
+                  {c.name}
                 </span>
+                {c.shared && (
+                  <span title="Anyone who can open the drop can change its records" className="grid shrink-0 text-faint">
+                    <Users aria-hidden="true" className="size-[13px]" />
+                    <span className="sr-only">Anyone who can open the drop can change its records</span>
+                  </span>
+                )}
               </span>
-              <a
-                href={`/api/v1/drops/${encodeURIComponent(drop.slug)}/db/${encodeURIComponent(c.name)}/export`}
-                className={buttonClass({ variant: 'ghost', size: 'sm' })}
-              >
-                Export
-              </a>
-              <Button variant="ghost" size="sm" aria-label={`Clear ${c.name}`} className="text-danger hover:text-danger" onClick={() => setClearing({ name: c.name, docs: c.docs })}>
-                Clear…
-              </Button>
+              <span className="shrink-0 font-mono text-xs whitespace-nowrap text-text-muted tabular-nums">{formatCount(c.docs, 'record')}</span>
+              <span className="min-w-[52px] shrink-0 text-right font-mono text-xs whitespace-nowrap text-text-muted tabular-nums [&_b]:font-semibold [&_b]:text-text">
+                <Size n={c.bytes} />
+              </span>
+              <span className={onHover}>
+                <a
+                  href={`/api/v1/drops/${encodeURIComponent(drop.slug)}/db/${encodeURIComponent(c.name)}/export`}
+                  aria-label={`Export ${c.name}`}
+                  title="Export"
+                  className={buttonClass({ variant: 'ghost', size: 'icon-sm' })}
+                >
+                  <Download aria-hidden="true" />
+                </a>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Clear ${c.name}`}
+                  title="Clear"
+                  className="hover:bg-danger-soft hover:text-danger"
+                  onClick={() => setClearing({ name: c.name, docs: c.docs })}
+                >
+                  <Eraser aria-hidden="true" />
+                </Button>
+              </span>
             </li>
           ))}
         </ul>
@@ -63,5 +90,15 @@ export default function DataCard({ drop }: { drop: Drop }) {
         </Dialog>
       )}
     </div>
+  )
+}
+
+/** Size is a byte count with its number in bold: "<b>402</b> kB". format is decimal unless a limit sits beside it. */
+export function Size({ n, format = bytes }: { n: number; format?: (n: number) => string }) {
+  const [num, unit] = format(n).split(' ')
+  return (
+    <>
+      <b>{num}</b> {unit}
+    </>
   )
 }
