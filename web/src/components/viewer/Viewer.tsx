@@ -92,10 +92,12 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const comment = commentOf(location.hash)
   const [tab, setTab] = useState<Tab>(tabOf(where))
   // A door moves the tab every time it is used, also to the hash already in the address: each go()
-  // is a new location, told apart by its key. The reader's own tab clicks do not navigate.
-  const [seen, setSeen] = useState(location.key)
-  if (seen !== location.key) {
-    setSeen(location.key)
+  // is a new location, told apart by its key. A hash typed into the address on the same page keeps
+  // the key, so a new hash moves the tab too. The reader's own tab clicks do not navigate.
+  const at = `${location.key}${location.hash}`
+  const [seen, setSeen] = useState(at)
+  if (seen !== at) {
+    setSeen(at)
     setTab(tabOf(where))
   }
   // Another drop through the arrows starts on the live version.
