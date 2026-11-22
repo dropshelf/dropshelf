@@ -5,56 +5,84 @@
 <title>Welcome to dropshelf</title>
 <style>
   @font-face { font-family: "Instrument Sans"; src: url("fonts/instrument-sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
-  /* The dropshelf design system's colours, light and dark, so a demo looks at home beside the dashboard. */
+  /* The dropshelf design system v2 (design/ds-v2.css), light and dark, so a demo looks at home beside the dashboard. */
   :root {
     color-scheme: light dark;
-    --bg: #F8FAFC; --card: #FFFFFF; --ink: #0F172A; --muted: #475569; --subtle: #F1F5F9; --line: #E2E8F0; --control: #7B8AA0;
-    --brand: #115E59; --primary: #115E59; --primary-hover: #134E5A; --on-primary: #FFFFFF; --ring: #0D9488;
-    --tint: #F0FDFA; --tint-line: #CCFBF1;
-    --shadow: 0 1px 2px rgb(15 23 42 / 6%), 0 1px 1px rgb(15 23 42 / 4%);
+    --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-full: 999px;
+    --h-sm: 28px; --h-md: 32px; --h-lg: 40px;
+    --t-meta: 12px/16px; --t-ui: 13px/20px; --t-body: 14px/22px; --t-title: 16px/24px; --t-heading: 20px/28px; --t-display: 28px/34px;
+    --fast: 120ms; --base: 200ms; --slow: 320ms; --ease: cubic-bezier(.2,.8,.2,1);
+    --canvas: #F4F5F7; --surface: #FFFFFF; --sunken: #F4F5F7; --raised: #FFFFFF;
+    --text: #0B1220; --text-muted: #5A6476; --text-faint: #8A93A3;
+    --line: rgba(11,18,32,.08); --line-strong: rgba(11,18,32,.14); --line-field: #8A93A3;
+    --hover: rgba(11,18,32,.045); --press: rgba(11,18,32,.08);
+    --accent: #0F766E; --accent-hover: #115E59; --accent-fg: #FFFFFF; --accent-soft: #E9F8F5; --accent-text: #0F766E; --focus: #0D9488;
+    --success: #15803D; --success-soft: #EAF8EF;
+    --warning: #B45309; --warning-soft: #FEF5E7;
+    --danger: #C2261E; --danger-soft: #FDEEEC;
+    --inverse: #0B1220; --inverse-text: #F4F5F7;
+    --e1: 0 1px 2px rgba(11,18,32,.06);
+    --e2: 0 1px 2px rgba(11,18,32,.04), 0 8px 24px -8px rgba(11,18,32,.14);
+    --e3: 0 0 0 1px var(--line), 0 16px 40px -12px rgba(11,18,32,.24), 0 4px 12px -4px rgba(11,18,32,.08);
+    --logo-tile: #0F766E; --logo-shelf: #FFFFFF; --logo-drop: #BE9BFF;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #0F172A; --card: #162033; --ink: #F1F5F9; --muted: #A3B1C6; --subtle: #1E293B; --line: #263347; --control: #64748B;
-      --brand: #5EEAD4; --primary: #14B8A6; --primary-hover: #5EEAD4; --on-primary: #0F172A; --ring: #5EEAD4;
-      --tint: #11302F; --tint-line: #1D4A47;
-      --shadow: 0 0 0 1px #2E3B52;
+      color-scheme: dark;
+      --canvas: #090D14; --surface: #10151E; --sunken: #0C1119; --raised: #171D28;
+      --text: #ECEFF4; --text-muted: #9AA3B3; --text-faint: #6A7385;
+      --line: rgba(255,255,255,.07); --line-strong: rgba(255,255,255,.12); --line-field: #626C7E;
+      --hover: rgba(255,255,255,.045); --press: rgba(255,255,255,.08);
+      --accent: #2DD4BF; --accent-hover: #5EEAD4; --accent-fg: #042420; --accent-soft: rgba(45,212,191,.12); --accent-text: #5EEAD4; --focus: #5EEAD4;
+      --success: #6EE7A0; --success-soft: rgba(34,197,94,.13);
+      --warning: #FBBF6A; --warning-soft: rgba(245,158,11,.13);
+      --danger: #FF9B94; --danger-soft: rgba(239,68,68,.14);
+      --inverse: #ECEFF4; --inverse-text: #0B1220;
+      --e1: 0 1px 2px rgba(0,0,0,.3);
+      --e2: 0 0 0 1px var(--line), 0 12px 28px -10px rgba(0,0,0,.6);
+      --e3: 0 0 0 1px var(--line-strong), 0 20px 48px -12px rgba(0,0,0,.7);
+      --logo-tile: #2DD4BF; --logo-shelf: #090D14; --logo-drop: #5C2E9D;
     }
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-font-smoothing: antialiased; }
-  a { color: var(--brand); }
-  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
-  code { font: 12px/18px ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+  body { margin: 0; background: var(--canvas); color: var(--text); font: 400 var(--t-body) var(--font-sans); -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent-text); text-underline-offset: 2px; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  code { font: 12px/18px var(--font-mono); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); border-radius: var(--r-sm); padding: 1px 5px; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
   /* One calm column: the mark, a greeting, what this is, and three ways on. */
-  main { max-width: 30rem; margin: 0 auto; padding: clamp(2.5rem, 12vh, 7rem) 1rem 3rem; }
-  .mark { display: block; width: 40px; height: 40px; margin-bottom: 1.5rem; }
-  h1 { margin: 0 0 .5rem; font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -.015em; }
-  h1 img { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; vertical-align: -5px; margin-right: .625rem; }
-  .lede { margin: 0 0 1.5rem; font-size: 16px; line-height: 24px; color: var(--muted); }
-  .ways { list-style: none; margin: 0; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-  .ways li { position: relative; display: flex; align-items: center; gap: .75rem; padding: .875rem 1rem; }
-  .ways li + li { border-top: 1px solid var(--line); }
-  .ways li:hover { background: var(--subtle); }
-  .ways .ic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; background: var(--tint); color: var(--brand); }
+  main { max-width: 30rem; margin: 0 auto; padding: clamp(40px, 12vh, 112px) 16px 48px; }
+  .mark { display: block; width: 40px; height: 40px; margin-bottom: 24px; }
+  h1 { margin: 0 0 8px; font: 600 var(--t-display) var(--font-sans); letter-spacing: -.022em; }
+  h1 img { width: 28px; height: 28px; border-radius: var(--r-full); object-fit: cover; vertical-align: -5px; margin-right: 10px; box-shadow: 0 0 0 1px var(--line); }
+  .lede { margin: 0 0 24px; font: var(--t-body) var(--font-sans); color: var(--text-muted); }
+  /* A card on the canvas: surface, a hairline ring and e1. Each row is a link that fills on hover. */
+  .ways { list-style: none; margin: 0; padding: 4px; display: grid; gap: 2px; background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--e1); }
+  .ways li { position: relative; display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 10px; border-radius: var(--r-md); transition: background-color var(--fast) var(--ease); }
+  .ways li:hover { background: var(--hover); }
+  .ways .ic { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--r-md); background: var(--accent-soft); color: var(--accent-text); }
   .ways svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .ways .txt { flex: 1; min-width: 0; }
-  .ways a { color: var(--ink); font-weight: 600; text-decoration: none; }
+  .ways a { color: var(--text); font: 500 var(--t-body) var(--font-sans); text-decoration: none; }
   /* The whole row is the link's target. */
-  .ways a::after { content: ""; position: absolute; inset: 0; }
+  .ways a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
   .ways a:focus-visible { outline: none; }
-  .ways li:has(a:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
-  .ways p { margin: 0; font-size: 13px; color: var(--muted); }
-  .ways .go { flex: none; color: var(--muted); }
-  .note { margin: 1rem 0 0; padding: .75rem 1rem; border-radius: 12px; background: var(--subtle); font-size: 13px; color: var(--muted); }
+  .ways li:has(a:focus-visible) { z-index: 1; outline: 2px solid var(--focus); outline-offset: 2px; }
+  .ways p { margin: 0; font: var(--t-ui) var(--font-sans); color: var(--text-muted); }
+  .ways .go { flex: none; color: var(--text-faint); transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+  .ways li:hover .go { color: var(--text-muted); transform: translateX(2px); }
+  .note { margin: 16px 0 0; padding: 10px 12px; border-radius: var(--r-lg); background: var(--sunken); box-shadow: inset 0 0 0 1px var(--line); font: var(--t-ui) var(--font-sans); color: var(--text-muted); }
+  .note code { background: var(--surface); }
 </style>
 <main>
   <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="2" y="2" width="20" height="20" rx="6" fill="#115E59"/>
-    <path d="M7.5 16h9" stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-    <circle cx="12" cy="10.5" r="3" fill="#BE9BFF"/>
+    <rect x="2" y="2" width="20" height="20" rx="6" fill="var(--logo-tile)"/>
+    <path d="M7.5 16h9" stroke="var(--logo-shelf)" stroke-width="2" stroke-linecap="round"/>
+    <circle cx="12" cy="10.5" r="3" fill="var(--logo-drop)"/>
   </svg>
   <h1 id="hi">Hi</h1>
   <p class="lede">This is a demo drop your operator installed with dropshelf. It is a site, a folder of static files with one
