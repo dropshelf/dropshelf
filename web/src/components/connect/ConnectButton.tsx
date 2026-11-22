@@ -1,4 +1,4 @@
-import { Bot, DatabaseZap, Plug } from 'lucide-react'
+import { Plug, Server } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useConnections } from '../../api/connections'
@@ -55,7 +55,8 @@ export default function ConnectButton({ instance, open: openProp, onOpenChange }
           </Menu.Trigger>
           <Menu.Content align="end" className="min-w-64">
             <Menu.Item className="h-auto! items-start! py-2" onSelect={() => setOpen(true)}>
-              <Bot aria-hidden="true" className="mt-0.5 text-ai!" />
+              {/* The design system's icons: plug in iris for connecting an agent, server for an MCP server. */}
+              <Plug aria-hidden="true" className="mt-[2.5px] text-ai!" />
               <span className="grid">
                 <b className="font-medium">Your agent</b>
                 <span className="text-xs text-text-muted">Claude Code, Codex and others</span>
@@ -63,7 +64,7 @@ export default function ConnectButton({ instance, open: openProp, onOpenChange }
             </Menu.Item>
             <Menu.Item asChild className="h-auto! items-start! py-2">
               <Link to="/connections">
-                <DatabaseZap aria-hidden="true" className="mt-0.5" />
+                <Server aria-hidden="true" className="mt-[2.5px]" />
                 <span className="grid">
                   <b className="font-medium">MCP servers</b>
                   {waiting > 0 ? (
