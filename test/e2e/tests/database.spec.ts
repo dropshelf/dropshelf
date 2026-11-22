@@ -135,6 +135,13 @@ test.describe.serial('the drop database', () => {
     await user.bringToFront()
     await expect(user.getByRole('status')).toHaveText('0 open · 0 answered · 0 votes · 0 people', { timeout: 25_000 })
 
+    // Clearing the last collection leaves nothing saved: the row says so and no longer opens.
+    await admin.bringToFront()
+    await v.getByRole('listitem', { name: 'upvotes' }).getByRole('button', { name: 'Clear upvotes' }).click()
+    await admin.getByRole('dialog', { name: 'Clear upvotes' }).getByRole('button', { name: 'Clear upvotes' }).click()
+    await expect(v.getByText('No data', { exact: true })).toBeVisible()
+    await expect(saved).toHaveCount(0)
+
     await adminCtx.close()
     await userCtx.close()
   })

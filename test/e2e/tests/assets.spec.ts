@@ -72,9 +72,16 @@ test.describe.serial('uploaded assets', () => {
     await v.getByRole('button', { name: /Uploaded assets/ }).click()
     const row = v.getByRole('listitem', { name: 'dot.png' })
     await expect(row).toBeVisible()
+    // Its corner opens it on the drop's own address in a new tab.
+    const open = row.getByRole('link', { name: 'Open dot.png in a new tab' })
+    await expect(open).toHaveAttribute('href', `${url}/_dropshelf/assets/${id}`)
+    await expect(open).toHaveAttribute('target', '_blank')
     await row.getByRole('button', { name: 'Delete dot.png' }).click()
     await owner.getByRole('dialog', { name: 'Delete dot.png' }).getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(row).toHaveCount(0)
+    // With the last one gone the row says so and no longer opens.
+    await expect(v.getByText('No assets', { exact: true })).toBeVisible()
+    await expect(v.getByRole('button', { name: /Uploaded assets/ })).toHaveCount(0)
     await owner.goto(url + '/')
     const after = await owner.evaluate((fid) => fetch(`/_dropshelf/assets/${fid}`).then((r) => r.status), id!)
     expect(after).toBe(404)
