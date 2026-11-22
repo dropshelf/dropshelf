@@ -219,7 +219,7 @@ test('the cap counts bytes the way the server counts them, not characters', asyn
   // Five bytes, which is four characters of Norwegian: the first takes two.
   const calls = server({ maxCommentBytes: 5, items: [] })
   renderApp(<Comments drop={drop} me={me} />)
-  await screen.findByText('Nobody has commented yet.')
+  await screen.findByText('No comments yet')
 
   // No running byte count under the box (design 2026-10-24 section 3.1): it appears only over the cap.
   expect(screen.queryByText(/of 5 bytes/)).not.toBeInTheDocument()
@@ -243,14 +243,14 @@ test('the cap counts bytes the way the server counts them, not characters', asyn
 const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: false, mentions: [] }] }
 
 // Threads (design 2026-10-18 section 3): a reply sits under its comment, Reply opens a box there and
-// posts with the parent id, and a reply itself offers no Reply.
+// posts with the parent id. A reply has its own Reply too, which answers the same thread.
 test('replies sit under their comment and Reply posts with the parent id', async () => {
   const calls = server({ items: [mine, withReply] })
   renderApp(<Comments drop={drop} me={me} />)
   const theirsItem = (await screen.findByText('Theirs')).closest('li')!
   const replies = within(theirsItem).getByRole('list', { name: 'Replies' })
   expect(within(replies).getByText('A reply')).toBeInTheDocument()
-  expect(within(replies).queryByRole('button', { name: /^Reply to/ })).not.toBeInTheDocument()
+  expect(within(replies).getAllByRole('button', { name: /^Reply to/ })).toHaveLength(1)
 
   await userEvent.click(within(theirsItem).getByRole('button', { name: 'Reply to Zed' }))
   const replyBox = within(theirsItem).getByRole('textbox', { name: 'Reply to Zed' })
@@ -326,10 +326,10 @@ test('a comment reopened and resolved again folds again', async () => {
   server({ items: [mine] })
   renderApp(<Comments drop={drop} me={me} />)
   await userEvent.click(await screen.findByRole('button', { name: "Resolve Bob's comment" }))
-  await userEvent.click(await screen.findByRole('button', { name: /^Open resolved comment: Bob/ }))
+  await userEvent.click(await screen.findByRole('button', { name: /^Open resolved comment: .*Resolved by/ }))
   await userEvent.click(screen.getByRole('button', { name: "Reopen Bob's comment" }))
   await userEvent.click(await screen.findByRole('button', { name: "Resolve Bob's comment" }))
-  expect(await screen.findByRole('button', { name: /^Open resolved comment: Bob/ })).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: /^Open resolved comment: .*Resolved by/ })).toBeInTheDocument()
 })
 
 // A comment opened from a notification may be on a later page of the thread: the thread reads on
@@ -373,7 +373,7 @@ test("only this page's pins are sent, and resolved ones only while open", async 
   renderApp(<Comments drop={drop} me={me} pins={pins} />)
   await screen.findByText('Here')
   await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here)]))
-  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Zed/ }))
+  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Resolved by/ }))
   await vi.waitFor(() => expect(pins.setPins).toHaveBeenLastCalledWith([spec(here), spec(done, true)]))
 })
 
@@ -460,6 +460,8 @@ test('Change request makes the next comment a change request, and is off again a
   const calls = server()
   renderApp(<Comments drop={drop} me={me} />)
   await screen.findByText('Theirs')
+  // The box's tools show once it is open.
+  await userEvent.click(box())
   const toggle = screen.getByRole('button', { name: 'Change request' })
   expect(toggle).toHaveAttribute('aria-pressed', 'false')
   await userEvent.click(toggle)
@@ -492,7 +494,7 @@ test('@ opens the people who can be tagged, Enter picks one, and Post sends who 
   await vi.waitFor(() => expect(sentBody(calls)).toEqual({ body: 'Thanks @Kari Nordmann look', mentions: ['K'] }))
   // The posted comment shows the name picked out, with the email in its tooltip.
   const name = await screen.findByText('@Kari Nordmann')
-  expect(name).toHaveClass('text-emph')
+  expect(name).toHaveClass('text-accent-text')
 })
 
 test('the arrows move through the list, a click picks, and an @ inside a word opens nothing', async () => {
@@ -607,20 +609,19 @@ test('showing the thread marks this drop\'s unread comment lines read, and only 
   expect(JSON.parse(sent.body as string)).toEqual({ ids: ['N1'] })
 })
 
-// The comment box is one line while empty and unfocused, its tools folded away (inert) but Post in sight;
-// focus opens it, and it stays open while it holds words.
+// The comment box is one line while empty and unfocused, with only Post at its end; focus opens it,
+// showing Change request and Pin to page below the text, and it stays open while it holds words.
 test('the comment box opens on focus and stays open while it holds words', async () => {
   server()
   renderApp(<Comments drop={drop} me={me} />)
   const box = await screen.findByRole('textbox', { name: 'Add a comment' })
-  // Folded: the tools are inert, but Post stays in sight, inactive while there is nothing to post.
-  expect(screen.getByRole('button', { name: 'Change request' }).closest('[inert]')).not.toBeNull()
-  expect(screen.getByRole('button', { name: 'Post' }).closest('[inert]')).toBeNull()
+  // Closed: only Post, inactive while there is nothing to post.
+  expect(screen.queryByRole('button', { name: 'Change request' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Post' })).toBeDisabled()
   expect(box).toHaveAttribute('rows', '1')
   await userEvent.click(box)
   expect(box).toHaveAttribute('rows', '3')
-  expect(screen.getByRole('button', { name: 'Change request' }).closest('[inert]')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Change request' })).toBeInTheDocument()
   await userEvent.type(box, 'Hello')
   box.blur()
   expect(box).toHaveAttribute('rows', '3')
@@ -630,14 +631,14 @@ test('the comment box opens on focus and stays open while it holds words', async
 })
 
 // Opening the box grows it downwards; once it has grown, the whole box is scrolled into view so its
-// tools are not left below the panel's edge. There is no placeholder in it: the label says what it is.
+// tools are not left below the panel's edge. Its placeholder says @ mentions someone.
 test('opening the comment box scrolls the whole box into view', async () => {
   server()
   const scroll = vi.fn()
   Element.prototype.scrollIntoView = scroll
   renderApp(<Comments drop={drop} me={me} />)
   const box = await screen.findByRole('textbox', { name: 'Add a comment' })
-  expect(box).not.toHaveAttribute('placeholder')
+  expect(box).toHaveAttribute('placeholder', 'Add a comment, @ to mention')
   scroll.mockClear()
   await userEvent.click(box)
   await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'nearest' })))
@@ -658,9 +659,9 @@ test('the box comes before the threads, and resolved change requests come last',
   expect(box.compareDocumentPosition(list[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 })
 
-// The reply box starts as one line, and while either box is written in its own border turns teal:
-// no outline is drawn around it.
-test('the reply box is one line, and focus colours the box border rather than adding an outline', async () => {
+// The reply box starts as one line, and while either box is written in it takes the soft focus ring
+// around the whole box: no outline is drawn around the text alone.
+test('the reply box is one line, and focus rings the whole box rather than the text', async () => {
   server({ items: [theirs] })
   renderApp(<Comments drop={drop} me={me} />)
   await userEvent.click(await screen.findByRole('button', { name: 'Reply to Zed' }))
@@ -668,20 +669,9 @@ test('the reply box is one line, and focus colours the box border rather than ad
   expect(reply).toHaveAttribute('rows', '1')
   for (const box of [reply, screen.getByRole('textbox', { name: 'Add a comment' })]) {
     const frame = box.parentElement as HTMLElement
-    expect(frame.className).toContain('has-[textarea:focus]:border-ring')
+    expect(frame.className).toContain('focus-within:shadow-[inset_0_0_0_1px_var(--focus)')
     expect(frame.className).not.toContain('outline-ring')
   }
-})
-
-// The box opens from the field itself, not from a click on the words above it.
-test('a click on "Add a comment" does not open the box; a click in the field does', async () => {
-  server()
-  renderApp(<Comments drop={drop} me={me} />)
-  const box = await screen.findByRole('textbox', { name: 'Add a comment' })
-  await userEvent.click(screen.getByText('Add a comment'))
-  expect(box).toHaveAttribute('rows', '1')
-  await userEvent.click(box)
-  expect(box).toHaveAttribute('rows', '3')
 })
 
 // Posting a reply moves the focus back to Reply; that is not a click away, so the posted text is not

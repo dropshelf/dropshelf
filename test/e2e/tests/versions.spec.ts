@@ -71,7 +71,7 @@ test.describe.serial('versions and their preview addresses', () => {
     const preview = versionRow(v, 1).getByRole('link', { name: 'Preview version v1' })
     await expect(preview).toHaveAttribute('href', previewURL(1))
     await preview.click()
-    await expect(v.getByText('Previewing v1, which is not published.')).toBeVisible()
+    await expect(v.getByText('v1 is not published.')).toBeVisible()
     const frame = v.locator(`iframe[title="${slug} website"]`)
     await expect(frame).toHaveAttribute('src', previewURL(1))
     await expect(v.frameLocator(`iframe[title="${slug} website"]`).locator('body')).toContainText('version one')

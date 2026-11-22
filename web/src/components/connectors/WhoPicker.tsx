@@ -128,7 +128,7 @@ export default function WhoPicker({
         }}
       />
       {open && !disabled && (
-        <div ref={list} id={listId} role="listbox" aria-labelledby={labelId} className="absolute top-full right-0 left-0 z-50 mt-1 max-h-80 overflow-y-auto rounded-card border bg-card py-1 shadow-lg">
+        <div ref={list} id={listId} role="listbox" aria-labelledby={labelId} className="absolute top-full right-0 left-0 z-50 mt-1 max-h-80 overflow-y-auto rounded-card bg-raised p-1 shadow-e3">
           {options.map((o, i) => {
             const isCurrent = current !== undefined && sameRef(o.ref, current)
             const has = !isCurrent && taken.some((t) => sameRef(t, o.ref))
@@ -145,20 +145,20 @@ export default function WhoPicker({
                   pick(o)
                 }}
                 onMouseEnter={() => setActive(i)}
-                className={cn('flex cursor-pointer items-center gap-2 px-3 py-1.5 text-sm', i === shown && 'bg-subtle')}
+                className={cn('flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-label', i === shown && 'bg-hover')}
               >
                 <GranteePicture r={o.ref} people={people} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate">{o.name}</span>
-                  <span className="block truncate text-xs text-muted-foreground">{o.line2}</span>
+                  <span className="block truncate text-xs text-text-muted">{o.line2}</span>
                 </span>
                 {isCurrent && (
-                  <span className="flex items-center gap-1 text-xs text-brand">
+                  <span className="flex items-center gap-1 text-xs font-medium text-accent-text">
                     <Check className="size-3.5" aria-hidden="true" />
                     Current
                   </span>
                 )}
-                {has && <span className="text-xs text-muted-foreground">Has a grant</span>}
+                {has && <span className="text-xs text-text-muted">Has a grant</span>}
               </div>
             )
           })}

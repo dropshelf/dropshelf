@@ -1,5 +1,6 @@
 import { useId, useState } from 'react'
 import type { Instance } from '../api/types'
+import { Input } from './ui/Input'
 import { dateFormat, daysOf, expiryFrom, keepLabel, parseRetention } from '../lib/retention'
 
 type Props = {
@@ -15,15 +16,20 @@ type Props = {
 // is the same "7d" as the 7 days chip, and the field has to stay open while it is being typed into.
 type Mode = 'preset' | 'custom' | 'forever'
 
-// The chip is a real radio with sr-only styling, so it is reachable and operable from the keyboard.
-// A checked chip changes its weight as well as its colour, and the focus ring is drawn from the
-// input's own focus, because an sr-only control cannot show one of its own. The design's radio chip.
-const chip =
-  'inline-flex h-8 cursor-pointer items-center rounded-full border border-input bg-card px-3 text-sm text-foreground hover:border-input-hover has-[:checked]:border-accent-line has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand-strong has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring'
+/**
+ * segRadioTrack and segRadio are the segmented control (design-system.html, Segmented) for real
+ * radios: each choice is a label holding an sr-only radio, so it is reachable, the arrow keys move
+ * between the choices, and a click anywhere on the label takes it. The chosen one is the raised
+ * surface with a hairline; the focus ring is drawn from the input's own focus, because an sr-only
+ * control cannot show one. Stays online and Who can view use them in New drop and in Settings.
+ */
+export const segRadioTrack = 'flex h-8 w-full gap-0.5 rounded-md bg-sunken p-0.5 shadow-[inset_0_0_0_1px_var(--line)]'
+export const segRadio =
+  'inline-flex h-full min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-inner px-2 text-label font-medium whitespace-nowrap text-text-muted transition-colors duration-[120ms] hover:text-text has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-[var(--e1),0_0_0_1px_var(--line)] dark:has-[:checked]:bg-raised has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60 motion-reduce:transition-none [&_svg]:size-[15px] [&_svg]:shrink-0'
 
 /**
- * RetentionSelector is one radio group: the instance's presets, Custom with a days field bounded by
- * maxCustom, and Forever when the instance allows it. Every bound comes from the instance answer, so
+ * RetentionSelector is one radio group on the segmented track: the instance's presets, Forever when
+ * the instance allows it, and Custom with a days field bounded by maxCustom. Every bound comes from the instance answer, so
  * an instance that forbids forever or allows only 30 days offers exactly that. The preview says when
  * the drop would expire, counted from `from`, which defaults to now.
  *
@@ -113,46 +119,40 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
   const preview = policy.kind === 'forever' ? 'Stays online until you delete it' : expiry ? `Online until ${dateFormat.format(expiry)}` : ''
 
   return (
-    <fieldset className="space-y-2">
-      <legend className="text-sm font-medium">{legend}</legend>
-      <div className="flex flex-wrap gap-2">
+    <fieldset className="grid gap-2">
+      <legend className="mb-2 text-label font-medium">{legend}</legend>
+      <div className={segRadioTrack}>
         {rules.presets.map((p) => (
-          <label key={p} className={chip}>
+          <label key={p} className={segRadio}>
             <input type="radio" name={name} className="sr-only" checked={mode === 'preset' && value === p} onChange={() => pickPreset(p)} aria-label={keepLabel(p)} />
             {keepLabel(p)}
           </label>
         ))}
-        <label className={chip}>
-          <input type="radio" name={name} className="sr-only" checked={mode === 'custom'} onChange={pickCustom} aria-label="Custom" />
-          Custom
-        </label>
         {rules.allowForever && (
-          <label className={chip}>
+          <label className={segRadio}>
             <input type="radio" name={name} className="sr-only" checked={mode === 'forever'} onChange={pickForever} aria-label="Forever" />
             Forever
           </label>
         )}
+        <label className={segRadio}>
+          <input type="radio" name={name} className="sr-only" checked={mode === 'custom'} onChange={pickCustom} aria-label="Custom" />
+          Custom
+        </label>
       </div>
       {mode === 'custom' && (
-        <p className="flex items-center gap-2 text-sm">
-          <label htmlFor={daysId} className="font-medium">Days</label>
-          <input
-            id={daysId}
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={max}
-            value={days}
-            onChange={(e) => changeDays(e.target.value)}
-            aria-describedby={hintId}
-            className="h-9 w-24 rounded-md border border-input bg-card px-2 text-sm hover:border-input-hover outline-none focus:border-ring"
-          />
-          <span id={hintId} className="text-muted-foreground">{`1 to ${max}, the most this instance allows`}</span>
+        <p className="flex items-center gap-2.5 text-label">
+          <label htmlFor={daysId} className="text-xs text-text-muted">
+            Days
+          </label>
+          <Input id={daysId} type="number" inputMode="numeric" min={1} max={max} value={days} onChange={(e) => changeDays(e.target.value)} aria-describedby={hintId} className="w-24 font-mono" />
+          <span id={hintId} className="text-xs text-text-muted">{`1 to ${max}, the most this instance allows`}</span>
         </p>
       )}
       {/* Always rendered, empty or not: a live region has to be in the page before its text changes
           or the change is never announced. */}
-      <p className="min-h-5 text-sm text-muted-foreground" aria-live="polite">{preview}</p>
+      <p className="min-h-4 text-xs text-text-muted" aria-live="polite">
+        {preview}
+      </p>
     </fieldset>
   )
 }

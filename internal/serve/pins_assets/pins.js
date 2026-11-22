@@ -125,9 +125,13 @@
     .outline.jump{transition:none}
     .caret{position:fixed;display:none;width:2px;margin-left:-1px;border-radius:1px;background:#0D9488;pointer-events:none}
     @media (prefers-reduced-motion:reduce){.outline{transition:none}}
-    .outline.sel{border-color:#16A34A;box-shadow:0 0 0 3px rgba(22,163,74,.18)}
-    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:3px 13px 13px 13px;background:#16A34A;
+    .outline.sel{border-color:#2DD4BF;box-shadow:0 0 0 3px rgba(45,212,191,.18)}
+    .draft{position:absolute;display:none;width:26px;height:26px;border-radius:3px 13px 13px 13px;background:#2DD4BF;
       border:2px solid #fff;box-shadow:0 2px 6px rgba(15,23,42,.35);pointer-events:none;box-sizing:border-box}
+    .draft.land{animation:land 1.2s cubic-bezier(.2,.8,.2,1) .1s 1}
+    @keyframes land{0%{box-shadow:0 0 0 0 rgba(45,212,191,.5),0 2px 6px rgba(15,23,42,.35)}
+      100%{box-shadow:0 0 0 10px rgba(45,212,191,0),0 2px 6px rgba(15,23,42,.35)}}
+    @media (prefers-reduced-motion:reduce){.draft.land{animation:none}}
     .outline.fixed,.pin.fixed,.draft.fixed{position:fixed}
     .pin{position:absolute;width:26px;height:26px;border-radius:3px 13px 13px 13px;
       background:#115E59;color:#fff;font:600 12px/22px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:center;
@@ -146,7 +150,9 @@
   attach()
 
   // The element a pick landed on: a pick ends picking (design 2026-10-24 section 16), and the element
-  // stays selected, outlined in green with a draft pin, until the next od:mode.
+  // stays selected, outlined in light teal with a draft pin, until the next od:mode. The draft pin is
+  // the posted pin's own teardrop in the lighter teal, #2DD4BF, with one soft pulse as it lands; green
+  // is kept for done.
   let picked = null
   let pickedAt = null // where in it the click landed
   let hovered = null
@@ -229,8 +235,10 @@
         layer.appendChild(d)
       }
       d.dataset.id = p.id
+      // Posted is dark teal with its number, the one in the thread; selected adds a light teal ring;
+      // resolved is grey and keeps its number.
       d.className = 'pin' + (p.resolved ? ' done' : '') + (active === p.id ? ' act' : '')
-      d.textContent = p.resolved ? '✓' : String(p.number)
+      d.textContent = String(p.number)
       d.setAttribute('aria-label', 'Comment ' + p.number)
       const dx = pinX(p.point, m.fixed)
       const dy = pinY(p.point, m.fixed)
@@ -246,7 +254,7 @@
     if (target && target.isConnected) {
       const fixed = stuck(target)
       // The outline glides from one hovered element to the next, and jumps when it first shows, when
-      // a pick turns it green, and on a fixed or sticky element, which it follows every frame and
+      // a pick selects it, and on a fixed or sticky element, which it follows every frame and
       // would trail behind if it glided.
       const jump = outline.style.display !== 'block' || outline.classList.contains('sel') !== (target === picked) || fixed || outline.classList.contains('fixed')
       outline.classList.toggle('jump', jump)
@@ -398,12 +406,17 @@
     picked = el
     pickedAt = c ? pointIn(el, c.x, c.top + c.height) : pointIn(el, e.clientX, e.clientY)
     hovered = null
+    // The pulse plays once for each pick.
+    draft.classList.remove('land')
+    void draft.offsetWidth
+    draft.classList.add('land')
     // A pick ends picking: the page can be used again while the comment is written in the panel.
     catcher.style.display = 'none'
     recompute()
     post({ type: 'od:picked', anchor: anchorOf(el, pickedAt), at: { left: e.clientX, top: e.clientY } })
   })
   function setMode(on) {
+    draft.classList.remove('land')
     picked = null
     pickedAt = null
     hovered = null

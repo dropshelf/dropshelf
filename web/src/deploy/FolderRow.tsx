@@ -1,4 +1,4 @@
-import { Check, Folder, FolderArchive } from 'lucide-react'
+import { FileArchive, Folder, FolderCheck } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import type { Pending } from '../hooks/useDeploy'
 import { folderName } from '../lib/checks'
@@ -7,11 +7,11 @@ import Button from '../components/ui/Button'
 import { cn } from '../components/ui/cn'
 
 /**
- * FolderRow is the first row of the deploy dialog: what landed, in the reader's words, or the one
- * check that stops it with its one way forward. A failed check is an alert and takes the focus to
- * its button, so the way on is under the reader's hands at once. At rest it is the design system's
- * muted box (1.39.0): the folder on a raised tile, its name, the file count and size, and the check
- * that passed, "index.html at the top", in green.
+ * FolderRow is the first row of New drop: what landed, in the reader's words, or the one check that
+ * stops it with its one way forward. A failed check is an alert and takes the focus to its button,
+ * so the way on is under the reader's hands at once. At rest it is the design's compact folder row
+ * (design-system.html, Dialog; the prototype's .folder-row): the folder on a raised tile, its name,
+ * the file count, the size and the check that passed, and Change to pick another folder.
  */
 export default function FolderRow({ pending, onUseRoot, onChooseAnother }: { pending: Pending; onUseRoot: () => void; onChooseAnother: () => void }) {
   const { collection: c, check } = pending
@@ -20,37 +20,37 @@ export default function FolderRow({ pending, onUseRoot, onChooseAnother }: { pen
     if (check) button.current?.focus()
   }, [check])
   const name = folderName(c)
-  const Icon = c.kind === 'zip' ? FolderArchive : Folder
-  const size = c.kind === 'zip' ? formatBytes(c.file.size) : `${formatCount(c.files.length, 'file')} · ${formatBytes(c.totalBytes)}`
+  const Icon = check ? Folder : c.kind === 'zip' ? FileArchive : FolderCheck
+  const meta = c.kind === 'zip' ? formatBytes(c.file.size) : `${formatCount(c.files.length, 'file')} · ${formatBytes(c.totalBytes)}${check ? '' : ' · index.html at the top'}`
   return (
-    <div className={cn('flex items-start gap-3 rounded-card p-3', check ? 'border border-danger-line bg-danger-soft' : 'bg-muted')}>
-      <span aria-hidden="true" className={cn('grid size-9 shrink-0 place-items-center rounded-md bg-card shadow-sm [&_svg]:size-[18px]', check ? 'text-danger' : 'text-brand')}>
+    <div className={cn('flex gap-3 rounded-card py-2.5 pr-2.5 pl-3', check ? 'items-start bg-danger-soft' : 'items-center bg-accent-soft')}>
+      <span aria-hidden="true" className={cn('grid size-9 shrink-0 place-items-center rounded-md bg-surface shadow-e1 [&_svg]:size-[18px]', check ? 'text-danger' : 'text-accent-text')}>
         <Icon />
       </span>
-      <div className="min-w-0 flex-1 space-y-2 text-sm">
-        <div className="flex items-center gap-3">
-          <p className="min-w-0 flex-1">
-            <b className="block truncate font-semibold">{name}</b>
-            <span className="block text-xs text-muted-foreground">{size}</span>
-          </p>
-          {!check && c.kind !== 'zip' && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-success">
-              <Check aria-hidden="true" className="size-3.5" />
-              index.html at the top
-            </span>
-          )}
-        </div>
+      <div className="grid min-w-0 flex-1 gap-2">
+        <p className="grid min-w-0">
+          <b className="truncate font-mono text-label font-semibold">
+            {name}
+            {c.kind !== 'zip' && '/'}
+          </b>
+          <span className="truncate text-xs text-text-muted">{meta}</span>
+        </p>
         {check && (
           <>
-            <p role="alert" className="text-danger">
+            <p role="alert" className="text-label text-danger">
               {check.message}
             </p>
-            <Button ref={button} variant="outline" size="sm" onClick={check.action.kind === 'use-root' ? onUseRoot : onChooseAnother}>
+            <Button ref={button} variant="secondary" size="sm" onClick={check.action.kind === 'use-root' ? onUseRoot : onChooseAnother} className="justify-self-start">
               {check.action.label}
             </Button>
           </>
         )}
       </div>
+      {!check && (
+        <Button variant="ghost" size="sm" onClick={onChooseAnother}>
+          Change
+        </Button>
+      )}
     </div>
   )
 }

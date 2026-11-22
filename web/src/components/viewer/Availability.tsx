@@ -5,20 +5,23 @@ import type { Drop, Instance } from '../../api/types'
 import { useToast } from '../../hooks/useToast'
 import { daysOf, daysUntil, endDay, isoDay, keepLabel, keepShort, offlineAt } from '../../lib/retention'
 import Button from '../ui/Button'
+import { cn } from '../ui/cn'
+import { Input } from '../ui/Input'
+import { segItem, segTrack } from '../ui/Segmented'
+import { sectionHead, sectionTitle, sectionValue } from './box'
 import Tooltip from '../ui/Tooltip'
 
 const DAY = 86_400_000
 
-// One segment: 30px in a 34px track, the current one raised on the card surface. The short label
-// stands in for the long one when the panel is narrow, so six choices still fit on one row.
-const segment =
-  'relative inline-flex h-[30px] min-w-0 flex-[1_1_auto] cursor-pointer items-center justify-center rounded-inner px-1.5 text-label font-medium whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:text-foreground focus-ring aria-checked:bg-card aria-checked:font-semibold aria-checked:text-foreground aria-checked:shadow-sm aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-muted-foreground motion-reduce:transition-none dark:aria-checked:bg-pressed'
+// One segment of the v2 track, stretched so the five choices share the row. The short label stands
+// in for the long one when the panel is narrow, so they still fit on one row.
+const segment = cn(segItem, 'min-w-0 flex-[1_1_auto] cursor-pointer justify-center px-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-40 aria-disabled:hover:text-text-muted motion-reduce:transition-none')
 
 /**
- * Availability is the viewer's Stays online section (design components/drop-viewer.md, Settings 2;
- * variation A of the availability exploration): the heading with the drop's real end on the right,
- * "Until Sun 29 Nov", then one segmented row of the instance's presets, Forever when it is allowed,
- * and Custom. Custom opens a date picker with Set; a date is sent only on Set, never as it is typed,
+ * Availability is the viewer's Stays online section (design-system.html, Drop settings): the heading
+ * with the drop's real end on the right, "Until Sun 29 Nov" or "Kept forever", then one segmented row
+ * of the instance's presets, Forever when it is allowed, and Custom. No helper line under the
+ * choices: the heading's right says what they mean. Custom opens a Last day online field with Set; a date is sent only on Set, never as it is typed,
  * and once it lands the picker closes, Custom stays chosen and the heading shows the new end.
  *
  * What it shows is the drop's own answer: the end is drop.expiresAt, not a length counted from now,
@@ -166,38 +169,44 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
   }
 
   return (
-    <div className="@container/avail space-y-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <h3 id={headingId} className="text-label font-semibold">
+    <div className="@container/avail grid gap-3">
+      <div className={sectionHead}>
+        <h3 id={headingId} className={sectionTitle}>
           Stays online
         </h3>
         {/* The drop's real end, read from the drop: no note under the control is needed. */}
-        {end && (
-          <span title={`Goes offline ${offlineAt(end)}`} className="text-label whitespace-nowrap text-muted-foreground tabular-nums" aria-live="polite">
-            Until {endDay(end, now)}
+        {end ? (
+          <span title={`Goes offline ${offlineAt(end)}`} className={sectionValue} aria-live="polite">
+            Until <b>{endDay(end, now)}</b>
           </span>
+        ) : (
+          drop.retention === 'forever' && (
+            <span className={sectionValue} aria-live="polite">
+              <b>Kept forever</b>
+            </span>
+          )
         )}
       </div>
       {/* A roving radio group: one tab stop, the checked choice or the first that can be chosen. */}
-      <div ref={group} role="radiogroup" tabIndex={-1} aria-labelledby={headingId} onKeyDown={onKey} className="flex gap-0.5 rounded-md border bg-muted p-0.5 outline-none">
+      <div ref={group} role="radiogroup" tabIndex={-1} aria-labelledby={headingId} onKeyDown={onKey} className={cn(segTrack, 'flex w-full outline-none')}>
         {values.map(radio)}
       </div>
       {picking && (
-        // The row fills the panel: the label, the date taking the room left, then Set, 96px wide so the
-        // date is not drawn out across the panel. The date input's
-        // max holds the longest end, so no line repeats it; an editor is told only who can end it sooner.
+        // The row fills the panel: the label, the date taking the room left, then Set. The date
+        // input's max holds the longest end, so no line repeats it; an editor is told only who can
+        // end it sooner.
         <form
-          className="space-y-2"
+          className="grid gap-2"
           onSubmit={(e) => {
             e.preventDefault()
             if (dayOk) send(`${pickedDays}d`, () => setPicking(false))
           }}
         >
-          <div className="flex items-center gap-2">
-            <label htmlFor={`${id}-day`} className="shrink-0 text-label text-muted-foreground">
-              Online until
+          <div className="flex items-center gap-1.5">
+            <label htmlFor={`${id}-day`} className="shrink-0 pr-1 text-label text-text-muted">
+              Last day online
             </label>
-            <input
+            <Input
               id={`${id}-day`}
               type="date"
               value={day}
@@ -205,14 +214,14 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
               max={maxDay}
               onChange={(e) => setDay(e.target.value)}
               aria-describedby={owner ? undefined : `${id}-hint`}
-              className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-label hover:border-input-hover outline-none focus:border-ring"
+              className="min-w-0 flex-1"
             />
-            <Button type="submit" size="sm" disabled={!dayOk} loading={sending !== null} className="w-24 shrink-0">
+            <Button type="submit" variant="secondary" disabled={!dayOk} loading={sending !== null} className="shrink-0">
               Set
             </Button>
           </div>
           {!owner && (
-            <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+            <p id={`${id}-hint`} className="text-xs text-text-muted">
               {sooner}
             </p>
           )}

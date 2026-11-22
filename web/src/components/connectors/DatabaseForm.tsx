@@ -9,7 +9,8 @@ import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Input, Select, Textarea } from '../ui/Input'
 import Overlay from '../ui/Overlay'
-import { FieldError, Note } from './bits'
+import { FieldError, Note, Opt } from './bits'
+import { segItem, segTrack } from '../ui/Segmented'
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 const MB = 2 ** 20
@@ -257,11 +258,11 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
           <Field id={fieldId('name')} label="Name" hint="Lowercase letters, digits, - and _. It cannot be changed later." error={nameError}>
             <Input ref={nameRef} id={fieldId('name')} className="w-full font-mono" value={name} invalid={!!nameError} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </Field>
-          <div className="space-y-1">
-            <p id={fieldId('driver')} className="text-label font-semibold">
+          <div className="grid gap-1.5">
+            <p id={fieldId('driver')} className="text-label font-medium">
               Driver
             </p>
-            <div role="radiogroup" aria-labelledby={fieldId('driver')} className="flex gap-2">
+            <div role="radiogroup" aria-labelledby={fieldId('driver')} className={cn(segTrack, 'w-fit')}>
               {(['postgres', 'snowflake'] as Driver[]).map((d) => (
                 <button
                   key={d}
@@ -272,7 +273,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
                     setDriver(d)
                     setFields(d === 'postgres' ? { port: '5432', sslmode: 'verify-full' } : {})
                   }}
-                  className={cn('h-8 rounded-full border px-3 text-sm focus-ring', driver === d ? 'border-brand bg-accent-soft font-medium text-foreground' : 'border-input text-muted-foreground hover:text-foreground')}
+                  className={segItem}
                 >
                   {driverName(d)}
                 </button>
@@ -289,7 +290,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
                 fieldRefs.current[f.key] = el
               }}
               id={fieldId(f.key)}
-              className={cn('w-full', f.key === 'port' && 'w-24')}
+              className={f.key === 'port' ? 'w-24 font-mono' : 'w-full'}
               inputMode={f.key === 'port' ? 'numeric' : undefined}
               value={fields[f.key] ?? ''}
               onChange={(e) => setField(f.key, e.target.value)}
@@ -307,7 +308,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
               ))}
             </Select>
           </Field>
-          <Field id={fieldId('rootCert')} label="Root certificate (optional)">
+          <Field id={fieldId('rootCert')} label="Root certificate" optional>
             <Textarea id={fieldId('rootCert')} rows={4} className="w-full font-mono text-xs" value={fields.rootCert ?? ''} onChange={(e) => setField('rootCert', e.target.value)} />
           </Field>
         </>
@@ -334,12 +335,12 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
         }}
       />
       <div className="space-y-2">
-        <Button variant="outline" loading={test.isPending} onClick={() => void runTest()}>
+        <Button variant="secondary" loading={test.isPending} onClick={() => void runTest()}>
           Test connection
         </Button>
-        <div role="status" className="text-sm">
+        <div role="status" className="text-label">
           {testMissing && <FieldError id={`${ids}-testmissing`}>{testMissing}</FieldError>}
-          {test.isPending && <p className="text-muted-foreground">{label ? `Signing in to ${label}…` : 'Signing in…'}</p>}
+          {test.isPending && <p className="text-text-muted">{label ? `Signing in to ${label}…` : 'Signing in…'}</p>}
           {result?.ok && (
             <p className="flex items-center gap-1.5">
               <Check className="size-4 text-success" aria-hidden="true" />
@@ -350,7 +351,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
         {result && !result.ok && (
           <Note tone="danger">
             <p>Could not connect to {label || 'the source'}.</p>
-            <p className="font-mono text-xs text-foreground">{result.error}</p>
+            <p className="font-mono text-xs">{result.error}</p>
           </Note>
         )}
         {result?.ok && !isNew && result.roleWider && (
@@ -385,8 +386,8 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
             {problems}
             {asking ? (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <p className="mr-auto text-sm">Close without saving? {name ? `${name} is not added.` : 'This source is not added.'}</p>
-                <Button variant="outline" onClick={close}>
+                <p className="mr-auto text-label">Close without saving? {name ? `${name} is not added.` : 'This source is not added.'}</p>
+                <Button variant="secondary" onClick={close}>
                   Close without saving
                 </Button>
                 <Button ref={keepRef} onClick={() => setAsking(false)}>
@@ -395,7 +396,7 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
               </div>
             ) : (
               <div className="flex justify-end gap-2 max-[640px]:flex-col-reverse">
-                <Button variant="outline" disabled={saving} onClick={requestClose}>
+                <Button variant="secondary" disabled={saving} onClick={requestClose}>
                   Cancel
                 </Button>
                 <Button loading={saving} onClick={() => void save()}>
@@ -432,14 +433,14 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
       )}
       {/* One Save for both tabs. While something is unsaved it shows on every tab of the source. */}
       {(shown || dirty) && (
-        <div className="mt-6 max-w-2xl space-y-2 border-t pt-4">
+        <div className="mt-6 max-w-2xl space-y-2 border-t border-line pt-4">
           {problems}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            <p role="status" className="mr-auto text-sm text-muted-foreground empty:hidden">
+            <p role="status" className="mr-auto text-label text-text-muted empty:hidden">
               {dirty ? `Unsaved changes to ${listWords(changedSections)}.` : ''}
             </p>
             {dirty && (
-              <Button variant="outline" disabled={saving} onClick={onDiscard}>
+              <Button variant="secondary" disabled={saving} onClick={onDiscard}>
                 Discard
               </Button>
             )}
@@ -453,14 +454,15 @@ function DatabaseForm({ source, tab, onSaved, onDiscard, onDirty }: { source: Co
   )
 }
 
-function Field({ id, label, hint, error, children }: { id: string; label: string; hint?: string; error?: string; children: ReactNode }) {
+function Field({ id, label, hint, error, optional, children }: { id: string; label: string; hint?: string; error?: string; optional?: boolean; children: ReactNode }) {
   return (
-    <div className="space-y-1">
-      <label htmlFor={id} className="block text-label font-semibold">
+    <div className="grid content-start gap-1.5">
+      <label htmlFor={id} className="text-label font-medium">
         {label}
+        {optional && <Opt />}
       </label>
       {children}
-      {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      {error ? <FieldError id={`${id}-error`}>{error}</FieldError> : hint ? <p className="text-xs text-text-muted">{hint}</p> : null}
     </div>
   )
 }
@@ -469,8 +471,8 @@ function NumberField({ id, label, hint, unit, value, onChange }: { id: string; l
   return (
     <Field id={id} label={label} hint={hint}>
       <span className="flex items-center gap-2">
-        <Input id={id} inputMode="numeric" className="w-28 tabular-nums" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ''))} />
-        {unit && <span className="text-sm text-muted-foreground">{unit}</span>}
+        <Input id={id} inputMode="numeric" className="w-28 font-mono tabular-nums" value={value} onChange={(e) => onChange(e.target.value.replace(/[^\d.]/g, ''))} />
+        {unit && <span className="text-label text-text-muted">{unit}</span>}
       </span>
     </Field>
   )
@@ -480,7 +482,7 @@ function DurationField({ id, label, hint, value, onChange }: { id: string; label
   return (
     <Field id={id} label={label} hint={hint}>
       <span className="flex items-center gap-2">
-        <Input id={id} inputMode="numeric" className="w-24 tabular-nums" value={String(value.n)} onChange={(e) => onChange({ ...value, n: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+        <Input id={id} inputMode="numeric" className="w-24 font-mono tabular-nums" value={String(value.n)} onChange={(e) => onChange({ ...value, n: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
         <Select aria-label={`${label} unit`} value={value.unit} onChange={(e) => onChange({ ...value, unit: e.target.value as Unit })}>
           <option value="s">seconds</option>
           <option value="m">minutes</option>
@@ -524,9 +526,9 @@ function SecretField({
   if (!replacing && source) {
     const env = source.secret.startsWith('env:') ? source.secret.slice(4) : ''
     return (
-      <div className="space-y-1">
-        <p className="text-label font-semibold">{label}</p>
-        <div className="flex items-center gap-2 text-sm">
+      <div className="grid gap-1.5">
+        <p className="text-label font-medium">{label}</p>
+        <div className="flex items-center gap-2 text-label">
           <Check className="size-4 text-success" aria-hidden="true" />
           {env ? (
             <span>
@@ -535,7 +537,7 @@ function SecretField({
           ) : (
             <span>Set</span>
           )}
-          <Button size="sm" variant="outline" className="ml-auto" aria-label={`Replace the ${label.toLowerCase()} of ${source.name}`} onClick={onReplace}>
+          <Button size="sm" variant="secondary" className="ml-auto" aria-label={`Replace the ${label.toLowerCase()} of ${source.name}`} onClick={onReplace}>
             Replace
           </Button>
         </div>
@@ -543,14 +545,14 @@ function SecretField({
     )
   }
   return (
-    <div className="space-y-1">
-      <div className="flex items-center gap-2">
-        <label htmlFor={id} className="text-label font-semibold">
+    <div className="grid gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={id} className="text-label font-medium">
           {mode === 'env' ? 'Environment variable' : label}
         </label>
-        <div className="ml-auto flex overflow-hidden rounded-md border text-xs" aria-label="Credential">
+        <div role="group" className={cn(segTrack, 'ml-auto h-7')} aria-label="Credential">
           {(['value', 'env'] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)} className={cn('h-7 px-2 focus-ring', mode === m ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground')}>
+            <button key={m} type="button" aria-pressed={mode === m} onClick={() => onMode(m)} className={cn(segItem, 'px-2 text-xs')}>
               {m === 'env' ? 'From the environment' : `Type the ${label.toLowerCase()}`}
             </button>
           ))}
@@ -568,7 +570,7 @@ function SecretField({
       ) : (
         <Input ref={inputRef} id={id} type="password" className="w-full" value={value} onChange={(e) => onValue(e.target.value)} autoComplete="new-password" />
       )}
-      <p className="text-xs text-muted-foreground">
+      <p className="text-xs text-text-muted">
         {mode === 'env'
           ? 'The name must start with DROPSHELF_CONNECTOR_.'
           : driver === 'snowflake'

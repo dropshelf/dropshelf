@@ -2,24 +2,23 @@ import type { InputHTMLAttributes, Ref, SelectHTMLAttributes, TextareaHTMLAttrib
 import { cn } from './cn'
 
 /**
- * control is the one border treatment every field shares: the visible --input border, darker on
- * hover, its own border turned --ring while focused (no outline or ring outside it, so a field never
- * shows a second border), the danger border when invalid, and the same height in every state so a
- * state change never shifts the layout around it.
+ * control is the one border treatment every field shares (design-system.html, Fields): the
+ * --line-field border, --text-muted on hover, the focus border with a soft 3px ring while focused,
+ * the danger border when invalid, and the same height in every state.
  */
 export const control =
-  'rounded-md border border-input bg-card text-foreground placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground disabled:hover:border-input'
+  'rounded-md border border-line-field bg-surface text-text placeholder:text-faint hover:border-text-muted outline-none transition-[border-color,box-shadow] duration-[120ms] focus:border-focus focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)] aria-invalid:border-danger disabled:cursor-not-allowed disabled:bg-sunken disabled:text-faint disabled:hover:border-line-field'
 
 type Invalid = { invalid?: boolean }
 
 export function Input({ invalid, className = '', ...rest }: InputHTMLAttributes<HTMLInputElement> & Invalid & { ref?: Ref<HTMLInputElement> }) {
-  return <input {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'h-9 px-3 text-sm', className)} />
+  return <input {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'h-8 px-2.5 text-label', className)} />
 }
 
 export function Textarea({ invalid, className = '', ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement> & Invalid & { ref?: Ref<HTMLTextAreaElement> }) {
-  return <textarea {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'px-3 py-2 text-sm', className)} />
+  return <textarea {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'px-2.5 py-2 text-label', className)} />
 }
 
 export function Select({ invalid, className = '', ...rest }: SelectHTMLAttributes<HTMLSelectElement> & Invalid) {
-  return <select {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'h-9 pr-8 pl-3 text-sm', className)} />
+  return <select {...rest} aria-invalid={invalid || rest['aria-invalid']} className={cn(control, 'h-8 pr-8 pl-2.5 text-label', className)} />
 }

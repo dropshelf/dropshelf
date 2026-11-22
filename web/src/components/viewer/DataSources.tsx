@@ -3,6 +3,7 @@ import { useLocation } from 'react-router'
 import { useDropAccess } from '../../api/connections'
 import { useInstance } from '../../api/queries'
 import { slotComponents } from '../../lib/extend'
+import { DotWord } from '../connectors/bits'
 import { Slot } from '../Slot'
 import * as Menu from '../ui/Menu'
 import Tooltip from '../ui/Tooltip'
@@ -35,7 +36,7 @@ export default function DataSources({ slug, toolClass, onChanged }: { slug: stri
         {replaced ? (
           <Slot name="viewer.data.access" slug={slug} onChanged={onChanged} />
         ) : (
-          <Menu.Label className="font-normal text-muted-foreground">This drop loads its data with your own access.</Menu.Label>
+          <Menu.Label className="font-normal text-text-muted">This drop loads its data with your own access.</Menu.Label>
         )}
         <Menu.Separator />
         <Menu.Group aria-label="Servers this drop calls">
@@ -43,13 +44,13 @@ export default function DataSources({ slug, toolClass, onChanged }: { slug: stri
             s.connected ? (
               <Menu.Item key={s.name} aria-label={`${s.name}, Connected`} onSelect={(e) => e.preventDefault()} className="justify-between">
                 <span className="truncate font-mono">{s.name}</span>
-                <span className="text-xs text-muted-foreground">Connected</span>
+                <DotWord tone="success">Connected</DotWord>
               </Menu.Item>
             ) : (
               <Menu.Item key={s.name} asChild className="justify-between">
                 <a href={`/connections?connect=${encodeURIComponent(s.name)}&returnTo=${encodeURIComponent(back)}`} aria-label={`${s.name}, Connect`}>
                   <span className="truncate font-mono">{s.name}</span>
-                  <span className="font-medium underline">Connect</span>
+                  <span className="font-semibold text-accent-text underline underline-offset-3">Connect</span>
                 </a>
               </Menu.Item>
             ),

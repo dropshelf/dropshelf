@@ -6,10 +6,15 @@ import type { ConnectorSource, ConnectorSourceInput } from '../../api/types'
 import { mcpConfigOf, type McpConfig } from '../../lib/connectors'
 import { Slot } from '../Slot'
 import Button from '../ui/Button'
+import { buttonClass } from '../ui/buttonClass'
+import { cn } from '../ui/cn'
 import Checkbox from '../ui/Checkbox'
 import { Input, Select } from '../ui/Input'
 import { Note } from './bits'
 import { Field } from './McpAddPanel'
+
+/** radio is a native radio in v2's teal, with the focus ring. */
+const radio = 'size-4 shrink-0 accent-[var(--accent)] focus-ring'
 
 /**
  * McpEditor is an MCP server's Tools and Connection tabs. It stays mounted while the source's page
@@ -81,20 +86,20 @@ export default function McpEditor({ source, tab, onSaved }: { source: ConnectorS
         <>
           <fieldset className="space-y-3">
             <legend className="sr-only">Which tools drops may call</legend>
-            <div className="flex items-center gap-2 text-sm">
-              <input id="mcp-allow-readonly" type="radio" name="mcp-allow" checked={allow === 'readonly'} onChange={() => setAllow('readonly')} />
+            <div className="flex items-center gap-2.5 text-label">
+              <input id="mcp-allow-readonly" type="radio" name="mcp-allow" className={radio} checked={allow === 'readonly'} onChange={() => setAllow('readonly')} />
               <label htmlFor="mcp-allow-readonly" className="font-medium">
                 Read-only tools
               </label>
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <input id="mcp-allow-listed" type="radio" name="mcp-allow" checked={listed} onChange={() => setAllow('listed')} />
+            <div className="flex items-center gap-2.5 text-label">
+              <input id="mcp-allow-listed" type="radio" name="mcp-allow" className={radio} checked={listed} onChange={() => setAllow('listed')} />
               <label htmlFor="mcp-allow-listed" className="font-medium">
                 Chosen tools
               </label>
             </div>
-            <div className="flex items-start gap-2 text-sm">
-              <input id="mcp-allow-all" type="radio" name="mcp-allow" className="mt-1" checked={allow === 'all'} onChange={() => setAllow('all')} aria-describedby="mcp-allow-all-hint" />
+            <div className="flex items-start gap-2.5 text-label">
+              <input id="mcp-allow-all" type="radio" name="mcp-allow" className={cn(radio, 'mt-0.5')} checked={allow === 'all'} onChange={() => setAllow('all')} aria-describedby="mcp-allow-all-hint" />
               <div>
                 <label htmlFor="mcp-allow-all" className="block font-medium">
                   All tools
@@ -108,28 +113,26 @@ export default function McpEditor({ source, tab, onSaved }: { source: ConnectorS
           {listed && tools.length === 0 && <Note tone="warning">No tool is chosen, so drops can call nothing on {source.name}.</Note>}
           {listed && notConnected && (
             <div className="space-y-2">
-              <p className="text-sm">The list is read with your own connection.</p>
-              <a className="inline-flex" href={`/connections?connect=${encodeURIComponent(source.name)}&returnTo=${encodeURIComponent(here)}`}>
-                <Button type="button" variant="outline">
-                  Connect and load tools
-                </Button>
+              <p className="text-label">The list is read with your own connection.</p>
+              <a className={buttonClass({ variant: 'secondary' })} href={`/connections?connect=${encodeURIComponent(source.name)}&returnTo=${encodeURIComponent(here)}`}>
+                Connect and load tools
               </a>
             </div>
           )}
           {listed && offered.isPending && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="text-label text-text-muted">
               Loading tools
             </p>
           )}
           {listed && offered.isError && !notConnected && <Note tone="danger">The tools could not be read. {detailOf(offered.error)}</Note>}
           {listed && offered.data && (
-            <ul aria-label="Tools" className="divide-y rounded-card border border-border bg-card">
+            <ul aria-label="Tools" className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)]">
               {offered.data.map((t) => (
-                <li key={t.name} data-tool={t.name} className="space-y-0.5 p-3">
-                  <Checkbox label={t.name} className="font-mono" checked={tools.includes(t.name)} disabled={(t.writes && !tools.includes(t.name)) || moved} onCheckedChange={(on) => toggle(t.name, on === true)} />
-                  <p className="text-xs text-muted-foreground">{t.description}</p>
-                  {t.writes && <p className="text-xs text-muted-foreground">Does not say it only reads, so a drop may not call it.</p>}
-                  {!t.writes && !t.readOnly && <p className="text-xs text-warning">Says nothing about what it changes.</p>}
+                <li key={t.name} data-tool={t.name} className="space-y-0.5 border-t border-line px-3.5 py-2.5 first:border-t-0 hover:bg-hover">
+                  <Checkbox label={t.name} className="font-mono text-label" checked={tools.includes(t.name)} disabled={(t.writes && !tools.includes(t.name)) || moved} onCheckedChange={(on) => toggle(t.name, on === true)} />
+                  <p className="pl-6 text-xs text-text-muted">{t.description}</p>
+                  {t.writes && <p className="pl-6 text-xs text-text-muted">Does not say it only reads, so a drop may not call it.</p>}
+                  {!t.writes && !t.readOnly && <p className="pl-6 text-xs text-warning">Says nothing about what it changes.</p>}
                 </li>
               ))}
             </ul>
@@ -151,7 +154,7 @@ export default function McpEditor({ source, tab, onSaved }: { source: ConnectorS
             </Select>
           </Field>
           {auth === 'oauth' && (
-            <div className="space-y-4 rounded-card bg-muted p-4">
+            <div className="space-y-4 rounded-card bg-sunken p-4">
               <Field id="mcp-client-id" label="Client id" hint="Leave empty for a server that registers its clients itself.">
                 <Input id="mcp-client-id" className="w-full" value={clientId} onChange={(e) => setClientId(e.target.value)} />
               </Field>
@@ -174,10 +177,10 @@ export default function McpEditor({ source, tab, onSaved }: { source: ConnectorS
         </>
       )}
 
-      <p role="alert" className="text-sm text-danger empty:hidden">
+      <p role="alert" className="text-label text-danger empty:hidden">
         {failure}
       </p>
-      <div className="flex justify-end border-t pt-4">
+      <div className="flex justify-end border-t border-line pt-4">
         <Button type="submit" loading={update.isPending}>
           Save
         </Button>

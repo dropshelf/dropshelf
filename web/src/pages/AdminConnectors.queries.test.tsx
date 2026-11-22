@@ -58,7 +58,7 @@ test('the filters are in the address and reach the server, a source by its id', 
   await screen.findByRole('table', { name: 'Queries' })
   const list = s.calls.filter((c) => c.url.startsWith('/api/v1/admin/queries'))
   expect(list.at(-1)!.url).toBe('/api/v1/admin/queries?state=pending&source=SRC1&under=crew%3Adata-analytics')
-  expect(screen.getByRole('radio', { name: /^Waiting/ })).toBeChecked()
+  expect(within(screen.getByRole('group', { name: 'State' })).getByRole('button', { name: /^Waiting/ })).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText('1 query matches')).toBeInTheDocument()
 })
 
@@ -81,8 +81,8 @@ test('the query window denies with a reason, inline', async () => {
   expect(within(dialog).getByText(/Waiting since .*, since the grant it runs under, data-analytics on sales, holds it for an admin\./)).toBeInTheDocument()
   expect(within(dialog).getByRole('region', { name: 'SQL of daily_signups' })).toHaveTextContent('FROM marketing.signups')
   await user.click(within(dialog).getByRole('button', { name: 'Deny…' }))
-  expect(within(dialog).getByLabelText('Reason (optional)')).toHaveFocus()
-  await user.type(within(dialog).getByLabelText('Reason (optional)'), 'Costs are confidential.')
+  expect(within(dialog).getByLabelText(/^Reason/)).toHaveFocus()
+  await user.type(within(dialog).getByLabelText(/^Reason/), 'Costs are confidential.')
   await user.click(within(dialog).getByRole('button', { name: 'Deny query' }))
   await waitFor(() => expect(s.calls.some((c) => c.url.endsWith('/deny'))).toBe(true))
   expect(s.calls.find((c) => c.url.endsWith('/deny'))!.body).toEqual({ reason: 'Costs are confidential.' })
@@ -140,7 +140,7 @@ test('Deny… on a row opens the window with the focus in the reason', async () 
   page()
   await user.click(await screen.findByRole('button', { name: 'Deny daily_signups on sales-dashboard…' }))
   const dialog = await screen.findByRole('dialog', { name: 'daily_signups' })
-  await waitFor(() => expect(within(dialog).getByLabelText('Reason (optional)')).toHaveFocus())
+  await waitFor(() => expect(within(dialog).getByLabelText(/^Reason/)).toHaveFocus())
 })
 
 test('closing the query window gives the focus back to its row', async () => {
@@ -176,7 +176,7 @@ test('selected queries are denied together with one reason, and Approve is offer
   expect(within(bar).queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   await user.click(within(bar).getByRole('button', { name: 'Deny…' }))
   const dialog = await screen.findByRole('dialog', { name: 'Deny 2 queries' })
-  await user.type(within(dialog).getByLabelText('Reason (optional)'), 'Not needed')
+  await user.type(within(dialog).getByLabelText(/^Reason/), 'Not needed')
   await user.click(within(dialog).getByRole('button', { name: 'Deny 2 queries' }))
   await waitFor(() => expect(s.find('POST', '/api/v1/admin/queries/').map((c) => [c.url.split('/').at(-1), c.body])).toEqual([
     ['deny', { reason: 'Not needed' }],
@@ -248,8 +248,9 @@ test('Blocked carries its count beside Waiting, from what the sources report', a
   connectorServer({ sources: [salesSource({ usage: { ...salesSource().usage!, blocked: 2 } })] })
   page()
   await screen.findByRole('table', { name: 'Queries' })
-  expect(screen.getByRole('radio', { name: 'Waiting' }).closest('label')).toHaveTextContent('Waiting1')
-  expect(screen.getByRole('radio', { name: 'Blocked' }).closest('label')).toHaveTextContent('Blocked2')
+  const state = screen.getByRole('group', { name: 'State' })
+  expect(within(state).getByRole('button', { name: /^Waiting/ })).toHaveTextContent('Waiting 1')
+  expect(within(state).getByRole('button', { name: /^Blocked/ })).toHaveTextContent('Blocked 2')
 })
 
 test('a source\'s Queries tab is that source\'s queries, filtered in its own address', async () => {

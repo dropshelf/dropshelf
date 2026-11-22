@@ -7,7 +7,7 @@ export function GranteePicture({ r, people }: { r: GrantRef; people: Map<string,
   const Icon = grantKindUI(r.kind).icon
   if (Icon) {
     return (
-      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-muted-foreground">
+      <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center rounded-full bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
         <Icon className="size-3.5" />
       </span>
     )

@@ -22,23 +22,25 @@ export default function DropBar({ instance, usage, onChoose, onManage }: { insta
     <section
       aria-label="New drop"
       className={cn(
-        'mb-4 hidden min-h-16 flex-wrap items-center justify-between gap-x-6 gap-y-1.5 rounded-card border-[1.5px] px-4 py-3 transition-colors duration-[120ms] sm:flex',
-        dragging ? 'border-solid border-ring bg-accent-soft' : full ? 'border-solid border-warning-line bg-warning-soft' : 'border-dashed border-input bg-card',
+        'mb-4 hidden min-h-14 flex-wrap items-center justify-between gap-x-6 gap-y-1.5 rounded-card px-4 py-2.5 transition-colors duration-[120ms] sm:flex',
+        // A drop zone is drawn dashed until a folder is over the page; with the budget spent it is a
+        // callout, a soft fill with no border.
+        dragging ? 'border-[1.5px] border-solid border-accent bg-accent-soft' : full ? 'bg-warning-soft' : 'border-[1.5px] border-dashed border-line-strong bg-surface',
       )}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
-        <FolderUp aria-hidden="true" className={cn('size-5 shrink-0', full ? 'text-warning' : 'text-brand')} />
+        <FolderUp aria-hidden="true" className={cn('size-5 shrink-0', full ? 'text-warning' : 'text-accent-text')} />
         {full ? (
           <>
-            <p className="text-sm font-medium">{full}</p>
-            <Button variant="outline" size="sm" onClick={onManage}>
+            <p className="text-label font-medium">{full}</p>
+            <Button variant="secondary" size="sm" onClick={onManage}>
               Choose what to delete
             </Button>
           </>
         ) : dragging ? (
-          <p className="text-sm font-semibold text-brand-strong">Drop to put it online</p>
+          <p className="text-label font-semibold text-accent-text">Drop to put it online</p>
         ) : (
-          <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          <p className="flex flex-wrap items-center gap-2 text-label font-medium">
             Drop a folder here, or
             <Button size="sm" onClick={onChoose}>
               Choose folder
@@ -46,7 +48,7 @@ export default function DropBar({ instance, usage, onChoose, onManage }: { insta
           </p>
         )}
       </div>
-      {!full && !dragging && <p className="min-w-0 truncate text-xs text-muted-foreground">index.html at the top · up to {formatLimit(instance.limits.maxZipBytes)}</p>}
+      {!full && !dragging && <p className="min-w-0 truncate text-xs text-text-muted">index.html at the top · up to {formatLimit(instance.limits.maxZipBytes)}</p>}
     </section>
   )
 }

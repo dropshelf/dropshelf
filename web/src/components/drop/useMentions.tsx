@@ -113,7 +113,7 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
 
   const optionId = (i: number) => `${listId}-${i}`
   const list: ReactNode = open && (
-    <div id={listId} role="listbox" aria-label="People to mention" className="absolute top-full left-0 z-20 mt-1 w-72 max-w-full overflow-hidden rounded-card border bg-card py-1 shadow-lg">
+    <div id={listId} role="listbox" aria-label="People to mention" className="absolute top-full left-0 z-20 mt-1 w-72 max-w-full overflow-hidden rounded-card bg-raised p-1 shadow-e3">
       {items.map((o, i) => (
         <div
           key={o.id}
@@ -127,12 +127,12 @@ export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | n
             pick(o)
           }}
           onMouseEnter={() => setIndex(i)}
-          className={cn('flex cursor-pointer items-center gap-2 px-2.5 py-1.5 text-sm', i === at && 'bg-subtle')}
+          className={cn('flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-label', i === at && 'bg-hover')}
         >
           <Avatar name={o.name} email={o.email} userId={o.id} size={24} />
           <span className="min-w-0 flex-1">
             <span className="block truncate font-medium">{labelOf(o)}</span>
-            {o.name && <span className="block truncate text-xs text-muted-foreground">{o.email}</span>}
+            {o.name && <span className="block truncate text-xs text-text-muted">{o.email}</span>}
           </span>
         </div>
       ))}

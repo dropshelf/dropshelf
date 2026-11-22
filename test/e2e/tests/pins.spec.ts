@@ -65,11 +65,12 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     const pin = viewer.getByRole('button', { name: 'Pin to page' })
     const box = viewer.getByRole('textbox', { name: 'Add a comment' })
     const hint = viewer.getByText('Click the part you mean · Esc to stop')
+    // The comment box shows Change request and Pin to page once it is clicked into; closed, it is one
+    // line with only Post.
+    await expect(pin).toHaveCount(0)
+    await box.click()
     // Usable once the pin script in the frame has answered the handshake.
     await expect(pin).toHaveAttribute('aria-disabled', 'false', { timeout: 15_000 })
-
-    // The comment box opens its tools when it is clicked into (design system 1.27.0).
-    await box.click()
     // The pin icon picks a spot; a pick ends picking and attaches it to the comment box, which takes
     // the focus, and the comment is posted from there with the spot.
     await pin.click()
@@ -84,9 +85,9 @@ test('a pinned comment, a deploy, and the spot that went', async ({ browser }) =
     // lives in a closed shadow root this suite cannot read; the checks after the deploy prove the frame
     // located both pins.
     await expect(viewer.getByRole('button', { name: 'Show #1 on the page' })).toBeVisible()
-    await expect(pin).toHaveAttribute('data-state', 'off')
 
     await box.click()
+    await expect(pin).toHaveAttribute('data-state', 'off')
     await pin.click()
     await expect(hint).toBeVisible()
     await pickInFrame(colleague, '#churn')

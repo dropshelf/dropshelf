@@ -6,6 +6,7 @@ import { checkCollection } from '../lib/checks'
 import type { Collection } from '../lib/collect'
 import { instance } from '../test/fixtures'
 import { renderApp } from '../test/render'
+import { keepLabel } from '../lib/retention'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -36,7 +37,7 @@ function mount(collection: Collection, over: Partial<Parameters<typeof DeployDia
   renderApp(
     <DeployDialog pending={{ collection, forSlug: null, check: checkCollection(collection, instance.limits) }} instance={instance} onPut={onPut} onDiscard={() => {}} onUseRoot={onUseRoot} onChooseAnother={onChooseAnother} {...over} />,
   )
-  return { onPut, onUseRoot, onChooseAnother, dialog: screen.getByRole('dialog', { name: 'Publish a folder' }) }
+  return { onPut, onUseRoot, onChooseAnother, dialog: screen.getByRole('dialog', { name: 'New drop' }) }
 }
 
 test('prefills the address from the folder, shows the remembered choices and publishes on Enter', async () => {
@@ -47,8 +48,8 @@ test('prefills the address from the folder, shows the remembered choices and pub
   expect(dialog).toHaveTextContent('My Site')
   expect(dialog).toHaveTextContent('2 files')
   // Stays online and Who can view are open, as the viewer's tracks, with the end on the heading row.
-  expect(within(dialog).getByRole('radio', { name: '1 month' })).toBeChecked()
-  expect(within(dialog).getByRole('radio', { name: 'Public' })).toBeChecked()
+  expect(within(dialog).getByRole('radio', { name: keepLabel('30d') })).toBeChecked()
+  expect(within(dialog).getByRole('radio', { name: 'Organization' })).toBeChecked()
   expect(dialog).toHaveTextContent(/Stays online\s*Until /)
   expect(await within(dialog).findByText('Available')).toBeInTheDocument()
   await userEvent.type(name, '{Enter}')
@@ -58,7 +59,7 @@ test('prefills the address from the folder, shows the remembered choices and pub
 test('Stays online and Who can view are chosen in place and remembered', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['dist/index.html']))
-  await userEvent.click(within(dialog).getByRole('radio', { name: '1 week' }))
+  await userEvent.click(within(dialog).getByRole('radio', { name: keepLabel('7d') }))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
   expect(localStorage.getItem('od.deploy.retention')).toBe('"7d"')
   expect(localStorage.getItem('od.deploy.visibility')).toBe('"restricted"')
@@ -81,7 +82,7 @@ test('Custom stays chosen and sends the days to the picked date', async () => {
   const { onPut, dialog } = mount(folder(['dist/index.html']))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Custom' }))
   expect(within(dialog).getByRole('radio', { name: 'Custom' })).toBeChecked()
-  expect(within(dialog).getByLabelText('Online until')).toBeInTheDocument()
+  expect(within(dialog).getByLabelText('Last day online')).toBeInTheDocument()
   await within(dialog).findByText('Available')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ retention: '30d' }))
@@ -122,16 +123,15 @@ const folderWithPage = (html: string): Collection => {
   return { kind: 'files', files, totalBytes: html.length, hasIndex: true }
 }
 
-// Under the Name and description disclosure there are two optional fields, Name and Description, prefilled from the folder's
+// Name and Description are always shown, prefilled from the folder's
 // index.html (design 2026-10-18 section 2). What the dialog sends: a field that was prefilled or
 // typed into goes as it stands (cleared is "", which the server stores as none); a field that is
 // empty and was never touched goes as undefined, so the server takes the page's.
-test("Name and description reveals the two fields, prefilled from the folder's index.html, and put carries them", async () => {
+test("Name and Description are prefilled from the folder's index.html, and put carries them", async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   expect(await screen.findByDisplayValue('Lunch vote')).toBeInTheDocument()
-  expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue('Where we eat')
+  expect(screen.getByRole('textbox', { name: /^Description/ })).toHaveValue('Where we eat')
   await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   // The name goes with the create for free; an untouched description is left to the server's own
   // fill from the same page, which saves a second request.
@@ -142,7 +142,6 @@ test("Name and description reveals the two fields, prefilled from the folder's i
 test('an edited description is sent', async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   const description = await screen.findByDisplayValue('Where we eat')
   await userEvent.type(description, ' on Fridays')
   await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
@@ -160,7 +159,6 @@ test('Private is not offered while the instance has not turned it on', async () 
 test('a cleared prefilled name is sent empty, and an untouched empty one is not sent', async () => {
   serveSlug({ available: true })
   const first = mount(folderWithPage(page))
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   await screen.findByDisplayValue('Lunch vote')
   await userEvent.clear(screen.getByRole('textbox', { name: 'Name' }))
   await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
@@ -170,7 +168,6 @@ test('a cleared prefilled name is sent empty, and an untouched empty one is not 
 test('an untouched empty name on a folder without a title is not sent', async () => {
   serveSlug({ available: true })
   const { onPut } = mount(folderWithPage('<h1>no title</h1>'))
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   await userEvent.click(screen.getByRole('button', { name: 'Publish' }))
   const req = onPut.mock.calls[0][0]
   expect(req.name).toBeUndefined()
@@ -195,7 +192,6 @@ test('a page that is not UTF-8 prefills nothing', async () => {
   const latin1 = new Uint8Array([...new TextEncoder().encode('<title>caf'), 0xe9, ...new TextEncoder().encode('</title>')])
   const files = [{ path: 'index.html', file: new File([latin1], 'index.html', { type: 'text/html' }) }]
   mount({ kind: 'files', files, totalBytes: latin1.length, hasIndex: true })
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   await new Promise((r) => setTimeout(r, 50))
   expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('')
 })
@@ -207,7 +203,6 @@ test('the prefill comes from the root index.html, not one deeper in the folder',
     { path: 'dist/index.html', file: new File(['<title>Lunch vote</title>'], 'index.html', { type: 'text/html' }) },
   ]
   mount({ kind: 'files', files, totalBytes: 40, hasIndex: true })
-  await userEvent.click(screen.getByRole('button', { name: /Name and description/ }))
   expect(await screen.findByDisplayValue('Lunch vote')).toBeInTheDocument()
 })
 
@@ -231,7 +226,7 @@ test('Restricted offers the people to add, and put carries them with their acces
   expect(within(dialog).queryByRole('combobox', { name: /People to add/ })).not.toBeInTheDocument()
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
   const field = within(dialog).getByRole('combobox', { name: /People to add/ })
-  await userEvent.type(field, 'kari@example.com, nope ')
+  await userEvent.type(field, 'kari@example.com, nope,')
   expect(within(dialog).getByRole('alert')).toHaveTextContent('nope is not an email address.')
   await within(dialog).findByText('Available')
   expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled()
@@ -253,5 +248,35 @@ test('the invite field suggests members, and a pick becomes a pill', async () =>
   const option = await within(dialog).findByRole('option', { name: /Kari Nordmann/ })
   await userEvent.keyboard('{ArrowDown}{Enter}')
   expect(option).not.toBeInTheDocument()
-  expect(within(dialog).getByRole('list', { name: 'People to add' })).toHaveTextContent('kari@example.com')
+  // A picked member is a chip with their first name; its remove button names the address.
+  const chips = within(dialog).getByRole('list', { name: 'People to add' })
+  expect(chips).toHaveTextContent('Kari')
+  expect(within(chips).getByRole('button', { name: 'Remove kari@example.com' })).toBeInTheDocument()
+})
+
+// The folder is a compact row with Change; the dialog has no subtitle, and the address and its suffix
+// are one box. Organization says what it means in one line, where Restricted shows the people field.
+test('the folder row offers Change, and Organization says who can open it', async () => {
+  serveSlug({ available: true })
+  const { onChooseAnother, dialog } = mount(folder(['dist/index.html']))
+  expect(dialog).toHaveTextContent('index.html at the top')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
+  expect(onChooseAnother).toHaveBeenCalled()
+  expect(dialog).toHaveTextContent(`.${instance.baseDomain}`)
+  expect(dialog).toHaveTextContent('Every member can open it.')
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
+  expect(dialog).not.toHaveTextContent('Every member can open it.')
+  expect(within(dialog).getByRole('combobox', { name: 'Access for the people you add' })).toHaveValue('viewer')
+})
+
+test('Backspace in the empty people field takes the last chip back out', async () => {
+  serveSlug({ available: true })
+  const { dialog } = mount(folder(['dist/index.html']))
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
+  const field = within(dialog).getByRole('combobox', { name: /People to add/ })
+  await userEvent.type(field, 'ola@example.com kari@example.com ')
+  const chips = within(dialog).getByRole('list', { name: 'People to add' })
+  expect(within(chips).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Remove ola@example.com', 'Remove kari@example.com'])
+  await userEvent.type(field, '{Backspace}')
+  expect(within(chips).queryByRole('button', { name: 'Remove kari@example.com' })).not.toBeInTheDocument()
 })

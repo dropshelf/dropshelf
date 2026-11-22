@@ -8,8 +8,8 @@ import Button from './ui/Button'
 import { buttonClass } from './ui/buttonClass'
 import { cn } from './ui/cn'
 
-const heading = 'text-2xl font-semibold tracking-[-0.01em] text-balance outline-none'
-const code = 'font-mono text-[.9em] font-medium tracking-[-.02em] text-foreground'
+const heading = 'text-xl leading-7 font-semibold tracking-[-.015em] text-balance outline-none'
+const code = 'font-mono text-[.9em] font-medium tracking-[-.02em] text-text'
 
 type Props =
   | { what?: 'page' | 'member' }
@@ -96,13 +96,13 @@ function MissingPage({ member }: { member: boolean }) {
           }
           line={member ? 'There’s no member at this address. Check the link you followed, or start again from Home.' : 'There’s nothing at this address. Check it for a typo, or start again from Home.'}
         />
-        <p className="mt-6 inline-block max-w-full rounded-md bg-muted px-2.5 py-1 text-left font-mono text-label [overflow-wrap:anywhere]">
+        <p className="mt-6 inline-block max-w-full rounded-md bg-sunken px-2.5 py-1 text-left font-mono text-xs leading-5 shadow-[inset_0_0_0_1px_var(--line)] [overflow-wrap:anywhere]">
           <span className="sr-only">Address: </span>
-          <span className="text-muted-foreground">{host}</span>
+          <span className="text-text-muted">{host}</span>
           {location.pathname}
           {location.search}
         </p>
-        <Link to="/" className={cn(buttonClass(), 'mt-6 w-full no-underline')}>
+        <Link to="/" className={cn(buttonClass({ size: 'lg' }), 'mt-6 w-full no-underline')}>
           Go to Home
         </Link>
         {back && (
@@ -120,13 +120,13 @@ function MissingPage({ member }: { member: boolean }) {
 function Words({ title, line }: { title: ReactNode; line: ReactNode }) {
   return (
     <>
-      <div className="mb-8 flex justify-center">
+      <div className="mb-6 flex justify-center">
         <StatusCircle>
           <Link2Off />
         </StatusCircle>
       </div>
       {title}
-      <p className="mt-2 text-muted-foreground">{line}</p>
+      <p className="mt-1.5 text-sm text-text-muted">{line}</p>
     </>
   )
 }

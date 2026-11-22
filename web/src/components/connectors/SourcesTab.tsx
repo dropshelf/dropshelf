@@ -1,6 +1,6 @@
 import TitleCount from '../ui/TitleCount'
 import { titleCountName } from '../../lib/format'
-import { AlertTriangle, Ban, Clock, Database, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { AlertTriangle, Ban, ChevronRight, Clock, Database, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -13,6 +13,7 @@ import { fold } from '../admin/fold'
 import { useSelection, type Selection } from '../admin/useSelection'
 import { barAction, stoppedSentence } from '../admin/words'
 import Button from '../ui/Button'
+import { buttonClass } from '../ui/buttonClass'
 import Checkbox from '../ui/Checkbox'
 import Dialog from '../ui/Dialog'
 import { cn } from '../ui/cn'
@@ -22,9 +23,9 @@ import { impactSentence } from './impact'
 import McpAddPanel from './McpAddPanel'
 
 const th = 'whitespace-nowrap px-3 py-2 font-medium'
-const num = 'whitespace-nowrap px-3 py-2 text-right text-sm tabular-nums'
+const num = 'whitespace-nowrap px-3 py-2 text-right font-mono text-label tabular-nums'
 const sources = (n: number) => plural(n, 'source')
-const rowClass = cn(fold.row, fold.selectable, 'has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring data-[selected]:bg-accent-soft')
+const rowClass = cn(fold.row, fold.selectable, 'has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-focus data-[selected]:bg-accent-soft')
 
 /** rechecks sums what the checked sources did and names each one whose check could not run. */
 function rechecks(rs: Rechecked[]): { impact: string; failed: string } {
@@ -49,7 +50,7 @@ function rechecks(rs: Rechecked[]): { impact: string; failed: string } {
  * members sign in and which tools drops may call. A group with no sources is not drawn. Every count
  * is a link to where it is acted on, and a source's name opens its page.
  *
- * One Add source button asks the kind first. /admin/connectors/new and /new-mcp open that kind's
+ * One Add source button, in the first group's header, asks the kind first. /admin/connectors/new and /new-mcp open that kind's
  * form over the list.
  *
  * Sources of both groups share one selection, for the two actions their routes allow one at a time
@@ -115,8 +116,7 @@ export default function SourcesTab() {
 
   return (
     <div className="space-y-3">
-      {list.length > 0 && <div className="flex justify-end">{add}</div>}
-      <p role="status" className="text-sm empty:hidden">
+      <p role="status" className="text-label empty:hidden">
         {notice}
       </p>
       <Notice text={said.text} alert={said.alert} />
@@ -125,14 +125,16 @@ export default function SourcesTab() {
       {list0.data && list.length === 0 && <EmptyState icon={<Database aria-hidden="true" />} title="No sources yet" help="Connect a database or an MCP server." action={add} />}
       {databases.length > 0 && (
         <Group
-          kind="sql"
           title="Databases"
           list={databases}
           sel={sel}
           aside={
-            <Link to="/admin/connectors/grants" className="text-sm text-brand underline-offset-2 hover:underline focus-ring">
-              All grants
-            </Link>
+            <>
+              <Link to="/admin/connectors/grants" className={buttonClass({ variant: 'ghost' })}>
+                All grants
+              </Link>
+              {add}
+            </>
           }
           head={
             <>
@@ -150,14 +152,14 @@ export default function SourcesTab() {
             return (
               <>
                 <NameCell s={s} extra={grants === 0 ? 'Admins only' : ''} />
-                <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>{driverName(s.driver)}</td>
+                <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{driverName(s.driver)}</td>
                 <td className={cn(num, fold.meta)}>
                   {grants > 0 ? (
                     <Link to={sourcePath(s.name, 'grants')} aria-label={`${plural(grants, 'grant')} on ${s.name}`} className="relative z-10 underline-offset-2 hover:underline focus-ring">
                       {grants}
                     </Link>
                   ) : (
-                    <span className="text-muted-foreground">0</span>
+                    <span className="text-faint">0</span>
                   )}
                   <span className={fold.onPhone}> {grants === 1 ? 'grant' : 'grants'}</span>
                 </td>
@@ -170,7 +172,7 @@ export default function SourcesTab() {
                       <span className={fold.onPhone}> waiting</span>
                     </Link>
                   ) : (
-                    <span className="text-muted-foreground">0</span>
+                    <span className="text-faint">0</span>
                   )}
                 </td>
                 <BlockedCell s={s} />
@@ -182,10 +184,10 @@ export default function SourcesTab() {
       )}
       {servers.length > 0 && (
         <Group
-          kind="mcp"
           title="MCP servers"
           list={servers}
           sel={sel}
+          aside={databases.length === 0 ? add : undefined}
           head={
             <>
               <th scope="col" className={th}>Members sign in</th>
@@ -204,21 +206,21 @@ export default function SourcesTab() {
             return (
               <>
                 <NameCell s={s} />
-                <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>{signInWord(c.auth)}</td>
+                <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{signInWord(c.auth)}</td>
                 <td className={cn(num, open ? fold.hide : fold.meta)}>
                   {open ? (
-                    <span className="text-muted-foreground">
+                    <span className="text-faint">
                       <span aria-hidden="true">–</span>
                       <span className="sr-only">Nobody signs in</span>
                     </span>
                   ) : (
                     <>
-                      <span className={s.connections ? '' : 'text-muted-foreground'}>{s.connections ?? 0}</span>
+                      <span className={s.connections ? '' : 'text-faint'}>{s.connections ?? 0}</span>
                       <span className={fold.onPhone}> connected</span>
                     </>
                   )}
                 </td>
-                <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>
+                <td className={cn('px-3 py-1.5 text-label whitespace-nowrap', fold.meta)}>
                   {c.allow === 'all' ? (
                     'All tools'
                   ) : !listed ? (
@@ -226,7 +228,7 @@ export default function SourcesTab() {
                   ) : picked > 0 ? (
                     `${picked} chosen`
                   ) : (
-                    <span className="inline-flex items-center gap-1 text-warning @max-[720px]:text-warning">
+                    <span className="inline-flex items-center gap-1 font-medium text-warning @max-[720px]:text-warning">
                       <AlertTriangle className="size-3.5" aria-hidden="true" />
                       None chosen
                     </span>
@@ -289,18 +291,17 @@ export default function SourcesTab() {
   )
 }
 
-/** Group is one kind's sources: its icon and heading with the count, and its table. */
-function Group({ kind, title, list, sel, aside, head, row }: { kind: string; title: string; list: ConnectorSource[]; sel: Selection; aside?: ReactNode; head: ReactNode; row: (s: ConnectorSource) => ReactNode }) {
+/** Group is one kind's sources: its heading with the count in mono (v2's section header), and its table. */
+function Group({ title, list, sel, aside, head, row }: { title: string; list: ConnectorSource[]; sel: Selection; aside?: ReactNode; head: ReactNode; row: (s: ConnectorSource) => ReactNode }) {
   const ids = list.map((s) => s.id)
   const picked = ids.filter((id) => sel.has(id)).length
   return (
-    <section aria-label={title} className="space-y-2 pt-2">
-      <div className="flex items-center gap-2">
-        <KindTile kind={kind} />
-        <h3 className="text-base font-semibold" aria-label={titleCountName(title, list.length)}>
+    <section aria-label={title} className="space-y-2.5 pt-3">
+      <div className="flex min-h-7 items-center gap-2.5">
+        <h3 className="text-base leading-6 font-semibold" aria-label={titleCountName(title, list.length)}>
           <TitleCount title={title} count={list.length} />
         </h3>
-        {aside && <span className="ml-auto">{aside}</span>}
+        {aside && <span className="ml-auto flex items-center gap-2">{aside}</span>}
       </div>
       <div className={fold.wrap}>
         <table aria-label={title} className={cn(fold.table, 'min-w-3xl')}>
@@ -340,10 +341,10 @@ function Group({ kind, title, list, sel, aside, head, row }: { kind: string; tit
 function NameCell({ s, extra }: { s: ConnectorSource; extra?: string }) {
   return (
     <td className={cn('px-3 py-1.5', fold.main)}>
-      <Link to={sourcePath(s.name)} className="font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-['']">
+      <Link to={sourcePath(s.name)} className="font-mono text-label font-medium outline-none after:absolute after:inset-0 after:content-['']">
         {s.name}
       </Link>
-      <span className="block truncate text-xs text-muted-foreground">
+      <span className="block truncate text-xs text-text-muted">
         <span>{pointsTo(s.driver, configOf(s))}</span>
         {extra && <span> · {extra}</span>}
       </span>
@@ -355,7 +356,7 @@ function DropsCell({ s }: { s: ConnectorSource }) {
   const drops = s.usage?.drops ?? 0
   return (
     <td className={cn(num, fold.meta)}>
-      <span className={drops ? '' : 'text-muted-foreground'}>{drops}</span>
+      <span className={drops ? '' : 'text-faint'}>{drops}</span>
       <span className={fold.onPhone}> {drops === 1 ? 'drop' : 'drops'}</span>
     </td>
   )
@@ -373,7 +374,7 @@ function BlockedCell({ s }: { s: ConnectorSource }) {
           <span className={fold.onPhone}> blocked</span>
         </Link>
       ) : (
-        <span className="text-muted-foreground">0</span>
+        <span className="text-faint">0</span>
       )}
     </td>
   )
@@ -389,7 +390,7 @@ function ErrorsCell({ s }: { s: ConnectorSource }) {
           <span className={fold.onPhone}> {errors === 1 ? 'error' : 'errors'} today</span>
         </Link>
       ) : (
-        <span className="text-muted-foreground">0</span>
+        <span className="text-faint">0</span>
       )}
     </td>
   )
@@ -404,10 +405,10 @@ const kinds = [
 function AddSource({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
   return (
-    <Dialog open onOpenChange={(o) => !o && onClose()} title="Add source">
-      <ul className="space-y-2">
+    <Dialog open onOpenChange={(o) => !o && onClose()} title="Add source" icon={<Plus aria-hidden="true" />}>
+      <ul className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)]">
         {kinds.map((k) => (
-          <li key={k.kind}>
+          <li key={k.kind} className="border-t border-line first:border-t-0">
             <Link
               to={k.to}
               // The question goes before the form opens, so the form's window is the only one.
@@ -416,13 +417,14 @@ function AddSource({ onClose }: { onClose: () => void }) {
                 onClose()
                 navigate(k.to)
               }}
-              className="flex items-center gap-3 rounded-card border p-3 hover:bg-subtle focus-ring"
+              className="flex items-center gap-3.5 px-3.5 py-3 hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
             >
               <KindTile kind={k.kind} size="lg" />
-              <span className="min-w-0">
-                <span className="block text-sm font-semibold">{k.name}</span>{' '}
-                <span className="block text-sm text-muted-foreground">{k.line}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-label font-medium">{k.name}</span>{' '}
+                <span className="block text-xs text-text-muted">{k.line}</span>
               </span>
+              <ChevronRight className="size-4 shrink-0 text-faint" aria-hidden="true" />
             </Link>
           </li>
         ))}
@@ -460,11 +462,12 @@ function DeleteSources({
       onOpenChange={(o) => {
         if (!o) onCancel()
       }}
+      icon={<Trash2 aria-hidden="true" />}
       title={them.length ? `Delete ${sources(them.length)}` : 'Nothing to delete'}
       description={them.length ? 'This cannot be undone. Their connections, credentials and grants go with them.' : 'Kept versions of drops read every selected source. Delete those versions or drops first.'}
       footer={
         <>
-          <Button variant="outline" onClick={onCancel}>
+          <Button variant="secondary" onClick={onCancel}>
             {them.length ? 'Cancel' : 'Close'}
           </Button>
           {them.length > 0 && (
@@ -483,7 +486,7 @@ function DeleteSources({
         </ul>
       )}
       {inUse.length > 0 && them.length > 0 && (
-        <p className="text-sm text-muted-foreground">
+        <p className="text-label text-text-muted">
           {inUse.map((s) => s.name).join(', ')} {inUse.length === 1 ? 'stays' : 'stay'}: kept versions of drops read {inUse.length === 1 ? 'it' : 'them'}.
         </p>
       )}

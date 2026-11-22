@@ -10,6 +10,8 @@ import TokenLists from '../components/connections/TokenLists'
  * what holds access is read in one look.
  *
  * The servers show only where the instance has connectors on, and nothing asks for them otherwise.
+ * The header names the page, so the h1 is for screen readers and the focus alone, and no intro
+ * line repeats the three sections (design-system.html, Lists and tables).
  */
 export default function Connections() {
   const instance = useInstance()
@@ -18,8 +20,8 @@ export default function Connections() {
   // a heading into the Tab order.
   const heading = useRef<HTMLHeadingElement>(null)
   return (
-    <div>
-      <h1 ref={heading} tabIndex={-1} className="text-2xl leading-8 font-semibold outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">
+    <div className="pt-1 pb-10">
+      <h1 ref={heading} tabIndex={-1} className="sr-only">
         Connections
       </h1>
       {instance.data?.platform?.connectors?.enabled === true && <Servers />}

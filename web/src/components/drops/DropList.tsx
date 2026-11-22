@@ -25,8 +25,8 @@ const headers: Record<Column, { label: string; sort?: SortKey; hidden?: boolean 
 }
 
 /**
- * DropList is the dashboard's List view, built to design/components/drop-list.md: a table of rows,
- * two lines each, with the columns the page asks for and headers that sort both ways. On My drops
+ * DropList is the dashboard's List view, built to v2's table (design-system.html, Lists and tables):
+ * rows of two lines each, with the columns the page asks for and headers that sort both ways. On My drops
  * and Expiring soon rows can be selected: a checkbox, Shift-click for a range, X on a focused row,
  * and the header checkbox for all shown. ↑ and ↓ move between rows; Enter on the name link opens the
  * viewer, as a link does.
@@ -97,20 +97,28 @@ export default function DropList({
   }
 
   return (
-    <div className="@container overflow-x-auto rounded-card border bg-card text-card-foreground">
-      <table className="w-full border-collapse text-left text-sm @max-[720px]:table-fixed">
+    // No frame around the table (design-system.html, Lists and tables): hairlines between rows, a
+    // sticky header, a hover fill and a teal fill for selected rows. A phone scrolls it sideways if
+    // it must, which no wider screen needs.
+    <div className="@container max-sm:overflow-x-auto">
+      <table className="w-full border-collapse text-left text-label">
         {/* Under 720px of the list's own width there is no header: the sort menu above is the only sort. */}
-        <thead className="h-9 bg-subtle text-xs text-muted-foreground @max-[720px]:hidden">
+        <thead className="text-xs text-text-muted @max-[720px]:hidden">
           <tr>
             {columns.map((c) => {
               const h = headers[c]
               const active = h.sort !== undefined && sort?.key === h.sort
               return (
-                <th key={c} scope="col" aria-sort={active && sort ? direction(sort.key, sort.desc) : undefined} className={cn('px-2 font-medium', c === 'name' && 'px-3', c === 'actions' && 'text-right')}>
+                <th
+                  key={c}
+                  scope="col"
+                  aria-sort={active && sort ? direction(sort.key, sort.desc) : undefined}
+                  className={cn('sticky top-0 z-[11] border-b border-line bg-surface px-2.5 py-2 font-medium whitespace-nowrap', c === 'actions' && 'text-right', c === 'owner' && '@max-[860px]:hidden')}
+                >
                   {c === 'select' ? (
-                    <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-2" />
+                    <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-6 align-middle" />
                   ) : h.sort && sort ? (
-                    <button type="button" onClick={() => onSort?.(h.sort!)} className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-ring">
+                    <button type="button" onClick={() => onSort?.(h.sort!)} className={cn('inline-flex items-center gap-1 rounded-sm hover:text-text focus-ring', active && 'text-text')}>
                       {h.label}
                       {/* The arrow says how the list is ordered: down for descending (newest first), up for ascending (A to Z). */}
                       {active && sort && (direction(sort.key, sort.desc) === 'descending' ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}

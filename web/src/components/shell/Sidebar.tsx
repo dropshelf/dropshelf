@@ -1,158 +1,154 @@
-import { ChevronsLeft, ChevronsRight, Layers } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Plus } from 'lucide-react'
 import { type ReactNode } from 'react'
 import { Link, NavLink } from 'react-router'
 import type { Instance, User } from '../../api/types'
+import { useDeploy } from '../../hooks/useDeploy'
 import { useSidebar } from '../../hooks/useSidebar'
-import { usageWords, type Meter } from '../../lib/usage'
+import { type Meter } from '../../lib/usage'
 import { cn } from '../ui/cn'
 import Sheet from '../ui/Sheet'
-import TitleCount from '../ui/TitleCount'
 import Tooltip from '../ui/Tooltip'
 import AccountMenu from './AccountMenu'
 import { PAGE_KEYS, PAGES, type PageKey } from './pages'
-import UsageCard from './UsageCard'
+import UsageCard, { UsageMini } from './UsageCard'
 import { LogoMark, Wordmark } from '../ui/Logo'
 
 type Props = { me: User; instance: Instance; counts: Partial<Record<PageKey, number>>; usage: { drops: Meter; storage: Meter } }
 
-// The one row style every item in the sidebar shares: 40px, the muted text, the accent fill on
-// hover, the pressed fill, an inset focus ring, and the current page in the active tint with the
-// brand text.
-const row =
-  'relative flex h-10 w-full items-center gap-3 rounded-md px-2 text-left text-label font-medium text-muted-foreground outline-none transition-colors duration-[120ms] hover:bg-sidebar-accent hover:text-foreground active:bg-pressed focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset aria-[current=page]:bg-accent-soft aria-[current=page]:text-brand-strong [&_svg]:size-5 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-brand'
+// The one row every item in the sidebar shares (design-system.html, Sidebar): 32px, muted text, a
+// light fill on hover, and the current page lifted white on the canvas with a soft shadow and no
+// border, its icon teal.
+export const navRow =
+  'relative flex h-8 w-full items-center gap-2.5 overflow-hidden rounded-md px-2 text-left text-label font-medium whitespace-nowrap text-text-muted outline-none transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-visible:shadow-[inset_0_0_0_2px_var(--focus)] aria-[current=page]:bg-[var(--lift-bg)] aria-[current=page]:text-text aria-[current=page]:shadow-lift [&_svg]:size-4 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-accent-text'
 
 /**
- * Body is the sidebar's contents, shared by the desktop aside and the phone sheet. collapsed hides
- * the labels, the counts and the usage card, and puts "Label · count" in a tooltip to the right of
- * each icon; the accessible names never change.
+ * Body is the sidebar's contents, shared by the desktop aside and the phone sheet. collapsed is the
+ * 64px rail: icons with "Label · count" tooltips on the right, New drop as a square teal plus, an
+ * amber dot on Expiring soon, usage as one ring, the expand button as the rail's last row and the
+ * account as the avatar alone. The accessible names never change.
  */
-function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, toggle }: Props & { collapsed: boolean; mobile: boolean; onNavigate?: () => void; toggle?: ReactNode }) {
-  const tip = (label: ReactNode, child: React.ReactElement) => (collapsed && !mobile ? <Tooltip label={label} side="right">{child}</Tooltip> : child)
+function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, onToggle }: Props & { collapsed: boolean; mobile: boolean; onNavigate?: () => void; onToggle?: () => void }) {
+  const deploy = useDeploy()
+  const rail = collapsed && !mobile
+  const tip = (label: ReactNode, child: React.ReactElement) => (rail ? <Tooltip label={label} side="right">{child}</Tooltip> : child)
   return (
     <>
-      {/* 64px with its border, the same as the page header, so the two lines under them meet. */}
-      <div className={cn('relative flex h-16 shrink-0 items-center gap-2 border-b border-sidebar-border px-2', collapsed && !mobile && 'justify-center')}>
-        {/* The mark is a plain link home, not a Browse item: Home is the first item below it, so the
-            mark takes no fill on hover and no current mark of its own. */}
+      <div className="relative mb-2.5 flex h-10 shrink-0 items-center gap-1">
+        {/* The mark is a plain link home, not a Browse item: Home is the first item below it. */}
         {tip(
           'dropshelf · home',
-          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-12 min-w-0 flex-1 items-center gap-3 rounded-md px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:ring-inset', collapsed && 'justify-center px-1')}>
-            <LogoMark size={36} />
-            <Wordmark className={cn('min-w-0 flex-1 truncate text-lg', collapsed && 'sr-only')} />
+          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-md px-1.5 text-text outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]', rail && 'px-[7px]')}>
+            <LogoMark size={26} />
+            <Wordmark className={cn('min-w-0 flex-1 truncate text-[17px] transition-opacity duration-[120ms]', rail && 'sr-only')} />
           </Link>,
         )}
-        {toggle}
+        {/* Expanded, the collapse button sits beside the logo; collapsed, it is the rail's last row. */}
+        {!mobile && !collapsed && onToggle && (
+          <Tooltip label={<>Collapse sidebar <Kbd>[</Kbd></>} side="bottom">
+            <button type="button" data-sidebar-toggle="" aria-label="Collapse sidebar" aria-controls="sidebar" aria-expanded onClick={onToggle} className="grid size-8 shrink-0 place-items-center rounded-md text-faint outline-none hover:bg-hover hover:text-text focus-ring [&_svg]:size-4">
+              <PanelLeftClose aria-hidden="true" />
+            </button>
+          </Tooltip>
+        )}
       </div>
-      <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-auto p-2">
+      {tip(
+        'New drop',
+        <button
+          type="button"
+          aria-label={rail ? 'New drop' : undefined}
+          onClick={() => {
+            onNavigate?.()
+            deploy.chooseFolder()
+          }}
+          className={cn(
+            'mb-3.5 inline-flex shrink-0 items-center gap-1.5 overflow-hidden rounded-md bg-accent text-label font-medium whitespace-nowrap text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,.12),var(--e1)] transition-colors duration-[120ms] hover:bg-accent-hover focus-ring [&_svg]:size-4 [&_svg]:shrink-0',
+            rail ? 'h-10 w-10 justify-center px-0' : 'h-8 w-full justify-center px-3',
+          )}
+        >
+          <Plus aria-hidden="true" />
+          {!rail && 'New drop'}
+        </button>,
+      )}
+      <nav className="flex min-h-0 flex-1 flex-col overflow-auto">
         {/* No visible heading: the pages are the sidebar's one list. "Browse" stays its name. */}
-        <ul aria-label="Browse" className="flex flex-col gap-0.5">
+        <ul aria-label="Browse" className="grid gap-0.5">
           {PAGE_KEYS.map((k) => {
             const page = PAGES[k]
             const count = counts[k]
             const Icon = page.icon
+            const warn = k === 'expiring' && (count ?? 0) > 0
             return (
               <li key={k} className="relative">
                 {tip(
-                  count === undefined ? page.title : <TitleCount title={page.title} count={count} countClassName="text-inverse-foreground/70!" dividerClassName="bg-inverse-foreground/35!" />,
-                  <NavLink to={page.path} end onClick={onNavigate} className={cn(row, collapsed && 'justify-center px-0')}>
+                  count === undefined ? page.title : `${page.title} · ${count}`,
+                  <NavLink to={page.path} end onClick={onNavigate} className={cn(navRow, rail && 'px-3')}>
                     <Icon aria-hidden="true" />
-                    <span className={cn('min-w-0 flex-1 truncate', collapsed && 'sr-only')}>
+                    <span className={cn('min-w-0 flex-1 truncate', rail && 'sr-only')}>
                       {page.title}
                       {count !== undefined && <span className="sr-only">, {count}</span>}
                     </span>
+                    {count !== undefined && !rail && (
+                      <span aria-hidden="true" className={cn('ml-auto font-mono text-micro font-medium tabular-nums', warn ? 'text-warning' : 'text-faint')}>
+                        {count}
+                      </span>
+                    )}
+                    {rail && warn && <span aria-hidden="true" className="absolute top-[7px] left-[23px] size-[7px] rounded-full bg-warning shadow-[0_0_0_2px_var(--canvas)]" />}
                   </NavLink>,
-                )}
-                {count !== undefined && !collapsed && (
-                  <span aria-hidden="true" className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 font-mono text-xs tabular-nums text-muted-foreground">
-                    {count}
-                  </span>
                 )}
               </li>
             )
           })}
         </ul>
       </nav>
-      <div className="flex flex-col gap-3 p-2">
-        {collapsed && !mobile ? (
-          <Tooltip label={usageWords(usage)} side="right">
-            <button type="button" aria-label={`Usage: ${usageWords(usage)}`} className={cn(row, 'justify-center px-0')}>
-              <Layers aria-hidden="true" />
+      <div className="flex shrink-0 flex-col">
+        {rail && onToggle && (
+          <Tooltip label={<>Expand sidebar <Kbd>[</Kbd></>} side="right">
+            <button type="button" data-sidebar-toggle="" aria-label="Expand sidebar" aria-controls="sidebar" aria-expanded={false} onClick={onToggle} className={cn(navRow, 'mb-1 px-3')}>
+              <PanelLeftOpen aria-hidden="true" />
             </button>
           </Tooltip>
-        ) : (
-          <UsageCard usage={usage} instance={instance} />
         )}
-        <AccountMenu me={me} instance={instance} collapsed={collapsed && !mobile} />
+        {rail ? <UsageMini usage={usage} onOpen={onToggle} /> : <UsageCard usage={usage} instance={instance} />}
+        <AccountMenu me={me} instance={instance} collapsed={rail} />
       </div>
     </>
   )
 }
 
-const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+'
-
-/**
- * Toggle is the expand/collapse control, a half-circle notch on the sidebar's right edge, level with
- * the mark, in every state (design/components/sidebar.md, The toggle): « open and » collapsed. It
- * covers the border it starts on, so the edge seems to bulge out.
- */
-function Toggle({ open, onClick }: { open: boolean; onClick: () => void }) {
-  const label = open ? 'Collapse sidebar' : 'Expand sidebar'
-  const Icon = open ? ChevronsLeft : ChevronsRight
-  return (
-    <Tooltip label={`${label.replace(' sidebar', '')} · ${mod}B`} side="right">
-      <button
-        type="button"
-        data-sidebar-toggle=""
-        aria-label={label}
-        aria-controls="sidebar"
-        aria-expanded={open}
-        onClick={onClick}
-        className="absolute top-1/2 left-full z-30 grid h-[30px] w-4 -translate-y-1/2 place-items-center rounded-r-full border border-l-0 border-accent-line bg-accent-soft text-brand shadow-sm outline-none transition-colors duration-[120ms] hover:bg-accent-soft-hover focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Icon aria-hidden="true" className="size-3.5" />
-      </button>
-    </Tooltip>
-  )
+function Kbd({ children }: { children: ReactNode }) {
+  return <span className="inline-grid h-4 min-w-4 place-items-center rounded-xs bg-inverse-text/15 px-1 font-mono text-micro">{children}</span>
 }
 
 /**
- * Sidebar is the app's main navigation, built to design/components/sidebar.md: an aside of 256px,
- * 56px collapsed, and a sheet from the left on phones. Header and footer are fixed; only Browse sits
- * in the middle. There is no line above the footer: nothing scrolls under it, and the usage card has
- * its own border. Collapsed stays collapsed: hovering the rail never opens it, only the toggle, the
- * rail's click and cmd+B do.
+ * Sidebar is the app's main navigation (design-system.html, Sidebar and usage): it sits on the
+ * canvas with no border, 240px wide, a 64px rail collapsed, and a sheet from the left on phones. The
+ * choice is remembered; [ and cmd+B toggle it. Collapsed stays collapsed: hovering the rail never
+ * opens it.
  */
 export default function Sidebar(props: Props) {
-  const { open, toggle, mobileOpen, setMobileOpen } = useSidebar()
+  const { open, toggle: flip, mobileOpen, setMobileOpen } = useSidebar()
+  // Expanded, the toggle sits beside the logo; collapsed, it is the rail's last row. When it moves
+  // from under a keyboard user, the focus follows it.
+  const toggle = () => {
+    const moved = document.activeElement?.hasAttribute('data-sidebar-toggle')
+    flip()
+    if (moved) requestAnimationFrame(() => document.querySelector<HTMLElement>('#sidebar [data-sidebar-toggle]')?.focus())
+  }
   return (
     <>
-      <div id="sidebar" data-state={open ? 'expanded' : 'collapsed'} className="group peer hidden text-sidebar-foreground md:block">
+      <div id="sidebar" data-state={open ? 'expanded' : 'collapsed'} className="group peer hidden text-text md:block">
         {/* The gap holds the sidebar's width in the page's flow, since the aside itself is fixed. */}
-        <div className={cn('relative transition-[width] duration-200 ease-linear motion-reduce:transition-none', open ? 'w-64' : 'w-14')} />
+        <div className={cn('relative transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none', open ? 'w-60' : 'w-16')} />
         <aside
           aria-label="Sidebar"
           data-state={open ? 'expanded' : 'collapsed'}
-          className={cn('fixed inset-y-0 left-0 z-30 flex h-svh flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out motion-reduce:transition-none', open ? 'w-64' : 'w-14')}
+          className={cn('fixed inset-y-0 left-0 z-30 flex h-svh flex-col overflow-hidden bg-canvas py-2.5 transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none', open ? 'w-60 pr-2.5 pl-3' : 'w-16 px-3')}
         >
-          <Body {...props} collapsed={!open} mobile={false} toggle={<Toggle open={open} onClick={toggle} />} />
-          {/* The rail: a strip over the right edge that toggles on click, with a line on hover. The
-              toggle and cmd+B serve the keyboard and screen readers, so this one is for the pointer
-              alone and stays out of the tab order and the accessibility tree. */}
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-hidden="true"
-            title="Toggle sidebar"
-            onClick={toggle}
-            className={cn(
-              // The pointer, not a resize cursor: a click toggles the sidebar, nothing drags it.
-              'absolute inset-y-0 -right-2 z-10 w-4 cursor-pointer after:absolute after:inset-y-0 after:left-1/2 after:w-0.5 after:-translate-x-1/2 after:transition-colors hover:after:bg-input',
-            )}
-          />
+          <Body {...props} collapsed={!open} mobile={false} onToggle={toggle} />
         </aside>
       </div>
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen} title="Sidebar" side="left" hideTitle>
-        <div className="flex h-full flex-col">
+        <div className="flex h-full flex-col px-3 pb-2.5">
           <Body {...props} collapsed={false} mobile onNavigate={() => setMobileOpen(false)} />
         </div>
       </Sheet>

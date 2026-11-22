@@ -31,11 +31,12 @@ function mount(oauth: boolean, via?: 'cli' | 'mcp' | 'manual') {
   return { onOpenChange, dialog: screen.getByRole('dialog', { name: 'Connect your agent' }) }
 }
 
-test('the dialog names itself in a few words, wide enough for a command on one or two lines', () => {
+test('the dialog names itself in a few words, under an iris tile, wide enough for a command on one or two lines', () => {
   serveTokens()
   const { dialog } = mount(true)
   expect(screen.getByText('Your coding agent can deploy and share drops for you.')).toBeInTheDocument()
-  expect(dialog).toHaveClass('w-[42rem]')
+  expect(dialog).toHaveClass('w-[35rem]')
+  expect(dialog.querySelector('.bg-ai-soft')).not.toBeNull()
 })
 
 test('three tabs, the CLI first and marked fastest, and it is the one open', () => {

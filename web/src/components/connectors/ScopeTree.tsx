@@ -91,11 +91,11 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
   return (
     <div className="space-y-2">
       <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
         <Input
           aria-label="Filter tables"
           placeholder="Filter tables"
-          className="w-full pl-9"
+          className="w-full pl-8"
           value={filter}
           // Esc empties a filter that has text before it closes the window.
           data-escape-stays={filter ? '' : undefined}
@@ -106,11 +106,11 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
         />
       </div>
       {q && (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="font-mono text-xs text-text-muted">
           {matchCount} match
         </p>
       )}
-      <div role="group" aria-label={label} className="max-h-[360px] overflow-y-auto rounded-card border">
+      <div role="group" aria-label={label} className="max-h-[360px] overflow-y-auto rounded-card py-1 shadow-[0_0_0_1px_var(--line)]">
         {shownSchemas.map((s, i) => {
           const k = schemaKey(s.db, s.name)
           const whole = entries.some((e) => isSchemaEntry(e, s.db, s.name))
@@ -122,23 +122,23 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
           return (
             <div key={k}>
               {firstOfDb && (
-                <div className="flex h-8 items-center gap-2 px-2 font-mono text-[13px] font-semibold">
+                <div className="flex h-8 items-center gap-2 px-2 font-mono text-label font-semibold">
                   {s.db}
-                  <span className="ml-auto font-sans text-xs font-normal text-muted-foreground">{plural(schemas.filter((x) => x.db === s.db).length, 'schema')}</span>
+                  <span className="ml-auto font-sans text-xs font-normal text-text-muted">{plural(schemas.filter((x) => x.db === s.db).length, 'schema')}</span>
                 </div>
               )}
-              <div className={cn('flex h-8 items-center gap-2 border-l-[3px] pr-2 hover:bg-subtle', changed(whole, wasWhole) ? 'border-ring' : 'border-transparent', dbs.size ? 'pl-7' : 'pl-2')}>
+              <div className={cn('flex h-8 items-center gap-2 border-l-[3px] pr-2 hover:bg-hover', changed(whole, wasWhole) ? 'border-accent' : 'border-transparent', dbs.size ? 'pl-7' : 'pl-2')}>
                 <button
                   type="button"
                   aria-label={`${isOpen(s) ? 'Close' : 'Open'} ${s.name}`}
                   aria-expanded={isOpen(s)}
                   onClick={() => setOpen((o) => (o.has(k) ? new Set([...o].filter((x) => x !== k)) : new Set([...o, k])))}
-                  className="grid size-5 place-items-center rounded-md text-muted-foreground focus-ring"
+                  className="grid size-5 place-items-center rounded-sm text-text-muted hover:text-text focus-ring"
                 >
                   <ChevronRight className={cn('size-4 transition-transform', isOpen(s) && 'rotate-90')} aria-hidden="true" />
                 </button>
-                <Checkbox label={s.name} className="font-mono text-[13px]" checked={whole ? true : some ? 'indeterminate' : false} onCheckedChange={(c) => tickSchema(s, c === true)} />
-                <span className="ml-auto text-xs text-muted-foreground">{plural(s.rels.length, 'table')}</span>
+                <Checkbox label={s.name} className="font-mono text-label" checked={whole ? true : some ? 'indeterminate' : false} onCheckedChange={(c) => tickSchema(s, c === true)} />
+                <span className="ml-auto text-xs text-text-muted">{plural(s.rels.length, 'table')}</span>
               </div>
               {isOpen(s) &&
                 limited.map((r) => {
@@ -146,18 +146,18 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
                   const has = whole || one
                   const had = (saved ?? []).some((e) => isSchemaEntry(e, s.db, s.name) || isTableEntry(e, r))
                   return (
-                    <div key={r.name} className={cn('border-l-[3px] hover:bg-subtle', changed(has, had) ? 'border-ring' : 'border-transparent')}>
+                    <div key={r.name} className={cn('border-l-[3px] hover:bg-hover', changed(has, had) ? 'border-accent' : 'border-transparent')}>
                       <div className={cn('flex h-8 items-center gap-2 pr-2', dbs.size ? 'pl-[68px]' : 'pl-12')}>
                         <Checkbox label={relName(r)} hideLabel checked={has} onCheckedChange={(c) => tickTable(s, r, c === true)} />
-                        <span className="font-mono text-[13px]">{r.name}</span>
-                        <span className="ml-auto text-xs text-muted-foreground">{r.view ? 'view' : whole ? 'with the schema' : ''}</span>
+                        <span className="font-mono text-label">{r.name}</span>
+                        <span className="ml-auto text-xs text-text-muted">{r.view ? 'view' : whole ? 'with the schema' : ''}</span>
                       </div>
-                      {r.view && has && <p className={cn('pb-1.5 text-xs text-muted-foreground', dbs.size ? 'pl-[92px]' : 'pl-[72px]')}>{viewLine(r)}</p>}
+                      {r.view && has && <p className={cn('pb-1.5 text-xs text-text-muted', dbs.size ? 'pl-[92px]' : 'pl-[72px]')}>{viewLine(r)}</p>}
                     </div>
                   )
                 })}
               {isOpen(s) && rels.length > limited.length && (
-                <button type="button" onClick={() => setMore((m) => new Set([...m, k]))} className="ml-12 h-8 text-xs text-brand focus-ring">
+                <button type="button" onClick={() => setMore((m) => new Set([...m, k]))} className="ml-12 h-8 rounded-sm text-xs font-medium text-accent-text hover:underline focus-ring">
                   Show {rels.length - limited.length} more
                 </button>
               )}
@@ -165,11 +165,11 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
           )
         })}
         {missing.length > 0 && (
-          <div className="border-t py-1">
+          <div className="border-t border-line py-1">
             {missing.map((e) => {
               const name = e.table ? `${e.schema}.${e.table}` : e.schema
               return (
-                <div key={name} className="flex items-start gap-2 px-2 py-1 text-xs text-muted-foreground">
+                <div key={name} className="flex items-start gap-2 px-2 py-1 text-xs text-text-muted">
                   <Checkbox label={name} hideLabel checked onCheckedChange={() => onChange(entries.filter((x) => x !== e))} />
                   <span>
                     <span className="font-mono line-through">{name}</span> is not in the catalog any more. It stays in this grant until you untick it.

@@ -1,4 +1,4 @@
-import { ChevronRight, Database, File as FileIcon, Plug } from 'lucide-react'
+import { ChevronRight, Database, Image, Plug } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useLocation } from 'react-router'
 import { useDropQueries } from '../../api/connectors'
@@ -12,6 +12,7 @@ import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import StateChip from '../connectors/StateChip'
 import { Slot } from '../Slot'
+import { sectionHead, sectionTitle } from './box'
 
 const UNCHECKED = 'could not be checked'
 
@@ -40,25 +41,25 @@ function underWords(q: DropQuery): string {
 type Kind = 'saved' | 'assets' | 'src'
 
 /**
- * Row is one kind of data as a summary row (design/components/drop-viewer.md, Settings 5): a tile with
- * the kind's icon, its name and a one-line summary, and a chevron. It is collapsed by default and
- * opens in place; the body mounts only while open, so a closed row costs nothing past its summary.
+ * Row is one kind of data as a summary row (design-system.html, Drop settings, .drows): a 28px tile
+ * with the kind's icon, its name and a one-line summary, and a chevron. It is collapsed by default
+ * and opens in place; the body mounts only while open, so a closed row costs nothing past its summary.
  */
 function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: Kind; icon: ReactNode; title: string; summary: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
   const id = `data-${kind}`
   return (
-    <div className="overflow-hidden">
-      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="flex w-full items-center gap-2.5 bg-transparent px-3.5 py-2.5 text-left transition-colors duration-[120ms] hover:bg-subtle focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset">
-        <span aria-hidden="true" className={cn('grid size-7 shrink-0 place-items-center rounded-md [&_svg]:size-4', { saved: 'bg-accent-soft text-brand', assets: 'bg-emph-soft text-emph', src: 'bg-card text-foreground' }[kind])}>
+    <div>
+      <button type="button" aria-expanded={open} aria-controls={id} onClick={onToggle} className="grid w-full cursor-pointer grid-cols-[28px_1fr_16px] items-center gap-2.5 px-3 py-2.5 text-left transition-colors duration-[120ms] hover:bg-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+        <span aria-hidden="true" className={cn('grid size-7 place-items-center rounded-md [&_svg]:size-[15px]', kind === 'saved' ? 'bg-accent-soft text-accent-text' : 'bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]')}>
           {icon}
         </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold">{title}</span>
-          <span className="block truncate text-xs text-muted-foreground">{summary}</span>
+        <span className="grid min-w-0">
+          <span className="text-label font-medium">{title}</span>
+          <span className="truncate text-xs text-text-muted">{summary}</span>
         </span>
-        <ChevronRight aria-hidden="true" className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-90')} />
+        <ChevronRight aria-hidden="true" className={cn('size-4 text-faint transition-transform duration-[120ms] motion-reduce:transition-none', open && 'rotate-90')} />
       </button>
-      <div id={id} hidden={!open} className="px-3 pb-3">
+      <div id={id} hidden={!open} className="pr-3 pb-3 pl-[50px]">
         {open && children}
       </div>
     </div>
@@ -66,14 +67,15 @@ function Row({ kind, icon, title, summary, open, onToggle, children }: { kind: K
 }
 
 /**
- * DataSection is Settings 5, Data (design/components/drop-viewer.md, design system 1.16.0): one
+ * DataSection is Settings' Data (design-system.html, Drop settings; what each row shows is still
+ * open, design/explorations/data-section-explorations.html): one
  * heading for everything the drop keeps or reads, and one collapsed summary row per kind that
  * applies. Saved data is the drop database, when the instance has it on; Uploaded assets, when uploaded
  * assets are on; Connected sources, the live version's queries, when connectors are on and there
  * are some. With none of them the section is absent. A notification opens it at #query-<name>,
  * which opens Connected sources and rings that query.
  */
-export default function DataSection({ drop, instance }: { drop: Drop; instance: Instance }) {
+export default function DataSection({ drop, instance, className = '' }: { drop: Drop; instance: Instance; className?: string }) {
   const location = useLocation()
   const limits = instance.platform?.db?.enabled ? instance.platform.db.limits : undefined
   const assetsOn = instance.platform?.assets?.enabled === true
@@ -94,11 +96,13 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
   const waiting = srcList.filter((q) => q.state === 'pending').length
   const blocked = srcList.filter((q) => q.state === 'blocked').length
   return (
-    <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className="space-y-2 outline-none">
-      <h3 id="data-heading" className="text-label font-semibold">
-        Data
-      </h3>
-      <div className="divide-y overflow-hidden rounded-card bg-muted">
+    <section data-section="data" tabIndex={-1} aria-labelledby="data-heading" className={cn('outline-none', className)}>
+      <div className={sectionHead}>
+        <h3 id="data-heading" className={sectionTitle}>
+          Data
+        </h3>
+      </div>
+      <div className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)] [&>*+*]:shadow-[0_-1px_0_var(--line)]">
         {limits && (
           <Row kind="saved" icon={<Database />} title="Saved data" open={isOpen('saved')} onToggle={() => toggle('saved')}
             summary={db.isPending ? 'Loading' : db.isError ? 'Could not be loaded' : savedSummary(db.data, limits)}>
@@ -106,7 +110,7 @@ export default function DataSection({ drop, instance }: { drop: Drop; instance: 
           </Row>
         )}
         {assetsOn && (
-          <Row kind="assets" icon={<FileIcon />} title="Uploaded assets" open={isOpen('assets')} onToggle={() => toggle('assets')}
+          <Row kind="assets" icon={<Image />} title="Uploaded assets" open={isOpen('assets')} onToggle={() => toggle('assets')}
             summary={assets.isPending ? 'Loading' : assets.isError ? 'Could not be loaded' : assetsSummary(assets.data.pages, assets.hasNextPage)}>
             <AssetsCard drop={drop} />
           </Row>
@@ -150,15 +154,15 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
         <p role="status" className="sr-only">
           Loading queries
         </p>
-        <div aria-hidden="true" className="h-12 rounded-card bg-muted" />
+        <div aria-hidden="true" className="h-12 rounded-md bg-sunken" />
       </>
     )
   }
   if (queries.isError) {
     return (
       <div className="space-y-2">
-        <p className="text-sm text-danger">The queries could not be loaded.</p>
-        <Button size="sm" variant="outline" onClick={() => void queries.refetch()}>
+        <p className="text-label text-danger">The queries could not be loaded.</p>
+        <Button size="sm" variant="secondary" onClick={() => void queries.refetch()}>
           Try again
         </Button>
       </div>
@@ -168,24 +172,24 @@ function QueryList({ drop, queries, wanted }: { drop: Drop; queries: ReturnType<
   // A call that waits for a member's access can be run with the reader's own: they manage the drop.
   return (
     <div className="space-y-2">
-      {wanted && !list.some((q) => q.name === wanted) && <p className="text-sm text-muted-foreground">That query is no longer in the published version.</p>}
-      <ul aria-label="Queries" className="divide-y">
+      {wanted && !list.some((q) => q.name === wanted) && <p className="text-label text-text-muted">That query is no longer in the published version.</p>}
+      <ul aria-label="Queries" className="[&>li+li]:shadow-[0_-1px_0_var(--line)]">
         {list.map((q) => {
           const ringed = q.name === wanted
           return (
-            <li ref={ringed ? ringRef : undefined} key={q.name} id={`query-${q.name}`} data-ringed={ringed || undefined} tabIndex={ringed ? -1 : undefined} className={cn('space-y-0.5 rounded-sm py-2 outline-none', ringed && 'px-2 outline-2 -outline-offset-2 outline-ring')}>
+            <li ref={ringed ? ringRef : undefined} key={q.name} id={`query-${q.name}`} data-ringed={ringed || undefined} tabIndex={ringed ? -1 : undefined} className={cn('space-y-0.5 rounded-sm py-2 outline-none', ringed && 'px-2 outline-2 -outline-offset-2 outline-focus')}>
               <div className="flex items-center gap-2">
-                <span className="font-mono text-[13px] font-semibold">{q.name}</span>
+                <span className="font-mono text-xs font-medium text-text">{q.name}</span>
                 <StateChip state={q.state} />
               </div>
-              <p className="text-xs text-muted-foreground">{`${q.source} · ${cacheWords(q.cache)} · ${runsWords(q)}`}</p>
-              <p className="text-xs text-muted-foreground">{underWords(q)}</p>
+              <p className="text-xs text-text-muted">{`${q.source} · ${cacheWords(q.cache)} · ${runsWords(q)}`}</p>
+              <p className="text-xs text-text-muted">{underWords(q)}</p>
               <StateLine q={q} />
             </li>
           )
         })}
       </ul>
-      <p className="text-xs text-muted-foreground">{`The queries of the published version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
+      <p className="text-xs text-text-muted">{`The queries of the published version${version ? `, v${version}` : ''}. They change when you deploy.`}</p>
     </div>
   )
 }
@@ -195,14 +199,14 @@ function StateLine({ q }: { q: DropQuery }) {
     case 'pending':
       return (
         <p className="text-xs">
-          <span className="text-warning">Waiting for an admin.</span> <span className="text-muted-foreground">It runs on preview addresses meanwhile.</span>
+          <span className="text-warning">Waiting for an admin.</span> <span className="text-text-muted">It runs on preview addresses meanwhile.</span>
         </p>
       )
     case 'denied':
       return q.reason ? (
         <div className="text-xs">
           <p>Denied by an admin:</p>
-          <blockquote className="mt-1 border-l-2 bg-subtle px-2 py-1">{q.reason}</blockquote>
+          <blockquote className="mt-1 rounded-sm bg-sunken px-2 py-1">{q.reason}</blockquote>
         </div>
       ) : (
         <p className="text-xs">Denied by an admin. No reason was given.</p>
@@ -213,7 +217,7 @@ function StateLine({ q }: { q: DropQuery }) {
         <p className="text-xs">Blocked. It {q.reason}.</p>
       ) : (
         <p className="text-xs">
-          Blocked. It {q.reason}. <span className="text-muted-foreground">The grant the query runs under no longer covers it. An admin can widen that grant, or someone the grants cover can deploy it again.</span>
+          Blocked. It {q.reason}. <span className="text-text-muted">The grant the query runs under no longer covers it. An admin can widen that grant, or someone the grants cover can deploy it again.</span>
         </p>
       )
     default:

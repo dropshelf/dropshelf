@@ -116,7 +116,11 @@ test('a connection that needs its sign-in again comes first', async () => {
   await screen.findByRole('row', { name: 'notes' })
   const names = within(screen.getByRole('table', { name: 'MCP servers, 3' })).getAllByRole('row').slice(1).map((r) => r.getAttribute('data-connection'))
   expect(names).toEqual(['notes', 'crm', 'wiki'])
-  expect(within(screen.getByRole('row', { name: 'notes' })).getByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
+  // The status says the state and the button says what to do, so "Sign in again" shows once.
+  const notes = screen.getByRole('row', { name: 'notes' })
+  expect(within(notes).getByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
+  expect(within(notes).getAllByText('Signed out')[0]).toHaveAttribute('data-state', 'needs_reauth')
+  expect(within(notes).getAllByText(/Sign in again/)).toHaveLength(1)
 })
 
 test('with no servers the section says so in one line', async () => {

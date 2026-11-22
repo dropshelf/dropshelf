@@ -18,9 +18,9 @@ func TestSignInPagesWearTheDashboardTheme(t *testing.T) {
 	stopped := h.consent("garbage", "approve", base)
 	require.Contains(t, stopped.Header().Get("Content-Type"), "text/html")
 	for name, body := range map[string]string{"consent": consent.Body.String(), "error": stopped.Body.String()} {
-		require.Contains(t, body, "--primary: #115E59", name)
+		require.Contains(t, body, "--accent: #0F766E", name)
 		require.Contains(t, body, "@media (prefers-color-scheme: dark)", name)
-		require.Contains(t, body, "--primary: #14B8A6", name, "the dark theme's primary")
+		require.Contains(t, body, "--accent: #2DD4BF", name, "the dark theme's accent")
 		require.Contains(t, body, `fill="var(--logo-tile)"`, name)
 		require.Contains(t, body, `class="wordmark">dropshelf<`, name)
 		require.NotContains(t, body, "#1f6feb", name)

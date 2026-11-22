@@ -1,4 +1,4 @@
-import { Check, CircleX, Database, Filter } from 'lucide-react'
+import { Check, CircleX, Database, Filter, Search } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -17,13 +17,14 @@ import { fold } from '../admin/fold'
 import { useSelection } from '../admin/useSelection'
 import { barAction, stoppedSentence } from '../admin/words'
 import { cn } from '../ui/cn'
-import { EmptyState, KindTile, LoadFailed, SkeletonRows } from './bits'
+import Segmented from '../ui/Segmented'
+import { EmptyState, KindTile, LoadFailed, Opt, SkeletonRows } from './bits'
 import { NoteMark } from './GrantsTab'
 import QueryOverlay from './QueryOverlay'
 import StateChip from './StateChip'
 
 const th = 'whitespace-nowrap px-3 py-2 font-medium'
-const num = 'whitespace-nowrap px-3 py-1.5 text-right text-sm tabular-nums'
+const num = 'whitespace-nowrap px-3 py-1.5 text-right font-mono text-label tabular-nums'
 const states: { value: '' | QueryStateName; word: string }[] = [
   { value: '', word: 'All' },
   { value: 'pending', word: 'Waiting' },
@@ -164,28 +165,22 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        <div role="radiogroup" aria-label="State" className="flex flex-wrap gap-1.5">
-          {states.map((s) => {
-            const on = (filters.state ?? '') === s.value
-            return (
-              <label key={s.word} className={cn('inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ring', on ? 'border-accent-line bg-accent-soft font-semibold text-brand-strong' : 'border-input')}>
-                <input type="radio" name="query-state" aria-label={s.word} className="sr-only" checked={on} onChange={() => setFilter('state', s.value)} />
-                {s.word}
-                {s.value && !!counts[s.value] && <span className="font-mono text-[11px] tabular-nums">{counts[s.value]}</span>}
-              </label>
-            )
-          })}
-        </div>
+        <Segmented
+          label="State"
+          value={filters.state ?? ''}
+          onChange={(v) => setFilter('state', v)}
+          options={states.map((s) => ({ value: s.value, label: s.word, count: s.value && counts[s.value] ? counts[s.value] : undefined }))}
+        />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {!fixed && (
-            <Select aria-label="Source" className="h-8" value={sourceName} onChange={(e) => setFilter('source', e.target.value)}>
+            <Select aria-label="Source" value={sourceName} onChange={(e) => setFilter('source', e.target.value)}>
               <option value="">Source: Any</option>
               {(sources.data ?? []).map((s) => (
                 <option key={s.id} value={s.name}>{`Source: ${s.name}`}</option>
               ))}
             </Select>
           )}
-          {!noGrants && <Select aria-label="Runs under" className="h-8" value={filters.under ?? ''} onChange={(e) => setFilter('under', e.target.value)}>
+          {!noGrants && <Select aria-label="Runs under" value={filters.under ?? ''} onChange={(e) => setFilter('under', e.target.value)}>
             <option value="">Runs under: Any</option>
             {bindings.map((r) => (
               <option key={refKey(r)} value={refKey(r)}>
@@ -193,18 +188,21 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
               </option>
             ))}
           </Select>}
-          <Input aria-label="Filter by drop" placeholder="Filter by drop" className="h-8 w-[220px]" value={params.get('drop') ?? ''} onChange={(e) => setFilter('drop', e.target.value)} />
+          <div className="relative">
+            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-faint" aria-hidden="true" />
+            <Input aria-label="Filter by drop" placeholder="Filter by drop" className="w-[220px] pl-8" value={params.get('drop') ?? ''} onChange={(e) => setFilter('drop', e.target.value)} />
+          </div>
         </div>
       </div>
-      <p className="text-sm text-muted-foreground">{list.data ? (filtered ? `${plural(items.length, 'query', 'queries')} ${items.length === 1 ? 'matches' : 'match'}` : plural(items.length, 'query', 'queries')) : ''}</p>
-      <p role={notice?.alert ? 'alert' : 'status'} className={cn('text-sm empty:hidden', notice?.alert && 'text-danger')}>
+      <p className="text-label text-text-muted">{list.data ? (filtered ? `${plural(items.length, 'query', 'queries')} ${items.length === 1 ? 'matches' : 'match'}` : plural(items.length, 'query', 'queries')) : ''}</p>
+      <p role={notice?.alert ? 'alert' : 'status'} className={cn('text-label empty:hidden', notice?.alert && 'text-danger')}>
         {notice?.text}
       </p>
       {(list.isPending || !ready) && !list.isError && <SkeletonRows label="Loading queries" rows={5} />}
       {list.isError && <LoadFailed what="The queries could not be loaded." onRetry={() => void list.refetch()} />}
       {list.data && items.length === 0 &&
         (filtered ? (
-          <EmptyState icon={<Filter aria-hidden="true" />} title="No queries match these filters" action={<Button variant="outline" onClick={() => setParams(new URLSearchParams())}>Clear filters</Button>} />
+          <EmptyState icon={<Filter aria-hidden="true" />} title="No queries match these filters" action={<Button variant="secondary" onClick={() => setParams(new URLSearchParams())}>Clear filters</Button>} />
         ) : (
           <EmptyState icon={<Database aria-hidden="true" />} title="No queries yet" help="They appear once a drop that reads a source is deployed." />
         ))}
@@ -244,12 +242,12 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
                     </td>
                     <td className={cn('max-w-[320px] px-3 py-1.5 @max-[720px]:order-first @max-[720px]:max-w-none', fold.main)}>
                       <span className="flex items-center gap-1">
-                        <button type="button" data-query={k} onKeyDown={rowKeys('data-query')} onClick={() => setFilter('open', k)} className="truncate font-mono text-[13px] font-semibold outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring">
+                        <button type="button" data-query={k} onKeyDown={rowKeys('data-query')} onClick={() => setFilter('open', k)} className="truncate font-mono text-label font-medium outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus">
                           {q.name}
                         </button>
                         {q.note && <NoteMark name={`${q.name} on ${q.drop.slug}`} note={q.note} onOpen={() => setParams(new URLSearchParams({ ...Object.fromEntries(params), open: k, focus: 'note' }))} />}
                       </span>
-                      <span className="block truncate text-xs text-muted-foreground">
+                      <span className="block truncate text-xs text-text-muted">
                         on <span className="font-mono">{q.drop.slug}</span>
                         {q.tool && (
                           <>
@@ -257,28 +255,28 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
                           </>
                         )}
                       </span>
-                      {why && <span className="block truncate text-xs text-muted-foreground">{why}</span>}
+                      {why && <span className="block truncate text-xs text-text-muted">{why}</span>}
                     </td>
                     {!fixed && (
                       <td className={cn('px-3 py-1.5', fold.meta)}>
                         <span className="flex items-center gap-2">
                           <KindTile kind={kind} />
                           <span className="min-w-0">
-                            <span className="block truncate font-mono text-[13px]">{q.source.name}</span>
-                            <span className="block text-xs text-muted-foreground @max-[720px]:inline">{kindWord(kind)}</span>
+                            <span className="block truncate font-mono text-label">{q.source.name}</span>
+                            <span className="block text-xs text-text-muted @max-[720px]:inline">{kindWord(kind)}</span>
                           </span>
                         </span>
                       </td>
                     )}
                     <td className={cn('px-3 py-1.5', fold.end)}>
-                      <StateChip state={q.state} />
+                      <StateChip state={q.state} row />
                     </td>
-                    <td className={cn('max-w-[180px] px-3 py-1.5 text-sm', fold.hide)}>
+                    <td className={cn('max-w-[180px] px-3 py-1.5 text-label', fold.hide)}>
                       <span className="sr-only">{under}</span>
                       {access ? (
                         <span aria-hidden="true" title={under}>
                           <span className="block truncate">{access.who}</span>
-                          <span className="block text-xs text-muted-foreground">{access.how}</span>
+                          <span className="block text-xs text-text-muted">{access.how}</span>
                         </span>
                       ) : (
                         <span aria-hidden="true" className="flex items-center gap-1 truncate" title={under}>
@@ -295,14 +293,14 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
                       {st.errors}
                       <span className={fold.onPhone}> {st.errors === 1 ? 'error' : 'errors'}</span>
                     </td>
-                    <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>{st.lastRunAt ? <span title={st.lastRunAt}>{relative(new Date(), new Date(st.lastRunAt))}</span> : <span className="text-muted-foreground">Never</span>}</td>
+                    <td className={cn('px-3 py-1.5 text-label whitespace-nowrap text-text-muted', fold.meta)}>{st.lastRunAt ? <span title={st.lastRunAt}>{relative(new Date(), new Date(st.lastRunAt))}</span> : <span className="text-faint">Never</span>}</td>
                     <td className={cn('relative z-10 px-3 py-1.5 whitespace-nowrap', q.state === 'pending' ? cn(fold.meta, '@max-[720px]:mt-2 @max-[720px]:basis-full') : fold.hide)}>
                       {q.state === 'pending' && (
                         <span className="flex gap-1.5">
                           <Button size="sm" aria-label={`Approve ${q.name} on ${q.drop.slug}`} disabled={decide.isPending} onClick={() => void approve(q)}>
                             Approve
                           </Button>
-                          <Button size="sm" variant="outline" aria-label={`Deny ${q.name} on ${q.drop.slug}…`} onClick={() => setParams(new URLSearchParams({ ...Object.fromEntries(params), open: k, focus: 'deny' }))}>
+                          <Button size="sm" variant="secondary" aria-label={`Deny ${q.name} on ${q.drop.slug}…`} onClick={() => setParams(new URLSearchParams({ ...Object.fromEntries(params), open: k, focus: 'deny' }))}>
                             Deny…
                           </Button>
                         </span>
@@ -351,7 +349,7 @@ export default function QueriesTab({ fixed }: { fixed?: string }) {
         />
       )}
       {list.hasNextPage && (
-        <Button variant="outline" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
+        <Button variant="secondary" loading={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>
           Load more
         </Button>
       )}
@@ -398,11 +396,12 @@ function DenyMany({ queries, pending, error, onCancel, onConfirm }: { queries: Q
       onOpenChange={(o) => {
         if (!o) onCancel()
       }}
+      icon={<CircleX aria-hidden="true" />}
       title={`Deny ${n}`}
       description="A denied query stops serving its drop. The drops' owners and editors are told, with the reason."
       footer={
         <>
-          <Button variant="outline" onClick={onCancel}>
+          <Button variant="secondary" onClick={onCancel}>
             Cancel
           </Button>
           <Button variant="danger" loading={pending} disabled={over} onClick={() => onConfirm(reason.trim())}>
@@ -414,19 +413,20 @@ function DenyMany({ queries, pending, error, onCancel, onConfirm }: { queries: Q
       <ul aria-label="Queries to deny" className="max-h-40 overflow-auto font-mono text-label">
         {queries.map((q) => (
           <li key={queryKey(q)}>
-            {q.name} <span className="text-muted-foreground">on {q.drop.slug}</span>
+            {q.name} <span className="text-text-muted">on {q.drop.slug}</span>
           </li>
         ))}
       </ul>
-      <div>
-        <label htmlFor={reasonId} className="block text-label font-semibold">
-          Reason (optional)
+      <div className="grid gap-1.5">
+        <label htmlFor={reasonId} className="text-label font-medium">
+          Reason
+          <Opt />
         </label>
-        <Textarea id={reasonId} rows={3} className="mt-1 w-full" value={reason} invalid={over} onChange={(e) => setReason(e.target.value)} />
+        <Textarea id={reasonId} rows={3} className="w-full" value={reason} invalid={over} onChange={(e) => setReason(e.target.value)} />
+        {over && <p className="text-xs text-danger">Use 500 characters or fewer.</p>}
       </div>
-      {over && <p className="text-xs text-danger">Use 500 characters or fewer.</p>}
       {error && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-label text-danger">
           {stoppedSentence(error, queries.length, (d, t) => (d ? `Denied ${d} of ${plural(t, 'query', 'queries')}.` : 'Nothing was denied.'))}
         </p>
       )}

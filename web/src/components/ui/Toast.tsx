@@ -48,19 +48,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             technology, so the top modal's ToastEcho announces the toast instead. */}
         <div aria-live={toast?.role === 'alert' ? 'assertive' : 'polite'} aria-atomic="true" className="contents">
         {toast && (
-          <div data-toast role={toast.role === 'alert' ? 'alert' : undefined} className="pointer-events-auto flex min-h-10 max-w-full items-center gap-3 rounded-card bg-inverse px-4 py-2 text-sm font-medium text-inverse-foreground shadow-lg">
+          <div data-toast role={toast.role === 'alert' ? 'alert' : undefined} className="pointer-events-auto flex min-h-10 max-w-full items-center gap-3 rounded-card bg-inverse py-1.5 pr-1.5 pl-3.5 text-label font-medium text-inverse-text shadow-e3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-1">
             <span className="min-w-0">{toast.message}</span>
             {toast.actions.map((a) => (
               <button
                 key={a.label}
                 type="button"
                 onClick={a.onClick}
-                className="shrink-0 rounded-md px-2 py-1 font-semibold text-inverse-accent hover:underline focus-ring"
+                className="shrink-0 rounded-sm px-2 py-1.5 font-semibold text-inverse-text opacity-70 hover:opacity-100 focus-ring"
               >
                 {a.label}
               </button>
             ))}
-            <button type="button" aria-label="Dismiss" onClick={() => setToast(null)} className="-mr-2 grid size-7 shrink-0 place-items-center rounded-md hover:bg-inverse-foreground/10 focus-ring">
+            <button type="button" aria-label="Dismiss" onClick={() => setToast(null)} className="grid size-7 shrink-0 place-items-center rounded-sm opacity-70 hover:bg-inverse-text/10 hover:opacity-100 focus-ring">
               <X className="size-4" aria-hidden="true" />
             </button>
           </div>

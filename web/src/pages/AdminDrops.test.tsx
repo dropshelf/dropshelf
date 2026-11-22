@@ -126,7 +126,9 @@ test('lists every drop in the system\'s words and sends the filters in the confi
   render()
   const row = await lunchRow()
   expect(within(row).getByText('Bob')).toBeInTheDocument()
-  expect(within(row).getByText('Public')).toBeInTheDocument()
+  // The API's public is shown as Organization.
+  expect(within(row).getByText('Organization')).toBeInTheDocument()
+  expect(within(row).queryByText('Public')).not.toBeInTheDocument()
   expect(within(row).getByText('Kept for 7 days')).toBeInTheDocument()
   expect(within(row).getByText('2 kB')).toBeInTheDocument()
   expect(within(await screen.findByRole('row', { name: /notes/ })).getByText('Kept forever')).toBeInTheDocument()
@@ -252,7 +254,7 @@ test('selected drops go to one new owner, and their online availability changes 
 
   await userEvent.click(within(screen.getByRole('region', { name: 'Selection' })).getByRole('button', { name: 'Stays online…' }))
   const ret = await screen.findByRole('dialog', { name: 'Stays online for 2 drops' })
-  await userEvent.click(within(ret).getByRole('radio', { name: '1 week' }))
+  await userEvent.click(within(ret).getByRole('radio', { name: '7 days' }))
   await userEvent.click(within(ret).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(patches).toEqual([{ slug: 'lunch', body: { retention: '7d' } }, { slug: 'notes', body: { retention: '7d' } }]))
   expect(await screen.findByText('2 drops now stay online for 7 days.')).toBeInTheDocument()

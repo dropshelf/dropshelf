@@ -88,14 +88,14 @@ test('status shows the one thing the drop needs, with no Publish or Extend and n
   expect(within(expiring).getByRole('button', { name: '5 days left' }).nextElementSibling).toBeNull()
 })
 
-// A named drop shows its name, which rolls to its address on hover; Restricted follows the name.
-test('the Name column shows the name, rolls to the address, and is followed by the visibility', () => {
+// A named drop shows its name with the address under it (v2's table), and who can view it after the name.
+test('the Name column shows the name, the address under it, and the visibility after the name', () => {
   mount({ drops: [drop('lunch', { name: 'Team lunch', visibility: 'restricted' })] })
-  const link = screen.getByRole('link', { name: 'Team lunch, Restricted' })
-  expect(link).toHaveTextContent('Team lunch')
-  expect(link.querySelector('[id$="-address"]')).toHaveTextContent('lunch.drop.example.com')
-  // The icon sits right after the name, in the line that rolls away.
-  expect(within(link).getByText('Team lunch').nextElementSibling).toHaveAccessibleName('Restricted')
+  const link = screen.getByRole('link', { name: 'Team lunch' })
+  expect(link).toHaveTextContent(/^Team lunch$/)
+  expect(link).toHaveAccessibleDescription('lunch.drop.example.com')
+  expect(link.nextElementSibling).toHaveAccessibleName('Restricted')
+  expect(within(screen.getByRole('row', { name: /lunch\.drop/ })).getByText('lunch.drop.example.com')).toHaveClass('font-mono')
 })
 
 test('selection: checkbox, shift ranges and the header checkbox', async () => {
@@ -134,11 +134,12 @@ test('an outcome badge in the list is a door to the outcome', () => {
   expect(within(within(table).getByRole('row', { name: /never/ })).getByRole('button', { name: 'Not confirmed' })).toBeInTheDocument()
 })
 
-test('a truncated name in a row ends in dots the colour of the suffix', () => {
-  mount()
+test('a drop with no name shows its slug as the link, and every visibility has its word', () => {
+  mount({ drops: [drop('lunch'), drop('vault', { visibility: 'private' })] })
   const link = screen.getByRole('link', { name: 'lunch.drop.example.com' })
-  expect(link).toHaveClass('text-muted-foreground')
-  expect(within(link).getByText('lunch')).toHaveClass('text-foreground')
+  expect(link).toHaveTextContent(/^lunch$/)
+  expect(link.nextElementSibling).toHaveAccessibleName('Organization')
+  expect(screen.queryByRole('img', { name: 'Public' })).not.toBeInTheDocument()
 })
 
 // Without a sort, the headers are plain text: Home keeps the server's order.
@@ -176,15 +177,27 @@ test('the row puts an amber dot on the comment count while change requests are o
   expect(row).not.toHaveTextContent(/unresolved/)
 })
 
-test('the settings button shows for an editor and an admin on a colleague\'s drop, not for a viewer', () => {
+// Row actions are one menu at the row's end, shown on hover or focus: Settings is in it for an
+// editor and an admin on a colleague's drop, and not for a viewer.
+test('the row menu offers Settings to an editor and an admin on a colleague\'s drop, not to a viewer', async () => {
   const edited = theirs('edited', { role: 'editor' })
   const viewed = theirs('viewed')
+  const settingsIn = async (slug: string) => {
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${slug}` }))
+    await screen.findByRole('menuitem', { name: 'Copy address' })
+    const has = screen.queryByRole('menuitem', { name: 'Settings' }) !== null
+    await userEvent.keyboard('{Escape}')
+    return has
+  }
   const first = mount({ drops: [edited, viewed], page: 'home' })
-  expect(screen.getByRole('button', { name: 'Settings for edited' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Settings for viewed' })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Actions for edited' }).parentElement).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'group-focus-within/row:opacity-100')
+  expect(await settingsIn('edited')).toBe(true)
+  expect(await settingsIn('viewed')).toBe(false)
   first.unmount()
-  mount({ drops: [viewed], page: 'home', me: { ...me, admin: true } })
-  expect(screen.getByRole('button', { name: 'Settings for viewed' })).toBeInTheDocument()
+  const { onOpen } = mount({ drops: [viewed], page: 'home', me: { ...me, admin: true } })
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for viewed' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
+  expect(onOpen).toHaveBeenCalledWith('viewed', 'settings')
 })
 
 // As on the card, a count shows only above zero; the button's name still says it.

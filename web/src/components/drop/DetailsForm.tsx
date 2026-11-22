@@ -9,8 +9,7 @@ import Button from '../ui/Button'
 import { Input, Textarea } from '../ui/Input'
 
 /**
- * DetailsForm is the first section of the viewer's Settings (design/components/drop-viewer.md,
- * Settings 1): the drop's name, its address and its description, the three settings that are typed
+ * DetailsForm is the first section of the viewer's Settings (design-system.html, Drop settings): the drop's name, its address and its description, the three settings that are typed
  * rather than chosen, under one Save. The server takes all three in one PATCH and checks every field
  * before it writes any, so a request that is half wrong changes nothing.
  *
@@ -61,21 +60,22 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
     )
   }
 
+  const label = 'text-label font-medium'
   return (
-    <form onSubmit={submit} className="space-y-3">
-      <div>
-        <label htmlFor={`${id}-name`} className="block text-sm font-semibold">
+    <form onSubmit={submit} className="grid gap-3">
+      <div className="grid gap-1.5">
+        <label htmlFor={`${id}-name`} className={label}>
           Name
         </label>
-        <Input id={`${id}-name`} value={name} maxLength={NAME_LIMIT} onChange={(e) => setName(e.target.value)} className="mt-1 h-10 w-full" autoComplete="off" />
+        <Input id={`${id}-name`} value={name} maxLength={NAME_LIMIT} onChange={(e) => setName(e.target.value)} placeholder={drop.slug} className="w-full" autoComplete="off" />
       </div>
-      <div>
-        <label htmlFor={`${id}-slug`} className="block text-sm font-semibold">
+      <div className="grid gap-1.5">
+        <label htmlFor={`${id}-slug`} className={label}>
           Address
         </label>
-        {/* The address name in one field, the base domain fixed at its end. While it is typed in, the
-            box's own border turns --ring, as Name's and Description's do; no ring outside it. */}
-        <div className="mt-1 flex h-10 items-center overflow-hidden rounded-md border border-input bg-card hover:border-input-hover has-[input:focus]:border-ring">
+        {/* The address name and the base domain are one bordered box with one focus ring, so its
+            right edge always shows. */}
+        <div className="flex h-8 items-stretch overflow-hidden rounded-md border border-line-field bg-surface transition-[border-color,box-shadow] duration-[120ms] hover:border-text-muted has-[input:focus]:border-focus has-[input:focus]:shadow-[0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]">
           <input
             id={`${id}-slug`}
             value={slug}
@@ -84,24 +84,24 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
               setAsking(false)
             }}
             aria-describedby={slugChanged ? `${id}-note` : undefined}
-            className="h-full min-w-0 flex-1 bg-transparent pl-3 font-mono text-label outline-none"
+            className="h-full min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-text outline-none"
             autoComplete="off"
             spellCheck={false}
           />
-          <span className="px-3 font-mono text-label whitespace-nowrap text-muted-foreground">.{instance.baseDomain}</span>
+          <span className="grid shrink-0 place-items-center bg-sunken px-2.5 font-mono text-xs whitespace-nowrap text-text-muted shadow-[inset_1px_0_0_var(--line)]">.{instance.baseDomain}</span>
         </div>
         {/* Nothing while the address is unchanged; a live note once it is being changed. */}
-        <p id={`${id}-note`} aria-live="polite" className={`text-xs ${note ? `mt-1 ${slugTones[note.tone]}` : ''}`}>
+        <p id={`${id}-note`} aria-live="polite" className={`text-xs empty:hidden ${note ? slugTones[note.tone] : ''}`}>
           {note?.text}
         </p>
         {suggestions && <Suggestions suggestions={suggestions} onPick={setSlug} />}
       </div>
-      <div>
+      <div className="grid gap-1.5">
         <div className="flex items-baseline justify-between gap-2">
-          <label htmlFor={`${id}-description`} className="block text-sm font-semibold">
+          <label htmlFor={`${id}-description`} className={label}>
             Description
           </label>
-          <span id={`${id}-count`} aria-live="polite" hidden={!typed} className="text-xs text-muted-foreground tabular-nums">
+          <span id={`${id}-count`} aria-live="polite" hidden={!typed} className="text-xs text-text-muted tabular-nums">
             {description.length.toLocaleString('en-GB')} / {DESCRIPTION_LIMIT.toLocaleString('en-GB')} characters
           </span>
         </div>
@@ -110,29 +110,31 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
           value={description}
           maxLength={DESCRIPTION_LIMIT}
           rows={4}
+          placeholder="What is this drop for?"
           aria-describedby={typed ? `${id}-count` : undefined}
           onChange={(e) => {
             setDescription(e.target.value)
             setTyped(true)
           }}
-          className="mt-1 w-full"
+          className="w-full"
         />
       </div>
       {update.isError && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-label text-danger">
           {detailOf(update.error)}
         </p>
       )}
       {asking && canSave ? (
-        <div role="group" aria-label="Confirm the new address" className="space-y-2 rounded-card border border-warning-line bg-warning-soft p-3 text-label">
+        // A confirm callout: a soft amber fill, no border.
+        <div role="group" aria-label="Confirm the new address" className="grid gap-2 rounded-md bg-warning-soft px-3 py-2.5 text-label">
           <p>
             <b className="font-mono font-semibold">
               {drop.slug}.{instance.baseDomain}
             </b>{' '}
             stops working at once, and anyone can take that name. Links to it break.
           </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" size="sm" onClick={() => setAsking(false)}>
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <Button variant="secondary" size="sm" onClick={() => setAsking(false)}>
               Cancel
             </Button>
             <Button ref={confirm} type="submit" size="sm" loading={update.isPending}>
@@ -142,7 +144,7 @@ export default function DetailsForm({ drop, instance, onRenamed }: { drop: Drop;
         </div>
       ) : (
         <div className="flex justify-end">
-          <Button type="submit" variant="secondary" disabled={!canSave} loading={update.isPending}>
+          <Button type="submit" size="sm" disabled={!canSave} loading={update.isPending}>
             Save
           </Button>
         </div>

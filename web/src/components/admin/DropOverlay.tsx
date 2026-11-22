@@ -106,12 +106,12 @@ export default function DropOverlay({
           <span className="font-mono">{host}</span> will stop working within a minute, and the name becomes available to anyone. This cannot be undone.
         </Question>
         {del.isError && (
-          <p role="alert" className="mb-3 text-sm text-danger">
+          <p role="alert" className="mb-3 text-label text-danger">
             {detailOf(del.error)}
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2 max-[759px]:flex-col-reverse max-[759px]:items-stretch">
-          <Button ref={cancelRef} variant="outline" onClick={putAway}>
+          <Button ref={cancelRef} variant="secondary" onClick={putAway}>
             Cancel
           </Button>
           <Button variant="danger" loading={del.isPending} onClick={() => del.mutate(undefined, { onSuccess: () => onDeleted(drop.slug) })}>
@@ -121,16 +121,16 @@ export default function DropOverlay({
       </div>
     ) : (
       <div className="flex flex-wrap items-center gap-2 max-[759px]:flex-col max-[759px]:items-stretch">
-        <Button ref={deleteRef} variant="outline" className="text-danger" onClick={() => setMode('delete')}>
+        <Button ref={deleteRef} variant="secondary" className="text-danger" onClick={() => setMode('delete')}>
           <Trash2 aria-hidden="true" />
           Delete drop…
         </Button>
         <Slot name="admin.drop.actions" slug={drop.slug} fallbackFocus={fallbackFocus} />
         <span className="flex-1 max-[759px]:hidden" />
-        <Link to={`/drops/${encodeURIComponent(drop.slug)}`} className={buttonClass({ variant: 'outline' })}>
+        <Link to={`/drops/${encodeURIComponent(drop.slug)}`} className={buttonClass({ variant: 'secondary' })}>
           Open in the viewer
         </Link>
-        <a href={drop.url} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'outline' })}>
+        <a href={drop.url} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'secondary' })}>
           <ExternalLink aria-hidden="true" />
           Open website
         </a>
@@ -158,14 +158,14 @@ export default function DropOverlay({
                 <Avatar name={drop.owner.name} email={drop.owner.email} userId={drop.owner.id} size={20} />
                 {drop.owner.name || drop.owner.email}
               </Link>
-              <span className="block text-xs text-muted-foreground">{drop.owner.email}</span>
+              <span className="block text-xs text-text-muted">{drop.owner.email}</span>
             </Fact>
             <Fact term="Who can view">
               <WhoCanView visibility={drop.visibility} />
             </Fact>
             <Fact term="Expires">
               <ExpiryMark expiry={expiryOf(drop)} />
-              <span className="block text-xs text-muted-foreground">{keptWords(drop.retention)}</span>
+              <span className="block text-xs text-text-muted">{keptWords(drop.retention)}</span>
             </Fact>
             <Fact term="Storage">{drop.currentDeploy ? storage(drop.currentDeploy.totalBytes) : '0 MB'}</Fact>
           </Facts>
@@ -201,7 +201,7 @@ export default function DropOverlay({
             />
             </div>
           ) : (
-            <Button ref={transferRef} variant="outline" onClick={() => setMode('transfer')}>
+            <Button ref={transferRef} variant="secondary" onClick={() => setMode('transfer')}>
               <ArrowRightLeft aria-hidden="true" />
               Transfer…
             </Button>
@@ -220,7 +220,7 @@ export default function DropOverlay({
             >
               <RetentionSelector value={keep} onChange={setKeep} rules={instance.data.retention} idPrefix={`${ids}-ret`} />
               {update.isError && (
-                <p role="alert" className="text-sm text-danger">
+                <p role="alert" className="text-label text-danger">
                   {detailOf(update.error)}
                 </p>
               )}

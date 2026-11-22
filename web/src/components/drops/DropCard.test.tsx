@@ -36,14 +36,15 @@ test('is an article named by the address with one stretched link and separate bu
   expect(within(card).queryByText('You')).not.toBeInTheDocument()
 })
 
-// The owner sits in the footer before the time, and both give way to the actions on hover or focus.
-test('the owner is in the footer before the time, says You on yours, and hides with the time on hover', () => {
+// The foot ends with the visibility, the owner and the time, in that order, and all of them stay on hover.
+test('the owner is in the footer between the visibility and the time, and says You on yours', () => {
   const { unmount } = renderApp(<DropCard drop={lunch} me={me} page="home" onOpen={() => {}} />)
   const owner = within(screen.getByRole('article')).getByText('By You').parentElement!
   expect(owner).toHaveAttribute('title')
   expect(owner.querySelector('.sr-only')).toHaveTextContent('By You')
-  expect(owner).toHaveClass('group-hover/card:hidden', 'group-focus-within/card:hidden')
+  expect(owner).not.toHaveClass('group-hover/card:hidden')
   expect(owner.compareDocumentPosition(screen.getByRole('time')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.getByRole('img', { name: 'Restricted' }).compareDocumentPosition(owner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(screen.getByRole('article')).queryByRole('link', { name: /profile of/ })).not.toBeInTheDocument()
   unmount()
 })
@@ -95,7 +96,9 @@ test('the owner is a picture, read as You on yours and the first name on theirs,
   expect(time).toHaveAttribute('title')
 })
 
-test('hover actions are reachable by focus, and settings only on mine', async () => {
+// The menu at the picture's top right holds Copy address, Open in new tab and, for whoever may
+// change the drop, Settings. It waits for hover or focus, and stays while it is open.
+test('the actions menu is reachable by focus, and offers Settings only on mine', async () => {
   renderApp(
     <>
       <DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />
@@ -103,16 +106,25 @@ test('hover actions are reachable by focus, and settings only on mine', async ()
     </>,
   )
   const mine = screen.getByRole('article', { name: 'lunch.drop.example.com' })
-  expect(within(mine).getByRole('button', { name: 'Copy address' })).toBeInTheDocument()
-  expect(within(mine).getByRole('link', { name: 'Open in new tab' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
-  expect(within(mine).getByRole('button', { name: 'Settings for lunch' })).toBeInTheDocument()
-  const theirsCard = screen.getByRole('article', { name: 'report.drop.example.com' })
-  expect(within(theirsCard).queryByRole('button', { name: /Settings/ })).not.toBeInTheDocument()
-  await userEvent.tab()
-  expect(within(mine).getByRole('link', { name: 'lunch.drop.example.com' })).toHaveFocus()
+  const trigger = within(mine).getByRole('button', { name: 'Actions for lunch' })
+  expect(trigger.parentElement).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-focus-within/card:opacity-100', '[@media(hover:none)]:opacity-100')
+  await userEvent.click(trigger)
+  expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Open in new tab' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
+  expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument()
+  await userEvent.keyboard('{Escape}')
+  await userEvent.click(within(screen.getByRole('article', { name: 'report.drop.example.com' })).getByRole('button', { name: 'Actions for report' }))
+  expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Settings' })).not.toBeInTheDocument()
 })
 
-test('restricted shows its icon and public shows none', () => {
+test('Tab reaches the name first', async () => {
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
+  await userEvent.tab()
+  expect(within(screen.getByRole('article')).getByRole('link', { name: 'lunch.drop.example.com' })).toHaveFocus()
+})
+
+test('every card names who can view it: Organization, Restricted or Private, never Public', () => {
   renderApp(
     <>
       <DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />
@@ -122,7 +134,10 @@ test('restricted shows its icon and public shows none', () => {
   const mine = screen.getByRole('article', { name: 'lunch.drop.example.com' })
   expect(within(mine).getByRole('img', { name: 'Restricted' })).toBeInTheDocument()
   const theirsCard = screen.getByRole('article', { name: 'report.drop.example.com' })
+  expect(within(theirsCard).getByRole('img', { name: 'Organization' })).toBeInTheDocument()
   expect(within(theirsCard).queryByRole('img', { name: /Public|Restricted/ })).not.toBeInTheDocument()
+  // Hidden until the card is hovered or focused, always shown on touch.
+  expect(within(theirsCard).getByRole('img', { name: 'Organization' })).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-focus-within/card:opacity-100', '[@media(hover:none)]:opacity-100')
 })
 
 test('like and bookmark are pressed toggles that call the API', async () => {
@@ -133,12 +148,13 @@ test('like and bookmark are pressed toggles that call the API', async () => {
   expect(calls).toContain('DELETE /api/v1/drops/lunch/bookmark')
 })
 
-test('the comment count, the gear and the time badge open the viewer at the right place', async () => {
+test('the comment count, Settings and the time badge open the viewer at the right place', async () => {
   const onOpen = vi.fn()
   renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={onOpen} />)
   await userEvent.click(screen.getByRole('button', { name: '2 comments on lunch' }))
   expect(onOpen).toHaveBeenLastCalledWith('comments')
-  await userEvent.click(screen.getByRole('button', { name: 'Settings for lunch' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for lunch' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
   expect(onOpen).toHaveBeenLastCalledWith('settings')
   await userEvent.click(screen.getByRole('button', { name: '5 days left' }))
   expect(onOpen).toHaveBeenLastCalledWith('keep')
@@ -148,7 +164,8 @@ test('copy address writes the address and says so', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Copy address' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for lunch' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Copy address' }))
   expect(writeText).toHaveBeenCalledWith('https://lunch.drop.example.com')
   expect(await screen.findByRole('region', { name: 'Notifications' })).toHaveTextContent('Address copied')
 })
@@ -158,25 +175,6 @@ test('a restricted drop kept forever shows its Restricted icon and its update ti
   const card = screen.getByRole('article')
   expect(within(card).getByRole('img', { name: 'Restricted' })).toBeInTheDocument()
   expect(within(card).getByRole('time')).toBeInTheDocument()
-})
-
-// The suffix is display:none at rest, not transparent: an invisible suffix still takes its width,
-// and a name that fits on its own would end in an ellipsis for no reason the reader can see.
-test('the suffix takes no room until the card is hovered', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
-  const card = screen.getByRole('article', { name: 'lunch.drop.example.com' })
-  const suffix = within(card).getByText('.drop.example.com')
-  expect(suffix).toHaveClass('hidden')
-  expect(suffix).not.toHaveClass('opacity-0')
-})
-
-// The ellipsis a truncated name ends in is drawn in the link's own colour, so the link is muted and
-// only the slug inside it is the foreground: the dots match the suffix, not the name.
-test('a truncated name ends in dots the colour of the suffix', () => {
-  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
-  const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
-  expect(link).toHaveClass('text-muted-foreground')
-  expect(within(link).getByText('lunch')).toHaveClass('text-foreground')
 })
 
 test('a private drop shows the Private icon', () => {
@@ -205,18 +203,22 @@ test('the owner\'s full name and role are the picture\'s tooltip', () => {
   expect(within(screen.getByRole('article')).getByTitle('Bartholomew-Maximilian Berg · Editor')).toBeInTheDocument()
 })
 
-// A named drop shows its name under the picture. On hover or focus the name rolls up and away and
-// the address rolls in from below, on the same line; with reduced motion they swap without moving.
-test('a named drop shows its name, and its address rolls in on hover', () => {
+// Name and address are one line: the name at rest, the address on hover or keyboard focus on the
+// name, as a short cross-fade in the same grid cell, so the card keeps its height. With reduced
+// motion they swap without moving.
+test('a named drop shows its name, and its address fades in on the same line on hover or focus', () => {
   renderApp(<DropCard drop={drop('lunch', { name: 'Lunch votes' })} me={me} page="mine" onOpen={() => {}} />)
   const card = screen.getByRole('article', { name: 'Lunch votes' })
   const link = within(card).getByRole('link', { name: 'Lunch votes' })
-  const name = within(link).getByText('Lunch votes')
-  expect(name).toHaveClass('group-hover/card:-translate-y-full', 'group-focus-within/card:-translate-y-full', 'motion-reduce:transition-none')
+  const name = link.querySelector('[data-name]')!
+  expect(name).toHaveTextContent('Lunch votes')
+  expect(name).toHaveClass('col-start-1', 'row-start-1', 'group-hover/card:opacity-0', 'group-has-[.card-link:focus-visible]/card:opacity-0', 'motion-reduce:transition-none')
   const address = link.querySelector('[data-address]')!
   expect(address).toHaveAttribute('aria-hidden', 'true')
   expect(address).toHaveTextContent('lunch.drop.example.com')
-  expect(address).toHaveClass('translate-y-full', 'group-hover/card:translate-y-0', 'group-focus-within/card:translate-y-0', 'motion-reduce:transition-none')
+  expect(address).toHaveClass('col-start-1', 'row-start-1', 'opacity-0', 'group-hover/card:opacity-100', 'group-has-[.card-link:focus-visible]/card:opacity-100', 'motion-reduce:transition-none')
+  // Only the slug is the text colour; the rest of the address is muted.
+  expect(within(address as HTMLElement).getByText('lunch')).toHaveClass('text-text')
 })
 
 // The name is what the link is called; the address is its description, so a screen reader hears it
@@ -237,10 +239,24 @@ test('the picture carries no title, named or not', () => {
   expect(screen.getByRole('article').querySelector('.drop-picture')?.textContent).toBe('')
 })
 
-test('a drop with no name keeps its address as the name, with no rolling line', () => {
+// A drop with no name shows its slug in the name's place and is named by its whole address.
+test('a drop with no name shows its slug at rest and is named by its address', () => {
   renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
-  expect(link.querySelector('[data-address]')).toBeNull()
+  expect(link.querySelector('[data-name]')).toHaveTextContent(/^lunch$/)
+  expect(link.querySelector('[data-name]')).toHaveClass('font-mono')
+  expect(link.querySelector('[data-address]')).toHaveTextContent('lunch.drop.example.com')
+  expect(link).not.toHaveAttribute('aria-describedby')
+})
+
+// Days left is a pill at the picture's top left: amber under 7 days, red at 2 days or fewer.
+test('days left is amber under a week and red from two days', () => {
+  const five = renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
+  expect(screen.getByRole('button', { name: '5 days left' }).firstElementChild).toHaveClass('text-warning')
+  five.unmount()
+  renderApp(<DropCard drop={drop('y', { expiresAt: inHours(24 * 2 + 5) })} me={me} page="mine" onOpen={() => {}} />)
+  expect(screen.getByRole('button', { name: '2 days left' })).toHaveTextContent(/^2d$/)
+  expect(screen.getByRole('button', { name: '2 days left' }).firstElementChild).toHaveClass('text-danger')
 })
 
 test('while an upload can be cancelled, the picture shows the Cancel pill', () => {
@@ -308,17 +324,19 @@ test('an admin sees no unresolved count on a colleague\'s drop', () => {
 
 // The gear opens Settings, so it shows wherever the viewer's Settings tab does: the owner, an editor
 // and an admin, and nobody else.
-test('the settings gear shows for an editor and an admin on a colleague\'s drop, not for a viewer', () => {
-  renderApp(
-    <>
-      <DropCard drop={theirs('edited', { role: 'editor' })} me={me} page="shared" onOpen={() => {}} />
-      <DropCard drop={theirs('moderated')} me={{ ...me, admin: true }} page="home" onOpen={() => {}} />
-      <DropCard drop={theirs('viewed')} me={me} page="home" onOpen={() => {}} />
-    </>,
-  )
-  expect(screen.getByRole('button', { name: 'Settings for edited' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Settings for moderated' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'Settings for viewed' })).not.toBeInTheDocument()
+test('Settings shows in the menu for an editor and an admin on a colleague\'s drop, not for a viewer', async () => {
+  const cases: [Parameters<typeof DropCard>[0]['drop'], typeof me, boolean][] = [
+    [theirs('edited', { role: 'editor' }), me, true],
+    [theirs('moderated'), { ...me, admin: true }, true],
+    [theirs('viewed'), me, false],
+  ]
+  for (const [d, who, shown] of cases) {
+    const view = renderApp(<DropCard drop={d} me={who} page="home" onOpen={() => {}} />)
+    await userEvent.click(screen.getByRole('button', { name: `Actions for ${d.slug}` }))
+    await screen.findByRole('menuitem', { name: 'Copy address' })
+    expect(screen.queryByRole('menuitem', { name: 'Settings' }) !== null).toBe(shown)
+    view.unmount()
+  }
 })
 
 test('one open change request is named in the singular', () => {

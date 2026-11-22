@@ -1,15 +1,16 @@
 import { useState } from 'react'
 import { initialsOf } from '../../lib/people'
 import { cn } from './cn'
+import { hueOf } from './hue'
 
-const sizes = { 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 32: 'size-8 text-xs', 80: 'size-20 text-2xl', 96: 'size-24 text-[34px] max-sm:size-20 max-sm:text-[29px]' }
+const sizes = { 16: 'size-4 text-[7px]', 18: 'size-[18px] text-[8px]', 20: 'size-5 text-[9px]', 24: 'size-6 text-[10px]', 28: 'size-7 text-[11px]', 32: 'size-8 text-xs', 80: 'size-20 text-2xl', 96: 'size-24 text-[34px] max-sm:size-20 max-sm:text-[29px]' }
 
 /**
  * Avatar is a member's picture: the one the caller has (an uploaded picture wins over the identity
  * provider's, which is the caller's choice to make), else the avatar route for the member's id, which
  * answers 404 when nothing was uploaded and so falls back to initials, else initials. alt is empty on
  * purpose: the name is always beside the picture, and a picture that repeats it is one more thing for
- * a screen reader to read out. The initials are an illustration and may use the palette.
+ * a screen reader to read out. The initials sit on the member's own colour (hueOf).
  *
  * 96 is the profile's size, and it is 80 under 640px, where the profile stacks the picture above the
  * name.
@@ -22,7 +23,7 @@ export default function Avatar({ name, email, src, userId, size = 24, className 
     return <img src={url} alt="" onError={() => setBroken(url)} className={cn(box, 'object-cover')} />
   }
   return (
-    <span aria-hidden="true" className={cn(box, 'bg-teal-100 font-bold text-teal-900 dark:bg-teal-900 dark:text-teal-100')}>
+    <span aria-hidden="true" style={{ background: hueOf(email || name) }} className={cn(box, 'font-semibold text-white')}>
       {initialsOf(name, email)}
     </span>
   )

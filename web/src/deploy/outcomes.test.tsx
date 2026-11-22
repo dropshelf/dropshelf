@@ -71,7 +71,7 @@ async function choose() {
   )
   await screen.findByRole('heading', { level: 1 })
   await userEvent.upload(screen.getByTestId('folder-input'), new File(['<h1>'], 'index.html'))
-  return screen.findByRole('dialog', { name: 'Publish a folder' })
+  return screen.findByRole('dialog', { name: 'New drop' })
 }
 
 /** named fills the name in, so the upload has something the lookup can ask about. */
@@ -102,7 +102,7 @@ test('a refused name stays in the dialog with the server sentence under the fiel
   const dialog = await choose()
   await named(dialog, 'lunch')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-  const again = await screen.findByRole('dialog', { name: 'Publish a folder' })
+  const again = await screen.findByRole('dialog', { name: 'New drop' })
   expect(await within(again).findByRole('alert')).toHaveTextContent('Another live drop uses this name.')
   expect(within(again).getByRole('textbox', { name: 'Address' })).toHaveValue('lunch')
   expect(again).toHaveTextContent('1 file')
@@ -112,7 +112,7 @@ test('a refused name stays in the dialog with the server sentence under the fiel
   Object.defineProperty(team, 'webkitRelativePath', { value: 'team-page/index.html' })
   // The input sits behind the modal; the dialog's Choose another folder is what opens it.
   await userEvent.setup({ pointerEventsCheck: 0 }).upload(screen.getByTestId('folder-input'), team)
-  const fresh = await screen.findByRole('dialog', { name: 'Publish a folder' })
+  const fresh = await screen.findByRole('dialog', { name: 'New drop' })
   await waitFor(() => expect(within(fresh).getByRole('textbox', { name: 'Address' })).toHaveValue('team-page'))
   expect(within(fresh).queryByText('Another live drop uses this name.')).not.toBeInTheDocument()
 })
@@ -133,7 +133,7 @@ test('an upload with no answer and no drop shows Not confirmed on the placeholde
   // Try again reopens the dialog with the same files and the name it asked for, which is the whole
   // of why a second attempt is safe.
   await userEvent.click(within(outcome).getByRole('button', { name: /try again/i }))
-  const back = await screen.findByRole('dialog', { name: 'Publish a folder' })
+  const back = await screen.findByRole('dialog', { name: 'New drop' })
   expect(within(back).getByRole('textbox', { name: 'Address' })).toHaveValue('lunch')
   expect(back).toHaveTextContent('1 file')
   expect(upload).toHaveBeenCalledTimes(1)

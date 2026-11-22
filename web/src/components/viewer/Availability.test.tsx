@@ -34,8 +34,9 @@ const group = () => screen.getByRole('radiogroup', { name: 'Stays online' })
 test('the heading shows the drop’s real end, and the notes are gone', () => {
   server()
   renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
-  expect(screen.getByText(`Until ${endDay(end)}`)).toBeInTheDocument()
-  expect(within(group()).getByRole('radio', { name: '1 month' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === `Until ${endDay(end)}`)).toBeInTheDocument()
+  expect(screen.queryByText(/goes offline after|until someone deletes it/i)).not.toBeInTheDocument()
+  expect(within(group()).getByRole('radio', { name: '30 days' })).toHaveAttribute('aria-checked', 'true')
   expect(screen.queryByText(/Counted from today/)).not.toBeInTheDocument()
   expect(screen.queryByText(/Stays online until you delete it/)).not.toBeInTheDocument()
 })
@@ -43,12 +44,12 @@ test('the heading shows the drop’s real end, and the notes are gone', () => {
 test('a preset is sent at once; Custom sends nothing until Set, then closes and stays chosen', async () => {
   const calls = server()
   renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
-  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  await userEvent.click(within(group()).getByRole('radio', { name: '7 days' }))
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '7d' } }))
 
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   expect(within(group()).getByRole('radio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true')
-  const date = screen.getByLabelText('Online until')
+  const date = screen.getByLabelText('Last day online')
   // The date takes the row's spare room, and no line repeats the longest end: the field's max holds it.
   expect(date).toHaveClass('flex-1')
   expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
@@ -63,23 +64,23 @@ test('a preset is sent at once; Custom sends nothing until Set, then closes and 
 test('a refused choice snaps back to the drop’s own and says why', async () => {
   server(403)
   renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
-  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  await userEvent.click(within(group()).getByRole('radio', { name: '7 days' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Only the owner or an admin can shorten it.')
-  await waitFor(() => expect(within(group()).getByRole('radio', { name: '1 month' })).toHaveAttribute('aria-checked', 'true'))
-  expect(within(group()).getByRole('radio', { name: '1 week' })).toHaveAttribute('aria-checked', 'false')
+  await waitFor(() => expect(within(group()).getByRole('radio', { name: '30 days' })).toHaveAttribute('aria-checked', 'true'))
+  expect(within(group()).getByRole('radio', { name: '7 days' })).toHaveAttribute('aria-checked', 'false')
 })
 
 test('an editor sees the choices that end sooner dimmed, and sending them is not offered', async () => {
   const calls = server()
   renderApp(<Availability drop={{ ...drop, role: 'editor' }} rules={rules} owner={false} headingId="h" />)
-  // 20 days are left: 1 day and 1 week end sooner, 1 month and Forever later.
-  expect(within(group()).queryByRole('radio', { name: '3 months' })).not.toBeInTheDocument()
-  for (const name of ['1 day', '1 week']) expect(within(group()).getByRole('radio', { name })).toHaveAttribute('aria-disabled', 'true')
-  for (const name of ['1 month', 'Forever']) expect(within(group()).getByRole('radio', { name })).not.toHaveAttribute('aria-disabled')
-  await userEvent.click(within(group()).getByRole('radio', { name: '1 week' }))
+  // 20 days are left: 1 day and 7 days end sooner, 30 days and Forever later.
+  expect(within(group()).queryByRole('radio', { name: '90 days' })).not.toBeInTheDocument()
+  for (const name of ['1 day', '7 days']) expect(within(group()).getByRole('radio', { name })).toHaveAttribute('aria-disabled', 'true')
+  for (const name of ['30 days', 'Forever']) expect(within(group()).getByRole('radio', { name })).not.toHaveAttribute('aria-disabled')
+  await userEvent.click(within(group()).getByRole('radio', { name: '7 days' }))
   expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
-  expect(screen.getByLabelText('Online until')).toHaveAttribute('min', isoDay(end))
+  expect(screen.getByLabelText('Last day online')).toHaveAttribute('min', isoDay(end))
   // An editor is told only who can end it sooner.
   expect(screen.getByText('Only the owner or an admin can make it end sooner.')).toBeInTheDocument()
   expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
@@ -88,7 +89,7 @@ test('an editor sees the choices that end sooner dimmed, and sending them is not
 test('the arrow keys move the choice and skip the dimmed ones', async () => {
   const calls = server()
   renderApp(<Availability drop={{ ...drop, role: 'editor' }} rules={rules} owner={false} headingId="h" />)
-  within(group()).getByRole('radio', { name: '1 month' }).focus()
+  within(group()).getByRole('radio', { name: '30 days' }).focus()
   await userEvent.keyboard('{ArrowRight}')
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: 'forever' } }))
   expect(within(group()).getByRole('radio', { name: 'Forever' })).toHaveFocus()
@@ -102,8 +103,8 @@ test('an editor’s first day is the one that reaches the current end, counted i
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   const today = new Date()
   const first = isoDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 21))
-  expect(screen.getByLabelText('Online until')).toHaveAttribute('min', first)
-  expect(screen.getByLabelText('Online until')).toHaveValue(first)
+  expect(screen.getByLabelText('Last day online')).toHaveAttribute('min', first)
+  expect(screen.getByLabelText('Last day online')).toHaveValue(first)
   expect(screen.getByRole('button', { name: 'Set' })).toBeEnabled()
 })
 
@@ -128,7 +129,7 @@ test('with nothing checked the first choice that can be made is still a tab stop
 test('arrowing across several choices sends only the one the keys rest on', async () => {
   const calls = server()
   renderApp(<Availability drop={drop} rules={rules} owner headingId="h" />)
-  within(group()).getByRole('radio', { name: '1 month' }).focus()
+  within(group()).getByRole('radio', { name: '30 days' }).focus()
   await userEvent.keyboard('{ArrowLeft}{ArrowLeft}')
   expect(within(group()).getByRole('radio', { name: '1 day' })).toHaveAttribute('aria-checked', 'true')
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '1d' } }))

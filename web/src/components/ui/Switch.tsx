@@ -8,13 +8,13 @@ import { cn } from './cn'
  */
 export default function Switch({ label, className = '', ...rest }: RS.SwitchProps & { label: string }) {
   return (
-    <label className={cn('inline-flex items-center gap-2 text-sm', className)}>
+    <label className={cn('inline-flex items-center gap-2 text-label', className)}>
       <RS.Root
         aria-label={label}
         {...rest}
-        className="h-5 w-9 shrink-0 rounded-full border border-input bg-muted transition-colors duration-[120ms] focus-ring data-[state=checked]:border-primary data-[state=checked]:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
+        className="h-[18px] w-8 shrink-0 rounded-full bg-line-strong p-0.5 transition-colors duration-[120ms] focus-ring data-[state=checked]:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
       >
-        <RS.Thumb className="block size-4 translate-x-px rounded-full bg-card shadow-sm transition-transform duration-[120ms] data-[state=checked]:translate-x-4 data-[state=checked]:bg-primary-foreground" />
+        <RS.Thumb className="block size-3.5 rounded-full bg-white shadow-e1 transition-transform duration-200 ease-[cubic-bezier(.2,.8,.2,1)] data-[state=checked]:translate-x-3.5" />
       </RS.Root>
       {label}
     </label>

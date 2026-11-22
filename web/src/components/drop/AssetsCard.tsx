@@ -6,6 +6,7 @@ import type { Drop, DropAsset } from '../../api/types'
 import { relative } from '../../lib/expiry'
 import { formatBytes as bytes } from '../../lib/format'
 import Button from '../ui/Button'
+import { buttonClass } from '../ui/buttonClass'
 import Dialog from '../ui/Dialog'
 
 /** Uploader names the member who uploaded an asset, falling back to the id while the profile loads. */
@@ -32,8 +33,8 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
   // Where focus goes when the deleted row's button is gone.
   const list = useRef<HTMLUListElement>(null)
 
-  if (assets.isPending) return <p role="status" className="text-sm text-muted-foreground">Loading assets</p>
-  if (assets.isError) return <p role="alert" className="text-sm text-danger">The drop's assets could not be loaded. {detailOf(assets.error)}</p>
+  if (assets.isPending) return <p role="status" className="text-label text-text-muted">Loading assets</p>
+  if (assets.isError) return <p role="alert" className="text-label text-danger">The drop's assets could not be loaded. {detailOf(assets.error)}</p>
   const pages = assets.data.pages
   const items = pages.flatMap((p) => p.items)
   const usage = pages[0].usage
@@ -41,21 +42,21 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
   const now = new Date()
   return (
     <div>
-      <div role="progressbar" aria-label="Assets storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes} className="mt-0.5 mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-card">
-        <div className="h-full bg-emph" style={{ width: `${Math.min(100, usage.maxBytes > 0 ? (usage.usedBytes / usage.maxBytes) * 100 : 0)}%` }} />
+      <div role="progressbar" aria-label="Assets storage used" aria-valuemin={0} aria-valuemax={usage.maxBytes} aria-valuenow={usage.usedBytes} className="mt-1 mb-1.5 h-1.5 w-full overflow-hidden rounded-full bg-sunken shadow-[inset_0_0_0_1px_var(--line)]">
+        <div className="h-full rounded-full bg-accent" style={{ width: `${Math.min(100, usage.maxBytes > 0 ? (usage.usedBytes / usage.maxBytes) * 100 : 0)}%` }} />
       </div>
-      <p className="mb-1 text-xs text-muted-foreground">An asset is at most {bytes(usage.maxFileBytes)}.</p>
+      <p className="mb-1 text-xs text-text-muted">An asset is at most {bytes(usage.maxFileBytes)}.</p>
       {items.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          No assets yet. A page uploads one with <code>dropshelf.assets.upload(file)</code>.
+        <p className="text-xs text-text-muted">
+          No assets yet. A page uploads one with <code className="font-mono">dropshelf.assets.upload(file)</code>.
         </p>
       ) : (
-        <ul ref={list} tabIndex={-1} aria-label="Uploaded assets" className="outline-none">
+        <ul ref={list} tabIndex={-1} aria-label="Uploaded assets" className="outline-none [&>li+li]:shadow-[0_-1px_0_var(--line)]">
           {shown.map((f) => (
-            <li key={f.id} aria-label={f.name} className="flex min-h-10 items-center gap-2.5 border-t py-1.5 first:border-t-0">
+            <li key={f.id} aria-label={f.name} className="flex min-h-8 items-center gap-1 py-1">
               <span className="min-w-0 flex-1">
-                <b className="block truncate text-label font-semibold">{f.name}</b>
-                <span className="block truncate text-xs text-muted-foreground">
+                <b className="block truncate font-mono text-xs font-medium text-text">{f.name}</b>
+                <span className="block truncate text-xs text-text-muted">
                   {bytes(f.size)} · <Uploader id={f.createdBy} /> · {relative(now, new Date(f.createdAt))}
                 </span>
               </span>
@@ -65,11 +66,11 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
                 rel="noreferrer"
                 aria-label={`Open ${f.name}`}
                 title="Open"
-                className="grid size-7 shrink-0 place-items-center rounded-md border border-input bg-card hover:border-input-hover hover:bg-subtle focus-ring"
+                className={buttonClass({ variant: 'ghost', size: 'icon-sm' })}
               >
-                <ExternalLink aria-hidden="true" className="size-3.5" />
+                <ExternalLink aria-hidden="true" />
               </a>
-              <Button variant="outline" size="sm" aria-label={`Delete ${f.name}`} title="Delete" className="w-7 px-0" onClick={() => { del.reset(); setDeleting(f) }}>
+              <Button variant="ghost" size="icon-sm" aria-label={`Delete ${f.name}`} title="Delete" onClick={() => { del.reset(); setDeleting(f) }}>
                 <Trash2 aria-hidden="true" />
               </Button>
             </li>
@@ -77,20 +78,20 @@ export default function AssetsCard({ drop }: { drop: Drop }) {
         </ul>
       )}
       {items.length > FIRST && (
-        <button type="button" onClick={() => setAll(!all)} className="mt-2 text-xs font-semibold text-brand underline-offset-2 hover:underline focus-ring">
+        <button type="button" onClick={() => setAll(!all)} className="mt-2 cursor-pointer rounded-sm text-xs font-medium text-accent-text underline-offset-2 hover:underline focus-ring">
           {all ? 'Show fewer' : `Show all ${assets.hasNextPage ? `${items.length}+` : items.length} assets`}
         </button>
       )}
       {(all || items.length <= FIRST) && assets.hasNextPage && (
-        <Button variant="outline" size="sm" className="mt-2 ml-2" onClick={() => void assets.fetchNextPage()} loading={assets.isFetchingNextPage}>Load more</Button>
+        <Button variant="secondary" size="sm" className="mt-2 ml-2" onClick={() => void assets.fetchNextPage()} loading={assets.isFetchingNextPage}>Load more</Button>
       )}
-      {del.isError && !deleting && <p role="alert" className="mt-2 text-sm text-danger">{detailOf(del.error)}</p>}
+      {del.isError && !deleting && <p role="alert" className="mt-2 text-label text-danger">{detailOf(del.error)}</p>}
       {deleting && (
         <Dialog title={`Delete ${deleting.name}`} open onOpenChange={(o) => { if (!o) setDeleting(null) }} fallbackFocus={list}>
           <p>This deletes {deleting.name} ({bytes(deleting.size)}) from the drop. Pages that show it will find it gone. There is no undo.</p>
           {del.isError && <p role="alert" className="text-danger">{detailOf(del.error)}</p>}
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setDeleting(null)}>Cancel</Button>
+            <Button variant="secondary" onClick={() => setDeleting(null)}>Cancel</Button>
             <Button variant="danger" onClick={() => del.mutate(deleting.id, { onSuccess: () => setDeleting(null), onError: () => setDeleting(null) })} loading={del.isPending}>Delete</Button>
           </div>
         </Dialog>

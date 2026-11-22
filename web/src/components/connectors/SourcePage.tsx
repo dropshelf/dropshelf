@@ -1,4 +1,4 @@
-import { ArrowLeft, RefreshCw, Trash2 } from 'lucide-react'
+import { ArrowLeft, Ban, RefreshCw, Trash2 } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
@@ -10,7 +10,7 @@ import { Notice } from '../admin/bits'
 import Button from '../ui/Button'
 import Dialog from '../ui/Dialog'
 import * as Tabs from '../ui/Tabs'
-import { KindTile, LoadFailed, SkeletonRows } from './bits'
+import { KindTile, LoadFailed, SkeletonRows, backLink } from './bits'
 import DatabaseEditor from './DatabaseForm'
 import GrantsTab from './GrantsTab'
 import { impactSentence } from './impact'
@@ -26,8 +26,6 @@ function tabsOf(source: ConnectorSource): string[] {
   return mcpConfigOf(source).auth === 'none' ? ['tools', 'queries', 'connection'] : ['tools', 'members', 'queries', 'connection']
 }
 
-const back = 'inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-ring'
-
 /**
  * SourcePage is one source as a page, at /admin/connectors/sources/{name}/{tab}: a way back to
  * Sources, the kind's icon and word, the name, where it points, its two actions and the tabs of its
@@ -41,13 +39,13 @@ export default function SourcePage({ name, tab }: { name: string; tab?: string }
   if (source) return <Opened key={source.id} source={source} tab={tab} all={sources.data ?? []} />
   return (
     <div className="space-y-4">
-      <Link to="/admin/connectors" className={back}>
-        <ArrowLeft className="size-4" aria-hidden="true" />
+      <Link to="/admin/connectors" className={backLink}>
+        <ArrowLeft aria-hidden="true" />
         Sources
       </Link>
       {sources.isPending && <SkeletonRows label="Loading the source" rows={3} />}
       {sources.isError && <LoadFailed what="The source could not be loaded." detail={detailOf(sources.error)} onRetry={() => void sources.refetch()} />}
-      {sources.data && <p>That source is no longer here.</p>}
+      {sources.data && <p className="text-sm">That source is no longer here.</p>}
     </div>
   )
 }
@@ -98,29 +96,29 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
     <div className="space-y-4">
       <Link
         to="/admin/connectors"
-        className={back}
+        className={backLink}
         onClick={(e) => {
           if (!dirty) return
           e.preventDefault()
           setLeaving(true)
         }}
       >
-        <ArrowLeft className="size-4" aria-hidden="true" />
+        <ArrowLeft aria-hidden="true" />
         Sources
       </Link>
-      <div className="flex flex-wrap items-start gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <KindTile kind={source.kind} size="lg" />
         <div className="min-w-0 flex-1 basis-60">
-          <p className="text-xs text-muted-foreground">{kindWord(source.kind)}</p>
-          <h3 className="font-mono text-xl leading-7 font-semibold break-all">{source.name}</h3>
-          <p className="text-sm break-all text-muted-foreground">{`${mcp ? signInWord(mcpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>
+          <p className="text-xs text-text-muted">{kindWord(source.kind)}</p>
+          <h3 className="font-mono text-xl leading-7 font-semibold tracking-[-0.01em] break-all">{source.name}</h3>
+          <p className="text-label break-all text-text-muted">{`${mcp ? signInWord(mcpConfigOf(source).auth) : driverName(source.driver)} · ${pointsTo(source.driver, configOf(source))}`}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" aria-label={`Check the queries on ${source.name} again`} loading={recheck.isPending} onClick={checkAgain}>
+          <Button variant="secondary" aria-label={`Check the queries on ${source.name} again`} loading={recheck.isPending} onClick={checkAgain}>
             <RefreshCw aria-hidden="true" />
             Check again
           </Button>
-          <Button variant="outline" className="text-danger" onClick={() => setDeleting(true)}>
+          <Button variant="danger" onClick={() => setDeleting(true)}>
             <Trash2 aria-hidden="true" />
             Delete source…
           </Button>
@@ -128,14 +126,14 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
       </div>
       <Notice text={said.text} alert={said.alert} />
       <Tabs.Root value={current} onValueChange={(v) => navigate(sourcePath(source.name, v))}>
-        <Tabs.List aria-label={source.name} className="flex-wrap px-0">
+        <Tabs.List aria-label={source.name}>
           {tabs.map((t) => (
             <Tabs.Trigger key={t} value={t} className="shrink-0">
               {words[t]}
             </Tabs.Trigger>
           ))}
         </Tabs.List>
-        <Tabs.Content value={current} className="pt-4 outline-none">
+        <Tabs.Content value={current} className="pt-5 outline-none">
           {current === 'grants' && <GrantsTab fixed={source.name} />}
           {current === 'queries' && <QueriesTab fixed={source.name} />}
           {current === 'members' && <MembersTab source={source} />}
@@ -164,7 +162,7 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
           description={`Changes to ${listWords(unsaved)} are not saved.`}
           footer={
             <>
-              <Button variant="outline" onClick={() => navigate('/admin/connectors')}>
+              <Button variant="secondary" onClick={() => navigate('/admin/connectors')}>
                 Leave without saving
               </Button>
               <Button onClick={() => setLeaving(false)}>Keep editing</Button>
@@ -200,10 +198,11 @@ function DeleteSource({ source, all, onClose }: { source: ConnectorSource; all: 
       <Dialog
         open
         onOpenChange={(o) => !o && onClose()}
+        icon={<Ban aria-hidden="true" />}
         title={`${source.name} is still in use`}
         description="Kept versions of these drops read it. Delete those versions or drops first."
         footer={
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
         }
@@ -213,7 +212,7 @@ function DeleteSource({ source, all, onClose }: { source: ConnectorSource; all: 
             {slugs.slice(0, 8).map((d) => (
               <li key={d}>{d}</li>
             ))}
-            {slugs.length > 8 && <li className="font-sans text-muted-foreground">and {slugs.length - 8} more</li>}
+            {slugs.length > 8 && <li className="font-sans text-text-muted">and {slugs.length - 8} more</li>}
           </ul>
         )}
       </Dialog>
@@ -223,11 +222,12 @@ function DeleteSource({ source, all, onClose }: { source: ConnectorSource; all: 
     <Dialog
       open
       onOpenChange={(o) => !o && onClose()}
+      icon={<Trash2 aria-hidden="true" />}
       title={`Delete ${source.name}?`}
       description={source.kind === 'mcp' ? "Every member's connection to it goes too. This cannot be undone." : 'Its credential and grants go with it. This cannot be undone.'}
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button variant="danger" loading={remove.isPending} onClick={() => remove.mutate(source.id, { onSuccess: () => navigate('/admin/connectors', { state: { deleted: source.name, next } }) })}>

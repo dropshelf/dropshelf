@@ -60,7 +60,7 @@ test('a resolved comment folds to one line, opens on a click and folds again', a
   renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(screen.getByText('Resolved by Arman')).toBeInTheDocument()
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
-  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Kari/ }))
+  await userEvent.click(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Resolved by Arman · Can March/ }))
   expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: /^Fold / }))
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
@@ -73,14 +73,14 @@ test('the owner reopens a resolved comment with the same check', async () => {
   await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/drops/sales/comments/C1/resolved', method: 'DELETE' }))
 })
 
-test('a reader who may not resolve sees no check on an open comment and a plain mark on a resolved one', () => {
+test('a reader who may not resolve sees no check on an open comment and no Reopen on a resolved one', () => {
   server()
   const { unmount } = renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
   expect(screen.queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument()
   unmount()
   renderApp(<CommentCard comment={resolved} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
   expect(screen.queryByRole('button', { name: /Reopen/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('img', { name: 'Resolved' })).toBeInTheDocument()
+  expect(screen.getByText('Resolved by Arman')).toBeInTheDocument()
 })
 
 test('a reply written through an agent says which one', () => {
@@ -124,7 +124,7 @@ test('a comment opened from a notification folds when it is resolved', () => {
   const { rerender } = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
   expect(screen.getByText('Fixed in v6.')).toBeInTheDocument()
   rerender(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
-  expect(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Kari/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Open resolved comment: #[0-9]+ Resolved by Arman · Can March/ })).toBeInTheDocument()
   expect(screen.queryByText('Fixed in v6.')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).toBeInTheDocument()
 })
@@ -166,66 +166,75 @@ test('a pin that cannot be shown here is a plain mark, with no gone line', () =>
 test('a folded resolved comment keeps its number, with a grey pin when it has one', () => {
   server()
   renderApp(<CommentCard comment={{ ...resolved, anchor, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} pin={{ number: 3, gone: false, onShow: noop }} />)
-  expect(screen.getByRole('button', { name: /^Open resolved comment: #3 Kari/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Open resolved comment: #3 Resolved by Arman/ })).toBeInTheDocument()
   expect(screen.queryAllByText(/^#?3$/)).toHaveLength(1)
 })
 
-// Only a change request is work (design 2026-10-24 section 15): it carries a tag and the check, and a
-// comment has neither, not even for the drop's owner.
-test('a change request shows its tag and the check, and a comment has neither', () => {
+// Only a change request is work (design 2026-10-24 section 15): it carries the pill and the check, and
+// a comment has neither, not even for the drop's owner. The pill is amber "Change request" while open
+// and green "Resolved" once done.
+test('a change request shows its pill and the check, and a comment has neither', () => {
   server()
   const view = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
-  expect(screen.getByText('Change request')).toBeInTheDocument()
+  expect(screen.getByText('Change request')).toHaveClass('text-warning')
   expect(screen.getByRole('button', { name: "Resolve Kari's comment" })).toBeInTheDocument()
   view.unmount()
-  renderApp(<CommentCard comment={{ ...open, changeRequest: false }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  const again = renderApp(<CommentCard comment={{ ...open, changeRequest: false }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(screen.queryByText('Change request')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Resolve/ })).not.toBeInTheDocument()
+  again.unmount()
+  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={true} onReply={noop} />)
+  expect(screen.getByText('Resolved', { exact: false, selector: 'span.text-success' })).toHaveTextContent('Resolved by Arman')
 })
 
-// Variation A: the action icons hide until the card is hovered or holds the focus (opacity, so they
-// keep their place and stay in the tab order); only a resolved check stays in sight. The time is
-// compact on screen and in words for a screen reader.
-test('the action icons hide until hover or focus, except a resolved check', () => {
+// The header: the number first, then a 16px avatar, the short name and the time; a reply has no number.
+test('the header shows the number, a 16px avatar and the short name', () => {
   server()
-  const view = renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
-  const hidesAtRest = (name: string | RegExp) => expect(screen.getByRole('button', { name })).toHaveClass('opacity-0', 'group-hover/cm:opacity-100', 'group-focus-within/cm:opacity-100')
-  hidesAtRest('Reply to Kari')
-  hidesAtRest("Resolve Kari's comment")
-  hidesAtRest("Add a reaction to Kari's comment")
-  // A reply's icons show with that reply, not the whole card.
-  const hidesWithReply = (name: string) => expect(screen.getByRole('button', { name })).toHaveClass('opacity-0', 'group-hover/rp:opacity-100', 'group-focus-within/rp:opacity-100')
-  hidesWithReply('Delete comment by arman@example.com')
-  hidesWithReply("Add a reaction to Arman's reply")
-  expect(screen.getAllByText('now', { selector: 'span[aria-hidden="true"]' }).length).toBeGreaterThan(0)
-  expect(screen.getAllByText('just now', { selector: '.sr-only' }).length).toBeGreaterThan(0)
-  view.unmount()
-  renderApp(<CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
-  expect(screen.getByRole('button', { name: "Reopen Kari's comment" })).not.toHaveClass('opacity-0')
+  const c: Comment = { ...open, author: { id: 'K', email: 'kari@example.com', name: 'Kari Berg Nordmann' } }
+  renderApp(<CommentCard comment={c} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
+  const name = screen.getByText('Kari N.')
+  const row = name.parentElement!
+  expect(row.firstElementChild).toHaveTextContent('#4')
+  expect(row.querySelector('.size-4.rounded-full')).not.toBeNull()
 })
 
-// Reactions (design 2026-11-09, variation B): React leads the icon group, then a 1px divider, then the
-// other icons; on a reply it is React, the divider and Delete, or React alone when there is no Delete.
-const actionsAfter = (button: HTMLElement) => {
-  const row = button.closest('[data-actions]') as HTMLElement
-  return [...row.querySelectorAll('button, [data-divider]')].map((el) => (el.hasAttribute('data-divider') ? '|' : el.getAttribute('aria-label')))
-}
-
-test('React leads the icons, then the divider, on a comment and on a reply you may delete', () => {
+// The actions float in a bar at the right end of the item's own header row (opacity, so they keep
+// their place and stay in the tab order), shown while that item is hovered or focused, and always on
+// touch. A reply's bar shows with that reply, not the whole card. The time is compact on screen and in
+// words for a screen reader.
+const barOf = (button: HTMLElement) => button.closest('[data-actions]') as HTMLElement
+test('the actions float in a bar on the header row, shown on hover or focus', () => {
   server()
   renderApp(<CommentCard comment={open} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
-  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Kari's comment" }))).toEqual([
-    "Add a reaction to Kari's comment", '|', 'Reply to Kari', "Resolve Kari's comment",
+  const main = barOf(screen.getByRole('button', { name: 'Reply to Kari' }))
+  expect(main).toHaveAccessibleName('Comment actions')
+  expect(main).toHaveClass('absolute', 'opacity-0', 'group-hover/main:opacity-100', 'group-focus-within/main:opacity-100', '[@media(hover:none)]:opacity-100')
+  // It sits in the same row as the author.
+  expect(main.closest('.flex.min-w-0')).toContainElement(screen.getAllByText('Kari')[0])
+  const reply = barOf(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))
+  expect(reply).toHaveAccessibleName('Reply actions')
+  expect(reply).toHaveClass('opacity-0', 'group-hover/rp:opacity-100', 'group-focus-within/rp:opacity-100')
+  expect(screen.getAllByText('· now', { selector: 'span[aria-hidden="true"]' }).length).toBeGreaterThan(0)
+  expect(screen.getAllByText('just now', { selector: '.sr-only' }).length).toBeGreaterThan(0)
+})
+
+const actionsIn = (button: HTMLElement) => [...barOf(button).querySelectorAll('button')].map((el) => el.getAttribute('aria-label'))
+
+test('a comment bar is React, Reply, Delete, Resolve; a reply bar is React, Reply and Delete on your own', () => {
+  server()
+  renderApp(<CommentCard comment={{ ...open, author: { id: 'A', email: 'arman@example.com', name: 'Arman' } }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  expect(actionsIn(screen.getByRole('button', { name: "Add a reaction to Arman's comment" }))).toEqual([
+    "Add a reaction to Arman's comment", 'Reply to Arman', 'Delete comment by arman@example.com', "Resolve Arman's comment",
   ])
-  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual([
-    "Add a reaction to Arman's reply", '|', 'Delete comment by arman@example.com',
+  expect(actionsIn(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual([
+    "Add a reaction to Arman's reply", 'Reply to Arman', 'Delete comment by arman@example.com',
   ])
 })
 
-test('a reply you may not delete has React alone, with no divider', () => {
+test('a reply you may not delete has React and Reply', () => {
   server()
   renderApp(<CommentCard comment={open} drop={drop(null)} me={vic} highlight={false} onReply={noop} />)
-  expect(actionsAfter(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual(["Add a reaction to Arman's reply"])
+  expect(actionsIn(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual(["Add a reaction to Arman's reply", 'Reply to Arman'])
 })
 
 test('React opens the picker, stays pressed while it is open, and Esc gives the focus back', async () => {
@@ -272,19 +281,20 @@ test('the reactions show on the card and on a reply; a folded comment shows none
   expect(screen.queryByRole('button', { name: /^Add a reaction/ })).not.toBeInTheDocument()
 })
 
-// Design 1.33.0: comment cards are the panel's muted grey with no border, open or folded.
-test('comment cards are muted with no border, open and folded', () => {
+// The thread is flat: no card fill and no border, a hairline between comments, open or folded; a
+// highlighted comment takes the soft teal fill.
+test('comments are flat rows with a hairline between them, open and folded', () => {
   server()
   const { container } = renderApp(
-    <>
+    <ul>
       <CommentCard comment={open} drop={drop(null)} me={kari} highlight={false} onReply={noop} />
       <CommentCard comment={resolved} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />
-    </>,
+    </ul>,
   )
   const cards = container.querySelectorAll('[data-comment-id]')
   expect(cards).toHaveLength(2)
   for (const card of cards) {
-    expect(card).toHaveClass('bg-muted')
-    expect(card.className).not.toMatch(/(^|\s)border(\s|$)|border-dashed/)
+    expect(card).toHaveClass('[li+&]:shadow-[0_-1px_0_var(--line)]', 'data-[highlight=true]:bg-accent-soft')
+    expect(card.className).not.toMatch(/(^|\s)(bg-muted|border)(\s|$)/)
   }
 })

@@ -171,7 +171,7 @@ func TestTheSignInCallbackPageWearsTheDashboardTheme(t *testing.T) {
 		return res.Body.Close()
 	}
 	require.Equal(t, ExitOK, e.run("login", s.URL), e.err.String())
-	require.Contains(t, page, "--primary: #115E59")
+	require.Contains(t, page, "--accent: #0F766E")
 	require.Contains(t, page, "@media (prefers-color-scheme: dark)")
 	require.Contains(t, page, `fill="var(--logo-tile)"`)
 	require.Contains(t, page, `<div class="card">`)

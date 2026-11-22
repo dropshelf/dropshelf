@@ -8,16 +8,24 @@ export const disableConsequences = 'They are signed out of the dashboard and of 
 
 /**
  * barShell is the selection bar itself, the drop list's (components/drops/SelectionBar) and every
- * admin table's: it sticks 16px above the bottom, inverse, centred and as wide as its buttons.
+ * admin table's: v2's .selbar, inverse, on the e3 shadow, sticking 16px above the bottom, centred and
+ * as wide as its buttons.
  */
-export const barShell = 'sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-1 rounded-card bg-inverse px-3 py-2 text-inverse-foreground shadow-lg'
+export const barShell =
+  'sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-card bg-inverse py-1.5 pr-1.5 pl-3.5 text-label font-medium text-inverse-foreground shadow-e3 animate-in fade-in zoom-in-[.98] duration-[220ms] motion-reduce:animate-none'
 
 /**
- * barAction is a button in the selection bar, the drop list's and every admin table's: inverse text
- * on the inverse bar, a 16px icon, the inverse accent for the focus ring.
+ * barAction is a button in the selection bar, the drop list's and every admin table's: a 28px
+ * button with no fill on the inverse bar, a light fill on hover, the inverse accent for the focus ring.
  */
 export const barAction =
-  'inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-sm font-semibold text-inverse-foreground hover:bg-inverse-foreground/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-inverse-accent disabled:opacity-50 [&>svg]:size-4'
+  'inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-label font-medium text-inverse-foreground transition-colors duration-[120ms] hover:bg-inverse-foreground/[.12] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-inverse-accent disabled:opacity-50 [&>svg]:size-[15px]'
+
+/** barDanger marks a destructive action in the bar (Delete, Disable): red on the inverse surface. */
+export const barDanger = 'text-inverse-danger!'
+
+/** barSep is the thin rule between the bar's count, its actions and Clear selection. */
+export const barSep = 'mx-1 h-[18px] w-px shrink-0 bg-current opacity-20'
 
 /**
  * stoppedSentence says how far a batch got and why it stopped: "Disabled 2 of 5 members. It stopped

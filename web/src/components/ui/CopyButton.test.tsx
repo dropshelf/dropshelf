@@ -37,7 +37,7 @@ test('onCopied hears each answer, and the variant sets the weight', async () => 
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
   const onCopied = vi.fn()
   render(<CopyButton text="odp_SECRET" label="Copy token" variant="primary" onCopied={onCopied} />)
-  expect(screen.getByRole('button')).toHaveClass('bg-primary')
+  expect(screen.getByRole('button')).toHaveClass('bg-accent')
   fireEvent.click(screen.getByRole('button'))
   await act(async () => {})
   expect(onCopied).toHaveBeenLastCalledWith(true)
@@ -49,10 +49,10 @@ test('onCopied hears each answer, and the variant sets the weight', async () => 
   expect(screen.getByRole('button')).toHaveTextContent('Copy did not work')
 })
 
-test('without a variant it stays the outline button its callers already use', () => {
+test('without a variant it stays the secondary button its callers already use', () => {
   render(<CopyButton text="https://a.example.com" label="Copy URL" />)
-  expect(screen.getByRole('button')).toHaveClass('border-input')
-  expect(screen.getByRole('button')).not.toHaveClass('bg-primary')
+  expect(screen.getByRole('button')).toHaveClass('bg-surface')
+  expect(screen.getByRole('button')).not.toHaveClass('bg-accent')
 })
 
 test('icon is a square button with no visible words; its name says what it copies, then what happened', async () => {

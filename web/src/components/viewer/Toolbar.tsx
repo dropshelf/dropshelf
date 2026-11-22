@@ -15,11 +15,10 @@ export type ToolbarPin = {
   onToggle: () => void
 }
 
-const hint = 'Click the part you mean · Esc to stop'
 
-// A tool is a 32px circle with a 16px icon. Pressed, it takes the toolbar's accent on a quiet tint.
+// A tool is a 32px circle with a 16px icon. Pressed, it takes the teal text on the soft teal fill.
 export const tool =
-  'grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-dock-muted hover:bg-dock-hover hover:text-dock-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-dock-accent aria-pressed:bg-dock-accent-soft aria-pressed:text-dock-accent [&_svg]:size-4'
+  'grid size-8 shrink-0 cursor-pointer place-items-center rounded-full text-text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring aria-pressed:bg-accent-soft aria-pressed:text-accent-text [&_svg]:size-4'
 
 const widths: { value: Width; label: string; icon: ReactNode }[] = [
   { value: 'desktop', label: 'Desktop', icon: <Monitor aria-hidden="true" /> },
@@ -28,9 +27,10 @@ const widths: { value: Width; label: string; icon: ReactNode }[] = [
 ]
 
 /**
- * Toolbar is the pill that floats over the website in the viewer: Pin a comment, then the device
- * widths. It is drawn by the viewer on a layer over the frame, never by the page, on the menu surface
- * with a border and a shadow, so it follows the theme and stands off the page under it.
+ * Toolbar is the pill that floats over the website in the viewer (design-system.html, the viewer's
+ * dock): Pin a comment, then the device widths. It is drawn by the viewer on a layer over the frame,
+ * never by the page, on the raised surface with the e3 shadow, so it follows the theme and stands
+ * off the page under it.
  *
  * Pin a comment does what the comment box's Pin to page and M do. While a spot is being picked the
  * toolbar says how to pick and how to stop, in place of the widths, and the same button stays where
@@ -42,7 +42,7 @@ const widths: { value: Width; label: string; icon: ReactNode }[] = [
  */
 export default function Toolbar({ width, onWidth, pin, data }: { width: Width; onWidth: (w: Width) => void; pin: ToolbarPin; data?: ReactNode }) {
   return (
-    <div role="toolbar" aria-label="Drop tools" className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-full border border-dock-line bg-dock px-1.5 text-dock-foreground shadow-lg">
+    <div role="toolbar" aria-label="Drop tools" className="pointer-events-auto flex h-11 max-w-full items-center gap-0.5 rounded-full bg-raised px-1.5 whitespace-nowrap text-text shadow-e3">
       <Tooltip label={pin.picking ? 'Stop picking' : (pin.why ?? 'Pin a comment')}>
         <button
           type="button"
@@ -50,7 +50,7 @@ export default function Toolbar({ width, onWidth, pin, data }: { width: Width; o
           aria-pressed={pin.picking}
           aria-disabled={pin.canPin ? undefined : true}
           onClick={pin.canPin ? pin.onToggle : undefined}
-          className={cn(tool, !pin.canPin && 'cursor-default opacity-50 hover:bg-transparent hover:text-dock-muted')}
+          className={cn(tool, !pin.canPin && 'cursor-default opacity-50 hover:bg-transparent hover:text-text-muted')}
         >
           <PinGlyph />
         </button>
@@ -58,11 +58,11 @@ export default function Toolbar({ width, onWidth, pin, data }: { width: Width; o
       {!pin.picking && data}
       {pin.picking ? (
         <p role="status" className="pr-3 pl-1.5 text-label font-medium whitespace-nowrap">
-          {hint}
+          Click the part you mean · <kbd className="mx-0.5 inline-grid h-5 min-w-5 place-items-center rounded-sm bg-sunken px-[5px] font-mono text-micro font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">Esc</kbd> to stop
         </p>
       ) : (
         <div className="hidden items-center gap-0.5 lg:flex">
-          <span data-divider aria-hidden="true" className="mx-1.5 h-4 w-px bg-dock-line" />
+          <span data-divider aria-hidden="true" className="mx-1.5 h-4 w-px bg-line-strong" />
           <div role="group" aria-label="Width" className="flex items-center gap-0.5">
             {widths.map((w) => (
               <Tooltip key={w.value} label={w.label}>

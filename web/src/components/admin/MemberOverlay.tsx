@@ -129,12 +129,12 @@ export default function MemberOverlay({
       <div {...staysOnEscape}>
         <Question title={`Disable ${user.email}?`}>{disableConsequences}</Question>
         {disable.isError && (
-          <p role="alert" className="mb-3 text-sm text-danger">
+          <p role="alert" className="mb-3 text-label text-danger">
             {detailOf(disable.error)}
           </p>
         )}
         <div className="flex flex-wrap justify-end gap-2 max-[759px]:flex-col-reverse max-[759px]:items-stretch">
-          <Button ref={cancelRef} variant="outline" onClick={putAway}>
+          <Button ref={cancelRef} variant="secondary" onClick={putAway}>
             Cancel
           </Button>
           <Button
@@ -163,11 +163,11 @@ export default function MemberOverlay({
     footer = (
       <div className="flex flex-wrap items-center gap-2">
         {self ? (
-          <p className="text-sm text-muted-foreground">You can't disable yourself. Ask another admin.</p>
+          <p className="text-label text-text-muted">You can't disable yourself. Ask another admin.</p>
         ) : off ? (
           <Button
             ref={toggleRef}
-            variant="outline"
+            variant="secondary"
             loading={enable.isPending}
             onClick={() =>
               enable.mutate(
@@ -185,14 +185,14 @@ export default function MemberOverlay({
             Enable
           </Button>
         ) : (
-          <Button ref={toggleRef} variant="outline" className="text-danger" onClick={() => setMode('disable')}>
+          <Button ref={toggleRef} variant="secondary" className="text-danger" onClick={() => setMode('disable')}>
             <UserX aria-hidden="true" />
             Disable…
           </Button>
         )}
         <Slot name="admin.user.actions" user={user} fallbackFocus={fallbackFocus} />
         {enable.isError && (
-          <p role="alert" className="w-full text-sm text-danger">
+          <p role="alert" className="w-full text-label text-danger">
             {detailOf(enable.error)}
           </p>
         )}
@@ -223,7 +223,7 @@ export default function MemberOverlay({
             <Fact term="Role">
               <span className="inline-flex flex-wrap items-center gap-x-2">
                 <RoleChip admin={user.admin} />
-                <button type="button" aria-expanded={roles} aria-controls={`${ids}-roles`} onClick={() => setRoles((r) => !r)} className="text-label text-brand underline underline-offset-2 hover:text-brand-strong focus-ring">
+                <button type="button" aria-expanded={roles} aria-controls={`${ids}-roles`} onClick={() => setRoles((r) => !r)} className="text-label text-accent-text underline underline-offset-2 hover:text-accent-hover focus-ring">
                   How roles are set
                 </button>
               </span>
@@ -235,7 +235,7 @@ export default function MemberOverlay({
                 <span>{formatCount(user.stats.drops, 'drop')}</span>
                 <Slot name="admin.user.drops" user={user} />
                 {user.stats.drops > 0 && (
-                  <Link to={`/admin/drops?owner=${encodeURIComponent(user.email)}`} className="text-label text-brand underline underline-offset-2 hover:text-brand-strong focus-ring">
+                  <Link to={`/admin/drops?owner=${encodeURIComponent(user.email)}`} className="text-label text-accent-text underline underline-offset-2 hover:text-accent-hover focus-ring">
                     See their drops
                   </Link>
                 )}
@@ -272,9 +272,9 @@ export default function MemberOverlay({
             />
             </div>
           ) : user.stats.drops === 0 ? (
-            <p className="text-sm text-muted-foreground">They own no drops.</p>
+            <p className="text-label text-text-muted">They own no drops.</p>
           ) : (
-            <Button ref={transferRef} variant="outline" onClick={() => setMode('transfer')}>
+            <Button ref={transferRef} variant="secondary" onClick={() => setMode('transfer')}>
               <ArrowRightLeft aria-hidden="true" />
               Transfer all drops…
             </Button>

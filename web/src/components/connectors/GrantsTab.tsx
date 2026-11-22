@@ -1,4 +1,4 @@
-import { Database, Filter, Lock, Plus, StickyNote, Users } from 'lucide-react'
+import { Database, Filter, Plus, StickyNote, Users } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -119,9 +119,9 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
-        {fixed && <p className="text-sm text-muted-foreground">{sources.data ? plural(rows.length, 'grant') : ''}</p>}
-        {!fixed && <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Source</span>
+        {fixed && <p className="text-label text-text-muted">{sources.data ? plural(rows.length, 'grant') : ''}</p>}
+        {!fixed && <label className="flex items-center gap-2 text-label">
+          <span className="text-text-muted">Source</span>
           <Select aria-label="Source" className="h-8" value={source} onChange={(e) => setFilter('source', e.target.value)}>
             <option value="">Any</option>
             {(sources.data ?? []).map((s) => (
@@ -131,8 +131,8 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
             ))}
           </Select>
         </label>}
-        {!fixed && <label className="flex items-center gap-2 text-sm">
-          <span className="text-muted-foreground">Who</span>
+        {!fixed && <label className="flex items-center gap-2 text-label">
+          <span className="text-text-muted">Who</span>
           <Select aria-label="Who" className="h-8" value={who} onChange={(e) => setFilter('who', e.target.value)}>
             <option value="">Any</option>
             {grantees.map((r) => (
@@ -152,7 +152,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
           </Button>
         )}
       </div>
-      {!fixed && <p className="text-sm text-muted-foreground">{sources.data ? (filtered ? `${plural(rows.length, 'grant')} ${rows.length === 1 ? 'matches' : 'match'}` : plural(all.length, 'grant')) : ''}</p>}
+      {!fixed && <p className="text-label text-text-muted">{sources.data ? (filtered ? `${plural(rows.length, 'grant')} ${rows.length === 1 ? 'matches' : 'match'}` : plural(all.length, 'grant')) : ''}</p>}
       <Slot name="grants.notice" kinds={[...new Set((fixed ? rows : all).map((r) => r.grant.kind))]} />
       {saved && <SavedNotice key={location.key} saved={saved} onPage={!!fixed} />}
       {sources.isPending && <SkeletonRows label="Loading grants" rows={5} />}
@@ -199,7 +199,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
             action={<Button onClick={() => openWindow({ new: '' })}>Add grant</Button>}
           />
         ) : (
-          <EmptyState icon={<Filter aria-hidden="true" />} title="No grants match these filters" action={<Button variant="outline" onClick={() => setParams(new URLSearchParams())}>Clear filters</Button>} />
+          <EmptyState icon={<Filter aria-hidden="true" />} title="No grants match these filters" action={<Button variant="secondary" onClick={() => setParams(new URLSearchParams())}>Clear filters</Button>} />
         )
       )}
       {rows.length > 0 && (
@@ -221,8 +221,8 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
                 const lines = granteeLines(r.grant, people)
                 const ringed = ringKey === key
                 return (
-                  <tr key={key} className={cn(fold.row, ringed && 'outline-2 -outline-offset-2 outline-ring')}>
-                    {!fixed && <td className={cn('px-3 py-1.5 font-mono text-[13px]', fold.meta)}>{r.source}</td>}
+                  <tr key={key} className={cn(fold.row, ringed && 'bg-accent-soft')}>
+                    {!fixed && <td className={cn('px-3 py-1.5 font-mono text-label', fold.meta)}>{r.source}</td>}
                     <td className={cn('px-3 py-1.5 @max-[720px]:order-first', fold.main)}>
                       <div className="flex items-center gap-2">
                         <GranteePicture r={r.grant} people={people} />
@@ -238,25 +238,25 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
                                 backTo.current = key
                                 openWindow({ open: key })
                               }}
-                              className="truncate text-left text-sm font-medium outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-ring"
+                              className="truncate text-left text-label font-medium outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus"
                             >
                               {lines.name}
                             </button>
                             {r.grant.note && <NoteMark name={nm} note={r.grant.note} onOpen={() => openWindow({ open: key }, true)} />}
                           </span>
-                          <span className="block truncate text-xs text-muted-foreground">{lines.line2}</span>
+                          <span className="block truncate text-xs text-text-muted">{lines.line2}</span>
                         </div>
                       </div>
                     </td>
-                    <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>{scopeWords(r.grant)}</td>
-                    <td className={cn('px-3 py-1.5 text-sm', fold.meta)} aria-label={`${policyUI(r.grant.policy).title}; ${r.grant.visibility === 'restricted' ? 'restricted and private drops only' : 'any drop'}`}>
+                    <td className={cn('px-3 py-1.5 text-label', fold.meta)}>{scopeWords(r.grant)}</td>
+                    <td className={cn('px-3 py-1.5 text-label', fold.meta)} aria-label={`${policyUI(r.grant.policy).title}; ${r.grant.visibility === 'restricted' ? 'restricted and private drops only' : 'any drop'}`}>
                       <span className="block">{policyUI(r.grant.policy).title}</span>
-                      <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                        {r.grant.visibility === 'restricted' && <Lock className="size-3.5" aria-hidden="true" />}
+                      <span className="flex items-center gap-1 text-xs text-text-muted">
+                        {r.grant.visibility === 'restricted' && <Users className="size-3.5" aria-hidden="true" />}
                         {r.grant.visibility === 'restricted' ? 'Restricted only' : 'Any drop'}
                       </span>
                     </td>
-                    <td className={cn('px-3 py-1.5 text-right text-sm tabular-nums', fold.end)}>
+                    <td className={cn('px-3 py-1.5 text-right font-mono text-label tabular-nums', fold.end)}>
                       {r.queries > 0 ? (
                         <Link
                           to={fixed ? `${sourcePath(r.source, 'queries')}?under=${encodeURIComponent(refKey(r.grant))}` : `/admin/connectors/queries?source=${encodeURIComponent(r.source)}&under=${encodeURIComponent(refKey(r.grant))}`}
@@ -266,9 +266,9 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
                           {r.queries}
                         </Link>
                       ) : (
-                        <span className="text-muted-foreground">0</span>
+                        <span className="text-faint">0</span>
                       )}
-                      <span aria-hidden="true" className={cn(fold.onPhone, 'text-xs text-muted-foreground')}> {r.queries === 1 ? 'query' : 'queries'}</span>
+                      <span aria-hidden="true" className={cn(fold.onPhone, 'font-sans text-xs text-text-muted')}> {r.queries === 1 ? 'query' : 'queries'}</span>
                     </td>
                   </tr>
                 )
@@ -283,7 +283,7 @@ export default function GrantsTab({ fixed }: { fixed?: string }) {
             Loading the grant
           </p>
           {[0, 1, 2].map((i) => (
-            <div key={i} aria-hidden="true" className="mb-2 h-4 rounded-sm bg-muted" />
+            <div key={i} aria-hidden="true" className="mb-2 h-4 rounded-sm bg-sunken" />
           ))}
         </Overlay>
       )}
@@ -313,7 +313,7 @@ export function NoteMark({ name, note, onOpen }: { name: string; note: string; o
   return (
     <>
       <Tooltip label={note.length > 120 ? `${note.slice(0, 117)}…` : note}>
-        <button type="button" aria-label={`Note on ${name}`} aria-describedby={id} onClick={onOpen} className="relative z-10 grid size-5 shrink-0 place-items-center rounded-md text-muted-foreground hover:text-foreground focus-ring">
+        <button type="button" aria-label={`Note on ${name}`} aria-describedby={id} onClick={onOpen} className="relative z-10 grid size-5 shrink-0 place-items-center rounded-sm text-faint hover:bg-hover hover:text-text focus-ring">
           <StickyNote className="size-3.5" aria-hidden="true" />
         </button>
       </Tooltip>
@@ -340,7 +340,7 @@ function SavedNotice({ saved, onPage }: { saved: Saved; onPage: boolean }) {
   const again = (
     <Button
       size="sm"
-      variant="outline"
+      variant="secondary"
       loading={recheck.isPending}
       onClick={() =>
         recheck.mutate(saved.sourceId, {
@@ -354,7 +354,7 @@ function SavedNotice({ saved, onPage }: { saved: Saved; onPage: boolean }) {
   )
   if (checked) {
     return (
-      <p role="status" className="text-sm">
+      <p role="status" className="text-label">
         {checked}
       </p>
     )
@@ -378,7 +378,7 @@ function SavedNotice({ saved, onPage }: { saved: Saved; onPage: boolean }) {
       {blocked > 0 && (
         <>
           {' '}
-          <Link to={onPage ? `${sourcePath(saved.source, 'queries')}?state=blocked` : `/admin/connectors/queries?${new URLSearchParams({ state: 'blocked', source: saved.source })}`} className="text-brand underline underline-offset-2 focus-ring">
+          <Link to={onPage ? `${sourcePath(saved.source, 'queries')}?state=blocked` : `/admin/connectors/queries?${new URLSearchParams({ state: 'blocked', source: saved.source })}`} className="text-accent-text underline underline-offset-2 focus-ring">
             {`${plural(blocked, 'query', 'queries')} ${blocked === 1 ? 'was' : 'were'} blocked`}
           </Link>
           {i?.restored ? ` and ${i.restored} ${i.restored === 1 ? 'runs' : 'run'} again.` : '.'}
@@ -403,7 +403,7 @@ function SavedNotice({ saved, onPage }: { saved: Saved; onPage: boolean }) {
     )
   }
   return (
-    <p role="status" className="text-sm">
+    <p role="status" className="text-label">
       {words}
     </p>
   )

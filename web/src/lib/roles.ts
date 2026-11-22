@@ -28,7 +28,7 @@ export function hearsOfComments(drop: Drop): boolean {
 export const visibilityNote: Record<Visibility, string> = {
   private: 'Private: only the owner and admins can open it.',
   restricted: 'Restricted: only the people the owner added, and admins, can open it.',
-  public: 'Public: every member can open it.',
+  public: 'Organization: every member can open it.',
 }
 
 /** canAdminister is the owner and admins: visibility, people and deletion. */

@@ -9,12 +9,13 @@ import type { CommentDot } from '../drops/commentDot'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
 
-// One class for the card's stat buttons: 30px high, 16px icons, the count in 13px semibold with
-// tabular numbers, pressed in --like with the icon filled, so color is never the only signal.
-const stat = 'relative z-10 inline-flex h-[30px] min-w-[30px] items-center gap-1.5 rounded-md px-2 text-label font-semibold text-muted-foreground tabular-nums transition-colors duration-[120ms] hover:bg-muted hover:text-foreground active:bg-pressed focus-ring disabled:opacity-60 aria-pressed:text-like aria-pressed:[&>svg]:fill-current [&>svg]:size-4'
-// The viewer's outline pills: the icon alone, with the like's count; the words are their names and
-// tooltips. The bookmark has no count, so its pill is a 32px circle.
-const pill = 'inline-flex h-8 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-label font-semibold text-foreground hover:bg-subtle focus-ring disabled:opacity-60 aria-pressed:border-emph-line aria-pressed:bg-emph-soft aria-pressed:text-like aria-pressed:[&>svg]:fill-current [&>svg]:size-4'
+// The card's stat buttons (design-system.html, Drop card): 24px, 14px icons, the count in 12px mono,
+// pressed in the text colour with the icon filled, so colour is never the only signal.
+const stat = 'relative z-10 inline-flex h-6 min-w-6 items-center gap-1 rounded-sm px-1.5 font-mono text-xs font-medium text-text-muted tabular-nums transition-colors duration-[120ms] hover:bg-hover hover:text-text active:bg-press focus-ring disabled:opacity-60 aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
+// The viewer's pills (design-system.html, Drop viewer): 28px, a hairline ring, the icon and the like's
+// count in mono; pressed is the sunken fill with the icon filled. The words are their names and
+// tooltips. The bookmark has no count, so its pill is a 28px circle.
+const pill = 'inline-flex h-7 items-center gap-1.5 rounded-full bg-surface px-2.5 font-mono text-xs font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line-strong)] transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring disabled:opacity-60 aria-pressed:bg-sunken aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
 
 /**
  * ReactionButtons are the like and the bookmark for one drop: two toggles, each naming the drop so a
@@ -32,7 +33,7 @@ const pill = 'inline-flex h-8 items-center gap-1.5 rounded-full border border-in
  *
  * On the card the comment count sits between them and is the caller's: it is a door into the viewer
  * and not a reaction, so `comments` renders it here only to keep the three in one row. dot is the
- * bell's dot on the icon's corner: amber for unresolved change requests, the like purple for unread comments.
+ * bell's dot on the icon's corner: amber for unresolved change requests, teal for unread comments.
  * hideZero (the card) shows a count only above zero; the button's name still says "0 likes".
  */
 export default function ReactionButtons({ drop, variant = 'pill', onComments, dot = null, hideZero = false }: { drop: Drop; variant?: 'card' | 'pill'; onComments?: () => void; dot?: CommentDot; hideZero?: boolean }) {
@@ -69,7 +70,7 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           {/* The dot sits on the icon's top right corner, not on the count. */}
           <span className="relative inline-flex">
             <CommentIcon />
-            {dot && <span aria-hidden="true" data-dot={dot} className={cn('absolute -top-1 -right-1 size-2 rounded-full ring-2 ring-card', dot === 'request' ? 'bg-warning-strong' : 'bg-like')} />}
+            {dot && <span aria-hidden="true" data-dot={dot} className={cn('absolute -top-0.5 -right-0.5 size-1.5 rounded-full ring-2 ring-surface', dot === 'request' ? 'bg-warning' : 'bg-accent')} />}
           </span>
           {!(hideZero && s.comments === 0) && <span aria-hidden="true">{variant === 'pill' ? `Comments ${s.comments}` : s.comments}</span>}
         </button>
@@ -83,7 +84,7 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           aria-label={`${s.bookmarkedByMe ? 'Bookmarked' : 'Bookmark'} ${drop.slug}`}
           disabled={mark.isPending}
           onClick={() => mark.mutate(!s.bookmarkedByMe, { onError: refused })}
-          className={cn(cls, variant === 'card' ? 'px-1.5' : 'w-8 justify-center px-0!')}
+          className={cn(cls, variant === 'pill' && 'w-7 justify-center px-0!')}
         >
           <Bookmark aria-hidden="true" />
         </button>,
@@ -99,7 +100,7 @@ function tipped(variant: 'card' | 'pill', label: string, button: ReactElement) {
 
 function CommentIcon() {
   return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-4 shrink-0">
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 shrink-0">
       <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </svg>
   )

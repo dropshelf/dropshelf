@@ -34,7 +34,7 @@ export default function Sheet({
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-50 bg-slate-900/[.48]" />
+        <RD.Overlay className="fixed inset-0 z-50 bg-[#090D14]/[.44] backdrop-blur-[2px]" />
         <RD.Content
           aria-modal="true"
           // A click on a toast's action is not a click outside: the toast floats over every dialog.
@@ -56,17 +56,17 @@ export default function Sheet({
             back.focus()
           }}
           className={cn(
-            'fixed inset-y-0 z-50 flex flex-col bg-card text-foreground shadow-lg outline-none',
-            side === 'right' ? 'right-0 w-full max-w-[520px] rounded-l-2xl border-l' : 'left-0 w-72 max-w-[85vw] border-r bg-sidebar text-sidebar-foreground',
+            'fixed inset-y-0 z-50 flex flex-col bg-surface text-text shadow-e3 outline-none',
+            side === 'right' ? 'right-0 w-full max-w-[520px] rounded-l-card' : 'left-0 w-[260px] max-w-[85vw] bg-canvas text-text',
           )}
         >
           <div className={cn('flex items-start justify-between gap-4', hideTitle ? 'px-2 pt-2' : 'px-6 pt-6 pb-2')}>
             <div className={cn('min-w-0', hideTitle && 'sr-only')}>
-              <RD.Title className="text-xl leading-7 font-semibold">{title}</RD.Title>
+              <RD.Title className="text-base leading-6 font-semibold">{title}</RD.Title>
               <ToastEcho />
-              {description ? <RD.Description className="mt-1 text-sm text-muted-foreground">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
+              {description ? <RD.Description className="mt-1 text-label text-text-muted">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
             </div>
-            <RD.Close aria-label="Close" className="-mt-1 -mr-2 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+            <RD.Close aria-label="Close" className="-mt-1 -mr-2 grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
               <X className="size-4" aria-hidden="true" />
             </RD.Close>
           </div>

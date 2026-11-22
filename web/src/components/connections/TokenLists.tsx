@@ -1,4 +1,4 @@
-import { Check, Plus, RefreshCw, CircleAlert } from 'lucide-react'
+import { Check, CircleAlert, KeyRound, Plug, Plus, RefreshCw, Sparkles, Terminal } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
 import { Link } from 'react-router'
 import { ApiError, detailOf } from '../../api/client'
@@ -14,7 +14,7 @@ import { Input } from '../ui/Input'
 import { expiryOf, relative } from '../../lib/expiry'
 import { dateFormat, lifetimeLabel, msOf } from '../../lib/retention'
 import { day, dayFormat } from './day'
-import { Dot, Row, Rows, SectionHead } from './rows'
+import { Dot, Row, Rows, SectionHead, Tile, emptyRow } from './rows'
 
 // The lifetimes worth offering. They are a starting point rather than a rule: the instance's ceiling
 // clips them and the instance's own default joins them, in lifetimes() below.
@@ -54,11 +54,12 @@ function lifetimes(rules: Instance['tokens']): string[] {
   return offered.sort((a, b) => msOf(a) - msOf(b))
 }
 
-// The drop viewer's Stays online tiles (RetentionSelector's tile): 40px, an 8px radius, muted
-// text; the chosen length takes the brand border, doubled with an inset ring, the soft fill and
-// semibold brand text. The radio inside is sr-only, so the focus ring is drawn from its focus.
+// The lifetimes are a segmented control (design-system.html, Segmented control) built from radios:
+// the track holds them, the chosen one is a raised surface. The radio inside is sr-only, so the focus
+// ring is drawn from its focus.
+const track = 'flex w-full max-w-[520px] gap-0.5 rounded-md bg-sunken p-0.5 shadow-[inset_0_0_0_1px_var(--line)]'
 const tile =
-  'flex h-10 cursor-pointer items-center justify-center rounded-md border border-input bg-card px-1.5 text-sm whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:border-input-hover hover:text-foreground has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:checked]:font-semibold has-[:checked]:text-brand has-[:checked]:ring-1 has-[:checked]:ring-brand has-[:checked]:ring-inset has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none'
+  'flex h-7 min-w-0 flex-1 cursor-pointer items-center justify-center rounded-inner px-2 text-label font-medium whitespace-nowrap text-text-muted transition-colors duration-[120ms] hover:text-text has-[:checked]:bg-surface has-[:checked]:text-text has-[:checked]:shadow-[var(--e1),0_0_0_1px_var(--line)] dark:has-[:checked]:bg-raised has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-focus motion-reduce:transition-none'
 
 // The create panel rises 6px into place over 220ms as it opens, as Profile's parts do on arrival.
 // Nothing moves with reduced motion.
@@ -248,17 +249,18 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
   }
 
   const createAction = (
-    <Button ref={createButton} size="sm" onClick={openPanel}>
+    <Button ref={createButton} variant="secondary" size="sm" onClick={openPanel}>
       <Plus aria-hidden="true" />
       Create token
     </Button>
   )
 
   const showApps = ready && (apps.length > 0 || instance.data?.mcp.oauth === true)
-  // One pointer to Connect, on the apps list, or on the tokens where an agent needs a token.
+  // One pointer to Connect, on the apps list, or on the tokens where an agent needs a token. It is
+  // an agent action, so it takes the iris button and the plug.
   const connectLink = (
-    <Link to="/connect" className={buttonClass({ variant: 'primary', size: 'sm' })}>
-      <Plus aria-hidden="true" />
+    <Link to="/connect" className={buttonClass({ variant: 'ai', size: 'sm' })}>
+      <Plug aria-hidden="true" />
       Connect an agent
     </Link>
   )
@@ -270,7 +272,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
       <p role="status" className="sr-only">
         {said}
       </p>
-      <p role="status" className={cn('text-sm text-muted-foreground', notice && 'mt-8')}>
+      <p role="status" className={cn('text-label text-text-muted', notice && 'mt-8')}>
         {notice}
       </p>
 
@@ -278,11 +280,11 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
       {/* The read has retries off, so the reason is on screen at once and asking again is the
           reader's own move rather than something they wait behind. */}
       {tokens.isError && (
-        <div className="mt-8 flex flex-col items-start gap-3 rounded-card border border-danger-line bg-danger-soft p-4">
-          <p role="alert" className="text-sm text-danger">
+        <div className="mt-8 flex flex-col items-start gap-3 rounded-card bg-danger-soft p-4">
+          <p role="alert" className="text-label text-danger">
             <b className="font-semibold">The tokens could not be loaded.</b> {detailOf(tokens.error)}
           </p>
-          <Button variant="outline" onClick={() => void tokens.refetch()}>
+          <Button variant="secondary" size="sm" onClick={() => void tokens.refetch()}>
             <RefreshCw aria-hidden="true" />
             Try again
           </Button>
@@ -309,12 +311,13 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                   <Row
                     key={t.id}
                     label={client}
+                    tile={/\bcli\b/i.test(client) ? <Tile><Terminal /></Tile> : <Tile ai><Sparkles /></Tile>}
                     line2={<span>{`Signed in ${day(t.createdAt)}`}</span>}
                     {...used(t, now)}
                     ends={until}
                     endsNarrow={`Signed in until ${until}`}
                   >
-                    <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="outline" size="sm" aria-label={`Sign out ${client}`} onClick={() => startRevoke(t)}>
+                    <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="ghost" size="sm" aria-label={`Sign out ${client}`} onClick={() => startRevoke(t)}>
                       Sign out
                     </Button>
                   </Row>
@@ -322,7 +325,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
               })}
             </Rows>
           ) : (
-            <p className="rounded-card border bg-card p-4 text-sm text-muted-foreground">No apps are signed in.</p>
+            <p className={emptyRow}>No apps are signed in.</p>
           )}
         </section>
       )}
@@ -335,12 +338,12 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
           </SectionHead>
 
           {open && rules && (
-            <form onSubmit={submit} noValidate aria-labelledby={ids.panel} className={cn('@container mb-4 grid gap-5 rounded-card border bg-card p-5 shadow-sm', rise)}>
+            <form onSubmit={submit} noValidate aria-labelledby={ids.panel} className={cn('@container mb-4 grid gap-5 rounded-card bg-surface p-5 shadow-[0_0_0_1px_var(--line),var(--e1)]', rise)}>
               <h3 id={ids.panel} className="text-base font-semibold">
                 New token
               </h3>
               <div className="max-w-[360px] min-w-0">
-                <label htmlFor={ids.name} className="mb-1 block text-sm font-medium">
+                <label htmlFor={ids.name} className="mb-1.5 block text-label font-medium">
                   Name
                 </label>
                 {/* maxLength counts UTF-16 code units and the server counts 64 runes, so this is a
@@ -362,18 +365,18 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                   className="w-full"
                 />
                 {nameMissing && (
-                  <p id={ids.nameError} className="mt-1 text-xs text-danger">
+                  <p id={ids.nameError} className="mt-1.5 text-xs text-danger">
                     Give the token a name, such as ci or laptop.
                   </p>
                 )}
                 {/* Names need not be unique, so one already in use is a hint and not a refusal. */}
-                <p id={ids.nameHint} className="mt-1 text-xs text-muted-foreground">
+                <p id={ids.nameHint} className="mt-1.5 text-xs text-text-muted">
                   {taken ? `You already have a token called ${taken.name}. A different name helps tell them apart.` : 'What uses it, so you can tell tokens apart later.'}
                 </p>
               </div>
               <fieldset aria-describedby={`${ids.when} ${ids.ceiling}`} className="min-w-0">
-                <legend className="mb-1 text-sm font-medium">Expires in</legend>
-                <div className="grid max-w-[520px] grid-cols-4 gap-2 @max-[420px]:grid-cols-2">
+                <legend className="mb-1.5 text-label font-medium">Expires in</legend>
+                <div className={track}>
                   {options.map((c) => (
                     <label key={c} className={tile}>
                       <input type="radio" name={`${ids.panel}-ttl`} value={c} checked={selected === c} onChange={() => setExpiresIn(c)} className="sr-only" />
@@ -382,21 +385,21 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                   ))}
                 </div>
                 {/* Always rendered: a live region has to be in the page before its text changes. */}
-                <p id={ids.when} aria-live="polite" className="mt-2">
-                  <span className="inline-flex rounded-full border border-accent-line bg-accent-soft px-3 py-1.5 text-sm font-semibold text-brand">{`Expires ${dayFormat.format(new Date(now.getTime() + msOf(selected)))}`}</span>
+                <p id={ids.when} aria-live="polite" className="mt-2 text-label font-medium">
+                  {`Expires ${dayFormat.format(new Date(now.getTime() + msOf(selected)))}`}
                 </p>
-                <p id={ids.ceiling} className="mt-1 text-xs text-muted-foreground">
+                <p id={ids.ceiling} className="mt-0.5 text-xs text-text-muted">
                   {`Every token expires. This instance allows up to ${lifetimeLabel(rules.maxTTL)}.`}
                 </p>
               </fieldset>
               {create.isError && (
-                <p role="alert" className="flex items-start gap-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
+                <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft px-3 py-2.5 text-label text-danger">
                   <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
                   {`The token was not created. ${detailOf(create.error)}`}
                 </p>
               )}
               <div className="flex flex-wrap justify-end gap-2">
-                <Button variant="outline" onClick={closePanel}>
+                <Button variant="secondary" onClick={closePanel}>
                   Cancel
                 </Button>
                 <Button type="submit" loading={create.isPending}>
@@ -407,18 +410,18 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
           )}
 
           {fresh && (
-            <div aria-labelledby={ids.fresh} className="mb-4 grid gap-4 rounded-card border border-success-line bg-success-soft p-5">
+            <div aria-labelledby={ids.fresh} className="mb-4 grid gap-4 rounded-card bg-success-soft p-5">
               <div className="flex items-start gap-3">
-                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full border border-success-line bg-card text-success">
+                <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-surface text-success shadow-e1">
                   <Check className="size-4" />
                 </span>
                 <div className="min-w-0">
                   <h3 id={ids.fresh} className="text-base font-semibold break-words">{`Token ${fresh.name} created`}</h3>
-                  <p className="mt-0.5 text-sm text-muted-foreground">Copy this token now. Dropshelf can't show it again.</p>
+                  <p className="mt-0.5 text-label text-text-muted">Copy this token now. Dropshelf can't show it again.</p>
                 </div>
               </div>
               <div className="flex flex-wrap items-stretch gap-2">
-                <code role="group" aria-label={`New token ${fresh.name}, shown once`} className="flex min-h-9 min-w-0 flex-[1_1_300px] items-center rounded-md bg-code px-3 py-2 font-mono text-label break-all text-code-fg">
+                <code role="group" aria-label={`New token ${fresh.name}, shown once`} className="flex min-h-8 min-w-0 flex-[1_1_300px] items-center rounded-md bg-surface px-3 py-1.5 font-mono text-xs leading-[18px] break-all text-text shadow-[inset_0_0_0_1px_var(--line)]">
                   {fresh.token}
                 </code>
                 <CopyButton ref={copyButton} text={fresh.token} label="Copy token" variant="primary" onCopied={(ok) => ok && setCopied(true)} />
@@ -427,9 +430,9 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                 {/* The expiry the server granted, which is not always the one that was asked for: a
                     longer expiresIn is capped silently, and this answer is the authority on what the
                     reader actually got. */}
-                <p className="min-w-0 flex-[1_1_260px] text-sm text-muted-foreground">
+                <p className="min-w-0 flex-[1_1_260px] text-label text-text-muted">
                   {`Expires ${dateFormat.format(new Date(fresh.expiresAt))}. Store it as `}
-                  <code className="font-mono text-xs text-foreground">DROPSHELF_TOKEN</code> where the script runs.
+                  <code className="rounded-sm bg-surface px-[5px] py-px font-mono text-xs font-medium text-text">DROPSHELF_TOKEN</code> where the script runs.
                 </p>
                 {!guard && (
                   <Button variant="secondary" onClick={done}>
@@ -438,7 +441,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                 )}
               </div>
               {guard && (
-                <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card border border-warning-line bg-warning-soft p-3 text-sm text-warning">
+                <div role="alert" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md bg-warning-soft p-3 text-label text-warning">
                   <p className="min-w-0 flex-[1_1_260px]">You haven't copied this token. Once closed, it can't be shown again.</p>
                   <div className="flex gap-2">
                     <Button
@@ -452,7 +455,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                     >
                       Cancel
                     </Button>
-                    <Button variant="outline" size="sm" onClick={closeFresh}>
+                    <Button variant="ghost" size="sm" onClick={closeFresh}>
                       Close anyway
                     </Button>
                   </div>
@@ -467,10 +470,16 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                 <Row
                   key={t.id}
                   label={t.name}
+                  mono
                   fresh={fresh?.id === t.id}
+                  tile={
+                    <Tile>
+                      <KeyRound />
+                    </Tile>
+                  }
                   line2={
                     <>
-                      <code className="font-mono text-xs text-foreground">odp_{t.prefix}</code>
+                      <code className="font-mono text-xs text-text">odp_{t.prefix}</code>
                       <Dot />
                       <span>{`Created ${day(t.createdAt)}`}</span>
                     </>
@@ -486,14 +495,14 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                       identical Revokes. It says "Revoke token ci" where the confirming button in the
                       dialog says "Revoke ci": two buttons under one name, with the dialog open, is a
                       confirmation nothing tells apart from the thing it confirms. */}
-                  <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="outline" size="sm" aria-label={`Revoke token ${t.name}`} onClick={() => startRevoke(t)}>
+                  <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="ghost" size="sm" aria-label={`Revoke token ${t.name}`} className="text-danger! hover:text-danger!" onClick={() => startRevoke(t)}>
                     Revoke
                   </Button>
                 </Row>
               ))}
             </Rows>
           )}
-          {empty && <p className="rounded-card border bg-card p-4 text-sm text-muted-foreground">No tokens yet.</p>}
+          {empty && <p className={emptyRow}>No tokens yet.</p>}
         </section>
       )}
 
@@ -515,15 +524,16 @@ function used(t: Token, now: Date) {
 
 /** Skeleton holds three rows' place while the list loads, so the page does not jump when it lands. */
 function Skeleton() {
-  const bar = 'block rounded-sm bg-muted'
+  const bar = 'block rounded-sm bg-sunken'
   return (
     <div className="mt-8">
       <p role="status" className="sr-only">
         Loading tokens
       </p>
-      <div aria-hidden="true" className="overflow-hidden rounded-card border bg-card">
+      <div aria-hidden="true" className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)]">
         {[38, 30, 44].map((w, i) => (
-          <div key={w} className={cn('flex h-16 items-center gap-4 px-4', i > 0 && 'border-t')}>
+          <div key={w} className={cn('flex h-[60px] items-center gap-3.5 px-3.5', i > 0 && 'border-t border-line')}>
+            <span className={cn(bar, 'size-9 rounded-md')} />
             <span className="min-w-0 flex-1">
               <span className={cn(bar, 'h-3.5')} style={{ width: `${w}%` }} />
               <span className={cn(bar, 'mt-2 h-3')} style={{ width: `${w + 12}%` }} />
@@ -573,20 +583,20 @@ function RevokeDialog({
       fallbackFocus={fallback}
     >
       {token && (
-        <p className="text-sm text-muted-foreground">
-          {client ? `Signed in ${day(token.createdAt)}` : <code className="font-mono text-xs text-foreground">odp_{token.prefix}</code>}
+        <p className="text-label text-text-muted">
+          {client ? `Signed in ${day(token.createdAt)}` : <code className="font-mono text-xs text-text">odp_{token.prefix}</code>}
           {' · '}
           {used === 'Never used' ? used : `Last used ${used}`}
         </p>
       )}
       {error && (
-        <p role="alert" className="flex items-start gap-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2.5 text-sm text-danger">
+        <p role="alert" className="flex items-start gap-2 rounded-md bg-danger-soft px-3 py-2.5 text-label text-danger">
           <CircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{`${label} was not ${client ? 'signed out, so it is still signed in' : 'revoked, so it still works'}. ${error}`}</span>
         </p>
       )}
       <div className="flex justify-end gap-2">
-        <Button variant="outline" onClick={onCancel}>
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
         <Button variant="danger" loading={pending} onClick={() => token && onConfirm(token)}>

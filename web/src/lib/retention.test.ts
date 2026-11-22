@@ -76,13 +76,13 @@ test('expiryFrom is null rather than an invalid date when the days are not a num
 })
 
 // The words the drop zone's dialog and the viewer's Keep online use for a retention: the design's
-// "Keep for 1 week" and "Forever", never "7d" or "forever".
+// "Keep for 7 days" and "Forever", never "7d" or "forever".
 test('keepLabel names a retention the way the design does', () => {
   expect(keepLabel('1d')).toBe('1 day')
-  expect(keepLabel('7d')).toBe('1 week')
-  expect(keepLabel('30d')).toBe('1 month')
-  expect(keepLabel('90d')).toBe('3 months')
-  expect(keepLabel('365d')).toBe('1 year')
+  expect(keepLabel('7d')).toBe('7 days')
+  expect(keepLabel('30d')).toBe('30 days')
+  expect(keepLabel('90d')).toBe('90 days')
+  expect(keepLabel('365d')).toBe('365 days')
   expect(keepLabel('45d')).toBe('45 days')
   expect(keepLabel('forever')).toBe('Forever')
   expect(keepLabel('12h')).toBe('12h')

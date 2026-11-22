@@ -333,7 +333,7 @@ export default function GrantOverlay({
 
   const dryLine = (): ReactNode => {
     if (!wantsDry && !moving) return null
-    if (dry.key !== dryKey || dry.state === 'asking') return wantsDry ? <p className="text-xs text-muted-foreground">Working out what saving changes…</p> : null
+    if (dry.key !== dryKey || dry.state === 'asking') return wantsDry ? <p className="text-xs text-text-muted">Working out what saving changes…</p> : null
     if (moving && editing && who) {
       const lead =
         carried === 0
@@ -341,7 +341,7 @@ export default function GrantOverlay({
           : carried === 1
             ? `Saving moves the grant of ${whoName(editing)} to ${whoName(who)}, with the query that runs under it.`
             : `Saving moves the grant of ${whoName(editing)} to ${whoName(who)}, with the ${plural(carried, 'query', 'queries')} that run under it.`
-      if (dry.state === 'failed') return <p className="text-xs text-muted-foreground">{`${lead} Could not work out what else saving changes. Saving re-checks every query on ${name} all the same.`}</p>
+      if (dry.state === 'failed') return <p className="text-xs text-text-muted">{`${lead} Could not work out what else saving changes. Saving re-checks every query on ${name} all the same.`}</p>
       const b = dry.impact?.blocked ?? 0
       if (b > 0) {
         return (
@@ -350,16 +350,16 @@ export default function GrantOverlay({
           </Note>
         )
       }
-      return <p className="text-xs text-muted-foreground">{lead}</p>
+      return <p className="text-xs text-text-muted">{lead}</p>
     }
-    if (dry.state === 'failed') return <p className="text-xs text-muted-foreground">{`Could not work out what saving changes. Saving re-checks every query on ${name} all the same.`}</p>
+    if (dry.state === 'failed') return <p className="text-xs text-text-muted">{`Could not work out what saving changes. Saving re-checks every query on ${name} all the same.`}</p>
     const l = dryRunLine(dry.impact!, name)
     return l.warning ? (
       <Note tone="warning">
         <p>{l.text}</p>
       </Note>
     ) : (
-      <p className="text-xs text-muted-foreground">{l.text}</p>
+      <p className="text-xs text-text-muted">{l.text}</p>
     )
   }
 
@@ -371,7 +371,7 @@ export default function GrantOverlay({
         <div ref={alertRef} tabIndex={-1} role="alert" className="outline-none">
           <Note tone="danger">
             <p>Another admin changed this source's grants since you read them. Reload them and save again.</p>
-            <Button size="sm" variant="outline" onClick={() => void reload()}>
+            <Button size="sm" variant="secondary" onClick={() => void reload()}>
               Reload
             </Button>
           </Note>
@@ -386,8 +386,8 @@ export default function GrantOverlay({
       )}
       {asking === 'close' ? (
         <div className="flex flex-wrap items-center justify-end gap-2">
-          <p className="mr-auto text-sm">Close without saving? Your changes to this grant are lost.</p>
-          <Button variant="outline" onClick={onClose}>
+          <p className="mr-auto text-label">Close without saving? Your changes to this grant are lost.</p>
+          <Button variant="secondary" onClick={onClose}>
             Close without saving
           </Button>
           <Button ref={keepRef} onClick={() => setAsking(null)}>
@@ -397,8 +397,8 @@ export default function GrantOverlay({
       ) : asking === 'remove' && editing ? (
         <div className="space-y-2">
           <div role="status">
-            {removeDry?.state === 'asking' && <p className="text-xs text-muted-foreground">Removing the grant of {grantName(editing, name)}…</p>}
-            {removeDry?.state === 'failed' && <p className="text-xs text-muted-foreground">Could not work out what removing changes. Removing re-checks every query on {name} all the same.</p>}
+            {removeDry?.state === 'asking' && <p className="text-xs text-text-muted">Removing the grant of {grantName(editing, name)}…</p>}
+            {removeDry?.state === 'failed' && <p className="text-xs text-text-muted">Could not work out what removing changes. Removing re-checks every query on {name} all the same.</p>}
             {removeDry?.state === 'done' &&
               (() => {
                 const l = dryRunLine(removeDry.impact!, name, 'Removing')
@@ -407,12 +407,12 @@ export default function GrantOverlay({
                     <p>{l.text}</p>
                   </Note>
                 ) : (
-                  <p className="text-xs text-muted-foreground">{l.text}</p>
+                  <p className="text-xs text-text-muted">{l.text}</p>
                 )
               })()}
           </div>
           <div className="flex justify-end gap-2">
-            <Button ref={cancelRemoveRef} variant="outline" onClick={() => setAsking(null)}>
+            <Button ref={cancelRemoveRef} variant="secondary" onClick={() => setAsking(null)}>
               Cancel
             </Button>
             <Button variant="danger" loading={update.isPending} onClick={() => void doRemove()}>
@@ -423,13 +423,13 @@ export default function GrantOverlay({
       ) : (
         <div className="flex flex-wrap items-center gap-2 max-[640px]:flex-col-reverse max-[640px]:items-stretch">
           {isEdit && (
-            <Button variant="outline" className="text-danger" onClick={() => void startRemove()}>
+            <Button variant="danger" onClick={() => void startRemove()}>
               <Trash2 aria-hidden="true" />
               Remove grant…
             </Button>
           )}
           <div className="ml-auto flex gap-2 max-[640px]:ml-0 max-[640px]:flex-col-reverse">
-            <Button variant="outline" disabled={update.isPending} onClick={requestClose}>
+            <Button variant="secondary" disabled={update.isPending} onClick={requestClose}>
               Cancel
             </Button>
             <Button loading={update.isPending} disabled={isEdit && !changed} onClick={() => void save()}>
@@ -444,18 +444,18 @@ export default function GrantOverlay({
   const picked = who && !changingWho
   const lines = who ? granteeLines(who, people) : null
   const stepLabel = (n: string, t: string) => (
-    <p className="text-label font-semibold">
+    <p className="text-label font-medium">
       {n}. {t}
     </p>
   )
-  const waitWho = <p className="text-sm text-muted-foreground">Choose who first.</p>
+  const waitWho = <p className="text-label text-faint">Choose who first.</p>
 
   if (opened && editing && sameRef(editing, opened) && !saved && !moving) {
     return (
       <Overlay title="Edit grant" subtitle={grantName(opened, name)} onRequestClose={onClose} returnFocus={returnFocus}>
         <div className="space-y-3">
-          <p>That grant is no longer on {name}.</p>
-          <Button variant="outline" onClick={onClose}>
+          <p className="text-sm">That grant is no longer on {name}.</p>
+          <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
         </div>
@@ -481,14 +481,14 @@ export default function GrantOverlay({
       footer={foot}
     >
       <div className="space-y-6">
-        <section className="space-y-1">
-          <label htmlFor={`${ids}-source`} className="text-label font-semibold">
+        <section className="grid gap-1.5">
+          <label htmlFor={`${ids}-source`} className="text-label font-medium">
             1. Source
           </label>
           {isEdit || fixed ? (
-            <p className="text-sm">
+            <p className="text-label">
               <span className="font-mono">{name}</span>
-              <span className="text-muted-foreground"> · {driverName(source?.driver ?? '')}</span>
+              <span className="text-text-muted"> · {driverName(source?.driver ?? '')}</span>
             </p>
           ) : (
             <Select id={`${ids}-source`} className="w-full" value={name} onChange={(e) => chooseSource(e.target.value)}>
@@ -503,15 +503,15 @@ export default function GrantOverlay({
         </section>
 
         <section className="space-y-2">
-          <p id={`${ids}-who`} className="text-label font-semibold">
+          <p id={`${ids}-who`} className="text-label font-medium">
             2. Who
           </p>
           {picked && lines ? (
-            <div className="flex items-center gap-2 rounded-card border px-3 py-2">
+            <div className="flex items-center gap-2.5 rounded-card bg-sunken px-3 py-2 shadow-[inset_0_0_0_1px_var(--line)]">
               <GranteePicture r={who} people={people} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-sm">{lines.name}</span>
-                <span className="block truncate text-xs text-muted-foreground">{lines.line2}</span>
+                <span className="block truncate text-label font-medium">{lines.name}</span>
+                <span className="block truncate text-xs text-text-muted">{lines.line2}</span>
               </span>
               <Button ref={changeRef} size="sm" variant="ghost" onClick={() => setChangingWho(true)}>
                 Change
@@ -539,7 +539,7 @@ export default function GrantOverlay({
               )}
             </div>
           )}
-          {!source && <p className="text-xs text-muted-foreground">Choose a source first.</p>}
+          {!source && <p className="text-xs text-text-muted">Choose a source first.</p>}
           {switched && (
             <p role="status" className="text-xs">
               {switched}
@@ -560,7 +560,7 @@ export default function GrantOverlay({
                 {!sameDraft(draft, savedDraft) && ' Editing that grant drops your changes to this one.'}
               </p>
               <div className="flex gap-2">
-                <Button ref={editOtherRef} size="sm" variant="outline" onClick={() => editOther(who)}>
+                <Button ref={editOtherRef} size="sm" variant="secondary" onClick={() => editOther(who)}>
                   Edit the grant of {whoName(who)}
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setWho(editing)}>
@@ -569,7 +569,7 @@ export default function GrantOverlay({
               </div>
             </Note>
           )}
-          <p className="text-xs text-muted-foreground">A grant names one grantee. To give several people the same access, add a grant for each person.</p>
+          <p className="text-xs text-text-muted">A grant names one grantee. To give several people the same access, add a grant for each person.</p>
           <Slot name="grant.picker.notice" />
         </section>
 
@@ -609,20 +609,20 @@ export default function GrantOverlay({
                 />
               )}
               {isEdit && policyUI(savedDraft.policy).holds && !policyUI(draft.policy).holds && alone > 0 && (
-                <p role="status" className="text-xs text-muted-foreground">
+                <p role="status" className="text-xs text-text-muted">
                   {`Saving approves ${plural(alone, 'waiting query', 'waiting queries')} that ${alone === 1 ? 'runs' : 'run'} under this grant alone.`}
                   {waitingRows.length > alone && ' A query that also runs under another grant that holds it keeps waiting.'}
                 </p>
               )}
-              {isEdit && !policyUI(savedDraft.policy).holds && policyUI(draft.policy).holds && <p className="text-xs text-muted-foreground">Queries already approved stay approved.</p>}
+              {isEdit && !policyUI(savedDraft.policy).holds && policyUI(draft.policy).holds && <p className="text-xs text-text-muted">Queries already approved stay approved.</p>}
               <Radios
                 legend="Drops, which drops may use it"
                 name={`${ids}-visibility`}
                 value={draft.visibility}
                 onChange={(v) => setDraft((d) => ({ ...d, visibility: v as Draft['visibility'] }))}
                 options={[
-                  { value: 'any', title: 'Any drop', help: 'Public, restricted and private drops.' },
-                  { value: 'restricted', title: 'Restricted and private drops only', help: "For data not everyone at the organisation may see. Public drops can't deploy queries under this grant." },
+                  { value: 'any', title: 'Any drop', help: 'Organization, restricted and private drops.' },
+                  { value: 'restricted', title: 'Restricted and private drops only', help: "For data not everyone at the organisation may see. Organization drops can't deploy queries under this grant." },
                 ]}
               />
               {failure?.kind === 'restricted' && (
@@ -646,8 +646,8 @@ export default function GrantOverlay({
 
         <section>
           {!who ? (
-            <div className="space-y-1">
-              <p className="text-label font-semibold">Note</p>
+            <div className="grid gap-1.5">
+              <p className="text-label font-medium">Note</p>
               {waitWho}
             </div>
           ) : (
@@ -679,22 +679,22 @@ function ReadStep({ name, label, source, draft, saved, cleared, onDraft }: { nam
       {!draft.all && (
         <>
           {catalog.isPending && (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="text-label text-text-muted">
               Reading what this role can read…
             </p>
           )}
           {catalog.isError && (
-            <div className="space-y-2 rounded-card border bg-card p-3 text-sm">
+            <div className="space-y-2 rounded-card bg-sunken px-3.5 py-3 text-label">
               <p>{source?.name} could not be read, so its tables can't be listed.</p>
               <p className="font-mono text-xs">{detailOf(catalog.error)}</p>
-              <Button size="sm" variant="outline" onClick={() => void catalog.refetch()}>
+              <Button size="sm" variant="secondary" onClick={() => void catalog.refetch()}>
                 Try again
               </Button>
             </div>
           )}
           {catalog.data && <ScopeTree label={label} catalog={catalog.data} entries={draft.entries} saved={saved} onChange={(entries) => onDraft({ ...draft, entries })} />}
           {catalog.data && (
-            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+            <p className="flex items-center gap-2 text-xs text-text-muted">
               {`${plural(catalog.data.length, 'table and view', 'tables and views')}, in ${plural(schemas, 'schema')}.`}
               <Button size="sm" variant="ghost" loading={refresh.isPending} onClick={() => source && refresh.mutate({ source: source.id, body: {} })}>
                 Refresh
@@ -725,13 +725,13 @@ function Radios({
 }) {
   return (
     <fieldset className="space-y-2">
-      <legend className={cn('text-sm font-medium', hideLegend && 'sr-only')}>{legend}</legend>
+      <legend className={cn('mb-2 text-label font-medium', hideLegend && 'sr-only')}>{legend}</legend>
       {options.map((o) => (
-        <div key={o.value} className="flex items-start gap-2">
-          <input id={`${name}-${o.value}`} type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-1 size-4 accent-[var(--color-primary)]" />
+        <div key={o.value} className="flex items-start gap-2.5">
+          <input id={`${name}-${o.value}`} type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="mt-0.5 size-4 shrink-0 accent-[var(--accent)] focus-ring" />
           <label htmlFor={`${name}-${o.value}`} className="cursor-pointer">
-            <span className="block text-sm">{o.title}</span>
-            <span className="block text-xs text-muted-foreground">{o.help}</span>
+            <span className="block text-label font-medium">{o.title}</span>
+            <span className="block text-xs text-text-muted">{o.help}</span>
           </label>
         </div>
       ))}

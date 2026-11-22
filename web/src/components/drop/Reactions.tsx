@@ -6,17 +6,16 @@ import Tooltip from '../ui/Tooltip'
 /**
  * Reactions is a comment's or a reply's emoji pills (design 2026-11-09; variation B of
  * explorations/comment-reactions-explorations.html): one per emoji, in the picker's order, the emoji
- * and its count, yours in the like colours. Pressing one adds yours or takes it back; hovering says
+ * and its count on a sunken pill, yours in teal (design-system.html, Comments). Pressing one adds yours or takes it back; hovering says
  * who gave it. Nothing renders when there are none, so a card looks as it always did.
  *
  * pop is the emoji you just added, which pops once (not with reduced motion); onPopEnd says the pop is
  * over, so a pill that is drawn again later does not pop again.
  */
-export default function Reactions({ reactions, meId, onToggle, size, pop, onPopEnd }: {
+export default function Reactions({ reactions, meId, onToggle, pop, onPopEnd }: {
   reactions: Reaction[]
   meId: string
   onToggle: (emoji: ReactionName, on: boolean) => void
-  size: 'card' | 'reply'
   pop?: string | null
   onPopEnd?: () => void
 }) {
@@ -32,12 +31,12 @@ export default function Reactions({ reactions, meId, onToggle, size, pop, onPopE
             onClick={() => onToggle(r.emoji, !r.mine)}
             onAnimationEnd={pop === r.emoji ? onPopEnd : undefined}
             className={cn(
-              'inline-flex items-center gap-[5px] rounded-full border border-border bg-card font-mono font-semibold text-muted-foreground tabular-nums transition-colors duration-[120ms] hover:border-input focus-ring aria-pressed:border-emph-line aria-pressed:bg-emph-soft aria-pressed:text-like motion-reduce:transition-none',
-              size === 'card' ? 'h-6 pr-[9px] pl-[7px] text-xs' : 'h-[22px] pr-2 pl-1.5 text-[11.5px]',
+              'inline-flex h-[22px] items-center gap-1 rounded-full bg-sunken px-[7px] font-mono text-[11px] font-medium text-text-muted tabular-nums shadow-[inset_0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:text-text focus-ring motion-reduce:transition-none',
+              'aria-pressed:bg-accent-soft aria-pressed:text-accent-text aria-pressed:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_35%,transparent)]',
               pop === r.emoji && 'motion-safe:animate-[reaction-pop_260ms_cubic-bezier(.2,.8,.2,1)]',
             )}
           >
-            <span aria-hidden="true" className={cn('leading-none font-normal', size === 'card' ? 'text-sm' : 'text-[13px]')}>
+            <span aria-hidden="true" className="text-xs leading-none font-normal">
               {glyphOf(r.emoji)}
             </span>
             <span aria-hidden="true">{r.count}</span>

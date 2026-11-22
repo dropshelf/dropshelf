@@ -6,13 +6,13 @@ import { booleanCodec, useStored } from '../../hooks/useStored'
 import type { Meter } from '../../lib/usage'
 import Banner from '../Banner'
 import Header from './Header'
-import type { PageKey } from './pages'
+import { PAGES, type PageKey } from './pages'
 import Sidebar from './Sidebar'
 
 /**
- * SidebarProvider holds whether the sidebar is the full 256px or the 56px icon rail, remembered per
- * person, and whether the phone sheet is open, which is never remembered. cmd+B and ctrl+B toggle
- * the first, from anywhere.
+ * SidebarProvider holds whether the sidebar is the full 240px or the 64px icon rail, remembered per
+ * person, and whether the phone sheet is open, which is never remembered. [ toggles the first, and so
+ * do cmd+B and ctrl+B, from anywhere.
  */
 export function SidebarProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useStored<boolean>('od.sidebar', true, booleanCodec)
@@ -26,13 +26,21 @@ export function SidebarProvider({ children }: { children: ReactNode }) {
     },
     { meta: true },
   )
+  // [ toggles it too (design-system.html, Sidebar), outside text fields and modals.
+  useKey('[', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return
+    e.preventDefault()
+    setOpen(!open)
+  })
   return <SidebarContext.Provider value={value}>{children}</SidebarContext.Provider>
 }
 
 /**
- * Shell is the frame around every page: the sidebar on the left, the sticky header, the open-access
- * banner when the instance has no sign-in, and the page region. The counts and the usage come from
- * the whole listings App reads once for every page.
+ * Shell is the frame around every page (design-system.html, Sidebar and usage): the sidebar on the
+ * canvas, and the content on a white panel beside it with 12px corners and a hairline, its header
+ * sticky inside it. From 768px the panel scrolls on its own, so the frame stays put; on phones the
+ * page scrolls as a whole and the panel fills the screen. The open-access banner sits under the header
+ * when the instance has no sign-in.
  */
 export default function Shell({
   me,
@@ -51,13 +59,17 @@ export default function Shell({
   headerRight?: ReactNode
   children: ReactNode
 }) {
+  const page = crumbs.length === 1 ? (Object.keys(PAGES) as PageKey[]).find((k) => PAGES[k].title === crumbs[0]) : undefined
   return (
-    <div className="flex min-h-svh w-full">
+    <div className="flex min-h-svh w-full bg-canvas md:h-svh md:overflow-hidden">
       <Sidebar me={me} instance={instance} counts={counts} usage={usage} />
-      <main className="relative flex min-h-svh w-full min-w-0 flex-1 flex-col bg-background">
-        <Header crumbs={crumbs} right={headerRight} />
+      <main
+        data-scroll-root=""
+        className="relative flex min-h-svh w-full min-w-0 flex-1 flex-col bg-surface md:my-2 md:mr-2 md:min-h-0 md:overflow-y-auto md:rounded-card md:shadow-[0_0_0_1px_var(--line),var(--e1)]"
+      >
+        <Header crumbs={crumbs} count={page ? counts[page] : undefined} right={headerRight} />
         {instance.authProvider === 'none' && <Banner />}
-        <div className="mx-auto w-full max-w-[1440px] flex-1 px-4 pt-6 pb-16 md:px-8 md:pt-8">{children}</div>
+        <div className="w-full flex-1 px-4 pt-1 pb-10 md:px-6">{children}</div>
       </main>
     </div>
   )

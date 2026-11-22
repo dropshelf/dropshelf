@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest'
 
-// The radius scale (design-system.md, Radius): sm 4px for small things inside a control, inner 6px
-// for a segment or button inset 2px in an 8px control, md 8px for everything you type in or press,
-// card 12px for everything you read on, lg 16px for modals, overlays and the viewer window only,
-// and full for pills. This guard keeps the classes on those named steps.
+// The radius scale (design-system.html, Size, radius, space): xs 4px for a code chip, a shortcut key
+// or a checkbox, sm and inner 6px for things inside things, md 8px for every control, card and lg
+// 12px for cards, panels, menus and dialogs, and full for pills. This guard keeps the classes on
+// those named steps.
 const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
 
 // The only places a modal radius belongs.

@@ -123,7 +123,7 @@ export default function PersonPicker({
         role="listbox"
         aria-label="Members"
         hidden={!shown}
-        className={cn('z-50 mt-1 max-h-72 overflow-y-auto rounded-card border bg-popover p-1 shadow-lg', floating && 'absolute top-full right-0 left-0')}
+        className={cn('z-50 mt-1 grid max-h-72 gap-0.5 overflow-y-auto rounded-card bg-raised p-1 shadow-e3', floating && 'absolute top-full right-0 left-0')}
       >
         {matches.map((p, i) => (
           <div
@@ -139,12 +139,12 @@ export default function PersonPicker({
               pick(p)
             }}
             onMouseEnter={() => setActive(i)}
-            className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted aria-selected:bg-muted"
+            className="flex cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 hover:bg-hover aria-selected:bg-hover"
           >
-            <Avatar name={p.name} email={p.email} userId={p.id} />
-            <span className="min-w-0 flex-1">
-              <b className="block truncate text-label font-semibold">{p.name || p.email}</b>
-              <span className="block truncate text-xs text-muted-foreground">{p.email}</span>
+            <Avatar name={p.name} email={p.email} userId={p.id} size={28} />
+            <span className="grid min-w-0 flex-1">
+              <b className="truncate text-label font-medium">{p.name || p.email}</b>
+              <span className="truncate text-xs text-text-muted">{p.email}</span>
             </span>
           </div>
         ))}

@@ -62,10 +62,10 @@ test('collapsing keeps every item named, and ctrl+B toggles it', async () => {
   expect(aside).toHaveAttribute('data-state', 'expanded')
 })
 
-test('the account row opens the menu with Profile, Connections, What can I drop? and Sign out', async () => {
+test('the account row opens the menu with Your profile, Connections, What can I drop? and Sign out', async () => {
   mount('/')
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
-  expect(await screen.findByRole('menuitem', { name: 'Profile' })).toHaveAttribute('href', '/users/A')
+  expect(await screen.findByRole('menuitem', { name: 'Your profile' })).toHaveAttribute('href', '/users/A')
   expect(screen.getByRole('menuitem', { name: 'Connections' })).toHaveAttribute('href', '/connections')
   expect(screen.getByRole('menuitem', { name: 'What can I drop?' })).toBeInTheDocument()
   const signOut = screen.getByRole('menuitem', { name: 'Sign out' })
@@ -92,21 +92,20 @@ test('an admin is offered the admin panel from the account menu, a member is not
   expect(await screen.findByRole('menuitem', { name: 'Admin' })).toHaveAttribute('href', '/admin/users')
 })
 
-// The rail is the thin strip on the sidebar's right edge (design/components/sidebar.md, Collapsing):
-// a pointer's way to toggle, alongside the header trigger and cmd+B. Those two already serve the
-// keyboard and screen readers, so the rail stays out of the tab order and the accessibility tree
-// rather than repeating a control there.
-test('the rail on the sidebar edge toggles it, and stays out of the tab order', async () => {
+// [ toggles the sidebar too (design-system.html, Sidebar), but not while typing in a field.
+test('[ toggles the sidebar, and typing [ in a field does not', async () => {
   mount()
   const aside = screen.getByRole('complementary', { name: 'Sidebar' })
-  const rail = screen.getByTitle('Toggle sidebar')
-  expect(aside).toContainElement(rail)
-  expect(rail).toHaveAttribute('tabindex', '-1')
-  expect(rail).toHaveAttribute('aria-hidden', 'true')
-  await userEvent.click(rail)
+  await userEvent.keyboard('[[')
   expect(aside).toHaveAttribute('data-state', 'collapsed')
-  await userEvent.click(rail)
+  await userEvent.keyboard('[[')
   expect(aside).toHaveAttribute('data-state', 'expanded')
+  const field = document.createElement('input')
+  document.body.append(field)
+  field.focus()
+  await userEvent.keyboard('[[')
+  expect(aside).toHaveAttribute('data-state', 'expanded')
+  field.remove()
 })
 
 // The page list needs no visible heading: it is the only list in the sidebar, right under the mark.
@@ -125,15 +124,10 @@ test('the bell is not in the sidebar, expanded or collapsed: it is in the header
   expect(within(aside).queryByRole('button', { name: /^Notifications/ })).not.toBeInTheDocument()
 })
 
-test('the account menu has Theme as a submenu offering Light, Dark and System, and remembers the choice', async () => {
+test('the account menu offers Theme as Light, Dark and System inline, and remembers the choice', async () => {
   mount('/')
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
-  const trigger = await screen.findByRole('menuitem', { name: 'Theme' })
-  expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
-  // The choices are not on the account menu itself; they open beside it.
-  expect(screen.queryByRole('menuitemradio', { name: 'Dark' })).not.toBeInTheDocument()
-  trigger.focus()
-  await userEvent.keyboard('{ArrowRight}')
+  // v2 puts the three choices on the menu itself, as a segmented control on the Theme row.
   const theme = await screen.findByRole('group', { name: 'Theme' })
   expect(within(theme).getByRole('menuitemradio', { name: 'System' })).toHaveAttribute('aria-checked', 'true')
   await userEvent.click(within(theme).getByRole('menuitemradio', { name: 'Dark' }))
@@ -143,9 +137,9 @@ test('the account menu has Theme as a submenu offering Light, Dark and System, a
   localStorage.removeItem('od.theme')
 })
 
-// The toggle is a notch on the sidebar's edge, beside the mark, in every state (design system
-// 1.15.0): its name says what it will do, and it controls the sidebar.
-test('the notch on the sidebar edge collapses and expands it, and names what it will do', async () => {
+// Expanded, the toggle sits beside the logo; collapsed, it is the rail's last row (design-system.html,
+// Sidebar). Its name says what it will do, and it controls the sidebar.
+test('the toggle collapses and expands the sidebar, and names what it will do', async () => {
   mount('/')
   const aside = screen.getByRole('complementary', { name: 'Sidebar' })
   const notch = within(aside).getByRole('button', { name: 'Collapse sidebar' })
@@ -159,8 +153,7 @@ test('the notch on the sidebar edge collapses and expands it, and names what it 
   expect(aside).toHaveAttribute('data-state', 'expanded')
 })
 
-// Collapsed stays collapsed: a mouse resting on the rail never opens it; only the notch, the rail's
-// click and cmd+B do.
+// Collapsed stays collapsed: a mouse resting on the rail never opens it; only the toggle, [ and cmd+B do.
 test('a mouse resting on the collapsed rail leaves it collapsed', async () => {
   localStorage.setItem('od.sidebar', 'false')
   mount('/')
@@ -172,13 +165,21 @@ test('a mouse resting on the collapsed rail leaves it collapsed', async () => {
   expect(within(aside).getByRole('button', { name: 'Expand sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
 
-// The account menu is grouped by what each item is about: you (Profile, Connections), the instance
-// (Admin), the app (Theme, What can I drop?), then Sign out alone, with a line between groups.
-test('the account menu runs Profile, Connections, Admin, Theme, What can I drop?, Sign out, in groups', async () => {
+// The account menu (design-system.html, Sidebar and usage): your profile, Connections, Admin, What can
+// I drop?, then the Theme row, then Sign out alone, with a line before the theme and before Sign out.
+test('the account menu runs Your profile, Connections, Admin, What can I drop?, Theme, Sign out', async () => {
   mount('/', admin)
   await userEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   const menu = await screen.findByRole('menu')
   const items = within(menu).getAllByRole('menuitem').map((i) => i.textContent?.trim())
-  expect(items).toEqual(['Profile', 'Connections', 'Admin', 'Theme', 'What can I drop?', 'Sign out'])
-  expect(within(menu).getAllByRole('separator')).toHaveLength(3)
+  expect(items).toEqual(['Your profile', 'Connections', 'Admin', 'What can I drop?', 'Sign out'])
+  expect(within(menu).getByRole('group', { name: 'Theme' })).toBeInTheDocument()
+  expect(within(menu).getAllByRole('separator')).toHaveLength(2)
+})
+
+test('New drop in the sidebar opens the folder picker, and is a teal square in the rail', async () => {
+  localStorage.setItem('od.sidebar', 'false')
+  mount('/')
+  const aside = screen.getByRole('complementary', { name: 'Sidebar' })
+  expect(within(aside).getByRole('button', { name: 'New drop' })).toHaveClass('w-10')
 })

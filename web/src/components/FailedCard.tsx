@@ -14,22 +14,22 @@ import Button from './ui/Button'
 export default function FailedCard({ title, message, drop, onRetry }: { title: string; message: string; drop?: Drop; onRetry: () => void }) {
   const previous = drop?.currentDeploy ? drop : null
   return (
-    <div className="space-y-3 rounded-card border border-danger-line bg-danger-soft p-4">
+    <div className="space-y-3 rounded-card bg-danger-soft p-4">
       {/* The region covers the heading, the reason and the previous-version sentence, so a screen
           reader is not told that something failed without being told what or what is still up. */}
       <div role="alert" className="space-y-1">
         <p className="font-medium text-danger">{title}</p>
         <p className="text-sm">{message}</p>
         {previous && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-text-muted">
             The drop is still serving its previous version:{' '}
-            <a href={previous.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">
+            <a href={previous.url} target="_blank" rel="noopener noreferrer" className="break-all text-accent-text underline underline-offset-[3px]">
               {previous.url}
             </a>
           </p>
         )}
       </div>
-      <Button variant="outline" onClick={onRetry}>
+      <Button variant="secondary" onClick={onRetry}>
         Try again
       </Button>
     </div>

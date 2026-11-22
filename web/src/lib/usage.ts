@@ -11,7 +11,8 @@ export type Meter = { used: number; limit: number | null; level: 'ok' | 'warning
 
 export function meterOf(used: number, limit: number | null): Meter {
   if (limit === null || limit === 0) return { used, limit: null, level: 'none' }
-  const level = used >= limit ? 'danger' : used / limit >= 0.8 ? 'warning' : 'ok'
+  // v2: a ring turns amber at 80% and red at 95% (design-system.html, Sidebar and usage).
+  const level = used / limit >= 0.95 ? 'danger' : used / limit >= 0.8 ? 'warning' : 'ok'
   return { used, limit, level }
 }
 

@@ -14,20 +14,20 @@ export default function UploadRow({ next }: { next: number }) {
   const percent = p.name === 'uploading' && p.total > 0 ? Math.round((p.sent / p.total) * 100) : p.name === 'zipping' && p.total > 0 ? Math.round((p.done / p.total) * 100) : null
   const words = p.name === 'zipping' ? 'zipping' : p.name === 'uploading' ? 'uploading' : 'publishing'
   return (
-    <div role="status" aria-label={`Version ${next}, ${words}`} className="space-y-2 rounded-card border bg-subtle px-3 py-2 text-sm">
+    <div role="status" aria-label={`Version ${next}, ${words}`} className="space-y-2 rounded-card bg-sunken px-3 py-2 text-label">
       <div className="flex items-center justify-between gap-3">
         <span className="font-mono text-label">
           v{next} · {words}
           {percent !== null && ` · ${percent}%`}
         </span>
         {d.canCancel && p.name !== 'publishing' && (
-          <button type="button" aria-label="Cancel upload" onClick={d.cancel} className="rounded-sm text-xs font-semibold text-brand hover:underline focus-ring">
+          <button type="button" aria-label="Cancel upload" onClick={d.cancel} className="rounded-sm text-xs font-medium text-accent-text hover:underline focus-ring">
             Cancel
           </button>
         )}
       </div>
-      <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-border/60">
-        <div className={cn('h-full bg-ring', percent === null && 'w-1/3 animate-pulse')} style={percent === null ? undefined : { width: `${percent}%` }} />
+      <div aria-hidden="true" className="h-1 overflow-hidden rounded-full bg-line-strong">
+        <div className={cn('h-full rounded-full bg-accent', percent === null && 'w-1/3 animate-pulse motion-reduce:animate-none')} style={percent === null ? undefined : { width: `${percent}%` }} />
       </div>
     </div>
   )

@@ -59,7 +59,7 @@ test('says the configuration is read only and where it changes, with an outline 
   expect(await screen.findByText('Read only')).toBeInTheDocument()
   expect(screen.getByText(/edit the configuration file or the environment, then restart the server/)).toBeInTheDocument()
   const outline = screen.getByRole('list', { name: 'Sections of the configuration' })
-  expect(within(outline).getAllByRole('button').map((b) => b.textContent)).toEqual(['listen1', 'auth2'])
+  expect(within(outline).getAllByRole('button').map((b) => b.textContent)).toEqual(['listen', 'auth'])
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 })
 

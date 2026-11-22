@@ -16,7 +16,7 @@ export default function Tooltip({ label, side = 'top', open, children }: { label
         <RT.Content
           side={side}
           sideOffset={6}
-          className="z-[70] rounded-sm bg-inverse px-2 py-1 text-xs font-medium whitespace-nowrap text-inverse-foreground shadow-md data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in"
+          className="z-[70] inline-flex items-center gap-2 rounded-sm bg-inverse px-2 py-1 text-xs font-medium whitespace-nowrap text-inverse-text data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=delayed-open]:animate-in data-[state=delayed-open]:fade-in"
         >
           {label}
         </RT.Content>

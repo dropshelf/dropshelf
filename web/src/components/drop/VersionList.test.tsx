@@ -23,17 +23,17 @@ function Harness({ open = false }: { open?: boolean }) {
   return <VersionList slug="lunch" liveUrl="https://lunch.example.com" canManage revealed={open} onNewVersion={() => {}} />
 }
 
-// The heading is a plain "Versions | 2" with no disclosure; the published version is always shown,
-// and a draft newer than it waits behind the top fold, which names it.
+// No heading, the tab says it: the top row is the note on what the address serves, with New version.
+// The published version is always shown, and a draft newer than it waits behind the top fold, which names it.
 test('the published version shows, and a fold above it names the draft and opens it', async () => {
   server([draftV, liveV])
   renderApp(<Harness />)
-  expect(await screen.findByRole('heading', { name: 'Versions, 2' })).toBeInTheDocument()
-  expect(screen.getByRole('region', { name: 'Versions' })).toBeInTheDocument()
-  const list = screen.getByRole('list', { name: 'Versions' })
+  const list = await screen.findByRole('list', { name: 'Versions' })
+  expect(screen.queryByRole('heading')).not.toBeInTheDocument()
+  expect(screen.getByText('The address always serves the published version. Preview any other at its own address.')).toBeInTheDocument()
   expect(within(list).getByText('Published')).toBeInTheDocument()
   expect(within(list).queryByRole('button', { name: 'Publish version v4' })).not.toBeInTheDocument()
-  const fold = within(list).getByRole('button', { name: 'Newer version: v4, draft' })
+  const fold = within(list).getByRole('button', { name: '1 newer · Draft v4' })
   expect(fold).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(fold)
   expect(within(list).getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
@@ -44,21 +44,21 @@ test('the published version shows, and a fold above it names the draft and opens
 test('a fold below the published version opens the earlier ones', async () => {
   server([liveV, demoV])
   renderApp(<Harness />)
-  const fold = await screen.findByRole('button', { name: 'Earlier versions, 1' })
+  const fold = await screen.findByRole('button', { name: '1 earlier version' })
   expect(screen.queryByText('v1')).not.toBeInTheDocument()
   await userEvent.click(fold)
   expect(screen.getByText('v1')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Hide earlier' })).toHaveAttribute('aria-expanded', 'true')
 })
 
-test('arriving at the versions opens both folds, and New version is a plus icon with its name', async () => {
+test('arriving at the versions opens both folds, and New version is a button with its word and icon', async () => {
   server([draftV, liveV, demoV])
   renderApp(<Harness open />)
   expect(await screen.findByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Publish version v1' })).toBeInTheDocument()
   expect(screen.queryByText(/is kept/)).not.toBeInTheDocument()
   const add = screen.getByRole('button', { name: 'New version' })
-  expect(add.textContent).toBe('')
+  expect(add).toHaveTextContent('New version')
   expect(add.querySelector('svg')).not.toBeNull()
 })
 

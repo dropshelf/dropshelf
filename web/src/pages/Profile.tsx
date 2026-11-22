@@ -13,6 +13,7 @@ import Toolbar from '../components/drops/Toolbar'
 import { cardStateOf, type CardState, type OpenWhere } from '../components/drops/state'
 import Avatar from '../components/ui/Avatar'
 import Button from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import TitleCount from '../components/ui/TitleCount'
 import { cn } from '../components/ui/cn'
 import EmptyState from '../components/ui/EmptyState'
@@ -39,10 +40,10 @@ const rise = 'animate-in fade-in slide-in-from-bottom-1.5 fill-mode-both duratio
 
 const NO_SELECTION = new Set<string>()
 
-// The round button on the photo, 32px to the eye and 44px to a finger: on a touch screen an invisible
-// ring widens it.
+// The round button on the photo (design-system.html, Profile: .prof .ph), 30px on --raised at --e2 to
+// the eye and 44px to a finger: on a touch screen an invisible ring widens it.
 const photoButton =
-  "absolute -right-0.5 -bottom-0.5 grid size-8 place-items-center rounded-full border border-secondary-line bg-card text-foreground shadow-sm transition-colors duration-[120ms] hover:bg-pressed focus-ring disabled:opacity-60 data-[state=open]:bg-pressed [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
+  "absolute -right-0.5 -bottom-0.5 grid size-[30px] place-items-center rounded-full bg-raised text-text shadow-[var(--e2),0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:bg-hover focus-ring disabled:opacity-60 data-[state=open]:bg-press [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
 
 /**
  * Profile is one member's page (design/components/profile.md): the person at full scale, with their
@@ -73,8 +74,8 @@ export default function Profile() {
   if (user.isError && user.error instanceof ApiError && user.error.status === 404) {
     return <NotFound what="member" />
   }
-  if (user.isError) return <p role="alert" className="text-danger">This profile could not be loaded. {detailOf(user.error)}</p>
-  if (me.isError || instance.isError) return <p role="alert" className="text-danger">Your account could not be loaded.</p>
+  if (user.isError) return <p role="alert" className="text-label text-danger">This profile could not be loaded. {detailOf(user.error)}</p>
+  if (me.isError || instance.isError) return <p role="alert" className="text-label text-danger">Your account could not be loaded.</p>
 
   const u = user.data
   return (
@@ -90,20 +91,20 @@ export default function Profile() {
 /** HeaderSkeleton holds the header's place while the three requests land, so the page does not jump. */
 function HeaderSkeleton() {
   return (
-    <div role="status" className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pb-10 max-sm:grid-cols-1 max-sm:gap-4 max-sm:pb-8">
+    <div role="status" className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pt-3 pb-8 max-sm:grid-cols-1 max-sm:gap-3.5">
       <span className="sr-only">Loading</span>
-      <span aria-hidden="true" className="size-24 rounded-full bg-muted max-sm:size-20" />
+      <span aria-hidden="true" className="size-24 rounded-full bg-sunken max-sm:size-20" />
       <span aria-hidden="true" className="grid gap-3 pt-1">
-        <span className="h-9 w-64 max-w-full rounded-sm bg-muted" />
-        <span className="h-4 w-80 max-w-full rounded-sm bg-muted" />
+        <span className="h-8 w-64 max-w-full rounded-sm bg-sunken" />
+        <span className="h-4 w-80 max-w-full rounded-sm bg-sunken" />
       </span>
     </div>
   )
 }
 
 /**
- * Identity is the header: the picture at 96px, the name at type-h1 (the one page title that is not
- * type-h2), the facts with their icons and the bio at 16px. On the reader's own page it also holds
+ * Identity is the header (design-system.html, Profile): the picture at 96px in a surface ring, the
+ * name at the display size, the facts in a muted line with faint icons, and the bio in body text. On the reader's own page it also holds
  * the picture menu and the bio's in-place editor.
  */
 function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; maxBio: number; maxAvatar: number }) {
@@ -193,15 +194,15 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
           </p>
         )}
         {updateBio.isError && (
-          <p role="alert" className="text-sm text-danger">
+          <p role="alert" className="text-label text-danger">
             {detailOf(updateBio.error)}
           </p>
         )}
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={close} disabled={updateBio.isPending}>
+        <div className="flex justify-end gap-1.5">
+          <Button variant="ghost" size="sm" onClick={close} disabled={updateBio.isPending}>
             Cancel
           </Button>
-          <Button type="submit" disabled={!changed || tooLong} loading={updateBio.isPending}>
+          <Button type="submit" size="sm" disabled={!changed || tooLong} loading={updateBio.isPending}>
             Save bio
           </Button>
         </div>
@@ -211,7 +212,7 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
     bio = (
       // Edit bio follows the bio's last word on the same line, inline, so it sits right by a short bio
       // and wraps with a long one; the bio keeps its width cap, so it never runs across the page.
-      <p className="text-base whitespace-pre-wrap break-words">
+      <p className="text-sm whitespace-pre-wrap break-words">
         {u.bio}
         {own && (
           <>
@@ -226,22 +227,17 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
     )
   } else if (own) {
     bio = (
-      <button
-        ref={editButton}
-        type="button"
-        onClick={edit}
-        className="flex w-full max-w-[520px] items-center gap-3 rounded-card border border-dashed border-input px-4 py-3 text-left transition-colors duration-[120ms] hover:border-input-hover hover:bg-card focus-ring"
-      >
-        <Plus aria-hidden="true" className="size-4 shrink-0 text-brand" />
-        <span className="font-semibold">Add a bio</span>
-      </button>
+      <Button ref={editButton} variant="secondary" size="sm" onClick={edit}>
+        <Plus aria-hidden="true" />
+        Add a bio
+      </Button>
     )
   }
 
   return (
-    <section aria-labelledby={nameId} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pb-10 max-sm:grid-cols-1 max-sm:gap-4 max-sm:pb-8">
+    <section aria-labelledby={nameId} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pt-3 pb-8 max-sm:grid-cols-1 max-sm:gap-3.5">
       <div className={cn('relative w-24 max-sm:w-20', rise)}>
-        <Avatar name={u.name} email={u.email} src={picture ?? null} size={96} />
+        <Avatar name={u.name} email={u.email} src={picture ?? null} size={96} className="shadow-[0_0_0_4px_var(--surface),0_0_0_5px_var(--line)]" />
         {own && (
           <>
             {u.avatarUrl ? (
@@ -264,7 +260,7 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
                   </Menu.Item>
                   {/* The types and the size are the server's own, read from the instance answer, so
                       this line cannot drift into offering an upload the server would refuse. */}
-                  <p id={ruleId} className="mt-1 border-t px-2 pt-2 pb-1 text-xs text-muted-foreground">
+                  <p id={ruleId} className="mt-1 border-t border-line px-2 pt-2 pb-1 text-xs text-text-muted">
                     {rule}
                   </p>
                 </Menu.Content>
@@ -304,31 +300,31 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
         )}
       </div>
       <div className={cn('min-w-0 delay-50', rise)}>
-        <h1 id={nameId} tabIndex={-1} className="text-4xl leading-11 font-semibold tracking-[-.015em] break-words outline-none max-sm:text-2xl max-sm:leading-8">
+        <h1 id={nameId} tabIndex={-1} className="mt-1 text-[28px] leading-[34px] font-semibold tracking-[-.022em] break-words outline-none max-sm:text-2xl max-sm:leading-8">
           {u.name || u.email}
         </h1>
-        <ul className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+        <ul className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-label text-text-muted">
           <li className="inline-flex min-w-0 items-center gap-1.5 break-all">
-            <Mail aria-hidden="true" className="size-4 shrink-0" />
-            <a href={`mailto:${u.email}`} className="rounded-sm text-muted-foreground no-underline hover:text-foreground hover:underline hover:underline-offset-3 focus-ring">
+            <Mail aria-hidden="true" className="size-3.5 shrink-0 text-faint" />
+            <a href={`mailto:${u.email}`} className="rounded-sm text-text-muted no-underline hover:text-text hover:underline hover:underline-offset-3 focus-ring">
               {u.email}
             </a>
           </li>
         </ul>
-        {bio && <div className="mt-4 max-w-[64ch]">{bio}</div>}
+        {bio && <div className="mt-3.5 max-w-[620px]">{bio}</div>}
         {upload.isPending && (
-          <p role="status" className="mt-2 text-xs text-muted-foreground">
+          <p role="status" className="mt-2 text-xs text-text-muted">
             Uploading your photo
           </p>
         )}
         {/* An upload refused while cropping is said in the crop step, which stays open for another try. */}
         {upload.isError && !chosen && (
-          <p role="alert" className="mt-2 text-sm text-danger">
+          <p role="alert" className="mt-2 text-label text-danger">
             {detailOf(upload.error)}
           </p>
         )}
         {remove.isError && (
-          <p role="alert" className="mt-2 text-sm text-danger">
+          <p role="alert" className="mt-2 text-label text-danger">
             {detailOf(remove.error)}
           </p>
         )}
@@ -380,17 +376,17 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
   let results
   if (drops.isPending) {
     results = (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-label text-text-muted">
         Loading drops
       </p>
     )
   } else if (drops.isError) {
     results = (
-      <div className="space-y-2 rounded-card border border-danger-line bg-danger-soft p-4">
-        <p role="alert" className="text-sm text-danger">
+      <div className="space-y-2 rounded-card bg-danger-soft p-4">
+        <p role="alert" className="text-label text-danger">
           The drops could not be loaded. {detailOf(drops.error)}
         </p>
-        <Button variant="outline" onClick={() => void drops.refetch()}>
+        <Button variant="secondary" size="sm" onClick={() => void drops.refetch()}>
           Try again
         </Button>
       </div>
@@ -402,7 +398,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
         title={`No drops match “${words}”`}
         text="Search looks at drop addresses."
         action={
-          <Button variant="outline" onClick={() => setQ('')}>
+          <Button variant="secondary" onClick={() => setQ('')}>
             Clear search
           </Button>
         }
@@ -415,7 +411,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
         title="You have no drops yet."
         text="Drop a folder on My drops and it shows up here too."
         action={
-          <Link to="/mine" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium no-underline hover:bg-subtle focus-ring">
+          <Link to="/mine" className={cn(buttonClass({ variant: 'secondary' }), 'no-underline')}>
             Go to My drops
           </Link>
         }
@@ -442,11 +438,11 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
 
   return (
     <section aria-labelledby={headingId}>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         {/* The count sits in the heading, after a divider: on a colleague's page it is what this reader
             may see, not all they own. The heading's name says it in words, "Drops, 12 you can see". */}
-        <h2 id={headingId} aria-label={titleCountName('Drops', u.dropCount, own ? '' : ' you can see')} className="text-xl leading-7 font-semibold">
-          <TitleCount title="Drops" count={u.dropCount} className="gap-2.5" countClassName="text-base" />
+        <h2 id={headingId} aria-label={titleCountName('Drops', u.dropCount, own ? '' : ' you can see')} className="text-base font-semibold tracking-[-.008em]">
+          <TitleCount title="Drops" count={u.dropCount} className="gap-2.5" countClassName="text-xs" />
         </h2>
         {/* No tools for a member with nothing to search or lay out. */}
         {(u.dropCount > 0 || q !== '') && (
@@ -462,7 +458,7 @@ function MemberDrops({ u, me }: { u: ProfileT; me: User }) {
       {results}
       {drops.hasNextPage && (
         <div className="mt-4">
-          <Button variant="outline" onClick={() => void drops.fetchNextPage()} loading={drops.isFetchingNextPage}>
+          <Button variant="secondary" onClick={() => void drops.fetchNextPage()} loading={drops.isFetchingNextPage}>
             Load more
           </Button>
         </div>

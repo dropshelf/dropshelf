@@ -16,7 +16,7 @@ const owned = (unresolved: number): Drop => ({ ...makeDrop('sales-dashboard', { 
 async function expectNoHint() {
   await vi.waitFor(() => expect(fetch).toHaveBeenCalled())
   await new Promise((r) => setTimeout(r, 30))
-  expect(screen.queryByText(/can fix these|can read these/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/can read (this|these)/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument()
 }
 
@@ -27,15 +27,21 @@ function asMe(agent: Me['agent']) {
 test('with no agent connected it offers to connect one', async () => {
   asMe({ connected: false, clientName: null, hasReadComments: false })
   renderApp(<AgentHint drop={owned(2)} me={me} />)
-  expect(await screen.findByText('Your agent can fix these for you.')).toBeInTheDocument()
+  expect(await screen.findByText('Your agent can read these 2 change requests and fix them.')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connect')
+})
+
+test('one change request reads as one', async () => {
+  asMe({ connected: false, clientName: null, hasReadComments: false })
+  renderApp(<AgentHint drop={owned(1)} me={me} />)
+  expect(await screen.findByText('Your agent can read this change request and fix it.')).toBeInTheDocument()
 })
 
 test('with an agent connected that has not read comments it says what to ask', async () => {
   asMe({ connected: true, clientName: 'Claude Code', hasReadComments: false })
   renderApp(<AgentHint drop={owned(2)} me={me} />)
-  const line = await screen.findByText(/Claude Code can read these/)
-  expect(line).toHaveTextContent('Claude Code can read these. Ask it to fix the comments on sales-dashboard.')
+  expect(await screen.findByText('Claude Code can read these 2 change requests and fix them. Ask it:')).toBeInTheDocument()
+  expect(screen.getByText('Fix the comments on sales-dashboard')).toBeInTheDocument()
 })
 
 test('once the agent has read comments it says nothing', async () => {
@@ -60,15 +66,15 @@ test('dismissed stays dismissed for the same state, and comes back when the stat
   asMe({ connected: false, clientName: null, hasReadComments: false })
   const first = renderApp(<AgentHint drop={owned(2)} me={me} />)
   await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
-  expect(screen.queryByText('Your agent can fix these for you.')).not.toBeInTheDocument()
+  expect(screen.queryByText('Your agent can read these 2 change requests and fix them.')).not.toBeInTheDocument()
   first.unmount()
 
   renderApp(<AgentHint drop={owned(2)} me={me} />).unmount()
-  expect(screen.queryByText('Your agent can fix these for you.')).not.toBeInTheDocument()
+  expect(screen.queryByText('Your agent can read these 2 change requests and fix them.')).not.toBeInTheDocument()
 
   asMe({ connected: true, clientName: 'Claude Code', hasReadComments: false })
   renderApp(<AgentHint drop={owned(2)} me={me} />)
-  expect(await screen.findByText(/Claude Code can read these/)).toBeInTheDocument()
+  expect(await screen.findByText(/^Claude Code can read these/)).toBeInTheDocument()
 })
 
 test('a dismissal is the person\'s own, not everyone\'s on this browser', async () => {
@@ -77,13 +83,13 @@ test('a dismissal is the person\'s own, not everyone\'s on this browser', async 
   await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
   first.unmount()
   renderApp(<AgentHint drop={owned(2)} me={{ ...me, id: 'SOMEONE-ELSE' }} />)
-  expect(await screen.findByText('Your agent can fix these for you.')).toBeInTheDocument()
+  expect(await screen.findByText('Your agent can read these 2 change requests and fix them.')).toBeInTheDocument()
 })
 
 test('a client with no name reads as your agent', async () => {
   asMe({ connected: true, clientName: '', hasReadComments: false })
   renderApp(<AgentHint drop={owned(2)} me={me} />)
-  expect(await screen.findByText(/^Your agent can read these/)).toBeInTheDocument()
+  expect(await screen.findByText(/^Your agent can read these 2 change requests and fix them\. Ask it:/)).toBeInTheDocument()
 })
 
 test("an admin sees no hint on a colleague's drop", async () => {

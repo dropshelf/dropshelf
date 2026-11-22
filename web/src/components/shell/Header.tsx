@@ -5,15 +5,16 @@ import Tooltip from '../ui/Tooltip'
 import NotificationBell from './NotificationBell'
 
 /**
- * Header is the sticky 64px bar over the page: the sidebar trigger on phones, a rule, the breadcrumb,
- * and on the right the notification bell and whatever the shell slots in (the Connect button). The
- * theme choice lives in the account menu. From 768px up the sidebar's own notch is its toggle, so the
- * trigger here is for the phone sheet alone (design system 1.15.0).
+ * Header is the sticky 60px bar at the top of the content panel (design-system.html, Sidebar and
+ * usage): the sidebar trigger on phones, the page's name as the title with its count in mono, and on
+ * the right the notification bell, then whatever the shell slots in (Connect agent), with no divider.
+ * Inside a drop, the page it came from leads in faint text. The theme choice lives in the account
+ * menu; from 768px up the sidebar has its own toggle, so the trigger here is for the phone sheet.
  */
-export default function Header({ crumbs, right }: { crumbs: string[]; right?: ReactNode }) {
+export default function Header({ crumbs, count, right }: { crumbs: string[]; count?: number; right?: ReactNode }) {
   const { open, toggle, setMobileOpen } = useSidebar()
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center gap-3 border-b bg-card px-4 md:px-6">
+    <header className="sticky top-0 z-20 flex h-[60px] shrink-0 items-center gap-3 bg-surface pr-3 pl-2 md:rounded-t-card md:pr-5 md:pl-6">
       <Tooltip label="Toggle sidebar" side="bottom">
         <button
           type="button"
@@ -26,29 +27,36 @@ export default function Header({ crumbs, right }: { crumbs: string[]; right?: Re
             if (typeof matchMedia === 'function' && matchMedia('(max-width: 767px)').matches) setMobileOpen(true)
             else toggle()
           }}
-          className="grid size-9 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring md:hidden"
+          className="grid size-8 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring md:hidden"
         >
           <PanelLeft aria-hidden="true" className="size-4" />
         </button>
       </Tooltip>
-      <div role="none" className="hidden h-5 w-px shrink-0 bg-border sm:block md:hidden" />
-      <nav aria-label="Breadcrumb" className="hidden min-w-0 sm:block">
-        <ol className="flex items-center gap-1.5 text-sm text-muted-foreground">
-          {crumbs.map((c, i) => (
-            <Fragment key={`${i}-${c}`}>
-              {i > 0 && (
-                <li aria-hidden="true" className="text-border">
-                  /
+      <nav aria-label="Breadcrumb" className="min-w-0">
+        <ol className="flex min-w-0 items-baseline gap-2.5 text-xl leading-7 font-semibold tracking-[-.015em] whitespace-nowrap">
+          {crumbs.map((c, i) => {
+            const last = i === crumbs.length - 1
+            return (
+              <Fragment key={`${i}-${c}`}>
+                {i > 0 && (
+                  <li aria-hidden="true" className="-ml-1 font-medium text-faint">
+                    /
+                  </li>
+                )}
+                <li className={last ? 'truncate text-text' : 'font-medium text-faint'} aria-current={last ? 'page' : undefined}>
+                  {c}
                 </li>
-              )}
-              <li className={i === crumbs.length - 1 ? 'truncate font-medium text-foreground' : 'truncate'} aria-current={i === crumbs.length - 1 ? 'page' : undefined}>
-                {c}
-              </li>
-            </Fragment>
-          ))}
+              </Fragment>
+            )
+          })}
+          {count !== undefined && (
+            <li aria-hidden="true" className="font-mono text-label font-medium tracking-normal text-faint tabular-nums">
+              {count}
+            </li>
+          )}
         </ol>
       </nav>
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex items-center gap-1.5">
         <NotificationBell />
         {right}
       </div>

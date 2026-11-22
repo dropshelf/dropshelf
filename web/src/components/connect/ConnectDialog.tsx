@@ -1,4 +1,3 @@
-import * as RTabs from '@radix-ui/react-tabs'
 import { Plug, Zap } from 'lucide-react'
 import { useId, useState, type MouseEvent, type ReactNode } from 'react'
 import { Link } from 'react-router'
@@ -6,8 +5,8 @@ import { useTokens } from '../../api/queries'
 import type { Instance, Token } from '../../api/types'
 import { useStored, type Codec } from '../../hooks/useStored'
 import { relative } from '../../lib/expiry'
-import Badge from '../ui/Badge'
 import Dialog from '../ui/Dialog'
+import * as Tabs from '../ui/Tabs'
 import { CliTab, ManualTab } from './CliPanel'
 import { CommandBox, Note, Row, code, link, select } from './parts'
 
@@ -122,7 +121,7 @@ function McpTab({ mcp }: { mcp: Instance['mcp'] }) {
   }
   return (
     <div className="space-y-2.5">
-      {!mcp.oauth && <p className="text-label text-muted-foreground">Create a token on {tokens} first.</p>}
+      {!mcp.oauth && <p className="text-label text-text-muted">Create a token on {tokens} first.</p>}
       <Row label="Client">
         <select id={`${id}-client`} aria-label="Your client" value={client} onChange={(e) => setClient(e.target.value as ClientKey)} className={select}>
           {clients.map((c) => (
@@ -151,10 +150,10 @@ function SignIns({ signIns }: { signIns: Token[] }) {
         {signIns.slice(0, 2).map((t) => (
           <li key={t.id} className="min-w-0 truncate">
             <span className="font-semibold">{t.oauth!.client}</span>{' '}
-            <span className="text-muted-foreground">· {t.lastUsedAt ? `active ${relative(now, new Date(t.lastUsedAt))}` : 'not used yet'}</span>
+            <span className="text-text-muted">· {t.lastUsedAt ? `active ${relative(now, new Date(t.lastUsedAt))}` : 'not used yet'}</span>
           </li>
         ))}
-        {signIns.length > 2 && <li className="text-muted-foreground">and {signIns.length - 2} more</li>}
+        {signIns.length > 2 && <li className="text-text-muted">and {signIns.length - 2} more</li>}
       </ul>
       <Link to="/connections" className={link}>
         Manage
@@ -163,14 +162,14 @@ function SignIns({ signIns }: { signIns: Token[] }) {
   )
 }
 
-const tab =
-  'inline-flex h-8 min-w-0 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-inner px-2.5 text-label font-semibold whitespace-nowrap text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-card data-[state=active]:text-foreground data-[state=active]:shadow-sm dark:data-[state=active]:bg-pressed'
+/** Fastest is the green mark on the CLI tab (design-system.html, Status: .fast). */
+const fastest = 'inline-flex h-[18px] items-center gap-[3px] rounded-sm bg-success-soft px-1.5 text-[11px] leading-none font-semibold text-success [&_svg]:size-[11px]!'
 
 /**
- * ConnectDialog is "Connect your agent" behind the AI ring (design components/sidebar.md, Connect;
- * explorations/connect-dialog-explorations.html, B): three tabs in a segmented control, the CLI first
- * and marked Fastest, then MCP and the CLI installed by hand, each a few labelled boxes to copy with
- * this instance's address already in them. The chosen tab is remembered.
+ * ConnectDialog is "Connect your agent" behind the header's Connect agent (design-system.html,
+ * Dialog): the iris plug tile, then three tabs, the CLI first and marked Fastest, then MCP and the
+ * CLI installed by hand, each a few labelled boxes to copy with this instance's address already in
+ * them. The chosen tab is remembered.
  */
 export default function ConnectDialog({ open, onOpenChange, instance }: { open: boolean; onOpenChange: (o: boolean) => void; instance: Instance }) {
   const [via, setVia] = useStored<Via>('od.connect.via', 'cli', viaCodec)
@@ -184,8 +183,9 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      size="wide"
+      size="lg"
       icon={<Plug />}
+      ai
       title="Connect your agent"
       description="Your coding agent can deploy and share drops for you."
       footer={
@@ -196,31 +196,30 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
         )
       }
     >
-      <RTabs.Root value={via} onValueChange={(v) => setVia(v as Via)} onClickCapture={leave} className="space-y-4">
-        <RTabs.List aria-label="How your agent connects" className="flex gap-0.5 rounded-md border bg-muted p-0.5">
-          <RTabs.Trigger value="cli" aria-label="CLI, Fastest" className={tab}>
+      <Tabs.Root value={via} onValueChange={(v) => setVia(v as Via)} onClickCapture={leave} className="space-y-3.5">
+        <Tabs.List aria-label="How your agent connects">
+          <Tabs.Trigger value="cli" aria-label="CLI, Fastest">
             CLI
-            <Badge tone="success" icon={<Zap />} className="h-[18px] px-1.5 text-micro">
+            <span className={fastest}>
+              <Zap aria-hidden="true" />
               Fastest
-            </Badge>
-          </RTabs.Trigger>
-          <RTabs.Trigger value="mcp" className={tab}>
-            MCP
-          </RTabs.Trigger>
-          <RTabs.Trigger value="manual" className={tab}>
-            CLI <span className="font-medium text-muted-foreground">(manual)</span>
-          </RTabs.Trigger>
-        </RTabs.List>
-        <RTabs.Content value="cli" className="outline-none">
+            </span>
+          </Tabs.Trigger>
+          <Tabs.Trigger value="mcp">MCP</Tabs.Trigger>
+          <Tabs.Trigger value="manual">
+            CLI <span className="font-normal text-faint">(manual)</span>
+          </Tabs.Trigger>
+        </Tabs.List>
+        <Tabs.Content value="cli" className="outline-none">
           <CliTab instance={instance} />
-        </RTabs.Content>
-        <RTabs.Content value="mcp" className="outline-none">
+        </Tabs.Content>
+        <Tabs.Content value="mcp" className="outline-none">
           <McpTab mcp={instance.mcp} />
-        </RTabs.Content>
-        <RTabs.Content value="manual" className="outline-none">
+        </Tabs.Content>
+        <Tabs.Content value="manual" className="outline-none">
           <ManualTab instance={instance} />
-        </RTabs.Content>
-      </RTabs.Root>
+        </Tabs.Content>
+      </Tabs.Root>
     </Dialog>
   )
 }

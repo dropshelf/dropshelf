@@ -9,10 +9,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Waiting}}Publishing{{else}}Nothing serving{{end}}</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f6f7; color: #1f2328; }
-  main { max-width: 32rem; text-align: center; padding: 2rem; }
-  p { color: #57606a; }
-  code { background: #eaeef2; padding: .1rem .35rem; border-radius: .25rem; }
+  /* A page the server answers on a drop's own address, in the v2 design system's look (design/
+     design-system.html, Empty states): an icon-less centred message on the canvas, light and dark. */
+  :root { color-scheme: light dark; --canvas: #F4F5F7; --text: #0B1220; --muted: #5A6476; --sunken: #E9EBEF; --accent-text: #0F766E; }
+  @media (prefers-color-scheme: dark) { :root { --canvas: #090D14; --text: #ECEFF4; --muted: #9AA3B3; --sunken: #171D28; --accent-text: #5EEAD4; } }
+  body { font: 14px/22px "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--canvas); color: var(--text); -webkit-font-smoothing: antialiased; }
+  main { max-width: 32rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
+  p { margin: 4px 0; color: var(--muted); }
+  code { font: 500 12.5px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; background: var(--sunken); color: var(--text); padding: 1px 6px; border-radius: 6px; }
+  a { color: var(--accent-text); font-weight: 500; text-underline-offset: 3px; }
 </style>
 </head>
 <body>

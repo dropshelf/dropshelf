@@ -2,7 +2,9 @@ import { ExternalLink } from 'lucide-react'
 import { useState, type RefObject } from 'react'
 import type { Drop, Version } from '../../api/types'
 import { cn } from '../ui/cn'
+import Badge from '../ui/Badge'
 import Button from '../ui/Button'
+import { buttonClass } from '../ui/buttonClass'
 import DropPicture from '../ui/DropPicture'
 import { framable, stageUrl } from './stageAddress'
 import DataSources from './DataSources'
@@ -50,14 +52,17 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
   const url = stageUrl(drop, preview, at)
   const frame = framable(drop, preview)
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-muted dark:bg-background">
-      {/* A version being previewed says so at the top of the stage, over the page it is about. Neutral,
-          like the draft it shows: previewing is work in progress, not a risk. */}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-sunken dark:bg-canvas">
+      {/* A version being previewed says so at the top of the stage, over the page it is about. A
+          version is files; the drop's data and uploaded assets are the live ones (design 2026-11-11
+          section 6.12). */}
       {preview && (
-        <div className="flex items-center gap-3 border-b bg-card px-4 py-2 text-sm text-foreground">
-          {/* A version is files; the drop's data and uploaded assets are the live ones (design 2026-11-11 section 6.12). */}
-          <span className="font-semibold">Previewing v{preview.version}, which is not published. It uses this drop's live data and assets.</span>
-          <Button variant="outline" size="sm" onClick={onBackToLive} className="ml-auto">
+        <div className="flex items-center gap-2.5 bg-surface py-2 pr-3 pl-4 text-label text-text shadow-[inset_0_-1px_0_var(--line)]">
+          <Badge tone="warning">Preview</Badge>
+          <span className="min-w-0">
+            <b className="font-mono font-semibold">v{preview.version}</b> is not published. It uses this drop's live data and assets.
+          </span>
+          <Button variant="secondary" size="sm" onClick={onBackToLive} className="ml-auto">
             Back to published
           </Button>
         </div>
@@ -74,10 +79,10 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
           </div>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto p-4">
-          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card border bg-card shadow-sm transition-[width] duration-300 ease-out motion-reduce:transition-none', widths[width])}>
+          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card bg-surface shadow-[0_0_0_1px_var(--line),var(--e2)] transition-[width] duration-300 ease-out motion-reduce:transition-none', widths[width])}>
             {frame ? (
               <>
-                {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-card" />}
+                {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-surface" />}
                 <iframe
                   key={`${url}#${reload}#${at?.n ?? 0}`}
                   ref={frameRef}
@@ -97,9 +102,9 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
             ) : (
               <div className="flex h-full flex-col">
                 <DropPicture slug={drop.slug} />
-                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
+                <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-text-muted">
                   <p>{drop.currentDeploy === null ? 'Nothing is published yet.' : 'This version has no address of its own to show here.'}</p>
-                  <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex h-9 items-center gap-2 rounded-md border border-input bg-card px-3 text-sm font-medium text-foreground hover:bg-subtle focus-ring [&_svg]:size-4">
+                  <a href={url} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'secondary' })}>
                     <ExternalLink aria-hidden="true" />
                     Open website
                   </a>

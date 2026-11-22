@@ -29,13 +29,13 @@ const agentLine = (baseURL: string) => `Set me up on dropshelf: curl ${baseURL}/
 export function CliTab({ instance }: { instance: Instance }) {
   const oauth = instance.mcp.oauth
   return (
-    <div className="space-y-3.5">
+    <div className="space-y-2.5">
       {oauth ? (
-        <p className="text-label text-muted-foreground">
-          Paste into Claude Code, Codex or any agent with a terminal. <strong className="font-semibold text-foreground">It installs the CLI and signs you in.</strong>
+        <p className="text-label text-text-muted">
+          Paste into Claude Code, Codex or any agent with a terminal. <strong className="font-semibold text-text">It installs the CLI and signs you in.</strong>
         </p>
       ) : (
-        <p className="text-label text-muted-foreground">
+        <p className="text-label text-text-muted">
           Create a token on{' '}
           <Link to="/connections" className={link}>
             Connections
@@ -45,7 +45,7 @@ export function CliTab({ instance }: { instance: Instance }) {
       )}
       <CommandBox text={agentLine(instance.baseURL)} label="Copy the line for your agent" />
       {oauth ? (
-        <p className="flex items-center gap-2 text-label text-muted-foreground">
+        <p className="flex items-center gap-2 text-label text-text-muted">
           <Check aria-hidden="true" className="size-4 shrink-0 text-success" />
           Your browser opens to approve. That’s it.
         </p>

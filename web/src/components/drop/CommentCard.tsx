@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { ChevronsDownUp, CircleCheck, MapPinOff, MessageSquareDiff, Reply, SmilePlus, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronsDownUp, CircleCheck, MapPinOff, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
 import { agoCompact, relative } from '../../lib/expiry'
 import type { ReactionName } from '../../lib/reactions'
 import { canEdit } from '../../lib/roles'
+import Avatar from '../ui/Avatar'
+import Badge from '../ui/Badge'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
 import PinGlyph from './PinGlyph'
@@ -15,41 +17,59 @@ import { withMentions } from './useMentions'
 
 const nameOf = (o: { name: string; email: string }) => o.name || o.email
 
+/**
+ * shortName is what the thread prints for a person (design-system.html, Comments): the first name and
+ * the last name's initial, "Kari B.", the one name when there is only one, and the email when there is
+ * none. Buttons and labels keep the full name.
+ */
+function shortName(o: { name: string; email: string }): string {
+  const parts = o.name.trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return o.email
+  if (parts.length === 1) return parts[0]
+  return `${parts[0]} ${Array.from(parts[parts.length - 1])[0].toUpperCase()}.`
+}
+
 /** bodyOf is a comment's text with the people it mentions picked out, each with their email in a tooltip (design 2026-10-24 section 17). */
 const bodyOf = (c: Comment) =>
   withMentions(c.body, c.mentions, (o, text, key) => (
     <Tooltip key={key} label={o.email}>
-      <span className="font-semibold text-emph">{text}</span>
+      <span className="font-semibold text-accent-text">{text}</span>
     </Tooltip>
   ))
 
-// The action icons (Fold, Delete, Reply, Resolve) hide until the card is hovered or holds the focus,
-// by opacity so they keep their place and stay in the tab order: tabbing to one shows them all. A
-// highlighted comment shows them too, and on a touch screen, with no hover, they always show. Only a
-// resolved change request's check stays in sight, since it says the comment's state.
-const hidden =
-  'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
-const iconButton = 'grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring [&_svg]:size-4'
-// A reply's own icons (React, the divider, Delete) show when that reply is hovered or focused, not the
-// whole card, so a thread with many replies does not light up at once.
-const replyHidden =
-  'opacity-0 transition-opacity duration-[120ms] group-hover/rp:opacity-100 group-focus-within/rp:opacity-100 group-data-[highlight=true]/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
-// The divider between React and the other icons: 1px, 16px tall, the subtlest line in the system.
-const divider = 'mx-1 h-4 w-px shrink-0 bg-border'
+// The actions float as a small bar at the right end of the item's own header row, centred on it and
+// inside the comment (design-system.html, Comments), so they take no line of their own. At rest the
+// bar is hidden by opacity, so its buttons keep their place in the tab order: tabbing to one shows the
+// bar. It shows while the item is hovered or holds the focus, on a highlighted comment, and while its
+// reaction picker is open. On a touch screen, with no hover, it always shows, in the row after the
+// Change request pill rather than over it.
+const bar =
+  'z-[2] flex shrink-0 items-center gap-0.5 rounded-md p-0.5 transition-[opacity,transform] duration-[120ms] motion-reduce:transition-none ' +
+  'absolute top-1/2 -right-1 bg-surface shadow-e2 dark:bg-raised opacity-0 pointer-events-none translate-y-[calc(-50%+2px)] ' +
+  'has-[[data-react-for][aria-expanded=true]]:opacity-100 has-[[data-react-for][aria-expanded=true]]:pointer-events-auto has-[[data-react-for][aria-expanded=true]]:-translate-y-1/2 ' +
+  '[@media(hover:none)]:static [@media(hover:none)]:translate-y-0! [@media(hover:none)]:bg-transparent [@media(hover:none)]:shadow-none [@media(hover:none)]:opacity-100 [@media(hover:none)]:pointer-events-auto'
+// What shows the bar: the comment's own text block (not its replies), or the one reply.
+const mainShows =
+  'group-hover/main:opacity-100 group-hover/main:pointer-events-auto group-hover/main:-translate-y-1/2 group-focus-within/main:opacity-100 group-focus-within/main:pointer-events-auto group-focus-within/main:-translate-y-1/2 group-data-[highlight=true]/cm:opacity-100 group-data-[highlight=true]/cm:pointer-events-auto group-data-[highlight=true]/cm:-translate-y-1/2'
+const replyShows =
+  'group-hover/rp:opacity-100 group-hover/rp:pointer-events-auto group-hover/rp:-translate-y-1/2 group-focus-within/rp:opacity-100 group-focus-within/rp:pointer-events-auto group-focus-within/rp:-translate-y-1/2'
+// The pill the bar covers while it shows (hover devices only; on touch they sit side by side).
+const pillHides = 'transition-opacity duration-[120ms] motion-reduce:transition-none group-hover/main:opacity-0 group-focus-within/main:opacity-0 group-data-[highlight=true]/cm:opacity-0 [@media(hover:none)]:opacity-100!'
+const iconButton = 'grid size-6 shrink-0 place-items-center rounded-sm text-text-muted hover:bg-hover hover:text-text focus-ring [&_svg]:size-[15px]'
+// A folded row's Reopen hides until the row is hovered or focused, and always shows on touch.
+const rowHidden = 'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
 
 /**
  * ReactControl is React and the picker it opens (design 2026-11-09): an icon button like Reply that
- * stays pressed and in sight while the picker is open, and takes the focus back when a pick or Esc
- * closes it.
+ * stays pressed while the picker is open, and takes the focus back when a pick or Esc closes it.
  */
-function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
+function ReactControl({ id, label, mine, open, onOpen, onPick }: {
   id: string
   label: string
   mine: string[]
   open: boolean
   onOpen: (open: boolean) => void
   onPick: (emoji: ReactionName) => void
-  className: string
 }) {
   const button = useRef<HTMLButtonElement>(null)
   const pickerId = useId()
@@ -64,7 +84,7 @@ function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
           aria-expanded={open}
           aria-controls={open ? pickerId : undefined}
           onClick={() => onOpen(!open)}
-          className={cn(iconButton, className, 'aria-expanded:bg-muted aria-expanded:text-foreground aria-expanded:opacity-100')}
+          className={cn(iconButton, 'aria-expanded:bg-press aria-expanded:text-text')}
         >
           <SmilePlus aria-hidden="true" />
         </button>
@@ -90,19 +110,18 @@ function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
 }
 
 /**
- * CommentCard is one top-level comment in the Overview's thread (design components/drop-viewer.md,
- * Comments; variation A of explorations/comments-explorations.html): the pin when it has one, the
- * author, a dot and the compact time, the Change request tag at the top right, the text, the replies
- * indented under it, and the action icons at the bottom right: Fold on an opened resolved comment,
- * Delete, Reply and the Resolve check. A resolved comment folds to one line where it was, with who
- * resolved it, and a click opens it again. The check is offered where the server would allow it, the
- * author and anyone who may edit the drop; anyone else sees a plain mark on a resolved comment and
- * nothing on an open one.
+ * CommentCard is one top-level comment in the viewer's thread (design-system.html, Comments): a header
+ * row with the comment's number, its pin when it has one, a 16px avatar, the short name and the time,
+ * and at its right end the Change request pill; then the text, the reactions, and the replies under a
+ * line. Its actions (React, Reply, Delete, Fold, Resolve) float at the right end of the header row
+ * while it is hovered or focused, covering the pill; each reply has its own bar (React, Reply, Delete
+ * on your own). A resolved change request folds to one line where it was, keeping its number, with who
+ * resolved it, and a click opens it again. Resolve is offered where the server would allow it, the
+ * author and anyone who may edit the drop.
  *
- * The check ends the action row on an open card and the one row of a folded one, so resolving moves it
- * to a new element; a keyboard user who resolves a comment gets the focus back on it, now named Reopen.
- * It is never disabled while a request runs, since disabling a focused button drops the focus; a
- * second press waits instead.
+ * Resolving folds the comment, so the check moves to the folded row's Reopen; a keyboard user who
+ * resolves a comment gets the focus back there. It is never disabled while a request runs, since
+ * disabling a focused button drops the focus; a second press waits instead.
  *
  * highlight is the comment a notification opened: it is opened if it was folded, scrolled into view
  * and given the focus, on its check or, for a reader who may not resolve, on Reply. The card does this
@@ -111,21 +130,19 @@ function ReactControl({ id, label, mine, open, onOpen, onPick, className }: {
  * replyBox is the box the thread opens under this comment while someone replies to it; Comments owns
  * which one is open, since only one is at a time.
  *
- * Reactions (design 2026-11-09, variation B of explorations/comment-reactions-explorations.html):
- * the comment's and each reply's emoji pills at the left of its action row, and React first in the
- * icon group, then a 1px divider, then the other icons. A reaction shows at once and is put back,
- * with the reason in a toast, if the server refuses it. A folded comment shows neither.
+ * Reactions (design 2026-11-09): the comment's and each reply's emoji pills under its text. A reaction
+ * shows at once and is put back, with the reason in a toast, if the server refuses it. A folded
+ * comment shows none.
  *
- * Only a change request is work (design 2026-10-24 section 15): it carries a "Change request" tag and
- * the check. A comment, pinned or not, has neither, so it is never resolved or folded.
+ * Only a change request is work (design 2026-10-24 section 15): it carries the pill, amber "Change
+ * request" while open and green "Resolved" once done, and Resolve. A comment, pinned or not, has
+ * neither, so it is never resolved or folded.
  *
- * pin makes the comment's number a pinned one (design 2026-10-24 sections 3.3 and 3.4, and the pin
- * numbers exploration of 2026-11-14): the thread is the drop's one numbered list, #1 to #6, and a
- * small solid pin after a number says that comment is also on the page, so a first pin reading 6 has
- * its 1 to 5 in sight. The number and its pin are one button that shows the pin on the website when
- * onShow is given, a plain mark otherwise, and, when the pin's element is gone from the live page,
- * one quiet line says so. The number is said once: no numbered badge beside it. onOpenChange tells the thread whether a resolved
- * comment is open, since only then is its pin drawn.
+ * pin makes the comment's number a pinned one: the thread is the drop's one numbered list, and the
+ * filled pin after a number says that comment is also on the page with that number. The number and
+ * its pin are one button that shows the pin on the website when onShow is given, a plain mark
+ * otherwise, and, when the pin's element is gone from the live page, one quiet line says so.
+ * onOpenChange tells the thread whether a resolved comment is open, since only then is its pin drawn.
  */
 export default function CommentCard({ comment: c, drop, me, highlight, highlightKey, onReply, replyBox, pin, onOpenChange }: {
   comment: Comment
@@ -150,7 +167,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   const [pop, setPop] = useState<{ id: string; emoji: string } | null>(null)
   const [opened, setOpened] = useState(highlight)
   const moderator = canEdit(drop, me)
-  const mayResolve = moderator || c.author.id === me.id
+  const mayResolve = c.changeRequest && (moderator || c.author.id === me.id)
   // Deleting is the author's or an admin's alone, as the server decides: the owner and editors
   // moderate by resolving, never by removing someone else's words.
   const mayDelete = (x: Comment) => x.author.id === me.id || me.admin
@@ -188,7 +205,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     ;(checkRef.current ?? replyRef.current)?.focus({ preventScroll: true })
   }, [highlight, highlightKey])
 
-  const check = !c.changeRequest ? null : mayResolve ? (
+  const check = mayResolve && (
     <Tooltip label={isResolved ? 'Reopen' : 'Resolve'}>
       <button
         ref={checkRef}
@@ -200,82 +217,68 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           refocus.current = document.activeElement === checkRef.current
           resolve.mutate({ id: c.id, resolved: !isResolved })
         }}
-        // A resolved check stays in sight: it says the comment's state. Resolve hides with the rest.
-        className={cn(iconButton, isResolved ? 'text-success hover:text-success' : cn('hover:text-success', hidden))}
+        className={cn(iconButton, 'hover:text-success', folded && rowHidden)}
       >
-        <CircleCheck aria-hidden="true" className={cn(isResolved && 'fill-success-soft')} />
+        {isResolved ? <RotateCcw aria-hidden="true" /> : <Check aria-hidden="true" />}
       </button>
     </Tooltip>
-  ) : isResolved ? (
-    <Tooltip label="Resolved">
-      <span role="img" aria-label="Resolved" className="grid size-7 shrink-0 place-items-center text-success">
-        <CircleCheck aria-hidden="true" className="size-4 fill-success-soft" />
-      </span>
-    </Tooltip>
-  ) : null
+  )
 
   const via = (x: Comment) =>
     x.via && (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emph-soft px-1.5 text-[11px] leading-4 font-semibold text-emph">
-        <Terminal aria-hidden="true" className="size-3" />
+      <Badge tone="ai" icon={<Terminal aria-hidden="true" />} className="h-5 shrink-0">
         via {x.via}
-      </span>
+      </Badge>
     )
-  const tag = c.changeRequest && (
-    <span className="mt-px inline-flex shrink-0 items-center gap-1 rounded-full bg-warning-soft px-1.5 text-[11px] leading-4 font-semibold whitespace-nowrap text-warning">
-      <MessageSquareDiff aria-hidden="true" className="size-3" />
-      Change request
-    </span>
-  )
   // The time is compact on screen, "2h", the words for a screen reader, and the full date and time on hover.
   const time = (x: Comment) => {
     const at = new Date(x.createdAt)
     return (
-      <time dateTime={x.createdAt} title={at.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} className="text-xs leading-[18px] whitespace-nowrap text-muted-foreground tabular-nums">
-        <span aria-hidden="true">{agoCompact(at)}</span>
+      <time dateTime={x.createdAt} title={at.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })} className="shrink-0 text-xs whitespace-nowrap text-text-muted tabular-nums">
+        <span aria-hidden="true">· {agoCompact(at)}</span>
         <span className="sr-only">{relative(new Date(), at)}</span>
       </time>
     )
   }
-  // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4);
-  // a reply has none. A pinned one is teal with a small pin after it, grey once resolved.
-  const number = (x: Comment) => {
-    if (x.number === null) return null
-    const plain = 'text-xs leading-[18px] tabular-nums'
-    if (!pin || x !== c) return <span className={cn(plain, 'text-muted-foreground')}>#{x.number}</span>
-    const tone = isResolved ? 'text-muted-foreground' : 'text-brand'
-    const glyph = <PinGlyph filled mark="none" className="size-3 shrink-0" />
+  // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4); a
+  // reply has none. A pinned one is teal with the filled pin after it, as big as the avatar, and the
+  // two are one link to the pin on the page; muted once resolved.
+  const number = () => {
+    if (c.number === null) return null
+    const plain = 'inline-flex h-5 shrink-0 items-center gap-1 font-mono text-xs leading-none'
+    if (!pin) return <span className={cn(plain, 'font-medium text-faint')}>#{c.number}</span>
+    const tone = isResolved ? 'text-text-muted' : 'text-accent-text'
+    const glyph = <PinGlyph filled mark="none" className="size-4 shrink-0" />
     return pin.onShow ? (
       <Tooltip label="Show on the page">
         <button
           type="button"
-          aria-label={`Show #${x.number} on the page`}
+          aria-label={`Show #${c.number} on the page`}
           onClick={pin.onShow}
-          className={cn(plain, tone, '-mx-1 inline-flex h-5 items-center gap-0.5 rounded-sm px-1 font-semibold hover:bg-accent-soft focus-ring')}
+          className={cn(plain, tone, '-ml-[3px] rounded-sm px-[3px] font-semibold transition-colors duration-[120ms] hover:bg-accent-soft focus-ring')}
         >
-          #{x.number}
+          #{c.number}
           {glyph}
         </button>
       </Tooltip>
     ) : (
-      <span className={cn(plain, tone, 'inline-flex items-center gap-0.5 font-semibold')}>
-        #{x.number}
-        <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'}>
+      <span className={cn(plain, tone, 'font-semibold')}>
+        #{c.number}
+        <span role="img" aria-label={isResolved ? 'Pinned, resolved' : 'Pinned'} className="inline-flex">
           {glyph}
         </span>
       </span>
     )
   }
   const byline = (x: Comment) => (
-    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5">
-      {number(x)}
-      <span className="text-label leading-[18px] font-semibold">{nameOf(x.author)}</span>
-      <span aria-hidden="true" className="text-xs text-muted-foreground">
-        ·
+    <>
+      <Avatar name={x.author.name} email={x.author.email} userId={x.author.id} src={x.author.id === me.id ? (me.avatarUrl ?? me.picture) : undefined} size={16} />
+      <span className="min-w-0 truncate text-label font-medium text-text" title={nameOf(x.author)}>
+        {shortName(x.author)}
       </span>
       {time(x)}
       {via(x)}
-    </span>
+    </>
   )
   const toggle = (x: Comment, emoji: ReactionName, on: boolean) => {
     setPop(on ? { id: x.id, emoji } : null)
@@ -285,10 +288,13 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
     // A refusal is put back and said in a toast by useReact itself, for every request, not only the last.
     react.mutate({ commentId: x.id, emoji, on })
   }
-  const reactions = (x: Comment, size: 'card' | 'reply') => (
-    <Reactions reactions={x.reactions} meId={me.id} size={size} pop={pop?.id === x.id ? pop.emoji : null} onPopEnd={() => setPop(null)} onToggle={(emoji, on) => toggle(x, emoji, on)} />
-  )
-  const reactControl = (x: Comment, kind: 'comment' | 'reply', className: string) => (
+  const reactions = (x: Comment) =>
+    x.reactions.length > 0 && (
+      <div className="mt-2">
+        <Reactions reactions={x.reactions} meId={me.id} pop={pop?.id === x.id ? pop.emoji : null} onPopEnd={() => setPop(null)} onToggle={(emoji, on) => toggle(x, emoji, on)} />
+      </div>
+    )
+  const reactControl = (x: Comment, kind: 'comment' | 'reply') => (
     <ReactControl
       id={x.id}
       label={`Add a reaction to ${nameOf(x.author)}'s ${kind}`}
@@ -296,42 +302,58 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       open={picking === x.id}
       onOpen={(open) => setPicking(open ? x.id : null)}
       onPick={(emoji) => toggle(x, emoji, !x.reactions.some((r) => r.emoji === emoji && r.mine))}
-      className={className}
     />
   )
-  const deleteButton = (x: Comment, hide = hidden) =>
+  const replyButton = (x: Comment, ref?: typeof replyRef) => (
+    <Tooltip label="Reply">
+      <button ref={ref} type="button" aria-label={`Reply to ${nameOf(x.author)}`} aria-expanded={x === c ? replyBox != null : undefined} onClick={onReply} className={iconButton}>
+        <Reply aria-hidden="true" />
+      </button>
+    </Tooltip>
+  )
+  const deleteButton = (x: Comment) =>
     mayDelete(x) && (
       <Tooltip label="Delete">
-        <button type="button" aria-label={`Delete comment by ${x.author.email}`} disabled={del.isPending} onClick={() => del.mutate(x.id)} className={cn(iconButton, 'hover:bg-danger-soft hover:text-danger', hide)}>
+        <button type="button" aria-label={`Delete comment by ${x.author.email}`} disabled={del.isPending} onClick={() => del.mutate(x.id)} className={cn(iconButton, 'hover:bg-danger-soft hover:text-danger')}>
           <Trash2 aria-hidden="true" />
         </button>
       </Tooltip>
     )
+  const errors = (resolve.isError || del.isError) && <p role="alert" className="mt-1 text-label text-danger">{detailOf(resolve.error ?? del.error)}</p>
 
   if (folded) {
     return (
-      <li ref={li} data-comment-id={c.id} data-highlight={highlight} className={cn('group/cm rounded-card bg-muted px-2 py-1.5 text-sm', highlight && 'ring-2 ring-ring')}>
-        {/* One row, ending in the check, the same element as when it is open, so it is never remounted. */}
+      <li
+        ref={li}
+        data-comment-id={c.id}
+        data-highlight={highlight}
+        className="group/cm rounded-md px-2 py-3 text-xs text-text-muted transition-colors duration-200 hover:bg-hover data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
+      >
+        {/* One row: the resolved mark, then the line that opens it, ending in Reopen, the same element
+            as the open card's Resolve, so the focus can follow it. */}
         <div className="flex items-center gap-2">
+          <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-success" />
           {/* The visible words are the accessible name, with what a click does said first for screen
               readers, so a voice user can say what they see. */}
           <button type="button" onClick={() => setOpened(true)} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-ring">
             <span className="sr-only">Open resolved comment:</span>{' '}
             {c.number !== null && (
-              <span className="inline-flex shrink-0 items-center gap-0.5 text-xs leading-[18px] text-muted-foreground tabular-nums">
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-medium text-faint">
                 #{c.number}
                 {/* Decorative here: the open card names its pin. */}
-                {pin && <PinGlyph filled mark="none" className="size-3 shrink-0" />}
+                {pin && <PinGlyph filled mark="none" className="size-3.5 shrink-0" />}
               </span>
             )}{' '}
-            <span className="shrink-0 text-label font-semibold">{who}</span>{' '}
-            <span className="min-w-0 flex-1 truncate text-label text-muted-foreground">
-              <span>Resolved by {c.resolved && nameOf(c.resolved.by)}</span> · {c.body}
+            <span className="min-w-0 flex-1 truncate">
+              <span>Resolved by {c.resolved && shortName(c.resolved.by)}</span> · <span className="text-text">{c.body}</span>
             </span>
           </button>
+          <span aria-hidden="true" className="shrink-0 tabular-nums">
+            {agoCompact(new Date(c.createdAt))}
+          </span>
           {check}
         </div>
-        {(resolve.isError || del.isError) && <p role="alert" className="mt-1 text-sm text-danger">{detailOf(resolve.error ?? del.error)}</p>}
+        {errors}
       </li>
     )
   }
@@ -341,67 +363,66 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       ref={li}
       data-comment-id={c.id}
       data-highlight={highlight}
-      className={cn('group/cm rounded-card bg-muted p-3 text-sm', highlight && 'ring-2 ring-ring')}
+      className="group/cm relative rounded-md px-2 py-3.5 text-label transition-colors duration-200 data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
     >
-      <div className="mb-1 flex items-start gap-2">
-        <div className="min-w-0 flex-1">
+      <div className="group/main">
+        <div className="flex min-w-0 items-center gap-[7px]">
+          {number()}
           {byline(c)}
-          {c.resolved && <span className="block text-xs font-semibold text-success">Resolved by {nameOf(c.resolved.by)}</span>}
+          {/* The pill and the bar share the row's right end: the bar floats over the pill while it shows. */}
+          <div className="relative ml-auto flex shrink-0 items-center gap-1 self-stretch">
+            {c.changeRequest && (
+              <Badge tone={isResolved ? 'success' : 'warning'} className={cn('h-5', pillHides)}>
+                {isResolved ? 'Resolved' : 'Change request'}
+                {isResolved && c.resolved && <span className="sr-only"> by {nameOf(c.resolved.by)}</span>}
+              </Badge>
+            )}
+            <div role="toolbar" aria-label="Comment actions" data-actions className={cn(bar, mainShows)}>
+              {reactControl(c, 'comment')}
+              {replyButton(c, replyRef)}
+              {deleteButton(c)}
+              {isResolved && (
+                <Tooltip label="Fold">
+                  <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={iconButton}>
+                    <ChevronsDownUp aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              )}
+              {check}
+            </div>
+          </div>
         </div>
-        {tag}
-      </div>
-      <p className="whitespace-pre-wrap break-words">{bodyOf(c)}</p>
-      {pin?.gone && (
-        <p className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <MapPinOff aria-hidden="true" className="size-3.5" />
-          Its spot is no longer on the page.
-        </p>
-      )}
-      <div className="relative mt-1 -mr-1 -mb-1 flex items-center gap-2">
-        {reactions(c, 'card')}
-        <div data-actions className="ml-auto flex items-center gap-0.5">
-          {reactControl(c, 'comment', hidden)}
-          <span data-divider aria-hidden="true" className={cn(divider, hidden)} />
-          {isResolved && (
-            <Tooltip label="Fold">
-              <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={cn(iconButton, hidden)}>
-                <ChevronsDownUp aria-hidden="true" />
-              </button>
-            </Tooltip>
-          )}
-          {deleteButton(c)}
-          <Tooltip label="Reply">
-            <button ref={replyRef} type="button" aria-label={`Reply to ${who}`} aria-expanded={replyBox != null} onClick={onReply} className={cn(iconButton, hidden)}>
-              <Reply aria-hidden="true" />
-            </button>
-          </Tooltip>
-          {check}
-        </div>
+        <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(c)}</p>
+        {pin?.gone && (
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-muted">
+            <MapPinOff aria-hidden="true" className="size-3.5" />
+            Its spot is no longer on the page.
+          </p>
+        )}
+        {reactions(c)}
       </div>
       {c.replies.length > 0 && (
-        <ul aria-label="Replies" className="mt-2 space-y-2.5 border-l-2 border-border pl-3">
+        <ul aria-label="Replies" className="mt-3 ml-0.5 space-y-3.5 py-0.5 pl-3 shadow-[inset_2px_0_0_var(--line-strong)]">
           {c.replies.map((r) => (
             <li key={r.id} className="group/rp">
-              <div className="mb-0.5">{byline(r)}</div>
-              <p className="whitespace-pre-wrap break-words">{bodyOf(r)}</p>
-              <div className="relative -mr-1 -mb-1 flex items-center gap-2">
-                {reactions(r, 'reply')}
-                <div data-actions className="ml-auto flex items-center gap-0.5">
-                  {reactControl(r, 'reply', replyHidden)}
-                  {mayDelete(r) && (
-                    <>
-                      <span data-divider aria-hidden="true" className={cn(divider, replyHidden)} />
-                      {deleteButton(r, replyHidden)}
-                    </>
-                  )}
+              <div className="flex min-w-0 items-center gap-[7px]">
+                {byline(r)}
+                <div className="relative ml-auto flex shrink-0 items-center self-stretch">
+                  <div role="toolbar" aria-label="Reply actions" data-actions className={cn(bar, replyShows)}>
+                    {reactControl(r, 'reply')}
+                    {replyButton(r)}
+                    {deleteButton(r)}
+                  </div>
                 </div>
               </div>
+              <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(r)}</p>
+              {reactions(r)}
             </li>
           ))}
         </ul>
       )}
       {replyBox}
-      {(resolve.isError || del.isError) && <p role="alert" className="mt-1 text-sm text-danger">{detailOf(resolve.error ?? del.error)}</p>}
+      {errors}
     </li>
   )
 }

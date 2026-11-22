@@ -44,13 +44,14 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
     const editorContext = await browser.newContext()
     const editor = await editorContext.newPage()
     try {
-      // The editor has the drop's Settings, with New version, and none of the sharing controls:
-      // who can see it is the owner's to say.
+      // The editor has New version in Versions and the drop's Settings, with none of the sharing
+      // controls: who can see it is the owner's to say.
       await login(editor, 'user@example.com')
       await editor.goto(`/drops/${slug}`)
       const theirs = viewer(editor, slug)
-      await theirs.getByRole('tab', { name: 'Settings' }).click()
+      await theirs.getByRole('tab', { name: /^Versions/ }).click()
       await expect(theirs.getByRole('button', { name: 'New version' })).toBeVisible()
+      await theirs.getByRole('tab', { name: 'Settings' }).click()
       await expect(theirs.getByText('Only the owner or an admin changes who can view it.')).toBeVisible()
       await expect(theirs.getByRole('group', { name: 'Who can view' })).toHaveCount(0)
       await expect(theirs.getByRole('combobox', { name: /Emails to invite/ })).toHaveCount(0)
@@ -60,13 +61,14 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
       expect(live.status()).toBe(200)
       expect(await live.text()).toContain('editor version')
 
-      // The owner makes them a viewer. The editor's next page load has no Settings tab, so no upload
-      // control, and a deploy sent straight to the API from the same session is refused.
+      // The owner makes them a viewer. The editor's next page load has no Settings tab and no upload
+      // control in Versions, and a deploy sent straight to the API from the same session is refused.
       await row.getByRole('combobox', { name: 'Access for user@example.com' }).selectOption('viewer')
       await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('viewer')
       await editor.goto(`/drops/${slug}`)
-      await expect(theirs.getByRole('tab', { name: 'Overview' })).toBeVisible()
+      await expect(theirs.getByRole('tab', { name: /^Comments/ })).toBeVisible()
       await expect(theirs.getByRole('tab', { name: 'Settings' })).toHaveCount(0)
+      await theirs.getByRole('tab', { name: /^Versions/ }).click()
       await expect(theirs.getByRole('button', { name: 'New version' })).toHaveCount(0)
       const refused = await editor.request.post(`${baseURL}/api/v1/drops/${slug}/deploys`, {
         headers: { 'Content-Type': 'application/zip', Origin: baseURL },

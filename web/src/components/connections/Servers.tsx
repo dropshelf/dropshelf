@@ -1,15 +1,15 @@
-import { Plug } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import { detailOf } from '../../api/client'
 import { useConnect, useConnections, useDisconnect } from '../../api/connections'
 import type { Connection } from '../../api/types'
 import Button from '../ui/Button'
+import { cn } from '../ui/cn'
 import Dialog from '../ui/Dialog'
 import { Input } from '../ui/Input'
 import { signInWord } from '../../lib/connectors'
 import { day } from './day'
-import { Row, Rows, SectionHead } from './rows'
+import { Row, Rows, SectionHead, Tile, emptyRow } from './rows'
 
 /** localPath keeps only an address on this dashboard: where a sign-in may come back to. */
 // A browser drops tabs and newlines from an address and reads a backslash as a slash, so any of
@@ -17,20 +17,21 @@ import { Row, Rows, SectionHead } from './rows'
 // eslint-disable-next-line no-control-regex
 const localPath = (p: string | null) => (p && p.startsWith('/') && !p.startsWith('//') && !/[\u0000- \\]/.test(p) ? p : undefined)
 
-// One mark per state, as ExpiryMark has: the icon differs with the colour, and so do the words.
+// One dot and word per state (design-system.html, Status: .dotword): green when connected, amber when
+// the server signed the member out and wants them back, an empty ring when never connected. The
+// button says what to do about it (Sign in again, Connect), so the word says the state.
+const dotword = "inline-flex items-center gap-[7px] text-label font-medium whitespace-nowrap before:size-[7px] before:shrink-0 before:rounded-full before:content-['']"
+
 function Status({ c }: { c: Connection }) {
   const mark =
     c.state === 'connected'
-      ? { icon: '●', cls: 'text-success', text: c.connectedAt ? `Connected ${day(c.connectedAt)}` : 'Connected' }
+      ? { cls: 'text-success before:bg-current', text: c.connectedAt ? `Connected ${day(c.connectedAt)}` : 'Connected' }
       : c.state === 'needs_reauth'
-        ? { icon: '▲', cls: 'text-warning', text: 'Sign in again' }
-        : { icon: '○', cls: 'text-muted-foreground', text: 'Not connected' }
+        ? { cls: 'text-warning before:bg-current', text: 'Signed out' }
+        : { cls: 'text-text-muted before:shadow-[inset_0_0_0_1.5px_currentColor]', text: 'Not connected' }
   return (
-    <span className={mark.cls} data-state={c.state || 'none'}>
-      <span aria-hidden="true" className="mr-1">
-        {mark.icon}
-      </span>
-      <span>{mark.text}</span>
+    <span className={cn(dotword, mark.cls)} data-state={c.state || 'none'}>
+      {mark.text}
     </span>
   )
 }
@@ -109,25 +110,25 @@ export default function Servers() {
   }
 
   return (
-    <section aria-labelledby={id} className="mt-6">
+    <section aria-labelledby={id}>
       <SectionHead id={id} title="MCP servers" count={rows.length} line="Drops read these with your sign-in." />
-      <p role="status" className="mb-3 text-sm empty:hidden">
+      <p role="status" className="mb-3 text-label empty:hidden">
         {connected ? `Connected to ${connected}.` : ''}
       </p>
-      <p role="alert" className="mb-3 text-sm text-danger empty:hidden">
+      <p role="alert" className="mb-3 text-label text-danger empty:hidden">
         {failure || came}
       </p>
       {list.isPending && (
-        <p role="status" className="text-sm text-muted-foreground">
+        <p role="status" className="text-label text-text-muted">
           Loading connections
         </p>
       )}
       {list.isError && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-label text-danger">
           The connections could not be loaded. {detailOf(list.error)}
         </p>
       )}
-      {list.data && rows.length === 0 && <p className="rounded-card border bg-card p-4 text-sm text-muted-foreground">No MCP servers yet. An admin adds them.</p>}
+      {list.data && rows.length === 0 && <p className={emptyRow}>No MCP servers yet. An admin adds them.</p>}
       {rows.length > 0 && (
         <Rows labelledBy={id} first="Server" second="Sign-in" last="Status">
           {rows.map((c) => (
@@ -136,18 +137,18 @@ export default function Servers() {
               data-connection={c.source}
               label={c.source}
               mono
-              line2={<span className="truncate">{c.url}</span>}
+              tile={<Tile>{c.source.charAt(0).toUpperCase()}</Tile>}
+              line2={<span className="truncate font-mono">{c.url}</span>}
               second={signInWord(c.auth)}
               secondNarrow={null}
               ends={<Status c={c} />}
             >
               {c.state === 'connected' ? (
-                <Button variant="outline" size="sm" onClick={() => disconnect.mutate(c.source)} loading={disconnect.isPending && disconnect.variables === c.source}>
+                <Button variant="secondary" size="sm" onClick={() => disconnect.mutate(c.source)} loading={disconnect.isPending && disconnect.variables === c.source}>
                   Disconnect
                 </Button>
               ) : (
-                <Button size="sm" onClick={() => start(c)} loading={connect.isPending && connect.variables?.source === c.source}>
-                  <Plug aria-hidden="true" />
+                <Button variant={c.state === 'needs_reauth' ? 'primary' : 'secondary'} size="sm" onClick={() => start(c)} loading={connect.isPending && connect.variables?.source === c.source}>
                   {c.state === 'needs_reauth' ? 'Sign in again' : 'Connect'}
                 </Button>
               )}
@@ -169,7 +170,7 @@ export default function Servers() {
         description="Paste a token for this server. It is stored sealed and never shown again."
         footer={
           <>
-            <Button variant="outline" onClick={() => setTokenFor(null)}>
+            <Button variant="secondary" onClick={() => setTokenFor(null)}>
               Cancel
             </Button>
             <Button type="submit" form="connect-token" loading={connect.isPending} disabled={token.trim() === ''}>
@@ -179,11 +180,11 @@ export default function Servers() {
         }
       >
         <form id="connect-token" onSubmit={sendToken} className="space-y-2">
-          <label className="block text-sm font-medium" htmlFor="connect-token-input">
+          <label className="block text-label font-medium" htmlFor="connect-token-input">
             Token
           </label>
-          <Input id="connect-token-input" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
-          <p role="alert" className="text-sm text-danger empty:hidden">
+          <Input id="connect-token-input" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} className="w-full" />
+          <p role="alert" className="text-label text-danger empty:hidden">
             {failure}
           </p>
         </form>

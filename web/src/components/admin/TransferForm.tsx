@@ -32,13 +32,13 @@ export default function TransferForm({
   const id = useId()
   return (
     <form
-      className="grid gap-3 rounded-card border bg-subtle p-4"
+      className="grid gap-3 rounded-card bg-sunken p-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (email.trim()) onSubmit(email.trim())
       }}
     >
-      <div className="text-sm">
+      <div className="text-label">
         <label htmlFor={id} className="block font-medium">
           Email of the new owner
         </label>
@@ -57,12 +57,12 @@ export default function TransferForm({
         />
       </div>
       {error && (
-        <p id={`${id}-error`} role="alert" className="text-sm text-danger">
+        <p id={`${id}-error`} role="alert" className="text-label text-danger">
           {error}
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" onClick={onCancel}>
+        <Button variant="secondary" onClick={onCancel}>
           Cancel
         </Button>
         <Button type="submit" loading={pending} disabled={email.trim() === ''}>

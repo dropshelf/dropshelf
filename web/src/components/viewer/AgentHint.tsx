@@ -1,17 +1,19 @@
-import { Plug, Terminal, X } from 'lucide-react'
+import { Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router'
 import { useMe } from '../../api/queries'
 import type { Drop, User } from '../../api/types'
 import { useStored } from '../../hooks/useStored'
 import { hearsOfComments } from '../../lib/roles'
+import Tooltip from '../ui/Tooltip'
 
 type State = 'none' | 'connected'
 
 /**
  * AgentHint points the people who can act on a drop's comments at their own agent (design 2026-10-24
  * section 3.6). There is nothing to copy: a connected agent reads the comments itself over MCP, so
- * the hint only says that it can. With no agent connected it offers the Connect dialog; with one
- * connected that has not read comments yet it names the client and what to ask it; once the agent
+ * the hint only says that it can, counting the change requests ("this change request and fix it",
+ * "these 3 change requests and fix them"). With no agent connected it offers the Connect dialog; with
+ * one connected that has not read comments yet it names the client and what to ask it; once the agent
  * has read comments it is gone for good.
  *
  * It shows only on drops the reader owns or edits, and only while comments are unresolved. Dismissing
@@ -27,36 +29,39 @@ export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
   const state: State = agent.connected ? 'connected' : 'none'
   if (dismissed === state) return null
 
-  const dismiss = (
-    <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-6 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted focus-ring">
-      <X aria-hidden="true" className="size-3.5" />
-    </button>
-  )
-  if (state === 'none') {
-    return (
-      <div className="flex items-start gap-2.5 rounded-card border border-dashed border-emph-line bg-emph-soft px-3 py-2.5 text-sm">
-        <Plug aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-emph" />
-        <div className="min-w-0 flex-1">
-          <p className="font-semibold">Your agent can fix these for you.</p>
-          <p className="text-xs text-muted-foreground">
+  const n = drop.social.openChangeRequests
+  // Right for one as well as several (design session 2026-11-22).
+  const what = n === 1 ? 'this change request and fix it' : `these ${n} change requests and fix them`
+
+  return (
+    // A soft iris callout with no border (design-system.html, Callouts): iris because it is about an agent.
+    <div className="grid grid-cols-[28px_1fr_auto] gap-2.5 rounded-card bg-ai-soft py-2.5 pr-2 pl-2.5 text-label">
+      <span aria-hidden="true" className="grid size-7 place-items-center rounded-md bg-surface text-ai shadow-e1">
+        <Sparkles className="size-[15px]" />
+      </span>
+      {state === 'none' ? (
+        <div className="min-w-0 self-center">
+          <p>Your agent can read {what}.</p>
+          <p className="mt-0.5 text-xs text-text-muted">
             Connect dropshelf to Claude Code or another agent once, and it can read and answer comments.{' '}
-            <Link to="/connect" className="rounded-sm font-semibold text-brand underline underline-offset-[3px] focus-ring">
+            <Link to="/connect" className="rounded-sm font-medium text-ai underline underline-offset-[3px] focus-ring">
               Connect an agent
             </Link>
           </p>
         </div>
-        {dismiss}
-      </div>
-    )
-  }
-  const client = agent.clientName || 'Your agent'
-  return (
-    <div className="flex items-center gap-2 text-xs text-muted-foreground">
-      <Terminal aria-hidden="true" className="size-3.5 shrink-0 text-emph" />
-      <p className="min-w-0 flex-1">
-        {client} can read these. Ask it to <em className="text-foreground">fix the comments on {drop.slug}</em>.
-      </p>
-      {dismiss}
+      ) : (
+        <div className="min-w-0 self-center">
+          <p>
+            {agent.clientName || 'Your agent'} can read {what}. Ask it:
+          </p>
+          <q className="mt-1 block font-mono text-xs text-ai [quotes:none]">Fix the comments on {drop.slug}</q>
+        </div>
+      )}
+      <Tooltip label="Dismiss">
+        <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-6 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
+          <X aria-hidden="true" className="size-3.5" />
+        </button>
+      </Tooltip>
     </div>
   )
 }

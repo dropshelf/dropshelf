@@ -3,7 +3,7 @@ import { detailOf } from '../../api/client'
 import { useAddComment, useComments, useInstance, useMarkNotificationsRead, useUnreadComments } from '../../api/queries'
 import type { Anchor, Comment, Drop, User } from '../../api/types'
 import { byteLength, titleCountName } from '../../lib/format'
-import { ArrowUp, X } from 'lucide-react'
+import { ArrowUp, MessageCircle, X } from 'lucide-react'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import PinGlyph from './PinGlyph'
@@ -62,17 +62,16 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  * says so. The cap is only advisory here, and deliberately so: the server enforces it, and while the
  * instance settings are still loading this form refuses nothing on their behalf.
  *
- * The box leads the section, above the threads, which come newest activity first. It is the text and,
- * under a subtle rule, its tools: Change request and Pin to page on the left, Post (an arrow up) on
- * the right (design components/drop-viewer.md, Comments 8). Empty and unfocused it is one line with
- * the tools folded away and Post still in sight, inactive; focus opens it, animated, and it stays
- * open while it holds words, a change request, a spot or a pick under way.
+ * The box leads the section, above the threads, which come newest activity first (design-system.html,
+ * Comments). Closed it is one line with only Post at its right end, inactive; focus opens it, and it
+ * stays open while it holds words, a change request, a spot or a pick under way. Open, Change request
+ * and Pin to page show below the text with Post. An empty thread says only "No comments yet".
  *
  * boxPin, given in the viewer on a drop with a website, is Pin to page (design 2026-10-24 section 16):
  * the page pin as a line icon, muted while off like Change request, teal on hover, filled teal with no
  * background while picking a spot, and faded, with a tooltip saying why, when the drop cannot take
- * comments on the page. An attached spot takes its place as a green chip naming it, with a × that
- * drops it; the box takes the focus, and the spot is posted with the comment.
+ * comments on the page. An attached spot takes its place as a teal chip naming it, with a × that drops
+ * it; the box takes the focus, and the spot is posted with the comment.
  *
  * The change-request icon beside it makes the comment a change request (section 15), off again after each post.
  *
@@ -82,7 +81,7 @@ const reducedMotion = () => typeof window !== 'undefined' && !!window.matchMedia
  * page moves the frame there first and focuses the pin once the page has answered. A pin the page no
  * longer has says so under its comment; one hidden at this width shows neither the line nor a pin.
  */
-export default function Comments({ drop, me, focusBox = false, highlight, highlightKey, aboveList, boxPin, pins }: {
+export default function Comments({ drop, me, focusBox = false, highlight, highlightKey, aboveList, boxPin, pins, heading = true }: {
   drop: Drop
   me: User
   focusBox?: boolean
@@ -92,6 +91,8 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
   aboveList?: ReactNode
   boxPin?: BoxPin
   pins?: ThreadPins
+  /** heading shows the "Comments | N" heading; false keeps it for screen readers only, where a tab already says it. */
+  heading?: boolean
 }) {
   const id = useId()
   const box = useRef<HTMLTextAreaElement>(null)
@@ -236,34 +237,33 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
 
   return (
     <section aria-labelledby={`${id}-heading`} className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-2">
-        {/* The same "title | count" as every heading with a count (ui/TitleCount). */}
-        <h2 id={`${id}-heading`} aria-label={titleCountName('Comments', drop.social.comments)} className="text-sm font-semibold">
-          <TitleCount title="Comments" count={drop.social.comments} />
-        </h2>
-      </div>
+      {/* The same "title | count" as every heading with a count (ui/TitleCount); hidden when a tab
+          around the thread already says it. */}
+      <h2 id={`${id}-heading`} aria-label={titleCountName('Comments', drop.social.comments)} className={heading ? 'text-sm font-semibold' : 'sr-only'}>
+        <TitleCount title="Comments" count={drop.social.comments} />
+      </h2>
       {aboveList}
       {/* The box leads the section: new threads land right under it, newest first. */}
       <form onSubmit={submit} className="space-y-2">
-        {/* The field's name, but not a <label>: a click on a label focuses its field, which would open
-            the box. The box opens only from a click (or Tab) into the field itself. */}
-        <p id={`${id}-body-label`} className="text-sm font-medium">
-          Add a comment
-        </p>
-        {/* One box: the text, then under a subtle rule its tools on the left (Change request, Pin to
-            page) and Post on the right. Empty and unfocused it is one line with the tools folded away;
-            it opens, animated, on focus, and stays open while it holds anything to post. */}
+        {/* One box (design-system.html, Comments). Closed, it is one line with only Post at its right
+            end; open, Change request and Pin to page show below the text, under a hairline, with Post.
+            It opens on focus and stays open while it holds anything to post. */}
         <div
           ref={frame}
           onFocus={() => setFocused(true)}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
           }}
-          className="relative max-w-xl rounded-md border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!"
+          className={cn(
+            'relative rounded-card bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms]',
+            'focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]',
+            !expanded && 'flex items-center',
+          )}
         >
           <textarea
             id={`${id}-body`}
-            aria-labelledby={`${id}-body-label`}
+            aria-label="Add a comment"
+            placeholder={boxPin?.attachment ? `Comment on ${boxPin.attachment.label}` : 'Add a comment, @ to mention'}
             ref={box}
             data-comment-box
             value={body}
@@ -274,21 +274,19 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
             data-escape-stays={mentions.open || undefined}
             rows={expanded ? 3 : 1}
             className={cn(
-              'block w-full resize-none rounded-md bg-transparent py-2 pr-10 pl-3 text-sm leading-5 outline-none',
+              'block w-full min-w-0 resize-none bg-transparent px-3 py-2.5 text-label leading-5 text-text outline-none placeholder:text-faint',
               'transition-[height] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none',
-              expanded ? 'h-[76px]' : 'h-9',
+              expanded ? 'h-[72px]' : 'h-10 flex-1',
             )}
           />
-          {/* The tools fold away with a grid row from 0fr to 1fr, so the open box grows rather than jumps;
-              folded, they are inert, out of the tab order. */}
-          <div className={cn('grid transition-[grid-template-rows] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none', expanded ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]')}>
-            <div className="min-h-0 overflow-hidden" inert={!expanded}>
-              <div className="flex items-center gap-0.5 border-t border-border/70 py-1 pr-10 pl-1.5">
+          <div className={cn('flex items-center gap-1', expanded ? 'px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]' : 'shrink-0 pr-1.5')}>
+            {expanded && (
+              <>
                 <ChangeRequestToggle pressed={changeRequest} onToggle={() => setChangeRequest(!changeRequest)} />
                 {boxPin?.attachment ? (
-                  <span className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-full bg-success-soft pr-1 pl-1.5 text-xs font-semibold text-success">
-                    {/* A spot already picked: the teardrop filled, with a dot. */}
-                    <PinGlyph filled mark="dot" className="size-4 shrink-0 text-brand" />
+                  <span className="inline-flex h-6 min-w-0 items-center gap-1 rounded-sm bg-accent-soft pr-1 pl-2 text-xs font-medium text-accent-text">
+                    {/* A spot already picked: the teardrop with a dot. */}
+                    <PinGlyph mark="dot" className="size-[13px] shrink-0" />
                     <span className="sr-only">Pinned to</span> <span className="truncate">{boxPin.attachment.label}</span>
                     <button
                       type="button"
@@ -297,7 +295,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
                         boxPin.onClear()
                         box.current?.focus()
                       }}
-                      className="grid size-5 shrink-0 place-items-center rounded-full hover:bg-success-line focus-ring"
+                      className="grid size-[18px] shrink-0 place-items-center rounded-xs hover:bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] focus-ring"
                     >
                       <X aria-hidden="true" className="size-3" />
                     </button>
@@ -315,12 +313,12 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
                         data-state={boxPin.state}
                         onClick={() => boxPin.unavailable === null && boxPin.onClick()}
                         className={cn(
-                          'grid size-7 shrink-0 place-items-center rounded-sm focus-ring',
+                          'grid size-7 shrink-0 place-items-center rounded-md transition-colors duration-[120ms] focus-ring',
                           boxPin.unavailable !== null
-                            ? 'cursor-not-allowed text-muted-foreground opacity-50'
+                            ? 'cursor-not-allowed text-faint'
                             : boxPin.state === 'picking'
-                              ? 'text-brand'
-                              : 'text-muted-foreground hover:bg-accent-soft hover:text-brand',
+                              ? 'text-accent-text'
+                              : 'text-text-muted hover:bg-hover hover:text-accent-text',
                         )}
                       >
                         <PinGlyph filled={boxPin.state === 'picking'} />
@@ -328,28 +326,35 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
                     </Tooltip>
                   )
                 )}
-              </div>
-            </div>
-          </div>
-          {/* Post stays in sight in both states, at the box's bottom right: inactive while there is
-              nothing to post, on the one line when folded and at the end of the tools row when open. */}
-          <div className="absolute right-1.5 bottom-1">
+                <span className="flex-1" />
+              </>
+            )}
+            {/* Post is the one element in both states, so it keeps the focus as the box opens. */}
             <Tooltip label="Post">
-              <Button type="submit" size="icon-sm" aria-label="Post" disabled={add.isPending || text === '' || tooLong}>
+              <Button type="submit" size="icon-sm" aria-label="Post" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
                 <ArrowUp aria-hidden="true" />
               </Button>
             </Tooltip>
           </div>
           {mentions.list}
         </div>
-        {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
-        {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
+        {tooLong && <p role="alert" className="text-label text-danger">Too long, at most {max} bytes</p>}
+        {add.isError && <p role="alert" className="text-label text-danger">{detailOf(add.error)}</p>}
       </form>
-      {gone && <p role="status" className="text-sm text-muted-foreground">That comment is no longer here.</p>}
-      {comments.isPending && <p role="status" className="text-sm text-muted-foreground">Loading comments</p>}
-      {comments.isError && <p role="alert" className="text-sm text-danger">The comments could not be loaded. {detailOf(comments.error)}</p>}
-      {comments.isSuccess && items.length === 0 && <p className="text-sm text-muted-foreground">Nobody has commented yet.</p>}
-      <ul className="space-y-2">
+      {gone && <p role="status" className="text-label text-text-muted">That comment is no longer here.</p>}
+      {comments.isPending && <p role="status" className="text-label text-text-muted">Loading comments</p>}
+      {comments.isError && <p role="alert" className="text-label text-danger">The comments could not be loaded. {detailOf(comments.error)}</p>}
+      {comments.isSuccess && items.length === 0 && (
+        <div className="grid place-items-center gap-1.5 px-4 py-9 text-center">
+          <span aria-hidden="true" className="mb-2 grid size-10 place-items-center rounded-card bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
+            <MessageCircle className="size-[18px]" />
+          </span>
+          <p className="text-label font-medium">No comments yet</p>
+        </div>
+      )}
+      {/* The thread is one flat list, a hairline between comments; each comment's own 8px side padding
+          is taken back so its text lines up with the box. */}
+      <ul className="-mx-2">
         {items.map((c) => (
           <CommentCard
             key={c.id}
@@ -380,7 +385,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
         ))}
       </ul>
       {comments.hasNextPage && (
-        <Button variant="outline" onClick={() => void comments.fetchNextPage()} disabled={comments.isFetchingNextPage}>
+        <Button variant="secondary" size="sm" onClick={() => void comments.fetchNextPage()} disabled={comments.isFetchingNextPage}>
           Load more
         </Button>
       )}
@@ -462,14 +467,17 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
   }
 
   return (
-    <form onSubmit={submit} data-escape-stays className="mt-2 space-y-2 border-l-2 border-border pl-3">
+    <form onSubmit={submit} data-escape-stays className="mt-3 space-y-2">
       <label htmlFor={`${id}-reply`} className="sr-only">
         Reply to {who}
       </label>
       {/* The same box as the comment's: the text, then under a subtle rule Post reply on the right; no
-          Cancel, since a click away or Esc puts it away. A reply is neither a change request nor pinned, so it has no tools on the left. While
-          it is written in, its own border turns teal, as the comment box's does. */}
-      <div ref={frame} className="relative max-w-xl rounded-md border border-input bg-card hover:border-input-hover has-[textarea:focus]:border-ring!">
+          Cancel, since a click away or Esc puts it away. A reply is neither a change request nor pinned,
+          so it has no tools on the left. While it is written in, it takes the comment box's focus ring. */}
+      <div
+        ref={frame}
+        className="relative rounded-md bg-surface shadow-[inset_0_0_0_1px_var(--line-field)] transition-shadow duration-[120ms] focus-within:shadow-[inset_0_0_0_1px_var(--focus),0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]"
+      >
         {/* One line to start, growing with what is typed up to eight lines, then scrolling. */}
         <textarea
           id={`${id}-reply`}
@@ -479,19 +487,19 @@ function ReplyBox({ slug, parent, who, max, draft, onClose }: { slug: string; pa
           {...mentions.textareaProps}
           onKeyDown={onKey}
           rows={1}
-          className="block h-9 max-h-[180px] w-full resize-none rounded-md bg-transparent px-3 py-2 text-sm leading-5 outline-none"
+          className="block h-9 max-h-[180px] w-full resize-none bg-transparent px-3 py-2 text-label leading-5 text-text outline-none placeholder:text-faint"
         />
-        <div className="flex items-center justify-end gap-0.5 border-t border-border/70 px-1.5 py-1">
+        <div className="flex items-center justify-end gap-0.5 px-1.5 pt-1 pb-1.5 shadow-[inset_0_1px_0_var(--line)]">
           <Tooltip label="Post reply">
-            <Button type="submit" size="icon-sm" aria-label="Post reply" disabled={add.isPending || text === '' || tooLong}>
+            <Button type="submit" size="icon-sm" aria-label="Post reply" disabled={add.isPending || text === '' || tooLong} className="rounded-full shadow-none [&_svg]:size-[15px]">
               <ArrowUp aria-hidden="true" />
             </Button>
           </Tooltip>
         </div>
         {mentions.list}
       </div>
-      {tooLong && <p role="alert" className="text-sm text-danger">Too long, at most {max} bytes</p>}
-      {add.isError && <p role="alert" className="text-sm text-danger">{detailOf(add.error)}</p>}
+      {tooLong && <p role="alert" className="text-label text-danger">Too long, at most {max} bytes</p>}
+      {add.isError && <p role="alert" className="text-label text-danger">{detailOf(add.error)}</p>}
     </form>
   )
 }

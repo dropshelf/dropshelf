@@ -84,7 +84,7 @@ export default function UnconfirmedCard({
   const canCheck = lookup.state !== 'skipped' && lookup.state !== 'looking'
 
   return (
-    <div className="space-y-3 rounded-card border border-warning-line bg-warning-soft p-4">
+    <div className="space-y-3 rounded-card bg-warning-soft p-4">
       {/* One region over the heading, the reason and what the lookup found, so a screen reader is
           never told that something is unresolved without being told what is known about it. */}
       <div role="alert" className="space-y-1">
@@ -96,7 +96,7 @@ export default function UnconfirmedCard({
         </p>
 
         {lookup.state === 'looking' && (
-          <p className="text-sm text-muted-foreground" role="status">
+          <p className="text-sm text-text-muted" role="status">
             Looking for {slug}.
           </p>
         )}
@@ -115,22 +115,22 @@ export default function UnconfirmedCard({
             all that is said. */}
         {lookup.state === 'present' &&
           (lookup.whose === 'theirs' && !accepted ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               The drop called {slug} belongs to {lookup.drop.owner.name}, so this upload did not create it. Nothing of yours is
               published under that name.
             </p>
           ) : accepted && lookup.whose !== 'theirs' ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               The drop it created for this upload is{' '}
-              <a href={lookup.drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">
+              <a href={lookup.drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-accent-text underline underline-offset-[3px]">
                 {lookup.drop.url}
               </a>
               {lookup.drop.currentDeploy ? '. Something is serving there now.' : '. Nothing is serving there yet, so it answers with a holding page until this deploy is live.'}
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               A drop called {slug} is there{lookup.whose === 'yours' ? ' and it is yours' : ''}:{' '}
-              <a href={lookup.drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">
+              <a href={lookup.drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-accent-text underline underline-offset-[3px]">
                 {lookup.drop.url}
               </a>
               . Whether this upload is what created it cannot be told from here, and a name the server already has is one it
@@ -144,31 +144,31 @@ export default function UnconfirmedCard({
             worth naming because it is the reader's own failed deploy and not something they did. */}
         {lookup.state === 'missing' &&
           (accepted ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               No drop called {slug} answered just now, and with the acceptance in hand that does settle something: the server
               commits the drop before it answers, so a drop of that name existed and none of that name answers any more. The
               likeliest way a drop this new goes is a first deploy that failed, which frees its name at once, and somebody
               deleting it is the other. Which of the two it was is not something this page can tell you.
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               No drop called {slug} answered just now, which does not settle it either: the server takes the whole archive before
               it records the drop, so an upload it is still reading looks exactly like one that never arrived.
             </p>
           ))}
         {lookup.state === 'failed' && (
-          <p className="text-sm text-muted-foreground">The drop could not be read either, so this is still open: {lookup.reason}</p>
+          <p className="text-sm text-text-muted">The drop could not be read either, so this is still open: {lookup.reason}</p>
         )}
         {lookup.state === 'skipped' &&
           (redeploy ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               This was an update of {slug}, so nothing new can have been created: that address is either serving the version it
               served before or serving this upload. Its own page says which.
             </p>
           ) : (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-text-muted">
               This deploy asked for no name, so there is nothing to look up. Look in{' '}
-              <Link to="/mine" onClick={onLeave} className="font-semibold text-brand underline underline-offset-[3px]">
+              <Link to="/mine" onClick={onLeave} className="font-medium text-accent-text underline underline-offset-[3px]">
                 My drops
               </Link>
               , newest first: if this one is there, the server has it. Deploying the same files again would ask for another name
@@ -179,7 +179,7 @@ export default function UnconfirmedCard({
             asked to consider sending an archive the server may already have, so the card owes them
             both. The name is named, because it is the whole of why this is safe. */}
         {canRetry && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-text-muted">
             {lookup.state === 'present' && lookup.whose === 'theirs'
               ? `Try again puts these files back in the form with ${slug} in the name field, which is where to change it: that name is another drop's, so a second attempt under it is refused.`
               : `Try again puts these files back in the form with ${slug} as the name. Sending them again cannot leave you with two drops: the server either publishes the one drop of that name or refuses the second attempt with a conflict.`}
@@ -191,16 +191,16 @@ export default function UnconfirmedCard({
           look at, and giving up on it is the last. */}
       <div className="flex flex-wrap gap-2">
         {canCheck && (
-          <Button variant="outline" onClick={onCheckAgain}>
+          <Button variant="secondary" onClick={onCheckAgain}>
             Check again
           </Button>
         )}
         {canRetry && (
-          <Button variant="outline" onClick={onRetry}>
+          <Button variant="secondary" onClick={onRetry}>
             Try again
           </Button>
         )}
-        <Button variant="outline" onClick={onStartOver}>
+        <Button variant="secondary" onClick={onStartOver}>
           Start over
         </Button>
       </div>

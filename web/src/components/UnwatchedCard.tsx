@@ -27,25 +27,25 @@ export default function UnwatchedCard({
   onStartOver: () => void
 }) {
   return (
-    <div className="space-y-3 rounded-card border border-warning-line bg-warning-soft p-4">
+    <div className="space-y-3 rounded-card bg-warning-soft p-4">
       <div role="alert" className="space-y-1">
         <p className="font-medium text-warning">Still publishing</p>
         <p className="text-sm">The server accepted this deploy and owns it from here. This page stopped being able to read how it is getting on: {reason}</p>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm text-text-muted">
           Deploy <span className="font-mono">{deploy.id}</span> of{' '}
-          <a href={drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-brand underline">
+          <a href={drop.url} target="_blank" rel="noopener noreferrer" className="break-all text-accent-text underline underline-offset-[3px]">
             {drop.url}
           </a>
         </p>
-        {meanwhile && <p className="text-sm text-muted-foreground">{meanwhile}</p>}
+        {meanwhile && <p className="text-sm text-text-muted">{meanwhile}</p>}
       </div>
       {/* Never a card with one door: looking again is the first offer, and giving up on it is the
           second. */}
       <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={onCheckAgain}>
+        <Button variant="secondary" onClick={onCheckAgain}>
           Check again
         </Button>
-        <Button variant="outline" onClick={onStartOver}>
+        <Button variant="secondary" onClick={onStartOver}>
           Start over
         </Button>
       </div>

@@ -36,12 +36,14 @@ const live = (slug: string, totalBytes: number): Drop => ({ name: null, descript
   updatedAt: '',
 })
 
-test('meter levels: none, ok, warning at 80%, danger at full', () => {
+test('meter levels: none, ok, warning at 80%, danger at 95%', () => {
   expect(meterOf(5, null)).toEqual({ used: 5, limit: null, level: 'none' })
   expect(meterOf(5, 0)).toEqual({ used: 5, limit: null, level: 'none' })
   expect(meterOf(11, 100).level).toBe('ok')
   expect(meterOf(79, 100).level).toBe('ok')
   expect(meterOf(80, 100).level).toBe('warning')
+  expect(meterOf(94, 100).level).toBe('warning')
+  expect(meterOf(95, 100).level).toBe('danger')
   expect(meterOf(100, 100).level).toBe('danger')
   expect(meterOf(101, 100).level).toBe('danger')
 })
@@ -61,7 +63,8 @@ test('usage reads the own listing and the instance limits, and admins have no li
   expect(meterOf(1.1e9, 2 ** 30).level).toBe('danger')
   // Just under the limit never reads as over it: decimal rounding said "1.1 GB of 1 GB" beside a ring that was not full.
   expect(storageShort(meterOf(1.06e9, 2 ** 30))).toBe('1010.9 MB of 1 GB')
-  expect(meterOf(1.06e9, 2 ** 30).level).toBe('warning')
+  // 98.7% full is red: v2 turns a ring red from 95%.
+  expect(meterOf(1.06e9, 2 ** 30).level).toBe('danger')
 
   const admin = usageOf(drops, { ...me, admin: true })
   expect(admin.drops.limit).toBeNull()

@@ -8,6 +8,8 @@ import QueriesTab from '../components/connectors/QueriesTab'
 import SourcePage from '../components/connectors/SourcePage'
 import SourcesTab from '../components/connectors/SourcesTab'
 import * as Tabs from '../components/ui/Tabs'
+import { cn } from '../components/ui/cn'
+import { EmptyState, backLink } from '../components/connectors/bits'
 
 type View = 'sources' | 'queries'
 
@@ -38,13 +40,11 @@ function Connectors() {
   if (instance.isPending) return null
   if (!on) {
     return (
-      <div className="grid place-items-center gap-2 rounded-card border border-dashed border-input p-10 text-center">
-        <span className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand">
-          <Plug className="size-5" aria-hidden="true" />
-        </span>
-        <h2 className="text-base font-semibold">Connectors are off</h2>
-        <p className="max-w-md text-sm text-muted-foreground">Set connectors.enabled to true and give connectors.secrets a sealing key in the configuration, then restart the server.</p>
-      </div>
+      <EmptyState
+        icon={<Plug aria-hidden="true" />}
+        title="Connectors are off"
+        help="Set connectors.enabled to true and give connectors.secrets a sealing key in the configuration, then restart the server."
+      />
     )
   }
 
@@ -56,11 +56,11 @@ function Connectors() {
   if (rest.startsWith('grants')) {
     return (
       <div className="space-y-4">
-        <Link to="/admin/connectors" className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-ring">
-          <ArrowLeft className="size-4" aria-hidden="true" />
+        <Link to="/admin/connectors" className={backLink}>
+          <ArrowLeft aria-hidden="true" />
           Sources
         </Link>
-        <h3 className="text-xl leading-7 font-semibold">All grants</h3>
+        <h3 className="text-base leading-6 font-semibold">All grants</h3>
         <GrantsTab />
       </div>
     )
@@ -72,17 +72,17 @@ function Connectors() {
   const counts = [waiting > 0 && `${waiting} waiting`, blocked > 0 && `${blocked} blocked`].filter(Boolean)
   return (
     <Tabs.Root value={view} onValueChange={(v) => navigate(paths[v as View])}>
-      <Tabs.List aria-label="Connectors" className="px-0">
+      <Tabs.List aria-label="Connectors">
         <Tabs.Trigger value="sources">Sources</Tabs.Trigger>
         <Tabs.Trigger value="queries" aria-label={counts.length ? `Queries, ${counts.join(', ')}` : undefined}>
           Queries
           {waiting > 0 && (
-            <span aria-hidden="true" className="ml-1.5 inline-grid h-[18px] min-w-[18px] place-items-center rounded-full border border-warning-line bg-warning-soft px-1 font-mono text-[11px] text-warning tabular-nums">
+            <span aria-hidden="true" className={cn(Tabs.tabCount, 'text-warning')}>
               {waiting}
             </span>
           )}
           {blocked > 0 && (
-            <span aria-hidden="true" className="ml-1 inline-grid h-[18px] min-w-[18px] place-items-center rounded-full border border-danger-line bg-danger-soft px-1 font-mono text-[11px] text-danger tabular-nums">
+            <span aria-hidden="true" className={cn(Tabs.tabCount, 'text-danger')}>
               {blocked}
             </span>
           )}

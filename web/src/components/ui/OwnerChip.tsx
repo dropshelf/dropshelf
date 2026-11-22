@@ -18,12 +18,12 @@ export default function OwnerChip({ owner, me, role = null, className = '' }: { 
       to={`/users/${encodeURIComponent(owner.id)}`}
       aria-label={`${mine ? 'You' : firstName(owner)}${role ? `, ${role}` : ''}: profile of ${owner.name || owner.email}`}
       onClick={(e) => e.stopPropagation()}
-      className={cn('pointer-events-auto relative z-10 inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-card py-0.5 pr-2.5 pl-0.5 text-xs font-semibold text-foreground shadow-sm hover:bg-subtle focus-ring', className)}
+      className={cn('pointer-events-auto relative z-10 inline-flex h-6 max-w-full items-center gap-1.5 rounded-full bg-surface py-0.5 pr-2.5 pl-0.5 text-xs font-medium text-text shadow-[var(--e1),0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:bg-hover focus-ring', className)}
     >
       <Avatar name={owner.name} email={owner.email} userId={owner.id} src={mine ? (me.avatarUrl ?? me.picture) : undefined} size={20} />
       <span className="truncate">{mine ? 'You' : firstName(owner)}</span>
       {/* Its own span, so a long name truncates and the role stays whole; the chip's gap is the space. */}
-      {role && <span className="shrink-0 font-medium whitespace-nowrap text-muted-foreground"> · {role}</span>}
+      {role && <span className="shrink-0 font-normal whitespace-nowrap text-text-muted"> · {role}</span>}
     </Link>
   )
 }

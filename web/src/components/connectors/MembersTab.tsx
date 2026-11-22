@@ -1,13 +1,13 @@
-import { Check, KeyRound, Users } from 'lucide-react'
+import { Users } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useSourceMembers } from '../../api/connections'
 import type { ConnectorSource } from '../../api/types'
 import { plural } from '../../lib/connectors'
 import { fold } from '../admin/fold'
 import { dateWords } from '../admin/words'
-import Badge from '../ui/Badge'
+import Avatar from '../ui/Avatar'
 import { cn } from '../ui/cn'
-import { EmptyState, LoadFailed, SkeletonRows } from './bits'
+import { DotWord, EmptyState, LoadFailed, SkeletonRows } from './bits'
 
 const th = 'whitespace-nowrap px-3 py-2 font-medium'
 
@@ -21,7 +21,7 @@ export default function MembersTab({ source }: { source: ConnectorSource }) {
   const members = [...(list.data ?? [])].sort((a, b) => a.name.localeCompare(b.name))
   return (
     <div className="space-y-3">
-      <p className="text-sm text-muted-foreground">{list.data && members.length > 0 ? plural(members.length, 'member') : ''}</p>
+      <p className="text-label text-text-muted empty:hidden">{list.data && members.length > 0 ? plural(members.length, 'member') : ''}</p>
       {list.isPending && <SkeletonRows label="Loading members" rows={3} />}
       {list.isError && <LoadFailed what="The members could not be loaded." detail={detailOf(list.error)} onRetry={() => void list.refetch()} />}
       {list.data && members.length === 0 && <EmptyState icon={<Users aria-hidden="true" />} title="Nobody has connected yet" help="Members connect on their Connections page." />}
@@ -40,28 +40,25 @@ export default function MembersTab({ source }: { source: ConnectorSource }) {
               {members.map((m) => (
                 <tr key={m.id} className={fold.row}>
                   <td className={cn('px-3 py-1.5', fold.main)}>
-                    <span className="block truncate text-sm font-medium">{m.name || m.email}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {m.email}
-                      {m.disabled && ' · Disabled'}
+                    <span className="flex items-center gap-2.5">
+                      <Avatar name={m.name || m.email} email={m.email} userId={m.id} size={28} />
+                      <span className="min-w-0">
+                        <span className="block truncate text-label font-medium">{m.name || m.email}</span>
+                        <span className="block truncate text-xs text-text-muted">
+                          {m.email}
+                          {m.disabled && ' · Disabled'}
+                        </span>
+                      </span>
                     </span>
                   </td>
                   <td className={cn('px-3 py-1.5', fold.end)}>
-                    {m.state === 'connected' ? (
-                      <Badge tone="success" icon={<Check aria-hidden="true" />}>
-                        Connected
-                      </Badge>
-                    ) : (
-                      <Badge tone="warning" icon={<KeyRound aria-hidden="true" />}>
-                        Sign-in ran out
-                      </Badge>
-                    )}
+                    {m.state === 'connected' ? <DotWord tone="success">Connected</DotWord> : <DotWord tone="warning">Sign-in ran out</DotWord>}
                   </td>
-                  <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>
+                  <td className={cn('px-3 py-1.5 text-label whitespace-nowrap', fold.meta)}>
                     <span className={fold.onPhone}>Since </span>
                     <span title={m.connectedAt}>{dateWords(m.connectedAt)}</span>
                   </td>
-                  <td className={cn('max-w-[320px] px-3 py-1.5 text-sm', m.lastError ? cn(fold.meta, '@max-[720px]:max-w-none @max-[720px]:basis-full') : fold.hide)}>{m.lastError && <span className="block truncate" title={m.lastError}>{m.lastError}</span>}</td>
+                  <td className={cn('max-w-[320px] px-3 py-1.5 text-label text-danger', m.lastError ? cn(fold.meta, '@max-[720px]:max-w-none @max-[720px]:basis-full') : fold.hide)}>{m.lastError && <span className="block truncate" title={m.lastError}>{m.lastError}</span>}</td>
                 </tr>
               ))}
             </tbody>

@@ -1,10 +1,10 @@
-import { Download, Eraser } from 'lucide-react'
 import { useState } from 'react'
 import { detailOf } from '../../api/client'
 import { useDropDB, useWipeCollection } from '../../api/queries'
 import type { Drop } from '../../api/types'
 import { formatBytes as bytes, formatCount } from '../../lib/format'
 import Button from '../ui/Button'
+import { buttonClass } from '../ui/buttonClass'
 import Dialog from '../ui/Dialog'
 
 /**
@@ -19,35 +19,34 @@ export default function DataCard({ drop }: { drop: Drop }) {
   const wipe = useWipeCollection(drop.slug)
   const [clearing, setClearing] = useState<{ name: string; docs: number } | null>(null)
 
-  if (db.isPending) return <p role="status" className="text-sm text-muted-foreground">Loading saved data</p>
-  if (db.isError) return <p role="alert" className="text-sm text-danger">The drop's saved data could not be loaded. {detailOf(db.error)}</p>
+  if (db.isPending) return <p role="status" className="text-label text-text-muted">Loading saved data</p>
+  if (db.isError) return <p role="alert" className="text-label text-danger">The drop's saved data could not be loaded. {detailOf(db.error)}</p>
   const d = db.data
   return (
     <div>
       {d.collections.length === 0 ? (
-        <p className="text-xs text-muted-foreground">
-          Nothing saved yet. A page saves with <code>dropshelf.db.collection(name)</code>.
+        <p className="text-xs text-text-muted">
+          Nothing saved yet. A page saves with <code className="font-mono">dropshelf.db.collection(name)</code>.
         </p>
       ) : (
-        <ul aria-label="Collections">
+        <ul aria-label="Collections" className="[&>li+li]:shadow-[0_-1px_0_var(--line)]">
           {d.collections.map((c) => (
-            <li key={c.name} aria-label={c.name} className="flex min-h-10 items-center gap-2.5 border-t py-1.5 first:border-t-0">
+            <li key={c.name} aria-label={c.name} className="flex min-h-8 items-center gap-2 py-1">
               <span className="min-w-0 flex-1">
-                <b className="block truncate font-mono text-label font-semibold">{c.name}</b>
-                <span className="block truncate text-xs text-muted-foreground">
+                <b className="block truncate font-mono text-xs font-medium text-text">{c.name}</b>
+                <span className="block truncate text-xs text-text-muted">
                   {formatCount(c.docs, 'record')} · {bytes(c.bytes)}
                   {c.shared ? ' · anyone can edit' : ''}
                 </span>
               </span>
               <a
                 href={`/api/v1/drops/${encodeURIComponent(drop.slug)}/db/${encodeURIComponent(c.name)}/export`}
-                className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-input bg-card px-2.5 text-label font-medium hover:border-input-hover hover:bg-subtle focus-ring"
+                className={buttonClass({ variant: 'ghost', size: 'sm' })}
               >
-                <Download aria-hidden="true" className="size-3.5" />
                 Export
               </a>
-              <Button variant="outline" size="sm" aria-label={`Clear ${c.name}`} title={`Clear ${c.name}`} className="w-7 px-0" onClick={() => setClearing({ name: c.name, docs: c.docs })}>
-                <Eraser aria-hidden="true" />
+              <Button variant="ghost" size="sm" aria-label={`Clear ${c.name}`} className="text-danger hover:text-danger" onClick={() => setClearing({ name: c.name, docs: c.docs })}>
+                Clear…
               </Button>
             </li>
           ))}
@@ -58,7 +57,7 @@ export default function DataCard({ drop }: { drop: Drop }) {
           <p>This deletes {formatCount(clearing.docs, 'record')} in {clearing.name}. Every open tab on the drop reloads its view. There is no undo; export first if you want a copy.</p>
           {wipe.isError && <p role="alert" className="text-danger">{detailOf(wipe.error)}</p>}
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setClearing(null)}>Cancel</Button>
+            <Button variant="secondary" onClick={() => setClearing(null)}>Cancel</Button>
             <Button variant="danger" onClick={() => wipe.mutate(clearing.name, { onSuccess: () => setClearing(null) })} loading={wipe.isPending}>Clear {clearing.name}</Button>
           </div>
         </Dialog>

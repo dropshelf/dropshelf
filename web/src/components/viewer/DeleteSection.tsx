@@ -1,18 +1,19 @@
-import { CircleAlert, CircleCheck, Trash2 } from 'lucide-react'
+import { CircleAlert, CircleCheck } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { detailOf } from '../../api/client'
 import { useDeleteDrop } from '../../api/queries'
 import type { Drop } from '../../api/types'
 import Button from '../ui/Button'
+import { Input } from '../ui/Input'
 
 /**
- * DeleteSection is Delete this drop, the last section of Settings (design/components/drop-viewer.md),
- * the owner's and admins' alone. At rest, a box in the ordinary --border grey says what goes, with
- * Delete… at its right. Delete… opens the confirmation in place: a card on --card with a --danger-line
- * border, one line in --danger, "This cannot be undone.", then "Type demo-sales to confirm" with the
- * name in a mono chip so it is plain what to type, a field that shows a check once it matches, and
- * Keep it and Delete forever in equal halves. It lists nothing it would delete: the sections above say
- * what the drop holds. Deleting closes the viewer.
+ * DeleteSection is Delete this drop, the last section of Settings (design-system.html, Drop
+ * settings), the owner's and admins' alone. At rest, a box with a hairline says what goes, with
+ * Delete… at its right. Delete… opens the confirmation in place, a soft red callout with no border:
+ * "This cannot be undone.", then "Type demo-sales to confirm" with the name in a mono chip so it is
+ * plain what to type, a field that shows a check once it matches, and Keep it and Delete forever in
+ * equal halves. It lists nothing it would delete: the sections above say what the drop holds.
+ * Deleting closes the viewer.
  */
 export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDeleted: () => void }) {
   const id = useId()
@@ -35,47 +36,43 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
   }
 
   return (
-    <section aria-labelledby={`${id}-heading`} className="space-y-2">
-      <h3 id={`${id}-heading`} className="text-label font-semibold">
-        Delete this drop
-      </h3>
+    <section aria-labelledby={`${id}-heading`}>
       {!open ? (
-        // The section's muted box (design 1.33.0); only the button carries the danger colours, at the right.
-        <div className="space-y-2.5 rounded-card bg-muted p-3.5 text-label">
-          <p className="text-muted-foreground">This drop, all versions, all its saved data and its uploaded assets will be deleted forever.</p>
-          <div className="flex justify-end">
-            <button
-              ref={opener}
-              type="button"
-              onClick={() => setOpen(true)}
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-danger-line bg-card px-3 text-sm font-medium text-danger transition-colors duration-[120ms] hover:border-danger hover:bg-danger-soft focus-ring"
-            >
-              <Trash2 aria-hidden="true" className="size-4" />
-              Delete…
-            </button>
+        <div className="flex items-center gap-3 rounded-card p-3 text-label shadow-[inset_0_0_0_1px_var(--line)]">
+          <div className="grid min-w-0 flex-1">
+            <h3 id={`${id}-heading`} className="font-semibold">
+              Delete this drop
+            </h3>
+            <span className="text-xs text-text-muted">This drop, all versions, all its saved data and its uploaded assets will be deleted forever.</span>
           </div>
+          <Button ref={opener} variant="danger" size="sm" onClick={() => setOpen(true)}>
+            Delete…
+          </Button>
         </div>
       ) : (
         <form
           aria-label={`Confirm deleting ${drop.slug}`}
-          className="space-y-3 rounded-card border border-danger-line bg-card p-3 text-label animate-in fade-in slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
+          className="grid gap-2.5 rounded-card bg-danger-soft p-3 text-label animate-in fade-in slide-in-from-bottom-1 duration-200 motion-reduce:animate-none"
           onSubmit={(e) => {
             e.preventDefault()
             if (matches) del.mutate()
           }}
         >
+          <h3 id={`${id}-heading`} className="sr-only">
+            Delete this drop
+          </h3>
           <p className="flex items-center gap-1.5 font-semibold text-danger">
             <CircleAlert aria-hidden="true" className="size-4 shrink-0" />
             This cannot be undone.
           </p>
-          <div className="space-y-1.5">
+          <div className="grid gap-1.5">
             <label htmlFor={`${id}-confirm`} className="block font-normal">
               Type{' '}
-              <code className="rounded-sm border bg-muted px-1.5 py-px font-mono text-[12.5px] font-medium whitespace-nowrap text-foreground">{drop.slug}</code>{' '}
+              <code className="rounded-sm bg-surface px-1.5 py-0.5 font-mono text-xs font-medium whitespace-nowrap text-text">{drop.slug}</code>{' '}
               to confirm
             </label>
             <div className="relative">
-              <input
+              <Input
                 ref={field}
                 id={`${id}-confirm`}
                 value={typed}
@@ -91,7 +88,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                className="h-9 w-full rounded-md border border-input bg-card pr-9 pl-2.5 font-mono text-label hover:border-input-hover outline-none focus:border-input-hover"
+                className="w-full pr-9 font-mono"
               />
               {/* A check once the name matches, so the reader knows Delete forever is ready. */}
               {matches && <CircleCheck aria-hidden="true" className="absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-success" />}
@@ -102,11 +99,12 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
               {detailOf(del.error)}
             </p>
           )}
-          <div className="grid grid-cols-2 gap-2">
-            <Button variant="outline" onClick={keep} disabled={del.isPending}>
+          <div className="grid grid-cols-2 gap-1.5">
+            <Button variant="secondary" onClick={keep} disabled={del.isPending}>
               Keep it
             </Button>
-            <Button type="submit" variant="danger" disabled={!matches} loading={del.isPending}>
+            {/* Filled once it is ready: the one irreversible action here. */}
+            <Button type="submit" variant="danger" disabled={!matches} loading={del.isPending} className="enabled:bg-danger enabled:text-white dark:enabled:text-[#1B0705]">
               Delete forever
             </Button>
           </div>

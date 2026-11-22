@@ -58,11 +58,11 @@ export default function SignedOut() {
         slug ? (
           // The drop's own picture, drawn from its address as its card draws it. Nothing is fetched,
           // so it shows nothing the address does not already say.
-          <div className="w-full overflow-hidden rounded-card border bg-card text-left" data-testid="sign-in-destination">
+          <div className="w-full overflow-hidden rounded-card bg-surface text-left shadow-[0_0_0_1px_var(--line),var(--e1)]" data-testid="sign-in-destination">
             <DropPicture slug={slug} drift />
-            <p className="truncate px-3 pt-2 pb-3 font-mono text-label">
+            <p className="truncate px-3 py-2.5 font-mono text-xs shadow-[inset_0_1px_0_var(--line)]">
               {slug}
-              <span className="text-muted-foreground">.{here?.hostname}</span>
+              <span className="text-text-muted">.{here?.hostname}</span>
             </p>
           </div>
         ) : (
@@ -72,7 +72,7 @@ export default function SignedOut() {
       title={
         slug ? (
           <>
-            Sign in to open <span className="font-mono text-xl font-medium tracking-[-0.02em]">{slug}</span>
+            Sign in to open <span className="font-mono text-lg font-medium tracking-[-0.02em]">{slug}</span>
           </>
         ) : (
           'Sign in to Dropshelf'
@@ -85,7 +85,7 @@ export default function SignedOut() {
           href={`/auth/login?return_to=${encodeURIComponent(returnTo)}`}
           onClick={go}
           aria-disabled={leaving || undefined}
-          className={cn(buttonClass(), 'w-full', leaving && 'cursor-progress')}
+          className={cn(buttonClass({ size: 'lg' }), 'w-full', leaving && 'cursor-progress')}
         >
           {leaving ? (
             <>
@@ -98,7 +98,7 @@ export default function SignedOut() {
         </a>
       }
       foot={
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-muted-foreground">
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-text-muted">
           <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
           You’ll continue at your organisation’s sign-in.
         </p>

@@ -19,18 +19,19 @@ export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'kee
 /**
  * stateWords is the badge for a drop's state, in the design's words: "Draft v5", "Not published",
  * "Uploading 40%", "Upload failed", "Still publishing", "Not confirmed". null is a healthy drop,
- * which wears no badge: quiet means fine. The "dropped" state is the ring, not a badge.
+ * which wears no badge: quiet means fine. The "dropped" state is the ring, not a badge. The tone
+ * follows v2's status colours: teal while an upload runs, amber for a draft or anything that needs
+ * the owner soon, red for a failure, grey for the rest.
  */
-export function stateWords(drop: Drop, state?: CardState): { text: string; tone: 'neutral' | 'warning' | 'danger'; icon: 'pen' | 'upload' | 'alert' | 'dashed' } | null {
-  if (state?.kind === 'uploading') return { text: state.percent === null ? 'Publishing' : `Uploading ${state.percent}%`, tone: 'neutral', icon: 'upload' }
-  if (state?.kind === 'failed') return { text: 'Upload failed', tone: 'danger', icon: 'alert' }
-  if (state?.kind === 'unwatched') return { text: 'Still publishing', tone: 'neutral', icon: 'dashed' }
-  if (state?.kind === 'unconfirmed') return { text: 'Not confirmed', tone: 'warning', icon: 'alert' }
-  if (state?.kind === 'waiting') return { text: `Draft v${state.version}`, tone: 'neutral', icon: 'pen' }
-  if (drop.currentDeploy === null) return { text: 'Not published', tone: 'warning', icon: 'pen' }
+export function stateWords(drop: Drop, state?: CardState): { text: string; tone: 'neutral' | 'accent' | 'warning' | 'danger' } | null {
+  if (state?.kind === 'uploading') return { text: state.percent === null ? 'Publishing' : `Uploading ${state.percent}%`, tone: 'accent' }
+  if (state?.kind === 'failed') return { text: 'Upload failed', tone: 'danger' }
+  if (state?.kind === 'unwatched') return { text: 'Still publishing', tone: 'neutral' }
+  if (state?.kind === 'unconfirmed') return { text: 'Not confirmed', tone: 'warning' }
+  if (state?.kind === 'waiting') return { text: `Draft v${state.version}`, tone: 'warning' }
+  if (drop.currentDeploy === null) return { text: 'Not published', tone: 'warning' }
   return null
 }
-
 
 /**
  * cardStateOf is the state a card or row draws: this session's upload while it has something to
@@ -43,4 +44,14 @@ export function cardStateOf(drop: Drop, session: CardState | undefined): CardSta
   if (session?.kind !== 'waiting') return session ?? server
   const live = drop.currentDeploy?.version ?? 0
   return session.version > live ? session : server
+}
+
+/**
+ * leftTone is the colour of days left (design-system.html, Status): amber under 7 days, red at 2
+ * days or fewer, and red for hours, the last hour and Expired. timeBadge already shows only from
+ * amber, so this only turns its last two days red.
+ */
+export function leftTone(t: { short: string; tone: 'warning' | 'danger' }): 'warning' | 'danger' {
+  const days = /^(\d+)d$/.exec(t.short)
+  return days && Number(days[1]) > 2 ? t.tone : 'danger'
 }

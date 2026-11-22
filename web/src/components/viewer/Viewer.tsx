@@ -16,7 +16,8 @@ import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import ToastEcho from '../ui/ToastEcho'
 import Tooltip from '../ui/Tooltip'
-import Panel, { type Tab } from './Panel'
+import Panel from './Panel'
+import { tabOf, type Tab } from './tabs'
 import Stage, { type Width } from './Stage'
 import { framable, stageUrl } from './stageAddress'
 import { useCommentMode } from './useCommentMode'
@@ -43,15 +44,10 @@ function commentOf(hash: string): string | undefined {
   }
 }
 
-/** settingsDoor says whether a door opens the Settings tab. */
-function settingsDoor(w: OpenWhere): boolean {
-  return w === 'settings' || w === 'versions' || w === 'keep' || w === 'access' || w === 'name' || w === 'data'
-}
-
 /**
  * Viewer is the window that opens when someone clicks a drop card (design/components/drop-viewer.md):
- * the website in a frame, large, with a panel beside it for Overview and, on the reader's own
- * drops, Settings. The grid stays behind it, and the website stays one click away. It is a modal
+ * the website in a frame, large, with a panel beside it for Comments, Versions and, on drops the
+ * reader can edit, Settings. The grid stays behind it, and the website stays one click away. It is a modal
  * dialog labelled by the address, at its own address, so it can be shared and the back button
  * closes it. The arrow keys move through the order of the page behind.
  *
@@ -73,15 +69,15 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const frame = useRef<HTMLIFrameElement>(null)
   const where = whereOf(location.hash)
   const comment = commentOf(location.hash)
-  const [tab, setTab] = useState<Tab>(settingsDoor(where) ? 'settings' : 'overview')
+  const [tab, setTab] = useState<Tab>(tabOf(where))
   // A door moves the tab every time it is used, also to the hash already in the address: each go()
   // is a new location, told apart by its key. The reader's own tab clicks do not navigate.
   const [seen, setSeen] = useState(location.key)
   if (seen !== location.key) {
     setSeen(location.key)
-    setTab(settingsDoor(where) ? 'settings' : 'overview')
+    setTab(tabOf(where))
   }
-  // Another drop through the arrows starts at Overview on the live version.
+  // Another drop through the arrows starts on the live version.
   const [slugSeen, setSlugSeen] = useState(slug)
   if (slugSeen !== slug) {
     setSlugSeen(slug)
@@ -112,10 +108,10 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
     },
     [setPanel, navigate, slug, page],
   )
-  // A spot picked on the website opens the panel on Overview, so the comment box is there to write in.
+  // A spot picked on the website opens the panel on Comments, so the comment box is there to write in.
   const openPanel = useCallback(() => {
     setPanel(true)
-    setTab('overview')
+    setTab('comments')
   }, [setPanel, setTab])
   const comments = useCommentMode({ frame, drop: drop.data, slug, preview, onClose: close, onPinClicked: openComment, onAttach: openPanel })
 
@@ -135,8 +131,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const loaded = drop.data !== undefined
   // Focus follows the door: the comment box, the name field, or the versions, once the panel has
   // rendered them. The target is looked for over a few frames: a tab's content mounts one render
-  // after the tab changes, and a door opened from a control the switch unmounts (the Overview's
-  // pencil) leaves the dialog's focus scope refocusing its container first.
+  // after the tab changes, and a door opened from a control the switch unmounts (Add one, under the
+  // name) leaves the dialog's focus scope refocusing its container first.
   useEffect(() => {
     if (!loaded) return
     const find = () => {
@@ -314,6 +310,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                     comment={comment}
                     commentKey={location.key}
                     onGo={go}
+                    preview={preview}
                     onPreview={setPreview}
                     boxPin={comments.boxPin}
                     pins={comments.pins}

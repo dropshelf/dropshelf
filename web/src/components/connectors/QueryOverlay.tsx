@@ -11,7 +11,7 @@ import Button from '../ui/Button'
 import CopyButton from '../ui/CopyButton'
 import { Textarea } from '../ui/Input'
 import Overlay from '../ui/Overlay'
-import { Note } from './bits'
+import { Note, Opt } from './bits'
 import { impactSentence } from './impact'
 import NoteField from './NoteField'
 import StateChip from './StateChip'
@@ -169,18 +169,18 @@ export default function QueryOverlay({
       subtitle={
         <>
           on{' '}
-          <a href={`/drops/${encodeURIComponent(q.drop.slug)}`} className="underline-offset-2 hover:underline">
+          <a href={`/drops/${encodeURIComponent(q.drop.slug)}`} className="font-mono underline-offset-2 hover:underline">
             {q.drop.slug}
           </a>{' '}
-          · source {q.source.name}
+          · source <span className="font-mono">{q.source.name}</span>
         </>
       }
       headerRight={
         <>
-          <Button size="icon" variant="ghost" aria-label="Previous query" disabled={i <= 0} onClick={() => leave(() => onOpen(items[i - 1]))}>
+          <Button size="icon-sm" variant="ghost" aria-label="Previous query" disabled={i <= 0} onClick={() => leave(() => onOpen(items[i - 1]))}>
             <ChevronLeft aria-hidden="true" />
           </Button>
-          <Button size="icon" variant="ghost" aria-label="Next query" disabled={i < 0 || i >= items.length - 1} onClick={() => leave(() => onOpen(items[i + 1]))}>
+          <Button size="icon-sm" variant="ghost" aria-label="Next query" disabled={i < 0 || i >= items.length - 1} onClick={() => leave(() => onOpen(items[i + 1]))}>
             <ChevronRight aria-hidden="true" />
           </Button>
         </>
@@ -199,30 +199,30 @@ export default function QueryOverlay({
       }}
     >
       <div className="space-y-6">
-        <section className="space-y-2">
+        <section className="space-y-2.5">
           <StateChip state={q.state} />
           <p className="text-sm">{sentence}</p>
           {q.state === 'denied' &&
-            (q.reason ? <blockquote className="border-l-2 bg-subtle px-3 py-2 text-sm">{q.reason}</blockquote> : <p className="text-sm text-muted-foreground">No reason was given.</p>)}
+            (q.reason ? <blockquote className="rounded-card bg-sunken px-3.5 py-2.5 text-sm">{q.reason}</blockquote> : <p className="text-label text-text-muted">No reason was given.</p>)}
           {q.state === 'blocked' && !q.reason.startsWith(UNCHECKED) && (
             <>
-              <p className="text-sm text-muted-foreground">The grant the query runs under no longer covers it. Widen that grant, have someone the grants cover deploy it again, or deny it.</p>
+              <p className="text-label text-text-muted">The grant the query runs under no longer covers it. Widen that grant, have someone the grants cover deploy it again, or deny it.</p>
               <Link to={grantLink.to} onClick={(e) => {
                 if (noteDirty) {
                   e.preventDefault()
                   setPending({ then: () => navigate(grantLink.to) })
                 }
-              }} className="inline-block text-sm text-brand underline-offset-2 hover:underline focus-ring">
+              }} className="inline-block text-label font-medium text-accent-text underline-offset-2 hover:underline focus-ring">
                 {grantLink.text}
               </Link>
             </>
           )}
           {q.state === 'blocked' && q.reason.startsWith(UNCHECKED) && (
             <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" aria-label={`Check the queries on ${q.source.name} again`} loading={recheck.isPending} onClick={() => recheck.mutate(q.source.id, { onSuccess: (r) => setChecked(`Checked again. ${impactSentence(r.impact)}`) })}>
+              <Button size="sm" variant="secondary" aria-label={`Check the queries on ${q.source.name} again`} loading={recheck.isPending} onClick={() => recheck.mutate(q.source.id, { onSuccess: (r) => setChecked(`Checked again. ${impactSentence(r.impact)}`) })}>
                 Check again
               </Button>
-              <p role="status" className="text-sm">
+              <p role="status" className="text-label">
                 {checked}
               </p>
             </div>
@@ -236,9 +236,10 @@ export default function QueryOverlay({
             </Note>
           )}
           {denying ? (
-            <div className="space-y-2">
-              <label htmlFor={`${ids}-reason`} className="block text-label font-semibold">
-                Reason (optional)
+            <div className="grid gap-1.5">
+              <label htmlFor={`${ids}-reason`} className="text-label font-medium">
+                Reason
+                <Opt />
               </label>
               <Textarea
                 ref={reasonRef}
@@ -256,9 +257,9 @@ export default function QueryOverlay({
                   }
                 }}
               />
-              <p className="text-xs text-muted-foreground">The drop's owner and editors see this.</p>
+              <p className="text-xs text-text-muted">The drop's owner and editors see this.</p>
               <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => setDenying(false)}>
+                <Button variant="secondary" onClick={() => setDenying(false)}>
                   Cancel
                 </Button>
                 <Button variant="danger" loading={decide.isPending} disabled={[...reason.trim()].length > 500} onClick={() => void act(false)}>
@@ -274,20 +275,20 @@ export default function QueryOverlay({
                 </Button>
               )}
               {q.state !== 'denied' && (
-                <Button ref={denyRef} variant="outline" onClick={() => setDenying(true)}>
+                <Button ref={denyRef} variant="secondary" onClick={() => setDenying(true)}>
                   Deny…
                 </Button>
               )}
             </div>
           )}
-          {q.state === 'blocked' && <p className="text-xs text-muted-foreground">Deny it to keep it off after its grant is widened. Approve is not offered: the server refuses it for a blocked query.</p>}
+          {q.state === 'blocked' && <p className="text-xs text-text-muted">Deny it to keep it off after its grant is widened. Approve is not offered: the server refuses it for a blocked query.</p>}
         </section>
 
         <section className="space-y-2">
           <NoteField inputRef={noteRef} value={note} onChange={setNote} disabled={saveNote.isPending} hint="Why this query is here. Only admins see it; the drop's owner and editors never do." />
           {pending ? (
-            <div className="flex flex-wrap items-center justify-end gap-2">
-              <p className="mr-auto text-sm">Your note is not saved.</p>
+            <div className="flex flex-wrap items-center justify-end gap-2 rounded-card bg-warning-soft px-3.5 py-2.5">
+              <p className="mr-auto text-label">Your note is not saved.</p>
               <Button
                 ref={saveRef}
                 size="sm"
@@ -304,7 +305,7 @@ export default function QueryOverlay({
               </Button>
               <Button
                 size="sm"
-                variant="outline"
+                variant="secondary"
                 onClick={() => {
                   const then = pending.then
                   setPending(null)
@@ -317,10 +318,10 @@ export default function QueryOverlay({
             </div>
           ) : (
             <div className="flex items-center justify-end gap-2">
-              <p role="status" className="mr-auto text-xs text-muted-foreground">
+              <p role="status" className="mr-auto text-xs text-text-muted">
                 {noteDirty ? 'Unsaved changes' : noteStatus}
               </p>
-              <Button size="sm" variant="outline" aria-label={`Save the note of ${q.name}`} loading={saveNote.isPending} disabled={!noteDirty || noteLength(note) > NOTE_MAX} onClick={() => void storeNote()}>
+              <Button size="sm" variant="secondary" aria-label={`Save the note of ${q.name}`} loading={saveNote.isPending} disabled={!noteDirty || noteLength(note) > NOTE_MAX} onClick={() => void storeNote()}>
                 Save note
               </Button>
             </div>
@@ -334,7 +335,7 @@ export default function QueryOverlay({
 
         {q.tool && (
           <section className="space-y-1">
-            <h3 className="text-sm font-semibold">Tool</h3>
+            <h3 className="text-label font-semibold">Tool</h3>
             <p className="text-sm">
               Calls <code className="font-mono">{q.tool}</code> on the MCP server {q.source.name}.
             </p>
@@ -342,59 +343,59 @@ export default function QueryOverlay({
         )}
         <section className="space-y-2" hidden={!!q.tool}>
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-semibold">SQL</h3>
+            <h3 className="text-label font-semibold">SQL</h3>
             <CopyButton text={q.sql} label="Copy" />
           </div>
           {/* A region that scrolls sideways takes the focus, so the keyboard can scroll it (WCAG 2.1.1). */}
           {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
-          <pre role="region" aria-label={`SQL of ${q.name}`} tabIndex={0} className="overflow-x-auto rounded-card bg-code p-4 font-mono text-[13px] leading-5 text-code-fg focus-ring">
+          <pre role="region" aria-label={`SQL of ${q.name}`} tabIndex={0} className="overflow-x-auto rounded-md bg-sunken px-3.5 py-3 font-mono text-xs leading-5 text-text shadow-[inset_0_0_0_1px_var(--line)] focus-ring">
             {q.sql}
           </pre>
         </section>
 
         <section className="space-y-2">
-          <h3 className="text-sm font-semibold">Last 7 days</h3>
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">Runs</dt>
+          <h3 className="text-label font-semibold">Last 7 days</h3>
+          <dl className="grid grid-cols-[minmax(0,160px)_minmax(0,1fr)] gap-x-6 gap-y-1.5 text-label [&_dd]:font-mono [&_dd]:tabular-nums [&_dt]:text-text-muted">
+            <dt>Runs</dt>
             <dd className="tabular-nums">{st.runs}</dd>
-            <dt className="text-muted-foreground">Cache hits</dt>
+            <dt>Cache hits</dt>
             <dd className="tabular-nums">{st.cacheHits}</dd>
-            <dt className="text-muted-foreground">Errors</dt>
+            <dt>Errors</dt>
             <dd className="tabular-nums">{st.errors}</dd>
-            <dt className="text-muted-foreground">Average</dt>
+            <dt>Average</dt>
             <dd>{st.runs ? shortMs(st.avgMs) : 'No runs'}</dd>
-            <dt className="text-muted-foreground">Slowest</dt>
+            <dt>Slowest</dt>
             <dd>{st.runs ? shortMs(st.maxMs) : 'No runs'}</dd>
-            <dt className="text-muted-foreground">Last run</dt>
+            <dt>Last run</dt>
             <dd>{st.lastRunAt ? `${relative(new Date(), new Date(st.lastRunAt))}` : 'Never'}</dd>
             {st.lastError && (
               <>
-                <dt className="text-muted-foreground">Last error</dt>
-                <dd className="font-mono text-xs">{st.lastError}</dd>
+                <dt>Last error</dt>
+                <dd className="text-xs text-danger">{st.lastError}</dd>
               </>
             )}
           </dl>
         </section>
 
-        <section className="space-y-1 text-sm">
+        <section className="space-y-1 text-label">
           {q.tool ? (
             <p>
-              <span className="text-muted-foreground">Runs with: </span>
+              <span className="text-text-muted">Runs with: </span>
               {runsWith(source).sentence}
             </p>
           ) : (
             <p>
-              <span className="text-muted-foreground">Runs under: </span>
+              <span className="text-text-muted">Runs under: </span>
               {bindingSentence(q.boundTo)}
             </p>
           )}
           {q.deployedBy && (
             <p>
-              <span className="text-muted-foreground">Deployed by: </span>
+              <span className="text-text-muted">Deployed by: </span>
               {q.deployedBy}
             </p>
           )}
-          {q.state === 'pending' && holding.length > 1 && <p className="text-xs text-muted-foreground">{`${plural(holding.length, 'grant')} hold it; each must stop holding it before it runs on its own.`}</p>}
+          {q.state === 'pending' && holding.length > 1 && <p className="text-xs text-text-muted">{`${plural(holding.length, 'grant')} hold it; each must stop holding it before it runs on its own.`}</p>}
         </section>
       </div>
     </Overlay>

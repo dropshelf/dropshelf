@@ -17,8 +17,8 @@ test('renders presets as radios, custom days and forever, and previews the expir
   const onChange = vi.fn()
   const { rerender } = render(<RetentionSelector value="7d" onChange={onChange} rules={rules} from={from} />)
   expect(screen.getByRole('radio', { name: '1 day' })).toBeInTheDocument()
-  expect(screen.getByRole('radio', { name: '1 week' })).toBeChecked()
-  expect(screen.getByRole('radio', { name: '1 month' })).toBeInTheDocument()
+  expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '30 days' })).toBeInTheDocument()
   expect(screen.getByRole('radio', { name: 'Forever' })).toBeInTheDocument()
   expect(screen.getByText(expires('2026-09-14T12:00:00Z'))).toBeInTheDocument()
 
@@ -78,7 +78,7 @@ test('typing a number that matches a preset keeps the custom field open', async 
 test('a value changed from outside moves the selection', () => {
   const onChange = vi.fn()
   const { rerender } = render(<RetentionSelector value="7d" onChange={onChange} rules={rules} from={from} />)
-  expect(screen.getByRole('radio', { name: '1 week' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
   rerender(<RetentionSelector value="45d" onChange={onChange} rules={rules} from={from} />)
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
   expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(45)
@@ -133,10 +133,10 @@ test('a remembered local edit suppresses its own echo and nothing after it', asy
   // same shape through on the next edit.
   await editDays('60')
   await push('30d')
-  expect(screen.getByRole('radio', { name: '1 month' })).toBeChecked()
+  expect(screen.getByRole('radio', { name: '30 days' })).toBeChecked()
   await push('60d')
   expect(screen.getByRole('radio', { name: 'Custom' })).toBeChecked()
-  expect(screen.getByRole('radio', { name: '1 month' })).not.toBeChecked()
+  expect(screen.getByRole('radio', { name: '30 days' })).not.toBeChecked()
   expect(screen.getByRole('spinbutton', { name: /days/i })).toHaveValue(60)
 })
 
@@ -153,7 +153,7 @@ test('every radio carries its own accessible name and both selectors on a page s
   const names = new Set(Array.from(container.querySelectorAll('input[type=radio]'), (r) => r.getAttribute('name')))
   expect(names).toEqual(new Set(['form-retention', 'dialog-retention']))
   // Two groups, so the second selector's 1 day does not unselect the first selector's 7 days.
-  expect(screen.getAllByRole('radio', { name: '1 week' })[0]).toBeChecked()
+  expect(screen.getAllByRole('radio', { name: '7 days' })[0]).toBeChecked()
   expect(screen.getAllByRole('radio', { name: '1 day' })[1]).toBeChecked()
 })
 
@@ -167,7 +167,7 @@ function rolls(seed: number) {
   }
 }
 
-const presetOf: Record<string, string> = { '1 day': '1d', '1 week': '7d', '1 month': '30d' }
+const presetOf: Record<string, string> = { '1 day': '1d', '7 days': '7d', '30 days': '30d' }
 
 // The invariant this selector exists to hold: what it shows and what it would submit agree. It is
 // worth a property test rather than another example because the component has two sources of truth

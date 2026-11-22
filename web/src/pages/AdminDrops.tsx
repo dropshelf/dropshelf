@@ -4,11 +4,11 @@ import { Link, useSearchParams } from 'react-router'
 import { detailOf } from '../api/client'
 import { BatchStopped, useAdminDrops, useAdminUsers, useBulkAdminDrops, useInstance } from '../api/queries'
 import type { AdminDropFilters, Drop } from '../api/types'
-import AdminPage from '../components/AdminPage'
+import AdminPage, { Tools } from '../components/AdminPage'
 import DropOverlay from '../components/admin/DropOverlay'
 import TransferForm from '../components/admin/TransferForm'
 import { Notice, SearchField, SelectionBar, WhoCanView } from '../components/admin/bits'
-import { barAction, keptWords, stoppedSentence, storage } from '../components/admin/words'
+import { barAction, barDanger, keptWords, stoppedSentence, storage } from '../components/admin/words'
 import { fold } from '../components/admin/fold'
 import { useSelection } from '../components/admin/useSelection'
 import { EmptyState, LoadFailed, SkeletonRows } from '../components/connectors/bits'
@@ -17,6 +17,7 @@ import RetentionSelector from '../components/RetentionSelector'
 import Avatar from '../components/ui/Avatar'
 import Button from '../components/ui/Button'
 import Checkbox from '../components/ui/Checkbox'
+import DropPicture from '../components/ui/DropPicture'
 import Dialog from '../components/ui/Dialog'
 import { Select } from '../components/ui/Input'
 import PersonPicker from '../components/ui/PersonPicker'
@@ -27,7 +28,10 @@ import { hostOf } from '../lib/drops'
 import { expiryOf } from '../lib/expiry'
 import { formatCount } from '../lib/format'
 
-const th = 'whitespace-nowrap px-3 py-2 font-medium'
+const th = cn(fold.th, fold.sticky)
+const td = 'px-2.5 py-2'
+// The picture is the first column to go when the table narrows; the phone leaves it out too.
+const thumb = '@max-[960px]:hidden'
 const drops = (n: number) => formatCount(n, 'drop')
 
 // The values are the route's, which reads them in the configuration's vocabulary: a duration with a
@@ -47,12 +51,12 @@ const larger = [
 
 /** AdminDrops is the admin panel's drops screen. */
 export default function AdminDrops() {
-  return <AdminPage title="Drops">{(_me, heading) => <Drops heading={heading} />}</AdminPage>
+  return <AdminPage title="Drops">{(_me, heading, tools) => <Drops heading={heading} tools={tools} />}</AdminPage>
 }
 
 /**
  * Drops is every live drop (design components/admin.md, Drops): Expiring, Size and Owner as labelled
- * filters, a search by address on the right, the note line, and a table whose rows hold facts and
+ * filters and a search by address, on the admin bar, and a table whose rows hold facts and
  * open the drop's overlay, where transfer, online availability and delete live. Rows can be selected
  * for the same three, one request per drop: Transfer… to one new owner, Stays online… and
  * Delete…, which asks once and names the count.
@@ -62,8 +66,11 @@ export default function AdminDrops() {
  * an owner is typed. An address that matches nobody sends no request: listing everyone's drops in
  * its place would answer a question the reader did not ask. ?owner= in the address fills it in, which
  * is how a member's overlay opens their drops here.
+ *
+ * There is no summary line over the table. How many drops the filters leave, and whose, is said to
+ * screen readers only.
  */
-function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
+function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | null>; tools: HTMLElement | null }) {
   const [params] = useSearchParams()
   const [expiry, setExpiry] = useState('')
   const [size, setSize] = useState('')
@@ -133,81 +140,85 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 max-[640px]:w-full">
-          <label htmlFor={expiryId} className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:flex-1">
-            Expiring
-            <Select id={expiryId} className="h-8 text-foreground max-[640px]:flex-1" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
-              {expiring.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label htmlFor={sizeId} className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:flex-1">
-            Size
-            <Select id={sizeId} className="h-8 text-foreground max-[640px]:flex-1" value={size} onChange={(e) => setSize(e.target.value)}>
-              {larger.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground max-[640px]:w-full">
-            <label htmlFor={ownerId}>Owner</label>
-            <PersonPicker id={ownerId} value={ownerTyped} onChange={setOwnerTyped} people={users.data?.items ?? []} placeholder="Anyone" className="w-64 text-foreground max-[640px]:flex-1 [&_input]:h-8" />
-          </span>
-        </div>
-        <SearchField label="Search addresses" value={searchTyped} onChange={setSearchTyped} className="w-64 max-[640px]:w-full" />
-      </div>
-      <p role="status" aria-label="Drops shown" className="mt-3 text-xs text-muted-foreground">
+      <Tools at={tools}>
+        <label htmlFor={expiryId} className="flex items-center gap-2 text-xs text-text-muted max-[640px]:flex-1">
+          Expiring
+          <Select id={expiryId} className="text-text max-[640px]:flex-1" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
+            {expiring.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label htmlFor={sizeId} className="flex items-center gap-2 text-xs text-text-muted max-[640px]:flex-1">
+          Size
+          <Select id={sizeId} className="text-text max-[640px]:flex-1" value={size} onChange={(e) => setSize(e.target.value)}>
+            {larger.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <span className="flex items-center gap-2 text-xs text-text-muted max-[640px]:w-full">
+          <label htmlFor={ownerId}>Owner</label>
+          <PersonPicker id={ownerId} value={ownerTyped} onChange={setOwnerTyped} people={users.data?.items ?? []} placeholder="Anyone" className="w-[200px] text-text max-[640px]:flex-1 [&_input]:h-8" />
+        </span>
+        <SearchField label="Search addresses" value={searchTyped} onChange={setSearchTyped} className="w-[220px] max-[640px]:w-full" />
+      </Tools>
+      <p role="status" aria-label="Drops shown" className="sr-only">
         {note}
       </p>
       {ownerEmail !== '' && users.isError && (
-        <p role="alert" className="mt-3 text-sm text-danger">
+        <p role="alert" className="mb-3 text-label text-danger">
           The members could not be read to find that owner. {detailOf(users.error)}
         </p>
       )}
-      <Notice text={notice} alert={refusal} className="mt-3" />
+      <Notice text={notice} alert={refusal} className="mb-3" />
 
-      <div className="mt-4">
+      <div>
         {ownerKnown && list.isLoading && <SkeletonRows label="Loading drops" rows={6} />}
         {ownerKnown && list.isError && <LoadFailed what="The drops could not be loaded." detail={detailOf(list.error)} onRetry={() => void list.refetch()} />}
         {unknownOwner && (
-          <EmptyState icon={<UserIcon aria-hidden="true" />} title="No member has that address" help="Pick someone from the suggestions, or check the spelling." action={<Button variant="outline" onClick={() => setOwnerTyped('')}>Clear owner</Button>} />
+          <EmptyState icon={<UserIcon aria-hidden="true" />} title="No member has that address" help="Pick someone from the suggestions, or check the spelling." action={<Button variant="secondary" onClick={() => setOwnerTyped('')}>Clear owner</Button>} />
         )}
         {ownerKnown && list.isSuccess && items.length === 0 &&
           (filtered ? (
-            <EmptyState icon={<Filter aria-hidden="true" />} title="No drops match these filters" help="Search looks at drop addresses. Try a wider expiry or size." action={<Button variant="outline" onClick={clearFilters}>Clear filters</Button>} />
+            <EmptyState icon={<Filter aria-hidden="true" />} title="No drops match these filters" help="Search looks at drop addresses. Try a wider expiry or size." action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>} />
           ) : (
             <EmptyState icon={<Layers aria-hidden="true" />} title="No drops yet" help="When members drop a folder, it shows up here." />
           ))}
         {items.length > 0 && (
-          <div className={fold.wrap}>
-            <table aria-label="Drops" className={cn(fold.table, 'min-w-[760px]')}>
+          <div className={fold.open}>
+            <table aria-label="Drops" className={fold.table}>
               <thead className={fold.thead}>
                 <tr>
-                  <th scope="col" className="w-10 py-2 pr-0 pl-3">
-                    <Checkbox label="Select all shown" hideLabel checked={sel.all} onCheckedChange={(on) => sel.setAll(on === true)} />
+                  <th scope="col" className={cn(th, 'w-9 pr-0')}>
+                    <Checkbox label="Select all shown" hideLabel checked={sel.all} onCheckedChange={(on) => sel.setAll(on === true)} className="align-middle" />
                   </th>
+                  <td aria-hidden="true" className={cn(th, thumb, 'w-[84px]')} />
                   <th scope="col" className={th}>Drop</th>
-                  <th scope="col" className={cn(th, 'w-[200px]')}>Owner</th>
-                  <th scope="col" className={cn(th, 'w-[136px]')}>Who can view</th>
-                  <th scope="col" className={cn(th, 'w-[160px]')}>Expires</th>
-                  <th scope="col" className={cn(th, 'w-[104px] text-right')}>Storage</th>
+                  <th scope="col" className={cn(th, 'w-[168px]')}>Owner</th>
+                  <th scope="col" className={cn(th, 'w-[132px]')}>Who can view</th>
+                  <th scope="col" className={cn(th, 'w-[148px]')}>Expires</th>
+                  <th scope="col" className={cn(th, 'w-[88px]')}>Storage</th>
                 </tr>
               </thead>
               <tbody className={fold.tbody}>
                 {items.map((d) => {
                   const on = sel.has(d.slug)
                   return (
-                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'group/drow h-14 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring data-[selected]:bg-accent-soft')}>
-                      <td className={cn('py-1.5 pr-0 pl-3', fold.select)}>
-                        <Checkbox label={`Select ${d.slug}`} hideLabel checked={on} onClick={(e) => sel.toggle(d.slug, !on, e.shiftKey)} className="relative z-10" />
+                    <tr key={d.slug} data-selected={on || undefined} className={cn(fold.row, fold.selectable, 'group/drow has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-focus data-[selected]:bg-accent-soft')}>
+                      <td className={cn('py-2 pr-0 pl-2.5', fold.select)}>
+                        <Checkbox label={`Select ${d.slug}`} hideLabel checked={on} onClick={(e) => sel.toggle(d.slug, !on, e.shiftKey)} className="relative z-10 align-middle" />
                       </td>
-                      <td className={cn('min-w-0 px-3 py-1.5', fold.main)}>
+                      <td className={cn(td, thumb, fold.hide)}>
+                        <div className="h-10 w-16 overflow-hidden rounded-sm shadow-[0_0_0_1px_var(--line)]">
+                          <DropPicture slug={d.slug} className="aspect-auto h-10" />
+                        </div>
+                      </td>
+                      <td className={cn('min-w-0', td, fold.main)}>
                         <button
                           type="button"
                           data-drop={d.slug}
@@ -218,32 +229,32 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
                           }}
                           // Named by the slug, as its checkbox and the overlay it opens are.
                           aria-label={d.slug}
-                          className={cn('block max-w-full truncate text-left font-semibold outline-none after:absolute after:inset-0 after:content-[\'\']', d.name ? 'text-sm' : 'font-mono text-[13px]')}
+                          className={cn('block max-w-full truncate text-left font-medium text-text outline-none after:absolute after:inset-0 after:content-[\'\']', !d.name && 'font-mono')}
                         >
                           {/* The name on top, the address under it; the address's suffix shows on hover or focus. A
                               drop with no name leads with its address. */}
                           {d.name || <Address d={d} />}
                         </button>
                         {d.name && (
-                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                          <span className="block truncate font-mono text-xs text-text-muted">
                             <Address d={d} />
                           </span>
                         )}
                       </td>
-                      <td className={cn('px-3 py-1.5 text-sm', fold.meta)}>
-                        <Link to={`/users/${encodeURIComponent(d.owner.id)}`} aria-label={`${d.owner.name || d.owner.email}, profile`} className="relative z-10 inline-flex max-w-full items-center gap-1.5 hover:underline focus-ring">
+                      <td className={cn(td, fold.meta)}>
+                        <Link to={`/users/${encodeURIComponent(d.owner.id)}`} aria-label={`${d.owner.name || d.owner.email}, profile`} className="relative z-10 inline-flex max-w-full items-center gap-2 text-text-muted hover:text-text hover:underline focus-ring">
                           <Avatar name={d.owner.name} email={d.owner.email} userId={d.owner.id} size={20} className={fold.offPhone} />
-                          <span className="truncate">{d.owner.name || d.owner.email}</span>
+                          <span className="truncate font-medium text-text">{d.owner.name || d.owner.email}</span>
                         </Link>
                       </td>
-                      <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.meta)}>
+                      <td className={cn(td, 'whitespace-nowrap', fold.meta)}>
                         <WhoCanView visibility={d.visibility} />
                       </td>
-                      <td className={cn('px-3 py-1.5 text-sm whitespace-nowrap', fold.end)}>
+                      <td className={cn(td, 'whitespace-nowrap', fold.end)}>
                         <ExpiryMark expiry={expiryOf(d)} />
-                        <span className={cn('block text-xs text-muted-foreground', fold.offPhone)}>{keptWords(d.retention)}</span>
+                        <span className={cn('block text-xs text-text-muted', fold.offPhone)}>{keptWords(d.retention)}</span>
                       </td>
-                      <td className={cn('px-3 py-1.5 text-right text-sm whitespace-nowrap tabular-nums', fold.meta)}>{d.currentDeploy ? storage(d.currentDeploy.totalBytes) : '0 MB'}</td>
+                      <td className={cn(td, 'font-mono text-xs whitespace-nowrap', fold.meta)}>{d.currentDeploy ? storage(d.currentDeploy.totalBytes) : '0 MB'}</td>
                     </tr>
                   )
                 })}
@@ -252,8 +263,8 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
           </div>
         )}
         {ownerKnown && list.hasNextPage && (
-          <div className="mt-4">
-            <Button variant="outline" onClick={() => void list.fetchNextPage()} loading={list.isFetchingNextPage}>
+          <div className="mt-4 flex justify-center">
+            <Button variant="secondary" onClick={() => void list.fetchNextPage()} loading={list.isFetchingNextPage}>
               Load more
             </Button>
           </div>
@@ -269,7 +280,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
           <Clock aria-hidden="true" />
           Stays online…
         </button>
-        <button type="button" className={barAction} disabled={busy} onClick={() => setAsking({ kind: 'delete', drops: chosen })}>
+        <button type="button" className={cn(barAction, barDanger)} disabled={busy} onClick={() => setAsking({ kind: 'delete', drops: chosen })}>
           <Trash2 aria-hidden="true" />
           Delete…
         </button>
@@ -380,7 +391,7 @@ function Drops({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
 
 function DropList({ label, drops: list }: { label: string; drops: Drop[] }) {
   return (
-    <ul aria-label={label} className="max-h-48 overflow-auto font-mono text-label">
+    <ul aria-label={label} className="max-h-48 overflow-auto font-mono text-xs leading-5">
       {list.map((d) => (
         <li key={d.slug}>{hostOf(d)}</li>
       ))}
@@ -488,12 +499,12 @@ function RetentionMany({
         >
           <RetentionSelector value={value} onChange={setValue} rules={instance.data.retention} idPrefix="admin-many" />
           {serverError && (
-            <p role="alert" className="text-sm text-danger">
+            <p role="alert" className="text-label text-danger">
               {stoppedSentence(serverError, list.length, (d, n) => (d ? `Saved ${d} of ${drops(n)}.` : 'Nothing was saved.'))}
             </p>
           )}
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onCancel}>
+            <Button variant="secondary" onClick={onCancel}>
               Cancel
             </Button>
             <Button type="submit" loading={pending} disabled={!value}>
@@ -539,7 +550,7 @@ function DeleteMany({
       fallbackFocus={fallbackFocus}
       footer={
         <>
-          <Button variant="outline" onClick={onCancel}>
+          <Button variant="secondary" onClick={onCancel}>
             Cancel
           </Button>
           <Button variant="danger" loading={pending} onClick={onConfirm}>
@@ -550,7 +561,7 @@ function DeleteMany({
     >
       <DropList label="Drops to delete" drops={list} />
       {serverError && (
-        <p role="alert" className="text-sm text-danger">
+        <p role="alert" className="text-label text-danger">
           {stoppedSentence(serverError, sent ?? list.length, (d, n) => (d ? `Deleted ${d} of ${drops(n)}.` : 'Nothing was deleted.'))}
         </p>
       )}

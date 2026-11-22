@@ -112,7 +112,7 @@ export default function PhotoCrop({
       title="Crop your photo"
       footer={
         <>
-          <Button variant="outline" onClick={onCancel} disabled={pending}>
+          <Button variant="secondary" onClick={onCancel} disabled={pending}>
             Cancel
           </Button>
           <Button onClick={() => void save()} disabled={!crop} loading={pending}>
@@ -122,7 +122,7 @@ export default function PhotoCrop({
       }
     >
       <div className="grid gap-4">
-        <div className="grid place-items-center rounded-card bg-subtle p-3">
+        <div className="grid place-items-center rounded-card bg-sunken p-3">
           {/* The stage is exactly the picture's box, so the circle's percentages are of the image. */}
           <div ref={stage} className="relative inline-block max-w-full touch-none overflow-hidden rounded-md select-none">
             <img
@@ -146,7 +146,7 @@ export default function PhotoCrop({
                 onPointerCancel={end}
                 style={{ left: pct(crop.x, size.w), top: pct(crop.y, size.h), width: pct(crop.d, size.w), height: pct(crop.d, size.h) }}
                 // The huge shadow dims everything outside the circle; the stage clips it to the image.
-                className="absolute cursor-move rounded-full border-2 border-dashed border-white shadow-[0_0_0_9999px_rgba(15,23,42,.55)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="absolute cursor-move rounded-full border-2 border-dashed border-white shadow-[0_0_0_9999px_rgba(15,23,42,.55)] outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
               >
                 <span
                   aria-hidden="true"
@@ -155,27 +155,27 @@ export default function PhotoCrop({
                   onPointerUp={end}
                   onPointerCancel={end}
                   // On the circle's edge at its lower right, 45 degrees from the centre.
-                  className="absolute top-[85.36%] left-[85.36%] size-4 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-white bg-brand shadow-sm [@media(pointer:coarse)]:size-6"
+                  className="absolute top-[85.36%] left-[85.36%] size-4 -translate-x-1/2 -translate-y-1/2 cursor-nwse-resize rounded-full border-2 border-white bg-accent shadow-e1 [@media(pointer:coarse)]:size-6"
                 />
               </button>
             )}
           </div>
         </div>
         {crop && size && (
-          <label className="flex items-center gap-3 text-sm">
-            <span className="text-muted-foreground">Size</span>
+          <label className="flex items-center gap-3 text-label">
+            <span className="text-text-muted">Size</span>
             <input
               type="range"
               min={Math.floor(min)}
               max={Math.floor(max)}
               value={Math.round(crop.d)}
               onChange={(e) => setCrop(clampCrop(resizeCrop(crop, Number(e.target.value), size.w, size.h), size.w, size.h))}
-              className="min-w-0 flex-1 accent-brand"
+              className="min-w-0 flex-1 accent-[var(--accent)]"
             />
           </label>
         )}
         {problem && (
-          <p role="alert" className="text-sm text-danger">
+          <p role="alert" className="text-label text-danger">
             {problem}
           </p>
         )}

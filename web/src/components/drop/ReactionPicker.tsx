@@ -4,7 +4,7 @@ import { cn } from '../ui/cn'
 
 /**
  * ReactionPicker is the row of eight emoji React opens (design 2026-11-09): a round popover pill, the
- * ones you already gave tinted. It takes the focus when it opens, on the first emoji you have not
+ * ones you already gave tinted teal. It takes the focus when it opens, on the first emoji you have not
  * given; Left and Right move along the row and wrap, Enter or Space picks.
  *
  * onClose(refocus) asks the caller to close it: true after Esc, when the focus goes back to React;
@@ -83,7 +83,7 @@ export default function ReactionPicker({ id, mine, onPick, onClose, anchor }: {
       role="group"
       aria-label="Pick a reaction"
       data-escape-stays
-      className="absolute top-full right-0 z-20 mt-1 flex gap-px rounded-full border border-border bg-popover p-1 shadow-md motion-safe:animate-[reaction-rise_140ms_cubic-bezier(.2,.8,.2,1)]"
+      className="absolute top-full right-0 z-20 mt-1 flex gap-px rounded-full bg-raised p-1 shadow-e3 motion-safe:animate-[reaction-rise_140ms_cubic-bezier(.2,.8,.2,1)]"
     >
       {REACTIONS.map((r) => {
         const yours = mine.includes(r.name)
@@ -99,8 +99,8 @@ export default function ReactionPicker({ id, mine, onPick, onClose, anchor }: {
             onKeyDown={onKey}
             onClick={() => onPick(r.name)}
             className={cn(
-              'grid size-8 place-items-center rounded-full text-[19px] leading-none transition-transform duration-[120ms] outline-none hover:bg-muted focus-visible:bg-muted motion-safe:hover:scale-115 motion-safe:focus-visible:scale-115 motion-reduce:transition-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]',
-              yours && 'bg-emph-soft ring-1 ring-emph-line ring-inset',
+              'grid size-8 place-items-center rounded-full text-[19px] leading-none transition-transform duration-[120ms] outline-none hover:bg-hover focus-visible:bg-hover motion-safe:hover:scale-115 motion-safe:focus-visible:scale-115 motion-reduce:transition-none forced-colors:focus-visible:outline-2 forced-colors:focus-visible:outline-offset-1 forced-colors:focus-visible:outline-[Highlight]',
+              yours && 'bg-accent-soft shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_35%,transparent)]',
             )}
           >
             <span aria-hidden="true">{r.glyph}</span>

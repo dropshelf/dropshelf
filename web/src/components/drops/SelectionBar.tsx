@@ -1,8 +1,10 @@
 import { CalendarPlus, Eye, Trash2, X } from 'lucide-react'
 import type { Visibility } from '../../api/types'
 import { formatCount } from '../../lib/format'
-import { barAction as action, barShell } from '../admin/words'
+import { barAction as action, barDanger, barSep, barShell } from '../admin/words'
+import { cn } from '../ui/cn'
 import * as Menu from '../ui/Menu'
+import { visibilityIcon, visibilityWord } from './visibility'
 
 /**
  * SelectionBar sticks to the bottom while rows are selected: the count in a live region, Extend (a
@@ -27,11 +29,13 @@ export default function SelectionBar({
   onClear: () => void
   busy: boolean
 }) {
+  const choices: Visibility[] = allowPrivate ? ['public', 'restricted', 'private'] : ['public', 'restricted']
   return (
     <div role="region" aria-label="Selection" className={barShell}>
-      <p role="status" className="mr-2 text-sm font-semibold">
+      <p role="status">
         {formatCount(count, 'drop')} selected
       </p>
+      <span aria-hidden="true" className={barSep} />
       <button type="button" onClick={onExtend} disabled={busy} className={action}>
         <CalendarPlus aria-hidden="true" />
         Extend
@@ -42,16 +46,23 @@ export default function SelectionBar({
           Who can see it
         </Menu.Trigger>
         <Menu.Content side="top" align="center">
-          <Menu.Item onSelect={() => onVisibility('public')}>Public</Menu.Item>
-          <Menu.Item onSelect={() => onVisibility('restricted')}>Restricted</Menu.Item>
-          {allowPrivate && <Menu.Item onSelect={() => onVisibility('private')}>Private</Menu.Item>}
+          {choices.map((v) => {
+            const Icon = visibilityIcon[v]
+            return (
+              <Menu.Item key={v} onSelect={() => onVisibility(v)}>
+                <Icon aria-hidden="true" />
+                {visibilityWord[v]}
+              </Menu.Item>
+            )
+          })}
         </Menu.Content>
       </Menu.Root>
-      <button type="button" onClick={onDelete} disabled={busy} className={action}>
+      <button type="button" onClick={onDelete} disabled={busy} className={cn(action, barDanger)}>
         <Trash2 aria-hidden="true" />
         Delete…
       </button>
-      <button type="button" aria-label="Clear selection" onClick={onClear} className={`${action} ml-1 px-1.5`}>
+      <span aria-hidden="true" className={barSep} />
+      <button type="button" aria-label="Clear selection" onClick={onClear} className={cn(action, 'px-[7px]')}>
         <X aria-hidden="true" />
       </button>
     </div>

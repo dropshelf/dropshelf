@@ -19,8 +19,9 @@ const sizes = { md: 'w-[28rem]', lg: 'w-[35rem]', wide: 'w-[42rem]', xl: 'w-[56r
  * names has to be on screen in every case the dialog can end in, and only the caller knows that,
  * which is why this asks for it rather than guessing at a heading or a landmark of its own.
  *
- * The look is the design system's modal: --popover, radius-lg, shadow-lg, the backdrop slate-900 at
- * 48% in both themes, and a 120ms fade.
+ * The look is v2's dialog (design-system.html, Dialog): --raised, 12px corners, --e3, an icon tile,
+ * a title and one line on what it does, the body, then the footer; the backdrop is #090D14 at 44% with
+ * a 2px blur, and the panel rises in.
  */
 export default function Dialog({
   open,
@@ -31,6 +32,7 @@ export default function Dialog({
   size = 'md',
   footer,
   icon,
+  ai = false,
   children,
 }: {
   open: boolean
@@ -40,8 +42,9 @@ export default function Dialog({
   fallbackFocus?: RefObject<HTMLElement | null>
   size?: keyof typeof sizes
   footer?: ReactNode
-  /** icon is drawn in a 40px tile before the title, in the brand's tint (the Connect dialog's plug). */
+  /** icon is drawn in a 36px tile before the title: neutral, or iris when ai (an agent is involved). */
   icon?: ReactNode
+  ai?: boolean
   children: ReactNode
 }) {
   // Whatever held the focus when this dialog opened, so that closing it gives the focus back. Radix
@@ -54,7 +57,7 @@ export default function Dialog({
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-50 bg-slate-900/[.48] data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in" />
+        <RD.Overlay className="fixed inset-0 z-50 bg-[#090D14]/[.44] backdrop-blur-[2px] data-[state=closed]:animate-out data-[state=closed]:fade-out data-[state=open]:animate-in data-[state=open]:fade-in" />
         <RD.Content
           aria-modal="true"
           // A click on a toast's action is not a click outside: the toast floats over every dialog.
@@ -66,7 +69,7 @@ export default function Dialog({
             if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
           }}
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg bg-popover text-popover-foreground shadow-lg outline-none',
+            'fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-card bg-raised text-text shadow-e3 outline-none data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 motion-reduce:animate-none',
             sizes[size],
           )}
           // The default is not prevented, so Radix goes on to move the focus into the panel, which
@@ -89,26 +92,26 @@ export default function Dialog({
             back.focus()
           }}
         >
-          <div className="flex items-start justify-between gap-4 px-6 pt-6 pb-2">
+          <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-1">
             {icon && (
-              <span aria-hidden="true" className="-mr-1 grid size-10 shrink-0 place-items-center rounded-card border border-accent-line bg-accent-soft text-brand [&_svg]:size-5">
+              <span aria-hidden="true" className={cn('grid size-9 shrink-0 place-items-center rounded-md [&_svg]:size-[18px]', ai ? 'bg-ai-soft text-ai' : 'bg-sunken text-text')}>
                 {icon}
               </span>
             )}
             <div className="min-w-0 flex-1">
-              <RD.Title className="text-xl leading-7 font-semibold">{title}</RD.Title>
+              <RD.Title className="text-base leading-6 font-semibold">{title}</RD.Title>
               <ToastEcho />
-              {description ? <RD.Description className="mt-1 text-sm text-muted-foreground">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
+              {description ? <RD.Description className="mt-1 text-label text-text-muted">{description}</RD.Description> : <RD.Description className="sr-only">{title}</RD.Description>}
             </div>
             {/* The X's right edge lines up with the content's: the 36px button reaches 14px past it,
                 its 10px padding and the glyph's own 4px inside its 16px box. */}
-            <RD.Close aria-label="Close" className="-mt-1 -mr-3.5 grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+            <RD.Close aria-label="Close" className="-mt-1.5 -mr-2 grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
               <X className="size-4" aria-hidden="true" />
             </RD.Close>
           </div>
-          <div className="relative min-h-0 flex-1 space-y-4 overflow-y-auto px-6 pt-2 pb-6">{children}</div>
+          <div className="relative min-h-0 flex-1 space-y-3.5 overflow-y-auto px-5 pt-4 pb-5">{children}</div>
           {/* The footer's own ground follows the panel's bottom corners, or it paints square ones over them. */}
-          {footer && <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-lg border-t bg-subtle px-6 py-3">{footer}</div>}
+          {footer && <div className="flex flex-wrap items-center justify-end gap-2 rounded-b-card px-5 pb-5">{footer}</div>}
         </RD.Content>
       </RD.Portal>
     </RD.Root>

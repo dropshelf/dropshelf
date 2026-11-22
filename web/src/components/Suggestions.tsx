@@ -6,10 +6,10 @@
 export default function Suggestions({ suggestions, onPick }: { suggestions: string[]; onPick: (slug: string) => void }) {
   if (suggestions.length === 0) return null
   return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
-      <span className="text-muted-foreground">Free instead:</span>
+    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-text-muted">Free instead:</span>
       {suggestions.map((s) => (
-        <button key={s} type="button" aria-label={`Use ${s}`} onClick={() => onPick(s)} className="rounded-md border border-input bg-card px-2 py-0.5 font-mono text-label hover:bg-subtle focus-ring">
+        <button key={s} type="button" aria-label={`Use ${s}`} onClick={() => onPick(s)} className="h-6 rounded-sm bg-sunken px-2 font-mono text-xs text-text shadow-[inset_0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:bg-hover focus-ring">
           {s}
         </button>
       ))}

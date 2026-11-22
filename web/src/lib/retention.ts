@@ -107,11 +107,12 @@ export function offlineAt(d: Date): string {
 }
 
 // The design's words for the retention choices: a week, a month, a quarter, a year.
-const keepWords: Record<string, string> = { '1d': '1 day', '7d': '1 week', '30d': '1 month', '90d': '3 months', '365d': '1 year', forever: 'Forever' }
+// v2 names the presets by their days (design-system.html, Stays online): 7 days, 30 days, 90 days.
+const keepWords: Record<string, string> = { '1d': '1 day', '7d': '7 days', '30d': '30 days', '90d': '90 days', '365d': '365 days', forever: 'Forever' }
 
 /**
  * keepLabel names a retention the way the drop zone's dialog and the viewer's Keep online do:
- * "Keep for 1 week", "Forever". A whole number of days with no word of its own is "N days", and a
+ * "Keep for 7 days", "Forever". A whole number of days with no word of its own is "N days", and a
  * value this dashboard cannot read is said as it came.
  */
 export function keepLabel(v: string): string {
@@ -121,10 +122,10 @@ export function keepLabel(v: string): string {
   return /^\d+d$/.test(v) && Number.isFinite(d) ? `${d} days` : v
 }
 
-// The short forms a narrow panel's segmented control falls back to: "1 wk", "1 mo".
-const keepShortWords: Record<string, string> = { '1d': '1 d', '7d': '1 wk', '30d': '1 mo', '90d': '3 mo', '365d': '1 yr', forever: 'Forever' }
+// The short forms a narrow panel's segmented control falls back to: "7 d", "30 d".
+const keepShortWords: Record<string, string> = { '1d': '1 d', '7d': '7 d', '30d': '30 d', '90d': '90 d', '365d': '365 d', forever: 'Forever' }
 
-/** keepShort is keepLabel's short form for a narrow segmented control: "1 wk", "3 mo". */
+/** keepShort is keepLabel's short form for a narrow segmented control: "7 d", "90 d". */
 export function keepShort(v: string): string {
   return keepShortWords[v] ?? keepLabel(v)
 }

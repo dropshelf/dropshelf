@@ -1,10 +1,11 @@
-import { ChevronRight, CircleAlert, CircleCheck } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { Building2, FolderUp, Lock, Upload, Users } from 'lucide-react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { Instance, Visibility } from '../api/types'
+import { segRadio, segRadioTrack } from '../components/RetentionSelector'
 import Suggestions from '../components/Suggestions'
 import Button from '../components/ui/Button'
 import Dialog from '../components/ui/Dialog'
-import { Input } from '../components/ui/Input'
+import { Input, Textarea } from '../components/ui/Input'
 import { cn } from '../components/ui/cn'
 import type { Pending, PutRequest } from '../hooks/useDeploy'
 import { slugTones, useSlugCheck } from '../hooks/useSlugCheck'
@@ -16,27 +17,24 @@ import { daysOf, daysUntil, endDay, isoDay, keepLabel } from '../lib/retention'
 import FolderRow from './FolderRow'
 import InviteField, { EMAIL, type Invites } from './InviteField'
 
-
 const DAY = 86_400_000
 
-// One segment of the design system's compact track, as in the viewer's Stays online and Who can view
-// (1.30.0): 30px in a 34px track, the chosen one raised on the card surface. A real radio, so the
-// arrow keys move between them.
-const segment =
-  'inline-flex h-[30px] min-w-0 flex-1 cursor-pointer items-center justify-center rounded-inner px-1.5 text-label font-medium whitespace-nowrap text-muted-foreground transition-colors duration-[120ms] hover:text-foreground has-[:checked]:bg-card has-[:checked]:font-semibold has-[:checked]:text-foreground has-[:checked]:shadow-sm has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring motion-reduce:transition-none dark:has-[:checked]:bg-pressed'
-
-const visWords: Record<Visibility, [string, string]> = {
-  private: ['Private', 'Only you and admins can open it.'],
-  restricted: ['Restricted', 'Only people you add can open it.'],
-  public: ['Public', 'Every member can open it.'],
+// Who can view in the design's words and icons (design-system.html, Writing): Organization is the
+// API's public. Private and Organization say what they mean in one line; Restricted shows the people
+// field instead.
+const visWords: Record<Visibility, { word: string; icon: ReactNode; note: string }> = {
+  private: { word: 'Private', icon: <Lock aria-hidden="true" />, note: 'Only you and admins can open it.' },
+  restricted: { word: 'Restricted', icon: <Users aria-hidden="true" />, note: 'Only people you add can open it.' },
+  public: { word: 'Organization', icon: <Building2 aria-hidden="true" />, note: 'Every member can open it.' },
 }
 
-function Track({ label, name, value, options, onChange }: { label: string; name: string; value: string; options: { value: string; label: string }[]; onChange: (v: string) => void }) {
+function Track({ label, name, value, options, onChange }: { label: string; name: string; value: string; options: { value: string; label: string; icon?: ReactNode }[]; onChange: (v: string) => void }) {
   return (
-    <div role="radiogroup" aria-labelledby={label} className="flex gap-0.5 rounded-md border bg-muted p-0.5">
+    <div role="radiogroup" aria-labelledby={label} className={segRadioTrack}>
       {options.map((o) => (
-        <label key={o.value} className={segment}>
-          <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="sr-only" />
+        <label key={o.value} className={segRadio}>
+          <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} aria-label={o.label} className="sr-only" />
+          {o.icon}
           {o.label}
         </label>
       ))}
@@ -44,15 +42,18 @@ function Track({ label, name, value, options, onChange }: { label: string; name:
   )
 }
 
+const fieldLabel = 'text-label font-medium'
+
 /**
- * DeployDialog is "Publish a folder" (design/components/drop-zone.md, 1.39.0, the publish dialog
- * exploration's A): the folder row; the address as one field with its suffix and one status line
- * under it, prefilled from the folder with the live availability check and the free names under a
- * taken one; Stays online and Who can view as the viewer's segmented tracks, each remembered, with
- * the real end on Stays online's heading row, and under Restricted the people to add, by email; and
- * the name and description folded. Publish is the
- * one filled button, Cancel beside it, and Publish as draft on the left uploads v1 without making it
- * live. Enter publishes. An empty address asks the server to pick one.
+ * DeployDialog is New drop (design-system.html, Dialog; the prototype's newDropDialog): the folder
+ * as a compact row with Change; the address as one box with its suffix and one status line under it,
+ * prefilled from the folder with the live availability check and the free names under a taken one;
+ * Name and Description (optional), prefilled from the folder's index.html; Stays online with the real
+ * end at the right of its heading, and a Last day online date under Custom; and Who can view, where
+ * Restricted asks who with the people field and the other two say what they mean. Stays online and
+ * Who can view are remembered. Publish is the one filled button with Cancel beside it; Publish as
+ * draft, on the left, uploads v1 without making it live. Enter in the address publishes. An empty
+ * address asks the server to pick one.
  */
 export default function DeployDialog({
   pending,
@@ -67,7 +68,7 @@ export default function DeployDialog({
   pending: Pending
   instance: Instance
   initialSlug?: string
-  /** refusal is the server's sentence for the last attempt, shown under the name, where the way on is. */
+  /** refusal is the server's sentence for the last attempt, shown under the address, where the way on is. */
   refusal?: string
   onPut: (req: PutRequest) => void
   onDiscard: () => void
@@ -81,9 +82,9 @@ export default function DeployDialog({
   // A Private remembered from when the instance allowed it falls back to Restricted while it does not.
   const allowPrivate = instance.visibility?.allowPrivate ?? false
   const shownVisibility: Visibility = visibility === 'private' && !allowPrivate ? 'restricted' : visibility
-  // Name and Description, optional, behind Change: prefilled from the folder's index.html once it
-  // has been read. A field a person touched is theirs from then on; an untouched empty field is not
-  // sent at all, so the server takes the page's (design 2026-10-18 section 2).
+  // Name and Description, prefilled from the folder's index.html once it has been read. A field a
+  // person touched is theirs from then on; an untouched empty field is not sent at all, so the
+  // server takes the page's (design 2026-10-18 section 2).
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
   const [touched, setTouched] = useState({ name: false, description: false })
@@ -99,7 +100,6 @@ export default function DeployDialog({
     }
   }, [pending.collection])
 
-  const [more, setMore] = useState(false)
   // People to add under Restricted, sent once the drop exists; not remembered between drops.
   const [invites, setInvites] = useState<Invites>({ emails: [], role: 'viewer' })
   // Custom chosen on a length that is also a preset (30 days) stays Custom until a preset is chosen.
@@ -113,7 +113,7 @@ export default function DeployDialog({
   const version = pending.forSlug
   // The remembered retention has to be one the instance still offers.
   const keep = instance.retention.presets.includes(retention) || (retention === 'forever' && instance.retention.allowForever) || /^\d+d$/.test(retention) ? retention : instance.retention.default
-  // Custom is any length that is not a preset: its day is a date field under the track, bounded by maxCustom.
+  // Custom is any length that is not a preset: its last day is a date field under the track, bounded by maxCustom.
   const custom = pickCustom || (keep !== 'forever' && !instance.retention.presets.includes(keep))
   const maxDays = daysOf(instance.retention.maxCustom)
   const keepOptions = [
@@ -121,8 +121,8 @@ export default function DeployDialog({
     ...(instance.retention.allowForever ? [{ value: 'forever', label: 'Forever' }] : []),
     { value: 'custom', label: 'Custom' },
   ]
-  const until = keep === 'forever' ? 'Until you delete it' : `Until ${endDay(new Date(now.getTime() + daysOf(keep) * DAY), now)}`
-  const visOptions = (allowPrivate ? (['private', 'restricted', 'public'] as const) : (['restricted', 'public'] as const)).map((v) => ({ value: v, label: visWords[v][0] }))
+  const until = keep === 'forever' ? 'Until you delete it' : endDay(new Date(now.getTime() + daysOf(keep) * DAY), now)
+  const visOptions = (allowPrivate ? (['private', 'restricted', 'public'] as const) : (['restricted', 'public'] as const)).map((v) => ({ value: v, label: visWords[v].word, icon: visWords[v].icon }))
 
   // The name goes with the create for free, prefilled or typed. The description is a second request,
   // so an untouched prefill is left to the server, which fills the same words from the same page; one
@@ -144,10 +144,11 @@ export default function DeployDialog({
         onOpenChange={(o) => {
           if (!o) onDiscard()
         }}
+        icon={<FolderUp />}
         title={`New version of ${version}`}
         description="It will wait as a draft until you publish it."
         footer={
-          <Button variant="outline" onClick={onDiscard}>
+          <Button variant="secondary" onClick={onDiscard}>
             Cancel
           </Button>
         }
@@ -164,30 +165,38 @@ export default function DeployDialog({
       onOpenChange={(o) => {
         if (!o) onDiscard()
       }}
-      title="Publish a folder"
+      icon={<FolderUp />}
+      title="New drop"
+      size="lg"
       footer={
         <>
           {/* A draft is v1 uploaded and not live; the card then reads Draft v1 and Publish waits in Versions. */}
-          <Button variant="ghost" onClick={() => put(false)} disabled={!canPut} className="-ml-3 mr-auto" title="Upload it without making it live; publish it later from Versions">
+          <Button variant="ghost" onClick={() => put(false)} disabled={!canPut} className="mr-auto" title="Uploads v1 without putting it online">
             Publish as draft
           </Button>
-          <Button variant="outline" onClick={onDiscard}>
+          <Button variant="secondary" onClick={onDiscard}>
             Cancel
           </Button>
           <Button type="submit" form={`${id}-form`} disabled={!canPut}>
+            <Upload aria-hidden="true" />
             Publish
           </Button>
         </>
       }
     >
-      <form id={`${id}-form`} onSubmit={submit} className="space-y-5">
+      <form id={`${id}-form`} onSubmit={submit} className="grid gap-3.5">
         <FolderRow pending={pending} onUseRoot={onUseRoot} onChooseAnother={onChooseAnother} />
-        <div>
-          <label htmlFor={`${id}-slug`} className="mb-2 block text-label font-semibold">
+        <div className="grid gap-1.5">
+          <label htmlFor={`${id}-slug`} className={fieldLabel}>
             Address
           </label>
-          {/* One field with its suffix inside it, the way the viewer's header field reads the address. */}
-          <div className={cn('flex h-9 items-center overflow-hidden rounded-md border bg-card focus-within:border-ring', bad ? 'border-danger' : 'border-input hover:border-input-hover')}>
+          {/* The address and its suffix are one box with one focus ring, so the right edge always shows. */}
+          <div
+            className={cn(
+              'flex h-8 items-stretch overflow-hidden rounded-md border bg-surface transition-[border-color,box-shadow] duration-[120ms] focus-within:border-focus focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)]',
+              bad ? 'border-danger' : 'border-line-field hover:border-text-muted',
+            )}
+          >
             <input
               id={`${id}-slug`}
               value={slug}
@@ -202,33 +211,72 @@ export default function DeployDialog({
               }}
               aria-describedby={`${id}-note`}
               aria-invalid={bad || undefined}
-              className="h-full min-w-0 flex-1 bg-transparent pr-1 pl-3 font-mono text-sm font-medium outline-none placeholder:font-normal placeholder:text-muted-foreground"
+              className="min-w-0 flex-1 bg-transparent px-2.5 font-mono text-xs text-text outline-none placeholder:text-faint"
               placeholder="any-name"
               autoComplete="off"
               spellCheck={false}
             />
-            <span className="pr-3 font-mono text-sm whitespace-nowrap text-muted-foreground">.{instance.baseDomain}</span>
-            {slugOk && shape !== 'empty' && <CircleCheck aria-hidden="true" className="mr-2.5 size-4 shrink-0 text-success" />}
-            {bad && <CircleAlert aria-hidden="true" className="mr-2.5 size-4 shrink-0 text-danger" />}
+            <span className="grid shrink-0 place-items-center border-l border-line bg-sunken px-2.5 font-mono text-xs whitespace-nowrap text-text-muted">.{instance.baseDomain}</span>
           </div>
           {/* Always rendered so the live region is in the page before its text changes, and the tone
               is never the only signal: the sentence itself says what the answer is. */}
-          <p id={`${id}-note`} aria-live="polite" className={cn('mt-1.5 min-h-4 text-xs', note ? slugTones[note.tone] : 'text-muted-foreground')}>
+          <p id={`${id}-note`} aria-live="polite" className={cn('min-h-4 text-xs', note ? slugTones[note.tone] : 'text-text-muted')}>
             {note?.text ?? (shape === 'empty' ? 'Empty picks an address for you.' : '')}
           </p>
           {suggestions && <Suggestions suggestions={suggestions} onPick={setSlug} />}
           {refusal && (
-            <p role="alert" className="mt-2 rounded-card border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+            <p role="alert" className="mt-0.5 rounded-card bg-danger-soft px-3 py-2 text-label text-danger">
               {refusal}
             </p>
           )}
         </div>
-        <div>
-          <p className="mb-2 flex items-baseline justify-between gap-2 text-label">
-            <span id={`${id}-keep`} className="font-semibold">
+        <div className="grid gap-1.5">
+          <label htmlFor={`${id}-name`} className={fieldLabel}>
+            Name
+          </label>
+          <Input
+            id={`${id}-name`}
+            value={name}
+            maxLength={NAME_LIMIT}
+            onChange={(e) => {
+              setName(e.target.value)
+              setTouched((t) => ({ ...t, name: true }))
+            }}
+            className="w-full"
+            autoComplete="off"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <label htmlFor={`${id}-description`} className={fieldLabel}>
+            Description <span className="ml-1 font-normal text-faint">Optional</span>
+          </label>
+          <Textarea
+            id={`${id}-description`}
+            value={description}
+            maxLength={DESCRIPTION_LIMIT}
+            rows={2}
+            placeholder="What this drop is for"
+            onChange={(e) => {
+              setDescription(e.target.value)
+              setTouched((t) => ({ ...t, description: true }))
+            }}
+            className="block w-full"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <p className="flex items-baseline justify-between gap-2">
+            <span id={`${id}-keep`} className={fieldLabel}>
               Stays online
             </span>
-            <span className="text-muted-foreground tabular-nums">{until}</span>
+            <span className="text-xs text-text-muted">
+              {keep === 'forever' ? (
+                until
+              ) : (
+                <>
+                  Until <b className="font-medium text-text">{until}</b>
+                </>
+              )}
+            </span>
           </p>
           <Track
             label={`${id}-keep`}
@@ -242,11 +290,11 @@ export default function DeployDialog({
             }}
           />
           {custom && (
-            <div className="mt-2 flex items-center gap-2">
-              <label htmlFor={`${id}-day`} className="shrink-0 text-label text-muted-foreground">
-                Online until
+            <div className="mt-0.5 flex items-center gap-2.5">
+              <label htmlFor={`${id}-day`} className="shrink-0 text-xs text-text-muted">
+                Last day online
               </label>
-              <input
+              <Input
                 id={`${id}-day`}
                 type="date"
                 value={isoDay(new Date(now.getTime() + daysOf(keep) * DAY))}
@@ -256,67 +304,18 @@ export default function DeployDialog({
                   const d = e.target.value ? daysUntil(e.target.value, now) : NaN
                   if (Number.isFinite(d) && d >= 1 && d <= maxDays) setRetention(`${d}d`)
                 }}
-                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-card px-2 text-label hover:border-input-hover outline-none focus:border-ring"
+                className="min-w-0 flex-1"
               />
             </div>
           )}
         </div>
-        <div>
-          <p id={`${id}-vis`} className="mb-2 text-label font-semibold">
+        <div className="grid gap-1.5">
+          <p id={`${id}-vis`} className={fieldLabel}>
             Who can view
           </p>
           <Track label={`${id}-vis`} name={`${id}-vis-r`} value={shownVisibility} options={visOptions} onChange={(v) => setVisibility(v as Visibility)} />
-          <p className="mt-1.5 text-xs text-muted-foreground">{visWords[shownVisibility][1]}</p>
           {/* Restricted asks who, here, so the people can open it as soon as it is online. */}
-          {shownVisibility === 'restricted' && <InviteField id={`${id}-invite`} value={invites} onChange={setInvites} />}
-        </div>
-        <div className="border-t pt-4">
-          <button type="button" aria-expanded={more} aria-controls={`${id}-more`} onClick={() => setMore(!more)} className="flex w-full items-center gap-2 rounded-sm text-left text-label font-semibold focus-ring">
-            <ChevronRight aria-hidden="true" className={cn('size-4 text-muted-foreground transition-transform duration-[160ms] motion-reduce:transition-none', more && 'rotate-90')} />
-            Name and description
-            <span className="font-normal text-muted-foreground">· optional</span>
-          </button>
-          {more && (
-            <div id={`${id}-more`} className="mt-3 space-y-3">
-              <div>
-                <label htmlFor={`${id}-name`} className="mb-1.5 block text-xs font-semibold text-muted-foreground">
-                  Name
-                </label>
-                <Input
-                  id={`${id}-name`}
-                  value={name}
-                  maxLength={NAME_LIMIT}
-                  onChange={(e) => {
-                    setName(e.target.value)
-                    setTouched((t) => ({ ...t, name: true }))
-                  }}
-                  aria-describedby={`${id}-name-hint`}
-                  className="w-full"
-                  autoComplete="off"
-                />
-                <p id={`${id}-name-hint`} className="mt-1 text-xs text-muted-foreground">
-                  From the page's title until you change it; the address stays the same.
-                </p>
-              </div>
-              <div>
-                <label htmlFor={`${id}-description`} className="mb-1.5 block text-xs font-semibold text-muted-foreground">
-                  Description
-                </label>
-                <textarea
-                  id={`${id}-description`}
-                  value={description}
-                  maxLength={DESCRIPTION_LIMIT}
-                  rows={2}
-                  placeholder="What this drop is for"
-                  onChange={(e) => {
-                    setDescription(e.target.value)
-                    setTouched((t) => ({ ...t, description: true }))
-                  }}
-                  className="block w-full rounded-md border border-input bg-card px-3 py-2 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring"
-                />
-              </div>
-            </div>
-          )}
+          {shownVisibility === 'restricted' ? <InviteField id={`${id}-invite`} value={invites} onChange={setInvites} /> : <p className="text-xs text-text-muted">{visWords[shownVisibility].note}</p>}
         </div>
       </form>
     </Dialog>

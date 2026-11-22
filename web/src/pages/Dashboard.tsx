@@ -9,8 +9,10 @@ import DropList, { type Sort } from '../components/drops/DropList'
 import SelectionBar from '../components/drops/SelectionBar'
 import Toolbar, { type Chip } from '../components/drops/Toolbar'
 import { cardStateOf, type CardState, type OpenWhere } from '../components/drops/state'
+import { visibilityWord } from '../components/drops/visibility'
 import { PAGES, type PageKey } from '../components/shell/pages'
 import Button from '../components/ui/Button'
+import { buttonClass } from '../components/ui/buttonClass'
 import { cn } from '../components/ui/cn'
 import Dialog from '../components/ui/Dialog'
 import EmptyState from '../components/ui/EmptyState'
@@ -74,7 +76,7 @@ export default function Dashboard({ page, viewerSlug }: { page: PageKey; viewerS
   const instance = useInstance()
   if (me.isPending || instance.isPending) {
     return (
-      <p role="status" className="text-muted-foreground">
+      <p role="status" className="text-text-muted">
         Loading
       </p>
     )
@@ -167,9 +169,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     page === 'mine'
       ? [
           { value: 'all', label: 'All', count: base.length },
-          { value: 'public', label: 'Public', count: base.filter((d) => d.visibility === 'public').length },
-          { value: 'restricted', label: 'Restricted', count: base.filter((d) => d.visibility === 'restricted').length },
-          { value: 'private', label: 'Private', count: base.filter((d) => d.visibility === 'private').length },
+          ...(['public', 'restricted', 'private'] as const).map((v) => ({ value: v, label: visibilityWord[v], count: base.filter((d) => d.visibility === v).length })),
         ].filter((c) => c.value !== 'private' || (instance.visibility?.allowPrivate ?? false) || c.count > 0)
       : undefined
 
@@ -214,7 +214,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
     bulk.extend.mutate({ slugs: toExtend, retention: month }, { onSuccess: () => toast.show(said(toExtend.length)), onError: refused })
   }
   function setVisibilitySelected(v: Visibility) {
-    bulk.setVisibility.mutate({ slugs, visibility: v }, { onSuccess: () => toast.show(`${formatCount(slugs.length, 'drop')} now ${v}`), onError: refused })
+    bulk.setVisibility.mutate({ slugs, visibility: v }, { onSuccess: () => toast.show(`${formatCount(slugs.length, 'drop')} set to ${visibilityWord[v]}`), onError: refused })
   }
   function deleteSelected() {
     bulk.remove.mutate(
@@ -260,13 +260,13 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   let results: ReactNode
   if (listing.isPending) {
     results = (
-      <p role="status" className="text-sm text-muted-foreground">
+      <p role="status" className="text-sm text-text-muted">
         Loading drops
       </p>
     )
   } else if (listing.isError) {
     results = (
-      <div className="space-y-2 rounded-card border border-danger-line bg-danger-soft p-4">
+      <div className="space-y-2 rounded-card bg-danger-soft p-4">
         <p role="alert" className="text-sm text-danger">
           The drops could not be loaded. {detailOf(listing.error)}
         </p>
@@ -293,7 +293,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       <EmptyState
         icon={<Filter />}
         title="No drops match this filter"
-        text={`${chip === 'public' ? 'Public' : chip === 'restricted' ? 'Restricted' : 'Private'} has nothing here right now.`}
+        text={`${visibilityWord[chip as Visibility] ?? 'This filter'} has nothing here right now.`}
         action={
           <Button variant="outline" onClick={() => setChip('all')}>
             Clear filter
@@ -313,7 +313,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           title="Nothing expires this week"
           text="Your drops are all set for more than seven days, or kept forever."
           action={
-            <Link to="/mine" className="inline-flex h-9 items-center rounded-md border border-input bg-card px-3 text-sm font-medium hover:bg-subtle focus-ring">
+            <Link to="/mine" className={buttonClass({ variant: 'secondary' })}>
               See your drops
             </Link>
           }
@@ -359,7 +359,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
             <Button variant="outline" size="sm" onClick={deploy.chooseZip} className="shrink-0 sm:hidden">
               Choose a zip
             </Button>
-            <p className="min-w-0 text-right text-xs text-muted-foreground sm:hidden">
+            <p className="min-w-0 text-right text-xs text-text-muted sm:hidden">
               <span className="whitespace-nowrap">index.html at the top ·</span> <span className="whitespace-nowrap">up to {formatLimit(instance.limits.maxZipBytes)}</span>
             </p>
           </>

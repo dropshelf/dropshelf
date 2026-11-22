@@ -114,7 +114,7 @@ test('lists tokens, creates one showing the plaintext once, and revokes', async 
   // Copy token is the primary button, and it has the focus.
   const copy = screen.getByRole('button', { name: 'Copy token' })
   expect(copy).toHaveFocus()
-  expect(copy).toHaveClass('bg-primary')
+  expect(copy).toHaveClass('bg-accent')
   // The response's own expiresAt is what the reader got, silent cap included, so that is the date on
   // screen rather than one recomputed from the choice they made.
   expect(screen.getByText(`Expires ${dateFormat.format(new Date(created.expiresAt))}.`, { exact: false })).toBeInTheDocument()
@@ -385,7 +385,7 @@ test('Connect an agent sits on the apps list, or on the tokens when agent sign-i
   const on = renderApp(<Connections />)
   const apps = (await screen.findByRole('heading', { name: 'Signed-in apps, 0' })).closest('section') as HTMLElement
   expect(within(apps).getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connect')
-  expect(within(apps).getByRole('link', { name: 'Connect an agent' }).className).toContain('bg-primary')
+  expect(within(apps).getByRole('link', { name: 'Connect an agent' }).className).toContain('bg-ai-soft')
   expect(screen.queryByText('For scripts and CI.')).not.toBeInTheDocument()
   expect(screen.getAllByRole('link', { name: 'Connect an agent' })).toHaveLength(1)
   on.unmount()

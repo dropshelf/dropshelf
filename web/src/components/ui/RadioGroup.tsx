@@ -20,7 +20,7 @@ export function RadioChip({ value, children, disabled }: { value: string; childr
     <RR.Item
       value={value}
       disabled={disabled}
-      className="h-8 rounded-full border border-input bg-card px-3 text-sm text-foreground hover:border-input-hover focus-ring data-[state=checked]:border-accent-line data-[state=checked]:bg-accent-soft data-[state=checked]:font-semibold data-[state=checked]:text-brand-strong disabled:cursor-not-allowed disabled:opacity-50"
+      className="h-7 rounded-full bg-surface px-3 text-label font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line-strong)] hover:bg-hover hover:text-text focus-ring data-[state=checked]:bg-accent-soft data-[state=checked]:text-accent-text data-[state=checked]:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent)_35%,transparent)] disabled:cursor-not-allowed disabled:opacity-50"
     >
       {children}
     </RR.Item>

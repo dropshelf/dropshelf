@@ -102,7 +102,7 @@ async function openBob() {
   return screen.findByRole('dialog', { name: 'Bob' })
 }
 
-test('lists members with what they hold, and the counts on the note line', async () => {
+test('lists members with what they hold, and the counts on Show rather than on a line of their own', async () => {
   server()
   render()
   const row = await bobRow()
@@ -117,7 +117,11 @@ test('lists members with what they hold, and the counts on the note line', async
   expect(within(own).getAllByText('Admin')).toHaveLength(2)
   // The rows hold facts and one way in: no action buttons.
   expect(within(row).queryByRole('button', { name: /Disable|Transfer/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('status', { name: 'Members shown' })).toHaveTextContent('3 members · 1 admin · 0 disabled')
+  const show = screen.getByRole('group', { name: 'Show' })
+  expect(within(show).getAllByRole('button').map((b) => b.textContent)).toEqual(['Everyone 3', 'Admins 1', 'Disabled 0'])
+  expect(within(show).getByRole('button', { name: /Everyone/ })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('status', { name: 'Members shown' })).toHaveTextContent('')
+  expect(screen.queryByText(/3 members/)).not.toBeInTheDocument()
 })
 
 test('Show and search narrow the members in the browser', async () => {
@@ -132,7 +136,7 @@ test('Show and search narrow the members in the browser', async () => {
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search members' }), 'zzz')
   expect(screen.getByText('No members match "zzz"')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Clear search' }))
-  await userEvent.selectOptions(screen.getByLabelText('Show'), 'Admins')
+  await userEvent.click(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: /Admins/ }))
   expect(screen.getByRole('row', { name: /admin@example.com/ })).toBeInTheDocument()
   expect(screen.queryByRole('row', { name: /bob@example.com/ })).not.toBeInTheDocument()
   expect(calls.length).toBe(reads)

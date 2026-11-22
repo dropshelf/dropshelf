@@ -1,4 +1,4 @@
-import { AlertCircle, Check, CircleAlert, Loader2, Minus } from 'lucide-react'
+import { AlertCircle, Check, CircleAlert, Loader2, Minus, Server } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -44,13 +44,13 @@ function useSettled(value: string, ms = 500): string {
 
 export function Field({ id, label, hint, children }: { id: string; label: string; hint?: ReactNode; children: ReactNode }) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-label font-semibold">
+    <div className="grid gap-1.5">
+      <label htmlFor={id} className="text-label font-medium">
         {label}
       </label>
       {children}
       {hint && (
-        <p id={`${id}-hint`} className="text-xs text-muted-foreground">
+        <p id={`${id}-hint`} className="text-xs text-text-muted">
           {hint}
         </p>
       )}
@@ -59,10 +59,10 @@ export function Field({ id, label, hint, children }: { id: string; label: string
 }
 
 function StepIcon({ state }: { state: string }) {
-  if (state === 'pending') return <Loader2 aria-hidden="true" className="size-4 animate-spin text-muted-foreground motion-reduce:animate-none" />
+  if (state === 'pending') return <Loader2 aria-hidden="true" className="size-4 animate-spin text-text-muted motion-reduce:animate-none" />
   if (state === 'ok') return <Check aria-hidden="true" className="size-4 text-success" />
   if (state === 'failed') return <CircleAlert aria-hidden="true" className="size-4 text-warning" />
-  return <Minus aria-hidden="true" className="size-4 text-muted-foreground" />
+  return <Minus aria-hidden="true" className="size-4 text-faint" />
 }
 
 /**
@@ -180,12 +180,13 @@ export default function McpAddPanel() {
     <Dialog
       open
       onOpenChange={(o) => !o && close()}
+      icon={<Server aria-hidden="true" />}
       title="Add MCP server"
       description="Connect a server your company runs. Each member signs in to it themselves, so the server decides what each of them sees."
       size="lg"
       footer={
         <>
-          <Button variant="outline" onClick={close}>
+          <Button variant="secondary" onClick={close}>
             Cancel
           </Button>
           {(unreachable || badProvider) && !byHand ? (
@@ -211,7 +212,7 @@ export default function McpAddPanel() {
         </Field>
 
         {url.trim() !== '' && address === '' && (
-          <p className="-mt-3 text-xs text-muted-foreground" role="status">
+          <p className="-mt-3 text-xs text-text-muted" role="status">
             {/^https?:\/\//i.test(url.trim()) ? 'Finish the address to check the server.' : 'Start the address with https://'}
           </p>
         )}
@@ -220,21 +221,21 @@ export default function McpAddPanel() {
         )}
         {address !== '' && !manual && (
           <section aria-labelledby="mcp-check" className="space-y-1">
-            <h3 id="mcp-check" className="text-label font-semibold text-muted-foreground" role="status">
+            <h3 id="mcp-check" className="text-label font-medium text-text-muted" role="status">
               {checking ? 'Checking the server…' : failedToAsk ? 'The server could not be checked' : 'Server check'}
             </h3>
             {!failedToAsk && (
-              <ul aria-label="Server check" className="divide-y divide-border">
+              <ul aria-label="Server check" className="overflow-hidden rounded-card shadow-[0_0_0_1px_var(--line)]">
                 {STEPS.map((s) => {
                   const st = stateOf(s.id)
                   return (
-                    <li key={s.id} data-step={s.id} data-state={st.state} className="flex items-start gap-3 py-3">
+                    <li key={s.id} data-step={s.id} data-state={st.state} className="flex items-start gap-3 border-t border-line px-3.5 py-2.5 first:border-t-0">
                       <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center">
                         <StepIcon state={st.state} />
                       </span>
                       <span className="min-w-0">
-                        <span className="block text-sm">{s.label}</span>
-                        <span className="block text-xs text-muted-foreground">{st.detail}</span>
+                        <span className="block text-label">{s.label}</span>
+                        <span className="block text-xs text-text-muted empty:hidden">{st.detail}</span>
                       </span>
                     </li>
                   )
@@ -245,13 +246,13 @@ export default function McpAddPanel() {
         )}
 
         {(unreachable || badProvider || failedToAsk) && !manual && (
-          <div role="alert" className="flex gap-3 rounded-card border border-border p-4">
-            <AlertCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-danger" />
-            <div className="space-y-1 text-sm">
+          <div role="alert" className="flex gap-2.5 rounded-card bg-danger-soft px-3.5 py-2.5">
+            <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-danger" />
+            <div className="space-y-1 text-label">
               <p>
                 {failedToAsk ? `The check did not run: ${detailOf(probe.error)}` : unreachable ? 'No MCP server answered at this address. Check it for typos before continuing.' : "The server's sign-in could not be used as it describes it."}
               </p>
-              <p className="text-muted-foreground">{byHand ? 'Fill in how members sign in below.' : 'Select Continue anyway to set the source up by hand.'}</p>
+              <p className="text-text-muted">{byHand ? 'Fill in how members sign in below.' : 'Select Continue anyway to set the source up by hand.'}</p>
             </div>
           </div>
         )}
@@ -261,9 +262,9 @@ export default function McpAddPanel() {
         {byHand && (
           <>
             {manual && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-muted px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-card bg-sunken px-3.5 py-2.5 text-label">
                 <p>You are setting this source up by hand, because the check could not settle it.</p>
-                <Button type="button" variant="outline" size="sm" onClick={() => setManual(false)}>
+                <Button type="button" variant="secondary" size="sm" onClick={() => setManual(false)}>
                   Check the server again
                 </Button>
               </div>
@@ -287,7 +288,7 @@ export default function McpAddPanel() {
         )}
 
         {usable && !byHand && (
-          <div className="space-y-1 rounded-card bg-muted px-4 py-3 text-sm">
+          <div className="space-y-1 rounded-card bg-sunken px-3.5 py-2.5 text-label">
             <p>
               {found?.auth === 'none'
                 ? 'Nobody signs in to this server: drops call it as it is, and every visitor sees the same.'
@@ -300,14 +301,14 @@ export default function McpAddPanel() {
                 None of its {found.tools.offered} tools says that it only reads, so drops can call none of them yet. After adding it, choose its tools.
               </p>
             ) : (
-              <p className="text-muted-foreground">
+              <p className="text-text-muted">
                 Drops may call every tool that says it only reads{found?.tools && found.tools.offered > 0 ? ` (${found.tools.readOnly} of its ${found.tools.offered})` : ''}.
               </p>
             )}
           </div>
         )}
         {failure && (
-          <p role="alert" className="text-sm text-danger">
+          <p role="alert" className="text-label text-danger">
             {failure}
           </p>
         )}

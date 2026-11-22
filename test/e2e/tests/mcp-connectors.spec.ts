@@ -100,7 +100,7 @@ test.describe.serial('MCP sources', () => {
     // An admin who wants a shorter list chooses it, which needs their own connection to read it:
     // connecting comes back to the Tools tab with that choice made.
     await editor.getByRole('radio', { name: 'Chosen tools' }).check()
-    await editor.getByRole('button', { name: 'Connect and load tools' }).click()
+    await editor.getByRole('link', { name: 'Connect and load tools' }).click()
     const token = admin.getByRole('dialog', { name: `Connect to ${source}` })
     await token.getByLabel('Token').fill('demo-admin')
     await token.getByRole('button', { name: 'Connect' }).click()
@@ -185,7 +185,7 @@ test.describe.serial('MCP sources', () => {
       '_dropshelf/queries.yaml': `queries:\n  me: { source: ${source}, tool: whoami }\n`,
     })
     await user.getByTestId('zip-input').setInputFiles({ name: 'site.zip', mimeType: 'application/zip', buffer: zip })
-    const dialog = user.getByRole('dialog', { name: 'Publish a folder' })
+    const dialog = user.getByRole('dialog', { name: 'New drop' })
     await dialog.getByRole('textbox', { name: 'Address' }).fill(dashSlug)
     await expect(dialog.getByText('Available', { exact: true })).toBeVisible()
     await dialog.getByRole('button', { name: 'Publish', exact: true }).click()

@@ -1,4 +1,4 @@
-import { ArrowDownUp, LayoutGrid, List, Search, X } from 'lucide-react'
+import { ArrowUpDown, LayoutGrid, List, Search } from 'lucide-react'
 import { useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useKey } from '../../hooks/useKey'
@@ -11,11 +11,16 @@ import Tooltip from '../ui/Tooltip'
 
 export type Chip = { value: string; label: string; count: number }
 
+// The keyboard hint inside the open search field.
+const kbd = 'inline-grid h-5 min-w-5 place-items-center rounded-sm bg-sunken px-[5px] font-mono text-[11px] leading-none font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line)]'
+
 /**
- * Toolbar sits under the drop zone bar: the filter chips (My drops only), search,
- * the sort menu and the Grid or List choice. Search opens with its button or `/` and closes with
- * its own button or Escape when empty; the sort menu is the only way to sort on phones, where the
- * list has no header.
+ * Toolbar sits under the drop zone bar (design-system.html, Fields: search; dashboard prototype,
+ * the browse bar): the visibility filter on My drops on the left, then search, sort and Grid or
+ * List on the right. Search folds to an icon: a click or `/` opens it, it folds again when it loses
+ * focus empty, and Escape clears it (and folds it once empty). Sort is an icon whose name and
+ * tooltip say the order, pressed while its menu is open and tinted teal while the order is not the
+ * page's default; it is the only way to sort on phones, where the list has no header.
  */
 export default function Toolbar({
   chips,
@@ -45,6 +50,7 @@ export default function Toolbar({
   const id = useId()
   const field = useRef<HTMLInputElement>(null)
   const [open, setOpen] = useState(q !== '')
+  const shown = open || q !== ''
 
   // Opening renders the field before the focus call, which flushSync guarantees from an event handler.
   function openAndFocus() {
@@ -56,40 +62,26 @@ export default function Toolbar({
     openAndFocus()
   })
 
-  function close() {
-    onQ('')
-    setOpen(false)
-  }
-
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 max-sm:flex-col max-sm:items-stretch">
+    <div className="flex flex-wrap items-center justify-between gap-3 max-sm:flex-col max-sm:items-stretch">
       {chips && chips.length > 0 ? (
-        <div role="group" aria-label="Filter by state" className="flex flex-wrap gap-2 max-sm:-mx-4 max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1">
-          {chips.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              aria-pressed={chip === c.value}
-              onClick={() => onChip?.(c.value)}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-input bg-card px-3 text-label font-medium text-foreground hover:bg-subtle focus-ring aria-pressed:border-accent-line aria-pressed:bg-accent-soft aria-pressed:font-semibold aria-pressed:text-brand-strong"
-            >
-              {c.label}
-              <span className="font-mono text-micro font-medium opacity-85">{c.count}</span>
-            </button>
-          ))}
+        <div className="max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1">
+          <Segmented label="Filter by visibility" value={chip ?? 'all'} onChange={(v) => onChip?.(v)} options={chips.map((c) => ({ value: c.value, label: c.label, count: c.count }))} />
         </div>
       ) : (
         <div />
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1.5 max-sm:justify-end">
         <div role="search" className="flex items-center">
-          {!open && (
-            <Button variant="ghost" size="icon" aria-label="Search drops" title="Search · /" onClick={openAndFocus}>
-              <Search aria-hidden="true" />
-            </Button>
+          {!shown && (
+            <Tooltip label={<>Search <kbd className="rounded-sm bg-white/12 px-1 font-mono text-[11px] dark:bg-black/10">/</kbd></>} side="bottom">
+              <Button variant="ghost" size="icon" aria-label="Search drops" onClick={openAndFocus}>
+                <Search aria-hidden="true" />
+              </Button>
+            </Tooltip>
           )}
-          <div className={cn('relative flex items-center', !open && 'hidden')}>
-            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-4 text-muted-foreground" />
+          <div className={cn('relative flex items-center', !shown && 'hidden')}>
+            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-[15px] text-faint" />
             <label htmlFor={`${id}-q`} className="sr-only">
               Search drops
             </label>
@@ -99,9 +91,11 @@ export default function Toolbar({
               type="search"
               value={q}
               onChange={(e) => onQ(e.target.value)}
+              // Leaving the field folds it, unless it holds words, which keep it shown.
+              onBlur={() => setOpen(false)}
               onKeyDown={(e) => {
                 if (e.key === 'Escape') {
-                  if (q === '') setOpen(false)
+                  if (q === '') field.current?.blur()
                   else onQ('')
                   e.stopPropagation()
                 }
@@ -109,42 +103,40 @@ export default function Toolbar({
               placeholder="Search drops"
               autoComplete="off"
               spellCheck={false}
-              className="h-9 w-64 rounded-md border border-input bg-card pr-9 pl-9 text-sm placeholder:text-muted-foreground hover:border-input-hover outline-none focus:border-ring max-sm:w-full"
+              // The field grows from the icon's width as it opens, and not at all with reduced motion.
+              className="h-8 w-60 rounded-md border border-line-field bg-surface pr-11 pl-8 text-label text-text transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] outline-none placeholder:text-faint hover:border-text-muted focus:border-focus focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)] motion-reduce:transition-none starting:w-8 max-sm:w-full [&::-webkit-search-cancel-button]:hidden"
             />
-            <button type="button" aria-label="Close search" onClick={close} className="absolute right-1 grid size-7 place-items-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
-              <X aria-hidden="true" className="size-4" />
-            </button>
+            <kbd aria-hidden="true" className={cn(kbd, 'pointer-events-none absolute right-2')}>
+              Esc
+            </kbd>
           </div>
         </div>
-        {/* Sort is an icon, drawn like the Layout control beside it: the track's border and grey,
-            8px. A sort other than the page's default tints it with the active colours, so a changed
-            order is visible without words (design 1.35.0). */}
         {sort && (
           <Menu.Root>
             <Tooltip label={`Sort: ${sortLabel(sort)}`} side="bottom">
               <Menu.Trigger
                 aria-label={`Sort: ${sortLabel(sort)}`}
                 className={cn(
-                  'grid size-9 shrink-0 cursor-pointer place-items-center rounded-md border focus-ring',
+                  'grid size-8 shrink-0 cursor-pointer place-items-center rounded-md transition-colors duration-[120ms] focus-ring [&_svg]:size-4',
                   // One set or the other: cn joins classes and does not drop the ones a later class overrides.
                   sortActive
-                    ? 'border-accent-line bg-accent-soft text-brand'
-                    : 'bg-muted text-muted-foreground hover:text-foreground aria-expanded:text-foreground',
+                    ? 'bg-accent-soft text-accent-text hover:bg-[color-mix(in_srgb,var(--accent)_18%,transparent)] aria-expanded:bg-[color-mix(in_srgb,var(--accent)_18%,transparent)]'
+                    : 'text-text-muted hover:bg-hover hover:text-text aria-expanded:bg-press aria-expanded:text-text',
                 )}
               >
-                <ArrowDownUp aria-hidden="true" className="size-4" />
+                <ArrowUpDown aria-hidden="true" />
               </Menu.Trigger>
             </Tooltip>
-          <Menu.Content align="start">
-            <Menu.Label>Sort by</Menu.Label>
-            <Menu.RadioGroup value={sort} onValueChange={(v) => onSort?.(v as SortKey)}>
-              {SORTS.map((s) => (
-                <Menu.RadioItem key={s.key} value={s.key}>
-                  {s.label}
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
-          </Menu.Content>
+            <Menu.Content align="end">
+              <Menu.Label>Sort by</Menu.Label>
+              <Menu.RadioGroup value={sort} onValueChange={(v) => onSort?.(v as SortKey)}>
+                {SORTS.map((s) => (
+                  <Menu.RadioItem key={s.key} value={s.key}>
+                    {s.label}
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </Menu.Content>
           </Menu.Root>
         )}
         <Segmented

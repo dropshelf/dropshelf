@@ -15,7 +15,7 @@ const list: Reaction[] = [
 ]
 
 test('the pills: in order, a glyph and a count, yours pressed, each named for what pressing does', () => {
-  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} size="card" />)
+  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} />)
   const group = screen.getByRole('group', { name: 'Reactions' })
   const pills = within(group).getAllByRole('button')
   expect(pills.map((p) => p.textContent)).toEqual(['👍2', '👀1'])
@@ -26,14 +26,14 @@ test('the pills: in order, a glyph and a count, yours pressed, each named for wh
 })
 
 test('hovering a pill says who reacted', async () => {
-  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} size="card" />)
+  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} />)
   await userEvent.hover(screen.getByRole('button', { name: /^👍/ }))
   expect((await screen.findAllByText('You and Ada reacted with 👍')).length).toBeGreaterThan(0)
 })
 
 test('pressing a pill toggles yours', async () => {
   const onToggle = vi.fn()
-  render(<Reactions reactions={list} meId={me.id} onToggle={onToggle} size="card" />)
+  render(<Reactions reactions={list} meId={me.id} onToggle={onToggle} />)
   await userEvent.click(screen.getByRole('button', { name: /^👍/ }))
   expect(onToggle).toHaveBeenLastCalledWith('thumbsup', false)
   await userEvent.click(screen.getByRole('button', { name: /^👀/ }))
@@ -41,7 +41,7 @@ test('pressing a pill toggles yours', async () => {
 })
 
 test('no reactions, no group', () => {
-  render(<Reactions reactions={[]} meId={me.id} onToggle={() => {}} size="reply" />)
+  render(<Reactions reactions={[]} meId={me.id} onToggle={() => {}} />)
   expect(screen.queryByRole('group', { name: 'Reactions' })).not.toBeInTheDocument()
 })
 
@@ -117,7 +117,7 @@ test('the picker is brought into view when it opens', () => {
 
 test('the pop ends once: the pill says so when its animation is over', () => {
   const onPopEnd = vi.fn()
-  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} size="card" pop="eyes" onPopEnd={onPopEnd} />)
+  render(<Reactions reactions={list} meId={me.id} onToggle={() => {}} pop="eyes" onPopEnd={onPopEnd} />)
   // jsdom has no AnimationEvent, so React listens for the prefixed name; send both.
   const pill = screen.getByRole('button', { name: /^👀/ })
   fireEvent.animationEnd(pill)

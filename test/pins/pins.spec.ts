@@ -248,17 +248,17 @@ test('picking returns a short selector and the text, and the click does not reac
   expect(Math.abs(tip.y - (bar.y - f.y))).toBeLessThan(2)
   expect(await frame.evaluate(() => document.body.dataset.clicked)).toBeUndefined()
 
-  // A pick ends picking (design 2026-10-24 section 16): the picked element stays selected, in green
-  // with a draft pin, and the next click reaches the page instead of picking again.
+  // A pick ends picking (design 2026-10-24 section 16): the picked element stays selected, in light
+  // teal with a draft pin that pulses once, and the next click reaches the page instead of picking again.
   const selection = (sel: string) => frame.evaluate((q) => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
     const o = host.shadowRoot!.querySelector('.outline') as HTMLElement
     const d = host.shadowRoot!.querySelector('.draft') as HTMLElement | null
     const r = o.getBoundingClientRect()
     const e = document.querySelector(q)!.getBoundingClientRect()
-    return { shown: getComputedStyle(o).display !== 'none', green: o.classList.contains('sel'), draft: !!d && getComputedStyle(d).display !== 'none', off: Math.abs(r.top - e.top) + Math.abs(r.right - e.right) }
+    return { shown: getComputedStyle(o).display !== 'none', selected: o.classList.contains('sel'), draft: !!d && getComputedStyle(d).display !== 'none', off: Math.abs(r.top - e.top) + Math.abs(r.right - e.right) }
   }, sel)
-  expect(await selection('.bar:nth-of-type(3)')).toEqual({ shown: true, green: true, draft: true, off: 0 })
+  expect(await selection('.bar:nth-of-type(3)')).toEqual({ shown: true, selected: true, draft: true, off: 0 })
   await page.mouse.click(bar.x, bar.y)
   await expect.poll(() => frame.evaluate(() => document.body.dataset.clicked)).toBe('1')
   expect(await page.evaluate(() => window.dash.picked.length)).toBe(1)
@@ -269,12 +269,12 @@ test('picking returns a short selector and the text, and the click does not reac
 
   // od:mode on picks anew, and drops the old selection.
   await page.evaluate(() => window.dash.mode(true))
-  await expect.poll(async () => (await selection('.bar:nth-of-type(3)')).green).toBe(false)
+  await expect.poll(async () => (await selection('.bar:nth-of-type(3)')).selected).toBe(false)
   const legend = await centre(page, frame, '.legend')
   await page.mouse.click(legend.x, legend.y)
   await expect.poll(() => page.evaluate(() => window.dash.picked.length)).toBe(2)
   expect((await page.evaluate(() => window.dash.picked))[1].anchor).toMatchObject({ selector: 'body > main > p', tag: 'p', text: 'Sales and campaign months' })
-  expect(await selection('.legend')).toEqual({ shown: true, green: true, draft: true, off: 0 })
+  expect(await selection('.legend')).toEqual({ shown: true, selected: true, draft: true, off: 0 })
 
   // od:mode off drops the selection.
   await page.evaluate(() => window.dash.mode(false))
@@ -343,7 +343,7 @@ test('a pin on a sticky header stays with the header', async ({ page }) => {
   }
 })
 
-test('focus scrolls to a pin and rings it, and a resolved pin shows a check', async ({ page }) => {
+test('focus scrolls to a pin and rings it, and a resolved pin is grey and keeps its number', async ({ page }) => {
   const frame = await open(page, '/')
   await pins(page, [{ id: 'deep', selector: '#deep', tag: 'p', text: 'Footnote far down the page' }, { id: 'bar', resolved: true, selector: '#chart > div:nth-of-type(3)', tag: 'div', text: 'Mar' }])
   await page.evaluate(() => window.dash.focus('deep'))
@@ -351,9 +351,11 @@ test('focus scrolls to a pin and rings it, and a resolved pin shows a check', as
   const look = await frame.evaluate(() => {
     const host = [...document.documentElement.children].find((c) => c.shadowRoot?.querySelector('.pins'))!
     const pin = (id: string) => host.shadowRoot!.querySelector(`.pin[data-id="${id}"]`)!
-    return { ringed: pin('deep').classList.contains('act'), check: pin('bar').textContent, grey: pin('bar').classList.contains('done') }
+    const draft = getComputedStyle(host.shadowRoot!.querySelector('.draft')!).backgroundColor
+    return { ringed: pin('deep').classList.contains('act'), number: pin('bar').textContent, grey: getComputedStyle(pin('bar')).backgroundColor, draft }
   })
-  expect(look).toEqual({ ringed: true, check: '✓', grey: true })
+  // Grey, never green: green means done. The unsent spot is the lighter teal.
+  expect(look).toEqual({ ringed: true, number: '1', grey: 'rgb(148, 163, 184)', draft: 'rgb(45, 212, 191)' })
 })
 
 test('M and Esc reach the dashboard, and not from a field', async ({ page }) => {

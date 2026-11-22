@@ -1,86 +1,50 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Drop, Instance, User, Version } from '../../api/types'
-import { useDeploy } from '../../hooks/useDeploy'
+import type { Drop, Instance, User } from '../../api/types'
 import { canAdminister, visibilityNote } from '../../lib/roles'
 import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
-import VersionList from '../drop/VersionList'
-import { sectionBox, sectionLabel } from './box'
+import { section, sectionHead, sectionTitle } from './box'
 import DetailsForm from '../drop/DetailsForm'
 import DataSection from './DataSection'
 import DeleteSection from './DeleteSection'
-import OutcomeCard from '../../deploy/OutcomeCard'
-import UploadRow from '../../deploy/UploadRow'
 
 /**
- * Settings is the panel's second tab, on drops the reader can edit, in the design's order: Name and
- * description, which share one Save since they are typed; then Stays online, Who can view and
- * Versions, each acting at once (the API has one call per setting), so there is no Save bar for the
- * panel, a recorded deviation. Then Data, Address and Delete this drop (design system 1.16.0): there
- * is no footer and no second sheet.
+ * Settings is the panel's third tab, on drops the reader can edit (design-system.html, Drop
+ * settings): sections divided by hairlines, each heading carrying its current value at its right so
+ * the controls need no helper line. Details (name, address and description) share one Save since
+ * they are typed; Stays online and Who can view act at once (the API has one call per setting), so
+ * there is no Save bar for the panel. Then Data, and Delete this drop last.
  */
-export default function Settings({ drop, me, instance, versions, onPreview, onDeleted, onRenamed, versionsAsked = false }: { drop: Drop; me: User; instance: Instance; versions: Version[]; onPreview: (v: Version) => void; onDeleted: () => void; onRenamed: (slug: string) => void; versionsAsked?: boolean }) {
-  const deploy = useDeploy()
+export default function Settings({ drop, me, instance, onDeleted, onRenamed }: { drop: Drop; me: User; instance: Instance; onDeleted: () => void; onRenamed: (slug: string) => void }) {
   const administer = canAdminister(drop, me)
-  // This drop's upload, if one is on its way: the row while it is in flight, the outcome card after.
-  const inFlight = deploy.phase.name === 'zipping' || deploy.phase.name === 'uploading' || deploy.phase.name === 'publishing'
-  const next = versions.reduce((n, v) => Math.max(n, v.version), 0) + 1
-  // The versions fold on both sides of the published one. Arriving at them (#versions, V, a draft badge)
-  // opens both folds: the viewer says so (versionsAsked), and focusing their section does too, for a
-  // second V on the same visit.
-  const [versionsOpen, setVersionsOpen] = useState(versionsAsked)
-  // Adjusted during render rather than in an effect.
-  const [asked, setAsked] = useState(versionsAsked)
-  if (asked !== versionsAsked) {
-    setAsked(versionsAsked)
-    if (versionsAsked) setVersionsOpen(true)
-  }
-  const versionsSection = useRef<HTMLElement>(null)
-  useEffect(() => {
-    const el = versionsSection.current
-    if (!el) return
-    const opened = (e: FocusEvent) => e.target === el && setVersionsOpen(true)
-    el.addEventListener('focus', opened)
-    return () => el.removeEventListener('focus', opened)
-  }, [])
   return (
-    <div className="flex min-h-full flex-col">
-      <div className="flex-1 space-y-4 p-4">
-        <section data-section="name" aria-labelledby="name-heading" className="space-y-2">
-          <h3 id="name-heading" className={sectionLabel}>
+    <div className="grid px-4 pt-2 pb-4">
+      <section data-section="name" aria-labelledby="name-heading" className={section}>
+        <div className={sectionHead}>
+          <h3 id="name-heading" className={sectionTitle}>
             Details
           </h3>
-          {/* Name, address and description under one Save; key: another drop starts it afresh. */}
-          <div className={sectionBox}>
-            <DetailsForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
-          </div>
-        </section>
-        <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className="outline-none">
-          {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
-          <Availability key={drop.slug} drop={drop} rules={instance.retention} owner={administer} headingId="keep-heading" />
-        </section>
-        <section data-section="access" tabIndex={-1} aria-labelledby="see-heading" className="space-y-2 outline-none">
-          <h3 id="see-heading" className={sectionLabel}>
+        </div>
+        {/* Name, address and description under one Save; key: another drop starts it afresh. */}
+        <DetailsForm key={drop.slug} drop={drop} instance={instance} onRenamed={onRenamed} />
+      </section>
+      <section data-section="keep" tabIndex={-1} aria-labelledby="keep-heading" className={section}>
+        {/* key: another drop's retention starts the control afresh, a half-picked date included. */}
+        <Availability key={drop.slug} drop={drop} rules={instance.retention} owner={administer} headingId="keep-heading" />
+      </section>
+      <section data-section="access" tabIndex={-1} aria-labelledby="see-heading" className={section}>
+        <div className={sectionHead}>
+          <h3 id="see-heading" className={sectionTitle}>
             Who can view
           </h3>
-          <div className={sectionBox}>
-            {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-sm text-muted-foreground">{visibilityNote[drop.visibility]} Only the owner or an admin changes who can view it.</p>}
-          </div>
-        </section>
-        <section ref={versionsSection} data-section="versions" tabIndex={-1} aria-labelledby="versions-heading" className="space-y-2 outline-none">
-          <VersionList
-            slug={drop.slug}
-            liveUrl={drop.url}
-            revealed={versionsOpen}
-            canManage
-            onPreview={onPreview}
-            onNewVersion={() => deploy.chooseFolder(drop.slug, drop.currentDeploy?.id)}
-            outcome={deploy.current?.slug === drop.slug ? inFlight ? <UploadRow next={next} /> : <OutcomeCard /> : undefined}
-          />
-        </section>
-        <DataSection drop={drop} instance={instance} />
-        {administer && <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} />}
-      </div>
+        </div>
+        {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-xs text-text-muted">{visibilityNote[drop.visibility]} Only the owner or an admin changes who can view it.</p>}
+      </section>
+      <DataSection drop={drop} instance={instance} className={section} />
+      {administer && (
+        <div className={section}>
+          <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} />
+        </div>
+      )}
     </div>
   )
 }

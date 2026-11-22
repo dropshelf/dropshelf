@@ -18,12 +18,14 @@ function serveTokens(items: unknown[]) {
 }
 
 // The dot said "connected" for any sign-in in the last 30 days and "not connected" for an agent on a
-// token, so the button says only Connect; the dialog says what is true.
-test('the button is just Connect, with no path and no status, and opens the dialog', async () => {
+// token, so the button says only Connect agent; the dialog says what is true.
+test('the button is just Connect agent, in iris with the plug, with no status, and opens the dialog', async () => {
   serveTokens([{ id: 't1', name: 'Claude Code', prefix: 'od_', createdAt: '', expiresAt: '', lastUsedAt: null, oauth: { client: 'Claude Code', renewsUntil: '' } }])
   renderApp(<ConnectButton instance={instance} />)
-  const button = screen.getByRole('button', { name: 'Connect' })
-  expect(button).toHaveTextContent(/^Connect$/)
+  const button = screen.getByRole('button', { name: 'Connect agent' })
+  expect(button).toHaveTextContent(/^Connect agent$/)
+  expect(button).toHaveClass('bg-ai-soft', 'text-ai')
+  expect(button.querySelector('svg.lucide-plug')).not.toBeNull()
   await userEvent.click(button)
   expect(await screen.findByRole('dialog', { name: 'Connect your agent' })).toBeInTheDocument()
 })
@@ -46,11 +48,11 @@ test('with MCP servers to connect, the button asks first and says how many wait'
   serveConnections([server('wiki', 'needs_reauth'), server('errors', ''), server('tickets', 'connected')])
   renderApp(<ConnectButton instance={on} />)
   // The list arrives after the first render, and the button that asks takes the plain one's place.
-  const find = () => screen.getByRole('button', { name: 'Connect' })
+  const find = () => screen.getByRole('button', { name: 'Connect agent' })
   await vi.waitFor(() => expect(find()).toHaveAttribute('aria-haspopup', 'menu'))
   // The count lives in the menu: the button itself carries no mark.
   expect(find()).not.toHaveAttribute('data-waiting')
-  expect(find().querySelector('span')).toBeNull()
+  expect(find()).toHaveTextContent(/^Connect agent$/)
   await userEvent.click(find())
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   const servers = await screen.findByRole('menuitem', { name: /MCP servers/ })
@@ -63,7 +65,7 @@ test('with MCP servers to connect, the button asks first and says how many wait'
 test('with every server connected the menu says so', async () => {
   serveConnections([server('tickets', 'connected')])
   renderApp(<ConnectButton instance={on} />)
-  const find = () => screen.getByRole('button', { name: 'Connect' })
+  const find = () => screen.getByRole('button', { name: 'Connect agent' })
   await vi.waitFor(() => expect(find()).toHaveAttribute('aria-haspopup', 'menu'))
   await userEvent.click(find())
   expect(within(await screen.findByRole('menuitem', { name: /MCP servers/ })).getByText('1 connected')).toBeInTheDocument()
@@ -73,13 +75,13 @@ test('with no servers, or connectors off, the button opens the dialog at once an
   serveConnections([])
   const none = renderApp(<ConnectButton instance={on} />)
   await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalled())
-  await userEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Connect agent' }))
   expect(await screen.findByRole('dialog', { name: 'Connect your agent' })).toBeInTheDocument()
   none.unmount()
 
   serveConnections([server('wiki', '')])
   renderApp(<ConnectButton instance={{ ...on, platform: { ...on.platform, connectors: { enabled: false } } }} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Connect' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Connect agent' }))
   expect(await screen.findByRole('dialog', { name: 'Connect your agent' })).toBeInTheDocument()
   expect(vi.mocked(fetch).mock.calls.some((c) => String(c[0]).endsWith('/api/v1/connections'))).toBe(false)
 })

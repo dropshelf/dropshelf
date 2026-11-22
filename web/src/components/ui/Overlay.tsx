@@ -52,7 +52,7 @@ export default function Overlay({
       }}
     >
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-40 bg-slate-900/50 data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:duration-[220ms] motion-reduce:animate-none" />
+        <RD.Overlay className="fixed inset-0 z-40 bg-[#090D14]/[.44] backdrop-blur-[2px] data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:duration-[220ms] motion-reduce:animate-none" />
         <RD.Content
           aria-modal="true"
           // The line under the title describes the window; without one there is nothing to point at.
@@ -74,15 +74,15 @@ export default function Overlay({
             if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
           }}
           className={cn(
-            'fixed z-40 flex flex-col bg-card text-card-foreground outline-none',
-            'inset-0 min-[760px]:inset-x-12 min-[760px]:top-8 min-[760px]:bottom-auto min-[760px]:mx-auto min-[760px]:max-h-[calc(100vh-4rem)] min-[760px]:rounded-lg min-[760px]:border min-[760px]:shadow-lg',
+            'fixed z-40 flex flex-col bg-surface text-text outline-none',
+            'inset-0 min-[760px]:inset-x-12 min-[760px]:top-8 min-[760px]:bottom-auto min-[760px]:mx-auto min-[760px]:max-h-[calc(100vh-4rem)] min-[760px]:rounded-card min-[760px]:shadow-e3',
             'data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:zoom-in-[.985] data-[state=open]:slide-in-from-bottom-2 data-[state=open]:duration-[220ms] data-[state=open]:ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:animate-none',
             widths[width],
           )}
         >
-          <header className="flex min-h-14 shrink-0 items-start gap-3 border-b px-4 py-2.5">
+          <header className="flex min-h-14 shrink-0 items-start gap-3 px-4 py-2.5 shadow-[inset_0_-1px_0_var(--line)]">
             <RD.Close asChild>
-              <button type="button" aria-label="Close" title="Close (Esc)" className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-ring">
+              <button type="button" aria-label="Close" title="Close (Esc)" className="grid size-8 shrink-0 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
                 <X className="size-4" aria-hidden="true" />
               </button>
             </RD.Close>
@@ -95,7 +95,7 @@ export default function Overlay({
             {headerRight && <div className="flex shrink-0 items-center gap-1">{headerRight}</div>}
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-          {footer && <footer className="shrink-0 border-t px-6 py-3">{footer}</footer>}
+          {footer && <footer className="shrink-0 px-6 py-3 shadow-[inset_0_1px_0_var(--line)]">{footer}</footer>}
         </RD.Content>
       </RD.Portal>
     </RD.Root>

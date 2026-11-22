@@ -32,8 +32,8 @@ export default function SignInFrame({
   const host = typeof window === 'undefined' ? '' : window.location.host
   const words = (
     <>
-      <h1 className="text-2xl font-semibold tracking-[-0.01em] text-balance">{title}</h1>
-      <p className="mt-2 text-muted-foreground">{line}</p>
+      <h1 className="text-xl leading-7 font-semibold tracking-[-.015em] text-balance">{title}</h1>
+      <p className="mt-1.5 text-sm text-text-muted">{line}</p>
     </>
   )
   return (
@@ -47,7 +47,7 @@ export default function SignInFrame({
           {foot}
         </FrameColumn>
       </div>
-      {host && <p className="pb-5 font-mono text-xs text-muted-foreground">{host}</p>}
+      {host && <p className="pb-5 font-mono text-xs text-faint">{host}</p>}
     </main>
   )
 }
@@ -77,20 +77,23 @@ export function FrameColumn({ className, children }: { className?: string; child
   )
 }
 
-/** Notice is the one line of news above the action: an icon and a sentence on --accent-soft. */
+/**
+ * Notice is the one line of news above the action (design-system.html, Callouts): an icon and a
+ * sentence on a soft grey fill with no border. Teal is kept for the action below it.
+ */
 export function Notice({ icon, children }: { icon: ReactNode; children: ReactNode }) {
   return (
-    <div role="status" className="mt-6 flex items-start gap-2.5 rounded-card border border-accent-line bg-accent-soft px-3 py-2.5 text-left text-label [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-brand">
+    <div role="status" className="mt-6 flex items-start gap-2.5 rounded-card bg-sunken px-3 py-2.5 text-left text-label [&>svg]:mt-0.5 [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-text-muted">
       {icon}
       <span>{children}</span>
     </div>
   )
 }
 
-/** StatusCircle is the empty state's circle (design-system.md, Empty states): 40px of --accent-soft, the icon in --brand. */
+/** StatusCircle is the empty state's icon tile (design-system.html, Empty states): 40px of --sunken with a hairline, the icon muted. */
 export function StatusCircle({ children }: { children: ReactNode }) {
   return (
-    <span aria-hidden="true" className="grid size-10 place-items-center rounded-full bg-accent-soft text-brand [&>svg]:size-5">
+    <span aria-hidden="true" className="grid size-10 place-items-center rounded-card bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)] [&>svg]:size-[18px]">
       {children}
     </span>
   )

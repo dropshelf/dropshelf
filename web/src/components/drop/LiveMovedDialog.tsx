@@ -43,8 +43,8 @@ export default function LiveMovedDialog({ refusal, onOpenLive, onPublishAnyway, 
       </p>
       <p>{changedLine(refusal)}</p>
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="outline" onClick={onCancel}>Cancel</Button>
-        <Button variant="outline" onClick={onOpenLive}>Open v{refusal.live.version}</Button>
+        <Button variant="secondary" onClick={onCancel}>Cancel</Button>
+        <Button variant="secondary" onClick={onOpenLive}>Open v{refusal.live.version}</Button>
         <Button variant="danger" onClick={onPublishAnyway} loading={publishing}>Publish anyway</Button>
       </div>
     </Dialog>
