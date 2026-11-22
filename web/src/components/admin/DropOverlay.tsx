@@ -121,7 +121,7 @@ export default function DropOverlay({
       </div>
     ) : (
       <div className="flex flex-wrap items-center gap-2 max-[759px]:flex-col max-[759px]:items-stretch">
-        <Button ref={deleteRef} variant="secondary" className="text-danger" onClick={() => setMode('delete')}>
+        <Button ref={deleteRef} variant="danger" onClick={() => setMode('delete')}>
           <Trash2 aria-hidden="true" />
           Delete drop…
         </Button>
@@ -163,7 +163,7 @@ export default function DropOverlay({
             <Fact term="Who can view">
               <WhoCanView visibility={drop.visibility} />
             </Fact>
-            <Fact term="Expires">
+            <Fact term="Stays online">
               <ExpiryMark expiry={expiryOf(drop)} />
               <span className="block text-xs text-text-muted">{keptWords(drop.retention)}</span>
             </Fact>
@@ -207,7 +207,7 @@ export default function DropOverlay({
             </Button>
           )}
         </Section>
-        <Section id={`${ids}-availability`} title="Stays online" help="The expiry is counted from when you save this change.">
+        <Section id={`${ids}-availability`} title="Stays online" help="The days count from when you save this change.">
           {instance.data && (
             <form
               className="grid gap-3"

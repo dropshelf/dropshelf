@@ -185,7 +185,7 @@ export default function MemberOverlay({
             Enable
           </Button>
         ) : (
-          <Button ref={toggleRef} variant="secondary" className="text-danger" onClick={() => setMode('disable')}>
+          <Button ref={toggleRef} variant="danger" onClick={() => setMode('disable')}>
             <UserX aria-hidden="true" />
             Disable…
           </Button>

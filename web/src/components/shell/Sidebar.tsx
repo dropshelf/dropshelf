@@ -37,9 +37,9 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, onTo
         {/* The mark is a plain link home, not a Browse item: Home is the first item below it. */}
         {tip(
           'dropshelf · home',
-          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-md px-1.5 text-text outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]', rail && 'px-[7px]')}>
-            <LogoMark size={26} />
-            <Wordmark className={cn('min-w-0 flex-1 truncate text-[17px] transition-opacity duration-[120ms]', rail && 'sr-only')} />
+          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-md px-1.5 text-text outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]', rail && 'px-1.5')}>
+            <LogoMark size={28} />
+            <Wordmark className={cn('min-w-0 flex-1 truncate text-lg transition-opacity duration-[120ms]', rail && 'sr-only')} />
           </Link>,
         )}
         {/* Expanded, the collapse button sits beside the logo; collapsed, it is the rail's last row. */}
@@ -58,7 +58,7 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, onTo
           aria-label={rail ? 'New drop' : undefined}
           onClick={() => {
             onNavigate?.()
-            deploy.chooseFolder()
+            deploy.newDrop()
           }}
           className={cn(
             'mb-3.5 inline-flex shrink-0 items-center gap-1.5 overflow-hidden rounded-md bg-accent text-label font-medium whitespace-nowrap text-accent-fg shadow-[inset_0_1px_0_rgba(255,255,255,.12),var(--e1)] transition-colors duration-[120ms] hover:bg-accent-hover focus-ring [&_svg]:size-4 [&_svg]:shrink-0',
@@ -116,7 +116,7 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, onTo
 }
 
 function Kbd({ children }: { children: ReactNode }) {
-  return <span className="inline-grid h-4 min-w-4 place-items-center rounded-xs bg-inverse-text/15 px-1 font-mono text-micro">{children}</span>
+  return <span className="inline-grid h-4 min-w-4 place-items-center rounded-sm bg-inverse-text/15 px-1 font-mono text-micro">{children}</span>
 }
 
 /**

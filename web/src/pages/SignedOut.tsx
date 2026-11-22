@@ -19,7 +19,7 @@ import { dropSlugOf, forgetSignOut, readArrival } from '../lib/arrival'
  * same-origin return_to (ValidReturnTo in internal/auth/login.go).
  */
 export default function SignedOut() {
-  useDocumentTitle('Sign in · Dropshelf')
+  useDocumentTitle('Sign in · dropshelf')
   // Read once: the sign-out flag is dropped right after, so a later render must not read it again.
   const [arrival] = useState(readArrival)
   useEffect(() => {
@@ -72,13 +72,13 @@ export default function SignedOut() {
       title={
         slug ? (
           <>
-            Sign in to open <span className="font-mono text-lg font-medium tracking-[-0.02em]">{slug}</span>
+            Sign in to open <span className="font-mono font-medium tracking-[-0.02em]">{slug}</span>
           </>
         ) : (
-          'Sign in to Dropshelf'
+          'Sign in to dropshelf'
         )
       }
-      line={slug ? 'You’ll come straight back to it.' : 'Use your organisation’s account to open and share drops.'}
+      line={slug ? 'You’ll come straight back to it.' : 'Use your organization’s account to open and share drops.'}
       notice={notice}
       action={
         <a
@@ -100,7 +100,7 @@ export default function SignedOut() {
       foot={
         <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-text-muted">
           <ArrowUpRight aria-hidden="true" className="size-3.5 shrink-0" />
-          You’ll continue at your organisation’s sign-in.
+          You’ll continue at your organization’s sign-in.
         </p>
       }
     />

@@ -11,13 +11,13 @@ test('an anonymous visitor is offered sign-in and the API is 401', async ({ page
 })
 
 // Signing in lands on Home for an admin and a plain member alike. Home shows no title or description
-// on screen (design system 1.15.0): the drop zone leads the page, and the heading stays for screen
+// on screen (design system 1.15.0): New drop is in the sidebar, and the heading stays for screen
 // readers, so it is asserted by role rather than by sight.
 test('an admin and a plain member both land on Home, and sign-out works', async ({ page }) => {
   for (const who of ['admin@example.com', 'user@example.com']) {
     await login(page, who)
     await expect(page.getByRole('heading', { level: 1, name: 'Home' })).toBeAttached()
-    await expect(page.getByRole('region', { name: 'New drop' })).toBeVisible()
+    await expect(page.getByRole('complementary', { name: 'Sidebar' }).getByRole('button', { name: 'New drop' })).toBeVisible()
     await logout(page)
   }
 })

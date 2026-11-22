@@ -58,7 +58,7 @@ export default function UsageCard({ usage, instance }: { usage: { drops: Meter; 
   )
   const full = usage.storage.level === 'warning' || usage.storage.level === 'danger'
   return (
-    <div className="mb-2 overflow-hidden rounded-card bg-surface shadow-[0_1px_2px_rgba(11,18,32,.05),0_0_0_1px_var(--line)] dark:bg-sunken dark:shadow-[0_0_0_1px_var(--line)]">
+    <div className="mb-2 overflow-hidden rounded-card bg-surface shadow-[var(--e1),0_0_0_1px_var(--line)] dark:bg-sunken">
       <div id={id} hidden={!open} className="grid gap-2 px-3 pt-3 pb-2.5 shadow-[inset_0_-1px_0_var(--line)]">
         <p className="text-xs font-medium text-faint">Limits</p>
         <ul className="grid gap-[7px] text-xs text-text-muted">

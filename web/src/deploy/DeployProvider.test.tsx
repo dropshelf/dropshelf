@@ -166,7 +166,7 @@ test('a folder picked through the input goes to the dialog, and Publish starts t
   expect(dialog).toHaveTextContent('1 file')
   expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-  expect(start).toHaveBeenCalledWith(expect.objectContaining({ slug: '', retention: '30d', visibility: 'public', publish: true }))
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({ slug: '', retention: 'forever', visibility: 'private', publish: true }))
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 

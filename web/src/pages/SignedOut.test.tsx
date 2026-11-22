@@ -21,10 +21,10 @@ test('a first visit names Dropshelf in one heading, with the mark, the line and 
   render(<SignedOut />)
   const headings = screen.getAllByRole('heading')
   expect(headings).toHaveLength(1)
-  expect(headings[0]).toHaveTextContent('Sign in to Dropshelf')
+  expect(headings[0]).toHaveTextContent('Sign in to dropshelf')
   expect(headings[0].tagName).toBe('H1')
-  expect(screen.getByText('Use your organisation’s account to open and share drops.')).toBeInTheDocument()
-  expect(screen.getByText('You’ll continue at your organisation’s sign-in.')).toBeInTheDocument()
+  expect(screen.getByText('Use your organization’s account to open and share drops.')).toBeInTheDocument()
+  expect(screen.getByText('You’ll continue at your organization’s sign-in.')).toBeInTheDocument()
   expect(document.querySelector('svg.logo')).toHaveAttribute('width', '64')
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   expect(signIn().getAttribute('href')?.startsWith('/auth/login?return_to=')).toBe(true)
@@ -33,10 +33,10 @@ test('a first visit names Dropshelf in one heading, with the mark, the line and 
   expect(screen.getByText(window.location.host)).toBeInTheDocument()
 })
 
-test('the tab reads "Sign in · Dropshelf" while the screen is up, and gets its old name back after', () => {
+test('the tab reads "Sign in · dropshelf" while the screen is up, and gets its old name back after', () => {
   document.title = 'DropShelf'
   const { unmount } = render(<SignedOut />)
-  expect(document.title).toBe('Sign in · Dropshelf')
+  expect(document.title).toBe('Sign in · dropshelf')
   unmount()
   expect(document.title).toBe('DropShelf')
 })
@@ -63,7 +63,7 @@ test('an address that could never be a drop gets the plain screen, not a picture
   for (const path of ['/drops/Not_A_Slug', '/drops/a--b', '/drops/%E0%A4%A', '/yours']) {
     at(path)
     const { unmount } = render(<SignedOut />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in to Dropshelf')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in to dropshelf')
     expect(screen.queryByTestId('sign-in-destination')).not.toBeInTheDocument()
     unmount()
   }
@@ -96,7 +96,7 @@ test('storage that refuses every access still renders the first visit', () => {
   Object.defineProperty(window, 'sessionStorage', refuse)
   try {
     render(<SignedOut />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in to Dropshelf')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in to dropshelf')
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   } finally {
     Object.defineProperty(window, 'localStorage', original)

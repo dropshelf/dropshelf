@@ -104,7 +104,8 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
             </label>
           ))}
         </div>
-        <p className="text-xs text-text-muted">{vis[drop.visibility].note}</p>
+        {/* Restricted needs no line: the people list right below says who can open it. */}
+        {drop.visibility !== 'restricted' && <p className="text-xs text-text-muted">{vis[drop.visibility].note}</p>}
       </fieldset>
       {update.isError && (
         <p role="alert" className="text-label text-danger">

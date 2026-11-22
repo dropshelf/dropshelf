@@ -197,14 +197,14 @@ test('the panel opens on Unread while anything is unread, with the count, and Al
   expect(screen.getByRole('menuitem', { name: /Mona resolved your comment/ })).toBeInTheDocument()
 })
 
-test('with nothing unread the panel opens on All, Mark all as read waits, and Unread says all caught up', async () => {
+test('with nothing unread the panel opens on All, Mark all as read waits, and Unread says Nothing unread', async () => {
   server(items.map((x) => ({ ...x, read: true })), 0)
   mount()
   await userEvent.click(await screen.findByRole('button', { name: 'Notifications' }))
   expect(await screen.findByRole('menuitemradio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByRole('menuitem', { name: 'Mark all as read' })).toHaveAttribute('aria-disabled', 'true')
   await userEvent.click(screen.getByRole('menuitemradio', { name: 'Unread' }))
-  expect(await screen.findByText('You’re all caught up')).toBeInTheDocument()
+  expect(await screen.findByText('Nothing unread')).toBeInTheDocument()
 })
 
 // The kind badge belongs to the picture, so it stays on its lower right corner however tall the line grows.

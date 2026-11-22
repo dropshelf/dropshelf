@@ -4,7 +4,7 @@ import { expect, test, vi } from 'vitest'
 import SelectionBar from './SelectionBar'
 import { renderApp } from '../../test/render'
 
-test('announces the count and offers Extend, Who can see it, Delete and Clear', async () => {
+test('announces the count and offers Extend, Who can view, Delete and Clear', async () => {
   const onExtend = vi.fn()
   const onVisibility = vi.fn()
   const onDelete = vi.fn()
@@ -14,7 +14,7 @@ test('announces the count and offers Extend, Who can see it, Delete and Clear', 
   expect(within(bar).getByRole('status')).toHaveTextContent('3 drops selected')
   await userEvent.click(within(bar).getByRole('button', { name: 'Extend' }))
   expect(onExtend).toHaveBeenCalled()
-  await userEvent.click(within(bar).getByRole('button', { name: 'Who can see it' }))
+  await userEvent.click(within(bar).getByRole('button', { name: 'Who can view' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Restricted' }))
   expect(onVisibility).toHaveBeenCalledWith('restricted')
   await userEvent.click(within(bar).getByRole('button', { name: 'Delete…' }))
@@ -29,10 +29,10 @@ test('one drop is singular, and busy disables the actions', () => {
   expect(screen.getByRole('button', { name: 'Extend' })).toBeDisabled()
 })
 
-test('Who can see it offers Private', async () => {
+test('Who can view offers Private', async () => {
   const onVisibility = vi.fn()
   renderApp(<SelectionBar count={1} onExtend={() => {}} onVisibility={onVisibility} onDelete={() => {}} onClear={() => {}} busy={false} />)
-  await userEvent.click(screen.getByRole('button', { name: 'Who can see it' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Who can view' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Private' }))
   expect(onVisibility).toHaveBeenCalledWith('private')
 })

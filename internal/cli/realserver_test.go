@@ -51,7 +51,7 @@ type realServer struct {
 	HTTP   *http.Client // reaches the listener under any host name
 	st     store.Store
 	tokens map[string]string // a member's personal access token, by email
-	iss    *authtest.Issuer  // the organisation's sign-in, for a test that signs in in a browser
+	iss    *authtest.Issuer  // the organization's sign-in, for a test that signs in in a browser
 }
 
 // realOptions changes the instance's configuration before it starts: small limits make the paths

@@ -209,7 +209,7 @@ func TestRealShareIsWhoCanView(t *testing.T) {
 }
 
 // browser is a person's browser: it keeps cookies, sends the instance's hosts to the real server and
-// every other host (the organisation's sign-in, the CLI's loopback) where it is.
+// every other host (the organization's sign-in, the CLI's loopback) where it is.
 func (s *realServer) browser() *http.Client {
 	jar, err := cookiejar.New(nil)
 	require.NoError(s.t, err)
@@ -234,7 +234,7 @@ func TestRealBrowserSignInApprovesOnTheConsentPage(t *testing.T) {
 	var consent, callback string
 	e := newTEnv(t)
 	e.http = s.HTTP
-	// The person's browser: the instance signs them in through the organisation, shows the consent
+	// The person's browser: the instance signs them in through the organization, shows the consent
 	// page, they approve, and the instance sends the browser back to the CLI's loopback.
 	e.browser = func(u string) error {
 		res, err := br.Get(u)

@@ -777,7 +777,8 @@ describe('comment on page', () => {
     mount()
     const d = await dialog()
     await userEvent.keyboard('p')
-    expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument()
+    // The panel slides out before it leaves the page.
+    await waitFor(() => expect(within(d).queryByRole('textbox', { name: 'Add a comment' })).not.toBeInTheDocument())
     await userEvent.keyboard('m')
     act(() => bridge.picked?.({ anchor: march, at: { left: 10, top: 20 } }))
     const box = await within(d).findByRole('textbox', { name: 'Add a comment' })
@@ -978,14 +979,14 @@ describe('comment on page', () => {
 
 // A draft is its uploader's: on a colleague's drop the uploader gets the draft card and the header pill,
 // and the time card stays the owner's.
-test('the reader\'s own draft on a colleague\'s drop gets the draft card and pill, not the time card', async () => {
+test('the reader\'s own draft on a colleague\'s drop gets the draft card, not the time card, and no pill in the address bar', async () => {
   server({ drops: [{ ...mkDrop('lunch', { owner: bob, role: 'editor', expiresAt: inHours(30), currentDeploy: lunch.currentDeploy }), waitingVersion: { id: 'D4', version: 4 } }, other], versions: [waitingV, liveV] })
   mount()
   const d = await dialog()
   const need = await within(d).findByRole('region', { name: 'Needs you' })
   expect(need).toHaveTextContent('Draft v4')
   expect(need).not.toHaveTextContent('left')
-  expect(within(d.querySelector('header') as HTMLElement).getByRole('button', { name: 'Draft v4. Open versions' })).toBeInTheDocument()
+  expect(within(d.querySelector('header') as HTMLElement).queryByText('Draft v4')).not.toBeInTheDocument()
 })
 
 describe('the toolbar over the website', () => {

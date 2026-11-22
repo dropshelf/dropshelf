@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronsDownUp, CircleCheck, MapPinOff, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronsDownUp, CircleCheck, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
@@ -55,7 +55,7 @@ const replyShows =
   'group-hover/rp:opacity-100 group-hover/rp:pointer-events-auto group-hover/rp:-translate-y-1/2 group-focus-within/rp:opacity-100 group-focus-within/rp:pointer-events-auto group-focus-within/rp:-translate-y-1/2'
 // The pill the bar covers while it shows (hover devices only; on touch they sit side by side).
 const pillHides = 'transition-opacity duration-[120ms] motion-reduce:transition-none group-hover/main:opacity-0 group-focus-within/main:opacity-0 group-data-[highlight=true]/cm:opacity-0 [@media(hover:none)]:opacity-100!'
-const iconButton = 'grid size-6 shrink-0 place-items-center rounded-sm text-text-muted hover:bg-hover hover:text-text focus-ring [&_svg]:size-[15px]'
+const iconButton = 'grid size-7 shrink-0 place-items-center rounded-sm text-text-muted hover:bg-hover hover:text-text focus-ring [&_svg]:size-[15px]'
 // A folded row's Reopen hides until the row is hovered or focused, and always shows on touch.
 const rowHidden = 'opacity-0 transition-opacity duration-[120ms] group-hover/cm:opacity-100 group-focus-within/cm:opacity-100 motion-reduce:transition-none [@media(hover:none)]:opacity-100'
 
@@ -395,7 +395,8 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
         <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(c)}</p>
         {pin?.gone && (
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-muted">
-            <MapPinOff aria-hidden="true" className="size-3.5" />
+            {/* The app's own pin, outlined and faint: the comment was pinned, but its spot is gone. */}
+            <PinGlyph mark="none" className="size-3.5 shrink-0 text-faint" />
             Its spot is no longer on the page.
           </p>
         )}

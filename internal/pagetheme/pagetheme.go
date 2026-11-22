@@ -19,6 +19,7 @@ const Style = `<style>
     --hover: rgba(11,18,32,.045); --press: rgba(11,18,32,.08);
     --accent: #0F766E; --accent-hover: #115E59; --accent-fg: #FFFFFF; --accent-text: #0F766E; --focus: #0D9488;
     --warning: #B45309; --warning-soft: #FEF5E7;
+    --danger: #C2261E; --danger-soft: #FDEEEC;
     --e1: 0 1px 2px rgba(11,18,32,.06);
     --e3: 0 0 0 1px var(--line), 0 16px 40px -12px rgba(11,18,32,.24), 0 4px 12px -4px rgba(11,18,32,.08);
     --logo-tile: #0F766E; --logo-shelf: #FFFFFF; --logo-drop: #BE9BFF;
@@ -32,6 +33,7 @@ const Style = `<style>
       --hover: rgba(255,255,255,.045); --press: rgba(255,255,255,.08);
       --accent: #2DD4BF; --accent-hover: #5EEAD4; --accent-fg: #042420; --accent-text: #5EEAD4; --focus: #5EEAD4;
       --warning: #FBBF6A; --warning-soft: rgba(245,158,11,.13);
+      --danger: #FF9B94; --danger-soft: rgba(239,68,68,.14);
       --e1: 0 1px 2px rgba(0,0,0,.3);
       --e3: 0 0 0 1px var(--line-strong), 0 20px 48px -12px rgba(0,0,0,.7);
       --logo-tile: #2DD4BF; --logo-shelf: #090D14; --logo-drop: #5C2E9D;
@@ -55,9 +57,11 @@ const Style = `<style>
   ul { margin: 0 0 16px; padding-left: 1.1rem; }
   li { margin: 2px 0; }
   .note { background: var(--warning-soft); color: var(--warning); border-radius: 12px; padding: 10px 12px; font-size: 13px; line-height: 20px; margin: 0 0 16px; overflow-wrap: anywhere; }
+  /* A failure is red (design-system.html, rule-status-colour); amber is for what needs attention. */
+  .note.danger { background: var(--danger-soft); color: var(--danger); }
   .muted { color: var(--text-muted); font-size: 13px; line-height: 20px; margin: 0; }
   a { color: var(--accent-text); font-weight: 500; text-underline-offset: 3px; }
-  .actions { display: flex; gap: 8px; margin-top: 20px; }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 12px;
     border: 0; border-radius: 8px; font: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer;

@@ -5,8 +5,12 @@ import type { Check } from '../lib/checks'
 import type { Collection } from '../lib/collect'
 import type { Phase } from './useDeployFlow'
 
-/** Pending is what the deploy dialog shows: the collection, who it is a new version of, and the check that stops it. */
-export type Pending = { collection: Collection; forSlug: string | null; check: Check | null }
+/**
+ * Pending is what the deploy dialog shows: the collection, who it is a new version of, and the check
+ * that stops it. collection is null while New drop is open before a folder is chosen: the dialog asks
+ * for one in place, and what was set in it stays when the folder arrives.
+ */
+export type Pending = { collection: Collection | null; forSlug: string | null; check: Check | null }
 
 /**
  * PutRequest is what the deploy dialog asks for. name and description are undefined when the field
@@ -23,6 +27,8 @@ export type DeployApi = {
   asked: string
   /** base is the live version the page shows for that drop, what a new version is built on. */
   chooseFolder: (forSlug?: string, base?: string) => void
+  /** newDrop opens the New drop dialog before any folder, so its settings can be seen and set first. */
+  newDrop: () => void
   chooseZip: () => void
   offer: (c: Collection, forSlug: string | null, base?: string) => void
   applyRoot: () => void
@@ -48,6 +54,7 @@ const inert: DeployApi = {
   pending: null,
   asked: '',
   chooseFolder: () => {},
+  newDrop: () => {},
   chooseZip: () => {},
   offer: () => {},
   applyRoot: () => {},

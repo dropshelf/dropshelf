@@ -18,7 +18,7 @@ export default function Checkbox({
       <RC.Root
         aria-label={hideLabel ? label : undefined}
         {...rest}
-        className="grid size-4 shrink-0 place-items-center rounded-xs border border-line-field bg-surface hover:border-text-muted focus-ring data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+        className="grid size-4 shrink-0 place-items-center rounded-sm border border-line-field bg-surface hover:border-text-muted focus-ring data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
       >
         <RC.Indicator>{rest.checked === 'indeterminate' ? <Minus className="size-3" aria-hidden="true" /> : <Check className="size-3" aria-hidden="true" />}</RC.Indicator>
       </RC.Root>

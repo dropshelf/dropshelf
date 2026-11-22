@@ -8,7 +8,7 @@ import { visibilityIcon, visibilityWord } from './visibility'
 
 /**
  * SelectionBar sticks to the bottom while rows are selected: the count in a live region, Extend (a
- * month, drops kept forever stay so), Who can see it, Delete… (which asks first), and clear. Escape
+ * month, drops kept forever stay so), Who can view, Delete… (which asks first), and clear. Escape
  * clears too, from the page.
  */
 export default function SelectionBar({
@@ -43,7 +43,7 @@ export default function SelectionBar({
       <Menu.Root>
         <Menu.Trigger disabled={busy} className={action}>
           <Eye aria-hidden="true" />
-          Who can see it
+          Who can view
         </Menu.Trigger>
         <Menu.Content side="top" align="center">
           {choices.map((v) => {

@@ -372,7 +372,7 @@ test('a sign-in from an MCP client is listed apart, renews, and its button signs
   expect(within(row).getByText(`Signed in until ${until}`)).toBeInTheDocument()
 
   await userEvent.click(within(row).getByRole('button', { name: 'Sign out Claude Code' }))
-  expect(await screen.findByText('Claude Code is signed out at once and has to sign in again to use Dropshelf.')).toBeInTheDocument()
+  expect(await screen.findByText('Claude Code is signed out at once and has to sign in again to use dropshelf.')).toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Sign out Claude Code' }))
   expect(await screen.findByText('Claude Code was signed out.')).toBeInTheDocument()
   expect(calls).toContainEqual(expect.objectContaining({ method: 'DELETE', url: expect.stringContaining('/api/v1/tokens/T9') }))

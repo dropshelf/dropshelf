@@ -28,8 +28,7 @@ import { isExpiring } from '../lib/expiry'
 import { formatCount } from '../lib/format'
 import { daysOf } from '../lib/retention'
 import { sortDrops, type SortKey } from '../lib/sort'
-import { usageOf } from '../lib/usage'
-import DropBar from '../deploy/DropBar'
+import FolderOverlay from '../deploy/FolderOverlay'
 import { formatLimit } from '../lib/format'
 import DropHero from '../deploy/DropHero'
 import PendingCard from '../deploy/PendingCard'
@@ -174,7 +173,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       : undefined
 
   useKey('Escape', () => setSelected(new Set()), { enabled: selected.size > 0 })
-  useKey('n', () => deploy.chooseFolder(), { enabled: dropZone })
+  useKey('n', () => deploy.newDrop(), { enabled: dropZone })
 
   function onSort(key: SortKey) {
     setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: false }))
@@ -236,9 +235,6 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
   const pendingState = cur && deploy.phase.name !== 'idle' && !base.some((d) => d.slug === cur.slug) ? deploy.stateOf(cur.slug) : undefined
   const pendingCard = dropZone && cur && pendingState ? <PendingCard slug={cur.slug} state={pendingState} folder={cur.folder} onOpen={deploy.showOutcome} onCancel={deploy.canCancel ? deploy.cancel : undefined} /> : null
 
-  // The bar reads the member's own budget, so it waits for the own listing rather than opening on
-  // an empty one; on Home that listing is the second request.
-  const usage = dropZone && own.data ? usageOf(own.data, me) : null
   const matches = (n: number, words: string) => `${n === 1 ? '1 drop matches' : `${n} drops match`} “${words}”`
   // A search's count is its own listing's total, in the words the server searched for. While the
   // answer is out, the cards on screen are the last search's, so the note says so rather than
@@ -319,11 +315,11 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           }
         />
       ) : page === 'shared' ? (
-        <EmptyState icon={<Share2 />} title="Nothing has been shared with you yet." text="When a colleague invites you to one of their drops, it shows up here." />
+        <EmptyState icon={<Share2 />} title="Nothing shared with you yet" text="When a colleague invites you to a drop, it shows up here." />
       ) : page === 'bookmarks' ? (
-        <EmptyState icon={<Bookmark />} title="You have not bookmarked anything yet." text="Bookmark any drop, yours or a colleague's, and it shows up here. Only you can see your bookmarks." />
+        <EmptyState icon={<Bookmark />} title="No bookmarks yet" text="Bookmark a drop to find it here." />
       ) : (
-        <EmptyState icon={<Users />} title="No drops yet." text="Nobody has dropped anything on this instance yet." />
+        <EmptyState icon={<Users />} title="No drops yet" text="Nobody has dropped anything on this instance yet." />
       )
   } else if (view === 'list') {
     results = (
@@ -365,7 +361,9 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           </>
         )}
       </div>
-      {dropZone && usage && base.length > 0 && <DropBar instance={instance} usage={usage} onChoose={() => deploy.chooseFolder()} onManage={() => setView('list')} />}
+      {/* No drop bar at the top (v2): New drop is in the sidebar, and while a folder is dragged over
+          the page the panel shows where it goes. */}
+      {dropZone && <FolderOverlay limit={formatLimit(instance.limits.maxZipBytes)} />}
       <Toolbar chips={chips} chip={chip} onChip={setChip} q={q} onQ={setQ} sort={sort.key} sortActive={sortActive} onSort={(k) => setSort({ key: k, desc: false })} view={view} onView={setView} />
       {/* The count is said to screen readers only: the sidebar already shows each page's number, so
           the page does not repeat it in a line of its own. A search still announces its matches. */}

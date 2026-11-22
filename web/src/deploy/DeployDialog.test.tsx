@@ -40,7 +40,7 @@ function mount(collection: Collection, over: Partial<Parameters<typeof DeployDia
   return { onPut, onUseRoot, onChooseAnother, dialog: screen.getByRole('dialog', { name: 'New drop' }) }
 }
 
-test('prefills the address from the folder, shows the remembered choices and publishes on Enter', async () => {
+test('prefills the address from the folder, starts Private and Forever, and publishes on Enter', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['My Site/index.html', 'My Site/a.css']))
   const name = within(dialog).getByRole('textbox', { name: 'Address' })
@@ -48,21 +48,21 @@ test('prefills the address from the folder, shows the remembered choices and pub
   expect(dialog).toHaveTextContent('My Site')
   expect(dialog).toHaveTextContent('2 files')
   // Stays online and Who can view are open, as the viewer's tracks, with the end on the heading row.
-  expect(within(dialog).getByRole('radio', { name: keepLabel('30d') })).toBeChecked()
-  expect(within(dialog).getByRole('radio', { name: 'Organization' })).toBeChecked()
-  expect(dialog).toHaveTextContent(/Stays online\s*Until /)
+  // A new drop starts Private and kept Forever, whatever the last one was.
+  expect(within(dialog).getByRole('radio', { name: 'Forever' })).toBeChecked()
+  expect(within(dialog).getByRole('radio', { name: 'Private' })).toBeChecked()
   expect(await within(dialog).findByText('Available')).toBeInTheDocument()
   await userEvent.type(name, '{Enter}')
-  expect(onPut).toHaveBeenCalledWith({ slug: 'my-site', retention: '30d', visibility: 'public', publish: true })
+  expect(onPut).toHaveBeenCalledWith({ slug: 'my-site', retention: 'forever', visibility: 'private', publish: true })
 })
 
-test('Stays online and Who can view are chosen in place and remembered', async () => {
+test('Stays online and Who can view are chosen in place, and the next drop starts Private and Forever again', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['dist/index.html']))
   await userEvent.click(within(dialog).getByRole('radio', { name: keepLabel('7d') }))
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
-  expect(localStorage.getItem('od.deploy.retention')).toBe('"7d"')
-  expect(localStorage.getItem('od.deploy.visibility')).toBe('"restricted"')
+  expect(within(dialog).getByRole('radio', { name: keepLabel('7d') })).toBeChecked()
+  expect(dialog).toHaveTextContent(/Stays online\s*Until /)
   await within(dialog).findByText('Available')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: '7d', visibility: 'restricted', publish: true })
@@ -74,7 +74,7 @@ test('Publish as draft sends the same choices as a draft', async () => {
   const { onPut, dialog } = mount(folder(['dist/index.html']))
   await within(dialog).findByText('Available')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish as draft' }))
-  expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: '30d', visibility: 'public', publish: false })
+  expect(onPut).toHaveBeenCalledWith({ slug: 'dist', retention: 'forever', visibility: 'private', publish: false })
 })
 
 test('Custom stays chosen and sends the days to the picked date', async () => {
@@ -114,7 +114,7 @@ test('an empty address is fine: the server picks one', async () => {
   expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('')
   expect(dialog).toHaveTextContent('Empty picks an address for you.')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-  expect(onPut).toHaveBeenCalledWith({ slug: '', retention: '30d', visibility: 'public', publish: true })
+  expect(onPut).toHaveBeenCalledWith({ slug: '', retention: 'forever', visibility: 'private', publish: true })
 })
 
 const page = '<html><head><title>Lunch vote</title><meta name="description" content="Where we eat"></head></html>'
@@ -177,9 +177,8 @@ test('an untouched empty name on a folder without a title is not sent', async ()
 test('Who can view offers Private, and put carries it', async () => {
   serveSlug({ available: true })
   const { onPut, dialog } = mount(folder(['dist/index.html']))
-  await userEvent.click(within(dialog).getByRole('radio', { name: 'Private' }))
+  expect(within(dialog).getByRole('radio', { name: 'Private' })).toBeChecked()
   expect(dialog).toHaveTextContent('Only you and admins can open it.')
-  expect(localStorage.getItem('od.deploy.visibility')).toBe('"private"')
   await within(dialog).findByText('Available')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'private' }))
@@ -263,6 +262,7 @@ test('the folder row offers Change, and Organization says who can open it', asyn
   await userEvent.click(within(dialog).getByRole('button', { name: 'Change' }))
   expect(onChooseAnother).toHaveBeenCalled()
   expect(dialog).toHaveTextContent(`.${instance.baseDomain}`)
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Organization' }))
   expect(dialog).toHaveTextContent('Every member can open it.')
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
   expect(dialog).not.toHaveTextContent('Every member can open it.')
@@ -279,4 +279,25 @@ test('Backspace in the empty people field takes the last chip back out', async (
   expect(within(chips).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Remove ola@example.com', 'Remove kari@example.com'])
   await userEvent.type(field, '{Backspace}')
   expect(within(chips).queryByRole('button', { name: 'Remove kari@example.com' })).not.toBeInTheDocument()
+})
+
+// New drop can open before its folder (the sidebar's New drop): the dialog asks for one in place, Publish
+// waits for it, and what was set stays when the folder arrives, the address filling from its name.
+test('opened with no folder, it asks for one in place and keeps what was set when it arrives', async () => {
+  serveSlug({ available: true })
+  const onChooseAnother = vi.fn()
+  const onChooseZip = vi.fn()
+  const props = { instance, onPut: vi.fn(), onDiscard: () => {}, onUseRoot: () => {}, onChooseAnother, onChooseZip }
+  const view = renderApp(<DeployDialog pending={{ collection: null, forSlug: null, check: null }} {...props} />)
+  const dialog = screen.getByRole('dialog', { name: 'New drop' })
+  expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Choose a folder' }))
+  expect(onChooseAnother).toHaveBeenCalled()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'a .zip' }))
+  expect(onChooseZip).toHaveBeenCalled()
+  await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
+  const c = folder(['site/index.html'])
+  view.rerender(<DeployDialog pending={{ collection: c, forSlug: null, check: null }} {...props} />)
+  expect(within(dialog).getByRole('textbox', { name: 'Address' })).toHaveValue('site')
+  expect(within(dialog).getByRole('radio', { name: 'Restricted' })).toBeChecked()
 })

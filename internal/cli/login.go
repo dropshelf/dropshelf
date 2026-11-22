@@ -249,7 +249,7 @@ func (a *app) whoami(args []string) error {
 func callbackPage(err error) string {
 	title, body := "Back to the terminal", `<p class="muted">You can close this tab; the terminal finishes signing in.</p>`
 	if err != nil {
-		title, body = "Sign-in stopped", `<p class="note">`+html.EscapeString(err.Error())+`</p>`
+		title, body = "Sign-in stopped", `<p class="note danger">`+html.EscapeString(err.Error())+`</p>`
 	}
 	return `<!doctype html>
 <html lang="en">

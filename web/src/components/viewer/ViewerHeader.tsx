@@ -1,7 +1,6 @@
 import { Copy, ExternalLink, PanelRightClose, PanelRightOpen, RotateCw, X } from 'lucide-react'
-import type { Drop, User, Version } from '../../api/types'
+import type { Drop, User } from '../../api/types'
 import { timeBadge } from '../../lib/expiry'
-import { waitingVersion } from '../../lib/versions'
 import { cn } from '../ui/cn'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
@@ -16,7 +15,8 @@ const barTool = 'grid size-7 shrink-0 place-items-center rounded-md text-text-mu
 /**
  * ViewerHeader is the viewer's 56px top row (design-system.html, Viewer header and panel), in two
  * parts that sit over the two columns below. Over the website: Close, then one address bar that
- * holds who can view, the address the stage shows in mono, a status when something needs attention,
+ * holds who can view, the address the stage shows in mono, a status when something needs attention
+ * (Not published, or the owner's days left; a draft is left to the panel),
  * Reload and Copy address. Over the panel, at its right: Open website (the one filled button) and the
  * panel toggle. The device widths are in the toolbar over the website. No previous and next
  * buttons: the arrow keys move between drops.
@@ -28,7 +28,6 @@ const barTool = 'grid size-7 shrink-0 place-items-center rounded-md text-text-mu
 export default function ViewerHeader({
   drop,
   me,
-  versions,
   url,
   edit,
   canReload,
@@ -41,7 +40,6 @@ export default function ViewerHeader({
 }: {
   drop: Drop
   me: User
-  versions: Version[]
   /** url is the address the stage shows: the drop's, a page of it, or a version's preview. */
   url: string
   /** edit says whether the reader has Settings, where Who can view is changed. */
@@ -55,17 +53,14 @@ export default function ViewerHeader({
   onGo: (w: OpenWhere) => void
 }) {
   const mine = drop.owner.id === me.id
-  // The server names only the reader's own draft as waiting, so its uploader sees the status on anyone's drop.
-  const waiting = waitingVersion(drop, versions)
+  // A draft is not shown here: the panel's Needs you card and the Versions tab carry it.
   const time = mine ? timeBadge(drop) : null
   const status: { text: string; tone: 'neutral' | 'warning' | 'danger'; to: OpenWhere } | null =
     drop.currentDeploy === null && edit
       ? { text: 'Not published', tone: 'warning', to: 'versions' }
-      : waiting
-        ? { text: `Draft v${waiting.version}`, tone: 'neutral', to: 'versions' }
-        : time
-          ? { text: time.text, tone: time.tone, to: 'keep' }
-          : null
+      : time
+        ? { text: time.text, tone: time.tone, to: 'keep' }
+        : null
   const shown = url.replace(/^https?:\/\//, '')
   // The drop's name in bold when the address starts with it, the rest greyed.
   const named = shown.startsWith(`${drop.slug}.`)
@@ -124,7 +119,14 @@ export default function ViewerHeader({
         </div>
       </div>
       {/* Over the panel, as wide as it is while it shows, so the tools sit above it. */}
-      <div className={cn('flex shrink-0 items-center justify-end gap-1.5 pr-2.5 pl-3', panel && 'min-[760px]:w-[320px] min-[900px]:w-[380px]')}>
+      {/* It moves with the panel: the same width change, 320ms on the v2 easing, as the stage's device
+          widths. Hidden, it is as wide as its two buttons. */}
+      <div
+        className={cn(
+          'flex shrink-0 items-center justify-end gap-1.5 overflow-hidden pr-2.5 pl-3 whitespace-nowrap transition-[width] duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none',
+          panel ? 'min-[760px]:w-[320px] min-[900px]:w-[380px]' : 'min-[760px]:w-[190px]',
+        )}
+      >
         <a href={drop.url} target="_blank" rel="noopener noreferrer" className={cn(buttonClass({ variant: 'primary' }), 'max-[559px]:w-8 max-[559px]:px-0')}>
           <ExternalLink aria-hidden="true" />
           <span className="max-[559px]:sr-only">Open website</span>

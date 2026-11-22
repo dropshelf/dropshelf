@@ -295,7 +295,7 @@ export default function Comments({ drop, me, focusBox = false, highlight, highli
                         boxPin.onClear()
                         box.current?.focus()
                       }}
-                      className="grid size-[18px] shrink-0 place-items-center rounded-xs hover:bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] focus-ring"
+                      className="grid size-[18px] shrink-0 place-items-center rounded-sm hover:bg-[color-mix(in_srgb,var(--accent)_15%,transparent)] focus-ring"
                     >
                       <X aria-hidden="true" className="size-3" />
                     </button>

@@ -1,4 +1,4 @@
-import { Bookmark, Heart } from 'lucide-react'
+import { Bookmark, Heart, MessageCircle } from 'lucide-react'
 import type { ReactElement } from 'react'
 import { detailOf } from '../../api/client'
 import { useSetBookmark, useSetLike } from '../../api/queries'
@@ -84,7 +84,12 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           aria-label={`${s.bookmarkedByMe ? 'Bookmarked' : 'Bookmark'} ${drop.slug}`}
           disabled={mark.isPending}
           onClick={() => mark.mutate(!s.bookmarkedByMe, { onError: refused })}
-          className={cn(cls, variant === 'pill' && 'w-7 justify-center px-0!')}
+          className={cn(
+            cls,
+            variant === 'pill' && 'w-7 justify-center px-0!',
+            // On a card the bookmark waits for hover or focus, unless it is set; always shown on touch (rule-quiet).
+            variant === 'card' && !s.bookmarkedByMe && 'opacity-0 transition-opacity duration-[120ms] group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+          )}
         >
           <Bookmark aria-hidden="true" />
         </button>,
@@ -98,10 +103,7 @@ function tipped(variant: 'card' | 'pill', label: string, button: ReactElement) {
   return variant === 'pill' ? <Tooltip label={label}>{button}</Tooltip> : button
 }
 
+// Open comments use lucide's message-circle (design-system.html, Icons).
 function CommentIcon() {
-  return (
-    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="size-3.5 shrink-0">
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-    </svg>
-  )
+  return <MessageCircle aria-hidden="true" className="size-3.5 shrink-0" />
 }

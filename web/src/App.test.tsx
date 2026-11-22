@@ -73,7 +73,7 @@ test('a 503 says the sign-in could not be checked and offers a retry, never the 
   vi.stubGlobal('fetch', fakeFetch({ '/api/v1/me': onceThen(problem(503, 'Service unavailable', 'The store could not be reached. Try again in a moment.'), json(arman)), '/api/v1/instance': json(instance) }))
   renderApp(<App />)
   const alert = await screen.findByRole('alert')
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Dropshelf can’t check your sign-in')
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('dropshelf can’t check your sign-in')
   expect(alert).toHaveTextContent('You’re still signed in. The server didn’t answer, so try again in a moment.')
   expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }))
@@ -86,7 +86,7 @@ test('no answer at all asks the reader to check their connection, without the fe
   }))
   renderApp(<App />)
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('Dropshelf didn’t answer')
+  expect(alert).toHaveTextContent('dropshelf didn’t answer')
   expect(alert).toHaveTextContent('Check your connection, then try again.')
   expect(alert).not.toHaveTextContent('Failed to fetch')
   expect(screen.queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument()
@@ -208,7 +208,7 @@ test('a failed instance answer reports the reason and retries, instead of a shel
   }))
   renderApp(<App />)
   const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('Dropshelf can’t load its settings')
+  expect(alert).toHaveTextContent('dropshelf can’t load its settings')
   expect(alert).toHaveTextContent('The server didn’t answer, so try again in a moment.')
   expect(screen.queryByText('Arman')).not.toBeInTheDocument()
   // A 503 is the server failing to answer, so it must not offer the sign-in screen from either query.
@@ -313,7 +313,7 @@ test('an admin address reads to a member exactly like an address that is not the
     expect(screen.getByText(route)).toBeInTheDocument()
     page.unmount()
   }
-  expect(typo).toMatchObject({ heading: 'Page not found', crumbs: ['Not found'], title: 'Not found · Dropshelf', actions: ['Go to Home'] })
+  expect(typo).toMatchObject({ heading: 'Page not found', crumbs: ['Not found'], title: 'Not found · dropshelf', actions: ['Go to Home'] })
 })
 
 test('the breadcrumb names Admin for an admin on an admin screen, and Not found under /admin otherwise', async () => {
@@ -336,7 +336,7 @@ test('Not found echoes the address, offers Go back only within Dropshelf, and gi
   expect(screen.getByText(/Address:/).parentElement).toHaveTextContent(/\/setings\?x=1$/)
   // A direct load: Back would leave Dropshelf, so it is not offered.
   expect(screen.queryByRole('button', { name: 'Go back' })).not.toBeInTheDocument()
-  expect(document.title).toBe('Not found · Dropshelf')
+  expect(document.title).toBe('Not found · dropshelf')
   await userEvent.click(screen.getByRole('link', { name: 'Go to Home' }))
   expect(await screen.findByRole('heading', { level: 1, name: 'Home' })).toBeInTheDocument()
   expect(document.title).toBe('Dropshelf')

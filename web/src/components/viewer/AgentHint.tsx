@@ -58,7 +58,7 @@ export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
         </div>
       )}
       <Tooltip label="Dismiss">
-        <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-6 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
+        <button type="button" aria-label="Dismiss" onClick={() => setDismissed(state)} className="grid size-7 place-items-center rounded-md text-text-muted hover:bg-hover hover:text-text focus-ring">
           <X aria-hidden="true" className="size-3.5" />
         </button>
       </Tooltip>

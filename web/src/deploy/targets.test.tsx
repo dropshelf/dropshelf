@@ -90,7 +90,7 @@ test('dropping on my row in the list does the same', async () => {
   await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ redeploySlug: 'lunch', publish: false })))
 })
 
-test('V on a focused card of mine opens the folder picker for it, and N opens it for a new drop', async () => {
+test('V on a focused card of mine opens the folder picker for it, and N opens New drop', async () => {
   serve()
   flow({ name: 'idle' })
   const mine = await mount()
@@ -103,7 +103,9 @@ test('V on a focused card of mine opens the folder picker for it, and N opens it
   within(theirsCard).getByRole('link', { name: 'report.drop.example.com' }).focus()
   await userEvent.keyboard('v')
   expect(click).toHaveBeenCalledTimes(1)
+  // N opens New drop with no folder yet: the dialog asks for one in place, so the picker waits.
   document.body.focus()
   await userEvent.keyboard('n')
-  expect(click).toHaveBeenCalledTimes(2)
+  expect(click).toHaveBeenCalledTimes(1)
+  expect(await screen.findByRole('dialog', { name: 'New drop' })).toBeInTheDocument()
 })

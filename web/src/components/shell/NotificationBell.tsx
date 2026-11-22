@@ -1,5 +1,5 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
-import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageSquare, RotateCcw } from 'lucide-react'
+import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageCircle, RotateCcw } from 'lucide-react'
 import { createElement, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -46,7 +46,7 @@ function sentence(n: Notification): { who: string; rest: string; drop: string; a
   }
 }
 
-const icons: Record<string, typeof Database> = { comment: MessageSquare, reply: MessageSquare, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban }
+const icons: Record<string, typeof Database> = { comment: MessageCircle, reply: MessageCircle, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban }
 
 /**
  * whereTo is where a line opens: a comment's thread in the viewer; a decided or blocked query in the
@@ -138,14 +138,14 @@ function Line({ n, onOpen }: { n: Notification; onOpen: () => void }) {
 }
 
 /** Empty is the panel with nothing to list: a bell tile and the sentence (design-system.html, Empty states). */
-function Empty({ title, text }: { title?: string; text: string }) {
+function Empty({ title, text }: { title?: string; text?: string }) {
   return (
     <div className="grid place-items-center gap-1.5 px-6 py-8 text-center">
       <span aria-hidden="true" className="mb-2 grid size-10 place-items-center rounded-card bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
         <Bell className="size-[18px]" />
       </span>
       {title && <p className="text-label font-semibold">{title}</p>}
-      <p className="max-w-72 text-label text-text-muted">{text}</p>
+      {text && <p className="max-w-72 text-label text-text-muted">{text}</p>}
     </div>
   )
 }
@@ -198,7 +198,7 @@ export default function NotificationBell() {
   else if (list.isError) body = <p role="alert" className="px-4 py-3 text-label text-danger">Notifications could not be loaded. {detailOf(list.error)}</p>
   else if (items.length === 0)
     body = <Empty text={me.data?.admin ? 'Nothing new. Comments on your drops, replies to yours and queries waiting for approval show up here.' : 'Nothing new. Comments on your drops and replies to yours show up here.'} />
-  else if (shown.length === 0) body = <Empty title="You’re all caught up" text="Nothing unread." />
+  else if (shown.length === 0) body = <Empty title="Nothing unread" />
   else if (filter === 'unread') body = <div className="px-1.5 pb-1.5">{shown.map((n) => <Line key={n.id} n={n} onOpen={opened(n)} />)}</div>
   else {
     const earlier = items.filter((n) => n.read)

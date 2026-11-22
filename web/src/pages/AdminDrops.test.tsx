@@ -116,6 +116,9 @@ function render(route = '/admin/drops') {
 }
 
 const lunchRow = () => screen.findByRole('row', { name: /lunch/ })
+// What an action did is a toast. While a window is open the page behind it, the toast's region with
+// it, is hidden from assistive technology, so the region is looked up with hidden.
+const toasted = (text: string | RegExp) => waitFor(() => expect(screen.getByRole('region', { name: 'Notifications', hidden: true })).toHaveTextContent(text))
 async function openLunch() {
   await userEvent.click(within(await lunchRow()).getByRole('button', { name: 'lunch' }))
   return screen.findByRole('dialog', { name: 'lunch' })
@@ -136,7 +139,7 @@ test('lists every drop in the system\'s words and sends the filters in the confi
   expect(within(row).queryByRole('button', { name: /Transfer|Delete/ })).not.toBeInTheDocument()
   expect(lists[0]).toBe('/api/v1/admin/drops')
 
-  await userEvent.selectOptions(screen.getByLabelText('Expiring'), 'Within 7 days')
+  await userEvent.selectOptions(screen.getByLabelText('Goes offline'), 'Within 7 days')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d'))
   await userEvent.selectOptions(screen.getByLabelText('Size'), '100 MB or more')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d&larger=100MB'))
@@ -181,7 +184,7 @@ test('the drop overlay transfers to the address of the new owner, inside the win
   expect(field).toHaveValue('carol@example.com')
   await userEvent.click(within(overlay).getByRole('button', { name: 'Transfer' }))
   await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/drops/lunch/transfer', body: { email: 'carol@example.com' } }]))
-  expect(await within(overlay).findByText('lunch now belongs to carol@example.com.')).toBeInTheDocument()
+  await toasted('lunch now belongs to carol@example.com.')
   expect(within(overlay).getByRole('button', { name: 'Transfer…' })).toHaveFocus()
 })
 
@@ -194,7 +197,7 @@ test('online availability saves only after a change, from the overlay', async ()
   await userEvent.click(within(overlay).getByRole('radio', { name: 'Forever' }))
   await userEvent.click(save)
   await waitFor(() => expect(patches).toEqual([{ slug: 'lunch', body: { retention: 'forever' } }]))
-  expect(await within(overlay).findByText('lunch is now kept forever.')).toBeInTheDocument()
+  await toasted('lunch is now kept forever.')
 })
 
 test('delete asks in the foot, shows a refusal there, and Escape puts the question away', async () => {

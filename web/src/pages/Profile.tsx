@@ -43,7 +43,7 @@ const NO_SELECTION = new Set<string>()
 // The round button on the photo (design-system.html, Profile: .prof .ph), 30px on --raised at --e2 to
 // the eye and 44px to a finger: on a touch screen an invisible ring widens it.
 const photoButton =
-  "absolute -right-0.5 -bottom-0.5 grid size-[30px] place-items-center rounded-full bg-raised text-text shadow-[var(--e2),0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:bg-hover focus-ring disabled:opacity-60 data-[state=open]:bg-press [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
+  "absolute -right-0.5 -bottom-0.5 grid size-[30px] place-items-center rounded-full bg-raised text-text shadow-[var(--e2),0_0_0_1px_var(--line)] transition-colors duration-[120ms] hover:bg-sunken focus-ring disabled:opacity-60 data-[state=open]:bg-sunken [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:-inset-1.5 [@media(pointer:coarse)]:after:rounded-full [@media(pointer:coarse)]:after:content-['']"
 
 /**
  * Profile is one member's page (design/components/profile.md): the person at full scale, with their
@@ -300,7 +300,7 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
         )}
       </div>
       <div className={cn('min-w-0 delay-50', rise)}>
-        <h1 id={nameId} tabIndex={-1} className="mt-1 text-[28px] leading-[34px] font-semibold tracking-[-.022em] break-words outline-none max-sm:text-2xl max-sm:leading-8">
+        <h1 id={nameId} tabIndex={-1} className="mt-1 text-[28px] leading-[34px] font-semibold tracking-[-.022em] break-words outline-none max-sm:text-xl max-sm:leading-7">
           {u.name || u.email}
         </h1>
         <ul className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-label text-text-muted">

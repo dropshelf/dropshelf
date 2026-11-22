@@ -10,7 +10,7 @@ const variants = {
   secondary: `bg-surface text-text shadow-[inset_0_0_0_1px_var(--line-strong),var(--e1)] hover:bg-hover active:bg-press ${disabled}`,
   outline: `bg-surface text-text shadow-[inset_0_0_0_1px_var(--line-strong),var(--e1)] hover:bg-hover active:bg-press ${disabled}`,
   ghost: 'bg-transparent text-text-muted hover:bg-hover hover:text-text active:bg-press disabled:text-faint disabled:hover:bg-transparent',
-  danger: `bg-danger-soft text-danger hover:bg-danger hover:text-white active:bg-danger dark:hover:text-[#1B0705] ${disabled}`,
+  danger: `bg-danger-soft text-danger hover:bg-danger hover:text-danger-fg active:bg-danger ${disabled}`,
   ai: `bg-ai-soft text-ai hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ai)_40%,transparent)] ${disabled}`,
 }
 

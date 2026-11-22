@@ -104,7 +104,7 @@ export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDelet
               Keep it
             </Button>
             {/* Filled once it is ready: the one irreversible action here. */}
-            <Button type="submit" variant="danger" disabled={!matches} loading={del.isPending} className="enabled:bg-danger enabled:text-white dark:enabled:text-[#1B0705]">
+            <Button type="submit" variant="danger" disabled={!matches} loading={del.isPending} className="enabled:bg-danger enabled:text-danger-fg">
               Delete forever
             </Button>
           </div>

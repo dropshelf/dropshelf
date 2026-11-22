@@ -610,7 +610,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.iss.Claims["email_verified"] = false
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "Your address isn’t verified at your organisation’s sign-in.")
+		require.Contains(t, rr.Body.String(), "Your address isn’t verified at your organization’s sign-in.")
 		noSession(t, rr)
 	})
 	t.Run("domain not allowed", func(t *testing.T) {
@@ -634,7 +634,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		require.NotNil(t, disabled.DisabledAt, "the account really is disabled going into the login below")
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "Your account has been turned off. Ask a Dropshelf admin to turn it back on.")
+		require.Contains(t, rr.Body.String(), "Your account has been turned off. Ask a dropshelf admin to turn it back on.")
 		noSession(t, rr)
 	})
 	t.Run("provider denied", func(t *testing.T) {
@@ -642,7 +642,7 @@ func TestLoginDeniedPages(t *testing.T) {
 		f.iss.Deny = true
 		rr := f.completeBrowserLogin(t, "")
 		require.Equal(t, http.StatusForbidden, rr.Code)
-		require.Contains(t, rr.Body.String(), "Your organisation’s sign-in said no.", "the refusal is named, not a generic failure")
+		require.Contains(t, rr.Body.String(), "Your organization’s sign-in said no.", "the refusal is named, not a generic failure")
 		noSession(t, rr)
 	})
 	t.Run("missing state cookie", func(t *testing.T) {
@@ -787,7 +787,7 @@ func TestRenderDeniedCommitsAWholePageOrReportsWhyNot(t *testing.T) {
 		require.Equal(t, "no-store", rr.Header().Get("Cache-Control"))
 		require.Equal(t, "nosniff", rr.Header().Get("X-Content-Type-Options"))
 		require.Contains(t, rr.Body.String(), "Your account has been disabled.")
-		require.Contains(t, rr.Body.String(), `<h1>Sign in to Dropshelf</h1>`, "one heading, the screen's own")
+		require.Contains(t, rr.Body.String(), `<h1>Sign in to dropshelf</h1>`, "one heading, the screen's own")
 		require.Contains(t, rr.Body.String(), `href="https://drop.example.com/auth/login"`, "Sign in again starts a new sign-in on the same server")
 		require.Contains(t, rr.Body.String(), `<p class="host">drop.example.com</p>`, "the instance's address at the foot")
 		require.Contains(t, rr.Body.String(), "prefers-color-scheme: dark", "the page has a dark theme of its own")

@@ -95,7 +95,9 @@ function render() {
 }
 
 const bobRow = () => screen.findByRole('row', { name: /bob@example.com/ })
-const notice = () => screen.getAllByRole('status').find((s) => s.textContent && /disabled|enabled|Moved/.test(s.textContent))
+// What an action did is a toast. While a window is open the page behind it, the toast's region with
+// it, is hidden from assistive technology, so the region is looked up with hidden.
+const toasted = (text: string | RegExp) => waitFor(() => expect(screen.getByRole('region', { name: 'Notifications', hidden: true })).toHaveTextContent(text))
 
 async function openBob() {
   await userEvent.click(within(await bobRow()).getByRole('button', { name: 'Bob' }))
@@ -109,7 +111,8 @@ test('lists members with what they hold, and the counts on Show rather than on a
   expect(within(row).getByText('3')).toBeInTheDocument()
   // Decimal, as every other size on the dashboard is, and never "0 B" for an empty account.
   expect(within(row).getByText('1.5 kB')).toBeInTheDocument()
-  expect(within(row).getByText('Active')).toBeInTheDocument()
+  // An active member's state is the usual case and shows nothing; only Disabled is said.
+  expect(within(row).queryByText('Disabled')).not.toBeInTheDocument()
   expect(within(row).getByText('Member')).toBeInTheDocument()
   expect(within(await screen.findByRole('row', { name: /carol@example.com/ })).getByText('0 MB')).toBeInTheDocument()
   const own = await screen.findByRole('row', { name: /admin@example.com/ })
@@ -158,16 +161,16 @@ test('the member overlay disables after asking in its foot, and re-enables witho
   await userEvent.click(within(overlay).getByRole('button', { name: 'Disable…' }))
   await userEvent.click(within(overlay).getByRole('button', { name: 'Disable bob@example.com' }))
   await waitFor(() => expect(patches[0]).toEqual({ id: 'BOB', body: { disabled: true } }))
-  expect(await within(overlay).findByText(/bob@example.com is disabled\. Their drops stay up/)).toBeInTheDocument()
+  await toasted(/bob@example.com is disabled\. Their drops stay up/)
   expect(within(overlay).getByText(/Disabled since/)).toBeInTheDocument()
 
   // Re-enabling needs no confirmation: it takes nothing away from anyone.
   await userEvent.click(within(overlay).getByRole('button', { name: 'Enable' }))
   await waitFor(() => expect(patches[1]).toEqual({ id: 'BOB', body: { disabled: false } }))
-  expect(await within(overlay).findByText('bob@example.com is enabled again.')).toBeInTheDocument()
+  await toasted('bob@example.com is enabled again.')
   await userEvent.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  expect(within(await bobRow()).getByText('Active')).toBeInTheDocument()
+  expect(within(await bobRow()).queryByText('Disabled')).not.toBeInTheDocument()
   expect(within(await bobRow()).getByRole('button', { name: 'Bob' })).toHaveFocus()
 })
 
@@ -204,7 +207,7 @@ test('transfer all, inside the overlay, resolves the address to a member and mov
   await userEvent.type(field, 'Carol@Example.com')
   await userEvent.click(within(overlay).getByRole('button', { name: 'Transfer all' }))
   await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/users/BOB/transfer', body: { to: 'CAROL' } }]))
-  expect(await within(overlay).findByText('Moved 3 drops from bob@example.com to carol@example.com.')).toBeInTheDocument()
+  await toasted('Moved 3 drops from bob@example.com to carol@example.com.')
   expect(await within(overlay).findByText('They own no drops.')).toBeInTheDocument()
 })
 
@@ -308,8 +311,7 @@ test('the drops of selected members go to one new owner, never to one of them', 
   await userEvent.type(within(dialog).getByLabelText('Email of the new owner'), 'carol@example.com')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Transfer all' }))
   await waitFor(() => expect(transfers).toEqual([{ url: '/api/v1/admin/users/BOB/transfer', body: { to: 'CAROL' } }]))
-  expect(await screen.findByText('Moved every drop of 1 member to carol@example.com.')).toBeInTheDocument()
-  expect(notice()).toBeTruthy()
+  await toasted('Moved every drop of 1 member to carol@example.com.')
 })
 
 test('a member who is not an admin gets the page that is not there, and no admin request is made', async () => {

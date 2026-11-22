@@ -34,13 +34,13 @@ import Connections from './pages/Connections'
  * which is written to be shown, or its title; a fetch's own error text never reaches the screen.
  */
 function whyNot(error: Error, what: 'me' | 'instance'): { title: string; line: string } {
-  if (!(error instanceof ApiError)) return { title: 'Dropshelf didn’t answer', line: 'Check your connection, then try again.' }
+  if (!(error instanceof ApiError)) return { title: 'dropshelf didn’t answer', line: 'Check your connection, then try again.' }
   if (what === 'me') {
-    if (error.status === 503) return { title: 'Dropshelf can’t check your sign-in', line: 'You’re still signed in. The server didn’t answer, so try again in a moment.' }
-    return { title: 'Dropshelf can’t load right now', line: error.problem.detail || error.problem.title }
+    if (error.status === 503) return { title: 'dropshelf can’t check your sign-in', line: 'You’re still signed in. The server didn’t answer, so try again in a moment.' }
+    return { title: 'dropshelf can’t load right now', line: error.problem.detail || error.problem.title }
   }
-  if (error.status === 503) return { title: 'Dropshelf can’t load its settings', line: 'The server didn’t answer, so try again in a moment.' }
-  return { title: 'Dropshelf can’t load its settings', line: error.problem.detail || error.problem.title }
+  if (error.status === 503) return { title: 'dropshelf can’t load its settings', line: 'The server didn’t answer, so try again in a moment.' }
+  return { title: 'dropshelf can’t load its settings', line: error.problem.detail || error.problem.title }
 }
 
 /**

@@ -38,7 +38,7 @@ export const segRadio =
  * dialog is previewing a change about to happen. `from` stays a prop so a test can fix the clock; no
  * screen passes it.
  */
-export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix, legend = 'Keep the drop for' }: Props) {
+export default function RetentionSelector({ value, onChange, rules, from = new Date(), idPrefix, legend = 'Stays online' }: Props) {
   const generated = useId()
   const name = `${idPrefix ?? generated}-retention`
   const daysId = `${name}-days`
@@ -116,11 +116,17 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
 
   const policy = parseRetention(value)
   const expiry = expiryFrom(policy, from)
-  const preview = policy.kind === 'forever' ? 'Stays online until you delete it' : expiry ? `Online until ${dateFormat.format(expiry)}` : ''
+  // The end shows at the heading's right, as drop Settings does: the choices need no line under them.
+  const preview = policy.kind === 'forever' ? 'Kept forever' : expiry ? `Until ${dateFormat.format(expiry)}` : ''
 
   return (
-    <fieldset className="grid gap-2">
+    <fieldset className="relative grid gap-2">
       <legend className="mb-2 text-label font-medium">{legend}</legend>
+      {/* Always rendered, empty or not: a live region has to be in the page before its text changes
+          or the change is never announced. */}
+      <p className="absolute top-0 right-0 text-xs text-text-muted" aria-live="polite">
+        {preview}
+      </p>
       <div className={segRadioTrack}>
         {rules.presets.map((p) => (
           <label key={p} className={segRadio}>
@@ -145,14 +151,9 @@ export default function RetentionSelector({ value, onChange, rules, from = new D
             Days
           </label>
           <Input id={daysId} type="number" inputMode="numeric" min={1} max={max} value={days} onChange={(e) => changeDays(e.target.value)} aria-describedby={hintId} className="w-24 font-mono" />
-          <span id={hintId} className="text-xs text-text-muted">{`1 to ${max}, the most this instance allows`}</span>
+          <span id={hintId} className="text-xs text-text-muted">{`Up to ${max}`}</span>
         </p>
       )}
-      {/* Always rendered, empty or not: a live region has to be in the page before its text changes
-          or the change is never announced. */}
-      <p className="min-h-4 text-xs text-text-muted" aria-live="polite">
-        {preview}
-      </p>
     </fieldset>
   )
 }

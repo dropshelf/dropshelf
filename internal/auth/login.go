@@ -50,12 +50,12 @@ func orList(words []string) string {
 // The sentences the refusal page shows (design/components/sign-in.md, Words). Each says what happened
 // and the one way forward; none carries an error's own text.
 const (
-	refusedUnverified  = "Your address isn’t verified at your organisation’s sign-in. Verify it there, then sign in again."
-	refusedDisabled    = "Your account has been turned off. Ask a Dropshelf admin to turn it back on."
-	refusedConflict    = "Your address is already linked to another account. Ask a Dropshelf admin to sort it out."
-	refusedProvider    = "Your organisation’s sign-in said no. Try again, or ask a Dropshelf admin."
+	refusedUnverified  = "Your address isn’t verified at your organization’s sign-in. Verify it there, then sign in again."
+	refusedDisabled    = "Your account has been turned off. Ask a dropshelf admin to turn it back on."
+	refusedConflict    = "Your address is already linked to another account. Ask a dropshelf admin to sort it out."
+	refusedProvider    = "Your organization’s sign-in said no. Try again, or ask a dropshelf admin."
 	refusedTooLong     = "Sign-in took too long and was stopped. Sign in again."
-	refusedUnreachable = "Your organisation’s sign-in didn’t answer. Try again in a moment."
+	refusedUnreachable = "Your organization’s sign-in didn’t answer. Try again in a moment."
 	refusedOther       = "Sign-in didn’t finish. Sign in again."
 )
 

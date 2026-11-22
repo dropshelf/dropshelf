@@ -417,7 +417,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                 </span>
                 <div className="min-w-0">
                   <h3 id={ids.fresh} className="text-base font-semibold break-words">{`Token ${fresh.name} created`}</h3>
-                  <p className="mt-0.5 text-label text-text-muted">Copy this token now. Dropshelf can't show it again.</p>
+                  <p className="mt-0.5 text-label text-text-muted">Copy this token now. dropshelf can't show it again.</p>
                 </div>
               </div>
               <div className="flex flex-wrap items-stretch gap-2">
@@ -495,7 +495,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                       identical Revokes. It says "Revoke token ci" where the confirming button in the
                       dialog says "Revoke ci": two buttons under one name, with the dialog open, is a
                       confirmation nothing tells apart from the thing it confirms. */}
-                  <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="ghost" size="sm" aria-label={`Revoke token ${t.name}`} className="text-danger! hover:text-danger!" onClick={() => startRevoke(t)}>
+                  <Button ref={(el) => setRowButton(rowButtons.current, t.id, el)} variant="danger" size="sm" aria-label={`Revoke token ${t.name}`} onClick={() => startRevoke(t)}>
                     Revoke
                   </Button>
                 </Row>
@@ -579,7 +579,7 @@ function RevokeDialog({
         if (!o) onCancel()
       }}
       title={`${verb} ${label}`}
-      description={client ? `${client} is signed out at once and has to sign in again to use Dropshelf.` : "Anything using this token stops working at once. This can't be undone."}
+      description={client ? `${client} is signed out at once and has to sign in again to use dropshelf.` : "Anything using this token stops working at once. This can't be undone."}
       fallbackFocus={fallback}
     >
       {token && (

@@ -8,7 +8,6 @@ import QueriesTab from '../components/connectors/QueriesTab'
 import SourcePage from '../components/connectors/SourcePage'
 import SourcesTab from '../components/connectors/SourcesTab'
 import * as Tabs from '../components/ui/Tabs'
-import { cn } from '../components/ui/cn'
 import { EmptyState, backLink } from '../components/connectors/bits'
 
 type View = 'sources' | 'queries'
@@ -76,14 +75,15 @@ function Connectors() {
         <Tabs.Trigger value="sources">Sources</Tabs.Trigger>
         <Tabs.Trigger value="queries" aria-label={counts.length ? `Queries, ${counts.join(', ')}` : undefined}>
           Queries
+          {/* Words with the numbers, so colour never carries the meaning alone (design-system.html, rule-status-words). */}
           {waiting > 0 && (
-            <span aria-hidden="true" className={cn(Tabs.tabCount, 'text-warning')}>
-              {waiting}
+            <span aria-hidden="true" className="text-xs font-medium text-warning">
+              <span className="font-mono">{waiting}</span> waiting
             </span>
           )}
           {blocked > 0 && (
-            <span aria-hidden="true" className={cn(Tabs.tabCount, 'text-danger')}>
-              {blocked}
+            <span aria-hidden="true" className="text-xs font-medium text-danger">
+              <span className="font-mono">{blocked}</span> blocked
             </span>
           )}
         </Tabs.Trigger>

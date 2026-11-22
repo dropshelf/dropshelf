@@ -38,6 +38,11 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
   const folderInput = useRef<HTMLInputElement>(null)
   const zipInput = useRef<HTMLInputElement>(null)
   const [pending, setPending] = useState<Pending | null>(null)
+  // Whether the New drop dialog is open with no folder yet; offer reads it to fill that dialog.
+  const waitingForFolder = useRef(false)
+  useEffect(() => {
+    waitingForFolder.current = pending !== null && pending.collection === null
+  }, [pending])
   // The collection the dialog holds or held, which Try again puts back.
   const [held, setHeld] = useState<Collection | null>(null)
   const [current, setCurrent] = useState<DeployApi['current']>(null)
@@ -86,9 +91,12 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
         void flow.start({ collection: c, slug: forSlug, retention: '', publish: false, redeploySlug: forSlug, base: startedOn.current })
         return
       }
-      // A new drop starts from the folder's name, never from the last name asked for.
-      if (!forSlug) setAsked('')
-      setOffered((n) => n + 1)
+      // A new drop starts from the folder's name, never from the last name asked for. A folder for a
+      // New drop dialog already open with none fills that dialog: it is not a fresh offer, so what
+      // was set in it stays.
+      const filling = !forSlug && waitingForFolder.current
+      if (!forSlug && !filling) setAsked('')
+      if (!filling) setOffered((n) => n + 1)
       setPending({ collection: c, forSlug, check })
     },
     [flow, instance.limits, refuse],
@@ -106,6 +114,15 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
     },
     [flow.phase, refuse],
   )
+  const newDrop = useCallback(() => {
+    if (guarded(flow.phase)) {
+      refuse()
+      return
+    }
+    setAsked('')
+    setOffered((n) => n + 1)
+    setPending({ collection: null, forSlug: null, check: null })
+  }, [flow.phase, refuse])
   const chooseZip = useCallback(() => {
     if (guarded(flow.phase)) {
       refuse()
@@ -127,7 +144,8 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
 
   const put = useCallback(
     (req: PutRequest) => {
-      const c = pending?.collection ?? held
+      // An open dialog with no folder yet has nothing to send, whatever was held before it.
+      const c = pending ? pending.collection : held
       if (!c) return
       setAsked(req.slug)
       setCurrent({ slug: req.slug || null, forSlug: null, folder: folderName(c) })
@@ -139,7 +157,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
 
   // Use dist narrows the folder; a version whose check that clears starts at once, as a version.
   const applyRoot = useCallback(() => {
-    if (!pending || pending.check?.action.kind !== 'use-root') return
+    if (!pending || !pending.collection || pending.check?.action.kind !== 'use-root') return
     const inner = pending.check.action.label.replace(/^Use /, '')
     const c = narrowToRoot(pending.collection, inner)
     const check = checkCollection(c, instance.limits)
@@ -296,6 +314,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       pending,
       asked,
       chooseFolder,
+      newDrop,
       chooseZip,
       offer,
       applyRoot,
@@ -310,7 +329,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
       stateOf,
       showOutcome: () => setOutcomeOpen(true),
     }),
-    [flow, current, slugOnScreen, pending, asked, chooseFolder, chooseZip, offer, applyRoot, put, tryAgain, startOver, stateOf],
+    [flow, current, slugOnScreen, pending, asked, chooseFolder, newDrop, chooseZip, offer, applyRoot, put, tryAgain, startOver, stateOf],
   )
 
   // A refusal before the server's 202 (a taken name, a limit) is answered in the dialog itself: the
@@ -344,6 +363,7 @@ export function DeployProvider({ instance, me, children }: { instance: Instance;
           }}
           onUseRoot={applyRoot}
           onChooseAnother={() => chooseFolder(shown.forSlug ?? undefined)}
+          onChooseZip={chooseZip}
         />
       )}
       <OutcomeDialog

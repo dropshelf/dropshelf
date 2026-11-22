@@ -622,7 +622,7 @@ export default function GrantOverlay({
                 onChange={(v) => setDraft((d) => ({ ...d, visibility: v as Draft['visibility'] }))}
                 options={[
                   { value: 'any', title: 'Any drop', help: 'Organization, restricted and private drops.' },
-                  { value: 'restricted', title: 'Restricted and private drops only', help: "For data not everyone at the organisation may see. Organization drops can't deploy queries under this grant." },
+                  { value: 'restricted', title: 'Restricted and private drops only', help: "For data not everyone at the organization may see. Organization drops can't deploy queries under this grant." },
                 ]}
               />
               {failure?.kind === 'restricted' && (

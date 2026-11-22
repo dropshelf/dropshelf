@@ -9,10 +9,10 @@ export const disableConsequences = 'They are signed out of the dashboard and of 
 /**
  * barShell is the selection bar itself, the drop list's (components/drops/SelectionBar) and every
  * admin table's: v2's .selbar, inverse, on the e3 shadow, sticking 16px above the bottom, centred and
- * as wide as its buttons.
+ * as wide as its buttons. It arrives in 200ms on the v2 easing.
  */
 export const barShell =
-  'sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-card bg-inverse py-1.5 pr-1.5 pl-3.5 text-label font-medium text-inverse-foreground shadow-e3 animate-in fade-in zoom-in-[.98] duration-[220ms] motion-reduce:animate-none'
+  'sticky bottom-4 z-30 mx-auto mt-4 flex w-fit max-w-full flex-wrap items-center gap-1.5 rounded-card bg-inverse py-1.5 pr-1.5 pl-3.5 text-label font-medium text-inverse-foreground shadow-e3 animate-in fade-in zoom-in-[.98] duration-200 ease-v2 motion-reduce:animate-none'
 
 /**
  * barAction is a button in the selection bar, the drop list's and every admin table's: a 28px

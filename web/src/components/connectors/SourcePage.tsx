@@ -55,7 +55,8 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
   const location = useLocation()
   const recheck = useRecheck()
   const added = (location.state as { added?: string } | null)?.added
-  const [said, setSaid] = useState<{ text?: string; alert?: string }>(added ? { text: `${added} was added.` } : {})
+  // n counts the saves: a second save says the same "Saved.", and the new key shows its toast again.
+  const [said, setSaid] = useState<{ text?: string; alert?: string; n?: number }>(added ? { text: `${added} was added.` } : {})
   const qc = useQueryClient()
   // The editor starts from what was saved when it was last opened, saved or discarded: a read behind
   // the admin's back never replaces what they are typing. A save or Discard starts it again.
@@ -78,7 +79,7 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
   }, [dirty])
 
   function saved(note?: string) {
-    setSaid({ text: note ? `Saved. ${note}` : 'Saved.' })
+    setSaid((p) => ({ text: note ? `Saved. ${note}` : 'Saved.', n: (p.n ?? 0) + 1 }))
     setUnsaved([])
     // The sources were read again before the save answered, so the cache holds what was saved.
     restart(qc.getQueryData<ConnectorSource[]>(connectorKeys.sources)?.find((s) => s.id === source.id) ?? source)
@@ -124,7 +125,7 @@ function Opened({ source, tab, all }: { source: ConnectorSource; tab?: string; a
           </Button>
         </div>
       </div>
-      <Notice text={said.text} alert={said.alert} />
+      <Notice key={said.n} text={said.text} alert={said.alert} />
       <Tabs.Root value={current} onValueChange={(v) => navigate(sourcePath(source.name, v))}>
         <Tabs.List aria-label={source.name}>
           {tabs.map((t) => (

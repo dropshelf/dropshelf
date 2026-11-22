@@ -63,6 +63,27 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
   const versions = useDropVersions(slug)
   const [width, setWidth] = useState<Width>('desktop')
   const [panel, setPanel] = useStored<boolean>('od.viewer.panel', true)
+  // panelLeaving keeps the panel mounted while it slides out; panelEntered is a frame behind panel on
+  // the way in, so the width starts at 0 and the slide shows.
+  const [panelWas, setPanelWas] = useState(panel)
+  const [panelLeaving, setPanelLeaving] = useState(false)
+  const [panelEntered, setPanelEntered] = useState(panel)
+  if (panelWas !== panel) {
+    setPanelWas(panel)
+    if (panel) setPanelEntered(false)
+    else setPanelLeaving(true)
+  }
+  useEffect(() => {
+    if (!panel) {
+      // Without a transition (reduced motion), no transitionend comes: the panel leaves after the slide's time.
+      const t = setTimeout(() => setPanelLeaving(false), 360)
+      return () => clearTimeout(t)
+    }
+    if (panelEntered) return
+    const f = requestAnimationFrame(() => setPanelEntered(true))
+    return () => cancelAnimationFrame(f)
+  }, [panel, panelEntered])
+  const panelOpen = panel && panelEntered
   const [preview, setPreview] = useState<Version | null>(null)
   const [reload, setReload] = useState(0)
   const content = useRef<HTMLDivElement>(null)
@@ -221,7 +242,7 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
             missing
               ? 'inset-0 overflow-y-auto min-[760px]:top-8 min-[760px]:bottom-auto min-[760px]:mx-auto min-[760px]:max-h-[calc(100svh-4rem)] min-[760px]:w-[560px] min-[760px]:rounded-lg'
               : 'inset-0 overflow-clip min-[760px]:inset-x-12 min-[760px]:inset-y-8 min-[760px]:mx-auto min-[760px]:max-w-[1480px] min-[760px]:rounded-lg',
-            'data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 data-[state=open]:duration-[220ms] motion-reduce:animate-none',
+            'data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 data-[state=open]:duration-[320ms] data-[state=open]:ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:animate-none',
           )}
         >
           {!missing && (
@@ -271,7 +292,6 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
               <ViewerHeader
                 drop={drop.data}
                 me={me}
-                versions={items}
                 url={stageUrl(drop.data, preview, comments.frameAt)}
                 edit={edit}
                 canReload={framable(drop.data, preview)}
@@ -297,26 +317,39 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
                   dataOn={instance.platform?.connectors?.enabled === true && !preview}
                   onDataChanged={() => setReload((n) => n + 1)}
                 />
-                {panel && (
-                  <Panel
-                    drop={drop.data}
-                    me={me}
-                    instance={instance}
-                    versions={items}
-                    edit={edit}
-                    tab={tab}
-                    onTab={setTab}
-                    where={where}
-                    comment={comment}
-                    commentKey={location.key}
-                    onGo={go}
-                    preview={preview}
-                    onPreview={setPreview}
-                    boxPin={comments.boxPin}
-                    pins={comments.pins}
-                    onDeleted={close}
-                    onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}
-                  />
+                {/* The panel slides: its width moves between 0 and its own, 320ms on the v2 easing, as the
+                    stage's device widths do, and it stays mounted until the slide out is over. On phones it
+                    is a sheet under the website and simply shows or hides. */}
+                {(panel || panelLeaving) && (
+                  <div
+                    onTransitionEnd={(e) => {
+                      if (e.target === e.currentTarget && !panel) setPanelLeaving(false)
+                    }}
+                    className={cn(
+                      'flex shrink-0 overflow-hidden transition-[width] duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none max-[759px]:contents',
+                      panelOpen ? 'min-[760px]:w-[320px] min-[900px]:w-[380px]' : 'min-[760px]:w-0',
+                    )}
+                  >
+                    <Panel
+                      drop={drop.data}
+                      me={me}
+                      instance={instance}
+                      versions={items}
+                      edit={edit}
+                      tab={tab}
+                      onTab={setTab}
+                      where={where}
+                      comment={comment}
+                      commentKey={location.key}
+                      onGo={go}
+                      preview={preview}
+                      onPreview={setPreview}
+                      boxPin={comments.boxPin}
+                      pins={comments.pins}
+                      onDeleted={close}
+                      onRenamed={(next) => void navigate(`/drops/${encodeURIComponent(next)}#settings`, { state: { page }, replace: true })}
+                    />
+                  </div>
                 )}
               </div>
             </>

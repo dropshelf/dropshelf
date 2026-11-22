@@ -43,8 +43,8 @@ const members = (n: number) => formatCount(n, 'member')
  * them: there is no route that changes it.
  *
  * There is no line of counts: Show's choices carry them. How many rows a search or a choice leaves is
- * said to screen readers only. The notice above the table is a live region that is always on the
- * page, so what an action did is announced as well as shown.
+ * said to screen readers only. What an action did is a toast, announced as well as shown; a refusal
+ * stays above the table as an alert.
  */
 function Members({ me, heading, tools }: { me: User; heading: RefObject<HTMLHeadingElement | null>; tools: HTMLElement | null }) {
   const users = useAdminUsers()

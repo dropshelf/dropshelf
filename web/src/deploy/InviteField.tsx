@@ -137,7 +137,7 @@ export default function InviteField({
                     </span>
                   )}
                   <span className="truncate">{who && ok ? firstName(who) : em}</span>
-                  <button type="button" aria-label={`Remove ${em}`} onClick={() => unpick(em)} className="grid size-[18px] shrink-0 place-items-center rounded-xs text-text-muted hover:bg-press hover:text-text focus-ring">
+                  <button type="button" aria-label={`Remove ${em}`} onClick={() => unpick(em)} className="grid size-[18px] shrink-0 place-items-center rounded-sm text-text-muted hover:bg-press hover:text-text focus-ring">
                     <X aria-hidden="true" className="size-3" />
                   </button>
                 </li>

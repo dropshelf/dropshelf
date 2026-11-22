@@ -1,6 +1,7 @@
-import { AlertCircle, Building2, Check, Lock, Search, Users, X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { AlertCircle, Building2, Lock, Search, Users, X } from 'lucide-react'
+import { useEffect, type ReactNode } from 'react'
 import type { Visibility } from '../../api/types'
+import { useToast } from '../../hooks/useToast'
 import { barAction, barSep, barShell } from './words'
 import { DotWord } from '../connectors/bits'
 import Badge from '../ui/Badge'
@@ -36,29 +37,22 @@ export function SelectionBar({ count, noun, plural, children, onClear }: { count
 }
 
 /**
- * Notice is what the last action did: a live region that takes no room while it is empty, with a
- * check and the sentence on a soft teal fill once there is one, a callout with no border. A refusal
- * goes in its own alert beside it, on a soft red fill, so the two never share a region that changes
- * its role; an alert is announced as it appears.
+ * Notice is what the last action did. A sentence that only reports is a toast, not a callout on the
+ * page (design-system.html, Callouts): it is shown as one when it appears or changes, and the page
+ * keeps no room for it. A refusal stays on the page as an alert on a soft red fill with no border; an
+ * alert is announced as it appears.
  */
 export function Notice({ text, alert, className }: { text?: string; alert?: string; className?: string }) {
+  const toast = useToast()
+  useEffect(() => {
+    if (text) toast.show(text)
+  }, [text, toast])
+  if (!alert) return null
   return (
-    <>
-      <p role="status" className={cn('flex items-start gap-2.5 rounded-card text-label text-text', text && 'bg-accent-soft px-3.5 py-2.5', text ? className : 'm-0')}>
-        {text && (
-          <>
-            <Check className="mt-0.5 size-4 shrink-0 text-accent-text" aria-hidden="true" />
-            <span>{text}</span>
-          </>
-        )}
-      </p>
-      {alert && (
-        <p role="alert" className={cn('flex items-start gap-2.5 rounded-card bg-danger-soft px-3.5 py-2.5 text-label text-text', className)}>
-          <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
-          <span>{alert}</span>
-        </p>
-      )}
-    </>
+    <p role="alert" className={cn('flex items-start gap-2.5 rounded-card bg-danger-soft px-3.5 py-2.5 text-label text-text', className)}>
+      <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
+      <span>{alert}</span>
+    </p>
   )
 }
 
@@ -137,9 +131,12 @@ export function RoleChip({ admin }: { admin: boolean }) {
   return <Badge tone="accent">Admin</Badge>
 }
 
-/** StateWord is a member's state as a dot and a word: Active in green, Disabled with a hollow dot. */
+/**
+ * StateWord is a member's state as a dot and a word when it is out of the ordinary: Disabled with a
+ * hollow dot. An active member, the usual case, shows nothing.
+ */
 export function StateWord({ disabled }: { disabled: boolean }) {
-  return disabled ? <DotWord tone="off">Disabled</DotWord> : <DotWord tone="success">Active</DotWord>
+  return disabled ? <DotWord tone="off">Disabled</DotWord> : null
 }
 
 /** YouTag follows your own name. */

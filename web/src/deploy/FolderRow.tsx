@@ -19,6 +19,8 @@ export default function FolderRow({ pending, onUseRoot, onChooseAnother }: { pen
   useEffect(() => {
     if (check) button.current?.focus()
   }, [check])
+  // No folder yet: the dialog shows its choose well instead of this row.
+  if (!c) return null
   const name = folderName(c)
   const Icon = check ? Folder : c.kind === 'zip' ? FileArchive : FolderCheck
   const meta = c.kind === 'zip' ? formatBytes(c.file.size) : `${formatCount(c.files.length, 'file')} · ${formatBytes(c.totalBytes)}${check ? '' : ' · index.html at the top'}`

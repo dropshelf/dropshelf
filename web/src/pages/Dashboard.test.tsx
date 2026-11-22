@@ -66,7 +66,7 @@ test('Expiring soon lists only drops at warning or danger, soonest first, with t
   expect(screen.getAllByRole('article')).toHaveLength(1)
   expect(screen.getByRole('article')).toHaveAccessibleName('soon.drop.example.com')
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
-  expect(screen.getByRole('columnheader', { name: 'Expires' })).toHaveAttribute('aria-sort', 'ascending')
+  expect(screen.getByRole('columnheader', { name: 'Stays online' })).toHaveAttribute('aria-sort', 'ascending')
 })
 
 test('search filters by name and the note says what matched', async () => {
@@ -133,10 +133,10 @@ test('empty states per page', async () => {
   expect(await screen.findByText('Nothing expires this week')).toBeInTheDocument()
   a.unmount()
   const b = renderApp(<Dashboard page="shared" />)
-  expect(await screen.findByText('Nothing has been shared with you yet.')).toBeInTheDocument()
+  expect(await screen.findByText('Nothing shared with you yet')).toBeInTheDocument()
   b.unmount()
   renderApp(<Dashboard page="bookmarks" />)
-  expect(await screen.findByText('You have not bookmarked anything yet.')).toBeInTheDocument()
+  expect(await screen.findByText('No bookmarks yet')).toBeInTheDocument()
 })
 
 test('selection bar extends, changes visibility and deletes through one request per drop', async () => {
@@ -154,7 +154,7 @@ test('selection bar extends, changes visibility and deletes through one request 
     ['/api/v1/drops/lunch', { retention: '30d' }],
     ['/api/v1/drops/soon', { retention: '30d' }],
   ])
-  await userEvent.click(within(bar).getByRole('button', { name: 'Who can see it' }))
+  await userEvent.click(within(bar).getByRole('button', { name: 'Who can view' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Restricted' }))
   await vi.waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(4))
   expect(calls.filter((c) => c.method === 'PATCH')[2].body).toEqual({ visibility: 'restricted' })
@@ -224,17 +224,14 @@ test('Home keeps the server order by default, and another sort loads the rest an
   expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument()
 })
 
-// The drop zone is on Home as on Your drops, and its bar reads the member's own budget, so it waits
-// for the own listing rather than opening on an empty one.
-test('Home has the drop zone bar once the own listing is in', async () => {
-  let release = () => {}
-  const gate = new Promise<void>((r) => (release = r))
-  serve({ everyone: { '': { items: [theirs('a')] } }, ownAfter: gate })
+// v2 has no drop bar at the top of Home or My drops: New drop is in the sidebar, and the page shows
+// the drop overlay only while a folder is dragged over it.
+test('Home has no drop bar, and no drop overlay until a folder is dragged over it', async () => {
+  serve({ everyone: { '': { items: [theirs('a')] } } })
   renderApp(<Dashboard page="home" />)
   expect(await screen.findAllByRole('article')).toHaveLength(1)
   expect(screen.queryByRole('region', { name: 'New drop' })).not.toBeInTheDocument()
-  release()
-  expect(await screen.findByRole('region', { name: 'New drop' })).toBeInTheDocument()
+  expect(screen.queryByText('Drop to put it online')).not.toBeInTheDocument()
 })
 
 // Home shows no title or description on screen (design system 1.15.0): the drop zone leads the

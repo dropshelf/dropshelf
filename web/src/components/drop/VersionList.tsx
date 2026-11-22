@@ -215,7 +215,7 @@ function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Vers
         <div className="flex min-h-5 items-center gap-2">
           <span className="font-mono text-label leading-5 font-semibold tabular-nums">{`v${v.version}`}</span>
           {word[kind] && <span className={cn('text-xs font-medium whitespace-nowrap', wordClass[kind])}>{word[kind]}</span>}
-          {previewing && <Badge tone="warning">Previewing</Badge>}
+          {previewing && <Badge tone="accent">Previewing</Badge>}
           {/* Note, Preview, Publish, left to right; hidden ones keep their place, so nothing moves on hover. */}
           <span className="-my-1 ml-auto flex items-center gap-1">
             {v.note && <NoteButton v={v} who={who} source={source} />}

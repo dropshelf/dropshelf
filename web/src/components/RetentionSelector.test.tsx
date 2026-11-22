@@ -11,7 +11,7 @@ const from = new Date('2026-09-07T12:00:00Z')
 // The expected preview is built with the component's own formatter rather than written out, because
 // the formatter has no timezone of its own: it renders the reader's, and an assertion on "14 Sept"
 // would fail on a machine east of UTC+12 while the component was right.
-const expires = (iso: string) => `Online until ${dateFormat.format(new Date(iso))}`
+const expires = (iso: string) => `Until ${dateFormat.format(new Date(iso))}`
 
 test('renders presets as radios, custom days and forever, and previews the expiry', async () => {
   const onChange = vi.fn()
@@ -25,7 +25,7 @@ test('renders presets as radios, custom days and forever, and previews the expir
   await userEvent.click(screen.getByRole('radio', { name: 'Forever' }))
   expect(onChange).toHaveBeenLastCalledWith('forever')
   rerender(<RetentionSelector value="forever" onChange={onChange} rules={rules} from={from} />)
-  expect(screen.getByText('Stays online until you delete it')).toBeInTheDocument()
+  expect(screen.getByText('Kept forever')).toBeInTheDocument()
 
   await userEvent.click(screen.getByRole('radio', { name: 'Custom' }))
   const days = screen.getByRole('spinbutton', { name: /days/i })

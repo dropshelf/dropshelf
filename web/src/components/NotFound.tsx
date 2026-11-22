@@ -70,7 +70,7 @@ export default function NotFound(props: Props) {
 
 /** MissingPage is the page in the shell, for an address the app does not know and for a member who is not there. */
 function MissingPage({ member }: { member: boolean }) {
-  useDocumentTitle('Not found · Dropshelf')
+  useDocumentTitle('Not found · dropshelf')
   const location = useLocation()
   const navigate = useNavigate()
   // The breadcrumb says Not found for as long as this is on screen, set before the first paint.

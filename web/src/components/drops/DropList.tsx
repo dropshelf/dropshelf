@@ -18,7 +18,7 @@ const headers: Record<Column, { label: string; sort?: SortKey; hidden?: boolean 
   name: { label: 'Name', sort: 'name' },
   owner: { label: 'Owner' },
   updated: { label: 'Updated', sort: 'updated' },
-  expires: { label: 'Expires', sort: 'expires' },
+  expires: { label: 'Stays online', sort: 'expires' },
   status: { label: 'Status', sort: 'attention' },
   likes: { label: 'Activity', sort: 'likes' },
   actions: { label: 'Actions', hidden: true },

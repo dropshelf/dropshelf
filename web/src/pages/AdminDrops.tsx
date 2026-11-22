@@ -142,7 +142,7 @@ function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | nul
     <div>
       <Tools at={tools}>
         <label htmlFor={expiryId} className="flex items-center gap-2 text-xs text-text-muted max-[640px]:flex-1">
-          Expiring
+          Goes offline
           <Select id={expiryId} className="text-text max-[640px]:flex-1" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
             {expiring.map((o) => (
               <option key={o.value} value={o.value}>
@@ -185,7 +185,7 @@ function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | nul
         )}
         {ownerKnown && list.isSuccess && items.length === 0 &&
           (filtered ? (
-            <EmptyState icon={<Filter aria-hidden="true" />} title="No drops match these filters" help="Search looks at drop addresses. Try a wider expiry or size." action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>} />
+            <EmptyState icon={<Filter aria-hidden="true" />} title="No drops match these filters" help="Search looks at drop addresses. Try a wider window or size." action={<Button variant="secondary" onClick={clearFilters}>Clear filters</Button>} />
           ) : (
             <EmptyState icon={<Layers aria-hidden="true" />} title="No drops yet" help="When members drop a folder, it shows up here." />
           ))}
@@ -201,7 +201,7 @@ function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | nul
                   <th scope="col" className={th}>Drop</th>
                   <th scope="col" className={cn(th, 'w-[168px]')}>Owner</th>
                   <th scope="col" className={cn(th, 'w-[132px]')}>Who can view</th>
-                  <th scope="col" className={cn(th, 'w-[148px]')}>Expires</th>
+                  <th scope="col" className={cn(th, 'w-[148px]')}>Stays online</th>
                   <th scope="col" className={cn(th, 'w-[88px]')}>Storage</th>
                 </tr>
               </thead>
@@ -484,7 +484,7 @@ function RetentionMany({
         if (!o) onCancel()
       }}
       title={`Stays online for ${drops(list.length)}`}
-      description="The expiry is counted from when you save this change."
+      description="The days count from when you save this change."
       fallbackFocus={fallbackFocus}
     >
       <DropList label="Drops to change" drops={list} />

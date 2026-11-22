@@ -48,7 +48,7 @@ test('a shared page shows the Owner column, no Status and no checkbox', () => {
 test('Expiring soon has an Expires column instead of Updated and no Likes', () => {
   mount({ drops: [soon], page: 'expiring' })
   const table = screen.getByRole('table')
-  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Status', 'Expires', 'Actions'])
+  expect(headerNames()).toEqual(['Select all shown', 'Name', 'Status', 'Stays online', 'Actions'])
   expect(within(within(table).getByRole('row', { name: /soon/ })).getByRole('button', { name: '5 days left' })).toHaveTextContent(/^5d$/)
 })
 

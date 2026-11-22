@@ -23,12 +23,18 @@ function entry(db: string | undefined, schema: string, table?: string): ScopeEnt
   return { ...(db ? { database: db } : {}), schema, ...(table ? { table } : {}) }
 }
 
+/** ChangedWord follows a line that differs from what was saved. */
+function ChangedWord() {
+  return <span className="text-xs font-medium text-accent-text">Changed</span>
+}
+
 /**
  * ScopeTree is one grant's scope over what the role can read: Postgres in schemas and their tables,
  * Snowflake in databases first. A schema is ticked whole (which includes tables added later), mixed
  * when tables are ticked one by one, or not at all; a ticked view says what it reads, since a query
  * may read those tables only through it. Entries the catalog no longer lists stay at the end until
- * unticked. saved, when editing, marks the lines that changed since.
+ * unticked. saved, when editing, marks the lines that changed since: a soft teal fill and the word
+ * Changed, so the colour is not the only sign.
  *
  * It is a named group of checkboxes, each schema's tables a group of their own, rather than an ARIA
  * tree: a tree promises arrow-key navigation, which this does not have yet, and every box is
@@ -127,7 +133,7 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
                   <span className="ml-auto font-sans text-xs font-normal text-text-muted">{plural(schemas.filter((x) => x.db === s.db).length, 'schema')}</span>
                 </div>
               )}
-              <div className={cn('flex h-8 items-center gap-2 border-l-[3px] pr-2 hover:bg-hover', changed(whole, wasWhole) ? 'border-accent' : 'border-transparent', dbs.size ? 'pl-7' : 'pl-2')}>
+              <div className={cn('flex h-8 items-center gap-2 pr-2', changed(whole, wasWhole) ? 'bg-accent-soft' : 'hover:bg-hover', dbs.size ? 'pl-7' : 'pl-2')}>
                 <button
                   type="button"
                   aria-label={`${isOpen(s) ? 'Close' : 'Open'} ${s.name}`}
@@ -138,6 +144,7 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
                   <ChevronRight className={cn('size-4 transition-transform', isOpen(s) && 'rotate-90')} aria-hidden="true" />
                 </button>
                 <Checkbox label={s.name} className="font-mono text-label" checked={whole ? true : some ? 'indeterminate' : false} onCheckedChange={(c) => tickSchema(s, c === true)} />
+                {changed(whole, wasWhole) && <ChangedWord />}
                 <span className="ml-auto text-xs text-text-muted">{plural(s.rels.length, 'table')}</span>
               </div>
               {isOpen(s) &&
@@ -146,10 +153,11 @@ export default function ScopeTree({ label, catalog, entries, saved, onChange }: 
                   const has = whole || one
                   const had = (saved ?? []).some((e) => isSchemaEntry(e, s.db, s.name) || isTableEntry(e, r))
                   return (
-                    <div key={r.name} className={cn('border-l-[3px] hover:bg-hover', changed(has, had) ? 'border-accent' : 'border-transparent')}>
+                    <div key={r.name} className={changed(has, had) ? 'bg-accent-soft' : 'hover:bg-hover'}>
                       <div className={cn('flex h-8 items-center gap-2 pr-2', dbs.size ? 'pl-[68px]' : 'pl-12')}>
                         <Checkbox label={relName(r)} hideLabel checked={has} onCheckedChange={(c) => tickTable(s, r, c === true)} />
                         <span className="font-mono text-label">{r.name}</span>
+                        {changed(has, had) && <ChangedWord />}
                         <span className="ml-auto text-xs text-text-muted">{r.view ? 'view' : whole ? 'with the schema' : ''}</span>
                       </div>
                       {r.view && has && <p className={cn('pb-1.5 text-xs text-text-muted', dbs.size ? 'pl-[92px]' : 'pl-[72px]')}>{viewLine(r)}</p>}

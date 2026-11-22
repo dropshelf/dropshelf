@@ -34,7 +34,7 @@ const onTime = 2 * 60_000
  * top-level sections on the sunken fill beside a pre, whitespace kept, because it is YAML and the
  * indentation is the structure. Each line carries its number for the eye only (generated content with
  * empty alternative text, so assistive tech and a copy leave it out), and a section chosen in the
- * outline is scrolled to and its lines tinted, with a teal bar at their left edge, until another is
+ * outline is scrolled to and its lines take the pressed fill, as a chosen tab does, until another is
  * chosen.
  */
 function Configuration({ tools }: { tools: HTMLElement | null }) {
@@ -143,7 +143,7 @@ function Configuration({ tools }: { tools: HTMLElement | null }) {
             </ul>
           )}
           <pre ref={pre} aria-label="Configuration" className={cn('relative max-h-[480px] overflow-auto py-3 font-mono text-xs leading-5', sections.length <= 1 && 'min-[900px]:col-span-2')}>
-            {/* As wide as the longest line, so a chosen section's tint runs under all of it when the pre scrolls sideways. */}
+            {/* As wide as the longest line, so a chosen section's fill runs under all of it when the pre scrolls sideways. */}
             <span className="block w-max min-w-full">
               {lines.map((l, i) => {
                 const inChosen = chosen !== undefined && i >= chosen.line && i <= chosen.end
@@ -155,7 +155,7 @@ function Configuration({ tools }: { tools: HTMLElement | null }) {
                     data-n={i + 1}
                     className={cn(
                       "block pr-4 pl-14 transition-colors duration-[120ms] before:absolute before:left-0 before:w-10 before:text-right before:text-faint before:content-[attr(data-n)_/_''] before:select-none",
-                      inChosen && 'bg-accent-soft shadow-[inset_2px_0_0_var(--accent)] before:text-accent-text',
+                      inChosen && 'bg-press before:text-text',
                     )}
                   >
                     {key ? (

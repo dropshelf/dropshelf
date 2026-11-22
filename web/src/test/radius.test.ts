@@ -1,7 +1,6 @@
 import { expect, test } from 'vitest'
 
-// The radius scale (design-system.html, Size, radius, space): xs 4px for a code chip, a shortcut key
-// or a checkbox, sm and inner 6px for things inside things, md 8px for every control, card and lg
+// The radius scale (design-system.html, Size, radius, space): sm and inner 6px for things inside things, md 8px for every control, card and lg
 // 12px for cards, panels, menus and dialogs, and full for pills. This guard keeps the classes on
 // those named steps.
 const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../**/*.test.{ts,tsx}'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>

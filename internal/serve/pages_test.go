@@ -140,13 +140,13 @@ func TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree(t *testing.T) {
 	for _, reason := range free {
 		rr := httptest.NewRecorder()
 		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", DashboardURL: "https://drop.example.com"})
-		require.Contains(t, rr.Body.String(), "Deploy something here", reason)
+		require.Contains(t, rr.Body.String(), "Publish something here", reason)
 	}
 	for _, reason := range taken {
 		rr := httptest.NewRecorder()
 		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", Owner: "Ada", DashboardURL: "https://drop.example.com"})
 		body := rr.Body.String()
-		require.NotContains(t, body, "Deploy something here", reason)
+		require.NotContains(t, body, "Publish something here", reason)
 		require.NotContains(t, body, "https://drop.example.com", reason)
 	}
 }

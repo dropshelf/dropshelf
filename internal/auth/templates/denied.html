@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Sign-in refused · Dropshelf</title>
+<title>Sign-in refused · dropshelf</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%23115E59'/%3E%3Cpath d='M7.5 16h9' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='10.5' r='3' fill='%23BE9BFF'/%3E%3C/svg%3E">
 <style>
   /* The sign-in screen's refused state. The page stands alone, outside the dashboard, so the v2
@@ -79,14 +79,14 @@
     <div class="hero">
       <svg class="logo" width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6" fill="var(--logo-tile)"/><path d="M7.5 16h9" stroke="var(--logo-shelf)" stroke-width="2" stroke-linecap="round"/><circle class="drop" cx="12" cy="10.5" r="3" fill="var(--logo-drop)"/></svg>
     </div>
-    <h1>Sign in to Dropshelf</h1>
-    <p class="line">Use your organisation’s account to open and share drops.</p>
+    <h1>Sign in to dropshelf</h1>
+    <p class="line">Use your organization’s account to open and share drops.</p>
     <div class="notice" role="alert">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
       <div><b>Sign-in refused</b><span>{{.Reason}}</span></div>
     </div>
     <a class="go" href="{{.SignInURL}}">Sign in again</a>
-    <p class="foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>You’ll continue at your organisation’s sign-in.</p>
+    <p class="foot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>You’ll continue at your organization’s sign-in.</p>
   </div>
 </main>
 {{with .Host}}<p class="host">{{.}}</p>{{end}}

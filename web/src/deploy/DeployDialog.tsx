@@ -1,4 +1,5 @@
 import { Building2, FolderUp, Lock, Upload, Users } from 'lucide-react'
+import { formatLimit } from '../lib/format'
 import { useEffect, useId, useState, type ReactNode } from 'react'
 import type { Instance, Visibility } from '../api/types'
 import { segRadio, segRadioTrack } from '../components/RetentionSelector'
@@ -9,7 +10,6 @@ import { Input, Textarea } from '../components/ui/Input'
 import { cn } from '../components/ui/cn'
 import type { Pending, PutRequest } from '../hooks/useDeploy'
 import { slugTones, useSlugCheck } from '../hooks/useSlugCheck'
-import { useStored } from '../hooks/useStored'
 import { suggestedName } from '../lib/checks'
 import { strippedRoot } from '../lib/collect'
 import { DESCRIPTION_LIMIT, NAME_LIMIT, pageMeta } from '../lib/page'
@@ -64,6 +64,7 @@ export default function DeployDialog({
   onDiscard,
   onUseRoot,
   onChooseAnother,
+  onChooseZip,
 }: {
   pending: Pending
   instance: Instance
@@ -74,13 +75,26 @@ export default function DeployDialog({
   onDiscard: () => void
   onUseRoot: () => void
   onChooseAnother: () => void
+  /** onChooseZip opens the zip picker, offered while the dialog has no folder yet. */
+  onChooseZip?: () => void
 }) {
   const id = useId()
-  const [slug, setSlug] = useState(() => initialSlug ?? suggestedName(pending.collection))
-  const [retention, setRetention] = useStored<string>('od.deploy.retention', instance.retention.default)
-  const [visibility, setVisibility] = useStored<Visibility>('od.deploy.visibility', 'public', { read: (r) => (r === '"public"' ? 'public' : r === '"restricted"' ? 'restricted' : r === '"private"' ? 'private' : undefined), write: (v) => JSON.stringify(v) })
-  // A Private remembered from when the instance allowed it falls back to Restricted while it does not.
+  const [slug, setSlugState] = useState(() => initialSlug ?? (pending.collection ? suggestedName(pending.collection) : ''))
+  // The address follows the folder until a person types one: New drop can open before its folder.
+  const [slugTouched, setSlugTouched] = useState(initialSlug !== undefined)
+  const setSlug = (v: string) => {
+    setSlugTouched(true)
+    setSlugState(v)
+  }
+  useEffect(() => {
+    if (pending.collection && !slugTouched) setSlugState(suggestedName(pending.collection))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending.collection])
+  // A new drop starts Private and kept Forever, whatever the last one was: the person opens it up on
+  // purpose. Where the instance offers neither, the closest it does: Restricted, and its default length.
   const allowPrivate = instance.visibility?.allowPrivate ?? false
+  const [retention, setRetention] = useState<string>(() => (instance.retention.allowForever ? 'forever' : instance.retention.default))
+  const [visibility, setVisibility] = useState<Visibility>('private')
   const shownVisibility: Visibility = visibility === 'private' && !allowPrivate ? 'restricted' : visibility
   // Name and Description, prefilled from the folder's index.html once it has been read. A field a
   // person touched is theirs from then on; an untouched empty field is not sent at all, so the
@@ -109,7 +123,7 @@ export default function DeployDialog({
   const nameOk = shape === 'empty' || slugOk
   const inviting = shownVisibility === 'restricted' && invites.emails.length > 0
   const invitesOk = !inviting || invites.emails.every((e) => EMAIL.test(e))
-  const canPut = pending.check === null && nameOk && invitesOk
+  const canPut = pending.collection !== null && pending.check === null && nameOk && invitesOk
   const version = pending.forSlug
   // The remembered retention has to be one the instance still offers.
   const keep = instance.retention.presets.includes(retention) || (retention === 'forever' && instance.retention.allowForever) || /^\d+d$/.test(retention) ? retention : instance.retention.default
@@ -185,7 +199,11 @@ export default function DeployDialog({
       }
     >
       <form id={`${id}-form`} onSubmit={submit} className="grid gap-3.5">
-        <FolderRow pending={pending} onUseRoot={onUseRoot} onChooseAnother={onChooseAnother} />
+        {pending.collection ? (
+          <FolderRow pending={pending} onUseRoot={onUseRoot} onChooseAnother={onChooseAnother} />
+        ) : (
+          <ChooseWell limit={instance.limits.maxZipBytes} onChoose={onChooseAnother} onChooseZip={onChooseZip} />
+        )}
         <div className="grid gap-1.5">
           <label htmlFor={`${id}-slug`} className={fieldLabel}>
             Address
@@ -328,6 +346,7 @@ export default function DeployDialog({
  * characters, which the server would never store.
  */
 async function pageOf(c: Pending['collection']): Promise<{ title: string; description: string } | null> {
+  if (!c) return null
   if (c.kind !== 'files' || !c.hasIndex) return null
   const root = strippedRoot(c.files.map((f) => f.path))
   const path = root === '' ? 'index.html' : `${root}/index.html`
@@ -352,4 +371,37 @@ function trimPartialRune(b: Uint8Array): Uint8Array {
     }
   }
   return b
+}
+
+/**
+ * ChooseWell stands where the folder row goes while New drop is open before its folder (the
+ * prototype's well): one button that opens the folder picker, a zip as the other way, and the drop
+ * anywhere on the page still works. What was set above and below it stays when the folder arrives.
+ */
+function ChooseWell({ limit, onChoose, onChooseZip }: { limit: number; onChoose: () => void; onChooseZip?: () => void }) {
+  // One compact row, as tall as the folder row that replaces it, so the dialog fits without scrolling.
+  return (
+    <div className="flex items-center gap-3 rounded-card bg-sunken py-2.5 pr-3 pl-3 text-label text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
+      <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-md bg-surface text-accent-text shadow-[var(--e1),0_0_0_1px_var(--line)] [&_svg]:size-[18px]">
+        <FolderUp />
+      </span>
+      <div className="grid min-w-0">
+        <p>
+          <button type="button" onClick={onChoose} className="font-semibold text-text hover:underline hover:underline-offset-[3px] focus-ring">
+            Choose a folder
+          </button>
+          {onChooseZip && (
+            <>
+              {' '}
+              or{' '}
+              <button type="button" onClick={onChooseZip} className="font-medium text-accent-text underline underline-offset-[3px] focus-ring">
+                a .zip
+              </button>
+            </>
+          )}
+        </p>
+        <p className="truncate text-xs">Or drop it anywhere on the page · up to {formatLimit(limit)}</p>
+      </div>
+    </div>
+  )
 }

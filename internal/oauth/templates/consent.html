@@ -21,12 +21,14 @@
   {{if .Loopback}}The approval goes to an app on this computer ({{.RedirectHost}}).{{else}}The approval goes to {{.RedirectHost}}.{{end}}
   Only approve a sign-in you just started yourself.
 </p>
-<p class="muted">It stays signed in while you use it, and you can revoke it any time on the <a href="{{.DashboardURL}}tokens">Tokens</a> page.</p>
+<p class="muted">It stays signed in while you use it, and you can revoke it any time on the <a href="{{.DashboardURL}}connections">Connections</a> page.</p>
 <form method="post" action="/oauth/authorize">
   <input type="hidden" name="request" value="{{.Request}}">
   <div class="actions">
-    <button type="submit" name="decision" value="approve" class="btn primary">Approve</button>
+    {{/* Cancel, then the main action, at the right (design-system.html, Dialog). The form has no
+         field to press Enter in, so the order never picks the submit for anyone. */}}
     <button type="submit" name="decision" value="deny" class="btn secondary">Cancel</button>
+    <button type="submit" name="decision" value="approve" class="btn primary">Approve</button>
   </div>
 </form>
 </div>

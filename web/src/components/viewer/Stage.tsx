@@ -79,7 +79,7 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
           </div>
         )}
         <div className="flex min-h-0 min-w-0 flex-1 justify-center overflow-auto p-4">
-          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card bg-surface shadow-[0_0_0_1px_var(--line),var(--e2)] transition-[width] duration-300 ease-out motion-reduce:transition-none', widths[width])}>
+          <div className={cn('relative min-h-[320px] overflow-hidden rounded-card bg-surface shadow-[0_0_0_1px_var(--line),var(--e2)] transition-[width] duration-[320ms] ease-[cubic-bezier(.2,.8,.2,1)] motion-reduce:transition-none', widths[width])}>
             {frame ? (
               <>
                 {!loaded && <DropPicture slug={drop.slug} className="absolute inset-0 h-full bg-surface" />}
@@ -96,7 +96,7 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
                     setLoaded(true)
                     onFrameLoad?.()
                   }}
-                  className={cn('h-full w-full border-0 transition-opacity duration-300', loaded ? 'opacity-100' : 'opacity-0')}
+                  className={cn('h-full w-full border-0 transition-opacity duration-200', loaded ? 'opacity-100' : 'opacity-0')}
                 />
               </>
             ) : (
