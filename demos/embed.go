@@ -13,10 +13,10 @@ import (
 	"strings"
 )
 
-// all: keeps demo-sales/_dropshelf/ and demo-issues/_dropshelf/, which a plain pattern skips as it
+// all: keeps demo-signups/_dropshelf/ and demo-issues/_dropshelf/, which a plain pattern skips as it
 // skips every name starting with _.
 //
-//go:embed welcome all-hands photo-wall all:demo-sales all:demo-issues
+//go:embed welcome all-hands photo-wall all:demo-signups all:demo-issues
 var files embed.FS
 
 // The system user that owns the demos: keyed by an identity row like the none driver's local user,
@@ -58,7 +58,7 @@ var All = []Demo{
 	{Slug: "demo-all-hands", Dir: "all-hands", Title: "All-hands Q&A", NeedsDB: true},
 	{Slug: "demo-photo-wall", Dir: "photo-wall", Title: "Photo wall", NeedsDB: true, NeedsAssets: true,
 		Docs: []Doc{{Collection: "board", ID: "title", Data: `{"title":"Our photo wall"}`}}},
-	{Slug: "demo-sales", Dir: "demo-sales", Title: "Signups", NeedsConnectors: true},
+	{Slug: "demo-signups", Dir: "demo-signups", Title: "Signups by channel", NeedsConnectors: true},
 	{Slug: "demo-issues", Dir: "demo-issues", Title: "Issues", NeedsTracker: true},
 }
 

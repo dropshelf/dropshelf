@@ -364,7 +364,7 @@ func (d *demoInstaller) print(v any, plain func(w io.Writer)) error {
 	return nil
 }
 
-// The sales demo's warehouse: a Postgres URL without its password, and the password, which the
+// The signups demo's warehouse: a Postgres URL without its password, and the password, which the
 // source names by reference so it stays in the environment of every process that reads it.
 const (
 	demoWarehouseEnv = "DROPSHELF_DEMO_WAREHOUSE_URL"

@@ -18,7 +18,7 @@ func TestEveryDemoZipsWithIndexAtTheTop(t *testing.T) {
 	require.Equal(t, "demo-issues", All[4].Slug)
 	require.True(t, All[4].NeedsTracker)
 	require.False(t, All[4].NeedsConnectors, "the issues demo needs no warehouse")
-	require.Equal(t, "demo-sales", All[3].Slug)
+	require.Equal(t, "demo-signups", All[3].Slug)
 	require.True(t, All[3].NeedsConnectors)
 	require.False(t, All[3].NeedsDB)
 	require.Equal(t, "demo-welcome", All[0].Slug)
@@ -90,9 +90,9 @@ func TestThePhotoWallWritesOnlyText(t *testing.T) {
 	require.Equal(t, 12, seeds)
 }
 
-// The sales demo ships its queries file, which a plain embed pattern would leave out, and puts every
+// The signups demo ships its queries file, which a plain embed pattern would leave out, and puts every
 // value into the page as text.
-func TestTheSalesDemoCarriesItsQueries(t *testing.T) {
+func TestTheSignupsDemoCarriesItsQueries(t *testing.T) {
 	b, err := Zip(All[3])
 	require.NoError(t, err)
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
@@ -102,13 +102,13 @@ func TestTheSalesDemoCarriesItsQueries(t *testing.T) {
 		names[f.Name] = true
 	}
 	require.True(t, names["_dropshelf/queries.yaml"], "got %v", names)
-	page, err := files.ReadFile("demo-sales/index.html")
+	page, err := files.ReadFile("demo-signups/index.html")
 	require.NoError(t, err)
 	require.Contains(t, string(page), "dropshelf.connect(")
 	for _, sink := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write"} {
 		require.NotContains(t, string(page), sink)
 	}
-	q, err := files.ReadFile("demo-sales/_dropshelf/queries.yaml")
+	q, err := files.ReadFile("demo-signups/_dropshelf/queries.yaml")
 	require.NoError(t, err)
 	require.Contains(t, string(q), "source: demo-warehouse")
 }

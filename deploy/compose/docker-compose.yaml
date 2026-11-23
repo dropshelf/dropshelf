@@ -64,7 +64,7 @@ services:
       timeout: 5s
       retries: 20
 
-  # The fake company warehouse the connectors browser suite and the demo sales drop read: a second
+  # The fake company warehouse the connectors browser suite and the demo signups drop read: a second
   # Postgres, seeded by warehouse-init.sql, which also creates the read-only dropshelf_reader role
   # (password "reader", published, development only). Only the dex stack, the one with connectors on.
   warehouse:

@@ -106,8 +106,8 @@ The first run builds the image. Then:
 2. **Open the demo drops.** Your **Home** lists them:
    - `demo-all-hands`, a Q&A board that updates live in every open tab.
    - `demo-photo-wall`, a wall of photos everyone pins to.
-   - `demo-sales`, signups charted from a sample database through a connector.
-   - `demo-issues`, an issue tracker read from an MCP server.
+   - `demo-signups`, signups per channel, read live from a sample database through a connector.
+   - `demo-issues`, an issues overview read live from an MCP server.
 3. **Publish a drop.** Drag the folder `test/fixtures/site` onto the dashboard and select
    **Publish**. A few seconds later it is live at its own address.
 4. **Hand it to your agent.** Select **Connect** in the dashboard for the commands, then ask your

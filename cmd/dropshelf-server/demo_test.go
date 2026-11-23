@@ -343,14 +343,14 @@ func TestAFailedFirstInstallDoesNotMarkTheDemosInstalled(t *testing.T) {
 
 func requireSalesSkipped(t *testing.T, rep demoJSON, reason string) {
 	t.Helper()
-	last := rep.line(t, "demo-sales")
+	last := rep.line(t, "demo-signups")
 	require.Equal(t, "skipped", last.Status)
 	require.Equal(t, reason, last.Reason)
 }
 
 const demoConnectors = `connectors: { enabled: true, secrets: ["0123456789abcdef0123456789abcdef"] }`
 
-// With connectors on but no warehouse named, the sales demo says what to set rather than failing.
+// With connectors on but no warehouse named, the signups demo says what to set rather than failing.
 func TestDemoInstallSkipsTheSalesDemoWithoutAWarehouse(t *testing.T) {
 	t.Setenv("DROPSHELF_DEMO_WAREHOUSE_URL", "")
 	cfg := demoConfig(t, true, demoConnectors)
@@ -360,7 +360,7 @@ func TestDemoInstallSkipsTheSalesDemoWithoutAWarehouse(t *testing.T) {
 }
 
 // With a warehouse, the installer registers it as a source the demo user may use, its password
-// read from the environment rather than stored, and deploys the sales demo, whose queries pass the
+// read from the environment rather than stored, and deploys the signups demo, whose queries pass the
 // same check a member's deploy meets.
 func TestDemoInstallDeploysTheSalesDemoOnTheWarehouse(t *testing.T) {
 	u := connectortest.PostgresFixture(t)
@@ -374,7 +374,7 @@ func TestDemoInstallDeploysTheSalesDemoOnTheWarehouse(t *testing.T) {
 	cfg := demoConfig(t, true, demoConnectors)
 	code, rep, errs := installDemos(t, cfg)
 	require.Equal(t, 0, code, "%s %+v", errs, rep.Drops)
-	last := rep.line(t, "demo-sales")
+	last := rep.line(t, "demo-signups")
 	require.Equal(t, "installed", last.Status, last.Reason)
 
 	st := openDemoStore(t, cfg)
@@ -389,7 +389,7 @@ func TestDemoInstallDeploysTheSalesDemoOnTheWarehouse(t *testing.T) {
 	require.Equal(t, []store.SourceGrant{{Kind: store.GrantEmail, Value: demos.Email, Scope: []store.ScopeEntry{{Schema: "marketing"}},
 		Policy: store.PolicyOpen, Visibility: store.GrantVisibilityAny}}, src.Grants,
 		"the demo user may read marketing, which the demo's queries read")
-	drop, err := st.Drops().GetBySlug(ctx, "demo-sales")
+	drop, err := st.Drops().GetBySlug(ctx, "demo-signups")
 	require.NoError(t, err)
 	qs, err := st.Connectors().DeployQueries(ctx, *drop.CurrentDeployID)
 	require.NoError(t, err)
@@ -401,10 +401,10 @@ func TestDemoInstallDeploysTheSalesDemoOnTheWarehouse(t *testing.T) {
 	}
 
 	// Again: the source is there already and is reused, not a second one or an error.
-	require.Equal(t, 0, run([]string{"rm", "demo-sales", "--yes", "--config", cfg}, &bytes.Buffer{}, &bytes.Buffer{}))
+	require.Equal(t, 0, run([]string{"rm", "demo-signups", "--yes", "--config", cfg}, &bytes.Buffer{}, &bytes.Buffer{}))
 	code, rep, errs = installDemos(t, cfg, "--again")
 	require.Equal(t, 0, code, errs)
-	require.Equal(t, "installed", rep.line(t, "demo-sales").Status)
+	require.Equal(t, "installed", rep.line(t, "demo-signups").Status)
 }
 
 // With connectors on but no tracker named, the issues demo says what to set rather than failing.

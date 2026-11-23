@@ -46,7 +46,7 @@ platform:
   assets:
     enabled: true
 
-# Connectors on, for the connectors browser suite and the demo sales drop. The sealing secret is
+# Connectors on, for the connectors browser suite and the demo signups drop. The sealing secret is
 # DROPSHELF_CONNECTORS_SECRETS in docker-compose.yaml, a published dev-only value.
 connectors:
   enabled: true
