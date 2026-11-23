@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,6 +49,8 @@ var wantAnnotations = map[string]hints{
 	"list_drop_files":  {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"read_drop_files":  {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"get_type_guide":   {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	// It sends whatever request it is given, a DELETE included, so a client should confirm it as one.
+	"fetch_from_drop": {readOnly: false, destructive: true, idempotent: false, openWorld: false},
 	// The connector tools read through the API; run_query runs a SELECT, uncached, which changes
 	// nothing however often it is repeated.
 	"list_sources":    {readOnly: true, destructive: false, idempotent: true, openWorld: false},
@@ -73,7 +76,7 @@ func requireHints(t *testing.T, name string, want hints, got *mcp.ToolAnnotation
 // and so does a tool registered with no annotations or with one hint left implicit.
 func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	registered := map[string]bool{}
-	on := &server{cfg: Config{Instance: api.InstanceRepr{Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Connectors: api.PlatformConnectorsRepr{Enabled: true}}}}}
+	on := &server{cfg: Config{Drops: http.NotFoundHandler(), Instance: api.InstanceRepr{Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Connectors: api.PlatformConnectorsRepr{Enabled: true}}}}}
 	for _, spec := range on.tools() {
 		_, ok := wantAnnotations[spec.name]
 		require.True(t, ok, "tool %s is registered but not in the annotations table", spec.name)
@@ -81,7 +84,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	}
 	require.Len(t, registered, len(wantAnnotations), "every row of the annotations table is a registered tool")
 
-	h := newHarnessOpts(t, harnessOpts{db: true, connectors: true})
+	h := newHarnessOpts(t, harnessOpts{db: true, connectors: true, drops: http.NotFoundHandler()})
 	s := h.session(t, "alice")
 	res, err := s.ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -98,7 +101,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 31)
+	require.Len(t, res.Tools, 32)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.

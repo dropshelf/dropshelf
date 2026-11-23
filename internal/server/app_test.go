@@ -866,12 +866,38 @@ func TestMCPThroughTheMountedHandler(t *testing.T) {
 
 	tools, err := s.ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, tools.Tools, 21)
+	require.Len(t, tools.Tools, 23)
 
 	res, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_drop_files", Arguments: map[string]any{
 		"slug": "agent-demo", "type": "site", "note": "First", "files": []map[string]any{{"path": "index.html", "content": "<h1>from mcp</h1>"}}}})
 	require.NoError(t, err)
 	require.False(t, res.IsError, "%+v", res.Content)
+	// fetch_from_drop reaches the drop hosts' handler in process, at the drop's own address.
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "fetch_from_drop", Arguments: map[string]any{"slug": "agent-demo"}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+	fetched := res.StructuredContent.(map[string]any)
+	require.Equal(t, float64(200), fetched["status"], "%+v", fetched)
+	require.Contains(t, fetched["body"], "<h1>from mcp</h1>")
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "fetch_from_drop", Arguments: map[string]any{"slug": "agent-demo", "path": "/_dropshelf/me"}})
+	require.NoError(t, err)
+	require.Equal(t, float64(200), res.StructuredContent.(map[string]any)["status"], "%+v", res.StructuredContent)
+	require.Contains(t, res.StructuredContent.(map[string]any)["body"], `"email"`)
+	// A draft is read at its preview address before it is published, and the live drop is unchanged.
+	versions, err := s.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_versions", Arguments: map[string]any{"slug": "agent-demo"}})
+	require.NoError(t, err)
+	live := versions.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)["id"]
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_drop_files", Arguments: map[string]any{
+		"slug": "agent-demo", "base": live, "note": "Second", "files": []map[string]any{{"path": "index.html", "content": "<h1>a draft</h1>"}}}})
+	require.NoError(t, err)
+	require.False(t, res.IsError, "%+v", res.Content)
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "fetch_from_drop", Arguments: map[string]any{"slug": "agent-demo", "version": 2}})
+	require.NoError(t, err)
+	require.Contains(t, res.StructuredContent.(map[string]any)["body"], "<h1>a draft</h1>", "%+v", res.StructuredContent)
+	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "fetch_from_drop", Arguments: map[string]any{"slug": "agent-demo"}})
+	require.NoError(t, err)
+	require.Contains(t, res.StructuredContent.(map[string]any)["body"], "<h1>from mcp</h1>")
+
 	res, err = s.CallTool(context.Background(), &mcp.CallToolParams{Name: "set_visibility", Arguments: map[string]any{
 		"slug": "agent-demo", "visibility": "restricted"}})
 	require.NoError(t, err)

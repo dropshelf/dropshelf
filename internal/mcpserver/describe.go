@@ -53,7 +53,7 @@ var toolRequires = map[string]string{
 	"publish_version": "", "rename_drop": "", "set_retention": "", "set_visibility": "",
 	"describe_drop": "", "list_people": "", "get_platform_guide": "", "add_person": "",
 	"remove_person": "", "delete_drop": "", "list_comments": "", "add_comment": "", "reply_to_comment": "",
-	"resolve_comment": "", "write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "",
+	"resolve_comment": "", "write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "", "fetch_from_drop": "",
 	"list_collections": "platform.db", "list_documents": "platform.db", "import_collection": "platform.db",
 	"delete_documents": "platform.db", "wipe_collection": "platform.db", "share_collection": "platform.db",
 	"list_sources": "connectors", "describe_source": "connectors", "run_query": "connectors",
@@ -66,7 +66,7 @@ func DescribeConfig() Config {
 	inst.Platform.DB.Enabled = true
 	inst.Platform.Assets.Enabled = true
 	inst.Platform.Connectors.Enabled = true
-	return Config{API: http.NotFoundHandler(), PublicBaseURL: "https://drop.example.com", Instance: inst}
+	return Config{API: http.NotFoundHandler(), Drops: http.NotFoundHandler(), PublicBaseURL: "https://drop.example.com", Instance: inst}
 }
 
 // Describe lists what the server built from cfg registers, by connecting a client to it in process.

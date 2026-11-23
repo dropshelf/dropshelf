@@ -127,6 +127,25 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// dropHosts is the drop branch of the router on its own, for a caller inside the process: the MCP
+// server's fetch_from_drop sends a request to a drop's address without going through the listener.
+// The host is classified exactly as the router does, so anything that is not a drop's address is
+// refused here too, and the slug and preview version reach the drop handler the same way.
+func dropHosts(baseDomain string, drop http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cls, slug, version := Classify(r.Host, baseDomain)
+		if cls != ClassDrop {
+			unknownHost(w, r)
+			return
+		}
+		ctx := serve.WithSlug(r.Context(), slug)
+		if version > 0 {
+			ctx = serve.WithPreviewVersion(ctx, version)
+		}
+		drop.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
 // unknownHost writes the RFC 9457 body for a host that is neither the control plane nor a drop.
 // internal/api owns the shared problem helpers, but it sits above the router, so this one document
 // is spelled out here.

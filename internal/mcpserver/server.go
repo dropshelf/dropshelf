@@ -13,7 +13,10 @@ import (
 
 // Config is what the wiring hands New.
 type Config struct {
-	API           http.Handler // the API as mounted, authentication middleware included
+	API http.Handler // the API as mounted, authentication middleware included
+	// Drops is the drop hosts' handler, visitor authentication included, which fetch_from_drop sends
+	// its request to. Nil serves no such tool.
+	Drops         http.Handler
 	PublicBaseURL string
 	Version       string
 	AgentsGuide   []byte           // served as the dropshelf://docs/agents resource
@@ -23,7 +26,9 @@ type Config struct {
 }
 
 type server struct {
-	c        *client
+	c *client
+	// drops is c for the drop hosts' handler; only its serve is used.
+	drops    *client
 	cfg      Config
 	drop     map[string]any // the Drop schema, inlined and portable
 	dropPage map[string]any // { items: [Drop], nextCursor }
@@ -44,6 +49,9 @@ func newServer(cfg Config) *mcp.Server {
 	// The API's Drop schema, with its type unions spelled as anyOf, since every tool that answers a
 	// drop declares it and a client that takes one type per schema has to be able to read it.
 	s := &server{c: newClient(cfg.API, cfg.PublicBaseURL, cfg.Version, cfg.Log), cfg: cfg, drop: portable(api.ResolvedSchema("Drop"))}
+	if cfg.Drops != nil {
+		s.drops = newClient(cfg.Drops, cfg.PublicBaseURL, cfg.Version, cfg.Log)
+	}
 	s.dropRead = s.drop
 	if cfg.Instance.Platform.Connectors.Enabled {
 		s.dropRead = withQueries(s.drop, portable(api.ResolvedSchema("DropQuery")), "the live version's queries from _dropshelf/queries.yaml with their state, for the drop's owner, editors and admins")
@@ -125,12 +133,12 @@ func (s *server) tools() []toolSpec {
 		{"list_drop_files", s.listDropFilesTool},
 		{"read_drop_files", s.readDropFilesTool},
 		{"get_type_guide", s.typeGuideTool},
-	}, append(s.dataTools(), s.connectorTools()...)...)
+	}, append(append(s.fetchTools(), s.dataTools()...), s.connectorTools()...)...)
 }
 
 func boolp(b bool) *bool { return &b }
 
-// The four annotation shapes every tool is one of. openWorldHint is false on all of them: a tool
+// The annotation shapes every tool is one of. openWorldHint is false on all of them: a tool
 // that reaches only this instance is a closed world. They are hints for a client's confirmation
 // prompts, not enforcement; the API's own checks run on every call regardless.
 var (
@@ -138,6 +146,9 @@ var (
 	write       = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(false), IdempotentHint: false, OpenWorldHint: boolp(false)}
 	idempotent  = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(false), IdempotentHint: true, OpenWorldHint: boolp(false)}
 	destructive = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: true, OpenWorldHint: boolp(false)}
+	// anyRequest is fetch_from_drop's: what it does is the request's to say, so it is hinted as the
+	// most a request can do, a delete, and as not safe to repeat, a POST.
+	anyRequest = &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: boolp(true), IdempotentHint: false, OpenWorldHint: boolp(false)}
 )
 
 var errNoToken = errors.New("mcp: the request carries no Authorization header")

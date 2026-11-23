@@ -582,6 +582,8 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	// client got it from the OAuth server (design 2026-10-03). The API handler it is handed is the
 	// unwrapped one, so an in-process call never touches cookie renewal, and the tool call's context
 	// derives from the request below, so the API's event line carries this request's id.
+	// fetch_from_drop is the one tool that reaches past the API, to the drop hosts' handler, which
+	// checks the same bearer token itself.
 	metadataURL := base + "/.well-known/oauth-protected-resource"
 	mcpLog := log.With("component", "mcp")
 	mcpFail := func(w http.ResponseWriter, r *http.Request, err error) {
@@ -592,7 +594,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		}
 		api.WriteMCPChallenge(w, r, authn.oauth != nil, metadataURL)
 	}
-	mcpHandler := mcpserver.New(mcpserver.Config{API: apiHandler, PublicBaseURL: base, Version: version.Version,
+	mcpHandler := mcpserver.New(mcpserver.Config{API: apiHandler, Drops: dropHosts(cfg.Server.BaseDomain, dropHandler), PublicBaseURL: base, Version: version.Version,
 		AgentsGuide: api.AgentsGuide(), PlatformGuide: api.RenderPlatformGuide(instance), Instance: instance, Log: mcpLog})
 	// A tool call can carry a whole site inline (write_drop_files, up to 8 MB on the wire), so its body
 	// reads under the upload budget rather than the default one the listener applies.

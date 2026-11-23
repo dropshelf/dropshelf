@@ -92,6 +92,8 @@ type harnessOpts struct {
 	// mcp adds, to connectors, a test MCP server as the source company-mcp, allowing sales_by_day
 	// and whoami, with the admin and alice connected to it.
 	mcp bool
+	// drops stands in for the drop hosts' handler, which fetch_from_drop sends its request to.
+	drops http.Handler
 }
 
 func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
@@ -193,8 +195,8 @@ func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
 	if wrap != nil {
 		mcpAPI = wrap(apiHandler)
 	}
-	mcpH := New(Config{API: mcpAPI, PublicBaseURL: "https://drop.example.com", Version: "t", AgentsGuide: []byte("# guide\n"),
-		PlatformGuide: []byte("# platform\n\nThis instance does not enable the drop database: skip the sections.\n"),
+	mcpH := New(Config{API: mcpAPI, Drops: o.drops, PublicBaseURL: "https://drop.example.com", Version: "t", AgentsGuide: []byte("# guide\n"),
+		PlatformGuide: []byte("# platform\n\nThis instance does not enable the drop database: skip the sections.\n\n## Store data in a drop\nput and list.\n\n## Tokens\nA token is a member's.\n"),
 		Instance:      inst, Log: log})
 	h.srv = httptest.NewServer(auth.Require(users, func(w http.ResponseWriter, r *http.Request, err error) { w.WriteHeader(401) })(mcpH))
 	t.Cleanup(h.srv.Close)

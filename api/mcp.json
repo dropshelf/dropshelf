@@ -651,6 +651,49 @@
       "requires": "connectors"
     },
     {
+      "name": "fetch_from_drop",
+      "description": "Send one request to a drop's own address, signed in as the token's owner, and read the answer: the page as it is served, or a route the page's script calls, such as /_dropshelf/me or /_dropshelf/db/\u003ccollection\u003e. Use it to check a drop, or with version a draft's preview before publishing, without a browser. It runs no JavaScript, so it shows what the page is sent, not what it draws. A write (POST, PUT, DELETE) changes the drop's real documents, as the page would, on a preview too. The answer is the status, the content type and the body as text, cut at 64 KB; a redirect is not followed and a live stream (_events) is not read.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "the request body as text, JSON for the /_dropshelf/ routes",
+            "type": "string"
+          },
+          "content_type": {
+            "description": "the body's content type; application/json when omitted",
+            "type": "string"
+          },
+          "method": {
+            "description": "the HTTP method; GET when omitted, POST when there is a body",
+            "type": "string"
+          },
+          "path": {
+            "description": "a path on the drop's own address, with its query: / for the page, /_dropshelf/me for the visitor, /_dropshelf/db/\u003ccollection\u003e for documents; / when omitted",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          },
+          "version": {
+            "description": "request this version's preview instead of the live drop, to check a draft before publish_version; a preview reads and writes the drop's real documents",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "get_drop",
       "description": "One drop: its address, owner, visibility, retention, expiry and current version, and for its owner and editors the live version's queries with their state.",
       "inputSchema": {
