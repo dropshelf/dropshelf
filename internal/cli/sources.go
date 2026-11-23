@@ -195,6 +195,27 @@ type sourceDetail struct {
 	// Blocked are the tools listed that a drop's query may not call. The route answers them only to
 	// an admin, who sees every tool the server has; the source's allow rule refuses them.
 	Blocked []string `json:"blocked,omitempty"`
+	// Limits are the source's rules a query is held to, from the list.
+	Limits *sourceLimits `json:"limits,omitempty"`
+}
+
+// sourceLimits are how long a source caches an answer and how many rows one may have.
+type sourceLimits struct {
+	CacheDefault string `json:"cacheDefault"`
+	CacheMin     string `json:"cacheMin"`
+	MaxRows      int    `json:"maxRows,omitempty"`
+}
+
+// limitsLine says the limits a query on the source is held to, or nothing when they are not known.
+func (d sourceDetail) limitsLine() string {
+	if d.Limits == nil || d.Limits.CacheDefault == "" {
+		return ""
+	}
+	s := fmt.Sprintf("Answers are cached for %s unless a query's cache: says otherwise, and a query may ask for no less than %s.", d.Limits.CacheDefault, d.Limits.CacheMin)
+	if !d.mcp() && d.Limits.MaxRows > 0 {
+		s += fmt.Sprintf(" An answer has at most %d rows; a query answering more is refused, never cut.", d.Limits.MaxRows)
+	}
+	return s + "\n"
 }
 
 func (d sourceDetail) mcp() bool { return d.Kind != "" && d.Kind != "sql" }
@@ -239,14 +260,15 @@ func (a *app) sourcesShow(args []string) error {
 	if err := c.Do(a.ctx, "GET", "/api/v1/connectors/"+url.PathEscape(name), nil, "", &d); err != nil {
 		return a.sourceErrFor(c, name, err)
 	}
-	if d.mcp() {
-		// The tools come without the source's allow rule, which the list carries. Without the list
-		// every tool is taken as callable, which is what a member's answer holds anyway.
-		if srcs, err := a.sourceList(c); err == nil {
-			for _, s := range srcs {
-				if s.Name != d.Name {
-					continue
-				}
+	// The source's allow rule and limits are on the list, not on what it holds. Without the list every
+	// tool is taken as callable, which is what a member's answer holds anyway, and no limits are said.
+	if srcs, err := a.sourceList(c); err == nil {
+		for _, s := range srcs {
+			if s.Name != d.Name {
+				continue
+			}
+			d.Limits = &sourceLimits{CacheDefault: s.CacheDefault, CacheMin: s.CacheMin, MaxRows: s.MaxRows}
+			if d.mcp() {
 				for _, t := range d.Tools {
 					if !callable(s, t) {
 						d.Blocked = append(d.Blocked, t.Name)
@@ -295,6 +317,9 @@ func toolsText(d sourceDetail) string {
 	if len(d.Blocked) > 0 {
 		b.WriteString("\nYou see the tools a drop may not call because you are an admin: the source's allow rule refuses them, and the Connectors page changes it.\n")
 	}
+	if l := d.limitsLine(); l != "" {
+		b.WriteString("\n" + l)
+	}
 	fmt.Fprintf(&b, "\ndropshelf sources show %s <tool> prints a tool's full arguments and a queries.yaml entry for it.\n", d.Name)
 	fmt.Fprintf(&b, "dropshelf sources run %s <tool> --args '{...}' calls it once, to see what it answers.", d.Name)
 	return b.String()
@@ -320,6 +345,9 @@ func tablesText(d sourceDetail) string {
 		rows = append(rows, []string{relationName(r), what, strings.Join(cols, ", ")})
 	}
 	b.WriteString(table([]string{"NAME", "KIND", "COLUMNS"}, rows))
+	if l := d.limitsLine(); l != "" {
+		b.WriteString("\n" + l)
+	}
 	fmt.Fprintf(&b, "\ndropshelf sources show %s <table> prints a queries.yaml entry for one.\n", d.Name)
 	fmt.Fprintf(&b, "dropshelf sources run %s --sql 'SELECT ...' tries a statement.", d.Name)
 	return b.String()
@@ -371,6 +399,9 @@ func (a *app) showTool(d sourceDetail, name string) error {
 	} else {
 		b.WriteString("  none\n")
 	}
+	if l := d.limitsLine(); l != "" {
+		b.WriteString("\n" + l)
+	}
 	b.WriteString("\nIn _dropshelf/queries.yaml (replace the example values; a value a visitor picks is a {{param}} under params):\n\n")
 	b.WriteString(entry)
 	js := pageCall(d.Name, queryName(tool.Name), "res.result is what the tool returned; res.fetchedAt says when it was read.")
@@ -409,6 +440,9 @@ func (a *app) showTable(d sourceDetail, name string) error {
 		rows = append(rows, []string{col.Name, col.Type})
 	}
 	b.WriteString(table([]string{"COLUMN", "TYPE"}, rows))
+	if l := d.limitsLine(); l != "" {
+		b.WriteString("\n" + l)
+	}
 	b.WriteString("\nIn _dropshelf/queries.yaml:\n\n")
 	b.WriteString(entry)
 	names := make([]string, 0, len(rel.Columns))

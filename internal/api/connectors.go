@@ -815,6 +815,12 @@ type memberSourceRepr struct {
 	// Allow is which tools a drop may call (readonly or listed) and Auth how members sign in.
 	Allow string `json:"allow,omitempty"`
 	Auth  string `json:"auth,omitempty"`
+	// The source's limits a query is held to, so it can be written within them: how long an answer
+	// is cached when the query says nothing, the shortest cache a query may ask for, and the most rows
+	// an answer may have.
+	CacheDefault string `json:"cacheDefault"`
+	CacheMin     string `json:"cacheMin"`
+	MaxRows      int    `json:"maxRows"`
 }
 
 func withoutNotes(gs []store.SourceGrant) []store.SourceGrant {
@@ -882,7 +888,8 @@ func (h *handlers) listMemberSources(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]memberSourceRepr, len(srcs))
 	for i, s := range srcs {
-		out[i] = memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants)}
+		out[i] = memberSourceRepr{Name: s.Source.Name, Kind: s.Source.Kind, Driver: s.Source.Driver, Scope: s.Scope, Grants: withoutNotes(s.Grants),
+			CacheDefault: shortDuration(s.Source.CacheDefault), CacheMin: shortDuration(s.Source.CacheMin), MaxRows: s.Source.MaxRows}
 		if s.Source.Kind != sqlKind {
 			cfg, err := mcpkind.StoredConfig(s.Source.Config)
 			if err != nil {

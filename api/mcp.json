@@ -1797,6 +1797,14 @@
                   ],
                   "type": "string"
                 },
+                "cacheDefault": {
+                  "description": "How long an answer is cached when the query names no cache, such as 15m.",
+                  "type": "string"
+                },
+                "cacheMin": {
+                  "description": "The shortest cache a query may ask for; a deploy refuses a shorter one.",
+                  "type": "string"
+                },
                 "connected": {
                   "description": "For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.",
                   "type": "boolean"
@@ -1877,6 +1885,10 @@
                   "description": "sql for a database, mcp for an MCP server.",
                   "type": "string"
                 },
+                "maxRows": {
+                  "description": "The most rows an answer may have; a query answering more is refused, never cut.",
+                  "type": "integer"
+                },
                 "name": {
                   "type": "string"
                 },
@@ -1927,7 +1939,10 @@
                 "kind",
                 "driver",
                 "scope",
-                "grants"
+                "grants",
+                "cacheDefault",
+                "cacheMin",
+                "maxRows"
               ],
               "type": "object"
             },

@@ -671,15 +671,21 @@ type MemberSource struct {
 	Allow *string `json:"allow,omitempty"`
 	// For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to. One of: oauth, token, none.
 	Auth *string `json:"auth,omitempty"`
+	// How long an answer is cached when the query names no cache, such as 15m.
+	CacheDefault string `json:"cacheDefault"`
+	// The shortest cache a query may ask for; a deploy refuses a shorter one.
+	CacheMin string `json:"cacheMin"`
 	// For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection.
 	Connected *bool  `json:"connected,omitempty"`
 	Driver    string `json:"driver"`
 	// The grants that name you, with the rules a query of yours runs under; empty for an admin no grant names.
 	Grants []SourceGrant `json:"grants"`
 	// sql for a database, mcp for an MCP server.
-	Kind  string `json:"kind"`
-	Name  string `json:"name"`
-	Scope Scope  `json:"scope"`
+	Kind string `json:"kind"`
+	// The most rows an answer may have; a query answering more is refused, never cut.
+	MaxRows int    `json:"maxRows"`
+	Name    string `json:"name"`
+	Scope   Scope  `json:"scope"`
 	// For an MCP server whose allow is listed: the tools a query may call.
 	Tools []string `json:"tools,omitempty"`
 }

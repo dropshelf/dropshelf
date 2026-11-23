@@ -1063,8 +1063,11 @@ func components(sessionCookie string) object {
 				"lastError":   str("Why the connection needs a sign-in, when it does."),
 				"connectedAt": timestamp("When you connected."),
 			}),
-			"MemberSource": schema([]string{"name", "kind", "driver", "scope", "grants"}, object{
-				"name": str(""), "kind": str("sql for a database, mcp for an MCP server."), "driver": str(""), "scope": ref("Scope"),
+			"MemberSource": schema([]string{"name", "kind", "driver", "scope", "grants", "cacheDefault", "cacheMin", "maxRows"}, object{
+				"cacheDefault": str("How long an answer is cached when the query names no cache, such as 15m."),
+				"cacheMin":     str("The shortest cache a query may ask for; a deploy refuses a shorter one."),
+				"maxRows":      object{"type": "integer", "description": "The most rows an answer may have; a query answering more is refused, never cut."},
+				"name":         str(""), "kind": str("sql for a database, mcp for an MCP server."), "driver": str(""), "scope": ref("Scope"),
 				"tools":     described(arrayOf(str("")), "For an MCP server whose allow is listed: the tools a query may call."),
 				"allow":     described(object{"type": "string", "enum": []string{"readonly", "listed", "all"}}, "For an MCP server: readonly lets a query call every tool that says of itself that it only reads; listed lets it call the tools in tools; all lets it call every tool, including one that writes."),
 				"auth":      described(object{"type": "string", "enum": []string{"oauth", "token", "none"}}, "For an MCP server: how members sign in. none is a server that asks nobody to sign in, with nothing to connect to."),

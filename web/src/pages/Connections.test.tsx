@@ -17,14 +17,17 @@ const instance = {
 
 // A database a grant names the reader on, and a server that asks nobody to sign in: the sources that
 // ask nothing of the member.
+// The source's limits, which no test here reads.
+const limits = { cacheDefault: '15m', cacheMin: '1m', maxRows: 10000 }
 const warehouse: MemberSource = {
   name: 'warehouse',
   kind: 'sql',
   driver: 'postgres',
   scope: { all: false, scope: [{ schema: 'sales' }] },
   grants: [{ kind: 'email', value: 'me@example.com', all: false, scope: [{ schema: 'sales' }], policy: 'open', visibility: 'any' }],
+  ...limits,
 }
-const status: MemberSource = { name: 'status', kind: 'mcp', driver: 'mcp', auth: 'none', connected: true, allow: 'listed', tools: ['list_incidents'], scope: { all: true }, grants: [] }
+const status: MemberSource = { name: 'status', kind: 'mcp', driver: 'mcp', auth: 'none', connected: true, allow: 'listed', tools: ['list_incidents'], scope: { all: true }, grants: [], ...limits }
 
 let list: Connection[]
 let others: MemberSource[]
@@ -32,7 +35,7 @@ let on: boolean
 let connectionsFail: boolean
 // Every MCP server is a source every member may use, so the sources answer names each connection too.
 const sources = (): MemberSource[] => [
-  ...list.map((c): MemberSource => ({ name: c.source, kind: 'mcp', driver: 'mcp', auth: c.auth as MemberSource['auth'], connected: c.state === 'connected', allow: 'readonly', scope: { all: true }, grants: [] })),
+  ...list.map((c): MemberSource => ({ name: c.source, kind: 'mcp', driver: 'mcp', auth: c.auth as MemberSource['auth'], connected: c.state === 'connected', allow: 'readonly', scope: { all: true }, grants: [], ...limits })),
   ...others,
 ]
 let calls: { method: string; path: string; body: unknown }[]

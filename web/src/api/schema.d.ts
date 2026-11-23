@@ -2238,6 +2238,10 @@ export interface components {
              * @enum {string}
              */
             auth?: "oauth" | "token" | "none";
+            /** @description How long an answer is cached when the query names no cache, such as 15m. */
+            cacheDefault: string;
+            /** @description The shortest cache a query may ask for; a deploy refuses a shorter one. */
+            cacheMin: string;
             /** @description For an MCP server: whether you are connected to it, or true when it asks nobody to sign in. A query that calls its tools runs with your own connection. */
             connected?: boolean;
             driver: string;
@@ -2245,6 +2249,8 @@ export interface components {
             grants: components["schemas"]["SourceGrant"][];
             /** @description sql for a database, mcp for an MCP server. */
             kind: string;
+            /** @description The most rows an answer may have; a query answering more is refused, never cut. */
+            maxRows: number;
             name: string;
             scope: components["schemas"]["Scope"];
             /** @description For an MCP server whose allow is listed: the tools a query may call. */

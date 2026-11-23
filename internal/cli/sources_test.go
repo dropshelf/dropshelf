@@ -80,6 +80,8 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Contains(t, e.out.String(), "sales_by_day")
 	require.Contains(t, e.out.String(), "args: day? string, op? string")
 	require.NotContains(t, e.out.String(), "create_note", "a member sees only the tools a drop may call")
+	require.Contains(t, e.out.String(), "Answers are cached for 15m unless a query's cache: says otherwise, and a query may ask for no less than 1m.",
+		"the source's cache rules are said where a query is written")
 
 	require.Equal(t, ExitOK, e.run("sources", "show", "company-mcp", "sales_by_day", "--json"), e.err.String())
 	var shown struct {
