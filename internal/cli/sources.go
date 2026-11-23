@@ -404,7 +404,7 @@ func (a *app) showTool(d sourceDetail, name string) error {
 	}
 	b.WriteString("\nIn _dropshelf/queries.yaml (replace the example values; a value a visitor picks is a {{param}} under params):\n\n")
 	b.WriteString(entry)
-	js := pageCall(d.Name, queryName(tool.Name), "res.result is what the tool returned; res.fetchedAt says when it was read.")
+	js := pageCall(d.Name, queryName(tool.Name), toolParams, "res.result is what the tool returned; res.fetchedAt says when it was read.")
 	b.WriteString("\nIn the page:\n\n" + indent(js, "  ") + "\n")
 	fmt.Fprintf(&b, "\nTry it first: dropshelf sources run %s %s --args %s", shellQuote(d.Name), shellQuote(tool.Name), shellQuote(exampleArgsJSON(tool.InputSchema)))
 	return a.out(map[string]any{"source": d.Name, "tool": tool, "queriesYAML": entry, "pageJS": js}, b.String())
@@ -453,24 +453,32 @@ func (a *app) showTable(d sourceDetail, name string) error {
 		}
 		names = append(names, n)
 	}
-	js := pageCall(d.Name, queryName(rel.Name), "res.objects() is the rows as objects: [{ "+strings.Join(names, ", ")+" }, ...]; res.fetchedAt says when it was read.")
+	js := pageCall(d.Name, queryName(rel.Name), sqlParams, "res.objects() is the rows as objects: [{ "+strings.Join(names, ", ")+" }, ...]; res.fetchedAt says when it was read.")
 	b.WriteString("\nIn the page:\n\n" + indent(js, "  ") + "\n")
 	fmt.Fprintf(&b, "\nTry it first: dropshelf sources run %s --sql %s", shellQuote(d.Name), shellQuote("SELECT "+selectList+" FROM "+from+" LIMIT 10"))
 	return a.out(map[string]any{"source": d.Name, "relation": rel, "queriesYAML": entry, "pageJS": js}, b.String())
 }
 
 // pageCall is the page's side of a query: the module that loads the platform's script and runs the
-// query by its name, with what its answer holds. A query with params takes them as an object in
-// run's second argument.
-func pageCall(source, query, answer string) string {
+// query by its name, with what its answer holds and how a parameter reaches it.
+func pageCall(source, query, params, answer string) string {
 	s, _ := json.Marshal(source)
 	q, _ := json.Marshal(query)
 	return "<script type=\"module\">\n" +
 		"  import dropshelf from '/_dropshelf/dropshelf.js'\n" +
-		"  const res = await dropshelf.connect(" + string(s) + ").run(" + string(q) + ")   // params: run(name, { from: '2026-11-01' })\n" +
+		"  const res = await dropshelf.connect(" + string(s) + ").run(" + string(q) + ")\n" +
 		"  // " + answer + "\n" +
+		"  // " + params + "\n" +
 		"</script>\n"
 }
+
+// How a visitor's choice reaches each kind of query. A tool's arguments are fixed in queries.yaml,
+// so a value the page passes goes through a {{param}} there; a statement's :placeholders are params
+// the page passes by name.
+const (
+	toolParams = "To let a visitor pick an argument, write it as \"{{team}}\" in args, declare team under params, and pass run(name, { team: 'web' })."
+	sqlParams  = "To let a visitor pick a value, write :from in the SQL, declare from under params, and pass run(name, { from: '2026-11-01' })."
+)
 
 // quoteIdent is a name as SQL reads it back exactly, case and spaces kept: in double quotes, a
 // double quote in it doubled. Postgres and Snowflake both read a quoted name so, and a reserved

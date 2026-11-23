@@ -94,6 +94,8 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Contains(t, shown.PageJS, "import dropshelf from '/_dropshelf/dropshelf.js'")
 	require.Contains(t, shown.PageJS, `dropshelf.connect("company-mcp").run("sales_by_day")`)
 	require.Contains(t, shown.PageJS, "res.result is what the tool returned")
+	require.NotContains(t, shown.PageJS, "from:", "a tool takes its arguments from args, not a statement's date")
+	require.Contains(t, shown.PageJS, `write it as "{{team}}" in args`)
 	defs, err := connector.ParseQueryFile([]byte(shown.QueriesYAML))
 	require.NoError(t, err, "the entry is a queries file the deploy reads:\n%s", shown.QueriesYAML)
 	require.Len(t, defs, 1)
@@ -218,6 +220,7 @@ func TestSourcesTableEntry(t *testing.T) {
 	require.NoError(t, json.Unmarshal(e.out.Bytes(), &page))
 	require.Contains(t, page.PageJS, `dropshelf.connect("sales").run("daily_signups")`, "the page's call runs the entry by its name")
 	require.Contains(t, page.PageJS, "res.objects() is the rows as objects: [{ day, signups }, ...]")
+	require.Contains(t, page.PageJS, "write :from in the SQL")
 	require.Contains(t, shown.QueriesYAML, "Bound it with a WHERE on params")
 }
 
