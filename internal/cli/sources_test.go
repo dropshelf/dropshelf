@@ -64,6 +64,11 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Equal(t, "connect_required", fail.Error.Details["code"])
 	require.Equal(t, "token", fail.Error.Details["auth"])
 
+	// Without --token, a server that takes one is a token to paste on the page, not a sign-in.
+	require.Equal(t, ExitOK, e.run("connections", "connect", "company-mcp"), e.err.String())
+	require.Contains(t, e.out.String(), "Paste the token company-mcp issued you on the Connections page: ")
+	require.NotContains(t, e.out.String(), "Sign in")
+
 	// -h on a subcommand says what it does, not only its flags.
 	require.Equal(t, ExitOK, e.run("connections", "connect", "-h"))
 	require.Contains(t, e.err.String(), "opened in a browser when run in a terminal")

@@ -115,7 +115,29 @@ func (a *app) connectionsConnect(args []string) error {
 			a.note("Could not open a browser: %v", err)
 		}
 	}
-	return a.out(map[string]any{"source": source, "url": page}, "Sign in to "+source+" in the browser: "+page)
+	// The page does what the server asks: a sign-in, or a box for the token it issued. The words say
+	// which, when the list says how the server signs members in.
+	auth := ""
+	var list struct {
+		Connections []client.Connection `json:"connections"`
+	}
+	if err := c.Do(a.ctx, "GET", "/api/v1/connections", nil, "", &list); err == nil {
+		for _, conn := range list.Connections {
+			if conn.Source == source {
+				auth = conn.Auth
+			}
+		}
+	}
+	msg := "Sign in to " + source + " in the browser: " + page
+	if auth == "token" {
+		msg = "Paste the token " + source + " issued you on the Connections page: " + page +
+			"\nOr, in your own terminal: dropshelf connections connect " + source + " --token"
+	}
+	out := map[string]any{"source": source, "url": page}
+	if auth != "" {
+		out["auth"] = auth
+	}
+	return a.out(out, msg)
 }
 
 func (a *app) connectionsDisconnect(args []string) error {
