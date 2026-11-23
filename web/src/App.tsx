@@ -1,12 +1,13 @@
 import { Loader2, RefreshCw } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
-import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Navigate, Outlet, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { ApiError } from './api/client'
 import { useAllBookmarks, useInstance, useMe, useOwnDrops, useSharedDrops } from './api/queries'
 import NotFound from './components/NotFound'
 import { NotFoundShown } from './components/notFoundShown'
 import SignInFrame, { StatusCircle } from './components/signin/SignInFrame'
 import ConnectButton from './components/connect/ConnectButton'
+import { OpenConnect } from './components/connect/openConnect'
 import { DeployProvider } from './deploy/DeployProvider'
 import Shell, { SidebarProvider } from './components/shell/Shell'
 import { PAGES, type PageKey } from './components/shell/pages'
@@ -123,6 +124,11 @@ function AppShell() {
   const location = useLocation()
   // Whether the page on screen is a Not found the address alone could not tell (NotFoundShown).
   const [missing, setMissing] = useState(false)
+  // Whether Connect your agent is open over the page on screen. Anything in the shell opens it
+  // through OpenConnect, so it never leaves the page the reader is on.
+  const [agent, setAgent] = useState(false)
+  const navigate = useNavigate()
+  const openAgent = useCallback(() => setAgent(true), [])
   // The whole listings every page reads: the reader's own drops feed My drops, Expiring soon and
   // the usage card; shared and bookmarks feed their pages and the counts. One read each, shared
   // through the query cache with the pages.
@@ -165,8 +171,13 @@ function AppShell() {
       </p>
     )
   }
-  // /connect is the Connect dialog over Home, so existing links to the page keep working.
+  // /connect is the Connect dialog over Home, so existing links to the page keep working; closing it
+  // there leaves that address behind.
   const connect = location.pathname === '/connect'
+  const setConnect = (o: boolean) => {
+    setAgent(o)
+    if (!o && connect) void navigate('/')
+  }
   return (
     <DeployProvider instance={instance.data} me={me.data}>
       <Shell
@@ -175,10 +186,12 @@ function AppShell() {
         counts={counts}
         usage={usage}
         crumbs={crumbsFor(location, me.data.admin, missing)}
-        headerRight={<ConnectButton instance={instance.data} open={connect ? true : undefined} />}
+        headerRight={<ConnectButton instance={instance.data} open={connect || agent} onOpenChange={setConnect} />}
       >
         <NotFoundShown.Provider value={setMissing}>
-          <Outlet context={{ me: me.data, instance: instance.data }} />
+          <OpenConnect.Provider value={openAgent}>
+            <Outlet context={{ me: me.data, instance: instance.data }} />
+          </OpenConnect.Provider>
         </NotFoundShown.Provider>
       </Shell>
     </DeployProvider>

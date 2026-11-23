@@ -14,6 +14,7 @@ import { Input } from '../ui/Input'
 import { expiryOf, relative } from '../../lib/expiry'
 import { dateFormat, lifetimeLabel, msOf } from '../../lib/retention'
 import { day, dayFormat } from './day'
+import { useOpenConnect } from '../connect/openConnect'
 import { Dot, Row, Rows, SectionHead, Tile, emptyRow } from './rows'
 
 // The lifetimes worth offering. They are a starting point rather than a rule: the instance's ceiling
@@ -84,6 +85,7 @@ type After = { id: string; app: boolean; index: number }
  */
 export default function TokenLists({ heading }: { heading: RefObject<HTMLHeadingElement | null> }) {
   const instance = useInstance()
+  const openConnect = useOpenConnect()
   const tokens = useTokens()
   const create = useCreateToken()
   const revoke = useRevokeToken()
@@ -258,7 +260,13 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
   const showApps = ready && (apps.length > 0 || instance.data?.mcp.oauth === true)
   // One pointer to Connect, on the apps list, or on the tokens where an agent needs a token. It is
   // an agent action, so it takes the iris button and the plug.
-  const connectLink = (
+  // It opens Connect your agent over this page; outside the app shell the address does the same over Home.
+  const connectLink = openConnect ? (
+    <button type="button" onClick={openConnect} aria-haspopup="dialog" className={buttonClass({ variant: 'ai', size: 'sm' })}>
+      <Plug aria-hidden="true" />
+      Connect an agent
+    </button>
+  ) : (
     <Link to="/connect" className={buttonClass({ variant: 'ai', size: 'sm' })}>
       <Plug aria-hidden="true" />
       Connect an agent

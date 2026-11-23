@@ -2,6 +2,7 @@ import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import AgentHint from './AgentHint'
+import { OpenConnect } from '../connect/openConnect'
 import { renderApp } from '../../test/render'
 import { drop as makeDrop, me } from '../../test/fixtures'
 import type { Drop, Me } from '../../api/types'
@@ -29,6 +30,20 @@ test('with no agent connected it offers to connect one', async () => {
   renderApp(<AgentHint drop={owned(2)} me={me} />)
   expect(await screen.findByText('Your agent can read these 2 change requests and fix them.')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connect')
+})
+
+test('inside the app it opens Connect your agent over the drop, without leaving it', async () => {
+  asMe({ connected: false, clientName: null, hasReadComments: false })
+  const open = vi.fn()
+  renderApp(
+    <OpenConnect.Provider value={open}>
+      <AgentHint drop={owned(2)} me={me} />
+    </OpenConnect.Provider>,
+  )
+  const connect = await screen.findByRole('button', { name: 'Connect an agent' })
+  expect(screen.queryByRole('link', { name: 'Connect an agent' })).toBeNull()
+  await userEvent.click(connect)
+  expect(open).toHaveBeenCalledOnce()
 })
 
 test('one change request reads as one', async () => {

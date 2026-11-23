@@ -4,6 +4,7 @@ import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import Connections from './Connections'
+import { OpenConnect } from '../components/connect/openConnect'
 import type { Instance, Token } from '../api/types'
 import { dateFormat } from '../lib/retention'
 import { renderApp } from '../test/render'
@@ -396,6 +397,21 @@ test('Connect an agent sits on the apps list, or on the tokens when agent sign-i
   expect(screen.queryByRole('heading', { name: /Signed-in apps/ })).not.toBeInTheDocument()
   const tokens = screen.getByRole('heading', { name: 'Tokens, 1' }).closest('section') as HTMLElement
   expect(within(tokens).getByRole('link', { name: 'Connect an agent' })).toHaveAttribute('href', '/connect')
+})
+
+test('inside the app Connect an agent opens its dialog over this page', async () => {
+  server()
+  const open = vi.fn()
+  renderApp(
+    <OpenConnect.Provider value={open}>
+      <Connections />
+    </OpenConnect.Provider>,
+    { route: '/connections/tokens' },
+  )
+  const connect = await screen.findByRole('button', { name: 'Connect an agent' })
+  expect(screen.queryByRole('link', { name: 'Connect an agent' })).toBeNull()
+  await userEvent.click(connect)
+  expect(open).toHaveBeenCalledOnce()
 })
 
 test('an instance without connectors shows no servers and asks for none', async () => {

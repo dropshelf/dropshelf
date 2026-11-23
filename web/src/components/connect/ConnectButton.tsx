@@ -1,6 +1,6 @@
 import { Plug, Server } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link } from 'react-router'
 import { useConnections } from '../../api/connections'
 import type { Instance } from '../../api/types'
 import * as Menu from '../ui/Menu'
@@ -24,16 +24,11 @@ const button = `${buttonClass({ variant: 'ai' })} max-sm:w-8 max-sm:px-0`
  */
 export default function ConnectButton({ instance, open: openProp, onOpenChange }: { instance: Instance; open?: boolean; onOpenChange?: (o: boolean) => void }) {
   const [own, setOwn] = useState(false)
-  const navigate = useNavigate()
   const servers = useConnections(instance.platform?.connectors?.enabled === true).data ?? []
   const waiting = servers.filter((c) => c.state !== 'connected').length
   const open = openProp ?? own
-  const setOpen = (o: boolean) => {
-    if (onOpenChange) onOpenChange(o)
-    else setOwn(o)
-    // /connect opens this dialog, and closing it leaves that address behind.
-    if (!o && openProp !== undefined) void navigate('/')
-  }
+  // The shell holds the open state when it passes it, so other parts of the page can open the dialog.
+  const setOpen = (o: boolean) => (onOpenChange ? onOpenChange(o) : setOwn(o))
   const face = (
     <>
       <Plug aria-hidden="true" />

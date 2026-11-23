@@ -1,5 +1,6 @@
 import { Sparkles, X } from 'lucide-react'
 import { Link } from 'react-router'
+import { useOpenConnect } from '../connect/openConnect'
 import { useMe } from '../../api/queries'
 import type { Drop, User } from '../../api/types'
 import { useStored } from '../../hooks/useStored'
@@ -7,6 +8,8 @@ import { hearsOfComments } from '../../lib/roles'
 import Tooltip from '../ui/Tooltip'
 
 type State = 'none' | 'connected'
+
+const link = 'rounded-sm font-medium text-ai underline underline-offset-[3px] focus-ring'
 
 /**
  * AgentHint points the people who can act on a drop's comments at their own agent (design 2026-10-24
@@ -22,6 +25,7 @@ type State = 'none' | 'connected'
  */
 export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
   const full = useMe()
+  const openConnect = useOpenConnect()
   // Per person: two people who share a browser each dismiss their own hint.
   const [dismissed, setDismissed] = useStored<State | null>(`od.agentHint.${me.id}`, null)
   const agent = full.data?.agent
@@ -44,9 +48,16 @@ export default function AgentHint({ drop, me }: { drop: Drop; me: User }) {
           <p>Your agent can read {what}.</p>
           <p className="mt-0.5 text-xs text-text-muted">
             Connect dropshelf to Claude Code or another agent once, and it can read and answer comments.{' '}
-            <Link to="/connect" className="rounded-sm font-medium text-ai underline underline-offset-[3px] focus-ring">
-              Connect an agent
-            </Link>
+            {/* The dialog opens over this drop; outside the shell the address does the same over Home. */}
+            {openConnect ? (
+              <button type="button" onClick={openConnect} aria-haspopup="dialog" className={link}>
+                Connect an agent
+              </button>
+            ) : (
+              <Link to="/connect" className={link}>
+                Connect an agent
+              </Link>
+            )}
           </p>
         </div>
       ) : (
