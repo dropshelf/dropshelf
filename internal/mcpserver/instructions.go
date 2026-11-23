@@ -15,6 +15,10 @@ const maxInstructions = 1400
 // connectors are on, since an agent told of tools it is not served would look for them.
 const connectorsSentence = " Company data: list_sources and describe_source show sources, run_query tries SQL or an MCP tool; queries go in _dropshelf/queries.yaml, read by dropshelf.connect(); pending waits for an admin; calls run as the viewer."
 
+// sharedSentence is the one database rule a page cannot set for itself, said only where the database
+// is on. MCP loop run one's checklist builder met it with no tool to answer it.
+const sharedSentence = " A list every visitor edits needs share_collection."
+
 // platformSentence names what a drop's page can use, and names an off capability as off rather than
 // leaving it out, so an agent does not guess it is there.
 func platformSentence(db, assets bool) string {
@@ -37,18 +41,22 @@ func platformSentence(db, assets bool) string {
 // the one surface every host reads. The inputs are configuration, so this runs once at startup.
 func Instructions(inst api.InstanceRepr) string {
 	platform := platformSentence(inst.Platform.DB.Enabled, inst.Platform.Assets.Enabled)
+	shared := ""
+	if inst.Platform.DB.Enabled {
+		shared = sharedSentence
+	}
 	connectors := ""
 	if inst.Platform.Connectors.Enabled {
 		connectors = connectorsSentence
 	}
 	return fmt.Sprintf("dropshelf hosts drops, static sites, for one organisation; drops live at <name>.%s and only signed-in members open them. Read get_type_guide before creating or changing a drop. write_drop_files makes a version from changed files on the base you name; other tools take a drop's slug. "+
-		"Tools also publish, share, rename, set retention of and delete drops, each acting as the token's owner. "+
+		"Every tool acts as the token's owner. "+
 		"A site's page can use platform APIs on its own host under /_dropshelf/: %s "+
-		"Before writing a site that uses them, call get_platform_guide and follow it; it has this instance's limits. "+
+		"Before writing a site that uses them, call get_platform_guide and follow it. "+
 		"add_person adds a viewer or an editor, who may deploy too; only the owner or an admin sets who sees a drop. "+
-		"A taken name's tool error lists free alternatives. "+
-		"To deploy a site you built on disk, with a shell: call create_upload once it is finished (its ticket lasts ten minutes), run the curl command it returns, then publish_version. "+
+		"With a shell, deploy a site built on disk: call create_upload once it is finished, run the curl command it returns, then publish_version. "+
 		"The agents guide (dropshelf://docs/agents) has the HTTP API. "+
-		"Before changing a drop, read its open change requests (list_comments); reply to and resolve those you fix.%s",
-		inst.BaseDomain, platform, connectors)
+		"Before changing a drop, read its open change requests (list_comments); reply to and resolve those you fix. "+
+		"add_comment leaves one; fetch_from_drop reads a drop or draft as you.%s%s",
+		inst.BaseDomain, platform, shared, connectors)
 }

@@ -152,7 +152,8 @@ own host. Before writing
 such a site, read `references/platform-patterns.md`, served at
 `$DROPSHELF_URL/docs/platform-patterns.md`: five patterns and the rules that bite. The full
 reference is `references/platform.md`, served at `$DROPSHELF_URL/docs/platform.md`;
-over MCP it is the `get_platform_guide` tool. It carries the instance's switches and limits, and
+over MCP, `get_platform_guide` answers the patterns first, and one section of the reference or
+all of it when asked. The reference carries the instance's switches and limits, and
 what the patterns leave out, such as paging and changing the shape of stored documents.
 
 ## Read company data
@@ -200,12 +201,20 @@ With a shell as well, it uses both: MCP for control and curl, with an upload tic
   server. The dashboard's Connect an agent page has the commands for each client.
 - Tools: `list_drops`, `get_drop`, `list_versions`, `write_drop_files`, `list_drop_files`,
   `read_drop_files`, `get_type_guide`, `create_upload`, `publish_version`, `rename_drop`, `set_retention`, `set_visibility`, `list_people`, `add_person`,
-  `remove_person`, `delete_drop`, `list_comments`, `reply_to_comment`, `resolve_comment`, and `get_platform_guide`; where the instance enables the drop
-  database, also `list_collections`, `list_documents`, `import_collection`, `delete_documents` and
-  `wipe_collection`; where it enables connectors, also `list_sources`, `describe_source` and
+  `remove_person`, `delete_drop`, `list_comments`, `add_comment`, `reply_to_comment`, `resolve_comment`,
+  `fetch_from_drop` and `get_platform_guide`; where the instance enables the drop
+  database, also `list_collections`, `list_documents`, `import_collection`, `delete_documents`,
+  `wipe_collection` and `share_collection`; where it enables connectors, also `list_sources`, `describe_source` and
   `run_query`. They do what the routes above do, with
-  the same rules and the same refusals; `get_platform_guide` hands over the platform guide rendered
-  for this instance, as the `dropshelf://docs/platform` resource, and `get_type_guide` a type's guide,
+  the same rules and the same refusals, and `fetch_from_drop` does what a request to the drop's own
+  address with your token does. `add_comment` writes a comment or, with `change_request`, a
+  change request, and `reply_to_comment` with `resolve` answers one and resolves it in the same call.
+  `fetch_from_drop` sends one request to a drop's own address as you, the page or a `/_dropshelf/`
+  route, on the live drop or with `version` on a draft's preview. `share_collection` lets every
+  visitor change a collection's documents, which a page cannot set for itself.
+  `get_platform_guide` answers the platform patterns with this instance's switches and limits; with
+  `section` it answers one section of the platform guide rendered for this instance, and with
+  `section` `all` the whole of it, the `dropshelf://docs/platform` resource. `get_type_guide` hands over a type's guide,
   as `dropshelf://types/{type}/guide`. `write_drop_files` and `create_upload` create a drop or make a
   new version of one; every other tool works on any drop by its slug.
 - **With a shell, upload with a ticket.** Build the site on disk first. When it is finished, and not
