@@ -35,7 +35,7 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	s := sourcesServer(t)
 	e := newTEnv(t)
 	s.signIn(e, s.alice())
-	require.Contains(t, e.out.String(), "1 data source a drop may read here (not connected to company-mcp): dropshelf sources lists them.")
+	require.Contains(t, e.out.String(), "1 data source a drop may read here, 1 needs you to connect: dropshelf sources lists them.")
 
 	require.Equal(t, ExitOK, e.run("sources"), e.err.String())
 	require.Contains(t, e.out.String(), "company-mcp")
@@ -47,7 +47,7 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Contains(t, e.out.String(), "Not connected to company-mcp: it takes a token the server issued you. Run dropshelf connections connect company-mcp --token in your own terminal")
 
 	require.Equal(t, ExitOK, e.run("whoami"), e.err.String())
-	require.Contains(t, e.out.String(), "(not connected to company-mcp)")
+	require.Contains(t, e.out.String(), ", 1 needs you to connect: dropshelf sources lists them.")
 
 	require.Equal(t, ExitOK, e.run("connections"), e.err.String())
 	require.Contains(t, e.out.String(), "company-mcp  not connected  takes a token")
@@ -66,7 +66,7 @@ func TestSourcesListShowAndRun(t *testing.T) {
 
 	// -h on a subcommand says what it does, not only its flags.
 	require.Equal(t, ExitOK, e.run("connections", "connect", "-h"))
-	require.Contains(t, e.err.String(), "paste a token for a server that takes one")
+	require.Contains(t, e.err.String(), "opened in a browser when run in a terminal")
 
 	e.stdin = "tok-alice\n"
 	require.Equal(t, ExitOK, e.run("connections", "connect", "company-mcp", "--token"), e.err.String())

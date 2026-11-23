@@ -928,9 +928,13 @@ func (a *app) sourcesHint(c *client.Client) (line string, v map[string]any, srcs
 	if len(srcs) == 1 {
 		noun = "data source"
 	}
+	// Counts, not names: the line rides on every whoami and status, and names would be noise for a
+	// task about another source. status names the servers the folder's own queries call.
 	line = fmt.Sprintf("%d %s a drop may read here", len(srcs), noun)
-	if len(unconnected) > 0 {
-		line += fmt.Sprintf(" (not connected to %s)", strings.Join(unconnected, ", "))
+	if n := len(unconnected); n == 1 {
+		line += ", 1 needs you to connect"
+	} else if n > 1 {
+		line += fmt.Sprintf(", %d need you to connect", n)
 	}
 	line += ": dropshelf sources lists them."
 	return line, map[string]any{"count": len(srcs), "notConnected": unconnected}, srcs

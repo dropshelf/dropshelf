@@ -20,7 +20,7 @@ func init() {
 }
 
 const connectionsUsage = `dropshelf connections                               each MCP server, whether you are connected, and how it signs you in
-dropshelf connections connect <source>              open the Connections page on it: sign in there, or paste a token for a server that takes one
+dropshelf connections connect <source>              print the Connections page's link for it, opened in a browser when run in a terminal: sign in there, or paste a token for a server that takes one
 dropshelf connections connect <source> --token      connect a server that takes a token, read from stdin without showing it
 dropshelf connections disconnect <source>           forget your connection; queries that ran with it are blocked`
 

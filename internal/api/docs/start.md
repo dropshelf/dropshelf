@@ -161,9 +161,10 @@ It names the member and {{.BaseURL}}. If it does, tell the member dropshelf is s
 ## 7. Connect their data
 
 This instance connects company data a drop can read, such as a database or an issue tracker's MCP
-server. When `whoami` ends with a line about data sources that says "not connected to", the member
-has servers to sign in to before a page can show them that data. Name those servers to the member
-and ask whether to connect them now. It is optional: they can do it later on
+server. When `whoami` ends with a line about data sources that says some "need you to connect", the
+member has servers to sign in to before a page can show them that data: `dropshelf sources` names
+them and how each signs in. Name those servers to the member and ask whether to connect them now.
+It is optional: they can do it later on
 {{.BaseURL}}/connections, and nothing else in the setup waits for it.
 
 For each server they want, run:
