@@ -510,8 +510,8 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		mcpClient.OnLost = adminSvc.ConnectionLost
 	}
 	if connectors != nil {
-		// A version that starts or stops serving re-checks what its drop's queries run under.
-		svc.OnServingChange, rp.OnServingChange = adminSvc.RecheckDrop, adminSvc.RecheckDrop
+		// A version that starts or stops serving runs the serving hooks: its queries are re-checked.
+		svc.OnServingChange, rp.OnServingChange = adminSvc.ServingChanged, adminSvc.ServingChanged
 	}
 	apiHandler := api.New(api.Deps{
 		Store:           st,

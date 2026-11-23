@@ -286,7 +286,7 @@ func TestANewServingVersionLiftsABlock(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, store.QueryBlocked, e.state(t, d.ID, src.ID, h).State, "marketing never covered sales.revenue")
 	e.deployBound(t, src, "board", "SELECT s", store.QueryApproved, bSales, rRevenue)
-	e.svc.RecheckDrop(d.ID)
+	e.svc.ServingChanged(d.ID)
 	e.svc.WaitRechecks()
 	require.Equal(t, store.QueryApproved, e.state(t, d.ID, src.ID, h).State, "redeployed under the sales grant")
 }
@@ -299,7 +299,7 @@ func TestWaitRechecksForHonoursTheDeadline(t *testing.T) {
 	d, _ := e.deployBound(t, src, "board", "SELECT s", store.QueryApproved, bSales, rRevenue)
 	release := make(chan struct{})
 	e.svc.testBeforeWrite = func() { <-release }
-	e.svc.RecheckDrop(d.ID)
+	e.svc.ServingChanged(d.ID)
 	short, cancel := context.WithTimeout(ctx, 50*1e6)
 	defer cancel()
 	require.False(t, e.svc.WaitRechecksFor(short), "the re-check is still running")

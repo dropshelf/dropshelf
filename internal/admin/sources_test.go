@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/dropshelf/dropshelf/internal/connector"
 	"github.com/dropshelf/dropshelf/internal/connector/mcpkind"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
@@ -107,7 +108,7 @@ func TestOpenServerNeedsNoOne(t *testing.T) {
 	require.NoError(t, err)
 	d := e.publishFile(t, aliceP, "sales", "queries:\n  me: { source: open-mcp, tool: whoami }\n")
 	e.liveDeploy(t, d)
-	e.svc.RecheckDrop(d.ID)
+	e.svc.ServingChanged(d.ID)
 	e.svc.WaitRechecks()
 	qs, err := e.db.Connectors().ServedByDrop(ctx, d.ID)
 	require.NoError(t, err)
@@ -161,4 +162,33 @@ func TestMovedSourceForgetsConfirmations(t *testing.T) {
 	got, err := e.db.Connectors().QueryConsents(ctx, d.ID)
 	require.NoError(t, err)
 	require.Empty(t, got)
+}
+
+// Connecting and disconnecting clear the answers cached for that member's connection, and nobody
+// else's.
+func TestConnectionChangesClearOnlyThatMembersAnswers(t *testing.T) {
+	e := newMCPEnv(t)
+	ctx := context.Background()
+	var got []connector.Invalidation
+	e.svc.Invalidate = func(_ context.Context, inv connector.Invalidation) error {
+		got = append(got, inv)
+		return nil
+	}
+	require.NoError(t, e.svc.ConnectWithToken(ctx, aliceA, "company-mcp", "tok-alice"))
+	require.NoError(t, e.svc.Disconnect(ctx, aliceA, "company-mcp"))
+	want := connector.Invalidation{SourceID: e.src.ID, Member: "ALICE"}
+	require.Equal(t, []connector.Invalidation{want, want}, got)
+}
+
+// A registered serving hook runs after the built-in re-check, once per change of what a drop serves.
+func TestServingHooksRunInOrder(t *testing.T) {
+	e := newMCPEnv(t)
+	d := e.publish(t, aliceP, "sales", "whoami")
+	saw := make(chan string, 1)
+	n := len(servingHooks)
+	RegisterServingHook(func(_ context.Context, _ *Service, dropID string) { saw <- dropID })
+	t.Cleanup(func() { servingHooks = servingHooks[:n] })
+	e.svc.ServingChanged(d.ID)
+	e.svc.WaitRechecks()
+	require.Equal(t, d.ID, <-saw)
 }

@@ -337,7 +337,7 @@ func toolbox(args []string, stdout, stderr io.Writer) int {
 		t.admin.Connectors, t.admin.ConnectorDefaults = rt, cfg.Connectors.Defaults
 		// Publish keeps the server's rules: a version is checked against today's grants before it
 		// goes live, and one that starts serving re-checks its queries.
-		dep.Queries, dep.OnServingChange = server.ConnectorChecker(st, rt), t.admin.RecheckDrop
+		dep.Queries, dep.OnServingChange = server.ConnectorChecker(st, rt), t.admin.ServingChanged
 		defer t.admin.WaitRechecks()
 	}
 	return t.exit(verb.run(t, context.Background(), pos, f))

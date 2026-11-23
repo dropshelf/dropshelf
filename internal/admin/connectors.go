@@ -730,9 +730,23 @@ func (s *Service) settled(sourceID string) {
 	r.mu.Unlock()
 }
 
-// RecheckDrop re-checks one drop's queries in the background, after a version starts or stops
-// serving them (grants addendum 5): a deploy going live, a publish, a purge.
-func (s *Service) RecheckDrop(dropID string) {
+// A ServingHook is told, in the background, after a version of a drop starts or stops serving: a
+// deploy going live, a publish, a purge. The built-in one re-checks the drop's queries (grants
+// addendum 5).
+type ServingHook func(ctx context.Context, s *Service, dropID string)
+
+// servingHooks is filled from init and only read after, so it takes no lock.
+var servingHooks []ServingHook
+
+// RegisterServingHook adds a hook, run after the ones registered before it. It is called from init.
+func RegisterServingHook(h ServingHook) { servingHooks = append(servingHooks, h) }
+
+func init() {
+	RegisterServingHook(func(ctx context.Context, s *Service, dropID string) { s.recheckDrop(ctx, dropID) })
+}
+
+// ServingChanged runs the serving hooks for one drop in the background.
+func (s *Service) ServingChanged(dropID string) {
 	if s.Connectors == nil {
 		return
 	}
@@ -740,23 +754,30 @@ func (s *Service) RecheckDrop(dropID string) {
 	go func() {
 		defer s.rechecks().wg.Done()
 		ctx := context.Background()
-		qs, err := s.Store.Connectors().ServedByDrop(ctx, dropID)
-		if err != nil {
-			s.log().Error("a drop's queries could not be re-checked", "drop", dropID, "error", err)
-			return
-		}
-		seen := map[string]bool{}
-		a := Actor{Kind: obs.ActorSystem, Source: obs.SourceReaper}
-		for _, q := range qs {
-			if seen[q.SourceID] {
-				continue
-			}
-			seen[q.SourceID] = true
-			if _, err := s.recheck(ctx, a, q.SourceID, dropID, nil); err != nil {
-				s.log().Error("a drop's queries could not be re-checked", "drop", dropID, "source", q.SourceID, "error", err)
-			}
+		for _, h := range servingHooks {
+			h(ctx, s, dropID)
 		}
 	}()
+}
+
+// recheckDrop re-checks one drop's queries, source by source.
+func (s *Service) recheckDrop(ctx context.Context, dropID string) {
+	qs, err := s.Store.Connectors().ServedByDrop(ctx, dropID)
+	if err != nil {
+		s.log().Error("a drop's queries could not be re-checked", "drop", dropID, "error", err)
+		return
+	}
+	seen := map[string]bool{}
+	a := Actor{Kind: obs.ActorSystem, Source: obs.SourceReaper}
+	for _, q := range qs {
+		if seen[q.SourceID] {
+			continue
+		}
+		seen[q.SourceID] = true
+		if _, err := s.recheck(ctx, a, q.SourceID, dropID, nil); err != nil {
+			s.log().Error("a drop's queries could not be re-checked", "drop", dropID, "source", q.SourceID, "error", err)
+		}
+	}
 }
 
 type verdict struct {
