@@ -373,8 +373,10 @@ func (a *app) showTool(d sourceDetail, name string) error {
 	}
 	b.WriteString("\nIn _dropshelf/queries.yaml (replace the example values; a value a visitor picks is a {{param}} under params):\n\n")
 	b.WriteString(entry)
+	js := pageCall(d.Name, queryName(tool.Name), "res.result is what the tool returned; res.fetchedAt says when it was read.")
+	b.WriteString("\nIn the page:\n\n" + indent(js, "  ") + "\n")
 	fmt.Fprintf(&b, "\nTry it first: dropshelf sources run %s %s --args %s", shellQuote(d.Name), shellQuote(tool.Name), shellQuote(exampleArgsJSON(tool.InputSchema)))
-	return a.out(map[string]any{"source": d.Name, "tool": tool, "queriesYAML": entry}, b.String())
+	return a.out(map[string]any{"source": d.Name, "tool": tool, "queriesYAML": entry, "pageJS": js}, b.String())
 }
 
 func (a *app) showTable(d sourceDetail, name string) error {
@@ -409,8 +411,31 @@ func (a *app) showTable(d sourceDetail, name string) error {
 	b.WriteString(table([]string{"COLUMN", "TYPE"}, rows))
 	b.WriteString("\nIn _dropshelf/queries.yaml:\n\n")
 	b.WriteString(entry)
+	names := make([]string, 0, len(rel.Columns))
+	for _, col := range rel.Columns {
+		n := col.Name
+		if d.Driver == "snowflake" {
+			n = strings.ToLower(n) // the alias selectSQL gives it
+		}
+		names = append(names, n)
+	}
+	js := pageCall(d.Name, queryName(rel.Name), "res.objects() is the rows as objects: [{ "+strings.Join(names, ", ")+" }, ...]; res.fetchedAt says when it was read.")
+	b.WriteString("\nIn the page:\n\n" + indent(js, "  ") + "\n")
 	fmt.Fprintf(&b, "\nTry it first: dropshelf sources run %s --sql %s", shellQuote(d.Name), shellQuote("SELECT "+selectList+" FROM "+from+" LIMIT 10"))
-	return a.out(map[string]any{"source": d.Name, "relation": rel, "queriesYAML": entry}, b.String())
+	return a.out(map[string]any{"source": d.Name, "relation": rel, "queriesYAML": entry, "pageJS": js}, b.String())
+}
+
+// pageCall is the page's side of a query: the module that loads the platform's script and runs the
+// query by its name, with what its answer holds. A query with params takes them as an object in
+// run's second argument.
+func pageCall(source, query, answer string) string {
+	s, _ := json.Marshal(source)
+	q, _ := json.Marshal(query)
+	return "<script type=\"module\">\n" +
+		"  import dropshelf from '/_dropshelf/dropshelf.js'\n" +
+		"  const res = await dropshelf.connect(" + string(s) + ").run(" + string(q) + ")   // params: run(name, { from: '2026-11-01' })\n" +
+		"  // " + answer + "\n" +
+		"</script>\n"
 }
 
 // quoteIdent is a name as SQL reads it back exactly, case and spaces kept: in double quotes, a

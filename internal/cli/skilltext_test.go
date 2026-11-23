@@ -91,7 +91,7 @@ func withoutJS(text string) string {
 }
 
 func TestTheSkillsNameOnlyRealCommandsAndFlags(t *testing.T) {
-	checkCLIText(t, "the CLI skill", string(skillMD))
+	checkCLIText(t, "the CLI skill", withoutJS(string(skillMD)))
 	for _, r := range skillRefs {
 		checkCLIText(t, "the CLI skill's "+r.Name, withoutJS(string(r.Body)))
 	}

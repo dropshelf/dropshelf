@@ -152,8 +152,14 @@ line when there are sources.
   and add `--visibility restricted` to the first push when it is not for every member.
 - `dropshelf sources show <source>` lists what a source holds: an MCP server's tools with their
   arguments, or the tables and columns your grants admit on a database.
-- `dropshelf sources show <source> <tool>` (or `<table>`) prints one in full and a queries.yaml entry
-  for it, to paste and adjust.
+- `dropshelf sources show <source> <tool>` (or `<table>`) prints one in full, a queries.yaml entry
+  for it, and the page's call, to paste and adjust. The page runs a query by its name:
+
+  ```js
+  import dropshelf from '/_dropshelf/dropshelf.js'   // in a <script type="module">
+  const res = await dropshelf.connect('<source>').run('<query>', { from: '2026-11-01' })
+  // a tool's answer is res.result; a table's rows are res.objects(); res.fetchedAt says when
+  ```
 - Try a call before you build on it, to see the real shape of the answer:
   `dropshelf sources run <source> <tool> --args '{"status": "open"}'`, or on a database
   `dropshelf sources run <source> --sql 'SELECT ...' --param from=2026-11-01`.
