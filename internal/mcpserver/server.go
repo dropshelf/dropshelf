@@ -118,6 +118,7 @@ func (s *server) tools() []toolSpec {
 		{"remove_person", s.removePersonTool},
 		{"delete_drop", s.deleteDropTool},
 		{"list_comments", s.listCommentsTool},
+		{"add_comment", s.addCommentTool},
 		{"reply_to_comment", s.replyToCommentTool},
 		{"resolve_comment", s.resolveCommentTool},
 		{"write_drop_files", s.writeDropFilesTool},

@@ -39,6 +39,7 @@ var wantAnnotations = map[string]hints{
 	"delete_documents":   {readOnly: false, destructive: true, idempotent: true, openWorld: false},
 	"wipe_collection":    {readOnly: false, destructive: true, idempotent: true, openWorld: false},
 	"list_comments":      {readOnly: true, destructive: false, idempotent: true, openWorld: false},
+	"add_comment":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"reply_to_comment":   {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	// Idempotent in each direction: resolving a resolved comment, or reopening an open one, changes nothing.
 	"resolve_comment":  {readOnly: false, destructive: false, idempotent: true, openWorld: false},
@@ -96,7 +97,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 29)
+	require.Len(t, res.Tools, 30)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.
@@ -141,5 +142,5 @@ func TestDataToolsFollowTheSwitch(t *testing.T) {
 	}
 	res, err := newHarness(t).session(t, "alice").ListTools(context.Background(), nil)
 	require.NoError(t, err)
-	require.Len(t, res.Tools, 21)
+	require.Len(t, res.Tools, 22)
 }

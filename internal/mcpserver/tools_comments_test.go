@@ -115,3 +115,61 @@ func TestListCommentsSaysWhenThereIsMore(t *testing.T) {
 	require.False(t, res.IsError, text(res))
 	require.True(t, strings.HasPrefix(text(res), "2 open change requests on this page of board; more with cursor "), text(res))
 }
+
+// TestAddCommentWritesAChangeRequest: an agent that reviewed a drop leaves what it found with a
+// tool, and the next agent's list_comments reads it (MCP loop run one, 2026-11-24).
+func TestAddCommentWritesAChangeRequest(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	bob := h.session(t, "bob")
+
+	res := call(t, bob, "add_comment", map[string]any{"slug": "board", "body": "The total is cut off on a phone.", "change_request": true})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "change request #1 written on board", text(res))
+	made := res.StructuredContent.(map[string]any)
+	require.Equal(t, true, made["changeRequest"])
+	require.Equal(t, "MCP", made["via"])
+	require.Equal(t, "BOB", made["author"].(map[string]any)["id"])
+
+	res = call(t, bob, "add_comment", map[string]any{"slug": "board", "body": "Nice colours."})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "comment #2 written on board", text(res))
+	require.Equal(t, false, res.StructuredContent.(map[string]any)["changeRequest"])
+
+	alice := h.session(t, "alice")
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	items := commentsOf(t, res.StructuredContent.(map[string]any))
+	require.Len(t, items, 1, "only the change request is open work")
+	require.Equal(t, "The total is cut off on a phone.", items[0]["body"])
+
+	res = call(t, bob, "add_comment", map[string]any{"slug": "nope", "body": "x"})
+	require.True(t, res.IsError)
+	require.Equal(t, "no such drop: nope", text(res))
+	res = call(t, bob, "add_comment", map[string]any{"slug": "board", "body": ""})
+	require.True(t, res.IsError, "the API's refusal of an empty body is the tool error")
+}
+
+// TestReplyCanResolveInTheSameCall: the fix's answer and the resolve are one call, as publish
+// --resolve N=TEXT is in the CLI.
+func TestReplyCanResolveInTheSameCall(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"make March blue","changeRequest":true}`), "application/json", 201)
+	h.apiCall(t, "bob", "POST", "/api/v1/drops/board/comments", strings.NewReader(`{"body":"love the colours"}`), "application/json", 201)
+	alice := h.session(t, "alice")
+
+	res := call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Fixed in v2.", "resolve": true})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "replied and resolved on board", text(res))
+	require.Equal(t, "Fixed in v2.", res.StructuredContent.(map[string]any)["body"], "the answer is the reply, as without resolve")
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
+	require.Empty(t, commentsOf(t, res.StructuredContent.(map[string]any)), "nothing is open any more")
+
+	// Conversation is not resolved: the reply is written, and the tool says which half failed.
+	res = call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "2", "body": "Thanks.", "resolve": true})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), "the reply was written, and the comment was not resolved: ")
+	res = call(t, alice, "list_comments", map[string]any{"slug": "board", "all": true})
+	items := commentsOf(t, res.StructuredContent.(map[string]any))
+	require.Len(t, items[1]["replies"].([]any), 1, "the reply stands")
+}

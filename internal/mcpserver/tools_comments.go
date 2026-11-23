@@ -1,7 +1,9 @@
 package mcpserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -22,10 +24,17 @@ type listCommentsIn struct {
 	Cursor string `json:"cursor,omitempty" jsonschema:"the nextCursor of the previous page, for the page after it"`
 }
 
+type addCommentIn struct {
+	Slug          string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	Body          string `json:"body" jsonschema:"the comment, plain text; for a change request, one concrete thing to fix and where on the page"`
+	ChangeRequest bool   `json:"change_request,omitempty" jsonschema:"make it a change request: something to fix, which shows as open until someone resolves it; a plain comment when omitted"`
+}
+
 type replyIn struct {
 	Slug      string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
 	CommentID string `json:"comment_id" jsonschema:"the top-level comment to answer: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them"`
 	Body      string `json:"body" jsonschema:"the reply, plain text; say what changed and in which version"`
+	Resolve   bool   `json:"resolve,omitempty" jsonschema:"also mark the comment resolved, for a change request this reply says is fixed; the comment stays open when omitted"`
 }
 
 type resolveIn struct {
@@ -83,8 +92,45 @@ func (s *server) listCommentsTool(srv *mcp.Server) {
 	})
 }
 
+// addCommentTool writes a top-level comment, which is how an agent that reviewed a drop leaves what
+// it found where the next person, or the next agent's list_comments, reads it. A pin on the page is
+// placed in the dashboard or with the CLI: it needs the page's rendered layout, which no tool has.
+func (s *server) addCommentTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "add_comment", Description: "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer a comment that is already there, use reply_to_comment.",
+		Annotations: write}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in addCommentIn) (*mcp.CallToolResult, any, error) {
+		tok, err := token(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		hdr := outer(req.Extra)
+		body, _ := json.Marshal(map[string]any{"body": in.Body, "changeRequest": in.ChangeRequest})
+		res, err := s.c.do(ctx, hdr, tok, "POST", dropPath(in.Slug)+"/comments", bytes.NewReader(body), "application/json")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode != http.StatusCreated {
+			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
+			return fail, nil, err
+		}
+		var out map[string]any
+		if err := decode(res, &out); err != nil {
+			return nil, nil, err
+		}
+		what := "comment"
+		if in.ChangeRequest {
+			what = "change request"
+		}
+		if n, ok := out["number"].(float64); ok {
+			what += fmt.Sprintf(" #%d", int(n))
+		}
+		return ok(fmt.Sprintf("%s written on %s", what, in.Slug), out), out, nil
+	})
+}
+
 func (s *server) replyToCommentTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a comment asked for, say what changed, then resolve_comment it.",
+	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call.",
 		Annotations: write}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in replyIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -105,7 +151,27 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 		if err := decode(res, &out); err != nil {
 			return nil, nil, err
 		}
-		return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
+		if !in.Resolve {
+			return ok(fmt.Sprintf("replied on %s", in.Slug), out), out, nil
+		}
+		// The reply stands whatever the resolve answers, so a refusal says so: the agent must not
+		// send the reply again.
+		done, err := s.c.do(ctx, hdr, tok, "PUT", commentPath(in.Slug, in.CommentID)+"/resolved", nil, "application/json")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = done.Body.Close() }()
+		if done.StatusCode != http.StatusOK {
+			fail, err := s.fail(ctx, hdr, tok, done, "")
+			if err != nil {
+				return nil, nil, err
+			}
+			if tc, isText := fail.Content[0].(*mcp.TextContent); isText {
+				tc.Text = "the reply was written, and the comment was not resolved: " + tc.Text
+			}
+			return fail, nil, nil
+		}
+		return ok(fmt.Sprintf("replied and resolved on %s", in.Slug), out), out, nil
 	})
 }
 

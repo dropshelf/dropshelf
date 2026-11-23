@@ -52,7 +52,7 @@ var toolRequires = map[string]string{
 	"list_drops": "", "get_drop": "", "list_versions": "", "create_upload": "",
 	"publish_version": "", "rename_drop": "", "set_retention": "", "set_visibility": "",
 	"describe_drop": "", "list_people": "", "get_platform_guide": "", "add_person": "",
-	"remove_person": "", "delete_drop": "", "list_comments": "", "reply_to_comment": "",
+	"remove_person": "", "delete_drop": "", "list_comments": "", "add_comment": "", "reply_to_comment": "",
 	"resolve_comment": "", "write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "",
 	"list_collections": "platform.db", "list_documents": "platform.db", "import_collection": "platform.db",
 	"delete_documents": "platform.db", "wipe_collection": "platform.db",

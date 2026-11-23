@@ -1,6 +1,38 @@
 {
   "tools": [
     {
+      "name": "add_comment",
+      "description": "Write a comment on a drop, as the token's owner; anyone who can open the drop may. With change_request it asks for a fix: it counts as open until resolved, and list_comments shows it to whoever changes the drop next. One comment per thing to fix. To answer a comment that is already there, use reply_to_comment.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "body": {
+            "description": "the comment, plain text; for a change request, one concrete thing to fix and where on the page",
+            "type": "string"
+          },
+          "change_request": {
+            "description": "make it a change request: something to fix, which shows as open until someone resolves it; a plain comment when omitted",
+            "type": "boolean"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "body"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      }
+    },
+    {
       "name": "add_person",
       "description": "Share a drop with one address as a viewer (may open a restricted drop) or an editor (may also deploy, publish, rename and manage its data). Adding someone already added changes their role. Answers the full list. Only the owner or an admin may do this.",
       "inputSchema": {
@@ -2800,7 +2832,7 @@
     },
     {
       "name": "reply_to_comment",
-      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a comment asked for, say what changed, then resolve_comment it.",
+      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -2811,6 +2843,10 @@
           "comment_id": {
             "description": "the top-level comment to answer: its number on the drop (as people write #4, give 4) or its id, as list_comments shows them",
             "type": "string"
+          },
+          "resolve": {
+            "description": "also mark the comment resolved, for a change request this reply says is fixed; the comment stays open when omitted",
+            "type": "boolean"
           },
           "slug": {
             "description": "the drop's name, the first label of its address",
