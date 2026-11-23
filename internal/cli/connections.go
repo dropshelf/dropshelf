@@ -19,9 +19,9 @@ func init() {
 	commands["connections"] = command{(*app).connections, "your connections to MCP servers: connections [connect|disconnect] ..."}
 }
 
-const connectionsUsage = `dropshelf connections                               each MCP server, and whether you are connected
-dropshelf connections connect <source>              open the browser to sign in to it
-dropshelf connections connect <source> --token      connect with a token, read from stdin
+const connectionsUsage = `dropshelf connections                               each MCP server, whether you are connected, and how it signs you in
+dropshelf connections connect <source>              open the Connections page on it: sign in there, or paste a token for a server that takes one
+dropshelf connections connect <source> --token      connect a server that takes a token, read from stdin without showing it
 dropshelf connections disconnect <source>           forget your connection; queries that ran with it are blocked`
 
 func (a *app) connections(args []string) error {
@@ -69,7 +69,11 @@ func (a *app) connectionsList(args []string) error {
 		case "needs_reauth":
 			state = "sign in again"
 		}
-		fmt.Fprintf(&b, "%s  %s  %s", conn.Source, state, conn.URL)
+		how := "signs in in a browser"
+		if conn.Auth == "token" {
+			how = "takes a token"
+		}
+		fmt.Fprintf(&b, "%s  %s  %s  %s", conn.Source, state, how, conn.URL)
 	}
 	return a.out(out, b.String())
 }

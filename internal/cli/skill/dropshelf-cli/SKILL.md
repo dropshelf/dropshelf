@@ -157,9 +157,12 @@ line when there are sources.
 - Try a call before you build on it, to see the real shape of the answer:
   `dropshelf sources run <source> <tool> --args '{"status": "open"}'`, or on a database
   `dropshelf sources run <source> --sql 'SELECT ...' --param from=2026-11-01`.
-- When a command says the person is not connected to a server, ask them to run
-  `dropshelf connections connect <source>` in their own terminal; it signs them in in the browser.
-  Never ask for their token in the chat.
+- A server you are not connected to shows no tools until you connect, since they are read with your
+  own connection. `dropshelf sources` says how each server signs you in. For one that signs in in a
+  browser, run `dropshelf connections connect <source>` and show the person the link it prints. For
+  one that takes a token, ask the person to run `dropshelf connections connect <source> --token` in
+  their own terminal and paste the token there. Wait until they say it is done. Never ask for a
+  token in the chat, and never look for one in files or config.
 - When no source holds what the person asks for, or a tool they need is not allowed, say so: an admin
   adds sources and decides which tools a drop may call. Do not work around it with copied data.
 - `dropshelf guide platform`, section "Read company data", has the rest: parameters a visitor picks,

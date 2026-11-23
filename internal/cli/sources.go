@@ -87,8 +87,10 @@ func (a *app) sourcesList(args []string) error {
 	}
 	var b strings.Builder
 	b.WriteString(table([]string{"SOURCE", "KIND", "ACCESS", "A DROP MAY READ"}, rows))
-	for _, name := range connect {
-		fmt.Fprintf(&b, "\nNot connected to %s: dropshelf connections connect %s", name, name)
+	for _, s := range srcs {
+		if slices.Contains(connect, s.Name) {
+			b.WriteString("\nNot connected to " + s.Name + ": " + connectStep(s.Name, client.Val(s.Auth)))
+		}
 	}
 	if len(connect) > 0 {
 		b.WriteString("\n")
@@ -117,8 +119,38 @@ func sourceAccess(s client.MemberSource) string {
 		return "open, no sign-in"
 	case client.Val(s.Connected):
 		return "connected"
+	case client.Val(s.Auth) == "token":
+		return "not connected, takes a token"
 	}
-	return "not connected"
+	return "not connected, signs in in a browser"
+}
+
+// connectStep is how a member connects to a server, by how it signs them in: a token pasted in
+// their own terminal, or a sign-in in the browser. Both also work on the dashboard's Connections
+// page, which the command without --token opens.
+func connectStep(source, auth string) string {
+	if auth == "token" {
+		return fmt.Sprintf("it takes a token the server issued you. Run dropshelf connections connect %s --token in your own terminal and paste it there, or dropshelf connections connect %s to paste it on the Connections page", source, source)
+	}
+	return fmt.Sprintf("it signs you in in a browser. Run dropshelf connections connect %s, which opens the sign-in and prints its link", source)
+}
+
+// sourceErrFor is sourceErr with the source's sign-in looked up when the refusal is about a
+// connection, so the next step names the right one.
+func (a *app) sourceErrFor(c *client.Client, name string, err error) error {
+	auth := ""
+	var p *client.Problem
+	var code string
+	if errors.As(err, &p) && p.Field("code", &code) && (code == "connect_required" || code == "reconnect_required") {
+		if srcs, lerr := a.sourceList(c); lerr == nil {
+			for _, s := range srcs {
+				if s.Name == name {
+					auth = client.Val(s.Auth)
+				}
+			}
+		}
+	}
+	return sourceErr(name, err, auth)
 }
 
 // sourceReach is what a drop's query may read on the source: the tools it may call, or the tables
@@ -205,7 +237,7 @@ func (a *app) sourcesShow(args []string) error {
 	name := pos[0]
 	var d sourceDetail
 	if err := c.Do(a.ctx, "GET", "/api/v1/connectors/"+url.PathEscape(name), nil, "", &d); err != nil {
-		return sourceErr(name, err)
+		return a.sourceErrFor(c, name, err)
 	}
 	if d.mcp() {
 		// The tools come without the source's allow rule, which the list carries. Without the list
@@ -471,7 +503,7 @@ func (a *app) sourcesRun(args []string) error {
 	}
 	var ans client.QueryAnswer
 	if err := c.JSON(a.ctx, "POST", "/api/v1/connectors/"+url.PathEscape(name)+"/run", body, &ans); err != nil {
-		return sourceErr(name, err)
+		return a.sourceErrFor(c, name, err)
 	}
 	if _, isTool := body["tool"]; isTool {
 		return a.out(ans, toolResultText(ans.Result))
@@ -525,20 +557,35 @@ func rowsText(ans client.QueryAnswer) string {
 
 // sourceErr says what to do about a refusal from a source route: connect, sign in again, or pick a
 // source that exists. A 409 here is a connection, never a publish conflict, so it does not exit 4.
-func sourceErr(name string, err error) error {
+func sourceErr(name string, err error, auth string) error {
 	var p *client.Problem
 	if !errors.As(err, &p) {
 		return err
 	}
 	var code string
 	p.Field("code", &code)
+	details := map[string]any{"code": code, "source": name}
+	if auth != "" {
+		details["auth"] = auth
+	}
 	switch {
 	case code == "connect_required":
-		return detailed(failure("you are not connected to %s: run dropshelf connections connect %s (add --token for a server that takes a token), then try again", name, name),
-			map[string]any{"code": code, "source": name})
+		// Its tools are read with the member's own connection, so nothing about them shows before it.
+		msg := fmt.Sprintf("you are not connected to %s, so its tools cannot be listed or called yet", name)
+		if auth != "" {
+			msg += ": " + connectStep(name, auth) + ". Then try again"
+		} else {
+			msg += ": run dropshelf connections connect " + name + " (add --token for a server that takes a token), then try again"
+		}
+		return detailed(failure("%s", msg), details)
 	case code == "reconnect_required":
-		return detailed(failure("%s no longer accepts your sign-in: run dropshelf connections connect %s to sign in again, then try again", name, name),
-			map[string]any{"code": code, "source": name})
+		msg := fmt.Sprintf("%s no longer accepts your sign-in", name)
+		if auth != "" {
+			msg += ": " + connectStep(name, auth) + ". Then try again"
+		} else {
+			msg += ": run dropshelf connections connect " + name + " to sign in again, then try again"
+		}
+		return detailed(failure("%s", msg), details)
 	case p.Status == http.StatusNotFound && !featureOff(p):
 		return detailed(failure("no source %s that you may use: dropshelf sources lists them", name), map[string]any{"source": name})
 	case p.Title == "Tool not allowed":

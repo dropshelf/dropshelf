@@ -40,20 +40,32 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Contains(t, e.out.String(), "company-mcp")
 	require.Contains(t, e.out.String(), "MCP server")
 	require.Contains(t, e.out.String(), "every read-only tool")
-	require.Contains(t, e.out.String(), "Not connected to company-mcp: dropshelf connections connect company-mcp")
+	// How the server signs a member in is said wherever connecting is the next step: this one takes
+	// a token, which only the person can paste.
+	require.Contains(t, e.out.String(), "not connected, takes a token")
+	require.Contains(t, e.out.String(), "Not connected to company-mcp: it takes a token the server issued you. Run dropshelf connections connect company-mcp --token in your own terminal")
 
 	require.Equal(t, ExitOK, e.run("whoami"), e.err.String())
 	require.Contains(t, e.out.String(), "(not connected to company-mcp)")
 
+	require.Equal(t, ExitOK, e.run("connections"), e.err.String())
+	require.Contains(t, e.out.String(), "company-mcp  not connected  takes a token")
+
 	// Not connected: the way forward, and not exit 4, which says to pull.
 	require.Equal(t, ExitFailure, e.run("sources", "show", "company-mcp"))
-	require.Contains(t, e.err.String(), "dropshelf connections connect company-mcp")
+	require.Contains(t, e.err.String(), "so its tools cannot be listed or called yet")
+	require.Contains(t, e.err.String(), "dropshelf connections connect company-mcp --token")
 	require.Equal(t, ExitFailure, e.run("sources", "show", "company-mcp", "--json"))
 	var fail struct {
 		Error struct{ Details map[string]any }
 	}
 	require.NoError(t, json.Unmarshal(e.out.Bytes(), &fail), e.out.String())
 	require.Equal(t, "connect_required", fail.Error.Details["code"])
+	require.Equal(t, "token", fail.Error.Details["auth"])
+
+	// -h on a subcommand says what it does, not only its flags.
+	require.Equal(t, ExitOK, e.run("connections", "connect", "-h"))
+	require.Contains(t, e.err.String(), "paste a token for a server that takes one")
 
 	e.stdin = "tok-alice\n"
 	require.Equal(t, ExitOK, e.run("connections", "connect", "company-mcp", "--token"), e.err.String())

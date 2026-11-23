@@ -258,9 +258,10 @@ func (a *app) flags(name string) *flag.FlagSet {
 func (a *app) printUsage(name string, fs *flag.FlagSet) {
 	w := fs.Output()
 	cmd, _, _ := strings.Cut(name, " ")
-	if cmd == "db" {
-		for _, line := range strings.Split(dbUsage, "\n") {
-			if name == "db" || strings.HasPrefix(line, "dropshelf "+name+" ") {
+	// A command with subcommands prints its usage lines, the subcommand's own when one is named.
+	if text, ok := map[string]string{"db": dbUsage, "connections": connectionsUsage, "sources": sourcesUsage}[cmd]; ok {
+		for _, line := range strings.Split(text, "\n") {
+			if name == cmd || strings.HasPrefix(line, "dropshelf "+name+" ") {
 				_, _ = fmt.Fprintln(w, line)
 			}
 		}
