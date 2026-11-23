@@ -17,11 +17,12 @@ version from only the files that changed. A version is a draft until it is publi
   type's guide: what the folder holds, what is checked, and the rules for publishing. Read it before
   you create or change a drop of that type. The guide comes from the instance, so it is always the
   instance's own rules and limits.
-- To build a site that knows who its visitor is, stores and syncs data or takes uploads, first read
-  `references/platform-patterns.md` beside this file (`dropshelf skills show platform-patterns`
-  prints it): four patterns and the rules that bite. `dropshelf guide platform` is the full
-  reference; run it for this instance's limits and for what the patterns leave out, such as paging
-  and changing the shape of stored documents. For company data, see "Company data" below.
+- To build a site that knows who its visitor is, stores and syncs data, takes uploads or shows
+  company data, first read `references/platform-patterns.md` beside this file
+  (`dropshelf skills show platform-patterns` prints it): five patterns and the rules that bite.
+  `dropshelf guide platform` is the full reference; run it for this instance's limits and for what
+  the patterns leave out, such as paging, a query's parameter types and changing the shape of stored
+  documents. For company data, also see "Company data" below.
 
 ## Publish a folder
 
@@ -171,8 +172,9 @@ line when there are sources.
   token in the chat, and never look for one in files or config.
 - When no source holds what the person asks for, or a tool they need is not allowed, say so: an admin
   adds sources and decides which tools a drop may call. Do not work around it with copied data.
-- `dropshelf guide platform`, section "Read company data", has the rest: parameters a visitor picks,
-  caching, and how the page calls a query.
+- The patterns file's "Live company data" is a whole example, a queries file and the page that reads
+  it. Only for what it leaves out, such as a query's parameter types and viewer parameters, read
+  `dropshelf guide platform`, section "Read company data", rather than the whole guide.
 
 ## Check a page without a browser
 

@@ -150,7 +150,7 @@ A site's page can ask who its visitor is and, when the instance enables them, st
 documents and accept uploaded assets with no backend, through `/_dropshelf/dropshelf.js` on the drop's
 own host. Before writing
 such a site, read `references/platform-patterns.md`, served at
-`$DROPSHELF_URL/docs/platform-patterns.md`: four patterns and the rules that bite. The full
+`$DROPSHELF_URL/docs/platform-patterns.md`: five patterns and the rules that bite. The full
 reference is `references/platform.md`, served at `$DROPSHELF_URL/docs/platform.md`;
 over MCP it is the `get_platform_guide` tool. It carries the instance's switches and limits, and
 what the patterns leave out, such as paging and changing the shape of stored documents.

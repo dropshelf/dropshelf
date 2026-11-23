@@ -95,7 +95,7 @@ func PlatformGuide() []byte {
 	return b
 }
 
-// PlatformPatterns is the short start to the platform: four patterns and the rules that bite, for an
+// PlatformPatterns is the short start to the platform: five patterns and the rules that bite, for an
 // agent about to build a page that knows its visitor, stores data or takes uploads. It is the same on
 // every instance, and the same text the dropshelf skill and the CLI's skill carry as a reference; the
 // platform guide is the full reference, with the instance's limits.

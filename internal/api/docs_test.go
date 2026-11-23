@@ -263,6 +263,8 @@ func TestThePlatformGuideCoversEveryCallThePatternsName(t *testing.T) {
 		case strings.HasPrefix(line, "- `dropshelf.assets`"):
 			on = "assets"
 			line = strings.SplitN(line, ":", 2)[1]
+		case strings.HasPrefix(line, "- A source"):
+			on = "source"
 		}
 		for _, m := range call.FindAllStringSubmatch(line, -1) {
 			groups[on] = append(groups[on], m[1])
@@ -271,12 +273,15 @@ func TestThePlatformGuideCoversEveryCallThePatternsName(t *testing.T) {
 	require.ElementsMatch(t, []string{"me", "users", "limits"}, groups["dropshelf"])
 	require.Subset(t, groups["collection"], []string{"create", "get", "put", "patch", "delete", "list", "sync", "subscribe"})
 	require.Subset(t, groups["assets"], []string{"upload", "delete", "url"})
+	require.ElementsMatch(t, []string{"connect", "run", "objects"}, groups["source"])
 
 	// How the guide writes a call on each: dropshelf.me(, votes.put( and the like, assets.upload(.
 	inGuide := map[string]func(name string) *regexp.Regexp{
 		"dropshelf":  func(n string) *regexp.Regexp { return regexp.MustCompile(`dropshelf\.` + n + `\(`) },
 		"collection": func(n string) *regexp.Regexp { return regexp.MustCompile(`(?:votes|photos|items)\.` + n + `\(`) },
 		"assets":     func(n string) *regexp.Regexp { return regexp.MustCompile(`assets\.` + n + `\(`) },
+		// dropshelf.connect('sales').run('daily_signups', ...) and res.objects().
+		"source": func(n string) *regexp.Regexp { return regexp.MustCompile(`[a-z)]\.` + n + `\(`) },
 	}
 	// How the module defines one: name( in a class or an object, name: for a function value, or
 	// .prototype.name = for the two added to a collection.

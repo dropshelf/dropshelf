@@ -1,9 +1,10 @@
 # Platform patterns
 
 A drop is static files, and its page can still know its visitor, store and sync documents, and take
-uploads, through one module every drop serves. This is the short start: four patterns and the rules
-that bite. The platform guide is the full reference, with this instance's limits, paging, company
-data and changing the shape of stored documents. Read it when a page needs more than this:
+uploads, and read the company's data, through one module every drop serves. This is the short
+start: five patterns and the rules that bite. The platform guide is the full reference, with this
+instance's limits, paging, a query's parameter types and changing the shape of stored documents.
+Read it when a page needs more than this:
 `dropshelf guide platform` with the CLI, `references/platform.md` in the dropshelf skill, or
 `/docs/platform.md` on the instance.
 
@@ -86,6 +87,44 @@ deleteButton.hidden = !(doc.createdBy === me.id || me.canEdit);
 `me.canEdit` is true for the drop's owner, an editor and an admin, the people who may change what
 others stored. It is a hint for what to show: the drop's host decides every change when it is made.
 
+## Live company data
+
+A dashboard, a report, a tracker: the page reads a database or an MCP server an admin connected,
+through a query declared in the folder and called by its name. `dropshelf sources` lists what this
+instance has, and `dropshelf sources show <source> <tool | table>` prints an entry to start from.
+
+```yaml
+# _dropshelf/queries.yaml
+queries:
+  daily_signups:
+    source: warehouse
+    sql: |
+      SELECT day, channel, signups FROM marketing.daily_signups
+      WHERE day >= :from ORDER BY day
+    params:
+      from: { type: date }
+    cache: 5m                        # optional; never below the source's minimum
+  open_issues:
+    source: tracker                  # an MCP server: a tool call in place of SQL
+    tool: list_issues
+    args: { status: open }
+```
+
+```js
+const res = await dropshelf.connect('warehouse').run('daily_signups', { from: '2026-11-01' });
+render(res.objects());               // [{ day, channel, signups }, ...]
+const issues = await dropshelf.connect('tracker').run('open_issues');
+show(issues.result);                 // what the tool returned
+updated.textContent = new Date(res.fetchedAt).toLocaleString();
+```
+
+Answers are cached (`fetchedAt` says when they were read), so re-run on a timer when the page must
+stay current. A query on a database runs under the publisher's grant, so everyone who can open the
+drop sees its answer; a query on an MCP server runs with each visitor's own connection. Never copy
+the data into the page instead: it goes stale, and shows every visitor what only you may see.
+`dropshelf fetch '/_dropshelf/connect/warehouse/daily_signups?from=2026-11-01'` runs a deployed
+query as the page does.
+
 ## The rules that bite
 
 - Only a document's creator, the drop's owner, an editor or an admin may change or delete it, unless
@@ -110,6 +149,7 @@ others stored. It is a hint for what to show: the drop's host decides every chan
   `sync({ where, orderBy, order, onChange, onError })`,
   `subscribe({ where, onReady, onChange, onDelete, onReset, onError })`.
 - `dropshelf.assets`: `upload(file, { name, onProgress })`, `list(params)`, `delete(id)`, `url(id)`.
+- A source, `dropshelf.connect(source)`: `run(name, params)`, whose answer has `objects()`.
 
 To check a page's calls without a browser, `dropshelf fetch /_dropshelf/me` and
 `dropshelf fetch /_dropshelf/db/<collection>` send the same requests as the signed-in member.
