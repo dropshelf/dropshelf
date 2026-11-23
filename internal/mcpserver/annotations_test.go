@@ -38,6 +38,7 @@ var wantAnnotations = map[string]hints{
 	"import_collection":  {readOnly: false, destructive: true, idempotent: true, openWorld: false},
 	"delete_documents":   {readOnly: false, destructive: true, idempotent: true, openWorld: false},
 	"wipe_collection":    {readOnly: false, destructive: true, idempotent: true, openWorld: false},
+	"share_collection":   {readOnly: false, destructive: false, idempotent: true, openWorld: false},
 	"list_comments":      {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"add_comment":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"reply_to_comment":   {readOnly: false, destructive: false, idempotent: false, openWorld: false},
@@ -97,7 +98,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 30)
+	require.Len(t, res.Tools, 31)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.

@@ -3773,6 +3773,39 @@
       }
     },
     {
+      "name": "share_collection",
+      "description": "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. It can be called before the collection holds a document, so share first and publish after. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "collection": {
+            "description": "the collection; it need not hold a document yet",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop's name, the first label of its address",
+            "type": "string"
+          },
+          "unshare": {
+            "description": "take the sharing back, so only a document's creator and the drop's owner, editors and admins change it",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "collection"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "requires": "platform.db"
+    },
+    {
       "name": "wipe_collection",
       "description": "Delete every document of a collection. Read it first with list_documents if it may be needed again. Owner, editor or admin. An editor should not wipe to restore a collection of per-member documents (each under its member's id): an editor's import refuses those ids, so the collection would stay empty.",
       "inputSchema": {

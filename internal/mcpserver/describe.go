@@ -55,7 +55,7 @@ var toolRequires = map[string]string{
 	"remove_person": "", "delete_drop": "", "list_comments": "", "add_comment": "", "reply_to_comment": "",
 	"resolve_comment": "", "write_drop_files": "", "list_drop_files": "", "read_drop_files": "", "get_type_guide": "",
 	"list_collections": "platform.db", "list_documents": "platform.db", "import_collection": "platform.db",
-	"delete_documents": "platform.db", "wipe_collection": "platform.db",
+	"delete_documents": "platform.db", "wipe_collection": "platform.db", "share_collection": "platform.db",
 	"list_sources": "connectors", "describe_source": "connectors", "run_query": "connectors",
 }
 

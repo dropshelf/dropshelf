@@ -163,3 +163,41 @@ func TestDataToolsCarryRevAndForce(t *testing.T) {
 	require.False(t, res.IsError, text(res))
 	require.EqualValues(t, 1, res.StructuredContent.(map[string]any)["deleted"])
 }
+
+// TestShareCollectionSetsWhoMayChangeIt: the rule a page cannot set for itself is a tool, so a drop
+// every visitor edits can be built over MCP alone (MCP loop run one, 2026-11-24).
+func TestShareCollectionSetsWhoMayChangeIt(t *testing.T) {
+	h := newHarnessDB(t)
+	h.seed(t, "alice", "board", map[string]string{"index.html": "a"})
+	alice := h.session(t, "alice")
+	shared := func() map[string]bool {
+		res := call(t, alice, "list_collections", map[string]any{"slug": "board"})
+		require.False(t, res.IsError, text(res))
+		out := map[string]bool{}
+		for _, c := range res.StructuredContent.(map[string]any)["collections"].([]any) {
+			m := c.(map[string]any)
+			out[m["name"].(string)], _ = m["shared"].(bool)
+		}
+		return out
+	}
+
+	res := call(t, alice, "share_collection", map[string]any{"slug": "board", "collection": "items"})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "board/items is shared", text(res))
+	require.Equal(t, map[string]any{"collection": "items", "shared": true}, res.StructuredContent)
+	require.True(t, shared()["items"], "shared before it holds a document, and list_collections shows it")
+
+	res = call(t, alice, "share_collection", map[string]any{"slug": "board", "collection": "items"})
+	require.False(t, res.IsError, "sharing twice changes nothing")
+	res = call(t, alice, "share_collection", map[string]any{"slug": "board", "collection": "items", "unshare": true})
+	require.False(t, res.IsError, text(res))
+	require.Equal(t, "board/items is no longer shared", text(res))
+	require.False(t, shared()["items"])
+
+	bob := h.session(t, "bob")
+	res = call(t, bob, "share_collection", map[string]any{"slug": "board", "collection": "items"})
+	require.True(t, res.IsError, "a visitor cannot open a collection up")
+	res = call(t, alice, "share_collection", map[string]any{"slug": "nope", "collection": "items"})
+	require.True(t, res.IsError)
+	require.Equal(t, "no such drop: nope", text(res))
+}

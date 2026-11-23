@@ -26,6 +26,12 @@ type collectionIn struct {
 	Collection string `json:"collection" jsonschema:"the collection"`
 }
 
+type shareCollectionIn struct {
+	Slug       string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	Collection string `json:"collection" jsonschema:"the collection; it need not hold a document yet"`
+	Unshare    bool   `json:"unshare,omitempty" jsonschema:"take the sharing back, so only a document's creator and the drop's owner, editors and admins change it"`
+}
+
 type listDocumentsIn struct {
 	Slug       string   `json:"slug" jsonschema:"the drop's name, the first label of its address"`
 	Collection string   `json:"collection" jsonschema:"the collection"`
@@ -73,7 +79,38 @@ func (s *server) dataTools() []toolSpec {
 		{"import_collection", s.importCollectionTool},
 		{"delete_documents", s.deleteDocumentsTool},
 		{"wipe_collection", s.wipeCollectionTool},
+		{"share_collection", s.shareCollectionTool},
 	}
+}
+
+// shareCollectionTool sets who may change a collection's documents from the drop's page. It is the
+// one rule a page cannot set for itself, so a drop whose visitors all edit the same documents, a
+// checklist or a board, does not work for a second member until someone with a tool has called this.
+func (s *server) shareCollectionTool(srv *mcp.Server) {
+	t := &mcp.Tool{Name: "share_collection", Description: "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. It can be called before the collection holds a document, so share first and publish after. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
+		Annotations: idempotent}
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in shareCollectionIn) (*mcp.CallToolResult, any, error) {
+		tok, err := token(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		method, done := "PUT", "shared"
+		if in.Unshare {
+			method, done = "DELETE", "no longer shared"
+		}
+		hdr := outer(req.Extra)
+		res, err := s.c.do(ctx, hdr, tok, method, collectionPath(in.Slug, in.Collection)+"/shared", nil, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { _ = res.Body.Close() }()
+		if res.StatusCode >= 300 {
+			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
+			return fail, nil, err
+		}
+		out := map[string]any{"collection": in.Collection, "shared": !in.Unshare}
+		return ok(fmt.Sprintf("%s/%s is %s", in.Slug, in.Collection, done), out), out, nil
+	})
 }
 
 func (s *server) listCollectionsTool(srv *mcp.Server) {
