@@ -573,9 +573,17 @@ func TestRunAdHoc(t *testing.T) {
 	_, err = e.svc.RunAdHoc(ctx, principalOf("bob@example.com", false), nil, src.Name, "SELECT 1 AS one", nil)
 	require.ErrorIs(t, err, store.ErrNotFound, "a source Bob may not use does not exist for him")
 	a, err := e.svc.RunAdHoc(ctx, p, nil, src.Name, "SELECT channel, count(*) AS n FROM marketing.daily_signups WHERE day >= :from GROUP BY channel ORDER BY channel",
-		map[string]string{"from": "2026-10-20"})
+		map[string]string{"from": "2000-01-01"})
 	require.NoError(t, err)
-	require.Contains(t, string(a.Body), `"rows":[["app",7],["tv",7],["web",7]]`)
+	// Every channel has a row a day, however many days the fixture database was seeded with: a
+	// fresh one holds 90, ending the day it was made, and an older one keeps what it had.
+	var counted struct{ Rows [][]any }
+	require.NoError(t, json.Unmarshal(a.Body, &counted))
+	require.Len(t, counted.Rows, 3)
+	for i, ch := range []string{"app", "tv", "web"} {
+		require.Equal(t, ch, counted.Rows[i][0])
+		require.Equal(t, counted.Rows[0][1], counted.Rows[i][1], "the same number of days for %s", ch)
+	}
 
 	_, err = e.svc.RunAdHoc(ctx, p, nil, src.Name, "SELECT * FROM sales.revenue_by_region", nil)
 	var ce *connector.CheckError

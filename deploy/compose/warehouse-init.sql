@@ -15,9 +15,12 @@ CREATE SCHEMA IF NOT EXISTS marketing;
 CREATE SCHEMA IF NOT EXISTS sales;
 
 CREATE TABLE IF NOT EXISTS marketing.daily_signups (day date NOT NULL, channel text NOT NULL, signups integer NOT NULL);
+-- 90 days ending the day the warehouse is made, so a dashboard of the last weeks has data. Each
+-- channel has its own level, growth and weekend dip, so no two draw the same line.
 INSERT INTO marketing.daily_signups (day, channel, signups)
-SELECT d::date, c, (extract(day FROM d)::int * 7 + length(c)) % 50 + 10
-FROM generate_series('2026-09-01'::date, '2026-10-26'::date, '1 day') AS d, unnest(ARRAY['web', 'app', 'tv']) AS c
+SELECT current_date - n, c, base + ((89 - n) * growth) / 10 + ((n * 7 + growth * 13) % 11)
+  - CASE WHEN extract(isodow FROM current_date - n) >= 6 THEN base / 3 ELSE 0 END
+FROM generate_series(0, 89) AS n, (VALUES ('web', 40, 3), ('app', 25, 5), ('tv', 12, 1)) AS ch(c, base, growth)
 WHERE NOT EXISTS (SELECT 1 FROM marketing.daily_signups);
 
 CREATE OR REPLACE VIEW marketing.signups_by_channel AS

@@ -144,13 +144,22 @@ func Run(t *testing.T, f Fixture) {
 	t.Run("parameters bind", func(t *testing.T) {
 		p := prepare(t, f, "SELECT count(*) AS n FROM marketing.daily_signups WHERE day >= :from AND channel = :channel",
 			connector.Param{Name: "from", Type: connector.ParamDate}, connector.Param{Name: "channel", Type: connector.ParamString})
-		args := make([]any, len(p.Binds))
-		for i, b := range p.Binds {
-			args[i] = map[string]any{"from": "2026-10-20", "channel": "web"}[b]
+		// The seed's days move with the calendar, so the values are chosen to find every day or none:
+		// what is checked is that each value reaches its own placeholder.
+		count := func(from, channel string) int64 {
+			args := make([]any, len(p.Binds))
+			for i, b := range p.Binds {
+				args[i] = map[string]any{"from": from, "channel": channel}[b]
+			}
+			c, err := run(t, open(t, f, 2), p, args, lim)
+			require.NoError(t, err)
+			n, ok := c.Rows[0][0].(int64)
+			require.True(t, ok, "%T", c.Rows[0][0])
+			return n
 		}
-		c, err := run(t, open(t, f, 2), p, args, lim)
-		require.NoError(t, err)
-		require.Equal(t, []any{int64(7)}, c.Rows[0], "2026-10-20 to 2026-10-26 on the web channel")
+		require.Positive(t, count("2000-01-01", "web"), "every day on the web channel")
+		require.Zero(t, count("2999-01-01", "web"), "from binds to the date: no day after it")
+		require.Zero(t, count("2000-01-01", "nobody"), "channel binds to the channel")
 	})
 
 	t.Run("empty result keeps columns", func(t *testing.T) {

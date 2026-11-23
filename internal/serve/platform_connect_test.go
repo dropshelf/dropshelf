@@ -172,9 +172,13 @@ func TestQueryParameters(t *testing.T) {
 	f, src := connectFixture(t)
 	f.query(t, f.live.ID, src, "web", "SELECT count(*) AS n FROM marketing.daily_signups WHERE day >= :from AND channel = :channel", store.QueryApproved,
 		connector.Param{Name: "from", Type: connector.ParamDate}, connector.Param{Name: "channel", Type: connector.ParamEnum, Values: []string{"web", "app"}})
-	rr := f.platform("GET", "dash", "/_dropshelf/connect/sales/web?from=2026-10-20&channel=web", "ALICE", "", nil)
+	// The seed's days move with the calendar: a from long past finds every day, one far ahead none.
+	rr := f.platform("GET", "dash", "/_dropshelf/connect/sales/web?from=2000-01-01&channel=web", "ALICE", "", nil)
 	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
-	require.Contains(t, rr.Body.String(), `"rows":[[7]]`)
+	require.NotContains(t, rr.Body.String(), `"rows":[[0]]`)
+	rr = f.platform("GET", "dash", "/_dropshelf/connect/sales/web?from=2999-01-01&channel=web", "ALICE", "", nil)
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+	require.Contains(t, rr.Body.String(), `"rows":[[0]]`, "from reaches the query")
 	for q, name := range map[string]string{
 		"from=2026-13-40&channel=web":                    "from",
 		"from=2026-10-20&channel=Web":                    "channel",
