@@ -142,6 +142,12 @@ type personIn struct {
 	Role  string `json:"role,omitempty" jsonschema:"viewer or editor; omit to add a viewer, or to keep the role of someone already added"`
 }
 
+// removePersonIn is personIn without the role, which taking someone off a drop does not have.
+type removePersonIn struct {
+	Slug  string `json:"slug" jsonschema:"the drop's name, the first label of its address"`
+	Email string `json:"email" jsonschema:"the address to take off the drop, as list_people shows it"`
+}
+
 // peopleAfter answers the people list after a change, so both people tools return the same shape.
 // The list's path names the drop and nothing narrower, so its 404 is no such drop.
 func (s *server) peopleAfter(ctx context.Context, hdr http.Header, tok, slugName string) (*mcp.CallToolResult, any, error) {
@@ -183,7 +189,7 @@ func (s *server) addPersonTool(srv *mcp.Server) {
 
 func (s *server) removePersonTool(srv *mcp.Server) {
 	t := &mcp.Tool{Name: "remove_person", Description: "Withdraw one address from a drop. Answers the remaining list. Only the owner or an admin may do this.", Annotations: destructive}
-	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in personIn) (*mcp.CallToolResult, any, error) {
+	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in removePersonIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
 		if err != nil {
 			return nil, nil, err

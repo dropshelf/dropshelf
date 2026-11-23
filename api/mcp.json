@@ -2481,11 +2481,7 @@
         "additionalProperties": false,
         "properties": {
           "email": {
-            "description": "a bare address; the person need not have signed in yet",
-            "type": "string"
-          },
-          "role": {
-            "description": "viewer or editor; omit to add a viewer, or to keep the role of someone already added",
+            "description": "the address to take off the drop, as list_people shows it",
             "type": "string"
           },
           "slug": {
