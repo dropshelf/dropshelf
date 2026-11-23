@@ -1,6 +1,6 @@
 ---
 name: dropshelf-cli
-description: Publish and update drops (static sites hosted on the organisation's dropshelf instance) from a folder with the dropshelf command, and read or change a drop's data. Use whenever the dropshelf command is installed and you are asked to publish, share, host, update, roll back or pull a site, a report, a prototype or a build output, to read and answer the comments people left on a drop, to share it, or to work with a drop's documents or uploaded assets. Prefer it over the HTTP API or MCP tools for work on a folder.
+description: Publish and update drops (static sites hosted on the organisation's dropshelf instance) from a folder with the dropshelf command, and read or change a drop's data. Use whenever the dropshelf command is installed and you are asked to publish, share, host, update, roll back or pull a site, a report, a prototype or a build output, to read and answer the comments people left on a drop, to share it, to work with a drop's documents or uploaded assets, or to build a page on the company's own data (a dashboard, a report, a tracker fed by a database or an MCP server the instance connects). Prefer it over the HTTP API or MCP tools for work on a folder.
 ---
 # Working on drops with the dropshelf CLI
 
@@ -20,8 +20,8 @@ version from only the files that changed. A version is a draft until it is publi
 - To build a site that knows who its visitor is, stores and syncs data or takes uploads, first read
   `references/platform-patterns.md` beside this file (`dropshelf skills show platform-patterns`
   prints it): four patterns and the rules that bite. `dropshelf guide platform` is the full
-  reference; run it for this instance's limits and for what the patterns leave out, such as paging,
-  company data and changing the shape of stored documents.
+  reference; run it for this instance's limits and for what the patterns leave out, such as paging
+  and changing the shape of stored documents. For company data, see "Company data" below.
 
 ## Publish a folder
 
@@ -133,6 +133,32 @@ afterwards, and tell the person what you added or deleted.
   `dropshelf db export --all -o ../lunch-votes-backup/`, and
   `dropshelf assets pull -o ../lunch-votes-backup/assets/` when assets are involved. Tell the person
   where the backup is. A change of looks alone needs none.
+
+## Company data
+
+A drop can show the company's own data, live, through the data sources an admin connected to the
+instance: databases, and MCP servers such as an issue tracker. Before you build anything that shows
+company data, run `dropshelf sources` to see what this instance has. `whoami` and `status` end with a
+line when there are sources.
+
+- The page reads a source through a query declared in `_dropshelf/queries.yaml` and called by name
+  from the page. Never fetch the data yourself, with your own tools or your own MCP servers, and
+  write it into the page: that is a snapshot that goes stale, and it shows every visitor what only
+  you may see. A query runs with each visitor's own access.
+- `dropshelf sources show <source>` lists what a source holds: an MCP server's tools with their
+  arguments, or the tables and columns your grants admit on a database.
+- `dropshelf sources show <source> <tool>` (or `<table>`) prints one in full and a queries.yaml entry
+  for it, to paste and adjust.
+- Try a call before you build on it, to see the real shape of the answer:
+  `dropshelf sources run <source> <tool> --args '{"status": "open"}'`, or on a database
+  `dropshelf sources run <source> --sql 'SELECT ...' --param from=2026-11-01`.
+- When a command says the person is not connected to a server, ask them to run
+  `dropshelf connections connect <source>` in their own terminal; it signs them in in the browser.
+  Never ask for their token in the chat.
+- When no source holds what the person asks for, or a tool they need is not allowed, say so: an admin
+  adds sources and decides which tools a drop may call. Do not work around it with copied data.
+- `dropshelf guide platform`, section "Read company data", has the rest: parameters a visitor picks,
+  caching, and how the page calls a query.
 
 ## Check a page without a browser
 

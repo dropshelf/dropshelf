@@ -696,6 +696,40 @@
       ]
     },
     {
+      "name": "sources",
+      "summary": "the company data a drop may read",
+      "synopsis": "dropshelf sources [show|run] ...",
+      "flags": [],
+      "subcommands": [
+        {
+          "name": "sources show",
+          "synopsis": "dropshelf sources show",
+          "flags": []
+        },
+        {
+          "name": "sources run",
+          "synopsis": "dropshelf sources run",
+          "flags": [
+            {
+              "name": "--args",
+              "value": true,
+              "usage": "for an MCP server: the tool's arguments as a JSON object"
+            },
+            {
+              "name": "--param",
+              "value": true,
+              "usage": "for --sql: a :name placeholder's value, as name=value; repeat for each"
+            },
+            {
+              "name": "--sql",
+              "value": true,
+              "usage": "for a database: one SELECT in the source's dialect"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "status",
       "summary": "what this folder changed, and what was published since",
       "synopsis": "dropshelf status",

@@ -114,7 +114,8 @@ func exitFor(err error) int {
 // featureOff says a 404 is an instance switch that is off rather than a missing thing.
 func featureOff(p *client.Problem) bool {
 	text := strings.ToLower(p.Title + " " + p.Detail)
-	return strings.Contains(text, "not enabled") || strings.Contains(text, "does not enable") || strings.Contains(text, "is off")
+	return strings.Contains(text, "not enabled") || strings.Contains(text, "does not enable") || strings.Contains(text, "is off") ||
+		strings.Contains(text, "are off")
 }
 
 // app is one run of the command.

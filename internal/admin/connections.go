@@ -274,7 +274,9 @@ func (s *Service) RunTool(ctx context.Context, p auth.Principal, source, tool st
 		return nil, err
 	}
 	if !cfg.Allows(tool) {
-		return nil, inputErr("Tool %s is not one source %s allows; allowed: %s.", tool, src.Name, strings.Join(cfg.Tools, ", "))
+		// The same refusal as a tool the server stops for not saying it only reads, so a caller reads
+		// one problem for both: the source does not allow it, and an admin decides that.
+		return nil, fmt.Errorf("%w: tool %s is not one source %s allows; allowed: %s", connector.ErrToolNotAllowed, tool, src.Name, strings.Join(cfg.Tools, ", "))
 	}
 	if len(args) == 0 {
 		args = json.RawMessage(`{}`)

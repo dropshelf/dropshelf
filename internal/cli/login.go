@@ -91,16 +91,26 @@ func (a *app) login(args []string) error {
 	if err := a.writeConfig(conf); err != nil {
 		return err
 	}
+	hint, sources, _ := a.sourcesHint(c)
 	if !a.json {
 		if _, err := fmt.Fprintf(a.env.Stdout, "Signed in to %s as %s.\n", instance, who(me)); err != nil {
 			return err
+		}
+		if hint != "" {
+			if _, err := fmt.Fprintln(a.env.Stdout, hint); err != nil {
+				return err
+			}
 		}
 	}
 	skills := a.loginSkills(*skillsMode)
 	if !a.json {
 		return nil
 	}
-	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name, "skills": skills}, "")
+	out := map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name, "skills": skills}
+	if sources != nil {
+		out["sources"] = sources
+	}
+	return a.out(out, "")
 }
 
 func who(m *client.Me) string {
@@ -240,8 +250,13 @@ func (a *app) whoami(args []string) error {
 	if err != nil {
 		return err
 	}
-	return a.out(map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name},
-		fmt.Sprintf("%s on %s\nMember id: %s", who(me), instance, me.ID))
+	out := map[string]any{"instance": instance, "id": me.ID, "email": me.Email, "name": me.Name}
+	text := fmt.Sprintf("%s on %s\nMember id: %s", who(me), instance, me.ID)
+	if hint, sources, _ := a.sourcesHint(c); hint != "" {
+		out["sources"] = sources
+		text += "\n" + hint
+	}
+	return a.out(out, text)
 }
 
 // callbackPage is what the browser shows when the sign-in comes back to the loopback: the terminal

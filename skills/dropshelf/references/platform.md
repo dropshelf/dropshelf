@@ -269,7 +269,7 @@ Declare the queries in `_dropshelf/queries.yaml` at the root of the folder you d
 ```yaml
 queries:
   daily_signups:
-    source: sales                     # a source you may use: list_sources over MCP
+    source: sales                     # a source you may use: dropshelf sources, or list_sources over MCP
     sql: |
       SELECT day, channel, signups
       FROM marketing.daily_signups
@@ -320,14 +320,15 @@ el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 
 ### A source that is an MCP server
 
-A source can be an MCP server an admin has added (`kind: mcp` in `list_sources`). Its queries call a
+A source can be an MCP server an admin has added (`kind: mcp` in `list_sources`, "MCP server" in
+`dropshelf sources`). Its queries call a
 tool in place of running SQL, and each call runs with a member's own connection to the server, so
 the server decides what that member sees. No grant applies.
 
 ```yaml
 queries:
   open_tickets:
-    source: tickets                   # an MCP source: describe_source lists its tools and their arguments
+    source: tickets                   # an MCP source: dropshelf sources show tickets, or describe_source over MCP, lists its tools
     tool: search_tickets              # a tool the source allows: by default, any that says it only reads
     args:                             # the tool's arguments, as an object
       status: open

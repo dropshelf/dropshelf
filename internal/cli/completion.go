@@ -27,6 +27,7 @@ var subcommands = map[string][]string{
 	"skills":      {"status", "install", "upgrade", "show", "remove"},
 	"comments":    {"add", "reply", "resolve"},
 	"connections": {"connect", "disconnect"},
+	"sources":     {"show", "run"},
 }
 
 var shells = []string{"bash", "zsh", "fish", "powershell"}

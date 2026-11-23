@@ -143,6 +143,16 @@ func (a *app) status(args []string) error {
 		out["pendingResolves"] = waiting
 		b.WriteString(waitingLine(waiting) + "\n")
 	}
+	if hint, sources, srcs := a.sourcesHint(c); hint != "" {
+		out["sources"] = sources
+		if calls := unconnectedCalls(a.env.Dir, srcs); len(calls) > 0 {
+			out["queriesNotConnected"] = calls
+			for _, name := range calls {
+				fmt.Fprintf(&b, "_dropshelf/queries.yaml calls %s, which you are not connected to, so the page cannot show you its data: dropshelf connections connect %s\n", name, name)
+			}
+		}
+		b.WriteString(hint + "\n")
+	}
 	out = a.withNudge(c, l.Slug, out)
 	return a.out(out, strings.TrimRight(b.String(), "\n")+a.nudgeLine(out))
 }

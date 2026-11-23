@@ -231,8 +231,7 @@ func TestRunAdHocToolOnCallersConnection(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"subject":"alice"}`, string(out), "run on the caller's own connection, never the admin's")
 	_, err = e.svc.RunTool(ctx, aliceP, "company-mcp", "create_note", json.RawMessage(`{}`))
-	var ie *InputError
-	require.True(t, errors.As(err, &ie), "a tool the source does not allow: %v", err)
+	require.ErrorIs(t, err, connector.ErrToolNotAllowed, "a tool the source does not allow")
 }
 
 func TestMCPSourcesAreListedForEveryMember(t *testing.T) {
