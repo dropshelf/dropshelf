@@ -207,6 +207,8 @@ func TestSourcesTableEntry(t *testing.T) {
 	require.Equal(t, "daily_signups", defs[0].Name)
 	require.Contains(t, defs[0].SQL, `SELECT "day", "signups"`)
 	require.Contains(t, defs[0].SQL, `FROM "marketing"."Daily Signups"`, "a name with capitals or a space is quoted, so it is the table's own")
+	require.NotContains(t, defs[0].SQL, "LIMIT", "a limit would cut the page's data short with nothing to say so")
+	require.Contains(t, shown.QueriesYAML, "Bound it with a WHERE on params")
 }
 
 // On Snowflake an upper-case column is aliased to the lower-case name the page reads, and a

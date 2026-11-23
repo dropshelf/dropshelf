@@ -392,7 +392,13 @@ func (a *app) showTable(d sourceDetail, name string) error {
 		return failure("%s has no table or view %s that your grants admit: dropshelf sources show %s lists them", d.Name, name, d.Name)
 	}
 	selectList, from := selectSQL(d.Driver, *rel)
-	entry := fmt.Sprintf("queries:\n  %s:\n    source: %s\n    sql: |\n      SELECT %s\n      FROM %s\n      LIMIT 100\n",
+	// No LIMIT: one would cut the answer short with nothing on the page to say so. A query that
+	// answers more rows than the source allows is refused instead, so the comment says to bound it
+	// with a WHERE on parameters a visitor picks.
+	entry := fmt.Sprintf("queries:\n  %s:\n    source: %s\n"+
+		"    # Every row of the table. Bound it with a WHERE on params, such as a date range\n"+
+		"    # (dropshelf guide platform, Read company data): an answer over the source's row limit is refused.\n"+
+		"    sql: |\n      SELECT %s\n      FROM %s\n",
 		queryName(rel.Name), yamlKey(d.Name), selectList, from)
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s on %s\n\n", relationName(*rel), d.Name)
