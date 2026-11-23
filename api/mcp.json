@@ -1199,9 +1199,15 @@
     },
     {
       "name": "get_platform_guide",
-      "description": "How a drop on this instance can know who its visitor is and store and sync data: the platform guide rendered with this instance's switches and limits, returned as the dropshelf://docs/platform resource. Call it before building a drop that uses /_dropshelf/ APIs.",
+      "description": "How a drop's page on this instance knows who its visitor is, stores and syncs documents, takes uploads and reads company data. Call it before building a drop that uses /_dropshelf/ APIs. With no argument it answers the short start: this instance's switches and limits, five patterns with code and the rules that bite, which is enough for most pages. section answers one section of the full reference, and section all the whole of it, the dropshelf://docs/platform resource.",
       "inputSchema": {
         "additionalProperties": false,
+        "properties": {
+          "section": {
+            "description": "one section of the full guide by its heading or a word of it (visitor, store, sync, uploaded, company, rules, tokens), or all for the whole guide; the short start when omitted",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "annotations": {

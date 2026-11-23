@@ -10,6 +10,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"github.com/dropshelf/dropshelf/internal/api"
 )
 
 func TestListAndGetDropRespectVisibility(t *testing.T) {
@@ -202,7 +204,7 @@ func TestListDropsPagesWithACursor(t *testing.T) {
 // over the resource itself, embedded, so the two can never disagree, and it has no output schema:
 // a host shows the model structured content in place of text, and when this tool had both, Claude
 // Code passed the model the instance's limits and never the guide.
-func TestGetPlatformGuideHandsOverTheGuideResource(t *testing.T) {
+func TestGetPlatformGuideAnswersTheShortStartFirst(t *testing.T) {
 	h := newHarness(t)
 	s := h.session(t, "alice")
 	res := call(t, s, "get_platform_guide", nil)
@@ -211,16 +213,18 @@ func TestGetPlatformGuideHandsOverTheGuideResource(t *testing.T) {
 	require.Len(t, res.Content, 2)
 	pointer, ok := res.Content[0].(*mcp.TextContent)
 	require.True(t, ok, "a text pointer first, for a host that drops embedded resources: %T", res.Content[0])
-	require.Contains(t, pointer.Text, "dropshelf://docs/platform")
-	require.Contains(t, pointer.Text, "https://drop.example.com/docs/platform.md")
-	require.Contains(t, pointer.Text, "skill://dropshelf/references/platform-patterns.md", "and where the short start is")
+	require.Contains(t, pointer.Text, "https://drop.example.com/docs/platform-patterns.md")
+	require.Contains(t, pointer.Text, "This instance does not enable the drop database", "what this instance has on travels with the short start")
+	require.Contains(t, pointer.Text, "section set to one of: Store data in a drop; Tokens", "and the way to the rest")
+	require.Contains(t, pointer.Text, "create_upload (whose upload is a draft, also for a new drop) for push --draft.", "the patterns name CLI commands, the pointer names their tools")
+	require.NotContains(t, pointer.Text, "share_collection", "and only the tools this instance serves: the harness has the database off")
+	withDB := call(t, newHarnessOpts(t, harnessOpts{db: true, drops: http.NotFoundHandler()}).session(t, "alice"), "get_platform_guide", nil)
+	require.Contains(t, text(withDB), "fetch_from_drop for fetch, share_collection for db share")
 	embedded, ok := res.Content[1].(*mcp.EmbeddedResource)
-	require.True(t, ok, "then the resource, embedded: %T", res.Content[1])
-	require.Equal(t, "dropshelf://docs/platform", embedded.Resource.URI)
-	require.Equal(t, "text/markdown", embedded.Resource.MIMEType)
-	require.Contains(t, embedded.Resource.Text, "# platform")
-
-	read, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "dropshelf://docs/platform"})
+	require.True(t, ok, "then the patterns, embedded: %T", res.Content[1])
+	require.Equal(t, "skill://dropshelf/references/platform-patterns.md", embedded.Resource.URI)
+	require.Equal(t, string(api.PlatformPatterns()), embedded.Resource.Text)
+	read, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: embedded.Resource.URI})
 	require.NoError(t, err)
 	require.Equal(t, read.Contents[0].Text, embedded.Resource.Text, "one document, whichever way it is asked for")
 
@@ -235,6 +239,39 @@ func TestGetPlatformGuideHandsOverTheGuideResource(t *testing.T) {
 	require.NotNil(t, found)
 	require.Nil(t, found.OutputSchema)
 	require.Contains(t, found.Description, "Call it before building a drop")
+}
+
+func TestGetPlatformGuideAnswersTheWholeGuideOrOneSection(t *testing.T) {
+	h := newHarness(t)
+	s := h.session(t, "alice")
+	res := call(t, s, "get_platform_guide", map[string]any{"section": "all"})
+	require.False(t, res.IsError)
+	require.Len(t, res.Content, 2)
+	pointer := res.Content[0].(*mcp.TextContent)
+	require.Contains(t, pointer.Text, "dropshelf://docs/platform")
+	require.Contains(t, pointer.Text, "https://drop.example.com/docs/platform.md")
+	embedded := res.Content[1].(*mcp.EmbeddedResource)
+	require.Equal(t, "dropshelf://docs/platform", embedded.Resource.URI)
+	require.Equal(t, "text/markdown", embedded.Resource.MIMEType)
+	read, err := s.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: "dropshelf://docs/platform"})
+	require.NoError(t, err)
+	require.Equal(t, read.Contents[0].Text, embedded.Resource.Text, "one document, whichever way it is asked for")
+
+	res = call(t, s, "get_platform_guide", map[string]any{"section": "tokens"})
+	require.False(t, res.IsError, text(res))
+	require.Len(t, res.Content, 1)
+	require.True(t, strings.HasPrefix(text(res), "This instance does not enable the drop database: skip the sections.\n\n## Tokens\n"), text(res))
+	require.NotContains(t, text(res), "## Store data in a drop")
+	res = call(t, s, "get_platform_guide", map[string]any{"section": "Store data in a drop"})
+	require.Contains(t, text(res), "## Store data in a drop\nput and list.\n")
+	require.NotContains(t, text(res), "## Tokens")
+
+	res = call(t, s, "get_platform_guide", map[string]any{"section": "billing"})
+	require.True(t, res.IsError)
+	require.Equal(t, `no section of the platform guide matches "billing". The sections are: Store data in a drop; Tokens. Give one, or all for the whole guide.`, text(res))
+	res = call(t, s, "get_platform_guide", map[string]any{"section": "o"})
+	require.True(t, res.IsError)
+	require.Contains(t, text(res), `"o" matches more than one section`)
 }
 
 func TestListDropsFiltersByType(t *testing.T) {

@@ -34,7 +34,7 @@ func (s *server) resources(srv *mcp.Server) {
 			instance, _ := json.Marshal(in)
 			return contents("dropshelf://instance", "application/json", string(instance)), nil
 		})
-	// The platform guide, rendered for this instance: the same bytes get_platform_guide hands over,
+	// The platform guide, rendered for this instance: the same bytes get_platform_guide hands over when asked for all of it,
 	// for a host that routes resources to the model (design section 9).
 	srv.AddResource(&mcp.Resource{URI: platformGuideURI, Name: "platform guide", MIMEType: "text/markdown",
 		Description: "How a drop on this instance can know who its visitor is and store and sync data, with this instance's switches and limits."},
@@ -47,7 +47,7 @@ func (s *server) resources(srv *mcp.Server) {
 }
 
 // platformGuideURI names the platform guide wherever this server hands it over: the resource, and
-// get_platform_guide, which embeds the same contents.
+// get_platform_guide with section all, which embeds the same contents.
 const platformGuideURI = "dropshelf://docs/platform"
 
 // platformGuide is the guide's one rendering as resource contents, for the resource and the tool.

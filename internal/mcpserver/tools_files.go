@@ -523,8 +523,8 @@ func (s *server) typeGuideTool(srv *mcp.Server) {
 			return toolError("there is no guide for type "+in.Type+"; the types are "+strings.Join(types, ", "),
 				map[string]any{"status": http.StatusNotFound, "title": "no such type"}), nil, nil
 		}
-		// The guide once, as the resource, with a line naming it, as get_platform_guide hands over its
-		// guide.
+		// The guide once, as the resource, with a line naming it, as get_platform_guide hands over the
+		// whole platform guide.
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "The " + in.Type + " guide for this instance follows, as " + typeGuideURI(in.Type) + "."},
 			&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: typeGuideURI(in.Type), MIMEType: "text/markdown", Text: string(b)}}}}, nil, nil
 	})
