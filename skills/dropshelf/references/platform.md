@@ -288,6 +288,10 @@ const rows = res.objects();   // [{ day, channel, signups }, ...]
 el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 ```
 
+The call is `GET /_dropshelf/connect/<source>/<query>`, its parameters in the query string
+(`/_dropshelf/connect/sales/daily_signups?from=2026-10-01`). From a terminal,
+`dropshelf fetch` on that path runs a deployed query as the page does.
+
 - `sql` is one SELECT (or `WITH ... SELECT`) in the source's own dialect. A deploy checks every query
   against the database's plan and refuses one that writes, reads outside the source's scope, or calls
   a function that reads data the plan cannot show; the refusal names the query and the reason.

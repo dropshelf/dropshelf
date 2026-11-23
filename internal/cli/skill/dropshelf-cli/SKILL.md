@@ -177,6 +177,9 @@ address answers 401, because it carries no sign-in.
 - `dropshelf fetch /` prints the page as the drop serves it, and `dropshelf fetch / --version 3`
   reads a draft's preview.
 - `dropshelf fetch /_dropshelf/me` shows who the page sees and whether they can edit.
+- `dropshelf fetch '/_dropshelf/connect/<source>/<query>?from=2026-11-01'` runs a deployed query as
+  the page's `dropshelf.connect(source).run(query, params)` does, with its parameters in the query
+  string, and answers what the page gets.
 - `dropshelf fetch /_dropshelf/db/votes` lists a collection as the page reads it. With
   `--data '{"place":"Pho"}'` it creates a document as the page would. On
   `/_dropshelf/db/votes/<id>`, `-X PATCH` merges fields in, `-X PUT` replaces the document or
