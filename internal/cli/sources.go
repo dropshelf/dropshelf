@@ -932,20 +932,28 @@ func (a *app) sourcesHint(c *client.Client) (line string, v map[string]any, srcs
 			unconnected = append(unconnected, s.Name)
 		}
 	}
+	return hintLine(len(srcs), unconnected), map[string]any{"count": len(srcs), "notConnected": unconnected}, srcs
+}
+
+// hintLine is the hint's words for count sources, unconnected being the servers the member still
+// has to connect to. The line rides on every whoami and status, so it stays short: one or two
+// servers by name, so the next command needs no lookup, and more as a count. dropshelf sources
+// names them all.
+func hintLine(count int, unconnected []string) string {
 	noun := "data sources"
-	if len(srcs) == 1 {
+	if count == 1 {
 		noun = "data source"
 	}
-	// Counts, not names: the line rides on every whoami and status, and names would be noise for a
-	// task about another source. status names the servers the folder's own queries call.
-	line = fmt.Sprintf("%d %s a drop may read here", len(srcs), noun)
-	if n := len(unconnected); n == 1 {
-		line += ", 1 needs you to connect"
-	} else if n > 1 {
+	line := fmt.Sprintf("%d %s a drop may read here", count, noun)
+	switch n := len(unconnected); {
+	case n == 1:
+		line += fmt.Sprintf(", %s needs you to connect", unconnected[0])
+	case n == 2:
+		line += fmt.Sprintf(", %s and %s need you to connect", unconnected[0], unconnected[1])
+	case n > 2:
 		line += fmt.Sprintf(", %d need you to connect", n)
 	}
-	line += ": dropshelf sources lists them."
-	return line, map[string]any{"count": len(srcs), "notConnected": unconnected}, srcs
+	return line + ": dropshelf sources lists them."
 }
 
 // folderSources are the sources the folder's _dropshelf/queries.yaml calls, by name; nil when it

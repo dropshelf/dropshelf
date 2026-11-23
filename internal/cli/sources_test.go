@@ -35,7 +35,7 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	s := sourcesServer(t)
 	e := newTEnv(t)
 	s.signIn(e, s.alice())
-	require.Contains(t, e.out.String(), "1 data source a drop may read here, 1 needs you to connect: dropshelf sources lists them.")
+	require.Contains(t, e.out.String(), "1 data source a drop may read here, company-mcp needs you to connect: dropshelf sources lists them.")
 
 	require.Equal(t, ExitOK, e.run("sources"), e.err.String())
 	require.Contains(t, e.out.String(), "company-mcp")
@@ -47,7 +47,7 @@ func TestSourcesListShowAndRun(t *testing.T) {
 	require.Contains(t, e.out.String(), "Not connected to company-mcp: it takes a token the server issued you. Run dropshelf connections connect company-mcp --token in your own terminal")
 
 	require.Equal(t, ExitOK, e.run("whoami"), e.err.String())
-	require.Contains(t, e.out.String(), ", 1 needs you to connect: dropshelf sources lists them.")
+	require.Contains(t, e.out.String(), ", company-mcp needs you to connect: dropshelf sources lists them.")
 
 	require.Equal(t, ExitOK, e.run("connections"), e.err.String())
 	require.Contains(t, e.out.String(), "company-mcp  not connected  takes a token")
@@ -173,6 +173,14 @@ func TestSourcesRunUnlistedTool(t *testing.T) {
 	require.Equal(t, ExitFailure, e.run("sources", "run", "company-mcp", "words"))
 	require.Contains(t, e.err.String(), "tool words is not one source company-mcp allows")
 	require.Contains(t, e.err.String(), "An admin decides which tools a drop may call")
+}
+
+// The hint names one or two servers to connect, so the next command needs no lookup, and counts more.
+func TestSourcesHintNamesWhatToConnect(t *testing.T) {
+	require.Equal(t, "1 data source a drop may read here, crm needs you to connect: dropshelf sources lists them.", hintLine(1, []string{"crm"}))
+	require.Equal(t, "2 data sources a drop may read here, crm and wiki need you to connect: dropshelf sources lists them.", hintLine(2, []string{"crm", "wiki"}))
+	require.Equal(t, "4 data sources a drop may read here, 3 need you to connect: dropshelf sources lists them.", hintLine(4, []string{"a", "b", "c"}))
+	require.Equal(t, "2 data sources a drop may read here: dropshelf sources lists them.", hintLine(2, nil))
 }
 
 // status says when the folder's queries call a server the member is not connected to.
