@@ -109,10 +109,10 @@ func (s *Service) Connections(ctx context.Context, p auth.Principal) ([]MemberCo
 }
 
 // connected records a connection made. Answers cached for an earlier connection of this member go,
-// since the new one may see something else.
+// since the new one may see something else; nobody else's do.
 func (s *Service) connected(ctx context.Context, a Actor, src *store.ConnectorSource) {
 	s.forgetTools(src.ID, a.UserID)
-	s.invalidate(ctx, connector.Invalidation{SourceID: src.ID})
+	s.invalidate(ctx, connector.Invalidation{SourceID: src.ID, Member: a.UserID})
 	s.event(a, "connector.connection.create", "source", src.Name, nil)
 }
 
@@ -198,7 +198,7 @@ func (s *Service) Disconnect(ctx context.Context, a Actor, source string) error 
 	}
 	s.forgetTools(src.ID, a.UserID)
 	// The answers cached for this member's connection go too, so their next call finds it gone.
-	s.invalidate(ctx, connector.Invalidation{SourceID: src.ID})
+	s.invalidate(ctx, connector.Invalidation{SourceID: src.ID, Member: a.UserID})
 	s.event(a, "connector.connection.delete", "source", src.Name, nil)
 	return nil
 }

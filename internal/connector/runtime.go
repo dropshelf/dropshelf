@@ -89,10 +89,12 @@ var ErrBusy = errors.New("connector: the source is busy; retry shortly")
 const BusyRetryAfter = busyRetry
 
 // Invalidation is what an admin change does to every replica's state: a whole source (its pool, its
-// catalog and every answer) when SQLHash is empty, or one query's answers.
+// catalog and every answer) when SQLHash and Member are empty, one query's answers, or the answers
+// one member's connection gave.
 type Invalidation struct {
 	SourceID string `json:"source"`
 	SQLHash  string `json:"hash,omitempty"`
+	Member   string `json:"member,omitempty"`
 }
 
 type pool struct {
@@ -351,14 +353,21 @@ func (rt *Runtime) key(req RunRequest) (string, error) {
 	}
 	rt.mu.Lock()
 	gs, gh, ep := rt.gens[req.Source.ID], rt.gens[req.Source.ID+"|"+req.Query.SQLHash], rt.epoch
+	var gm uint64
+	if req.As != "" {
+		gm = rt.gens[memberGen(req.Source.ID, req.As)]
+	}
 	rt.mu.Unlock()
 	viewer := ""
 	if len(req.Query.ViewerParams) > 0 {
 		viewer = req.ViewerID
 	}
 	return req.Source.ID + "|" + strconv.FormatUint(ep, 10) + "." + strconv.FormatUint(gs, 10) + "." + strconv.FormatUint(gh, 10) +
-		"|" + req.Query.SQLHash + "|" + viewer + "|" + string(args) + "|" + req.As, nil
+		"|" + req.Query.SQLHash + "|" + viewer + "|" + string(args) + "|" + req.As + "." + strconv.FormatUint(gm, 10), nil
 }
+
+// memberGen is the generation key of the answers one member's connection to a source gave.
+func memberGen(sourceID, member string) string { return sourceID + "|m|" + member }
 
 // Run answers a stored query from the cache or from the source (design sections 9 to 11).
 func (rt *Runtime) Run(ctx context.Context, req RunRequest) (*Answer, error) {
@@ -489,6 +498,11 @@ func resultLabel(err error) string {
 // Invalidate applies an admin change on this replica.
 func (rt *Runtime) Invalidate(inv Invalidation) {
 	rt.mu.Lock()
+	if inv.Member != "" {
+		rt.gens[memberGen(inv.SourceID, inv.Member)]++
+		rt.mu.Unlock()
+		return
+	}
 	if inv.SQLHash != "" {
 		rt.gens[inv.SourceID+"|"+inv.SQLHash]++
 		rt.mu.Unlock()

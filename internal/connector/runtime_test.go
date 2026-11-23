@@ -602,3 +602,24 @@ func TestRunKeyCarriesConnectionOwner(t *testing.T) {
 		t.Fatal("the key is not stable")
 	}
 }
+
+// Clearing one member's answers leaves every other member's cached.
+func TestMemberInvalidationClearsOnlyThatMembersAnswers(t *testing.T) {
+	resetFake(t, nil)
+	rt, _, _ := newTestRuntime(t, 100)
+	src := fakeSourceRow("S")
+	run := func(as string) {
+		req := request(src, "h")
+		req.As = as
+		_, err := rt.Run(context.Background(), req)
+		require.NoError(t, err)
+	}
+	run("A")
+	run("B")
+	require.EqualValues(t, 2, fake.runs.Load())
+	rt.Invalidate(Invalidation{SourceID: "S", Member: "A"})
+	run("A")
+	require.EqualValues(t, 3, fake.runs.Load(), "A's answer was cleared")
+	run("B")
+	require.EqualValues(t, 3, fake.runs.Load(), "B's answer is still cached")
+}
