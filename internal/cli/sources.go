@@ -806,20 +806,10 @@ func toolEntry(source string, t client.SourceTool) string {
 	if s == nil || len(s.Properties) == 0 {
 		return b.String()
 	}
-	// With no required argument among the properties, args is an empty mapping, since a key with only
-	// comments under it is null and a queries file refuses that. A required name the schema does not
-	// describe has no line of its own, so it does not count.
-	requiredLines := 0
-	for _, n := range s.propNames() {
-		if s.required(n) {
-			requiredLines++
-		}
-	}
-	if requiredLines == 0 {
-		b.WriteString("    args: {}\n")
-	} else {
-		b.WriteString("    args:\n")
-	}
+	// args is a block mapping with the optional arguments commented out under it, so uncommenting one
+	// keeps it valid. With every line commented out it is null, which a queries file reads as no
+	// arguments.
+	b.WriteString("    args:\n")
 	for _, n := range s.propNames() {
 		v, _ := json.Marshal(exampleValue(s.Properties[n]))
 		line := yamlKey(n) + ": " + string(v)

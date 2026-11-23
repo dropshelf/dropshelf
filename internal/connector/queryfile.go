@@ -104,7 +104,7 @@ func (q queryYAML) def(name string) (QueryDef, error) {
 	if q.Source == "" {
 		return fail("names no source")
 	}
-	hasArgs := q.Args.Kind != 0
+	hasArgs := q.Args.Kind != 0 && !nullNode(&q.Args)
 	switch {
 	case q.SQL == "" && q.Tool == "":
 		return fail("has no sql and no tool")
@@ -201,7 +201,9 @@ const maxArgsDepth = 32
 // anchors or aliases (an alias can name its own parent, and nested ones grow without bound), a
 // depth, and the size of the result.
 func argsJSON(n *yaml.Node) (json.RawMessage, error) {
-	if n.Kind == 0 {
+	// An args key with nothing under it, or only comments, is YAML's null: no arguments, as when the
+	// key is left out. An entry whose optional arguments are commented out reads so.
+	if n.Kind == 0 || nullNode(n) {
 		return json.RawMessage(`{}`), nil
 	}
 	if n.Kind != yaml.MappingNode {
@@ -220,6 +222,9 @@ func argsJSON(n *yaml.Node) (json.RawMessage, error) {
 	}
 	return b, nil
 }
+
+// nullNode is a node that is YAML's null: an empty value, ~ or null.
+func nullNode(n *yaml.Node) bool { return n.Kind == yaml.ScalarNode && n.ShortTag() == "!!null" }
 
 func yamlValue(n *yaml.Node, depth int) (any, error) {
 	if n.Kind == yaml.AliasNode || n.Anchor != "" {

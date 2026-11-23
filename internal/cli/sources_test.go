@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -247,6 +248,17 @@ func TestToolEntryAndArgs(t *testing.T) {
 	defs, err = connector.ParseQueryFile([]byte(odd))
 	require.NoError(t, err, odd)
 	require.JSONEq(t, `{}`, string(defs[0].Args))
+
+	// With every argument optional the entry deploys as printed, and still when one is uncommented.
+	opt := toolEntry("tracker", client.SourceTool{Name: "list_issues", InputSchema: json.RawMessage(`{"properties":{"status":{"type":"string"},"team":{"type":"string"}}}`)})
+	defs, err = connector.ParseQueryFile([]byte(opt))
+	require.NoError(t, err, opt)
+	require.JSONEq(t, `{}`, string(defs[0].Args))
+	uncommented := strings.Replace(opt, `# status: ""   # optional`, `status: "open"`, 1)
+	require.NotEqual(t, opt, uncommented)
+	defs, err = connector.ParseQueryFile([]byte(uncommented))
+	require.NoError(t, err, uncommented)
+	require.JSONEq(t, `{"status":"open"}`, string(defs[0].Args))
 
 	require.Equal(t, "none", argsSummary(nil))
 	require.Equal(t, "data", queryName("--"))

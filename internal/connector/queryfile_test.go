@@ -216,3 +216,20 @@ func TestParseCallRefusesNumbersNoFloatHolds(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"a":2.5,"b":12,"c":1e3}`, string(qs[0].Args))
 }
+
+// An args key with nothing under it, or only commented-out lines, is no arguments, as a left-out
+// key is: an entry whose optional arguments are commented out deploys as it is.
+func TestParseCallReadsAnEmptyArgsAsNone(t *testing.T) {
+	for name, file := range map[string]string{
+		"empty":         "queries:\n  q:\n    source: s\n    tool: t\n    args:\n",
+		"only comments": "queries:\n  q:\n    source: s\n    tool: t\n    args:\n      # status: \"open\"   # optional\n",
+		"null":          "queries:\n  q: { source: s, tool: t, args: null }\n",
+	} {
+		qs, err := ParseQueryFile([]byte(file))
+		require.NoError(t, err, name)
+		require.JSONEq(t, `{}`, string(qs[0].Args), name)
+	}
+	qs, err := ParseQueryFile([]byte("queries:\n  q:\n    source: s\n    sql: SELECT 1\n    args:\n"))
+	require.NoError(t, err, "an empty args is no args, on a statement too")
+	require.Empty(t, qs[0].Args)
+}
