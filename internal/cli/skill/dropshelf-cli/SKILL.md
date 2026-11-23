@@ -144,7 +144,12 @@ line when there are sources.
 - The page reads a source through a query declared in `_dropshelf/queries.yaml` and called by name
   from the page. Never fetch the data yourself, with your own tools or your own MCP servers, and
   write it into the page: that is a snapshot that goes stale, and it shows every visitor what only
-  you may see. A query runs with each visitor's own access.
+  you may see.
+- Who sees what depends on the source. A query on an MCP server runs with each visitor's own
+  connection, so each sees what their own access returns. A query on a database runs under the
+  publisher's grant, and everyone who can open the drop sees the same answer. So before the first
+  push of a page with database queries, settle who should see it: ask the person unless they said,
+  and add `--visibility restricted` to the first push when it is not for every member.
 - `dropshelf sources show <source>` lists what a source holds: an MCP server's tools with their
   arguments, or the tables and columns your grants admit on a database.
 - `dropshelf sources show <source> <tool>` (or `<table>`) prints one in full and a queries.yaml entry
