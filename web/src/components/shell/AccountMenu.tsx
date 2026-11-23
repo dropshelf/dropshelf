@@ -41,7 +41,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
   const canSignOut = instance.authProvider !== 'none'
   const own = `/users/${encodeURIComponent(me.id)}`
   // The account row takes the selected look on the pages it leads to: Connections, Admin, your profile.
-  const current = pathname === '/connections' || pathname.startsWith('/admin/') || pathname === own
+  const current = pathname.startsWith('/connections') || pathname.startsWith('/admin/') || pathname === own
   const trigger = (
     <Menu.Trigger
       aria-label={needs ? `Account menu, ${needs} connection needs you` : 'Account menu'}
@@ -61,7 +61,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
       {!collapsed && <ChevronsUpDown aria-hidden="true" className="ml-auto size-4 shrink-0 text-faint" />}
     </Menu.Trigger>
   )
-  const go = (to: string) => (pathname === to || (to === '/admin/users' && pathname.startsWith('/admin/')) ? 'bg-hover [&_svg]:text-accent-text!' : undefined)
+  const go = (to: string) => (pathname === to || (to === '/connections' && pathname === '/connections/tokens') || (to === '/admin/users' && pathname.startsWith('/admin/')) ? 'bg-hover [&_svg]:text-accent-text!' : undefined)
   return (
     <>
       <Menu.Root>

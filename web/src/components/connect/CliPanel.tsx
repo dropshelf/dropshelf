@@ -37,7 +37,7 @@ export function CliTab({ instance }: { instance: Instance }) {
       ) : (
         <p className="text-label text-text-muted">
           Create a token on{' '}
-          <Link to="/connections" className={link}>
+          <Link to="/connections/tokens" className={link}>
             Connections
           </Link>{' '}
           first. Then paste this into Claude Code, Codex or any agent with a terminal.

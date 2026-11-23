@@ -20,10 +20,14 @@ connection to the server. This page is for the member who builds such a drop, an
 Each member connects once. The server then decides what that member may see, exactly as it does
 anywhere else they use it.
 
-1. Open the account menu and select **Connections**. **MCP servers** lists every server an admin has
-   added.
+1. Open the account menu and select **Connections**. **Data sources** lists every source you may use
+   in a drop: the databases an admin granted you and every MCP server. Only a server that signs you
+   in has a **Connect** button.
 2. Select **Connect** beside the server. Either the server's own sign-in page opens and returns you
    to dropshelf, or dropshelf asks for a token that you paste.
+
+Select a source's name to see how drops read it and what you may read: a database's schemas and
+the grant that names you, or a server's tools.
 
 The token stays sealed on the instance, and dropshelf never shows it again. From a terminal,
 `dropshelf connections` lists the servers. `dropshelf connections connect <source>` opens the browser

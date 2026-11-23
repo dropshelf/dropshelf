@@ -54,7 +54,7 @@ test.describe.serial('a drop cannot act on the control plane', () => {
     // attack's own navigation is still in flight in this one, and what the browser does with it
     // differs by browser, so navigating this page over it would be a race rather than a test.
     const dashboard = await page.context().newPage()
-    await dashboard.goto('/connections')
+    await dashboard.goto('/connections/tokens')
     // The list having loaded, rather than the page having rendered. The heading is on screen while
     // the read is still in flight and when it has failed (web/src/components/connections/TokenLists.tsx), so waiting for
     // it and then asserting absence would pass having never seen a token list, which is the emptiest

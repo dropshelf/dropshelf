@@ -1,12 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './client'
 import { connectorKeys } from './connectors'
+import type { components } from './schema'
 import type { Connection, DropAccess, SourceMember, SourceTool } from './types'
+
+/** MemberSource is a source the member may use, with their scope, the grants that name them and, for an MCP server, their tools and sign-in. */
+export type MemberSource = components['schemas']['MemberSource']
 
 const enc = encodeURIComponent
 
 export const connectionKeys = {
   all: ['connections'] as const,
+  sources: ['memberSources'] as const,
   access: (slug: string) => ['dropAccess', slug] as const,
   tools: (id: string) => ['admin', 'connectors', 'tools', id] as const,
   members: (id: string) => ['admin', 'connectors', 'members', id] as const,
@@ -23,6 +28,20 @@ export function useConnections(enabled = true) {
 }
 
 /**
+ * useMemberSources is every source the member may use (GET /api/v1/connectors): databases a grant
+ * names them on, and every MCP server, each with the member's scope, grants and sign-in.
+ */
+export function useMemberSources(enabled = true) {
+  return useQuery({
+    queryKey: connectionKeys.sources,
+    enabled,
+    retry: false,
+    staleTime: 5 * 60_000,
+    queryFn: () => api<{ sources: MemberSource[] }>('/api/v1/connectors').then((r) => r.sources),
+  })
+}
+
+/**
  * useConnect connects the member to a source: with a token for a server that takes one, or by
  * answering the address of the server's own sign-in page, which the caller sends the browser to.
  */
@@ -33,6 +52,7 @@ export function useConnect() {
       api<{ authorizeUrl: string } | undefined>(`/api/v1/connections/${enc(source)}/connect`, { method: 'POST', body: token ? { token } : returnTo ? { returnTo } : {} }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: connectionKeys.all })
+      void qc.invalidateQueries({ queryKey: connectionKeys.sources })
       void qc.invalidateQueries({ queryKey: ['dropAccess'] })
       void qc.invalidateQueries({ queryKey: ['dropQueries'] })
       void qc.invalidateQueries({ queryKey: connectorKeys.all })
@@ -47,6 +67,7 @@ export function useDisconnect() {
     mutationFn: (source: string) => api<undefined>(`/api/v1/connections/${enc(source)}`, { method: 'DELETE' }),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: connectionKeys.all })
+      void qc.invalidateQueries({ queryKey: connectionKeys.sources })
       void qc.invalidateQueries({ queryKey: ['dropAccess'] })
       void qc.invalidateQueries({ queryKey: ['dropQueries'] })
       void qc.invalidateQueries({ queryKey: connectorKeys.all })

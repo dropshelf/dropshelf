@@ -1,6 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { MemberSource } from '../api/connections'
 import type { Connection } from '../api/types'
 import { renderApp } from '../test/render'
 import Connections from './Connections'
@@ -14,12 +15,34 @@ const instance = {
   mcp: { url: 'https://drop.example.com/mcp', oauth: true },
 }
 
+// A database a grant names the reader on, and a server that asks nobody to sign in: the sources that
+// ask nothing of the member.
+const warehouse: MemberSource = {
+  name: 'warehouse',
+  kind: 'sql',
+  driver: 'postgres',
+  scope: { all: false, scope: [{ schema: 'sales' }] },
+  grants: [{ kind: 'email', value: 'me@example.com', all: false, scope: [{ schema: 'sales' }], policy: 'open', visibility: 'any' }],
+}
+const status: MemberSource = { name: 'status', kind: 'mcp', driver: 'mcp', auth: 'none', connected: true, allow: 'listed', tools: ['list_incidents'], scope: { all: true }, grants: [] }
+
 let list: Connection[]
+let others: MemberSource[]
+let on: boolean
+let connectionsFail: boolean
+// Every MCP server is a source every member may use, so the sources answer names each connection too.
+const sources = (): MemberSource[] => [
+  ...list.map((c): MemberSource => ({ name: c.source, kind: 'mcp', driver: 'mcp', auth: c.auth as MemberSource['auth'], connected: c.state === 'connected', allow: 'readonly', scope: { all: true }, grants: [] })),
+  ...others,
+]
 let calls: { method: string; path: string; body: unknown }[]
 const assign = vi.fn()
 
 beforeEach(() => {
   list = [crm, wiki]
+  others = [warehouse, status]
+  on = true
+  connectionsFail = false
   calls = []
   vi.stubGlobal('location', { ...window.location, assign })
   vi.stubGlobal(
@@ -28,8 +51,10 @@ beforeEach(() => {
       const path = new URL(String(input), 'http://x').pathname
       const method = init?.method ?? 'GET'
       calls.push({ method, path, body: init?.body ? JSON.parse(String(init.body)) : undefined })
-      if (path === '/api/v1/instance') return Promise.resolve(new Response(JSON.stringify(instance)))
+      if (path === '/api/v1/instance') return Promise.resolve(new Response(JSON.stringify({ ...instance, platform: { connectors: { enabled: on } } })))
+      if (path === '/api/v1/connectors') return Promise.resolve(new Response(JSON.stringify({ sources: sources() })))
       if (path === '/api/v1/tokens') return Promise.resolve(new Response(JSON.stringify({ items: [] })))
+      if (path === '/api/v1/connections' && connectionsFail) return Promise.resolve(new Response(JSON.stringify({ title: 'Unavailable', status: 503, detail: 'Try again.' }), { status: 503 }))
       if (path === '/api/v1/connections') return Promise.resolve(new Response(JSON.stringify({ connections: list })))
       if (method === 'POST' && path === '/api/v1/connections/crm/connect') return Promise.resolve(new Response(null, { status: 204 }))
       if (method === 'POST' && path === '/api/v1/connections/gh/connect') return Promise.resolve(new Response(JSON.stringify({ authorizeUrl: 'https://login.example.com/authorize?x=1' })))
@@ -100,31 +125,131 @@ test('disconnecting asks nothing: the connection is the member\'s own', async ()
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-test('one page holds the servers, the signed-in apps and the tokens, each with its count', async () => {
+test('the page has two tabs, data sources first, and the second has its own address', async () => {
   renderApp(<Connections />)
   expect(screen.getByRole('heading', { level: 1, name: 'Connections' })).toBeInTheDocument()
-  expect(await screen.findByRole('heading', { level: 2, name: 'MCP servers, 2' })).toBeInTheDocument()
+  const sourcesTab = await screen.findByRole('tab', { name: 'Data sources' })
+  expect(sourcesTab).toHaveAttribute('aria-selected', 'true')
+  const table = await screen.findByRole('table', { name: 'Data sources' })
+  expect(within(table).getByRole('row', { name: 'wiki' })).toHaveAttribute('data-source', 'wiki')
+  await userEvent.click(screen.getByRole('tab', { name: 'Apps and tokens' }))
   expect(await screen.findByRole('heading', { level: 2, name: 'Signed-in apps, 0' })).toBeInTheDocument()
   expect(screen.getByRole('heading', { level: 2, name: 'Tokens, 0' })).toBeInTheDocument()
-  const table = screen.getByRole('table', { name: 'MCP servers, 2' })
-  expect(within(table).getByRole('row', { name: 'wiki' })).toHaveAttribute('data-connection', 'wiki')
+  expect(screen.queryByRole('table', { name: 'Data sources' })).toBeNull()
 })
 
-test('a connection that needs its sign-in again comes first', async () => {
+test('the tokens address opens the second tab', async () => {
+  renderApp(<Connections />, { route: '/connections/tokens' })
+  expect(await screen.findByRole('tab', { name: 'Apps and tokens' })).toHaveAttribute('aria-selected', 'true')
+  expect(await screen.findByRole('heading', { level: 2, name: 'Tokens, 0' })).toBeInTheDocument()
+})
+
+test('with connectors off the page is the apps and tokens alone, with no tabs', async () => {
+  on = false
+  renderApp(<Connections />)
+  expect(await screen.findByRole('heading', { level: 2, name: 'Tokens, 0' })).toBeInTheDocument()
+  expect(screen.queryByRole('tablist')).toBeNull()
+  expect(calls.some((c) => c.path === '/api/v1/connectors')).toBe(false)
+})
+
+test('databases and servers with no sign-in are listed with how they are read, and ask for nothing', async () => {
+  renderApp(<Connections />)
+  const db = await screen.findByRole('row', { name: 'warehouse' })
+  expect(db).toHaveTextContent('Postgres database')
+  expect(db).toHaveTextContent('Granted by an admin')
+  expect(db).toHaveTextContent('1 schema · Open')
+  expect(within(db).getAllByText('Ready')[0]).toHaveAttribute('data-state', 'ready')
+  // The only button is the name, which opens the details.
+  expect(within(db).getAllByRole('button').map((b) => b.textContent)).toEqual(['warehouse'])
+  const open = screen.getByRole('row', { name: 'status' })
+  expect(open).toHaveTextContent('No sign-in')
+  expect(within(open).getAllByRole('button')).toHaveLength(1)
+})
+
+test('a database opens what you may read and the grant that names you', async () => {
+  renderApp(<Connections />)
+  await userEvent.click(await screen.findByRole('button', { name: 'warehouse' }))
+  const dialog = await screen.findByRole('dialog', { name: 'warehouse' })
+  expect(within(dialog).getByText('Your drops read it with a read-only login an admin set up. Everyone who opens a drop sees the same rows.')).toBeInTheDocument()
+  expect(within(dialog).getByRole('list', { name: 'What you may read' })).toHaveTextContent('sales')
+  expect(dialog).toHaveTextContent('You1 schema · Open · Any drop')
+  // Nothing in it names anyone else.
+  expect(dialog).not.toHaveTextContent('me@example.com')
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('a server that asks nobody to sign in opens its tools', async () => {
+  renderApp(<Connections />)
+  await userEvent.click(await screen.findByRole('button', { name: 'status' }))
+  const dialog = await screen.findByRole('dialog', { name: 'status' })
+  expect(within(dialog).getByRole('list', { name: 'Tools your drops may call' })).toHaveTextContent('list_incidents')
+  expect(within(dialog).queryByText('Your sign-in')).toBeNull()
+})
+
+test('a signed-out server\'s details start its sign-in again', async () => {
+  list = [{ ...crm, source: 'gh', auth: 'oauth', state: 'needs_reauth' }]
+  renderApp(<Connections />)
+  await userEvent.click(await screen.findByRole('button', { name: 'gh' }))
+  const dialog = await screen.findByRole('dialog', { name: 'gh' })
+  expect(within(dialog).getByText('Every tool that says it only reads')).toBeInTheDocument()
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Sign in again' }))
+  await waitFor(() => expect(assign).toHaveBeenCalledWith('https://login.example.com/authorize?x=1'))
+})
+
+test('the filter shows one kind, and offers Needs you only when something does', async () => {
+  renderApp(<Connections />)
+  await screen.findByRole('row', { name: 'warehouse' })
+  const show = screen.getByRole('group', { name: 'Show' })
+  expect(within(show).getAllByRole('button').map((b) => b.textContent)).toEqual(['All 4', 'Databases 1', 'MCP servers 3'])
+  await userEvent.click(within(show).getByRole('button', { name: 'Databases 1' }))
+  const names = within(screen.getByRole('table', { name: 'Data sources' })).getAllByRole('row').slice(1).map((r) => r.getAttribute('data-source'))
+  expect(names).toEqual(['warehouse'])
+})
+
+test('a connection that needs its sign-in again comes first, and the tab says so', async () => {
   list = [crm, wiki, { ...wiki, source: 'notes', state: 'needs_reauth' }]
   renderApp(<Connections />)
   await screen.findByRole('row', { name: 'notes' })
-  const names = within(screen.getByRole('table', { name: 'MCP servers, 3' })).getAllByRole('row').slice(1).map((r) => r.getAttribute('data-connection'))
-  expect(names).toEqual(['notes', 'crm', 'wiki'])
+  expect(await screen.findByRole('tab', { name: 'Data sources, 1 needs you' })).toBeInTheDocument()
+  const names = within(screen.getByRole('table', { name: 'Data sources' })).getAllByRole('row').slice(1).map((r) => r.getAttribute('data-source'))
+  expect(names).toEqual(['notes', 'crm', 'status', 'warehouse', 'wiki'])
   // The status says the state and the button says what to do, so "Sign in again" shows once.
   const notes = screen.getByRole('row', { name: 'notes' })
   expect(within(notes).getByRole('button', { name: 'Sign in again' })).toBeInTheDocument()
   expect(within(notes).getAllByText('Signed out')[0]).toHaveAttribute('data-state', 'needs_reauth')
   expect(within(notes).getAllByText(/Sign in again/)).toHaveLength(1)
+  expect(within(screen.getByRole('group', { name: 'Show' })).getByRole('button', { name: 'Needs you 1' })).toBeInTheDocument()
 })
 
-test('with no servers the section says so in one line', async () => {
+test('with no sources the tab says so in one line', async () => {
   list = []
+  others = []
   renderApp(<Connections />)
-  expect(await screen.findByText('No MCP servers yet. An admin adds them.')).toBeInTheDocument()
+  expect(await screen.findByText('No data sources yet. An admin connects them.')).toBeInTheDocument()
+})
+
+test('when your sign-ins cannot be read, the page says so and ?connect= still starts', async () => {
+  connectionsFail = true
+  renderApp(<Connections />, { route: '/connections?connect=crm' })
+  expect(await screen.findByText(/Your sign-ins could not be loaded/)).toHaveAttribute('role', 'alert')
+  expect(await screen.findByRole('dialog', { name: 'Connect to crm' })).toBeInTheDocument()
+  expect(screen.getByRole('row', { name: 'warehouse', hidden: true })).toBeInTheDocument()
+})
+
+test('an admin a grant also names still reads the source whole', async () => {
+  others = [{ ...warehouse, scope: { all: true } }]
+  renderApp(<Connections />)
+  const db = await screen.findByRole('row', { name: 'warehouse' })
+  expect(db).toHaveTextContent('As an admin')
+  expect(db).toHaveTextContent('Everything')
+})
+
+test('the row opens a dialog, and its own button does not', async () => {
+  renderApp(<Connections />)
+  const row = await screen.findByRole('row', { name: 'wiki' })
+  expect(within(row).getByRole('button', { name: 'wiki' })).toHaveAttribute('aria-haspopup', 'dialog')
+  await userEvent.click(within(row).getByRole('button', { name: 'Disconnect' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true))
+  expect(screen.queryByRole('dialog')).toBeNull()
 })

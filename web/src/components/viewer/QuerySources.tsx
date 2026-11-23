@@ -1,17 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, Database, FileCode, Plug } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, api, detailOf, problemOf } from '../../api/client'
+import { ApiError, detailOf, problemOf } from '../../api/client'
+import { useMemberSources } from '../../api/connections'
 import type { useDropQueries } from '../../api/connectors'
-import type { components } from '../../api/schema'
 import type { Drop, DropQuery, QueryStateName } from '../../api/types'
 import { bindingCell, driverName, plural } from '../../lib/connectors'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
 import { queryBlock } from './queryBlock'
-
-type MemberSource = components['schemas']['MemberSource']
 
 const enc = encodeURIComponent
 
@@ -27,20 +25,6 @@ const stateLook: Record<QueryStateName, { word: string; tone: 'success' | 'warni
 function worstState(qs: DropQuery[]): QueryStateName {
   for (const s of ['blocked', 'denied', 'pending'] as const) if (qs.some((q) => q.state === s)) return s
   return 'approved'
-}
-
-/**
- * useMemberSources is the sources the reader may use (GET /api/v1/connectors), for each source's kind
- * and driver. It is read once a session; when it fails, a source's kind comes from its queries.
- */
-function useMemberSources(enabled: boolean) {
-  return useQuery({
-    queryKey: ['memberSources'],
-    enabled,
-    retry: false,
-    staleTime: 5 * 60_000,
-    queryFn: () => api<{ sources: MemberSource[] }>('/api/v1/connectors').then((r) => r.sources),
-  })
 }
 
 /**

@@ -29,7 +29,9 @@ async function signedIn(browser: Browser, email: string): Promise<Page> {
 /** connect pastes a demo token for the source on the member's Connections page. */
 async function connect(page: Page, token: string) {
   await page.goto(`${baseURL}/connections`)
-  await page.locator(`tr[data-connection="${source}"]`).getByRole('button', { name: 'Connect' }).click()
+  // Data sources is the default tab, and a server that signs each member in says so.
+  await expect(page.locator(`tr[data-source="${source}"]`)).toContainText('Your own sign-in')
+  await page.locator(`tr[data-source="${source}"]`).getByRole('button', { name: 'Connect' }).click()
   const dialog = page.getByRole('dialog', { name: `Connect to ${source}` })
   await dialog.getByLabel('Token').fill(token)
   await dialog.getByRole('button', { name: 'Connect' }).click()
@@ -128,7 +130,7 @@ test.describe.serial('MCP sources', () => {
     await expect(admin.getByRole('heading', { name: any })).toBeVisible()
 
     await admin.goto(`${baseURL}/connections`)
-    await admin.locator(`tr[data-connection="${any}"]`).getByRole('button', { name: 'Connect' }).click()
+    await admin.locator(`tr[data-source="${any}"]`).getByRole('button', { name: 'Connect' }).click()
     const token = admin.getByRole('dialog', { name: `Connect to ${any}` })
     await token.getByLabel('Token').fill('demo-admin')
     await token.getByRole('button', { name: 'Connect' }).click()
@@ -212,8 +214,8 @@ test.describe.serial('MCP sources', () => {
     await expect(user.locator('#state')).toHaveText('user via viewer')
 
     await user.goto(`${baseURL}/connections`)
-    await user.locator(`tr[data-connection="${source}"]`).getByRole('button', { name: 'Disconnect' }).click()
-    await expect(user.locator(`tr[data-connection="${source}"]`)).toContainText('Not connected')
+    await user.locator(`tr[data-source="${source}"]`).getByRole('button', { name: 'Disconnect' }).click()
+    await expect(user.locator(`tr[data-source="${source}"]`)).toContainText('Not connected')
     await user.goto(dropURL(slug) + '/')
     await expect(user.locator('#state')).toContainText('connect_required')
 

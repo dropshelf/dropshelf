@@ -289,7 +289,7 @@ test('an instance whose ceiling is under every choice offers the ceiling', async
 // on this answer, which makes it belt and braces rather than a state the dashboard reaches often.
 test('Create token waits for the instance rules', async () => {
   server({ instance: 'pending' })
-  renderApp(<Connections />)
+  renderApp(<Connections />, { route: '/connections/tokens' })
   expect(await screen.findByRole('row', { name: 'ci' })).toBeInTheDocument()
   expect(screen.queryByRole('radio')).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Create token' })).not.toBeInTheDocument()

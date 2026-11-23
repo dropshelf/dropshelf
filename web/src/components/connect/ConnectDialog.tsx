@@ -38,7 +38,7 @@ function McpTab({ mcp }: { mcp: Instance['mcp'] }) {
   const id = useId()
   const url = mcp.url
   const tokens = (
-    <Link to="/connections" className={link}>
+    <Link to="/connections/tokens" className={link}>
       Connections
     </Link>
   )
@@ -155,7 +155,7 @@ function SignIns({ signIns }: { signIns: Token[] }) {
         ))}
         {signIns.length > 2 && <li className="text-text-muted">and {signIns.length - 2} more</li>}
       </ul>
-      <Link to="/connections" className={link}>
+      <Link to="/connections/tokens" className={link}>
         Manage
       </Link>
     </div>

@@ -92,6 +92,7 @@ export function Row({
   secondNarrow,
   ends,
   endsNarrow,
+  onOpen,
   children,
   ...rest
 }: {
@@ -104,16 +105,28 @@ export function Row({
   secondNarrow?: ReactNode
   ends: ReactNode
   endsNarrow?: ReactNode
+  /** onOpen makes the name a button that opens the row's details in a dialog; its hit area covers the
+   * whole row, so a control in the row lifts itself above it (relative z-[1]). */
+  onOpen?: () => void
   children: ReactNode
 } & HTMLAttributes<HTMLTableRowElement>) {
+  const name = cn('font-medium break-words', mono && 'font-mono text-[12.5px]')
   return (
-    <tr aria-label={label} className={cn('h-[60px] border-t border-line first:border-t-0 transition-colors duration-[120ms] hover:bg-hover', fresh && 'bg-accent-soft hover:bg-accent-soft')} {...rest}>
+    <tr aria-label={label} className={cn(onOpen && 'relative', 'h-[60px] border-t border-line first:border-t-0 transition-colors duration-[120ms] hover:bg-hover', fresh && 'bg-accent-soft hover:bg-accent-soft')} {...rest}>
       <td className="min-w-0 py-3 pr-2 pl-3.5 align-middle">
         <span className="flex min-w-0 items-center gap-3.5">
           {tile}
           <span className="grid min-w-0 flex-1 gap-px">
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <span className={cn('font-medium break-words', mono && 'font-mono text-[12.5px]')}>{label}</span>
+              {onOpen ? (
+                // The button's ::after spans the row, so a click anywhere on it opens the details; the
+                // row's own button sits above it.
+                <button type="button" aria-haspopup="dialog" onClick={onOpen} className={cn(name, "text-left outline-none after:absolute after:inset-0 after:content-[''] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus")}>
+                  {label}
+                </button>
+              ) : (
+                <span className={name}>{label}</span>
+              )}
               {fresh && <Badge tone="accent">New</Badge>}
             </span>
             <span className={cn('flex min-w-0', sub)}>{line2}</span>

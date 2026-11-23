@@ -110,7 +110,7 @@ function crumbsFor(location: { pathname: string; state: unknown }, admin: boolea
     const from = (location.state as { page?: PageKey } | null)?.page
     return [PAGES[from && from in PAGES ? from : 'home'].title, decodeURIComponent(pathname.split('/')[2] ?? '')]
   }
-  if (pathname === '/connections') return ['Connections']
+  if (pathname === '/connections' || pathname === '/connections/tokens') return ['Connections']
   if (pathname === '/connect') return ['Connect your agent']
   if (pathname.startsWith('/users/')) return ['Profile']
   if (admin && ADMIN_PATH.test(pathname)) return ['Admin']
@@ -205,9 +205,10 @@ export default function App() {
               <Route path="expiring" element={<PageRoute />} />
               <Route path="shared" element={<PageRoute />} />
               <Route path="bookmarks" element={<PageRoute />} />
-              {/* Tokens joined the Connections page; its old address still lands there. */}
-              <Route path="tokens" element={<Navigate to="/connections" replace />} />
+              {/* Tokens joined the Connections page; its old address still lands on their tab. */}
+              <Route path="tokens" element={<Navigate to="/connections/tokens" replace />} />
               <Route path="connections" element={<Connections />} />
+              <Route path="connections/tokens" element={<Connections />} />
               <Route path="connect" element={<Dashboard page="home" />} />
               <Route path="drops/:slug" element={<PageRoute />} />
               <Route path="drops/:slug/update" element={<UpdateRedirect />} />
