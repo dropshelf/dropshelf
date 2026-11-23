@@ -180,15 +180,35 @@ func TestConnectionChangesClearOnlyThatMembersAnswers(t *testing.T) {
 	require.Equal(t, []connector.Invalidation{want, want}, got)
 }
 
-// A registered serving hook runs after the built-in re-check, once per change of what a drop serves.
-func TestServingHooksRunInOrder(t *testing.T) {
+// A registered serving hook runs after the built-in re-check, once per change of what a drop serves:
+// by the time it runs, a call the source no longer allows is already blocked.
+func TestServingHooksRunAfterTheRecheck(t *testing.T) {
 	e := newMCPEnv(t)
 	d := e.publish(t, aliceP, "sales", "whoami")
+	e.liveDeploy(t, d)
+	in := e.mcpInput("company-mcp", "sales_by_day")
+	in.Config = []byte(strings.Replace(string(in.Config), `"auth":"token"`, `"auth":"token","allow":"listed"`, 1))
+	_, _, err := e.svc.UpdateSource(context.Background(), admin, e.src.ID, in)
+	require.NoError(t, err)
+	e.svc.WaitRechecks()
+	// Approved again behind the re-check's back: only a re-check that runs before the hook blocks it.
+	qs, err := e.db.Connectors().ServedByDrop(context.Background(), d.ID)
+	require.NoError(t, err)
+	require.Len(t, qs, 1)
+	require.NoError(t, e.db.Connectors().SetApproval(context.Background(), &store.QueryApproval{DropID: d.ID, SourceID: qs[0].SourceID, SQLHash: qs[0].SQLHash,
+		State: store.QueryApproved, FirstName: qs[0].Name, DecidedAt: T}))
 	saw := make(chan string, 1)
 	n := len(servingHooks)
-	RegisterServingHook(func(_ context.Context, _ *Service, dropID string) { saw <- dropID })
+	RegisterServingHook(func(ctx context.Context, s *Service, dropID string) {
+		qs, err := s.Store.Connectors().ServedByDrop(ctx, dropID)
+		if err == nil && len(qs) == 1 {
+			saw <- qs[0].State
+			return
+		}
+		saw <- "unread"
+	})
 	t.Cleanup(func() { servingHooks = servingHooks[:n] })
 	e.svc.ServingChanged(d.ID)
 	e.svc.WaitRechecks()
-	require.Equal(t, d.ID, <-saw)
+	require.Equal(t, store.QueryBlocked, <-saw)
 }

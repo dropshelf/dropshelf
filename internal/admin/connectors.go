@@ -731,8 +731,9 @@ func (s *Service) settled(sourceID string) {
 }
 
 // A ServingHook is told, in the background, after a version of a drop starts or stops serving: a
-// deploy going live, a publish, a purge. The built-in one re-checks the drop's queries (grants
-// addendum 5).
+// deploy going live, a publish, a purge. Hooks run only while connectors are on, one after another
+// in the order they were registered, and each logs its own failures. The built-in one, registered
+// first, re-checks the drop's queries (grants addendum 5).
 type ServingHook func(ctx context.Context, s *Service, dropID string)
 
 // servingHooks is filled from init and only read after, so it takes no lock.
