@@ -31,6 +31,25 @@ test('without OAuth the tab asks for a token typed into the terminal, never a br
   expect(screen.queryByText(/browser/i)).toBeNull()
 })
 
+test('on an instance that connects company data, both tabs say how to connect the data sources', () => {
+  const on = { ...inst(true), platform: { ...base.platform, connectors: { enabled: true } } }
+  const { unmount } = renderApp(<CliTab instance={on} />)
+  expect(screen.getByText(/offers to connect the data sources you use/)).toBeInTheDocument()
+  unmount()
+  renderApp(<ManualTab instance={on} />)
+  expect(screen.getByText('dropshelf sources')).toBeInTheDocument()
+  expect(screen.getByText('dropshelf connections connect <source>')).toBeInTheDocument()
+})
+
+test('with connectors off, neither tab mentions data sources', () => {
+  const off = { ...inst(true), platform: { ...base.platform, connectors: { enabled: false } } }
+  const { unmount } = renderApp(<CliTab instance={off} />)
+  expect(screen.queryByText(/data sources/)).toBeNull()
+  unmount()
+  renderApp(<ManualTab instance={off} />)
+  expect(screen.queryByText('dropshelf sources')).toBeNull()
+})
+
 const unixLine = 'curl -fsSL https://drop.example.com/install.sh | sh'
 const windowsLine = 'irm https://drop.example.com/install.ps1 | iex'
 

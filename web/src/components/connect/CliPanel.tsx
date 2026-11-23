@@ -2,7 +2,7 @@ import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Link } from 'react-router'
 import type { Instance } from '../../api/types'
-import { CommandBox, Note, Row, link, select } from './parts'
+import { CommandBox, Note, Row, code, link, select } from './parts'
 
 type System = 'unix' | 'windows'
 
@@ -28,6 +28,7 @@ const agentLine = (baseURL: string) => `Set me up on dropshelf: curl ${baseURL}/
  */
 export function CliTab({ instance }: { instance: Instance }) {
   const oauth = instance.mcp.oauth
+  const data = instance.platform?.connectors?.enabled === true
   return (
     <div className="space-y-2.5">
       {oauth ? (
@@ -52,6 +53,8 @@ export function CliTab({ instance }: { instance: Instance }) {
       ) : (
         <Note>When your agent asks, run its login command in your own terminal and paste the token there, never into the chat.</Note>
       )}
+      {/* start.md's step 7 on an instance that connects company data. */}
+      {data && <Note>It also offers to connect the data sources you use, such as your issue tracker, so the pages it builds can show them.</Note>}
     </div>
   )
 }
@@ -87,6 +90,13 @@ export function ManualTab({ instance }: { instance: Instance }) {
       {!oauth && (
         <Row>
           <Note>Paste your token when it asks.</Note>
+        </Row>
+      )}
+      {instance.platform?.connectors?.enabled === true && (
+        <Row label="Data">
+          <Note>
+            <code className={code}>dropshelf sources</code> lists the company data a drop may read, and <code className={code}>dropshelf connections connect &lt;source&gt;</code> signs you in to one.
+          </Note>
         </Row>
       )}
     </div>

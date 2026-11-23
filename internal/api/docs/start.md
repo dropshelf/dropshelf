@@ -156,8 +156,33 @@ dropshelf whoami --instance {{.BaseURL}}
 ```
 
 It names the member and {{.BaseURL}}. If it does, tell the member dropshelf is set up.
+{{- if .Connectors}}
 
-## 7. Install the CLI's skill for yourself
+## 7. Connect their data
+
+This instance connects company data a drop can read, such as a database or an issue tracker's MCP
+server. When `whoami` ends with a line about data sources that says "not connected to", the member
+has servers to sign in to before a page can show them that data. Name those servers to the member
+and ask whether to connect them now. It is optional: they can do it later on
+{{.BaseURL}}/connections, and nothing else in the setup waits for it.
+
+For each server they want, run:
+
+```
+dropshelf connections connect <source> --instance {{.BaseURL}}
+```
+
+It opens {{.BaseURL}}/connections on that server, where the member signs in, or pastes a token for
+a server that takes one. It prints the link: show it to the member and ask them to open it in a
+browser signed in to {{.BaseURL}}, which works from their own computer when this machine has no
+browser. Do not wait on it; the member says when they are done. A member who would rather give a
+token in the terminal runs `dropshelf connections connect <source> --token` there themselves.
+Never ask for the token in the chat.
+
+`dropshelf sources` then shows what they are connected to.
+{{- end}}
+
+## {{if .Connectors}}8{{else}}7{{end}}. Install the CLI's skill for yourself
 
 The CLI carries a skill, `dropshelf-cli`, that teaches you how to work on drops with it. Install it
 for the agent you are, naming yourself as one of `claude-code`, `codex`, `cursor` or `opencode`:
@@ -174,7 +199,7 @@ dropshelf skills show
 
 If you are another agent, skip the install and read `dropshelf skills show`.
 
-## 8. Next
+## {{if .Connectors}}9{{else}}8{{end}}. Next
 
 To learn how to use it, read `dropshelf --help`, then `dropshelf types` and `dropshelf guide <type>`
 for the kind of drop you are making, and {{.BaseURL}}/docs/agents.md. For a page that knows its

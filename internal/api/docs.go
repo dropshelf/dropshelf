@@ -126,13 +126,15 @@ func RenderStartGuide(inst InstanceRepr) []byte {
 }
 
 // setupData is what start.md and the install scripts are rendered from: this instance's address, its
-// version and whether that version is a release, where releases are published, and whether the CLI
-// signs in through OAuth. Nothing in it depends on who asks.
+// version and whether that version is a release, where releases are published, whether the CLI
+// signs in through OAuth, and whether the instance connects company data. Nothing in it depends on
+// who asks.
 func setupData(inst InstanceRepr) any {
 	return struct {
 		BaseURL, Version, Downloads string
-		Released, OAuth             bool
-	}{printable(strings.TrimSuffix(inst.BaseURL, "/")), printable(inst.Version), release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth}
+		Released, OAuth, Connectors bool
+	}{printable(strings.TrimSuffix(inst.BaseURL, "/")), printable(inst.Version), release.DownloadURL, releasedVersion(inst.Version), inst.MCP.OAuth,
+		inst.Platform.Connectors.Enabled}
 }
 
 // printable drops control characters, so a configured value cannot end a comment line in a script

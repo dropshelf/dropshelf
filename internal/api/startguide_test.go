@@ -36,6 +36,25 @@ func TestStartGuideNamesTheInstanceAndItsRelease(t *testing.T) {
 	require.NotContains(t, g, "—")
 }
 
+// On an instance that connects company data, the agent offers to connect the member's servers after
+// the sign-in, through the CLI and never with a token in the chat; elsewhere the step is not there.
+func TestStartGuideOffersToConnectDataWhenConnectorsAreOn(t *testing.T) {
+	inst := InstanceRepr{BaseURL: "https://drop.example.com", Version: "v1.4.2", MCP: MCPRepr{OAuth: true}}
+	off := string(RenderStartGuide(inst))
+	require.NotContains(t, off, "Connect their data")
+	require.Contains(t, off, "## 7. Install the CLI's skill for yourself")
+	require.Contains(t, off, "## 8. Next")
+
+	inst.Platform.Connectors.Enabled = true
+	on := string(RenderStartGuide(inst))
+	require.Contains(t, on, "## 7. Connect their data")
+	require.Contains(t, on, "dropshelf connections connect <source> --instance https://drop.example.com")
+	require.Contains(t, on, "Never ask for the token in the chat.")
+	require.Contains(t, on, "## 8. Install the CLI's skill for yourself")
+	require.Contains(t, on, "## 9. Next")
+	require.NotContains(t, on, "—")
+}
+
 func TestStartGuideNeverWeakensChecks(t *testing.T) {
 	g := startGuide(t, "v1.4.2", true)
 	for _, bad := range []string{"curl -k", "--insecure", "SkipCertificateCheck", "Invoke-Expression"} {
