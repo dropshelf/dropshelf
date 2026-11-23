@@ -52,11 +52,15 @@ type listIssuesOut struct {
 	Issues []trackerIssue `json:"issues"`
 }
 
-// teamCount is one team's issues: active is open or in progress.
+// teamCount is one team's issues by status, as the overall counts are. Active is open and in
+// progress together, the work not yet done.
 type teamCount struct {
-	Team   string `json:"team"`
-	Active int    `json:"active"`
-	Total  int    `json:"total"`
+	Team       string `json:"team"`
+	Open       int    `json:"open"`
+	InProgress int    `json:"inProgress"`
+	Closed     int    `json:"closed"`
+	Active     int    `json:"active" jsonschema:"open and in progress together"`
+	Total      int    `json:"total"`
 }
 
 type summaryOut struct {
@@ -94,15 +98,18 @@ func issueSummary() summaryOut {
 		switch is.Status {
 		case "open":
 			s.Open++
+			t.Open++
 			t.Active++
 			if is.Priority == "high" {
 				s.HighOpen++
 			}
 		case "in_progress":
 			s.InProgress++
+			t.InProgress++
 			t.Active++
 		case "closed":
 			s.Closed++
+			t.Closed++
 		}
 	}
 	for _, t := range teams {
@@ -126,7 +133,7 @@ func trackerHandler() http.Handler {
 		func(_ context.Context, _ *mcp.CallToolRequest, in listIssuesIn) (*mcp.CallToolResult, listIssuesOut, error) {
 			return nil, listIssues(in), nil
 		})
-	mcp.AddTool(srv, &mcp.Tool{Name: "issue_summary", Description: "How many issues are open, in progress and closed, overall and per team.", Annotations: readOnly},
+	mcp.AddTool(srv, &mcp.Tool{Name: "issue_summary", Description: "How many issues are open, in progress and closed, overall and per team, and how many open issues are high priority. A team's active is its open and in progress together.", Annotations: readOnly},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, summaryOut, error) {
 			return nil, issueSummary(), nil
 		})

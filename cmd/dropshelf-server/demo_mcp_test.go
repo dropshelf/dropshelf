@@ -65,8 +65,12 @@ func TestDemoTrackerToolsAgree(t *testing.T) {
 	require.Len(t, listIssues(listIssuesIn{Status: "all", Team: "all"}).Issues, len(trackerIssues))
 	open := 0
 	for _, tc := range sum.Teams {
-		n := len(listIssues(listIssuesIn{Status: "open", Team: tc.Team}).Issues) + len(listIssues(listIssuesIn{Status: "in_progress", Team: tc.Team}).Issues)
-		require.Equal(t, n, tc.Active, tc.Team)
+		count := func(status string) int { return len(listIssues(listIssuesIn{Status: status, Team: tc.Team}).Issues) }
+		require.Equal(t, count("open"), tc.Open, tc.Team)
+		require.Equal(t, count("in_progress"), tc.InProgress, tc.Team)
+		require.Equal(t, count("closed"), tc.Closed, tc.Team)
+		require.Equal(t, tc.Open+tc.InProgress, tc.Active, tc.Team)
+		require.Equal(t, count("all"), tc.Total, tc.Team)
 		open += tc.Active
 	}
 	require.Equal(t, sum.Open+sum.InProgress, open)
