@@ -171,6 +171,11 @@ func TestMeAndUsers(t *testing.T) {
 	require.JSONEq(t, `{"ALICE":{"name":"Alice","picture":"https://pics.example/alice.png","avatarUrl":null},"BOB":{"name":"Bob","avatarUrl":"/_dropshelf/avatar/BOB?v=9c1d"}}`, rr.Body.String())
 	rr = f.platform("GET", "lunch", "/_dropshelf/users?id="+strings.Repeat("X,", 101), "ALICE", "", nil)
 	require.Equal(t, http.StatusBadRequest, rr.Code, "at most 100 ids")
+	// A request without id is a mistyped parameter (ids=, user=), not a question about nobody: an
+	// empty 200 reads as "no such user" (MCP loop run two).
+	rr = f.platform("GET", "lunch", "/_dropshelf/users?ids=ALICE", "ALICE", "", nil)
+	require.Equal(t, http.StatusBadRequest, rr.Code)
+	require.Contains(t, rr.Body.String(), "id=")
 }
 
 func TestTheAvatarRoute(t *testing.T) {

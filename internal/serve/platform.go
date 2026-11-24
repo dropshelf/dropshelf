@@ -315,6 +315,10 @@ func (p *Platform) me(w http.ResponseWriter, r *http.Request) {
 
 // users answers names and pictures for up to maxUserLookup ids, unknown ids left out (design 5.6).
 func (p *Platform) users(w http.ResponseWriter, r *http.Request) {
+	if !r.URL.Query().Has("id") {
+		WriteProblem(w, r, http.StatusBadRequest, "No ids", "Give the ids as id=a,b: one id parameter, comma-separated.")
+		return
+	}
 	ids := strings.Split(r.URL.Query().Get("id"), ",")
 	if len(ids) > maxUserLookup {
 		WriteProblem(w, r, http.StatusBadRequest, "Too many ids", "At most 100 ids per request.")
