@@ -52,7 +52,7 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 	t := &mcp.Tool{Name: "create_upload",
 		Description: "Get a one-time ticket to upload a site you have built on disk with curl, instead of writing its files into write_drop_files. " +
 			"Call this only when the site is finished and you are about to upload, never as a first step or before building: the ticket works for one upload and expires ten minutes after it is issued. " +
-			"Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft; then call publish_version with the slug and the version the upload answered to publish it. " +
+			"Run the command in the answer from the site's folder; it leaves dotfiles such as .git and .env out. The upload is a draft, for a new drop too (write_drop_files puts a new drop live at once); then call publish_version with the slug and the version the upload answered to publish it. " +
 			"note says what the version changes; base, for a drop that has been live, is the version your files are built on. If you cannot run a shell, use write_drop_files instead.",
 		Annotations: write, OutputSchema: uploadTicketOutput()}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in createUploadIn) (*mcp.CallToolResult, any, error) {

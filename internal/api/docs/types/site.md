@@ -21,7 +21,7 @@ Every version, from a zip or from changed files, goes through the same inspectio
 
 With the CLI, `dropshelf push` sends the files that changed since the folder's last push, and the server copies the rest. The first push of a new drop goes live; a later push makes a draft and prints its preview address. `dropshelf push --publish` goes live in one step.
 
-Over MCP, `write_drop_files` makes a version from the files you give it, and copies every other file from the version you name as `base`. One call per round of fixes.
+Over MCP, `write_drop_files` makes a version from the files you give it, and copies every other file from the version you name as `base`. One call per round of fixes. With a shell, build the site on disk and send it with `create_upload` and the `curl` command it answers. The two differ for a new drop: `write_drop_files` puts it live at once unless `publish` is false, and an upload with `create_upload` is always a draft that `publish_version` puts live. Start a new drop as a draft when something has to be set before anyone opens it, such as a shared collection.
 
 Over the API, a plan is a `POST` of JSON to `/api/v1/drops` (a new drop) or `/api/v1/drops/{slug}/deploys`: `base`, `note`, `publish`, and `changes`, a map from path to `{"content": "..."}` (with `"encoding": "base64"` for binary), to `{"sha256": "...", "size": n}`, or to `null` to remove it. Send the paths the answer's `need` lists with `PUT /api/v1/deploys/{id}/files/{path}`, then `POST /api/v1/deploys/{id}/commit`. A zip to the same routes still makes a whole version.
 
