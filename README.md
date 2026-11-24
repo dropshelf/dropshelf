@@ -17,9 +17,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/dropshelf/dropshelf/releases"><img alt="Release" src="https://img.shields.io/github/v/release/dropshelf/dropshelf?include_prereleases&sort=semver"></a>
-  <a href="https://github.com/dropshelf/dropshelf/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/dropshelf/dropshelf/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <a href="https://github.com/dropshelf/dropshelf/releases"><img alt="Release" src="https://img.shields.io/github/v/release/dropshelf/dropshelf?include_prereleases&sort=semver&style=for-the-badge&labelColor=0F172A&color=0F766E&logo=github&logoColor=white"></a>
+  <a href="https://github.com/dropshelf/dropshelf/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dropshelf/dropshelf/ci.yml?branch=main&label=ci&style=for-the-badge&labelColor=0F172A&logo=githubactions&logoColor=white"></a>
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-0F766E?style=for-the-badge&labelColor=0F172A&logo=apache&logoColor=white"></a>
+  <a href="https://dropshelf.ai/docs/agents/connect"><img alt="MCP server" src="https://img.shields.io/badge/MCP-server-0F766E?style=for-the-badge&labelColor=0F172A&logo=modelcontextprotocol&logoColor=white"></a>
 </p>
 
 <p align="center">
