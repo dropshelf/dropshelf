@@ -1,10 +1,11 @@
 ---
 title: Connect an agent
-description: Connect Claude Code, Codex or any other MCP client to dropshelf, with an OAuth sign-in or a personal access token.
+description: Connect Claude Code, Codex, Cursor, OpenCode or any other MCP client to dropshelf, with one line in a terminal, an OAuth sign-in or a personal access token.
 ---
 
 Connect an AI agent to dropshelf so it can publish, share and update drops as you. This page is for
-members who use Claude Code, Codex or another client that speaks the Model Context Protocol (MCP).
+members who use Claude Code, Codex, Cursor, OpenCode or another client that speaks the Model Context
+Protocol (MCP).
 
 Every instance serves its MCP server at one address, the dashboard's address followed by `/mcp`:
 
@@ -12,16 +13,33 @@ Every instance serves its MCP server at one address, the dashboard's address fol
 https://drop.example.com/mcp
 ```
 
-An agent signs in to it in one of two ways. Claude Code and Codex sign in with OAuth in your browser,
-where your instance offers it. Any other client sends a personal access token.
+There are three ways to connect, and you need only one:
 
-An agent that can run commands in a terminal can use the `dropshelf` CLI instead. See
-[The dropshelf CLI](/docs/agents/cli).
+- **One line in a terminal.** Any agent that can run commands sets itself up with the `dropshelf` CLI.
+- **OAuth sign-in.** Claude Code and Codex sign in to the MCP server in your browser, where your
+  instance offers it.
+- **A personal access token.** Cursor, OpenCode and every other MCP client send a token.
 
 ## Prerequisites
 
 - You can sign in to your dropshelf instance.
-- An MCP client that supports the Streamable HTTP transport, such as Claude Code or Codex.
+- An agent that can run commands in a terminal, or an MCP client that supports the Streamable HTTP
+  transport.
+
+## Set up an agent in one line
+
+To connect an agent that can run commands, such as Claude Code or Codex, paste this line into it:
+
+```text
+Set me up on dropshelf: curl https://drop.example.com/start.md and follow it.
+```
+
+The agent installs the `dropshelf` CLI that matches your instance and signs you in. You approve the
+sign-in in your browser, so no token passes through the chat. The **CLI** tab of the **Connect your
+agent** dialog shows the line with your instance's address. [The dropshelf CLI](/docs/agents/cli)
+covers the CLI itself.
+
+To use the MCP server instead, continue with the sections below.
 
 ## Find the commands for your instance
 
@@ -95,6 +113,45 @@ For the Codex CLI, set `DROPSHELF_TOKEN` to the token in your shell, then add th
 codex mcp add dropshelf --url https://drop.example.com/mcp --bearer-token-env-var DROPSHELF_TOKEN
 ```
 
+For Cursor, set `DROPSHELF_TOKEN` in your shell profile, then add the server to `~/.cursor/mcp.json`,
+or to `.cursor/mcp.json` in one project. Cursor reads the token from the environment:
+
+```json
+{
+  "mcpServers": {
+    "dropshelf": {
+      "url": "https://drop.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:DROPSHELF_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+For OpenCode, set `DROPSHELF_TOKEN` in your shell, then add the server to your OpenCode
+configuration. `oauth: false` makes OpenCode send the token instead of starting an OAuth sign-in:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "dropshelf": {
+        "type": "remote",
+        "url": "https://drop.example.com/mcp",
+        "oauth": false,
+        "headers": {
+          "Authorization": "Bearer {env:DROPSHELF_TOKEN}"
+        }
+      }
+    }
+  }
+}
+```
+
+For any other client, use the address and the header from the steps above in its MCP settings.
+
 A token acts as you until it expires or you revoke it. It cannot create or revoke other tokens.
 
 ## Check whether your instance offers OAuth
@@ -142,6 +199,14 @@ Every tool and resource is listed in the [MCP reference](/docs/reference/mcp).
 ## Confirm it worked
 
 Ask the agent to list your drops. It answers with the drops you own, or says you have none yet.
+
+## Prompts to try
+
+These prompts each use a different part of dropshelf:
+
+- "Build a dashboard of last week's deploys and put it on dropshelf for 30 days."
+- "Read the comments on the deploys drop, fix what they ask for and publish a new version."
+- "Share the deploys drop with ana@example.com as a viewer."
 
 ## Next steps
 
