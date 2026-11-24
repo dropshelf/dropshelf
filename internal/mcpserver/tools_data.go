@@ -87,7 +87,7 @@ func (s *server) dataTools() []toolSpec {
 // one rule a page cannot set for itself, so a drop whose visitors all edit the same documents, a
 // checklist or a board, does not work for a second member until someone with a tool has called this.
 func (s *server) shareCollectionTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "share_collection", Description: "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. It can be called before the collection holds a document, so share first and publish after. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
+	t := &mcp.Tool{Name: "share_collection", Description: "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. The drop has to exist, the collection need not hold a document: for a new drop make it as a draft (create_upload, or write_drop_files with publish false), share, then publish_version, so nobody opens the page before the collection is shared. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
 		Annotations: idempotent}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in shareCollectionIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -105,8 +105,17 @@ func (s *server) shareCollectionTool(srv *mcp.Server) {
 		}
 		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode >= 300 {
+			notFound := res.StatusCode == http.StatusNotFound
 			fail, err := s.fail(ctx, hdr, tok, res, in.Slug)
-			return fail, nil, err
+			if err != nil {
+				return nil, nil, err
+			}
+			// Sharing before the first publish is the order a shared list needs, so a drop that
+			// is not made yet is the likely reason for this 404, and the answer says what to do.
+			if tc, isText := fail.Content[0].(*mcp.TextContent); isText && notFound && !in.Unshare {
+				tc.Text += ". A new drop has to exist before a collection of it is shared: make it as a draft (create_upload, or write_drop_files with publish false), call share_collection, then publish_version"
+			}
+			return fail, nil, nil
 		}
 		out := map[string]any{"collection": in.Collection, "shared": !in.Unshare}
 		return ok(fmt.Sprintf("%s/%s is %s", in.Slug, in.Collection, done), out), out, nil

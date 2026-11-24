@@ -3819,7 +3819,7 @@
     },
     {
       "name": "share_collection",
-      "description": "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. It can be called before the collection holds a document, so share first and publish after. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
+      "description": "Let everyone who can open the drop change and delete every document of a collection from the drop's page, which a list or board that all visitors edit needs. Without it a visitor changes only the documents they created, and the owner, editors and admins change any. A document stored under a member's own id stays that member's even in a shared collection. The page cannot set this itself. The drop has to exist, the collection need not hold a document: for a new drop make it as a draft (create_upload, or write_drop_files with publish false), share, then publish_version, so nobody opens the page before the collection is shared. unshare takes it back. Owner, editor or admin. list_collections shows which collections are shared.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
