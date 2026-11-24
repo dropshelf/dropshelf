@@ -1,0 +1,34 @@
+# AGENTS.md
+
+Notes for coding agents working on dropshelf, and for the people working with them.
+[CONTRIBUTING.md](CONTRIBUTING.md) has the full toolchain and every Make target.
+
+## Build and test
+
+- You need Go, Make and Docker. Start Postgres with `make compose-backends`, then run `make test`
+  and `make lint`.
+- For dashboard changes under `web/`, also run `make web-test` and `make web-lint`.
+- To try the whole app, run `make compose-dex` and sign in at <http://drop.localhost:8080> as
+  `admin@example.com` with the password `123`. `make e2e` runs the browser tests against that stack.
+
+## Keep the docs with the code
+
+- `docs/` is the source of [dropshelf.ai/docs](https://dropshelf.ai/docs). When you add or change a
+  feature, a flag, a config key, a route or an MCP tool, update the page that describes it in the
+  same commit.
+- Before you write or change docs, read the docs guide in
+  [`.claude/skills/docs-style/SKILL.md`](.claude/skills/docs-style/SKILL.md). It covers the page
+  types, where a page goes, the house style, and a checklist to run before you finish. Page
+  skeletons are in `templates.md` beside it.
+- Reference pages are generated from code. Fix the text at its source, then regenerate:
+  `make openapi` (then `make web-api-types` and `make client-types`), `make mcp`,
+  `make config-docs`, `make chart-docs` and `make cli-docs`. CI fails when a generated file is out
+  of date.
+
+## Conventions
+
+- Every change comes with tests.
+- Write British spelling, lowercase "dropshelf" and no em-dashes, in docs, UI text and commit
+  messages.
+- Open an issue before anything larger than a small fix. Report security problems through
+  [SECURITY.md](SECURITY.md), not a public issue.
