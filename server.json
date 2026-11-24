@@ -1,0 +1,25 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dropshelf/dropshelf",
+  "title": "dropshelf",
+  "description": "One shelf for your agents' artifacts: open-source internal hosting that any agent publishes to.",
+  "version": "0.1.0",
+  "websiteUrl": "https://dropshelf.ai",
+  "repository": {
+    "url": "https://github.com/dropshelf/dropshelf",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{host}/mcp",
+      "variables": {
+        "host": {
+          "description": "The address of your own dropshelf instance, for example drop.example.com. Each organisation runs its own; there is no shared server.",
+          "isRequired": true,
+          "placeholder": "drop.example.com"
+        }
+      }
+    }
+  ]
+}
