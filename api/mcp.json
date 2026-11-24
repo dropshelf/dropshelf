@@ -2877,7 +2877,7 @@
     },
     {
       "name": "reply_to_comment",
-      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call.",
+      "description": "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call: the answer is the reply, with the comment it resolved as resolvedComment.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

@@ -130,7 +130,7 @@ func (s *server) addCommentTool(srv *mcp.Server) {
 }
 
 func (s *server) replyToCommentTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call.",
+	t := &mcp.Tool{Name: "reply_to_comment", Description: "Answer a top-level comment on a drop, as the token's owner. After a deploy that fixes what a change request asked for, say what changed and pass resolve, which marks it resolved in the same call: the answer is the reply, with the comment it resolved as resolvedComment.",
 		Annotations: write}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in replyIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)
@@ -171,7 +171,22 @@ func (s *server) replyToCommentTool(srv *mcp.Server) {
 			}
 			return fail, nil, nil
 		}
-		return ok(fmt.Sprintf("replied and resolved on %s", in.Slug), out), out, nil
+		// The reply's own resolved is null, as any reply's is. What the agent asked is whether the
+		// comment it answered is resolved now, so that comment's state goes into the answer.
+		var parent map[string]any
+		if err := decode(done, &parent); err != nil {
+			return nil, nil, err
+		}
+		on := map[string]any{}
+		for _, k := range []string{"id", "number", "changeRequest", "resolved"} {
+			on[k] = parent[k]
+		}
+		out["resolvedComment"] = on
+		which := "the comment"
+		if n, isNum := parent["number"].(float64); isNum {
+			which = fmt.Sprintf("comment #%d", int(n))
+		}
+		return ok(fmt.Sprintf("replied on %s, and %s is resolved", in.Slug, which), out), out, nil
 	})
 }
 

@@ -160,8 +160,15 @@ func TestReplyCanResolveInTheSameCall(t *testing.T) {
 
 	res := call(t, alice, "reply_to_comment", map[string]any{"slug": "board", "comment_id": "1", "body": "Fixed in v2.", "resolve": true})
 	require.False(t, res.IsError, text(res))
-	require.Equal(t, "replied and resolved on board", text(res))
-	require.Equal(t, "Fixed in v2.", res.StructuredContent.(map[string]any)["body"], "the answer is the reply, as without resolve")
+	require.Equal(t, "replied on board, and comment #1 is resolved", text(res))
+	out := res.StructuredContent.(map[string]any)
+	require.Equal(t, "Fixed in v2.", out["body"], "the answer is the reply, as without resolve")
+	// The reply's own resolved is null, which reads as "not resolved": the comment it answered is
+	// in the answer too, so nobody lists the comments to find out (MCP loop run two).
+	on := out["resolvedComment"].(map[string]any)
+	require.EqualValues(t, 1, on["number"])
+	require.NotNil(t, on["resolved"])
+	require.Equal(t, true, on["changeRequest"])
 	res = call(t, alice, "list_comments", map[string]any{"slug": "board"})
 	require.Empty(t, commentsOf(t, res.StructuredContent.(map[string]any)), "nothing is open any more")
 
