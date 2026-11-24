@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/dropshelf/dropshelf/security/advisories/new
+    about: Report security problems privately, never in a public issue. SECURITY.md says what to include.
+  - name: Read the documentation
+    url: https://dropshelf.ai/docs
+    about: Installing, configuring and using dropshelf, and connecting an agent.
