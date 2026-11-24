@@ -32,3 +32,4 @@ Notes for coding agents working on dropshelf, and for the people working with th
   messages.
 - Open an issue before anything larger than a small fix. Report security problems through
   [SECURITY.md](SECURITY.md), not a public issue.
+- `CLAUDE.md` repeats this file for Claude Code. Change both together; a test checks they match.
