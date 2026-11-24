@@ -193,6 +193,20 @@ func TestPlatformGuideMatchesTheSkillReference(t *testing.T) {
 	require.Equal(t, 1, strings.Count(string(served), "<!-- /instance -->"))
 }
 
+// TestThePlatformGuideListsTheRoutes: an agent that checks a drop with one request at a time needs
+// the route behind each call, and guessed them before (MCP loop run two: /users?ids= for ?id=).
+func TestThePlatformGuideListsTheRoutes(t *testing.T) {
+	guide, err := os.ReadFile("docs/platform.md")
+	require.NoError(t, err)
+	_, routes, found := strings.Cut(string(guide), "\n## Routes behind the calls\n")
+	require.True(t, found)
+	routes, _, _ = strings.Cut(routes, "\n## ")
+	for _, want := range []string{"GET /_dropshelf/me", "GET /_dropshelf/users?id=", "POST /_dropshelf/db/<c>", "PUT /_dropshelf/db/<c>/<id>",
+		"PATCH /_dropshelf/db/<c>/<id>", "DELETE /_dropshelf/db/<c>/<id>", "POST /_dropshelf/assets", "DELETE /_dropshelf/assets/<id>"} {
+		require.Contains(t, routes, want)
+	}
+}
+
 func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
 	on := InstanceRepr{Platform: PlatformRepr{DB: PlatformDBRepr{Enabled: true, Limits: &PlatformDBLimitsRepr{
 		MaxDocBytes: 64 << 10, MaxDocsPerDrop: 20000, MaxDocsPerMemberPerDrop: 5000, MaxBytesPerDrop: 64 << 20, WritesPerMinutePerMember: 300, MaxImportBytes: 16 << 20}}}}

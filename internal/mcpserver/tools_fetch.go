@@ -73,7 +73,7 @@ func (s *server) fetchTools() []toolSpec {
 }
 
 func (s *server) fetchFromDropTool(srv *mcp.Server) {
-	t := &mcp.Tool{Name: "fetch_from_drop", Description: "Send one request to a drop's own address, signed in as the token's owner, and read the answer: the page as it is served, or a route the page's script calls, such as /_dropshelf/me or /_dropshelf/db/<collection>. Use it to check a drop, or with version a draft's preview before publishing, without a browser. It runs no JavaScript, so it shows what the page is sent, not what it draws. A write (POST, PUT, DELETE) changes the drop's real documents, as the page would, on a preview too. The answer is the status, the content type and the body as text, cut at 64 KB; a redirect is not followed and a live stream (_events) is not read.",
+	t := &mcp.Tool{Name: "fetch_from_drop", Description: "Send one request to a drop's own address, signed in as the token's owner, and read the answer: the page as it is served, or a route the page's script calls, such as /_dropshelf/me or /_dropshelf/db/<collection>; get_platform_guide with section routes lists them with their methods. Use it to check a drop, or with version a draft's preview before publishing, without a browser. It runs no JavaScript, so it shows what the page is sent, not what it draws. A write (POST, PUT, DELETE) changes the drop's real documents, as the page would, on a preview too. The answer is the status, the content type and the body as text, cut at 64 KB; a redirect is not followed and a live stream (_events) is not read.",
 		Annotations: anyRequest}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in fetchIn) (*mcp.CallToolResult, any, error) {
 		tok, err := token(req)

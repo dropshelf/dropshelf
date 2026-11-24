@@ -371,6 +371,32 @@ const res = await dropshelf.connect('tickets').run('open_tickets', { team: 'sale
   `connect_required`, `reconnect_required`, `too_large`, `rate_limited`, `source_failed`,
   `tool_error`, `busy`, `timeout`.
 
+## Routes behind the calls
+
+Every call of `dropshelf.js` is one request to the drop's own address. A page uses the module; these
+are for checking a drop from outside the page, with `fetch_from_drop`, `dropshelf fetch` or `curl`
+and a token. Bodies and answers are JSON, and a refusal is a problem document with a `status`.
+
+| Call | Request |
+| --- | --- |
+| `me()` | `GET /_dropshelf/me` |
+| `users(ids)` | `GET /_dropshelf/users?id=<id>,<id>`, at most 100 ids. Unknown ids are left out, and a request with no `id` is a 400. |
+| `limits()` | `GET /_dropshelf/limits` |
+| `collection(c).list(params)` | `GET /_dropshelf/db/<c>`, with `where=<field>:<op>:<value>`, `orderBy`, `order`, `limit` and `after`. The answer is `{items, next}`. |
+| `create(data)` | `POST /_dropshelf/db/<c>`, or `POST /_dropshelf/db/<c>?id=<id>` to choose the id |
+| `get(id)` | `GET /_dropshelf/db/<c>/<id>` |
+| `put(id, data)` | `PUT /_dropshelf/db/<c>/<id>`: 201 when it creates, 200 when it replaces |
+| `patch(id, merge)` | `PATCH /_dropshelf/db/<c>/<id>` |
+| `delete(id)` | `DELETE /_dropshelf/db/<c>/<id>`, answered 204 |
+| `sync(...)` | `GET /_dropshelf/db/<c>/_events`, a live stream that a single request cannot read |
+| `assets.upload(file)` | `POST /_dropshelf/assets`, the body is the file, with its `Content-Type` and an `X-Dropshelf-Filename` header |
+| `assets.list(params)` | `GET /_dropshelf/assets`, with `createdBy`, `limit` and `after` |
+| `assets.info(id)`, `assets.url(id)` | `GET /_dropshelf/assets/<id>/info`, and `GET /_dropshelf/assets/<id>` for the bytes |
+| `assets.delete(id)` | `DELETE /_dropshelf/assets/<id>` |
+| `connect(source).run(name, args)` | `GET /_dropshelf/connect/<source>/<name>`, the arguments as query parameters |
+
+A write from outside the page changes the drop's real documents, on a draft's preview too.
+
 ## Rules the drop host enforces
 
 - `GET` and `HEAD` for pages; any method under `/_dropshelf/`. A request whose `Sec-Fetch-Site` is
