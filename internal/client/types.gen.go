@@ -732,7 +732,7 @@ type Notification struct {
 	Excerpt string `json:"excerpt"`
 	// ULID.
 	ID string `json:"id"`
-	// One of comment, reply, resolved, reopened, mention, query_decided, query_blocked; a client shows a kind it does not know by its drop.
+	// One of comment, change_request, reply, resolved, reopened, mention, query_decided, query_blocked; a client shows a kind it does not know by its drop.
 	Kind string `json:"kind"`
 	// On a query kind, which starts with query_: query_decided (an admin approved or denied one; excerpt says which, with the reason), query_blocked (a grant change stopped one; excerpt is the source), and any other query kind the instance names.
 	Query *NotificationQuery `json:"query,omitempty"`
@@ -761,6 +761,8 @@ type NotificationPage struct {
 	NextCursor *string `json:"nextCursor,omitempty"`
 	// The caller's whole unread count, not the page's.
 	Unread int `json:"unread"`
+	// How many of the unread lines are change requests (kind change_request).
+	UnreadChangeRequests int `json:"unreadChangeRequests"`
 }
 
 type NotificationsRead struct {

@@ -52,7 +52,7 @@ test('direction says how the list is ordered, so the header draws the right arro
 })
 
 test('the sort orders are the four the menu offers', () => {
-  expect(SORTS.map((s) => s.label)).toEqual(['Recently updated', 'Name A-Z', 'Expiring soon', 'Most liked'])
+  expect(SORTS.map((s) => s.label)).toEqual(['Recently updated', 'Name A-Z', 'Expiry date', 'Most liked'])
 })
 
 test('sortDrops orders by each key and leaves the input alone', () => {

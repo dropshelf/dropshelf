@@ -275,6 +275,8 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 	kind := store.NotifyComment
 	if c.ParentID != nil {
 		kind = store.NotifyReply
+	} else if c.ChangeRequest {
+		kind = store.NotifyChangeRequest
 	}
 	err = h.Store.Tx(r.Context(), func(tx store.Store) error {
 		if err := tx.Social().AddComment(r.Context(), c); err != nil {

@@ -96,7 +96,7 @@ export default function Panel({
         </Tabs.Content>
         {edit && (
           <Tabs.Content value="settings" className={body}>
-            <Settings drop={drop} me={me} instance={instance} onDeleted={onDeleted} onRenamed={onRenamed} />
+            <Settings drop={drop} me={me} instance={instance} onDeleted={onDeleted} onRenamed={onRenamed} askDelete={where === 'delete'} />
           </Tabs.Content>
         )}
       </Tabs.Root>

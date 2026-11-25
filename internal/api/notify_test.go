@@ -41,6 +41,13 @@ func (f *fixture) told(t *testing.T, users []string, slugName, kind, actor strin
 	return out
 }
 
+// talkOn writes a plain comment, not a change request: the conversation the comment line is for.
+func (f *fixture) talkOn(t *testing.T, slugName, user, body string) {
+	t.Helper()
+	rr, _ := f.do(t, call{method: "POST", path: "/api/v1/drops/" + slugName + "/comments", user: user, body: `{"body":"` + body + `"}`})
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+}
+
 func (f *fixture) replyTo(t *testing.T, slugName, user, parent, body string) {
 	t.Helper()
 	rr, _ := f.do(t, call{method: "POST", path: "/api/v1/drops/" + slugName + "/comments", user: user, body: `{"body":"` + body + `","parentId":"` + parent + `"}`})
@@ -67,15 +74,21 @@ func TestWhoIsTold(t *testing.T) {
 	}
 
 	s := drop()
-	f.commentOn(t, s, "alice", "mine")
+	f.talkOn(t, s, "alice", "mine")
 	require.ElementsMatch(t, []string{"ed"}, f.told(t, everyone, s, "comment", "ALICE"), "the owner commenting tells the editors, not the owner")
 
 	s = drop()
-	f.commentOn(t, s, "kari", "hello")
+	f.talkOn(t, s, "kari", "hello")
 	require.ElementsMatch(t, []string{"alice", "ed"}, f.told(t, everyone, s, "comment", "KARI"))
 
+	// A change request is its own kind of line, told to the same people as a comment.
 	s = drop()
-	f.commentOn(t, s, "ed", "from the editor")
+	f.commentOn(t, s, "kari", "fix this")
+	require.ElementsMatch(t, []string{"alice", "ed"}, f.told(t, everyone, s, "change_request", "KARI"))
+	require.Empty(t, f.told(t, everyone, s, "comment", "KARI"))
+
+	s = drop()
+	f.talkOn(t, s, "ed", "from the editor")
 	require.ElementsMatch(t, []string{"alice"}, f.told(t, everyone, s, "comment", "ED"))
 
 	s = drop()
@@ -103,9 +116,9 @@ func TestWhoIsTold(t *testing.T) {
 	// An admin is told nothing for being an admin, and is never told about their own actions.
 	s = drop()
 	c = f.commentOn(t, s, "kari", "fix")
-	f.commentOn(t, s, "admin", "from an admin")
+	f.talkOn(t, s, "admin", "from an admin")
 	require.ElementsMatch(t, []string{"alice", "ed"}, f.told(t, everyone, s, "comment", "ADMIN"))
-	require.ElementsMatch(t, []string{"alice", "ed"}, f.told(t, everyone, s, "comment", "KARI"), "the admin is not told of kari's comment")
+	require.ElementsMatch(t, []string{"alice", "ed"}, f.told(t, everyone, s, "change_request", "KARI"), "the admin is not told of kari's change request")
 	rr, _ = f.do(t, putJSON(resolvedPath(s, c), "admin"))
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	require.ElementsMatch(t, []string{"kari"}, f.told(t, everyone, s, "resolved", "ADMIN"))
@@ -164,11 +177,12 @@ func TestNotificationsRoutes(t *testing.T) {
 	f := newFixture(t)
 	f.deployDrop(t, "alice", "routes-a")
 	f.deployDrop(t, "alice", "routes-b")
-	f.commentOn(t, "routes-a", "bob", "a")
-	f.commentOn(t, "routes-b", "bob", "b")
+	f.talkOn(t, "routes-a", "bob", "a")
+	f.talkOn(t, "routes-b", "bob", "b")
 	rr, out := f.do(t, call{method: "GET", path: "/api/v1/me/notifications", user: "alice"})
 	require.Equal(t, 200, rr.Code, rr.Body.String())
 	require.Equal(t, float64(2), out["unread"])
+	require.Equal(t, float64(0), out["unreadChangeRequests"])
 	items := out["items"].([]any)
 	require.Len(t, items, 2)
 	newest := items[0].(map[string]any)
@@ -306,4 +320,30 @@ func TestADeletedReplyTakesItsNotification(t *testing.T) {
 	rr, _ = f.do(t, call{method: "DELETE", path: "/api/v1/drops/gone-reply/comments/" + out["id"].(string), user: "bob"})
 	require.Equal(t, 204, rr.Code, rr.Body.String())
 	require.Empty(t, f.notificationsOf(t, "alice"))
+}
+
+// A change request is its own kind of line, so it never groups with a plain comment from the same
+// person, and the page counts the unread ones beside the whole unread count: the bell turns amber
+// while one is unread.
+func TestAChangeRequestIsItsOwnLineAndCounted(t *testing.T) {
+	f := newFixture(t)
+	f.deployDrop(t, "alice", "asks")
+	rr, _ := f.do(t, call{method: "POST", path: "/api/v1/drops/asks/comments", user: "bob", body: `{"body":"fix the header","changeRequest":true}`})
+	require.Equal(t, 201, rr.Code, rr.Body.String())
+	f.talkOn(t, "asks", "bob", "and nice work")
+
+	rr, out := f.do(t, call{method: "GET", path: "/api/v1/me/notifications", user: "alice"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.Equal(t, float64(2), out["unread"])
+	require.Equal(t, float64(1), out["unreadChangeRequests"])
+	kinds := []any{}
+	for _, n := range out["items"].([]any) {
+		kinds = append(kinds, n.(map[string]any)["kind"])
+	}
+	require.ElementsMatch(t, []any{"change_request", "comment"}, kinds, "a plain comment within ten minutes does not join the change request's line")
+
+	rr, _ = f.do(t, call{method: "POST", path: "/api/v1/me/notifications/read", user: "alice", body: `{"all":true}`})
+	require.Equal(t, 204, rr.Code, rr.Body.String())
+	_, out = f.do(t, call{method: "GET", path: "/api/v1/me/notifications?limit=1", user: "alice"})
+	require.Equal(t, float64(0), out["unreadChangeRequests"])
 }

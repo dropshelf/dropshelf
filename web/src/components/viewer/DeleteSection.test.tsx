@@ -59,3 +59,12 @@ test('Esc and Keep it go back to the resting box with the focus on Delete…', a
   await userEvent.click(screen.getByRole('button', { name: 'Keep it' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Delete…' })).toHaveFocus())
 })
+
+// Delete… in a drop's menu arrives here with the question already asked, at the field for the name.
+test('arriving from Delete… (asked) opens the confirmation with the field focused', () => {
+  serve()
+  renderApp(<DeleteSection drop={drop('demo-sales')} onDeleted={() => {}} asked />)
+  const form = screen.getByRole('form', { name: 'Confirm deleting demo-sales' })
+  expect(within(form).getByRole('textbox', { name: 'Type demo-sales to confirm' })).toHaveFocus()
+  expect(screen.queryByRole('button', { name: 'Delete…' })).not.toBeInTheDocument()
+})

@@ -2283,7 +2283,7 @@ export interface components {
             excerpt: string;
             /** @description ULID. */
             id: string;
-            /** @description One of comment, reply, resolved, reopened, mention, query_decided, query_blocked; a client shows a kind it does not know by its drop. */
+            /** @description One of comment, change_request, reply, resolved, reopened, mention, query_decided, query_blocked; a client shows a kind it does not know by its drop. */
             kind: string;
             /** @description On a query kind, which starts with query_: query_decided (an admin approved or denied one; excerpt says which, with the reason), query_blocked (a grant change stopped one; excerpt is the source), and any other query kind the instance names. */
             query?: {
@@ -2302,6 +2302,8 @@ export interface components {
             nextCursor?: string;
             /** @description The caller's whole unread count, not the page's. */
             unread: number;
+            /** @description How many of the unread lines are change requests (kind change_request). */
+            unreadChangeRequests: number;
         };
         NotificationsRead: {
             /** @description true marks every unread notification read. Send ids or all, not both. */

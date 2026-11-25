@@ -517,8 +517,23 @@ export function useUnreadCount() {
   })
 }
 
-// The notification kinds that are a comment someone wrote: a new one, a reply, a mention.
-const commentKinds = new Set(['comment', 'reply', 'mention'])
+/**
+ * useUnreadChangeRequests is how many of the unread lines are change requests, from the same page and
+ * poll as useUnreadCount: while it is above zero the bell's dot is amber.
+ */
+export function useUnreadChangeRequests() {
+  return useQuery({
+    queryKey: keys.unread,
+    queryFn: () => api<NotificationPage>('/api/v1/me/notifications?limit=1'),
+    select: (p) => p.unreadChangeRequests,
+    refetchInterval: 60_000,
+    refetchOnWindowFocus: true,
+    retry: false,
+  })
+}
+
+// The notification kinds that are a comment someone wrote: a new one, a change request, a reply, a mention.
+const commentKinds = new Set(['comment', 'change_request', 'reply', 'mention'])
 
 /**
  * useUnreadComments is the reader's unread comment lines, which put a dot on a drop's comment count

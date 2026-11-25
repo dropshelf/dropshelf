@@ -1,4 +1,4 @@
-import { Bookmark, Filter, Hourglass, Search, Share2, Users } from 'lucide-react'
+import { Bookmark, Filter, Hourglass, Search, UserCheck, Users } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { detailOf } from '../api/client'
@@ -87,7 +87,9 @@ export default function Dashboard({ page, viewerSlug }: { page: PageKey; viewerS
       </p>
     )
   }
-  return <Page page={page} me={me.data} instance={instance.data} viewerSlug={viewerSlug} />
+  // Keyed by page, so each page starts fresh: its own default sort, no search, no filter and nothing
+  // selected. Grid or list is the reader's preference and stays, since it is stored, not page state.
+  return <Page key={page} page={page} me={me.data} instance={instance.data} viewerSlug={viewerSlug} />
 }
 
 function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; instance: Instance; viewerSlug?: string }) {
@@ -315,7 +317,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
           }
         />
       ) : page === 'shared' ? (
-        <EmptyState icon={<Share2 />} title="Nothing shared with you yet" text="When a colleague invites you to a drop, it shows up here." />
+        <EmptyState icon={<UserCheck />} title="Nothing shared with you yet" text="When a colleague shares a drop with you, it shows up here." />
       ) : page === 'bookmarks' ? (
         <EmptyState icon={<Bookmark />} title="No bookmarks yet" text="Bookmark a drop to find it here." />
       ) : (

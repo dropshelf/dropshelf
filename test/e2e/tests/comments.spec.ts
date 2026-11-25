@@ -45,10 +45,11 @@ test.describe.serial('a comment goes round the loop', () => {
       // The owner sees the dot, opens the bell, and the line opens the comment.
       await owner.goto('/')
       // Any unread count: the stack stays up between runs and people use it by hand.
-      const bell = owner.getByRole('button', { name: /^Notifications, \d+ unread$/ })
+      // The colleague's comment is a change request, so the bell names it among the unread.
+      const bell = owner.getByRole('button', { name: /^Notifications, \d+ unread, \d+ change requests?$/ })
       await expect(bell).toBeVisible({ timeout: 30_000 })
       await bell.click()
-      await owner.getByRole('menuitem', { name: new RegExp(`commented on ${slug}`) }).click()
+      await owner.getByRole('menuitem', { name: new RegExp(`asked for a change on ${slug}`) }).click()
       await expect(owner).toHaveURL(new RegExp(`/drops/${slug}#comment-`))
       const ownerViewer = owner.getByRole('dialog', { name: new RegExp(slug) })
       const card = ownerViewer.locator('li[data-highlight="true"]')
@@ -60,7 +61,7 @@ test.describe.serial('a comment goes round the loop', () => {
 
       // The colleague is told, opens it from the bell, and reopens it with the check.
       await colleague.goto('/')
-      const theirBell = colleague.getByRole('button', { name: /^Notifications, \d+ unread$/ })
+      const theirBell = colleague.getByRole('button', { name: /^Notifications, \d+ unread/ })
       await expect(theirBell).toBeVisible({ timeout: 30_000 })
       await theirBell.click()
       await colleague.getByRole('menuitem', { name: new RegExp(`resolved your comment on ${slug}`) }).click()

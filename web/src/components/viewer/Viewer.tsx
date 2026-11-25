@@ -24,12 +24,12 @@ import { useCommentMode } from './useCommentMode'
 import ViewerHeader from './ViewerHeader'
 import type { OpenWhere } from '../drops/state'
 
-/** whereOf reads the door out of the address: #comments, #settings, #versions, #keep, #access, #name, and #data or #query-<name>. */
+/** whereOf reads the door out of the address: #comments, #settings, #versions, #keep, #access, #name, #delete, and #data or #query-<name>. */
 function whereOf(hash: string): OpenWhere {
   const h = hash.replace(/^#/, '')
   if (commentOf(hash)) return 'comments'
   if (h === 'data' || h.startsWith('query-')) return 'data'
-  return h === 'comments' || h === 'settings' || h === 'versions' || h === 'keep' || h === 'access' || h === 'name' ? h : 'overview'
+  return h === 'comments' || h === 'settings' || h === 'versions' || h === 'keep' || h === 'access' || h === 'name' || h === 'delete' ? h : 'overview'
 }
 
 /** commentOf is the comment a notification opened, from #comment-<id> (design 2026-10-24 section 3.5). */
@@ -163,6 +163,8 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
       if (!root) return null
       if (where === 'comments') return root.querySelector<HTMLElement>('[data-comment-box]')
       if (where === 'name') return root.querySelector<HTMLElement>('[data-section="name"] input')
+      // Delete… from a drop's menu arrives with the confirmation open, at the field for the name.
+      if (where === 'delete') return root.querySelector<HTMLElement>('[data-section="delete"] input')
       if (where === 'versions' || where === 'keep' || where === 'access') return root.querySelector<HTMLElement>(`[data-section="${where}"]`)
       // A query a notification opened is ringed by the Data section once its list has loaded.
       if (where === 'data') return root.querySelector<HTMLElement>('[data-section="data"] [data-ringed]') ?? root.querySelector<HTMLElement>('[data-section="data"]')

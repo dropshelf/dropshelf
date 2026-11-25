@@ -87,7 +87,7 @@ func registeredOperations(ops map[string]operation) {
 	}
 }
 
-var notificationKinds = []string{store.NotifyComment, store.NotifyReply, store.NotifyResolved, store.NotifyReopened,
+var notificationKinds = []string{store.NotifyComment, store.NotifyChangeRequest, store.NotifyReply, store.NotifyResolved, store.NotifyReopened,
 	store.NotifyMention, store.NotifyQueryDecided, store.NotifyQueryBlocked}
 
 // RegisterNotificationKind adds a kind of notification line. A kind that names a query starts with

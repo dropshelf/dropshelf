@@ -214,7 +214,7 @@ func TestApprovalOnDeploy(t *testing.T) {
 	require.Equal(t, store.QueryPending, states[0].State)
 	n, err := e.st.Notifications().CountUnread(ctx, e.admin.UserID, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, n, "the admin is told")
+	require.Equal(t, 1, n.All, "the admin is told")
 	list, err := e.st.Notifications().List(ctx, e.admin.UserID, store.ListOptions{})
 	require.NoError(t, err)
 	require.Equal(t, "query_held", list.Items[0].Kind)
@@ -228,7 +228,7 @@ func TestApprovalOnDeploy(t *testing.T) {
 	require.Len(t, page.Items, 2, "the same SQL and parameters again add nothing")
 	n, err = e.st.Notifications().CountUnread(ctx, e.admin.UserID, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, n, "and tell nobody again")
+	require.Equal(t, 1, n.All, "and tell nobody again")
 
 	widened := "queries:\n  k:\n    source: held\n    sql: SELECT channel FROM marketing.daily_signups WHERE channel = :kind\n    params:\n      kind: { type: enum, values: [web, app, tv] }\n"
 	states = e.deployFile(t, e.owner, d, widened)

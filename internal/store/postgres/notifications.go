@@ -113,16 +113,16 @@ func (r *notifications) List(ctx context.Context, userID string, opts store.List
 	return page, nil
 }
 
-func (r *notifications) CountUnread(ctx context.Context, userID, visibleTo string) (int, error) {
+func (r *notifications) CountUnread(ctx context.Context, userID, visibleTo string) (store.Unread, error) {
 	args := []any{userID}
 	conds := []string{"n.user_id = $1", "n.read_at IS NULL", "drops.deleted_at IS NULL"}
 	if visibleTo != "" {
 		args = append(args, visibleTo)
 		conds = append(conds, visibleClause(len(args)))
 	}
-	var n int
-	err := r.q.QueryRowContext(ctx, `SELECT COUNT(*) FROM notifications n JOIN drops ON drops.id = n.drop_id WHERE `+strings.Join(conds, " AND "), args...).Scan(&n)
-	return n, err
+	var u store.Unread
+	err := r.q.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(*) FILTER (WHERE n.kind = '`+store.NotifyChangeRequest+`') FROM notifications n JOIN drops ON drops.id = n.drop_id WHERE `+strings.Join(conds, " AND "), args...).Scan(&u.All, &u.ChangeRequests)
+	return u, err
 }
 
 func (r *notifications) MarkRead(ctx context.Context, userID string, ids []string, at time.Time) error {

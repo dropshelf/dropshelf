@@ -23,13 +23,13 @@ const items: Notification[] = [
   n('N7', 'mention', 'Ola', 'lunch-votes', { read: true, count: 3 }),
 ]
 
-function server(list: Notification[], unread: number) {
+function server(list: Notification[], unread: number, unreadChangeRequests = 0) {
   const calls: { url: string; method: string; body?: unknown }[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input).replace(/^https?:\/\/[^/]+/, '')
     calls.push({ url, method: init?.method ?? 'GET', body: init?.body ? JSON.parse(String(init.body)) : undefined })
     if (url.startsWith('/api/v1/me/notifications/read')) return new Response(null, { status: 204 })
-    if (url.startsWith('/api/v1/me/notifications')) return new Response(JSON.stringify({ items: url.includes('limit=1') ? list.slice(0, 1) : list, unread }))
+    if (url.startsWith('/api/v1/me/notifications')) return new Response(JSON.stringify({ items: url.includes('limit=1') ? list.slice(0, 1) : list, unread, unreadChangeRequests }))
     return new Response('{}', { status: 404 })
   }))
   return calls
@@ -52,7 +52,23 @@ test('the bell says how many are unread and shows the dot', async () => {
   server(items, 2)
   mount()
   expect(await screen.findByRole('button', { name: 'Notifications, 2 unread' })).toBeInTheDocument()
-  expect(screen.getByTestId('unread-dot')).toBeInTheDocument()
+  expect(screen.getByTestId('unread-dot')).toHaveAttribute('data-tone', 'unread')
+  expect(screen.getByTestId('unread-dot')).toHaveClass('bg-accent')
+})
+
+// The bell's dot is all the lines' dots at once: amber while a change request is among the unread,
+// and that line's own dot is amber, while the other unread lines keep the teal one.
+test('a change request turns its line\'s dot and the bell\'s dot amber', async () => {
+  server([n('R1', 'change_request', 'Kari', 'design-review', { excerpt: 'The heading wraps at tablet width.' }), ...items], 3, 1)
+  mount()
+  const bell = await screen.findByRole('button', { name: 'Notifications, 3 unread, 1 change request' })
+  expect(screen.getByTestId('unread-dot')).toHaveAttribute('data-tone', 'request')
+  expect(screen.getByTestId('unread-dot')).toHaveClass('bg-warning')
+  await userEvent.click(bell)
+  const line = await screen.findByRole('menuitem', { name: /Kari asked for a change on design-review/ })
+  expect(line.querySelector('[data-testid="unread-line"]')).toHaveClass('bg-warning')
+  const plain = screen.getByRole('menuitem', { name: /Kari commented on sales-dashboard/ })
+  expect(plain.querySelector('[data-testid="unread-line"]')).toHaveClass('bg-accent')
 })
 
 test('nothing unread, no dot', async () => {

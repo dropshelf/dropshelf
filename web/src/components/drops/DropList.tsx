@@ -118,7 +118,7 @@ export default function DropList({
                   {c === 'select' ? (
                     <Checkbox label="Select all shown" hideLabel checked={allOn ? true : someOn ? 'indeterminate' : false} onCheckedChange={(on) => onSelect(on === true ? new Set(drops.map((d) => d.slug)) : new Set())} className="ml-6 align-middle" />
                   ) : h.sort && sort ? (
-                    <button type="button" onClick={() => onSort?.(h.sort!)} className={cn('inline-flex items-center gap-1 rounded-sm hover:text-text focus-ring', active && 'text-text')}>
+                    <button type="button" onClick={() => onSort?.(h.sort!)} className={cn('inline-flex cursor-pointer items-center gap-1 rounded-sm hover:text-text focus-ring', active && 'text-text')}>
                       {h.label}
                       {/* The arrow says how the list is ordered: down for descending (newest first), up for ascending (A to Z). */}
                       {active && sort && (direction(sort.key, sort.desc) === 'descending' ? <ChevronDown aria-hidden="true" className="size-3.5" /> : <ChevronUp aria-hidden="true" className="size-3.5" />)}

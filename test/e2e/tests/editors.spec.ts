@@ -37,7 +37,7 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
     await expect(restricted).toBeChecked()
     await owner.getByRole('combobox', { name: /Emails to invite/ }).fill('user@example.com')
     await owner.getByRole('combobox', { name: 'Access for the people you invite' }).selectOption('editor')
-    await owner.getByRole('button', { name: 'Invite', exact: true }).click()
+    await owner.getByRole('button', { name: 'Share', exact: true }).click()
     const row = owner.getByRole('listitem', { name: 'user@example.com' })
     await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('editor')
 

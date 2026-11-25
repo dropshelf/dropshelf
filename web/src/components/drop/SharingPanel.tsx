@@ -17,21 +17,21 @@ const ORDER: Visibility[] = ['private', 'restricted', 'public']
 const vis: Record<Visibility, { word: string; icon: ReactNode; note: string }> = {
   private: { word: 'Private', icon: <Lock aria-hidden="true" />, note: 'Only the owner and admins can open it.' },
   restricted: { word: 'Restricted', icon: <Users aria-hidden="true" />, note: 'Only the people below, and admins, can open it.' },
-  public: { word: 'Organization', icon: <Building2 aria-hidden="true" />, note: 'Every member can open it. Invite people to let them edit.' },
+  public: { word: 'Organization', icon: <Building2 aria-hidden="true" />, note: 'Every member can open it. Add people to let them edit.' },
 }
 const roleLabel: Record<Role, string> = { viewer: 'Can view', editor: 'Can edit' }
 
 /**
  * SharingPanel is Who can view in the viewer's Settings (design-system.html, Drop settings): the
  * segmented track of Private, Restricted and Organization, in that order, with one line on what the
- * choice means. Restricted and Organization add the people field New drop uses, with Invite beside
+ * choice means. Restricted and Organization add the people field New drop uses, with Share beside
  * it, and People with access. The list is kept while the drop is private and counts again once it
  * is shared, since a grant counts on every visibility.
  *
  * The people field suggests members from the drop's invite list, skipping the owner and the people
  * who have access already, and takes any other address as a chip. Can view or Can edit sits inside
  * it: Can view on a restricted drop, Can edit on an organization one, which every member can view
- * already. Invite turns on once every entry is an address.
+ * already. Share turns on once every entry is an address.
  *
  * It is the owner's and admins' alone, so Settings renders it only for them. The address is sent as
  * it was typed: folding it to lower case is the server's decision.
@@ -133,7 +133,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
               />
             </div>
             <Button type="submit" disabled={!tokens.length || bad.length > 0 || busy}>
-              Invite
+              Share
             </Button>
           </form>
           {error && (

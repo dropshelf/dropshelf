@@ -14,22 +14,23 @@ export type CardState =
   | { kind: 'dropped' }
 
 /** Where a click on a card lands in the viewer. */
-export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'keep' | 'access' | 'name' | 'data'
+export type OpenWhere = 'overview' | 'comments' | 'settings' | 'versions' | 'keep' | 'access' | 'name' | 'data' | 'delete'
 
 /**
  * stateWords is the badge for a drop's state, in the design's words: "Draft v5", "Not published",
  * "Uploading 40%", "Upload failed", "Still publishing", "Not confirmed". null is a healthy drop,
  * which wears no badge: quiet means fine. The "dropped" state is the ring, not a badge. The tone
- * follows v2's status colours (design-system.html, Status and the drop card): amber for a draft or
- * anything that needs the owner soon, red for a failure, grey for the rest, an upload and Not
- * published among them.
+ * follows v2's status colours (design-system.html, Status and rule-status-colour): teal for an upload
+ * in progress, like its bar; amber for what needs the owner soon; red for a failure; grey for the
+ * rest. A draft and Not published are grey: work in progress the owner finishes when ready, not a
+ * risk.
  */
 export function stateWords(drop: Drop, state?: CardState): { text: string; tone: 'neutral' | 'accent' | 'warning' | 'danger' } | null {
-  if (state?.kind === 'uploading') return { text: state.percent === null ? 'Publishing' : `Uploading ${state.percent}%`, tone: 'neutral' }
+  if (state?.kind === 'uploading') return { text: state.percent === null ? 'Publishing' : `Uploading ${state.percent}%`, tone: 'accent' }
   if (state?.kind === 'failed') return { text: 'Upload failed', tone: 'danger' }
   if (state?.kind === 'unwatched') return { text: 'Still publishing', tone: 'neutral' }
   if (state?.kind === 'unconfirmed') return { text: 'Not confirmed', tone: 'warning' }
-  if (state?.kind === 'waiting') return { text: `Draft v${state.version}`, tone: 'warning' }
+  if (state?.kind === 'waiting') return { text: `Draft v${state.version}`, tone: 'neutral' }
   if (drop.currentDeploy === null) return { text: 'Not published', tone: 'neutral' }
   return null
 }

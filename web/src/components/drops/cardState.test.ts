@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { drop } from '../../test/fixtures'
-import { cardStateOf } from './state'
+import { cardStateOf, stateWords } from './state'
 
 const live = (version: number) => ({ id: `D${version}`, version, status: 'live' as const, fileCount: 1, totalBytes: 1, source: 'web' as const, createdAt: '2026-09-01T10:00:00Z' })
 
@@ -21,4 +21,15 @@ test('this session\'s waiting version stands until the server catches up, and go
   expect(cardStateOf(drop('a', { currentDeploy: live(5) }), uploaded)).toBeUndefined()
   // Made live, and a newer draft is waiting on the server: that one is the badge.
   expect(cardStateOf(drop('a', { currentDeploy: live(5), waitingVersion: { id: 'D6', version: 6 } }), uploaded)).toEqual({ kind: 'waiting', version: 6 })
+})
+
+// Status colours (design-system.html, rule-status-colour): an upload in progress is teal like its
+// bar, a draft and Not published are grey work in progress, a failure is red, and amber is kept for
+// what needs the owner soon.
+test('a draft and Not published are grey, an upload teal, a failure red', () => {
+  expect(stateWords(drop('a'), { kind: 'waiting', version: 3 })).toEqual({ text: 'Draft v3', tone: 'neutral' })
+  expect(stateWords(drop('a'), { kind: 'uploading', percent: 40 })).toEqual({ text: 'Uploading 40%', tone: 'accent' })
+  expect(stateWords(drop('a', { currentDeploy: null }))).toEqual({ text: 'Not published', tone: 'neutral' })
+  expect(stateWords(drop('a'), { kind: 'failed' })?.tone).toBe('danger')
+  expect(stateWords(drop('a'), { kind: 'unconfirmed' })?.tone).toBe('warning')
 })

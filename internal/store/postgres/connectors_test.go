@@ -364,7 +364,7 @@ func testQueryNotifications(t *testing.T, open Opener) {
 	require.Equal(t, 2, got.Count)
 	unread, err := f.s.Notifications().CountUnread(ctx, admin.ID, "")
 	require.NoError(t, err)
-	require.Equal(t, 1, unread)
+	require.Equal(t, 1, unread.All)
 
 	// A window of zero never groups, even two lines in one instant.
 	decided := &store.Notification{ID: newID(), UserID: admin.ID, Kind: store.NotifyQueryDecided, DropID: f.drop.ID, ActorID: f.owner.ID,

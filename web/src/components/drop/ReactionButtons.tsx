@@ -11,11 +11,11 @@ import Tooltip from '../ui/Tooltip'
 
 // The card's stat buttons (design-system.html, Drop card): 24px, 14px icons, the count in 12px mono,
 // pressed in the text colour with the icon filled, so colour is never the only signal.
-const stat = 'relative z-10 inline-flex h-6 min-w-6 items-center gap-1 rounded-sm px-1.5 font-mono text-xs font-medium text-text-muted tabular-nums transition-colors duration-[120ms] hover:bg-hover hover:text-text active:bg-press focus-ring disabled:opacity-60 aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
+const stat = 'relative z-10 inline-flex h-6 cursor-pointer min-w-6 items-center gap-1 rounded-sm px-1.5 font-mono text-xs font-medium text-text-muted tabular-nums transition-colors duration-[120ms] hover:bg-hover hover:text-text active:bg-press focus-ring disabled:cursor-default disabled:opacity-60 aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
 // The viewer's pills (design-system.html, Drop viewer): 28px, a hairline ring, the icon and the like's
 // count in mono; pressed is the sunken fill with the icon filled. The words are their names and
 // tooltips. The bookmark has no count, so its pill is a 28px circle.
-const pill = 'inline-flex h-7 items-center gap-1.5 rounded-full bg-surface px-2.5 font-mono text-xs font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line-strong)] transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring disabled:opacity-60 aria-pressed:bg-sunken aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
+const pill = 'inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-surface px-2.5 font-mono text-xs font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line-strong)] transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring disabled:cursor-default disabled:opacity-60 aria-pressed:bg-sunken aria-pressed:text-text aria-pressed:[&>svg]:fill-current [&>svg]:size-3.5'
 
 /**
  * ReactionButtons are the like and the bookmark for one drop: two toggles, each naming the drop so a
@@ -87,8 +87,6 @@ export default function ReactionButtons({ drop, variant = 'pill', onComments, do
           className={cn(
             cls,
             variant === 'pill' && 'w-7 justify-center px-0!',
-            // On a card the bookmark waits for hover or focus, unless it is set; always shown on touch (rule-quiet).
-            variant === 'card' && !s.bookmarkedByMe && 'opacity-0 transition-opacity duration-[120ms] group-hover/card:opacity-100 group-focus-within/card:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
           )}
         >
           <Bookmark aria-hidden="true" />

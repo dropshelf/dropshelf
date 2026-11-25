@@ -811,9 +811,10 @@ func components(sessionCookie string) object {
 				"query": described(schema([]string{"source", "name"}, object{"source": str("The connector source; empty if it was deleted since."), "name": str("The query's name.")}),
 					"On a query kind, which starts with query_: query_decided (an admin approved or denied one; excerpt says which, with the reason), query_blocked (a grant change stopped one; excerpt is the source), and any other query kind the instance names."),
 			}),
-			"NotificationPage": schema([]string{"items", "unread"}, object{"items": arrayOf(ref("Notification")),
-				"nextCursor": str("Pass as cursor= for the next page. Absent on the last page."),
-				"unread":     object{"type": "integer", "description": "The caller's whole unread count, not the page's."}}),
+			"NotificationPage": schema([]string{"items", "unread", "unreadChangeRequests"}, object{"items": arrayOf(ref("Notification")),
+				"nextCursor":           str("Pass as cursor= for the next page. Absent on the last page."),
+				"unread":               object{"type": "integer", "description": "The caller's whole unread count, not the page's."},
+				"unreadChangeRequests": object{"type": "integer", "description": "How many of the unread lines are change requests (kind change_request)."}}),
 			"NotificationsRead": schema(nil, object{
 				"ids": object{"type": "array", "items": object{"type": "string"}, "minItems": 1, "maxItems": 200, "description": "The notifications to mark read. Ids that are not the caller's are ignored."},
 				"all": object{"type": "boolean", "description": "true marks every unread notification read. Send ids or all, not both."},

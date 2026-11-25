@@ -13,11 +13,16 @@ import { Input } from '../ui/Input'
  * "This cannot be undone.", then "Type demo-sales to confirm" with the name in a mono chip so it is
  * plain what to type, a field that shows a check once it matches, and Keep it and Delete forever in
  * equal halves. It lists nothing it would delete: the sections above say what the drop holds.
- * Deleting closes the viewer.
+ * Deleting closes the viewer. Arriving from a drop's Delete… (asked) opens the confirmation at once.
  */
-export default function DeleteSection({ drop, onDeleted }: { drop: Drop; onDeleted: () => void }) {
+export default function DeleteSection({ drop, onDeleted, asked = false }: { drop: Drop; onDeleted: () => void; asked?: boolean }) {
   const id = useId()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(asked)
+  const [wasAsked, setWasAsked] = useState(asked)
+  if (wasAsked !== asked) {
+    setWasAsked(asked)
+    if (asked) setOpen(true)
+  }
   const [typed, setTyped] = useState('')
   const field = useRef<HTMLInputElement>(null)
   const opener = useRef<HTMLButtonElement>(null)

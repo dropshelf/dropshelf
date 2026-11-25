@@ -930,11 +930,14 @@ type SocialRepo interface {
 
 // Notification kinds (design 2026-10-24 section 4.3).
 const (
-	NotifyComment  = "comment"
-	NotifyReply    = "reply"
-	NotifyResolved = "resolved"
-	NotifyReopened = "reopened"
-	NotifyMention  = "mention"
+	NotifyComment = "comment"
+	// NotifyChangeRequest is a new top-level comment that is a change request. It is its own kind, so
+	// it never groups with conversation from the same person and the bell can tell it apart.
+	NotifyChangeRequest = "change_request"
+	NotifyReply         = "reply"
+	NotifyResolved      = "resolved"
+	NotifyReopened      = "reopened"
+	NotifyMention       = "mention"
 	// An admin decided a query, and a grant change blocked one (connectors design 2026-10-26 section
 	// 8.6). A query kind starts with query_; its rows carry the query fields and no comment.
 	NotifyQueryDecided = "query_decided"
@@ -965,6 +968,12 @@ type Notification struct {
 	ReadAt        *time.Time
 }
 
+// Unread is a member's unread notification count, All of them and the ChangeRequests among them.
+type Unread struct {
+	All            int
+	ChangeRequests int
+}
+
 // NotificationRepo stores notifications. Rows go with their drop and their comment.
 type NotificationRepo interface {
 	// Notify joins n into the newest unread row for the same user, kind, drop and actor (and, for a
@@ -976,8 +985,9 @@ type NotificationRepo interface {
 	// List pages userID's notifications newest first, on live drops only, with opts.VisibleTo applied
 	// the way the drop listings apply it. It reads Limit, Cursor and VisibleTo only.
 	List(ctx context.Context, userID string, opts ListOptions) (Page[Notification], error)
-	// CountUnread counts what List would show unread; an empty visibleTo is no visibility filter.
-	CountUnread(ctx context.Context, userID, visibleTo string) (int, error)
+	// CountUnread counts what List would show unread, and how many of those are change requests; an
+	// empty visibleTo is no visibility filter.
+	CountUnread(ctx context.Context, userID, visibleTo string) (Unread, error)
 	// MarkRead marks userID's rows among ids read at at; nil ids means all of userID's unread rows.
 	// Ids of other users' rows are ignored.
 	MarkRead(ctx context.Context, userID string, ids []string, at time.Time) error

@@ -16,7 +16,7 @@ import DropPicture from '../ui/DropPicture'
 import { type Column } from './columns'
 import DropMenu from './DropMenu'
 import { stateWords, type CardState, type OpenWhere } from './state'
-import StateBadge from './StateBadge'
+import StateBadge, { StateButton } from './StateBadge'
 import { TimeBadge } from './TimeBadge'
 import { useCommentDot } from './commentDot'
 import { VisibilityIcon } from './VisibilityIcon'
@@ -74,17 +74,9 @@ export default function DropRow({
   // time left opens Stays online.
   let status: React.ReactNode = null
   if (words && (state?.kind === 'waiting' || state?.kind === 'uploading')) {
-    status = (
-      <button type="button" aria-label={words.text} onClick={() => onOpen('versions')} className="relative z-10 rounded-sm focus-ring">
-        <StateBadge drop={drop} state={state} />
-      </button>
-    )
+    status = <StateButton drop={drop} state={state} onClick={() => onOpen('versions')} className="relative z-10" />
   } else if (words && (state?.kind === 'failed' || state?.kind === 'unconfirmed' || state?.kind === 'unwatched')) {
-    status = (
-      <button type="button" aria-label={words.text} onClick={deploy.showOutcome} className="relative z-10 rounded-sm focus-ring">
-        <StateBadge drop={drop} state={state} />
-      </button>
-    )
+    status = <StateButton drop={drop} state={state} onClick={deploy.showOutcome} className="relative z-10" />
   } else if (words) {
     status = <StateBadge drop={drop} state={state} />
   } else if (mine) {
@@ -127,9 +119,10 @@ export default function DropRow({
         </span>
       </td>
     ),
-    // w-full with max-w-0 gives the name whatever the other columns leave, and lets it truncate.
+    // The name takes 40% of the list (the design's table), so the other columns sit close to it on a
+    // wide screen; max-w-0 lets a long name truncate.
     name: (
-      <td className="w-full max-w-0 px-2.5 py-2">
+      <td className="w-[40%] max-w-0 px-2.5 py-2">
         <span className="grid min-w-0 gap-px">
           <span className="flex min-w-0 items-center gap-1.5">
             <Link
@@ -140,7 +133,7 @@ export default function DropRow({
               title={drop.name ?? host}
               data-host={host}
               onKeyDown={onKey}
-              className={cn('row-link truncate text-label font-medium text-text no-underline outline-none after:absolute after:inset-0 after:content-[""] hover:underline hover:underline-offset-[3px]', !drop.name && 'font-mono')}
+              className={cn('row-link truncate text-label font-medium text-text no-underline outline-none after:absolute after:inset-0 after:content-[""] hover:underline hover:underline-offset-[3px]')}
             >
               {drop.name ?? drop.slug}
             </Link>

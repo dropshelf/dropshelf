@@ -353,3 +353,20 @@ test('the card names the owner in its footer, and the owner pill on a list row o
   await userEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(within(screen.getByRole('table')).getByRole('link', { name: /profile of/ })).toHaveAttribute('href', `/users/${theirs('a').owner.id}`)
 })
+
+// A sort belongs to the page it was chosen on: moving to another page starts that page in its own
+// default order (Expiry date on Expiring soon), and coming back starts this one fresh too.
+test('the sort resets to each page\'s default when the page changes', async () => {
+  serve()
+  const view = renderApp(<Dashboard page="mine" />)
+  await screen.findAllByRole('article')
+  await userEvent.click(screen.getByRole('button', { name: 'Sort: Recently updated' }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Name A-Z' }))
+  expect(screen.getByRole('button', { name: 'Sort: Name A-Z' })).toBeInTheDocument()
+  view.rerender(<Dashboard page="expiring" />)
+  await screen.findAllByRole('article')
+  expect(await screen.findByRole('button', { name: 'Sort: Expiry date' })).not.toHaveClass('bg-accent-soft')
+  view.rerender(<Dashboard page="mine" />)
+  await screen.findAllByRole('article')
+  expect(await screen.findByRole('button', { name: 'Sort: Recently updated' })).not.toHaveClass('bg-accent-soft')
+})

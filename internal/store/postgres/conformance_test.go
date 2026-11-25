@@ -3481,7 +3481,7 @@ func testNotifications(t *testing.T, open Opener) {
 		t.Helper()
 		n, err := s.Notifications().CountUnread(ctx, bob.ID, bob.ID)
 		require.NoError(t, err)
-		return n
+		return n.All
 	}
 
 	notify(pub, c1, "one", T)

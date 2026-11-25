@@ -10,7 +10,8 @@ import (
 )
 
 // listNotifications is the caller's own notifications, newest first, on drops they may still see,
-// with the whole unread count beside the page (design 2026-10-24 section 3.5). The bell polls it
+// with the whole unread count beside the page, and how many of those are change requests (design
+// 2026-10-24 section 3.5). The bell polls it
 // with limit=1 for the count alone. 20 to a page unless asked otherwise.
 func (h *handlers) listNotifications(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
@@ -41,7 +42,7 @@ func (h *handlers) listNotifications(w http.ResponseWriter, r *http.Request) {
 		actorIDs = append(actorIDs, n.ActorID)
 	}
 	b.loadUsers(r.Context(), actorIDs)
-	out := NotificationPageRepr{Items: make([]NotificationRepr, 0, len(page.Items)), NextCursor: page.NextCursor, Unread: unread}
+	out := NotificationPageRepr{Items: make([]NotificationRepr, 0, len(page.Items)), NextCursor: page.NextCursor, Unread: unread.All, UnreadChangeRequests: unread.ChangeRequests}
 	drops := map[string]*store.Drop{}
 	threadAuthor := map[string]string{}
 	sources := map[string]string{}

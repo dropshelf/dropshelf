@@ -96,9 +96,9 @@ test('the owner is a picture, read as You on yours and the first name on theirs,
   expect(time).toHaveAttribute('title')
 })
 
-// The menu at the picture's top right holds Copy address, Open in new tab and, for whoever may
-// change the drop, Settings. It waits for hover or focus, and stays while it is open.
-test('the actions menu is reachable by focus, and offers Settings only on mine', async () => {
+// The menu at the picture's top right holds Open in new tab and Copy address, then Share…, Settings
+// and Delete… for whoever may do them. It waits for hover or focus, and stays while it is open.
+test('the actions menu is reachable by focus, and offers Share, Settings and Delete only on mine', async () => {
   renderApp(
     <>
       <DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />
@@ -110,12 +110,12 @@ test('the actions menu is reachable by focus, and offers Settings only on mine',
   expect(trigger.parentElement).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-focus-within/card:opacity-100', '[@media(hover:none)]:opacity-100')
   await userEvent.click(trigger)
   expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
+  expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open in new tab', 'Copy address', 'Share…', 'Settings', 'Delete…'])
   expect(screen.getByRole('menuitem', { name: 'Open in new tab' })).toHaveAttribute('href', 'https://lunch.drop.example.com')
-  expect(screen.getByRole('menuitem', { name: 'Settings' })).toBeInTheDocument()
   await userEvent.keyboard('{Escape}')
   await userEvent.click(within(screen.getByRole('article', { name: 'report.drop.example.com' })).getByRole('button', { name: 'Actions for report' }))
   expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
-  expect(screen.queryByRole('menuitem', { name: 'Settings' })).not.toBeInTheDocument()
+  expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open in new tab', 'Copy address'])
 })
 
 test('Tab reaches the name first', async () => {
@@ -148,14 +148,20 @@ test('like and bookmark are pressed toggles that call the API', async () => {
   expect(calls).toContain('DELETE /api/v1/drops/lunch/bookmark')
 })
 
-test('the comment count, Settings and the time badge open the viewer at the right place', async () => {
+test('the comment count, Share, Settings, Delete and the time badge open the viewer at the right place', async () => {
   const onOpen = vi.fn()
   renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={onOpen} />)
   await userEvent.click(screen.getByRole('button', { name: '2 comments on lunch' }))
   expect(onOpen).toHaveBeenLastCalledWith('comments')
   await userEvent.click(screen.getByRole('button', { name: 'Actions for lunch' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Share…' }))
+  expect(onOpen).toHaveBeenLastCalledWith('access')
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for lunch' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
   expect(onOpen).toHaveBeenLastCalledWith('settings')
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for lunch' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+  expect(onOpen).toHaveBeenLastCalledWith('delete')
   await userEvent.click(screen.getByRole('button', { name: '5 days left' }))
   expect(onOpen).toHaveBeenLastCalledWith('keep')
 })
@@ -239,12 +245,13 @@ test('the picture carries no title, named or not', () => {
   expect(screen.getByRole('article').querySelector('.drop-picture')?.textContent).toBe('')
 })
 
-// A drop with no name shows its slug in the name's place and is named by its whole address.
+// A drop with no name shows its slug in the name's place, in the name's own font, and is named by its
+// whole address.
 test('a drop with no name shows its slug at rest and is named by its address', () => {
   renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
   const link = within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' })
   expect(link.querySelector('[data-name]')).toHaveTextContent(/^lunch$/)
-  expect(link.querySelector('[data-name]')).toHaveClass('font-mono')
+  expect(link.querySelector('[data-name]')).not.toHaveClass('font-mono')
   expect(link.querySelector('[data-address]')).toHaveTextContent('lunch.drop.example.com')
   expect(link).not.toHaveAttribute('aria-describedby')
 })
@@ -322,19 +329,21 @@ test('an admin sees no unresolved count on a colleague\'s drop', () => {
   expect(screen.queryByText(/unresolved/)).not.toBeInTheDocument()
 })
 
-// The gear opens Settings, so it shows wherever the viewer's Settings tab does: the owner, an editor
-// and an admin, and nobody else.
-test('Settings shows in the menu for an editor and an admin on a colleague\'s drop, not for a viewer', async () => {
-  const cases: [Parameters<typeof DropCard>[0]['drop'], typeof me, boolean][] = [
-    [theirs('edited', { role: 'editor' }), me, true],
-    [theirs('moderated'), { ...me, admin: true }, true],
-    [theirs('viewed'), me, false],
+// Settings shows wherever the viewer's Settings tab does: the owner, an editor and an admin. Share…
+// and Delete… open Who can view and Delete this drop, which only the owner and an admin may change.
+test('Settings shows for an editor and an admin on a colleague\'s drop, Share and Delete only for the admin', async () => {
+  const cases: [Parameters<typeof DropCard>[0]['drop'], typeof me, boolean, boolean][] = [
+    [theirs('edited', { role: 'editor' }), me, true, false],
+    [theirs('moderated'), { ...me, admin: true }, true, true],
+    [theirs('viewed'), me, false, false],
   ]
-  for (const [d, who, shown] of cases) {
+  for (const [d, who, settings, administer] of cases) {
     const view = renderApp(<DropCard drop={d} me={who} page="home" onOpen={() => {}} />)
     await userEvent.click(screen.getByRole('button', { name: `Actions for ${d.slug}` }))
     await screen.findByRole('menuitem', { name: 'Copy address' })
-    expect(screen.queryByRole('menuitem', { name: 'Settings' }) !== null).toBe(shown)
+    expect(screen.queryByRole('menuitem', { name: 'Settings' }) !== null).toBe(settings)
+    expect(screen.queryByRole('menuitem', { name: 'Share…' }) !== null).toBe(administer)
+    expect(screen.queryByRole('menuitem', { name: 'Delete…' }) !== null).toBe(administer)
     view.unmount()
   }
 })
@@ -355,4 +364,21 @@ test('the reader\'s own draft on a colleague\'s drop shows its badge, and nothin
   view.unmount()
   renderApp(<DropCard drop={theirs('lunch', { currentDeploy: null })} me={me} page="home" onOpen={() => {}} />)
   expect(screen.queryByText('Not published')).not.toBeInTheDocument()
+})
+
+// Everything on the card that can be clicked takes the pointer, and the pills that open something
+// (a draft, days left) show a hover state so they read as buttons.
+test('the stat buttons take the pointer, and the clickable pills have a hover state', () => {
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
+  expect(screen.getByRole('button', { name: 'Like lunch, 3 likes' })).toHaveClass('cursor-pointer')
+  expect(screen.getByRole('button', { name: '2 comments on lunch' })).toHaveClass('cursor-pointer')
+  const days = screen.getByRole('button', { name: '5 days left' })
+  expect(days).toHaveClass('cursor-pointer', 'group/pill')
+  expect(days.firstElementChild).toHaveClass('group-hover/pill:shadow-e2')
+})
+
+// The bookmark is always on the card, beside like and comment, set or not.
+test('the bookmark is always shown on a card', () => {
+  renderApp(<DropCard drop={drop('plain')} me={me} page="mine" onOpen={() => {}} />)
+  expect(screen.getByRole('button', { name: 'Bookmark plain' })).not.toHaveClass('opacity-0')
 })

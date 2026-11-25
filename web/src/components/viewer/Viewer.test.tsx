@@ -490,7 +490,7 @@ test('the invite field suggests colleagues, waits for valid addresses, and adds 
   mount('/drops/lunch#settings')
   const d = await dialog()
   const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
-  const invite = within(d).getByRole('button', { name: 'Invite' })
+  const invite = within(d).getByRole('button', { name: 'Share' })
   expect(invite).toBeDisabled()
   await userEvent.type(field, 'ka')
   expect(within(d).getByRole('combobox', { name: 'Access for the people you invite' })).toHaveValue('viewer')
@@ -522,12 +522,12 @@ test('Escape with suggestions open closes them and keeps the viewer', async () =
   expect(field).toHaveValue('ka')
 })
 
-test('a comma turns an entry into a pill, a wrong one blocks Invite until its pill is removed', async () => {
+test('a comma turns an entry into a pill, a wrong one blocks Share until its pill is removed', async () => {
   server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other] })
   mount('/drops/lunch#settings')
   const d = await dialog()
   const field = await within(d).findByRole('combobox', { name: /Emails to invite/ })
-  const invite = within(d).getByRole('button', { name: 'Invite' })
+  const invite = within(d).getByRole('button', { name: 'Share' })
   await userEvent.type(field, 'ola@example.com, nope,')
   const pills = within(d).getByRole('list', { name: 'Addresses to invite' })
   expect(within(pills).getAllByRole('listitem').map((li) => li.textContent).filter(Boolean)).toEqual(['ola@example.com', 'nope'])
@@ -1093,4 +1093,15 @@ describe('the toolbar over the website', () => {
     expect(d).toHaveTextContent('Nothing is published yet.')
     expect(within(d).queryByRole('toolbar')).not.toBeInTheDocument()
   })
+})
+
+// #delete is the door Delete… in a drop's menu opens: Settings, at Delete this drop, the question
+// asked and the field for the name focused.
+test('#delete opens Settings with the delete confirmation asked and its field focused', async () => {
+  server()
+  mount('/drops/lunch#delete')
+  const d = await dialog()
+  const field = await within(d).findByRole('textbox', { name: 'Type lunch to confirm' })
+  expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
+  await waitFor(() => expect(field).toHaveFocus())
 })

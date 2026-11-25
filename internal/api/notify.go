@@ -61,7 +61,7 @@ func extends(r rune) bool {
 
 // recipients is who hears of kind on drop about c, which for a reply is the reply itself:
 //
-//   - comment: the owner and every editor added to the drop;
+//   - comment, change_request: the owner and every editor added to the drop;
 //   - reply: the thread's author, everyone who replied before, and the owner;
 //   - resolved, reopened: the comment's author;
 //   - mention: the people c tags, who are left out of the comment and reply lines for c so that
@@ -72,7 +72,7 @@ func extends(r rune) bool {
 func (h *handlers) recipients(ctx context.Context, tx store.Store, kind string, drop *store.Drop, c *store.Comment, actor string) ([]string, error) {
 	var ids []string
 	switch kind {
-	case store.NotifyComment:
+	case store.NotifyComment, store.NotifyChangeRequest:
 		ids = append(ids, drop.OwnerID)
 		grants, err := tx.Grants().ListByDrop(ctx, drop.ID)
 		if err != nil {
@@ -103,7 +103,7 @@ func (h *handlers) recipients(ctx context.Context, tx store.Store, kind string, 
 		ids = append(ids, c.UserID)
 	}
 	seen := map[string]bool{actor: true}
-	if kind == store.NotifyComment || kind == store.NotifyReply {
+	if kind == store.NotifyComment || kind == store.NotifyChangeRequest || kind == store.NotifyReply {
 		for _, id := range c.Mentions {
 			seen[id] = true
 		}

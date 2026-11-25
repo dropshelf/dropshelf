@@ -10,7 +10,7 @@ export type SortKey = 'updated' | 'name' | 'expires' | 'likes' | 'attention'
 export const SORTS: { key: SortKey; label: string }[] = [
   { key: 'updated', label: 'Recently updated' },
   { key: 'name', label: 'Name A-Z' },
-  { key: 'expires', label: 'Expiring soon' },
+  { key: 'expires', label: 'Expiry date' },
   { key: 'likes', label: 'Most liked' },
 ]
 

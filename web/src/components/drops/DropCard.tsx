@@ -13,7 +13,7 @@ import { cn } from '../ui/cn'
 import DropPicture from '../ui/DropPicture'
 import Avatar from '../ui/Avatar'
 import DropMenu from './DropMenu'
-import StateBadge from './StateBadge'
+import StateBadge, { StateButton } from './StateBadge'
 import { TimeBadge } from './TimeBadge'
 import { useCommentDot } from './commentDot'
 import type { CardState, OpenWhere } from './state'
@@ -106,7 +106,7 @@ export default function DropCard({
             // Both lines sit in one grid cell, so the card never changes height when they swap.
             className="card-link grid min-w-0 text-text no-underline outline-none after:absolute after:inset-0 after:rounded-[inherit] after:content-['']"
           >
-            <span data-name className={cn(SWAP, AT_REST, !drop.name && 'font-mono text-label')}>
+            <span data-name className={cn(SWAP, AT_REST)}>
               {drop.name ?? drop.slug}
             </span>
             <span id={`${id}-address`} data-address aria-hidden="true" className={cn(SWAP, ON_HOVER, 'self-center font-mono text-[12.5px] font-normal text-text-muted')}>
@@ -151,13 +151,9 @@ export default function DropCard({
         <div className="absolute top-2.5 right-12 left-2.5 flex flex-wrap items-start gap-1">
           {(mine || state) &&
             (outcome ? (
-              <button type="button" onClick={deploy.showOutcome} className="pointer-events-auto rounded-sm focus-ring">
-                <StateBadge drop={drop} state={state} media />
-              </button>
+              <StateButton drop={drop} state={state} media onClick={deploy.showOutcome} className="pointer-events-auto" />
             ) : state?.kind === 'waiting' ? (
-              <button type="button" onClick={() => onOpen('versions')} className="pointer-events-auto rounded-sm focus-ring">
-                <StateBadge drop={drop} state={state} media />
-              </button>
+              <StateButton drop={drop} state={state} media onClick={() => onOpen('versions')} className="pointer-events-auto" />
             ) : (
               <StateBadge drop={drop} state={state} media />
             ))}

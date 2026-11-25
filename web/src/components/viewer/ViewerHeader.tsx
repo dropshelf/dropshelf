@@ -57,7 +57,7 @@ export default function ViewerHeader({
   const time = mine ? timeBadge(drop) : null
   const status: { text: string; tone: 'neutral' | 'warning' | 'danger'; to: OpenWhere } | null =
     drop.currentDeploy === null && edit
-      ? { text: 'Not published', tone: 'warning', to: 'versions' }
+      ? { text: 'Not published', tone: 'neutral', to: 'versions' }
       : time
         ? { text: time.text, tone: time.tone, to: 'keep' }
         : null

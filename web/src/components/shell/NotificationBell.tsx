@@ -1,9 +1,9 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
-import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageCircle, RotateCcw } from 'lucide-react'
+import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageCircle, MessageSquareDiff, RotateCcw } from 'lucide-react'
 import { createElement, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
-import { useMarkNotificationsRead, useMe, useNotifications, useUnreadCount } from '../../api/queries'
+import { useMarkNotificationsRead, useMe, useNotifications, useUnreadChangeRequests, useUnreadCount } from '../../api/queries'
 import type { Notification } from '../../api/types'
 import { agoShort } from '../../lib/expiry'
 import { notificationUI } from '../../lib/extend'
@@ -33,6 +33,9 @@ function sentence(n: Notification): { who: string; rest: string; drop: string; a
       return { who: '', rest: 'A query on', drop, after: "was blocked: its source's access changed" }
     case 'comment':
       return { who, rest: many ? `left ${n.count} comments on` : 'commented on', drop }
+    // The design's words for a change request (dashboard prototype, Notifications).
+    case 'change_request':
+      return { who, rest: many ? `asked for ${n.count} changes on` : 'asked for a change on', drop }
     case 'reply':
       // "your comment" only when it is: the owner of a drop hears of replies in colleagues' threads too.
       if (n.threadIsMine) return { who, rest: many ? `left ${n.count} replies to your comment on` : 'replied to your comment on', drop }
@@ -46,7 +49,7 @@ function sentence(n: Notification): { who: string; rest: string; drop: string; a
   }
 }
 
-const icons: Record<string, typeof Database> = { comment: MessageCircle, reply: MessageCircle, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban }
+const icons: Record<string, typeof Database> = { comment: MessageCircle, change_request: MessageSquareDiff, reply: MessageCircle, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban }
 
 /**
  * whereTo is where a line opens: a comment's thread in the viewer; a decided or blocked query in the
@@ -81,12 +84,13 @@ function iconOf(n: Notification) {
 
 /**
  * toneOf is the colour of a line's kind badge (design-system.html, Status colours): green for done,
- * amber for something reopened or blocked, red for a denied query, grey for the rest.
+ * amber for a change request and for something reopened or blocked, red for a denied query, grey
+ * for the rest.
  */
 function toneOf(n: Notification) {
   if (n.kind === 'resolved' || (n.kind === 'query_decided' && !n.excerpt.startsWith('denied'))) return 'text-success'
   if (n.kind === 'query_decided') return 'text-danger'
-  if (n.kind === 'reopened' || n.kind === 'query_blocked') return 'text-warning'
+  if (n.kind === 'change_request' || n.kind === 'reopened' || n.kind === 'query_blocked') return 'text-warning'
   return 'text-text-muted'
 }
 
@@ -95,7 +99,8 @@ function toneOf(n: Notification) {
  * with a small badge for the kind on its lower right corner, which stays on the picture however tall
  * the line grows, or a tile for a line with no person (a blocked query); the sentence in muted grey
  * with the person and the drop in full; the quote under it behind a thin bar; the time at the right in
- * mono; and a teal dot at the bottom right while it is unread.
+ * mono; and a dot at the bottom right while it is unread: amber on a change request, which needs
+ * the reader, teal on everything else (the same two colours as the dot on a drop's comment count).
  */
 function Line({ n, onOpen }: { n: Notification; onOpen: () => void }) {
   const s = sentence(n)
@@ -132,7 +137,7 @@ function Line({ n, onOpen }: { n: Notification; onOpen: () => void }) {
         <span className="sr-only">, </span>
         {agoShort(new Date(n.createdAt))}
       </time>
-      {!n.read && <span aria-hidden="true" data-testid="unread-line" className="absolute right-3 bottom-3.5 size-[7px] rounded-full bg-accent" />}
+      {!n.read && <span aria-hidden="true" data-testid="unread-line" data-tone={n.kind === 'change_request' ? 'request' : 'unread'} className={cn('absolute right-3 bottom-3.5 size-[7px] rounded-full', n.kind === 'change_request' ? 'bg-warning' : 'bg-accent')} />}
     </Menu.Item>
   )
 }
@@ -158,8 +163,8 @@ const group = (label: string, first: boolean, lines: ReactNode) => (
 )
 
 /**
- * NotificationBell is the header's bell, first on the right and just before Connect agent: a teal dot
- * while anything is unread, and a panel when opened (design-system.html, Notifications). The panel's
+ * NotificationBell is the header's bell, first on the right and just before Connect agent: a dot
+ * while anything is unread, amber while a change request is among the unread and teal otherwise, and a panel when opened (design-system.html, Notifications). The panel's
  * head holds the title, a segmented filter, Unread or All, and Mark all as read as an icon. Lines lead with the person who acted. All splits
  * the list into New and Earlier. A click on a line marks it read and opens the drop's viewer at that
  * comment. The panel opens on Unread while anything is unread, else on All. The count comes from its
@@ -169,13 +174,14 @@ export default function NotificationBell() {
   const [open, setOpen] = useState(false)
   const [filter, setFilter] = useState<Filter>('unread')
   const unread = useUnreadCount().data ?? 0
+  const requests = useUnreadChangeRequests().data ?? 0
   const list = useNotifications(open)
   const mark = useMarkNotificationsRead()
   const navigate = useNavigate()
   const me = useMe()
   const items = list.data?.items ?? []
   const fresh = items.filter((n) => !n.read)
-  const label = unread > 0 ? `Notifications, ${unread} unread` : 'Notifications'
+  const label = unread > 0 ? `Notifications, ${unread} unread${requests > 0 ? `, ${requests === 1 ? '1 change request' : `${requests} change requests`}` : ''}` : 'Notifications'
   const shown = filter === 'unread' ? fresh : items
 
   const trigger = (
@@ -184,7 +190,9 @@ export default function NotificationBell() {
       className="relative grid size-8 shrink-0 place-items-center rounded-md text-text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring aria-expanded:bg-hover aria-expanded:text-text"
     >
       <Bell aria-hidden="true" className="size-4" />
-      {unread > 0 && <span data-testid="unread-dot" aria-hidden="true" className="absolute top-[7px] right-2 size-[7px] rounded-full bg-accent ring-2 ring-surface" />}
+      {unread > 0 && (
+        <span data-testid="unread-dot" data-tone={requests > 0 ? 'request' : 'unread'} aria-hidden="true" className={cn('absolute top-[7px] right-2 size-[7px] rounded-full ring-2 ring-surface', requests > 0 ? 'bg-warning' : 'bg-accent')} />
+      )}
     </Menu.Trigger>
   )
 

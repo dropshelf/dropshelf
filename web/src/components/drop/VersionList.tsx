@@ -35,10 +35,10 @@ function kindOf(v: Version): Kind {
 }
 // A previous version needs no word: being on the timeline below the published one says it.
 const word: Record<Kind, string> = { pub: 'Published', draft: 'Draft', fail: 'Failed', gone: 'Files removed', up: 'Uploading', prev: '' }
-const wordClass: Record<Kind, string> = { pub: 'text-accent-text', draft: 'text-warning', fail: 'text-danger', gone: 'text-text-muted', up: 'text-text-muted', prev: '' }
+const wordClass: Record<Kind, string> = { pub: 'text-accent-text', draft: 'text-text-muted', fail: 'text-danger', gone: 'text-text-muted', up: 'text-text-muted', prev: '' }
 const dotClass: Record<Kind, string> = {
   pub: 'bg-accent shadow-[0_0_0_4px_color-mix(in_srgb,var(--accent)_18%,transparent)]',
-  draft: 'border-2 border-dashed border-warning bg-surface',
+  draft: 'border-2 border-dashed border-text-muted bg-surface',
   fail: 'bg-danger',
   gone: 'border-2 border-dashed border-line-strong bg-surface',
   up: 'border-2 border-dashed border-faint bg-surface',

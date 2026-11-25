@@ -1,4 +1,4 @@
-import { Bookmark, Hourglass, House, Share2, User, type LucideIcon } from 'lucide-react'
+import { Bookmark, Hourglass, House, User, UserCheck, type LucideIcon } from 'lucide-react'
 
 export type PageKey = 'home' | 'mine' | 'expiring' | 'shared' | 'bookmarks'
 
@@ -13,7 +13,7 @@ export const PAGES: Record<PageKey, { path: string; title: string; icon: LucideI
   home: { path: '/', title: 'Home', icon: House },
   mine: { path: '/mine', title: 'My drops', icon: User },
   expiring: { path: '/expiring', title: 'Expiring soon', icon: Hourglass },
-  shared: { path: '/shared', title: 'Shared with me', icon: Share2 },
+  shared: { path: '/shared', title: 'Shared with me', icon: UserCheck },
   bookmarks: { path: '/bookmarks', title: 'Bookmarks', icon: Bookmark },
 }
 

@@ -108,11 +108,13 @@ type NotificationDropRepr struct {
 	Name *string `json:"name"`
 }
 
-// NotificationPageRepr is a page of notifications with the caller's whole unread count beside it.
+// NotificationPageRepr is a page of notifications with the caller's whole unread count beside it,
+// and the change requests among those, which turn the bell's dot amber.
 type NotificationPageRepr struct {
-	Items      []NotificationRepr `json:"items"`
-	NextCursor string             `json:"nextCursor,omitempty"`
-	Unread     int                `json:"unread"`
+	Items                []NotificationRepr `json:"items"`
+	NextCursor           string             `json:"nextCursor,omitempty"`
+	Unread               int                `json:"unread"`
+	UnreadChangeRequests int                `json:"unreadChangeRequests"`
 }
 
 type MeLimitsRepr struct {

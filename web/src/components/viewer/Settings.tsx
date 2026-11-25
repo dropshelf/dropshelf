@@ -14,7 +14,22 @@ import DeleteSection from './DeleteSection'
  * they are typed; Stays online and Who can view act at once (the API has one call per setting), so
  * there is no Save bar for the panel. Then Data, and Delete this drop last.
  */
-export default function Settings({ drop, me, instance, onDeleted, onRenamed }: { drop: Drop; me: User; instance: Instance; onDeleted: () => void; onRenamed: (slug: string) => void }) {
+export default function Settings({
+  drop,
+  me,
+  instance,
+  onDeleted,
+  onRenamed,
+  askDelete = false,
+}: {
+  drop: Drop
+  me: User
+  instance: Instance
+  onDeleted: () => void
+  onRenamed: (slug: string) => void
+  /** askDelete says the reader arrived from Delete… (#delete), which opens the confirmation. */
+  askDelete?: boolean
+}) {
   const administer = canAdminister(drop, me)
   return (
     <div className="grid px-4 pt-2 pb-4">
@@ -41,8 +56,8 @@ export default function Settings({ drop, me, instance, onDeleted, onRenamed }: {
       </section>
       <DataSection drop={drop} instance={instance} className={section} />
       {administer && (
-        <div className={section}>
-          <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} />
+        <div data-section="delete" className={section}>
+          <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} asked={askDelete} />
         </div>
       )}
     </div>

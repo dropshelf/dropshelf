@@ -178,26 +178,29 @@ test('the row puts an amber dot on the comment count while change requests are o
 })
 
 // Row actions are one menu at the row's end, shown on hover or focus: Settings is in it for an
-// editor and an admin on a colleague's drop, and not for a viewer.
-test('the row menu offers Settings to an editor and an admin on a colleague\'s drop, not to a viewer', async () => {
+// editor and an admin on a colleague's drop, not for a viewer; Delete… only for the admin.
+test('the row menu offers Settings to an editor and an admin on a colleague\'s drop, and Delete to the admin', async () => {
   const edited = theirs('edited', { role: 'editor' })
   const viewed = theirs('viewed')
-  const settingsIn = async (slug: string) => {
+  const itemsIn = async (slug: string) => {
     await userEvent.click(screen.getByRole('button', { name: `Actions for ${slug}` }))
     await screen.findByRole('menuitem', { name: 'Copy address' })
-    const has = screen.queryByRole('menuitem', { name: 'Settings' }) !== null
+    const has = [screen.queryByRole('menuitem', { name: 'Settings' }) !== null, screen.queryByRole('menuitem', { name: 'Delete…' }) !== null]
     await userEvent.keyboard('{Escape}')
     return has
   }
   const first = mount({ drops: [edited, viewed], page: 'home' })
   expect(screen.getByRole('button', { name: 'Actions for edited' }).parentElement).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'group-focus-within/row:opacity-100')
-  expect(await settingsIn('edited')).toBe(true)
-  expect(await settingsIn('viewed')).toBe(false)
+  expect(await itemsIn('edited')).toEqual([true, false])
+  expect(await itemsIn('viewed')).toEqual([false, false])
   first.unmount()
   const { onOpen } = mount({ drops: [viewed], page: 'home', me: { ...me, admin: true } })
   await userEvent.click(screen.getByRole('button', { name: 'Actions for viewed' }))
   await userEvent.click(await screen.findByRole('menuitem', { name: 'Settings' }))
   expect(onOpen).toHaveBeenCalledWith('viewed', 'settings')
+  await userEvent.click(screen.getByRole('button', { name: 'Actions for viewed' }))
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete…' }))
+  expect(onOpen).toHaveBeenCalledWith('viewed', 'delete')
 })
 
 // As on the card, a count shows only above zero; the button's name still says it.
@@ -205,4 +208,20 @@ test('a row shows like and comment counts only above zero', () => {
   mount({ drops: [drop('quiet')] })
   const like = within(screen.getByRole('row', { name: /quiet/ })).getByRole('button', { name: 'Like quiet, 0 likes' })
   expect(like).not.toHaveTextContent('0')
+})
+
+// The bookmark sits next to like and comment in the Activity column, always shown, as on the card.
+test('a row has the bookmark beside like and comment, always shown', () => {
+  mount({ drops: [drop('quiet')] })
+  const row = screen.getByRole('row', { name: /quiet/ })
+  const mark = within(row).getByRole('button', { name: 'Bookmark quiet' })
+  expect(mark).not.toHaveClass('opacity-0')
+  expect(mark.closest('td')).toBe(within(row).getByRole('button', { name: 'Like quiet, 0 likes' }).closest('td'))
+})
+
+// The name takes 40% of the list, as in the design's table, so the other columns stay near it.
+test('the name column takes 40% of the list', () => {
+  mount({ drops: [drop('quiet')] })
+  const link = within(screen.getByRole('row', { name: /quiet/ })).getByRole('link', { name: 'quiet.drop.example.com' })
+  expect(link.closest('td')).toHaveClass('w-[40%]')
 })

@@ -16,7 +16,7 @@ export const RadioGroup = DM.RadioGroup
 export const Sub = DM.Sub
 
 const item =
-  'relative flex h-8 w-full cursor-default items-center gap-2.5 rounded-sm px-2 text-label text-text outline-none select-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:text-faint [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:text-text-muted'
+  'relative flex h-8 w-full cursor-pointer items-center gap-2.5 rounded-sm px-2 text-label text-text outline-none select-none data-[highlighted]:bg-hover data-[disabled]:pointer-events-none data-[disabled]:text-faint [&_svg]:size-[15px] [&_svg]:shrink-0 [&_svg]:text-text-muted'
 
 export function Content({ className = '', ...rest }: ComponentProps<typeof DM.Content>) {
   return (
