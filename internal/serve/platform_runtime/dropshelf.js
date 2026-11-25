@@ -358,6 +358,42 @@ Collection.prototype.subscribe = function (opts = {}) {
   }
 }
 
+// rank and compareValues are the server's order over JSON values (internal/docfilter): null or
+// missing, then booleans, numbers, strings by code point, arrays and objects.
+function rank(v) {
+  if (v === null || v === undefined) return 0
+  if (typeof v === 'boolean') return 1
+  if (typeof v === 'number') return 2
+  if (typeof v === 'string') return 3
+  return Array.isArray(v) ? 4 : 5
+}
+function compareText(a, b) {
+  const x = [...a], y = [...b]
+  for (let i = 0; i < x.length && i < y.length; i++) {
+    if (x[i] !== y[i]) return x[i].codePointAt(0) - y[i].codePointAt(0)
+  }
+  return x.length - y.length
+}
+function compareValues(a, b) {
+  const r = rank(a) - rank(b)
+  if (r !== 0 || rank(a) === 0) return r
+  if (typeof a === 'string') return compareText(a, b)
+  if (typeof a === 'object') return compareText(JSON.stringify(a), JSON.stringify(b))
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
+// ordered sorts documents as list does: by the field, then by id, both in the direction asked for.
+// The two timestamps compare as times, since their text can differ in its fraction's length.
+function ordered(docs, orderBy = 'createdAt', order = 'asc') {
+  const time = orderBy === 'createdAt' || orderBy === 'updatedAt'
+  const dir = order === 'desc' ? -1 : 1
+  return docs.sort((a, b) => {
+    let c = time ? Date.parse(a[orderBy]) - Date.parse(b[orderBy]) : 0
+    if (!c) c = compareValues(a[orderBy], b[orderBy])
+    return dir * (c || compareText(a.id, b.id))
+  })
+}
+
 /**
  * sync keeps a collection converged (design section 8.5). Open the stream, buffer until ready, list
  * every page, apply the buffer by rev, then apply live events; on a reset, or when a reset lands
@@ -377,7 +413,9 @@ Collection.prototype.sync = function (opts) {
     const have = items.get(ev.doc.id)
     if (!have || have.rev < ev.doc.rev) items.set(ev.doc.id, ev.doc)
   }
-  const emit = () => opts.onChange([...items.values()])
+  // A document that arrives after the first list takes its place in the order asked for: the Map
+  // alone would put it last, whatever orderBy said.
+  const emit = () => opts.onChange(ordered([...items.values()], opts.orderBy, opts.order))
   const restart = () => {
     if (stopped) return
     stop?.()

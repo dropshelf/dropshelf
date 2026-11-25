@@ -105,6 +105,29 @@ describe('sync', () => {
     stop()
     expect(src.closed).toBe(true)
   })
+  test('a document that arrives later takes its place in the order asked for', async () => {
+    const at = (id: string, rev: number, createdAt: string, score?: number) => ({ ...doc(id, rev), createdAt, score })
+    respond((url) => url.startsWith('/_dropshelf/db/photos?') ? json({ items: [at('b', 2, '2026-11-24T10:00:02Z', 5), at('a', 1, '2026-11-24T10:00:01Z', 9)], next: null }) : undefined)
+    const seen: string[][] = []
+    stops.push(dropshelf.db.collection('photos').sync({ orderBy: 'createdAt', order: 'desc', onChange: (items) => seen.push(items.map((d) => d.id)) }))
+    FakeSource.instances[0].emit('ready', {})
+    await flush()
+    expect(seen.at(-1)).toEqual(['b', 'a'])
+    // The newest comes first, as the first list had it, and a fraction of a second still counts.
+    FakeSource.instances[0].emit('change', at('c', 3, '2026-11-24T10:00:02.5Z', 7), '3')
+    expect(seen.at(-1)).toEqual(['c', 'b', 'a'])
+
+    // By a field of the document, with a missing value before every number, and ties by id.
+    respond((url) => url.startsWith('/_dropshelf/db/scores?') ? json({ items: [at('y', 4, 't', 5), at('x', 5, 't', 9)], next: null }) : undefined)
+    const byScore: string[][] = []
+    stops.push(dropshelf.db.collection('scores').sync({ orderBy: 'score', onChange: (items) => byScore.push(items.map((d) => d.id)) }))
+    FakeSource.instances[1].emit('ready', {})
+    await flush()
+    FakeSource.instances[1].emit('change', at('w', 6, 't', 5), '6')
+    FakeSource.instances[1].emit('change', at('z', 7, 't'), '7')
+    expect(byScore.at(-1)).toEqual(['z', 'w', 'y', 'x'])
+  })
+
   test('a reset during the list discards it and starts over with jitter', async () => {
     let n = 0
     respond((url) => { if (url.startsWith('/_dropshelf/db/votes?')) { n++; return json({ items: [doc('a', n)], next: null }) } })

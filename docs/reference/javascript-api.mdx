@@ -173,7 +173,7 @@ every document after each change.
 | Option | Type | Description |
 | --- | --- | --- |
 | `where` | array | Conditions, as for `list`. |
-| `orderBy` | string | The order of the first listing. |
+| `orderBy` | string | The field that orders the documents `onChange` receives, as for `list`. A document that arrives later takes its place in that order. |
 | `order` | string | `asc` or `desc`. |
 | `onChange` | `(items) => void` | Required. The current documents. |
 | `onError` | `(err) => void` | An error. Syncing stops after an `unauthenticated` or `refused` error. |
