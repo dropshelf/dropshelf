@@ -163,6 +163,8 @@ func TestGetTypeGuide(t *testing.T) {
 	require.Equal(t, "dropshelf://types/site/guide", guide.URI)
 	require.Contains(t, guide.Text, "# Sites")
 	require.Contains(t, guide.Text, "Back up before a risky publish")
+	require.Contains(t, guide.Text, "`write_drop_files`", "the guide a tool answers gives its steps in tools")
+	require.NotContains(t, guide.Text, "dropshelf push", "and names no command")
 	res = call(t, alice, "get_type_guide", map[string]any{"type": "deck"})
 	require.True(t, res.IsError)
 }

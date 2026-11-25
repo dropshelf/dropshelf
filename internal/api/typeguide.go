@@ -28,8 +28,20 @@ var typeGuides = []TypeRepr{
 func TypeGuides() []TypeRepr { return append([]TypeRepr(nil), typeGuides...) }
 
 // TypeGuide renders a type's guide for this instance: its marked paragraph becomes the instance's
-// own limits and kept history. An unknown type is an error.
+// own limits and kept history. An unknown type is an error. This is the guide for work with the
+// CLI or the HTTP API, the one the route serves.
 func TypeGuide(typ string, inst InstanceRepr) ([]byte, error) {
+	return typeGuide(typ, ".md", inst)
+}
+
+// TypeGuideMCP is the same type's guide for work with the MCP tools: the same rules, with every
+// step in tools. A guide is mostly steps, so each reader has a file of its own
+// (TestEachReadersGuideSpeaksItsOwnWay).
+func TypeGuideMCP(typ string, inst InstanceRepr) ([]byte, error) {
+	return typeGuide(typ, ".mcp.md", inst)
+}
+
+func typeGuide(typ, ext string, inst InstanceRepr) ([]byte, error) {
 	known := false
 	for _, t := range typeGuides {
 		known = known || t.Type == typ
@@ -37,7 +49,7 @@ func TypeGuide(typ string, inst InstanceRepr) ([]byte, error) {
 	if !known {
 		return nil, fmt.Errorf("api: no guide for type %q", typ)
 	}
-	b, err := docsFS.ReadFile("docs/types/" + typ + ".md")
+	b, err := docsFS.ReadFile("docs/types/" + typ + ext)
 	if err != nil {
 		return nil, err
 	}

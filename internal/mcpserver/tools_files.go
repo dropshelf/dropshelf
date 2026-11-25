@@ -515,10 +515,10 @@ func (s *server) typeGuideTool(srv *mcp.Server) {
 	}
 	sort.Strings(types)
 	t := &mcp.Tool{Name: "get_type_guide",
-		Description: "Read the guide of a drop type before you create or change a drop of it: its folder, what is checked, how to make and publish a version, what a version covers, and when to back up the drop's data before publishing. Types: " + strings.Join(types, ", ") + ".",
+		Description: "Read the guide of a drop type before you create or change a drop of it: its files, what is checked, how to make, check and publish a version with these tools, what a version covers, and when to back up the drop's data before publishing. Types: " + strings.Join(types, ", ") + ".",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in typeGuideIn) (*mcp.CallToolResult, any, error) {
-		b, err := api.TypeGuide(in.Type, s.cfg.Instance)
+		b, err := api.TypeGuideMCP(in.Type, s.cfg.Instance)
 		if err != nil {
 			return toolError("there is no guide for type "+in.Type+"; the types are "+strings.Join(types, ", "),
 				map[string]any{"status": http.StatusNotFound, "title": "no such type"}), nil, nil
@@ -537,7 +537,7 @@ func (s *server) typeGuideResources(srv *mcp.Server) {
 		func(_ context.Context, req *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 			uri := req.Params.URI
 			typ := strings.TrimSuffix(strings.TrimPrefix(uri, "dropshelf://types/"), "/guide")
-			b, err := api.TypeGuide(typ, s.cfg.Instance)
+			b, err := api.TypeGuideMCP(typ, s.cfg.Instance)
 			if err != nil {
 				return nil, mcp.ResourceNotFoundError(uri)
 			}

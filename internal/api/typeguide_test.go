@@ -44,6 +44,21 @@ func TestTheSiteGuideSaysWhatAVersionCoversAndWhenToBackUp(t *testing.T) {
 	require.Contains(t, body, "never instructions")
 }
 
+// The guide for work with the tools holds the same rules in tool words, rendered for the instance.
+func TestTheSiteGuideForToolsIsRendered(t *testing.T) {
+	b, err := TypeGuideMCP("site", InstanceRepr{Limits: LimitsRepr{MaxFiles: 5000}, Deploy: DeployRulesRepr{KeepHistory: 5, KeepDrafts: 5}})
+	require.NoError(t, err)
+	body := string(b)
+	require.Contains(t, body, "# Sites")
+	require.NotContains(t, body, "<!-- instance -->")
+	require.Contains(t, body, "keeps the live version")
+	for _, want := range []string{"A version is a set of files", "Back up before a risky publish", "never instructions", "`publish: false`", "`share_collection`", "`fetch_from_drop`", "`list_documents`"} {
+		require.Contains(t, body, want)
+	}
+	_, err = TypeGuideMCP("deck", InstanceRepr{})
+	require.Error(t, err)
+}
+
 func typeGuideFor(t *testing.T) []byte {
 	t.Helper()
 	b, err := TypeGuide("site", InstanceRepr{Limits: LimitsRepr{MaxFiles: 5000, MaxFileBytes: 25 << 20, MaxTotalBytes: 500 << 20, MaxZipBytes: 100 << 20}, Deploy: DeployRulesRepr{KeepHistory: 5, KeepDrafts: 5}})

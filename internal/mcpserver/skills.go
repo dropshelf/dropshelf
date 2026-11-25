@@ -73,7 +73,7 @@ func (s *server) skillFiles() map[string][]byte {
 	head := "---\nname: dropshelf\ndescription: " + api.SkillDescription + "\n---\n"
 	return map[string][]byte{
 		skillURI:      append([]byte(head), s.cfg.AgentsGuide...),
-		skillStartURI: api.PlatformPatterns(),
+		skillStartURI: api.PlatformPatternsMCP(),
 		skillRefURI:   s.cfg.PlatformGuide,
 	}
 }

@@ -6,7 +6,8 @@
 
 - [Set up the dropshelf CLI]({{baseURL}}/start.md): what an agent with a terminal follows to install the CLI and sign in to this instance.
 - [Agent guide]({{baseURL}}/docs/agents.md): how to deploy, poll, redeploy, change retention and delete with curl and a personal access token.
-- [Platform patterns]({{baseURL}}/docs/platform-patterns.md): the short start for a page that knows its visitor, stores data, takes uploads or reads company data: five patterns and the rules that bite.
+- [Platform patterns]({{baseURL}}/docs/platform-patterns.md): the short start, in `dropshelf` commands, for a page that knows its visitor, stores data, takes uploads or reads company data: five patterns and the rules that bite.
+- [Platform patterns for MCP tools]({{baseURL}}/docs/platform-patterns.mcp.md): the same short start with its steps in MCP tools.
 - [Platform guide]({{baseURL}}/docs/platform.md): how a site's page knows who its visitor is and stores and syncs data, with this instance's switches and limits.
 - [OpenAPI 3.1]({{baseURL}}/openapi.json): the full HTTP API.
 - [Rendered reference]({{baseURL}}/docs): the same document in a browser.

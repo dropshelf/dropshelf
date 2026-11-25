@@ -1219,7 +1219,7 @@
     },
     {
       "name": "get_type_guide",
-      "description": "Read the guide of a drop type before you create or change a drop of it: its folder, what is checked, how to make and publish a version, what a version covers, and when to back up the drop's data before publishing. Types: site.",
+      "description": "Read the guide of a drop type before you create or change a drop of it: its files, what is checked, how to make, check and publish a version with these tools, what a version covers, and when to back up the drop's data before publishing. Types: site.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {

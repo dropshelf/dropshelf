@@ -178,18 +178,6 @@ func (s *server) platformGuideTool(srv *mcp.Server) {
 		headings[i] = sec.heading
 	}
 	names := strings.Join(headings, "; ")
-	// Only tools this instance serves are named, as in the instructions.
-	commandTools := "create_upload (whose upload is a draft, also for a new drop) for push --draft"
-	if s.cfg.Drops != nil {
-		commandTools += ", fetch_from_drop for fetch"
-	}
-	if s.cfg.Instance.Platform.DB.Enabled {
-		commandTools += ", share_collection for db share, list_documents for db export"
-	}
-	if s.cfg.Instance.Platform.Connectors.Enabled {
-		commandTools += ", list_sources and describe_source for sources"
-	}
-	commandTools += "."
 	t := &mcp.Tool{Name: "get_platform_guide", Description: "How a drop's page on this instance knows who its visitor is, stores and syncs documents, takes uploads and reads company data. Call it before building a drop that uses /_dropshelf/ APIs. With no argument it answers the short start: this instance's switches and limits, five patterns with code and the rules that bite, which is enough for most pages. section answers one section of the full reference, and section all the whole of it, the dropshelf://docs/platform resource.",
 		Annotations: readOnly}
 	mcp.AddTool(srv, t, func(_ context.Context, _ *mcp.CallToolRequest, in platformGuideIn) (*mcp.CallToolResult, any, error) {
@@ -199,14 +187,13 @@ func (s *server) platformGuideTool(srv *mcp.Server) {
 		case "":
 			// The pointer comes first for a host that drops embedded resources, so the model still
 			// learns where the text is. Claude Code passes the resource's text on, which is checked live.
-			text := "The short start of the platform guide follows as the resource " + skillStartURI + ". If it is not shown, GET " + base + "/docs/platform-patterns.md."
+			text := "The short start of the platform guide follows as the resource " + skillStartURI + ". If it is not shown, GET " + base + "/docs/platform-patterns.mcp.md."
 			if para := instanceParagraph(start); para != "" {
 				text += " " + para
 			}
-			text += " Where it names a dropshelf command, the tool is: " + commandTools +
-				" For more than the patterns, call get_platform_guide again with section set to one of: " + names + "; or all for the whole reference."
+			text += " For more than the patterns, call get_platform_guide again with section set to one of: " + names + "; or all for the whole reference."
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text},
-				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: skillStartURI, MIMEType: "text/markdown", Text: string(api.PlatformPatterns())}}}}, nil, nil
+				&mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: skillStartURI, MIMEType: "text/markdown", Text: string(api.PlatformPatternsMCP())}}}}, nil, nil
 		case "all", "full":
 			pointer := &mcp.TextContent{Text: "The whole platform guide follows as the resource " + platformGuideURI + ". If it is not shown, read that resource, or GET " + base + "/docs/platform.md."}
 			return &mcp.CallToolResult{Content: []mcp.Content{pointer, &mcp.EmbeddedResource{Resource: s.platformGuide()}}}, nil, nil
@@ -230,11 +217,8 @@ func (s *server) platformGuideTool(srv *mcp.Server) {
 			return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: problem + ". The sections are: " + names + ". Give one, or all for the whole guide."}}}, nil, nil
 		}
 		// Plain text, since a section is no resource of its own. The instance's switches and limits
-		// go with every section, because they are what the section's calls answer to.
-		text := found[0].text
-		if para := instanceParagraph(start); para != "" {
-			text = para + "\n\n" + text
-		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil, nil
+		// travel with the short start only: every agent of MCP loop run three read it first, and then
+		// paid for the same paragraph again in each of its section calls.
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: found[0].text}}}, nil, nil
 	})
 }

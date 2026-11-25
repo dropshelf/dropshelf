@@ -1,15 +1,13 @@
 # Platform patterns
 
-A drop is static files, and its page can still know its visitor, store and sync documents, and take
-uploads, and read the company's data, through one module every drop serves. This is the short
-start: five patterns and the rules that bite. The platform guide is the full reference, with this
-instance's limits, paging, a query's parameter types and changing the shape of stored documents.
-Read it when a page needs more than this:
-`dropshelf guide platform` with the CLI, `references/platform.md` in the dropshelf skill, or
-`/docs/platform.md` on the instance.
+A drop is static files. Its page can still know its visitor, store and sync documents, take uploads
+and read the company's data, through one module every drop serves. This is the short start for work
+with the dropshelf tools: five patterns and the rules that bite.
 
-Storing documents and taking uploads are switched on per instance. The platform guide's first
-paragraph says what this one has on; where one is off, its calls answer 404.
+`get_platform_guide` with `section` is the full reference, one section at a time. The text in front
+of this one says what this instance has switched on and its limits: where the database or uploads
+are off, their calls answer 404. Read a section for paging, a query's parameter types and changing
+the shape of stored documents.
 
 ```js
 import dropshelf from '/_dropshelf/dropshelf.js';
@@ -31,21 +29,34 @@ votes.sync({ onChange: async (docs) => {
 }, onError: (err) => showError(err) });
 ```
 
-`sync` calls `onChange` once when the first list has loaded, with an empty array when there is
-nothing, and again after every change, in every open tab. It returns a function that stops it. A
-member's picture is `avatarUrl ?? picture`: `avatarUrl` is `null` when they uploaded none. This
-collection needs no sharing.
+A stored document is your fields beside the ones the server sets:
+
+```json
+{ "id": "01J8...", "rev": 412, "place": "Pho House",
+  "createdBy": "01J7...", "updatedBy": "01J7...",
+  "createdAt": "2026-11-24T19:59:03.120Z", "updatedAt": "2026-11-24T19:59:03.120Z" }
+```
+
+- `rev` grows with every write on the instance, so a first document can carry a high one.
+- `sync` calls `onChange` when the first list has loaded, with an empty array when there is nothing,
+  and again after every change, in every open tab. It returns a function that stops it.
+- `sync` hands over the documents in the order you ask for with `orderBy` and `order`, oldest first
+  when you ask for none.
+- A member's picture is `avatarUrl ?? picture`. `avatarUrl` is `null` when they uploaded none.
+- This collection needs no sharing.
 
 ## A list everyone edits
 
-A checklist, a board: any visitor changes any document. By default only a document's creator, and
-the drop's owner, editors and admins, may change it, so share the collection first. A page cannot.
+A checklist, a board: any visitor changes any document. By default only a document's creator and the
+drop's owner, editors and admins may change it, so share the collection before anyone opens the
+page. A page cannot share it. A new drop would go live at once, so it starts as a draft:
 
-```bash
-dropshelf push --draft --type site --slug release-checklist --note "First version"   # a first push would go live at once
-dropshelf db share items
-dropshelf publish
-```
+1. `write_drop_files` with `publish: false` makes the drop and a draft.
+2. `share_collection` with the collection's name shares it.
+3. `fetch_from_drop` with `version` reads the draft's preview, to check it.
+4. `publish_version` puts the draft live.
+
+A drop that is already live needs only `share_collection`.
 
 ```js
 const items = dropshelf.db.collection('items');
@@ -55,9 +66,9 @@ await items.delete(id);
 items.sync({ onChange: render, onError: showError });
 ```
 
-Show the edit controls to every visitor. `updatedBy` says who changed a document last; store who
-ticked it yourself if the page shows that. A document under a member's own id stays that member's
-even in a shared collection, so give a shared list's documents ids of their own.
+Show the edit controls to every visitor. `updatedBy` says who changed a document last. A document
+under a member's own id stays that member's even in a shared collection, so give a shared list's
+documents ids of their own.
 
 ## A photo with its document
 
@@ -84,14 +95,15 @@ await dropshelf.assets.delete(doc.asset);
 deleteButton.hidden = !(doc.createdBy === me.id || me.canEdit);
 ```
 
-`me.canEdit` is true for the drop's owner, an editor and an admin, the people who may change what
-others stored. It is a hint for what to show: the drop's host decides every change when it is made.
+`me.canEdit` is true for the drop's owner, an editor and an admin, who may change what others
+stored. It is a hint for what to show: the drop's host decides every change when it is made.
 
 ## Live company data
 
 A dashboard, a report, a tracker: the page reads a database or an MCP server an admin connected,
-through a query declared in the folder and called by its name. `dropshelf sources` lists what this
-instance has, and `dropshelf sources show <source> <tool | table>` prints an entry to start from.
+through a query declared in the drop's files and called by its name. `list_sources` lists what this
+instance has, `describe_source` shows a source's tables or tools, and `run_query` tries a query
+before you write it down.
 
 ```yaml
 # _dropshelf/queries.yaml
@@ -118,28 +130,33 @@ show(issues.result);                 // what the tool returned
 updated.textContent = new Date(res.fetchedAt).toLocaleString();
 ```
 
-Answers are cached (`fetchedAt` says when they were read), so re-run on a timer when the page must
-stay current. A query on a database runs under the publisher's grant, so everyone who can open the
-drop sees its answer; a query on an MCP server runs with each visitor's own connection. Never copy
-the data into the page instead: it goes stale, and shows every visitor what only you may see.
-`dropshelf fetch '/_dropshelf/connect/warehouse/daily_signups?from=2026-11-01'` runs a deployed
-query as the page does.
+- Answers are cached, and `fetchedAt` says when they were read. Run the query again on a timer when
+  the page must stay current.
+- A query on a database runs under the publisher's grant, so everyone who can open the drop sees its
+  answer. A query on an MCP server runs with each visitor's own connection.
+- Never copy the data into the page instead: it goes stale, and shows every visitor what only you
+  may see.
+- `fetch_from_drop` with the path `/_dropshelf/connect/warehouse/daily_signups?from=2026-11-01`
+  runs a deployed query as the page does.
 
 ## The rules that bite
 
 - Only a document's creator, the drop's owner, an editor or an admin may change or delete it, unless
   its collection is shared. A document under a member's own id stays theirs even then.
-- A draft's preview reads and writes the drop's live data. Mark test entries, remove them, and say
-  what you added or deleted.
-- Before a version that changes the shape of stored documents, back the data up outside the site's
-  folder: `dropshelf db export --all -o ../backup/`.
-- Put names and every stored value into the page with `textContent`, never `innerHTML`.
-- Store an asset's id in a document, never its URL: any member can write any string there.
 - One document per member holds only if the page counts it that way: tally the documents whose `id`
   equals their `createdBy`.
-- A write from the CLI (`dropshelf db put`, `import`, `rm`, `wipe`) reaches open pages as a reset,
-  where a page's own write arrives at once: `sync` lists again after a pause of up to 10 seconds,
-  and a page that uses `subscribe` lists again in `onReset`.
+- Put names and every stored value into the page with `textContent`, never `innerHTML`.
+- Store an asset's id in a document, never its URL: any member can write any string there.
+- A failed call throws an error with `status` (the HTTP status), `title` and `detail`. Show
+  `detail`.
+- A draft's preview reads and writes the drop's live data. Mark test entries, remove them, and say
+  what you added or deleted.
+- Before a version that changes the shape of stored documents, keep the data: page through each
+  collection with `list_documents`.
+- A write with `import_collection`, `delete_documents` or `wipe_collection` reaches open pages as a
+  reset: `sync` lists again after a pause of up to 10 seconds, and a page that uses `subscribe`
+  lists again in `onReset`. A page's own write, and one sent with `fetch_from_drop`, arrives at
+  once.
 
 ## The calls
 
@@ -151,5 +168,7 @@ query as the page does.
 - `dropshelf.assets`: `upload(file, { name, onProgress })`, `list(params)`, `delete(id)`, `url(id)`.
 - A source, `dropshelf.connect(source)`: `run(name, params)`, whose answer has `objects()`.
 
-To check a page's calls without a browser, `dropshelf fetch /_dropshelf/me` and
-`dropshelf fetch /_dropshelf/db/<collection>` send the same requests as the signed-in member.
+To check a page's calls without a browser, `fetch_from_drop` with the path `/_dropshelf/me` or
+`/_dropshelf/db/<collection>` sends the same request as you, and with `version` to a draft's
+preview. `get_platform_guide` with section `routes` lists the request behind every call. Nothing
+runs the page's script, so say what you could not test.

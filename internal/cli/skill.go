@@ -10,8 +10,9 @@ var skillMD []byte
 
 // skillPatterns is the skill's one reference, the platform patterns: the short start for a page that
 // knows its visitor, stores data or takes uploads. An agent opens it when the task needs it, where
-// SKILL.md is read for every task. It is the same text the instance serves at
-// /docs/platform-patterns.md and the dropshelf skill carries; a test holds the three together.
+// SKILL.md is read for every task. It is the text in commands, the same one the instance
+// serves at /docs/platform-patterns.md; a test holds the two together. The dropshelf skill carries
+// the one in MCP tools.
 //
 //go:embed skill/dropshelf-cli/references/platform-patterns.md
 var skillPatterns []byte

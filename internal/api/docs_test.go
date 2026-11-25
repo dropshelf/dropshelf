@@ -238,24 +238,63 @@ func TestThePlatformGuideIsRenderedForTheInstance(t *testing.T) {
 	require.Contains(t, got, "## Read company data")
 }
 
-// The platform patterns are one text with three copies: the one this binary serves, the one in the
-// repository's dropshelf skill, and the one the CLI's skill carries (design 2026-11-20 part 3).
-func TestPlatformPatternsAreOneText(t *testing.T) {
-	served, err := os.ReadFile("docs/platform-patterns.md")
-	require.NoError(t, err)
-	require.Equal(t, served, PlatformPatterns())
-	for _, twin := range []string{"../../skills/dropshelf/references/platform-patterns.md", "../cli/skill/dropshelf-cli/references/platform-patterns.md"} {
-		b, err := os.ReadFile(twin)
+// The platform patterns are two texts, one per reader, each with one copy: the CLI's skill carries
+// the one in commands, and the repository's dropshelf skill, which the MCP server serves, the one in
+// tools (design 2026-11-20 part 3).
+func TestEachPlatformPatternsHasOneCopy(t *testing.T) {
+	for file, c := range map[string]struct {
+		embedded []byte
+		twin     string
+	}{
+		"docs/platform-patterns.md":     {PlatformPatterns(), "../cli/skill/dropshelf-cli/references/platform-patterns.md"},
+		"docs/platform-patterns.mcp.md": {PlatformPatternsMCP(), "../../skills/dropshelf/references/platform-patterns.md"},
+	} {
+		served, err := os.ReadFile(file)
 		require.NoError(t, err)
-		require.Equal(t, string(served), string(b), twin)
+		require.Equal(t, string(served), string(c.embedded), file)
+		b, err := os.ReadFile(c.twin)
+		require.NoError(t, err)
+		require.Equal(t, string(served), string(b), c.twin)
 	}
+}
+
+// A text that is mostly steps has a file per reader, and each speaks only its reader's way: an agent
+// with tools and no shell was handed `dropshelf push --draft` and had to translate (MCP loop run
+// three). Apart from those steps the two short starts are one text: the same patterns and page code.
+func TestEachReadersGuideSpeaksItsOwnWay(t *testing.T) {
+	command := regexp.MustCompile("`dropshelf (push|pull|publish|db|assets|fetch|sources|guide|link|status|comments|share|skills|connections)\\b")
+	tool := regexp.MustCompile("`(write_drop_files|create_upload|publish_version|share_collection|fetch_from_drop|list_documents|import_collection|delete_documents|wipe_collection|list_sources|describe_source|run_query|get_platform_guide|read_drop_files|list_drop_files)`")
+	mcpGuide, err := TypeGuideMCP("site", InstanceRepr{})
+	require.NoError(t, err)
+	cliGuide, err := TypeGuide("site", InstanceRepr{})
+	require.NoError(t, err)
+	for name, b := range map[string][]byte{"the MCP type guide": mcpGuide, "the MCP short start": PlatformPatternsMCP()} {
+		require.Empty(t, command.FindAllString(string(b), -1), "%s names a command", name)
+		require.Regexp(t, tool, string(b), name)
+	}
+	for name, b := range map[string][]byte{"the CLI type guide": cliGuide, "the CLI short start": PlatformPatterns()} {
+		require.Empty(t, tool.FindAllString(string(b), -1), "%s names a tool", name)
+		require.Regexp(t, command, string(b), name)
+	}
+	// The page's side is the same for both readers: every code block of one is in the other.
+	js := regexp.MustCompile("(?s)```(?:js|yaml|json)\n.*?```")
+	require.Equal(t, js.FindAllString(string(PlatformPatterns()), -1), js.FindAllString(string(PlatformPatternsMCP()), -1))
+	// The platform guide is mostly facts about the page, so it stays one text and names both.
+	guide := string(PlatformGuide())
+	require.Regexp(t, command, guide)
+	require.Regexp(t, tool, guide)
 }
 
 // The patterns are the short start and the guide is the reference: every call the patterns name is
 // one the guide documents on the same thing, and one the module a page imports defines, so the short
 // form cannot teach what the full one does not hold or what does not exist.
 func TestThePlatformGuideCoversEveryCallThePatternsName(t *testing.T) {
-	patterns := string(PlatformPatterns())
+	for name, b := range map[string][]byte{"cli": PlatformPatterns(), "mcp": PlatformPatternsMCP()} {
+		t.Run(name, func(t *testing.T) { thePlatformGuideCoversEveryCall(t, string(b)) })
+	}
+}
+
+func thePlatformGuideCoversEveryCall(t *testing.T, patterns string) {
 	guide := string(PlatformGuide())
 	module, err := os.ReadFile("../serve/platform_runtime/dropshelf.js")
 	require.NoError(t, err)

@@ -1,9 +1,9 @@
 # Building on the dropshelf platform
 
 Every drop host serves a small platform under `/_dropshelf/` on the drop's own origin, for the
-page's own JavaScript: who the visitor is, and, when the instance enables them, a document database
-with a live stream and uploaded assets. `/_dropshelf/` is reserved; a deploy can never occupy it. This is the reference
-for those routes; the agents guide (`$DROPSHELF_URL/docs/agents.md`) is how a drop gets deployed.
+page's own JavaScript: who the visitor is and, when the instance enables them, a document database
+with a live stream, uploaded assets and company data. This is the reference for those calls. How a
+drop gets deployed is in the type guide and the agents guide (`$DROPSHELF_URL/docs/agents.md`).
 
 <!-- instance -->
 Check `platform.db.enabled` on `GET $DROPSHELF_URL/api/v1/instance` before using the database:
@@ -12,9 +12,11 @@ that instance. Check `platform.assets.enabled` the same way before accepting upl
 `false`, the section "Accept uploaded assets" does not apply. `me` and `users` work on every instance.
 <!-- /instance -->
 
-Everything below is same-origin: the page loads `/_dropshelf/dropshelf.js` from its own host and the
-module sends every request there with the visitor's cookie. Errors are `application/problem+json`
-with `status`, `title` and `detail`; the module throws them as `DropshelfError`. Read `detail` first.
+Everything below is same-origin: the page loads `/_dropshelf/dropshelf.js` from its own host, and
+the module sends every request there with the visitor's cookie. A failed call throws a
+`DropshelfError` with `status` (the HTTP status), `title`, `detail` and, where the refusal has one,
+a `code`. Read `detail` first. Over HTTP the same refusal is an `application/problem+json` body
+with those fields.
 
 ## Who the visitor is
 
@@ -62,8 +64,10 @@ await votes.delete(id);
 ```
 
 - Documents are JSON objects. The server sets `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`
-  and `updatedAt`; a body naming them is a 400. Collections match `[a-z0-9][a-z0-9_-]{0,63}`, ids
-  `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`; neither starts with `_`.
+  and `updatedAt` beside your fields, and a body naming them is a 400. `rev` grows with every write
+  on the instance, so a first document can carry a high one.
+- Collections match `[a-z0-9][a-z0-9_-]{0,63}`, ids `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`. Neither
+  starts with `_`.
 - `create(data, { id })` creates the document under an id you choose, a 409 when it exists. It is
   how to put a deleted document back under its old id.
 - One document per member, `put(me.id, ...)`, holds only if the page counts it that way: any member
@@ -73,16 +77,20 @@ await votes.delete(id);
 - Anyone who can open the drop can read and create. Only a document's creator, the drop's owner, an
   editor or an admin can update or delete it: `me.canEdit` is true for the last three. Reads follow
   the drop's visibility.
-- For documents everyone works on, a checklist or a board, share the collection: the drop's owner
-  or an editor runs `dropshelf db share <collection>` once, or sends
-  `PUT $DROPSHELF_URL/api/v1/drops/<slug>/db/<collection>/shared`. Then anyone who can open the drop
-  can `patch`, `put` and `delete` its documents, and `updatedBy` says who did. A document under a
-  member's own id stays that member's. A page cannot share a collection itself and cannot ask
-  whether one is shared, so share it before the page needs it, and have that page show its edit
-  controls to every visitor. A collection of per-member documents needs no sharing. A first push
-  goes live at once, so for a new drop the order is `dropshelf push --draft --type site --slug <slug>`,
-  then `dropshelf db share <collection>`, then `dropshelf publish`. A backup taken with `dropshelf db export` holds the documents, not
-  the sharing: share the collection again after restoring into a new drop.
+- For documents everyone works on, a checklist or a board, share the collection. Then anyone who
+  can open the drop can `patch`, `put` and `delete` its documents, and `updatedBy` says who did. The
+  drop's owner or an editor shares it once: `dropshelf db share <collection>`, the
+  `share_collection` tool, or `PUT $DROPSHELF_URL/api/v1/drops/<slug>/db/<collection>/shared`.
+  - A page cannot share a collection and cannot ask whether one is shared. Share it before the page
+    needs it, and show the edit controls to every visitor.
+  - A new drop goes live at once, so start it as a draft, share, then publish. With the CLI:
+    `dropshelf push --draft --type site --slug <slug>`, `dropshelf db share <collection>`,
+    `dropshelf publish`. Over MCP: `write_drop_files` with `publish: false`, `share_collection`,
+    `publish_version`.
+  - A document under a member's own id stays that member's. A collection of per-member documents
+    needs no sharing.
+  - A backup holds the documents, not the sharing: share the collection again after restoring into
+    a new drop.
 - Filters are `[field, op, value]` with ops `eq ne gt gte lt lte in` (`in` takes up to 100 values), at most 8, on top-level fields
   or `id`, `rev`, `createdBy`, `updatedBy`, `createdAt`, `updatedAt`. A missing field equals `null`.
   `list` answers `{ items, next }`; pass `next` back as `after` with the same query, or call
@@ -90,52 +98,72 @@ await votes.delete(id);
 - Limits are on `GET $DROPSHELF_URL/api/v1/instance` under `platform.db.limits`: documents per drop
   and per member, bytes per document and per drop, writes per minute. A full quota is a 507; the
   write rate is a 429 with `Retry-After`.
-- Owners, editors and admins read, export, import, delete from and wipe a collection without the
-  page, under `/api/v1/drops/{slug}/db/{collection}`:
-  - `GET .../docs` pages through it: `where=field:op:value` (repeat it for more conditions),
-    `orderBy`, `order`, `limit` up to 200, and `cursor` set to the previous page's `nextCursor`.
-  - `GET .../export` streams the whole collection as JSON Lines, one document per line.
-  - `POST .../import` with an `application/x-ndjson` body merges those lines in one transaction:
-    a line whose document exists replaces it whole, any other is created, and a line with no `id`
-    gets a new one. `dryRun=true` checks without writing; `force=true` overwrites documents that
-    changed since you read them. A body is at most `platform.db.limits.maxImportBytes`, a 413 over it.
-    Send the file as it is, newlines included:
-    `curl -X POST "$DROPSHELF_URL/api/v1/drops/lunch/db/votes/import?dryRun=true" -H "Authorization: Bearer $DROPSHELF_TOKEN" -H 'Content-Type: application/x-ndjson' --data-binary @votes.jsonl`.
-    `-d` strips the newlines and joins the file into one invalid line.
-  - `DELETE .../docs` deletes up to 1000 documents in one transaction: `{"ids": [...]}`, or
-    `{"documents": [{"id": ..., "rev": ...}]}` to refuse those changed since you read them unless
-    `force=true`. Ids already gone are reported as `missing`, not refused.
-  - `DELETE /api/v1/drops/{slug}/db/{collection}` wipes it. The dashboard's Data card exports and
-    wipes too.
-- An import answers a report. 200 is applied, or a dry run that found nothing wrong; 422 names
-  each invalid line by number in `errors`; 409 lists the documents that changed since they were
-  read in `conflicts`, each with the `read` and `stored` rev; 507 says which drop limit in
-  `quota`. A file that names more documents than the drop can hold answers 507 before its lines
-  are checked. Otherwise a file with invalid lines answers 422, and one with conflicts 409, even
-  when it is also over a limit: fix it before splitting it, and `quota` still names the limit. `errors` and
-  `conflicts` list at most 100; `errorsTotal` and `conflictsTotal` count all of them. Nothing is
-  written unless it is 200, and a dry run answers the status the import would.
-  `created`, `replaced` and `unchanged` count lines; `recreated` counts documents deleted since
-  they were read and created again; `authoredByYou` counts new documents an editor's import made
-  theirs. An import keeps a new document's `createdBy` and `createdAt` for the drop's owner or an
-  admin, which can leave a member over their share of documents, after which their own creates on
-  the page answer 507. An editor's import makes the editor the author of every document it
-  creates, and refuses one whose id is another member's user id.
-- Over MCP the same operations are `list_collections`, `list_documents`, `import_collection`,
-  `delete_documents` and `wipe_collection`. `import_collection` takes up to 1000 documents and 1 MB a call, each with
-  an `id` so a retried call cannot duplicate it; a larger collection takes several calls, each one
-  transaction.
+### Work on a collection from outside the page
+
+The drop's owner, editors and admins read, export, import, delete from and wipe a collection without
+the page. The HTTP routes are under `/api/v1/drops/{slug}/db/{collection}`:
+
+| To | CLI | MCP tool | HTTP |
+| --- | --- | --- | --- |
+| Read a page of documents | `dropshelf db find <collection>` | `list_documents` | `GET .../docs` |
+| Export every document | `dropshelf db export` | `list_documents`, page by page | `GET .../export` |
+| Import documents | `dropshelf db import` | `import_collection` | `POST .../import` |
+| Delete chosen documents | `dropshelf db rm` | `delete_documents` | `DELETE .../docs` |
+| Wipe the collection | `dropshelf db wipe` | `wipe_collection` | `DELETE` on the collection |
+
+The dashboard's Data card exports and wipes too.
+
+- **Read.** `where=field:op:value` (repeat it for more conditions), `orderBy`, `order`, `limit` up
+  to 200, and `cursor` set to the previous page's `nextCursor`.
+- **Export** streams the collection as JSON Lines, one document per line.
+- **Import** merges documents in one transaction. A document that exists is replaced whole, any
+  other is created, and over HTTP a line with no `id` gets a new one. `dryRun` checks without
+  writing. `force` overwrites documents that changed since you read them.
+  - `import_collection` takes up to 1000 documents and 1 MB a call, each with an `id` so a retried
+    call cannot duplicate it. A larger collection takes several calls, each one transaction.
+  - Over HTTP the body is `application/x-ndjson`, at most `platform.db.limits.maxImportBytes`, a
+    413 over it. Send the file with `--data-binary @votes.jsonl`: `-d` strips the newlines and
+    joins the file into one invalid line.
+- **Delete** takes up to 1000 documents in one transaction: `{"ids": [...]}`, or
+  `{"documents": [{"id": ..., "rev": ...}]}` to refuse those changed since you read them unless
+  `force`. Ids already gone are reported as `missing`, not refused.
+
+An import answers a report. Nothing is written unless the status is 200, and a dry run answers the
+status the import would:
+
+| Status | Meaning | In the report |
+| --- | --- | --- |
+| 200 | Applied, or a dry run that found nothing wrong | `created`, `replaced`, `unchanged`, `recreated`, `authoredByYou` |
+| 422 | Invalid lines | `errors`, each with its line number, and `errorsTotal` |
+| 409 | Documents changed since they were read | `conflicts`, each with the `read` and `stored` rev, and `conflictsTotal` |
+| 507 | A limit of the drop | `quota` names which |
+
+- `errors` and `conflicts` list at most 100.
+- `recreated` counts documents deleted since they were read and created again. `authoredByYou`
+  counts new documents an editor's import made theirs.
+- A file that names more documents than the drop can hold answers 507 before its lines are checked.
+  Otherwise invalid lines answer 422 and conflicts 409, even when the file is also over a limit, and
+  `quota` still names the limit. Fix the file before splitting it.
+- For the drop's owner or an admin, an import keeps a new document's `createdBy` and `createdAt`.
+  That can leave a member over their share of documents, after which their own creates on the page
+  answer 507.
+- An editor's import makes the editor the author of every document it creates, and refuses one
+  whose id is another member's user id.
 
 ### What a version covers
 
-A version is a set of files. A drop's collections and its uploaded assets belong to the drop, not to
-a version: a draft's preview reads and writes the drop's live data, publishing or rolling back
-changes files only, and data stays as the last writer left it. Before publishing a version that
-changes the shape of stored documents, renames or drops a collection, rewrites or deletes documents,
-or changes how uploaded assets are named or used, save the data outside the site's folder, so the next push does not publish it (`dropshelf db export
---all -o ../my-drop-backup/`, and `dropshelf assets pull -o ../my-drop-backup/assets/` when assets are
-involved, or the documents read with `list_documents`) and tell the person where it is. A change of looks alone needs none of
-this.
+A version is a set of files. A drop's collections and uploaded assets belong to the drop, not to a
+version:
+
+- A draft's preview reads and writes the drop's live data.
+- Publishing or rolling back changes files only. Data stays as the last writer left it.
+
+Before a version that changes the shape of stored documents, renames or drops a collection, rewrites
+or deletes documents, or changes how assets are named or used, keep the data and tell the person
+where it is. With the CLI, save it outside the site's folder, so the next push does not publish it:
+`dropshelf db export --all -o ../my-drop-backup/`, and
+`dropshelf assets pull -o ../my-drop-backup/assets/` when assets are involved. Over MCP, page
+through each collection with `list_documents`. A change of looks alone needs none of this.
 
 ### Changing the shape of your documents
 
@@ -152,15 +180,16 @@ the new version needs every document moved first:
 5. Delete what the new shape no longer needs with `delete_documents`.
 6. Publish the draft straight away: until you do, the live page reads documents in the new shape.
 
-To go back, publish the old version, wipe the collection and import the kept file. This is a job
-for the drop's owner or an admin: their import keeps every document's author, where an editor's
-makes the editor the author and refuses documents whose id is a member's own. So an editor should
-not wipe a collection that holds per-member documents (one per member, under the member's id) to go
-back: a dry run before the wipe passes, because those documents still exist, and the import after
-it is refused, leaving the collection empty until an owner or admin restores it. The page sees the
-collection empty until the import lands, and partly filled between calls when it takes several.
-If the import fails, the collection stays empty, or partly filled, until the same file is imported
-again, and anything written since the change is lost.
+To go back, publish the old version, wipe the collection and import the kept file.
+
+- Do this as the drop's owner or an admin. Their import keeps every document's author. An editor's
+  import makes the editor the author, and refuses documents whose id is a member's own.
+- An editor never wipes a collection of per-member documents to go back. A dry run before the wipe
+  passes, because the documents still exist. The import after it is refused, and the collection
+  stays empty until an owner or admin restores it.
+- The page sees the collection empty until the import lands, and partly filled between calls when
+  it takes several. If the import fails, import the same file again. Anything written since the
+  change is lost.
 
 ## Keep tabs in sync
 
@@ -172,20 +201,28 @@ const stop = votes.sync({ where: [['place', 'eq', 'Taco Truck']], onChange: item
 const stopRaw = votes.subscribe({ onReady, onChange: doc => upsert(doc), onDelete: id => remove(id), onReset });
 ```
 
-`sync` and `subscribe` both take `onError(err)`. An error whose `err.reason` is `'unauthenticated'`
-(the visitor's sign-in ended) or `'refused'` (the drop is gone, or closed to them) means the stream
-has stopped for good. Any other error is one failed connection, and the stream connects again on its
-own. `sync` calls `onChange` once when the first list has loaded, with an empty array when the
-collection is empty, and after that whenever something changed. It does not call it when the stream
-reconnects, so clear an error banner from `subscribe`'s `onReady`, which runs every time the stream
-is connected.
+`sync` is the right call for a tally, a board or a dashboard:
 
-`sync` is the right call for a tally, a board or a dashboard: it lists, applies live changes by
-`rev`, and starts over on a `reset`. It loads every document that matches, 200 at a time, and takes
-no `limit`: narrow a large collection with `where`. For a long list shown a page at a time, use
-`list` with `limit` and `after`, and `subscribe` for the changes. A stream is one
-server-sent-events connection per synced collection; keep the number small, since a browser allows
-about six connections per host on HTTP/1.1.
+- It calls `onChange` once when the first list has loaded, with an empty array when the collection
+  is empty, and after that whenever something changed.
+- It hands over the documents in the order `orderBy` and `order` ask for, as `list` would, with a
+  new document in its place. With neither, the oldest comes first.
+- It loads every document that matches, 200 at a time, and takes no `limit`. Narrow a large
+  collection with `where`.
+
+For a long list shown a page at a time, use `list` with `limit` and `after`, and `subscribe` for the
+changes, as below.
+
+`sync` and `subscribe` both take `onError(err)`:
+
+- `err.reason` of `'unauthenticated'` (the visitor's sign-in ended) or `'refused'` (the drop is
+  gone, or closed to them) means the stream has stopped for good.
+- Any other error is one failed connection, and the stream connects again on its own.
+- `sync` does not call `onChange` when the stream reconnects. Clear an error banner from
+  `subscribe`'s `onReady`, which runs every time the stream is connected.
+
+A stream is one server-sent-events connection per synced collection. Keep the number small: a
+browser allows about six connections per host on HTTP/1.1.
 
 ```js
 // A long list, a page at a time: list reads the pages, subscribe brings what changes meanwhile.
@@ -211,10 +248,10 @@ await more();
 the order, so it stays good while documents are added and deleted; pass it back with the same
 `where`, `orderBy` and `order`. Documents with the same `createdAt` are ordered by `id`.
 
-An import, a delete of several documents or a wipe from outside the page, which is how
-`dropshelf db put`, `import`, `rm` and `wipe` write, reaches open pages as one `reset` rather than
-a change per document. `sync` then lists again after a random pause of up to 10 seconds, so a write
-made from a terminal can take that long to show in a page.
+A write from outside the page reaches open pages as one `reset`, not a change per document. That is
+an import, a delete of several documents or a wipe: `dropshelf db put`, `import`, `rm` and `wipe`,
+and the tools `import_collection`, `delete_documents` and `wipe_collection`. `sync` then lists again
+after a random pause of up to 10 seconds, so such a write can take that long to show in a page.
 
 ## Accept uploaded assets
 
@@ -289,8 +326,8 @@ el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 ```
 
 The call is `GET /_dropshelf/connect/<source>/<query>`, its parameters in the query string
-(`/_dropshelf/connect/sales/daily_signups?from=2026-10-01`). From a terminal,
-`dropshelf fetch` on that path runs a deployed query as the page does.
+(`/_dropshelf/connect/sales/daily_signups?from=2026-10-01`). `dropshelf fetch` on that path, or the
+`fetch_from_drop` tool, runs a deployed query as the page does.
 
 - `sql` is one SELECT (or `WITH ... SELECT`) in the source's own dialect. A deploy checks every query
   against the database's plan and refuses one that writes, reads outside the source's scope, or calls
@@ -373,16 +410,17 @@ const res = await dropshelf.connect('tickets').run('open_tickets', { team: 'sale
 
 ## Routes behind the calls
 
-Every call of `dropshelf.js` is one request to the drop's own address. A page uses the module; these
-are for checking a drop from outside the page, with `fetch_from_drop`, `dropshelf fetch` or `curl`
-and a token. Bodies and answers are JSON, and a refusal is a problem document with a `status`.
+Every call of `dropshelf.js` is one request to the drop's own address. A page uses the module. The
+requests are for checking a drop from outside the page: with the `fetch_from_drop` tool,
+`dropshelf fetch`, or `curl` and a token. Bodies and answers are JSON, and a refusal is a problem
+document with a `status`.
 
 | Call | Request |
 | --- | --- |
 | `me()` | `GET /_dropshelf/me` |
 | `users(ids)` | `GET /_dropshelf/users?id=<id>,<id>`, at most 100 ids. Unknown ids are left out, and a request with no `id` is a 400. |
 | `limits()` | `GET /_dropshelf/limits` |
-| `collection(c).list(params)` | `GET /_dropshelf/db/<c>`, with `where=<field>:<op>:<value>`, `orderBy`, `order`, `limit` and `after`. The answer is `{items, next}`. |
+| `collection(c).list(params)` | `GET /_dropshelf/db/<c>`, with `where=<field>:<op>:<value>`, `orderBy`, `order`, `limit` and `after`. A value is plain text or JSON: `place:eq:Pho` and `place:eq:"Pho"` match the same documents, and JSON keeps a string that looks like a number a string. The answer is `{items, next}`. |
 | `create(data)` | `POST /_dropshelf/db/<c>`, or `POST /_dropshelf/db/<c>?id=<id>` to choose the id |
 | `get(id)` | `GET /_dropshelf/db/<c>/<id>` |
 | `put(id, data)` | `PUT /_dropshelf/db/<c>/<id>`: 201 when it creates, 200 when it replaces |
@@ -413,9 +451,13 @@ A write from outside the page changes the drop's real documents, on a draft's pr
 ## Tokens
 
 A personal access token works on a drop host too: an agent or a CI job can
-`curl -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" -d '{"place":"Pho"}' "$DROP_URL/_dropshelf/db/votes"`,
-attributed to the token's user, with the same rules as the browser. A revoked token stops at once.
+`curl -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" -d '{"place":"Pho"}' "$DROP_URL/_dropshelf/db/votes"`.
+The request is attributed to the token's user and follows the same rules as the browser. A revoked
+token stops at once.
 
-With the CLI signed in there is no token to handle: `dropshelf fetch /_dropshelf/db/votes` sends the
-same request as the signed-in member, `--data` and `-X` write, `--file` uploads, and
-`--version 3` asks a draft's preview. It is how to check a page's data calls without a browser.
+Two ways to send the same requests with no token to handle, to check a page's calls without a
+browser:
+
+- With the CLI signed in, `dropshelf fetch /_dropshelf/db/votes`. `--data` and `-X` write, `--file`
+  uploads, and `--version 3` asks a draft's preview.
+- Over MCP, `fetch_from_drop` with `path`, and `method`, `body` and `version` for the same.

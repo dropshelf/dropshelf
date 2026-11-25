@@ -12,7 +12,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/release"
 )
 
-//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/platform-patterns.md docs/start.md docs/install.sh docs/install.ps1 docs/types/*.md
+//go:embed docs/agents.md docs/scalar.html docs/llms.txt docs/platform.md docs/platform-patterns.md docs/platform-patterns.mcp.md docs/start.md docs/install.sh docs/install.ps1 docs/types/*.md
 var docsFS embed.FS
 
 // The Scalar bundle /docs loads is the one third-party script dropshelf serves, and /docs is on the
@@ -97,10 +97,17 @@ func PlatformGuide() []byte {
 
 // PlatformPatterns is the short start to the platform: five patterns and the rules that bite, for an
 // agent about to build a page that knows its visitor, stores data or takes uploads. It is the same on
-// every instance, and the same text the dropshelf skill and the CLI's skill carry as a reference; the
-// platform guide is the full reference, with the instance's limits.
-func PlatformPatterns() []byte {
-	b, err := docsFS.ReadFile("docs/platform-patterns.md")
+// every instance; the platform guide is the full reference, with the instance's limits. This is the
+// text for work with the CLI, which the CLI's skill carries as a reference.
+func PlatformPatterns() []byte { return mustDoc("docs/platform-patterns.md") }
+
+// PlatformPatternsMCP is the short start for work with the MCP tools, which get_platform_guide
+// answers and the dropshelf skill carries: the same patterns and page code, with every step outside
+// the page in tools. The recipes are steps, so each reader has a file of its own.
+func PlatformPatternsMCP() []byte { return mustDoc("docs/platform-patterns.mcp.md") }
+
+func mustDoc(name string) []byte {
+	b, err := docsFS.ReadFile(name)
 	if err != nil {
 		// The go:embed directive above names the file, so the build fails before this can.
 		panic(err)
@@ -235,7 +242,7 @@ func humanBytes(n int64) string {
 // DiscoveryPaths are the public routes Docs serves beside the API. The server mounts exactly these,
 // and the naming guard reads them, because they are public names that the OpenAPI document does
 // not list.
-var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/docs/platform-patterns.md", "/openapi.json", "/llms.txt", "/start.md", "/install.sh", "/install.ps1"}
+var DiscoveryPaths = []string{"/docs", "/docs/agents.md", "/docs/platform.md", "/docs/platform-patterns.md", "/docs/platform-patterns.mcp.md", "/openapi.json", "/llms.txt", "/start.md", "/install.sh", "/install.ps1"}
 
 // Docs serves the public discovery routes of spec 10.1: GET /docs (Scalar), GET /docs/agents.md,
 // GET /docs/platform.md (the platform guide rendered for this instance), GET
@@ -268,13 +275,14 @@ func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 	scalar = bytes.ReplaceAll(scalar, []byte("{{scalarIntegrity}}"), []byte(scalarIntegrity))
 
 	files := map[string]docFile{
-		"/docs":                      {contentType: "text/html; charset=utf-8", body: scalar, csp: docsCSP},
-		"/docs/agents.md":            {contentType: "text/markdown; charset=utf-8", body: agents},
-		"/docs/platform.md":          {contentType: "text/markdown; charset=utf-8", body: RenderPlatformGuide(inst)},
-		"/docs/platform-patterns.md": {contentType: "text/markdown; charset=utf-8", body: PlatformPatterns()},
-		"/openapi.json":              {contentType: "application/json", body: spec},
-		"/llms.txt":                  {contentType: "text/plain; charset=utf-8", body: llms},
-		"/start.md":                  {contentType: "text/markdown; charset=utf-8", body: RenderStartGuide(inst)},
+		"/docs":                          {contentType: "text/html; charset=utf-8", body: scalar, csp: docsCSP},
+		"/docs/agents.md":                {contentType: "text/markdown; charset=utf-8", body: agents},
+		"/docs/platform.md":              {contentType: "text/markdown; charset=utf-8", body: RenderPlatformGuide(inst)},
+		"/docs/platform-patterns.md":     {contentType: "text/markdown; charset=utf-8", body: PlatformPatterns()},
+		"/docs/platform-patterns.mcp.md": {contentType: "text/markdown; charset=utf-8", body: PlatformPatternsMCP()},
+		"/openapi.json":                  {contentType: "application/json", body: spec},
+		"/llms.txt":                      {contentType: "text/plain; charset=utf-8", body: llms},
+		"/start.md":                      {contentType: "text/markdown; charset=utf-8", body: RenderStartGuide(inst)},
 		// Plain text, so a person who opens one in a browser reads it before piping it to a shell.
 		"/install.sh":  {contentType: "text/plain; charset=utf-8", body: RenderInstallScript("install.sh", inst)},
 		"/install.ps1": {contentType: "text/plain; charset=utf-8", body: RenderInstallScript("install.ps1", inst)},
@@ -284,7 +292,7 @@ func Docs(publicBaseURL string, inst InstanceRepr) (http.Handler, error) {
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f, ok := files[r.URL.Path]
 		if !ok {
-			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /docs/platform-patterns.md, /openapi.json, /llms.txt, /start.md, /install.sh and /install.ps1.")
+			WriteProblem(w, r, http.StatusNotFound, "Not found", "The discovery routes are /docs, /docs/agents.md, /docs/platform.md, /docs/platform-patterns.md, /docs/platform-patterns.mcp.md, /openapi.json, /llms.txt, /start.md, /install.sh and /install.ps1.")
 			return
 		}
 		// GET and HEAD only, which is what the ServeMux patterns used to allow: net/http treats a HEAD
