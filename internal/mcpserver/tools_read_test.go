@@ -261,6 +261,8 @@ func TestGetPlatformGuideAnswersTheWholeGuideOrOneSection(t *testing.T) {
 	require.Len(t, res.Content, 1)
 	require.True(t, strings.HasPrefix(text(res), "## Tokens\n"), "a section is the section alone: the instance's paragraph came with the short start: %s", text(res))
 	require.NotContains(t, text(res), "## Store data in a drop")
+	require.True(t, strings.HasSuffix(text(res), "\nThe short start, get_platform_guide with no section, has the patterns and the rules that bite.\n"),
+		"an agent that asks for a section first is told where the rules are: %s", text(res))
 	res = call(t, s, "get_platform_guide", map[string]any{"section": "Store data in a drop"})
 	require.Contains(t, text(res), "## Store data in a drop\nput and list.\n")
 	require.NotContains(t, text(res), "## Tokens")

@@ -161,6 +161,9 @@ func instanceParagraph(start string) string {
 	return ""
 }
 
+// sectionCloser ends every section answer of get_platform_guide.
+const sectionCloser = "\nThe short start, get_platform_guide with no section, has the patterns and the rules that bite.\n"
+
 // platformGuideTool answers the short start by default and the full reference on request. It used
 // to answer the whole guide, about 27,000 characters, and every agent of MCP loop run one paid for
 // it on every call, some twice, while the short start it pointed to was a skill resource their host
@@ -219,6 +222,8 @@ func (s *server) platformGuideTool(srv *mcp.Server) {
 		// Plain text, since a section is no resource of its own. The instance's switches and limits
 		// travel with the short start only: every agent of MCP loop run three read it first, and then
 		// paid for the same paragraph again in each of its section calls.
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: found[0].text}}}, nil, nil
+		// The closing line is for an agent that asks for a section first: fixer C of MCP loop run four
+		// read only "store", never met the rules, and fetched all of dropshelf.js to learn an error's shape.
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: found[0].text + sectionCloser}}}, nil, nil
 	})
 }

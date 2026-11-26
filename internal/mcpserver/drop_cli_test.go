@@ -59,6 +59,26 @@ func TestPublishVersionReturnsTheRefusal(t *testing.T) {
 	require.NotNil(t, sc["live"])
 }
 
+// publish_version and fetch_from_drop take a version's number, so base takes one too: an agent that
+// holds only the number does not have to look the id up.
+func TestWriteDropFilesTakesBaseAsAVersionNumber(t *testing.T) {
+	h := newHarness(t)
+	h.seed(t, "alice", "numbered", map[string]string{"index.html": "one", "data.js": "d1"})
+	alice := h.session(t, "alice")
+	res := call(t, alice, "write_drop_files", map[string]any{"slug": "numbered", "base": "1", "note": "By number",
+		"files": []map[string]any{{"path": "index.html", "content": "two"}}})
+	require.False(t, res.IsError, text(res))
+	res = call(t, alice, "list_versions", map[string]any{"slug": "numbered"})
+	require.False(t, res.IsError, text(res))
+	newest := res.StructuredContent.(map[string]any)["items"].([]any)[0].(map[string]any)
+	require.Equal(t, liveVersionID(t, h, "numbered"), newest["base"], "the number resolved to the version's id")
+
+	res = call(t, alice, "write_drop_files", map[string]any{"slug": "numbered", "base": "7", "note": "No such version",
+		"files": []map[string]any{{"path": "index.html", "content": "three"}}})
+	require.True(t, res.IsError)
+	require.Equal(t, "no such version", res.StructuredContent.(map[string]any)["title"])
+}
+
 func TestListVersionsShowsNotesAndPublishable(t *testing.T) {
 	h := newHarness(t)
 	h.seed(t, "alice", "noted", map[string]string{"index.html": "one"})

@@ -19,7 +19,7 @@ type createUploadIn struct {
 	Slug       string `json:"slug" jsonschema:"the drop to create, or an existing site you may edit (as its owner, an editor or an admin) to upload a new version of"`
 	Retention  string `json:"retention,omitempty" jsonschema:"for a new drop: whole days as Nd, or forever; the instance default when omitted"`
 	Visibility string `json:"visibility,omitempty" jsonschema:"for a new drop: public, restricted or private; public when omitted"`
-	Base       string `json:"base,omitempty" jsonschema:"for an existing drop that has been live: the id of the version your files are built on, the one you last wrote or read"`
+	Base       string `json:"base,omitempty" jsonschema:"for an existing drop that has been live: the version your files are built on, by its id or its number, the one you last wrote or read"`
 	Note       string `json:"note" jsonschema:"one line, at most 200 characters: what this version changes and which comment or request it answers"`
 	Type       string `json:"type,omitempty" jsonschema:"for a new drop: its type, such as site; required to create one"`
 }
@@ -75,7 +75,15 @@ func (s *server) createUploadTool(srv *mcp.Server) {
 				return invalidInput("no drop is named " + in.Slug + "; to create it give its type, such as site"), nil, nil
 			}
 		}
-		body := map[string]any{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": in.Base, "note": in.Note}
+		base := in.Base
+		if in.Slug != "" {
+			id, fail, err := s.baseID(ctx, hdr, tok, in.Slug, in.Base)
+			if err != nil || fail != nil {
+				return fail, nil, err
+			}
+			base = id
+		}
+		body := map[string]any{"slug": in.Slug, "retention": in.Retention, "visibility": in.Visibility, "base": base, "note": in.Note}
 		if in.Type != "" {
 			body["type"] = in.Type
 		}
