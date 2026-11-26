@@ -40,8 +40,10 @@ A stored document is your fields beside the ones the server sets:
 - `sync` calls `onChange` when the first list has loaded, with an empty array when there is nothing,
   and again after every change, in every open tab. It returns a function that stops it.
 - `sync` takes `where`, `orderBy` and `order` as `list` does, and keeps that order on every later
-  change, oldest first when you ask for none. It loads every document that matches and takes no
-  `limit`: for a long list shown a page at a time, read the full reference's section on sync.
+  change, oldest first when you ask for none. `orderBy` is a field of your own, or `createdAt`,
+  `updatedAt` or `rev`, which the server sets: `orderBy: 'createdAt', order: 'desc'` is newest
+  first. It loads every document that matches and takes no `limit`: for a long list shown a page at
+  a time, read the full reference's section on sync.
 - A member's picture is `avatarUrl ?? picture`. `avatarUrl` is `null` when they uploaded none.
 - This collection needs no sharing.
 
@@ -82,7 +84,8 @@ try {
   await dropshelf.assets.delete(f.id);                   // no document, so no orphan
   throw err;
 }
-img.src = dropshelf.assets.url(doc.asset);
+photos.sync({ orderBy: 'createdAt', order: 'desc', onChange: render, onError: showError }); // newest first
+img.src = dropshelf.assets.url(doc.asset);                // in render, for each doc
 // To remove one: the document first, then the asset.
 await photos.delete(doc.id);
 await dropshelf.assets.delete(doc.asset);
