@@ -107,33 +107,25 @@ conversation.
 
 ## A drop's data
 
-A version is a set of files. Pushing, pulling and publishing never touch the drop's documents or
-uploaded assets, and a draft's preview uses the live data: a vote, an upload or a delete you make
-while testing a preview changes what visitors see. Test with entries marked as tests, remove them
-afterwards, and tell the person what you added or deleted.
+Pushing, pulling and publishing never touch the drop's documents or uploaded assets. A draft's
+preview uses the live data: a vote, an upload or a delete you make while testing a preview changes
+what visitors see. Test with entries marked as tests, remove them afterwards, and tell the person
+what you added or deleted.
 
 - `dropshelf db` reads and changes the drop's documents: `dropshelf db find <collection>`,
   `dropshelf db get <collection> <id>`, `dropshelf db export --all -o <folder>`.
-- On a page, a member who cannot edit the drop can change only the documents they created. When a
-  page needs everyone to change the same documents (a shared checklist, a board), run
-  `dropshelf db share <collection>` before you publish it: then anyone who can open the drop can
-  change and delete that collection's documents, and the page shows its edit controls to everyone.
-  On a new drop, where a first push goes live at once, the order is
-  `dropshelf push --draft --type site --slug <slug>`, then `dropshelf db share <collection>`, then
-  `dropshelf publish`. A collection with one document per member, under the member's own id, needs
-  no sharing.
-  `dropshelf db` shows which collections are shared, and `--off` takes it back. Tell the person you
-  shared it.
+- When a page needs everyone to change the same documents (a shared checklist, a board), run
+  `dropshelf db share <collection>` before the page is live. The patterns file's "A list everyone
+  edits" has the order for a new drop. `dropshelf db` shows which collections are shared, and
+  `--off` takes it back. Tell the person you shared it.
 - `dropshelf assets` lists what visitors uploaded; `dropshelf assets pull -o <folder>` downloads them.
 - To remove what a test left behind, `dropshelf db rm <collection> <id>... --yes` deletes documents
   and `dropshelf assets rm <id>... --yes` deletes assets. Delete only entries you made, unless the
   person asked for more.
-- Before a risky publish (one that changes the shape of stored documents, renames or drops a
-  collection, rewrites or deletes documents, or changes how assets are named or used), back up outside
-  the site's folder, so the next push does not publish the backup:
-  `dropshelf db export --all -o ../lunch-votes-backup/`, and
+- Before a risky publish, which the type guide defines, back up outside the site's folder, so the
+  next push does not publish the backup: `dropshelf db export --all -o ../lunch-votes-backup/`, and
   `dropshelf assets pull -o ../lunch-votes-backup/assets/` when assets are involved. Tell the person
-  where the backup is. A change of looks alone needs none.
+  where the backup is.
 
 ## Company data
 
@@ -154,13 +146,7 @@ line when there are sources.
 - `dropshelf sources show <source>` lists what a source holds: an MCP server's tools with their
   arguments, or the tables and columns your grants admit on a database.
 - `dropshelf sources show <source> <tool>` (or `<table>`) prints one in full, a queries.yaml entry
-  for it, and the page's call, to paste and adjust. The page runs a query by its name:
-
-  ```js
-  import dropshelf from '/_dropshelf/dropshelf.js'   // in a <script type="module">
-  const res = await dropshelf.connect('<source>').run('<query>', { from: '2026-11-01' })
-  // a tool's answer is res.result; a table's rows are res.objects(); res.fetchedAt says when
-  ```
+  for it, and the page's call, to paste and adjust.
 - Try a call before you build on it, to see the real shape of the answer:
   `dropshelf sources run <source> <tool> --args '{"status": "open"}'`, or on a database
   `dropshelf sources run <source> --sql 'SELECT ...' --param from=2026-11-01`.
@@ -171,10 +157,9 @@ line when there are sources.
   their own terminal and paste the token there. Wait until they say it is done. Never ask for a
   token in the chat, and never look for one in files or config.
 - When no source holds what the person asks for, or a tool they need is not allowed, say so: an admin
-  adds sources and decides which tools a drop may call. Do not work around it with copied data.
-- The patterns file's "Live company data" is a whole example, a queries file and the page that reads
-  it. Only for what it leaves out, such as a query's parameter types and viewer parameters, read
-  `dropshelf guide platform`, section "Read company data", rather than the whole guide.
+  adds sources and decides which tools a drop may call.
+- The patterns file's "Live company data" is a whole example. For a query's parameter types and
+  viewer parameters, read the section "Read company data" of `dropshelf guide platform`.
 
 ## Check a page without a browser
 
@@ -189,9 +174,8 @@ address answers 401, because it carries no sign-in.
   the page's `dropshelf.connect(source).run(query, params)` does, with its parameters in the query
   string, and answers what the page gets.
 - `dropshelf fetch /_dropshelf/db/votes` lists a collection as the page reads it. With
-  `--data '{"place":"Pho"}'` it creates a document as the page would. On
-  `/_dropshelf/db/votes/<id>`, `-X PATCH` merges fields in, `-X PUT` replaces the document or
-  creates it under that id (the page's `put`), and `-X DELETE` deletes it.
+  `--data '{"place":"Pho"}'` it creates a document as the page would, and `-X PATCH`, `-X PUT` and
+  `-X DELETE` on `/_dropshelf/db/votes/<id>` do what the page's `patch`, `put` and `delete` do.
 - `-i` prints the answer's status line and headers before its body.
 - `dropshelf fetch /_dropshelf/assets --file photo.png` uploads a file as a visitor would.
 

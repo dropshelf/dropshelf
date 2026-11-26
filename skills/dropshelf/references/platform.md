@@ -46,7 +46,6 @@ const people = await dropshelf.users(['01J8...', '01J7...']);
   name in the document, since names change and any writer could store any name.
 - Put names and every other field into the page with `textContent`, never `innerHTML`.
 - Beyond `picture`, identity-provider claims are not exposed.
-- There is no switch: these work on every instance.
 
 ## Store data in a drop
 
@@ -83,10 +82,8 @@ await votes.delete(id);
   `share_collection` tool, or `PUT $DROPSHELF_URL/api/v1/drops/<slug>/db/<collection>/shared`.
   - A page cannot share a collection and cannot ask whether one is shared. Share it before the page
     needs it, and show the edit controls to every visitor.
-  - A new drop goes live at once, so start it as a draft, share, then publish. With the CLI:
-    `dropshelf push --draft --type site --slug <slug>`, `dropshelf db share <collection>`,
-    `dropshelf publish`. Over MCP: `write_drop_files` with `publish: false`, `share_collection`,
-    `publish_version`.
+  - A new drop goes live at once, so start it as a draft, share, then publish. The type guide's
+    "Make a version" has the steps.
   - A document under a member's own id stays that member's. A collection of per-member documents
     needs no sharing.
   - A backup holds the documents, not the sharing: share the collection again after restoring into
@@ -98,10 +95,11 @@ await votes.delete(id);
 - Limits are on `GET $DROPSHELF_URL/api/v1/instance` under `platform.db.limits`: documents per drop
   and per member, bytes per document and per drop, writes per minute. A full quota is a 507; the
   write rate is a 429 with `Retry-After`.
-### Work on a collection from outside the page
+
+## Work on data from outside the page
 
 The drop's owner, editors and admins read, export, import, delete from and wipe a collection without
-the page. The HTTP routes are under `/api/v1/drops/{slug}/db/{collection}`:
+the page: to back it up, to fix it, or to move it to a new shape. The HTTP routes are under `/api/v1/drops/{slug}/db/{collection}`:
 
 | To | CLI | MCP tool | HTTP |
 | --- | --- | --- | --- |
@@ -150,24 +148,10 @@ status the import would:
 - An editor's import makes the editor the author of every document it creates, and refuses one
   whose id is another member's user id.
 
-### What a version covers
-
-A version is a set of files. A drop's collections and uploaded assets belong to the drop, not to a
-version:
-
-- A draft's preview reads and writes the drop's live data.
-- Publishing or rolling back changes files only. Data stays as the last writer left it.
-
-Before a version that changes the shape of stored documents, renames or drops a collection, rewrites
-or deletes documents, or changes how assets are named or used, keep the data and tell the person
-where it is. With the CLI, save it outside the site's folder, so the next push does not publish it:
-`dropshelf db export --all -o ../my-drop-backup/`, and
-`dropshelf assets pull -o ../my-drop-backup/assets/` when assets are involved. Over MCP, page
-through each collection with `list_documents`. A change of looks alone needs none of this.
-
 ### Changing the shape of your documents
 
-The data belongs to the drop, so publishing an older version does not bring old documents back.
+The data belongs to the drop, not to a version, so publishing an older version does not bring old
+documents back. The type guide's "Back up before a risky publish" says when to keep a copy first.
 The simplest change is a page that reads both shapes and upgrades a document when it writes it. When
 the new version needs every document moved first:
 
@@ -182,8 +166,7 @@ the new version needs every document moved first:
 
 To go back, publish the old version, wipe the collection and import the kept file.
 
-- Do this as the drop's owner or an admin. Their import keeps every document's author. An editor's
-  import makes the editor the author, and refuses documents whose id is a member's own.
+- Do this as the drop's owner or an admin, whose import keeps every document's author.
 - An editor never wipes a collection of per-member documents to go back. A dry run before the wipe
   passes, because the documents still exist. The import after it is refused, and the collection
   stays empty until an owner or admin restores it.
@@ -248,10 +231,9 @@ await more();
 the order, so it stays good while documents are added and deleted; pass it back with the same
 `where`, `orderBy` and `order`. Documents with the same `createdAt` are ordered by `id`.
 
-A write from outside the page reaches open pages as one `reset`, not a change per document. That is
-an import, a delete of several documents or a wipe: `dropshelf db put`, `import`, `rm` and `wipe`,
-and the tools `import_collection`, `delete_documents` and `wipe_collection`. `sync` then lists again
-after a random pause of up to 10 seconds, so such a write can take that long to show in a page.
+An import, a delete of several documents or a wipe from outside the page reaches open pages as one
+`reset`, not a change per document. `sync` then lists again after a random pause of up to 10
+seconds, so such a write can take that long to show in a page.
 
 ## Accept uploaded assets
 
@@ -278,7 +260,7 @@ const { assets } = await dropshelf.limits();        // { maxFileBytes, maxBytes,
   upload, create the document at once, and delete the asset if that fails. To remove a photo,
   delete the document first and the asset second: a failure between the two then leaves an asset
   no page shows, which `dropshelf assets` lists, where the other order leaves a broken picture.
-- The body is the file itself. An asset is at most `maxFileBytes` and the drop holds at most `maxBytes`
+- An asset is at most `maxFileBytes` and the drop holds at most `maxBytes`
   in all. Read both from `dropshelf.limits()`, which answers this drop's limits, rather than assuming
   them. A full drop is a 507, too large a file a 413, too many uploads a 429,
   and a server taking all the uploads it can a 503.
@@ -325,10 +307,6 @@ const rows = res.objects();   // [{ day, channel, signups }, ...]
 el.textContent = `Updated ${new Date(res.fetchedAt).toLocaleTimeString()}`;
 ```
 
-The call is `GET /_dropshelf/connect/<source>/<query>`, its parameters in the query string
-(`/_dropshelf/connect/sales/daily_signups?from=2026-10-01`). `dropshelf fetch` on that path, or the
-`fetch_from_drop` tool, runs a deployed query as the page does.
-
 - `sql` is one SELECT (or `WITH ... SELECT`) in the source's own dialect. A deploy checks every query
   against the database's plan and refuses one that writes, reads outside the source's scope, or calls
   a function that reads data the plan cannot show; the refusal names the query and the reason.
@@ -347,17 +325,31 @@ The call is `GET /_dropshelf/connect/<source>/<query>`, its parameters in the qu
 - Answers are cached: 15 minutes by default, or the query's `cache`, never less than the source's
   minimum. `fetchedAt` says when the numbers were read. Everyone opening the drop shares one answer,
   except for a query with viewer parameters, which is cached per visitor.
-- What a query may read is a grant's: an admin gives people grants on a source, each with
-  a scope, and each query runs under the narrowest grant of the deployer's that covers it, or the
-  smallest set of them that together cover it, or the one its entry names with `as: everyone` or
-  `as: email:<address>` (`role`, the source's whole role, for an admin's deploy only). A table a scope
-  admits only behind a view is read through the view and never named. Narrowing or removing that
-  grant blocks the query: the live address answers 403 ("blocked since its source's access
-  changed") until the grant covers it again or someone it does cover redeploys it.
-- A query serves as soon as it deploys. A query an admin denied answers 403 with the admin's reason.
-- Errors: 400 a parameter, 403 denied or blocked, 404 no such query in this version, 422 too many rows or
-  too large an answer (aggregate or add a `LIMIT`), 429 too many queries this minute and 503 the
-  source is busy (both with `Retry-After`), 502 the source failed, 504 the query ran too long.
+- What a query may read is a grant's. An admin gives people grants on a source, each with a scope.
+  - A query runs under the narrowest grant of the deployer's that covers it, or the smallest set of
+    them that together cover it.
+  - An entry can name its grant with `as: everyone` or `as: email:<address>`. `as: role`, the
+    source's whole role, is for an admin's deploy only.
+  - A table a scope admits only behind a view is read through the view and never named.
+  - Narrowing or removing the grant blocks the query until the grant covers it again or someone it
+    does cover redeploys it.
+- A query serves as soon as it deploys.
+
+A refused `run` throws an error with a `status` and a `code`:
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `bad_parameter` | A parameter is missing or wrong. The detail names it. |
+| 403 | `denied` | An admin denied the query. The detail carries the reason. |
+| 403 | `blocked` | The source's access changed, or it does not allow the tool. |
+| 403 | `pending` | The query is not served yet. |
+| 403 | `connect_required`, `reconnect_required` | The visitor has no connection to the MCP server, or their sign-in ran out. |
+| 404 | | No such query in this version. |
+| 422 | `too_large` | Too many rows or too large an answer. Aggregate, or add a `LIMIT`. |
+| 429 | `rate_limited` | Too many queries this minute. Retry after `Retry-After`. |
+| 502 | `source_failed`, `tool_error` | The source or the tool failed. |
+| 503 | `busy` | The source is busy. Retry after `Retry-After`. |
+| 504 | `timeout` | The query ran too long. |
 
 ### A source that is an MCP server
 
@@ -396,17 +388,10 @@ const res = await dropshelf.connect('tickets').run('open_tickets', { team: 'sale
   longer text it takes `enum`, `int`, `number`, `bool`, `date` or `timestamp`, never `string`.
   `{{viewer_id}}` and `{{viewer_email}}` are whole arguments only. `args` is at most 64 KB and takes
   no YAML anchors or aliases.
-- On a server that signs members in, a call runs with each visitor's own connection, so every
-  visitor sees what their access returns. Publishing needs no connection and no confirmation.
-  Answers are cached per visitor, and `access` in the answer is `viewer`.
+- On a server that signs members in, answers are cached per visitor and `access` in the answer is
+  `viewer`. Publishing needs no connection.
 - A visitor connects with `dropshelf connections connect <source>`, or on **Connections** in the
-  dashboard's account menu. **Data** in the dashboard's toolbar lists the servers a drop calls. A
-  visitor with no connection gets code `connect_required`; one whose sign-in ran out gets
-  `reconnect_required`.
-- A call is blocked (403, code `blocked`) for everyone while its source does not allow its tool.
-- Every refusal of `run` carries a `code`: `bad_parameter`, `pending`, `denied`, `blocked`,
-  `connect_required`, `reconnect_required`, `too_large`, `rate_limited`, `source_failed`,
-  `tool_error`, `busy`, `timeout`.
+  dashboard's account menu. **Data** in the dashboard's toolbar lists the servers a drop calls.
 
 ## Routes behind the calls
 
@@ -454,10 +439,3 @@ A personal access token works on a drop host too: an agent or a CI job can
 `curl -H "Authorization: Bearer $DROPSHELF_TOKEN" -H "Content-Type: application/json" -d '{"place":"Pho"}' "$DROP_URL/_dropshelf/db/votes"`.
 The request is attributed to the token's user and follows the same rules as the browser. A revoked
 token stops at once.
-
-Two ways to send the same requests with no token to handle, to check a page's calls without a
-browser:
-
-- With the CLI signed in, `dropshelf fetch /_dropshelf/db/votes`. `--data` and `-X` write, `--file`
-  uploads, and `--version 3` asks a draft's preview.
-- Over MCP, `fetch_from_drop` with `path`, and `method`, `body` and `version` for the same.

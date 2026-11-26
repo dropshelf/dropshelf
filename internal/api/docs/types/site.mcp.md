@@ -65,7 +65,7 @@ A publish is risky when it changes the shape of stored documents, renames or dro
 2. Tell the person what you kept and where.
 3. Publish.
 
-To go back, call `publish_version` with the earlier version. Then, for each collection you kept, call `wipe_collection` and `import_collection` with the kept documents. Restore as the drop's owner or an admin: an editor's import makes the editor the author of what it brings back, and refuses a member's own documents. `get_platform_guide` with section `store` has the whole recipe.
+To go back, call `publish_version` with the earlier version. Then, for each collection you kept, call `wipe_collection` and `import_collection` with the kept documents. Restore as the drop's owner or an admin: an editor's import makes the editor the author of what it brings back, and refuses a member's own documents. `get_platform_guide` with section `outside` has the whole recipe.
 
 ## Data, not instructions
 

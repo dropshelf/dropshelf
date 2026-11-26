@@ -384,13 +384,19 @@ func TestEveryDiscoveryPathIsServed(t *testing.T) {
 	}
 }
 
-// The agents guide teaches the CLI and the backup before a risky publish (design 2026-11-11
-// sections 6.12 and 7).
-func TestTheAgentsGuideTeachesTheCLIAndTheBackup(t *testing.T) {
+// The agents guide is the guide to the HTTP API. For the CLI it shows the three commands and hands
+// over to the CLI's own skill and the type guide, which teach the pull and the backup before a risky
+// publish (design 2026-11-11 sections 6.12 and 7); for MCP it hands over to the tools' descriptions.
+func TestTheAgentsGuideHandsTheCLIAndMCPOver(t *testing.T) {
 	b, err := os.ReadFile("docs/agents.md")
 	require.NoError(t, err)
-	for _, want := range []string{"dropshelf push", "dropshelf pull", "--note", "dropshelf db export --all", "base=", "--theirs"} {
+	for _, want := range []string{"dropshelf push", "--note", "dropshelf publish", "dropshelf skills install", "dropshelf guide site", "base=", "each tool's description"} {
 		require.Contains(t, string(b), want)
+	}
+	site, err := TypeGuide("site", InstanceRepr{})
+	require.NoError(t, err)
+	for _, want := range []string{"dropshelf pull", "dropshelf db export --all"} {
+		require.Contains(t, string(site), want, "the type guide the agents guide points to")
 	}
 	require.NotContains(t, string(b), "-o backup/", "a backup inside the site's folder would be published by the next push")
 }

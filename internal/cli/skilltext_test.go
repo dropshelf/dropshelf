@@ -115,14 +115,11 @@ func TestTheSkillsFrontmatter(t *testing.T) {
 	require.NotContains(t, s, "\u2014")
 }
 
-// Both skills teach settling conflicts in one pull: one pull per file never finishes when two files
-// conflict (TestPullSettlesSeveralConflictsInOneRun).
-func TestTheSkillsSettleConflictsInOnePull(t *testing.T) {
-	mcp, err := os.ReadFile("../../skills/dropshelf/SKILL.md")
-	require.NoError(t, err)
-	for where, text := range map[string]string{"the CLI skill": string(skillMD), "the MCP skill": string(mcp)} {
-		require.Contains(t, text, "in one `dropshelf pull`", where)
-	}
+// The CLI's skill teaches settling conflicts in one pull: one pull per file never finishes when two
+// files conflict (TestPullSettlesSeveralConflictsInOneRun). The dropshelf skill hands the CLI over to
+// this one.
+func TestTheSkillSettlesConflictsInOnePull(t *testing.T) {
+	require.Contains(t, string(skillMD), "in one `dropshelf pull`")
 }
 
 // The CLI's skill teaches the feedback loop and sharing (design 2026-11-14 section 1.7); the test

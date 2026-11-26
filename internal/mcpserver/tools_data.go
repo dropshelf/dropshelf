@@ -185,7 +185,7 @@ func (s *server) importCollectionTool(srv *mcp.Server) {
 		Description: "Merge up to 1000 documents into a collection in one transaction: each needs an id; one that exists is replaced whole, one that does not is created. " +
 			"Dry-run first with dryRun. A document whose rev no longer matches is a conflict and nothing is written, unless force. " +
 			"For more than 1000 documents call it several times, each call atomic on its own. Owner, editor or admin; an editor's new documents are theirs. " +
-			"get_platform_guide with section store has the recipe for moving a collection to a new shape.",
+			"get_platform_guide with section outside has the recipe for moving a collection to a new shape.",
 		Annotations: destructive}
 	mcp.AddTool(srv, t, func(ctx context.Context, req *mcp.CallToolRequest, in importIn) (*mcp.CallToolResult, any, error) {
 		if len(in.Documents) > maxImportDocs {
