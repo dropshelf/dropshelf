@@ -68,7 +68,11 @@ await votes.delete(id);
 - Collections match `[a-z0-9][a-z0-9_-]{0,63}`, ids `[A-Za-z0-9][A-Za-z0-9_-]{0,127}`. Neither
   starts with `_`.
 - `create(data, { id })` creates the document under an id you choose, a 409 when it exists. It is
-  how to put a deleted document back under its old id.
+  how to put a deleted document back under its old id. The document that comes back is a new one:
+  `createdBy` is whoever put it back and `createdAt` is now. Keep the first author and time in
+  fields of your own where the page shows or sorts by them.
+- A failed call throws an error with `status` (the HTTP status), `title` and `detail`: a 409 from
+  `create` has `err.status === 409`. Show `detail`.
 - One document per member, `put(me.id, ...)`, holds only if the page counts it that way: any member
   can also `create` other documents in the collection. Tally the documents whose `id` equals their
   `createdBy`, and ignore the rest.
@@ -406,10 +410,10 @@ document with a `status`.
 | `users(ids)` | `GET /_dropshelf/users?id=<id>,<id>`, at most 100 ids. Unknown ids are left out, and a request with no `id` is a 400. |
 | `limits()` | `GET /_dropshelf/limits` |
 | `collection(c).list(params)` | `GET /_dropshelf/db/<c>`, with `where=<field>:<op>:<value>`, `orderBy`, `order`, `limit` and `after`. A value is plain text or JSON: `place:eq:Pho` and `place:eq:"Pho"` match the same documents, and JSON keeps a string that looks like a number a string. The answer is `{items, next}`. |
-| `create(data)` | `POST /_dropshelf/db/<c>`, or `POST /_dropshelf/db/<c>?id=<id>` to choose the id |
+| `create(data)` | `POST /_dropshelf/db/<c>`, or `POST /_dropshelf/db/<c>?id=<id>` to choose the id, answered 201 with the document |
 | `get(id)` | `GET /_dropshelf/db/<c>/<id>` |
 | `put(id, data)` | `PUT /_dropshelf/db/<c>/<id>`: 201 when it creates, 200 when it replaces |
-| `patch(id, merge)` | `PATCH /_dropshelf/db/<c>/<id>` |
+| `patch(id, merge)` | `PATCH /_dropshelf/db/<c>/<id>`, answered 200 with the document |
 | `delete(id)` | `DELETE /_dropshelf/db/<c>/<id>`, answered 204 |
 | `sync(...)` | `GET /_dropshelf/db/<c>/_events`, a live stream that a single request cannot read |
 | `assets.upload(file)` | `POST /_dropshelf/assets`, the body is the file, with its `Content-Type` and an `X-Dropshelf-Filename` header |

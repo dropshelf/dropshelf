@@ -40,8 +40,9 @@ A stored document is your fields beside the ones the server sets:
 - `rev` grows with every write on the instance, so a first document can carry a high one.
 - `sync` calls `onChange` when the first list has loaded, with an empty array when there is nothing,
   and again after every change, in every open tab. It returns a function that stops it.
-- `sync` hands over the documents in the order you ask for with `orderBy` and `order`, oldest first
-  when you ask for none.
+- `sync` takes `where`, `orderBy` and `order` as `list` does, and keeps that order on every later
+  change, oldest first when you ask for none. It loads every document that matches and takes no
+  `limit`: for a long list shown a page at a time, read the full reference's section on sync.
 - A member's picture is `avatarUrl ?? picture`. `avatarUrl` is `null` when they uploaded none.
 - This collection needs no sharing.
 
@@ -88,6 +89,9 @@ img.src = dropshelf.assets.url(doc.asset);
 await photos.delete(doc.id);
 await dropshelf.assets.delete(doc.asset);
 ```
+
+An asset follows the rule of a document: its uploader, the drop's owner, an editor or an admin may
+delete it, and sharing a collection does not change that.
 
 ## A control only some visitors may use
 

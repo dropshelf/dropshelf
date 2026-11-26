@@ -25,8 +25,9 @@ There are two ways to send files:
 | No shell | `write_drop_files`, with each changed file's content | Live at once, or a draft with `publish: false` | A draft, or live with `publish: true` |
 | A shell and the site on disk | `create_upload`, then the `curl` command it answers | Always a draft | Always a draft |
 
-- `write_drop_files` copies every file you do not name from the version you give as `base`. `base` is a version's id, as the last write or `get_drop` answers it. Send only what changed, in one call per round of fixes.
+- `write_drop_files` copies every file you do not name from the version you give as `base`. `base` is a version's id or its number, as the last write or `get_drop` answers them. Send only what changed, in one call per round of fixes.
 - `publish_version` makes a draft live. It takes the version's number.
+- To change a draft, write again with `base` set to that draft: its files are copied, and the new draft goes live under the same rule as the first. Nothing deletes the earlier draft. It stays until newer drafts push it out.
 - Start a new drop as a draft when something has to be set before anyone opens the page. A shared collection is the usual case: `write_drop_files` with `publish: false`, then `share_collection`, then `publish_version`.
 - Write a `note` on every version: one line, at most 200 characters, on what it changes and which comment or request it answers. The version list shows it, and the next person to publish reads it.
 
