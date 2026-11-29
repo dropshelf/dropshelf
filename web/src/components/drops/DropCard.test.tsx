@@ -1,4 +1,4 @@
-import { screen, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import DropCard from './DropCard'
@@ -107,7 +107,7 @@ test('the actions menu is reachable by focus, and offers Share, Settings and Del
   )
   const mine = screen.getByRole('article', { name: 'lunch.drop.example.com' })
   const trigger = within(mine).getByRole('button', { name: 'Actions for lunch' })
-  expect(trigger.parentElement).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-focus-within/card:opacity-100', '[@media(hover:none)]:opacity-100')
+  expect(trigger.parentElement).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-has-[:focus-visible]/card:opacity-100', '[@media(hover:none)]:opacity-100')
   await userEvent.click(trigger)
   expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
   expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open in new tab', 'Copy address', 'Share…', 'Settings', 'Delete…'])
@@ -116,6 +116,23 @@ test('the actions menu is reachable by focus, and offers Share, Settings and Del
   await userEvent.click(within(screen.getByRole('article', { name: 'report.drop.example.com' })).getByRole('button', { name: 'Actions for report' }))
   expect(await screen.findByRole('menuitem', { name: 'Copy address' })).toBeInTheDocument()
   expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Open in new tab', 'Copy address'])
+})
+
+// Focus goes back to the button only when the keyboard closes the menu, so a click away leaves the
+// card at rest instead of raised as if it were still in use.
+test('the actions menu gives focus back to its button after Escape, not after a click away', async () => {
+  renderApp(<DropCard drop={lunch} me={me} page="mine" onOpen={() => {}} />)
+  const trigger = screen.getByRole('button', { name: 'Actions for lunch' })
+  await userEvent.click(trigger)
+  await screen.findByRole('menuitem', { name: 'Copy address' })
+  await userEvent.keyboard('{Escape}')
+  await waitFor(() => expect(trigger).toHaveFocus())
+  await userEvent.click(trigger)
+  await screen.findByRole('menuitem', { name: 'Copy address' })
+  // The open menu turns off pointer events outside it, which a real click away goes through anyway.
+  await userEvent.setup({ pointerEventsCheck: 0 }).click(document.body)
+  await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
+  expect(trigger).not.toHaveFocus()
 })
 
 test('Tab reaches the name first', async () => {
@@ -137,7 +154,7 @@ test('every card names who can view it: Organization, Restricted or Private, nev
   expect(within(theirsCard).getByRole('img', { name: 'Organization' })).toBeInTheDocument()
   expect(within(theirsCard).queryByRole('img', { name: /Public|Restricted/ })).not.toBeInTheDocument()
   // Hidden until the card is hovered or focused, always shown on touch.
-  expect(within(theirsCard).getByRole('img', { name: 'Organization' })).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-focus-within/card:opacity-100', '[@media(hover:none)]:opacity-100')
+  expect(within(theirsCard).getByRole('img', { name: 'Organization' })).toHaveClass('opacity-0', 'group-hover/card:opacity-100', 'group-has-[:focus-visible]/card:opacity-100', '[@media(hover:none)]:opacity-100')
 })
 
 test('like and bookmark are pressed toggles that call the API', async () => {

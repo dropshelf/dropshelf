@@ -190,7 +190,7 @@ test('the row menu offers Settings to an editor and an admin on a colleague\'s d
     return has
   }
   const first = mount({ drops: [edited, viewed], page: 'home' })
-  expect(screen.getByRole('button', { name: 'Actions for edited' }).parentElement).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'group-focus-within/row:opacity-100')
+  expect(screen.getByRole('button', { name: 'Actions for edited' }).parentElement).toHaveClass('opacity-0', 'group-hover/row:opacity-100', 'group-has-[:focus-visible]/row:opacity-100')
   expect(await itemsIn('edited')).toEqual([true, false])
   expect(await itemsIn('viewed')).toEqual([false, false])
   first.unmount()

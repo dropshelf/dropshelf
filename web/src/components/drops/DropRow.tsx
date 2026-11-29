@@ -22,7 +22,7 @@ import { useCommentDot } from './commentDot'
 import { VisibilityIcon } from './VisibilityIcon'
 
 // Row actions wait for hover or focus, stay while their menu is open, and always show on touch.
-const QUIET = 'opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none'
+const QUIET = 'opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 has-[[data-state=open]]:opacity-100 [@media(hover:none)]:opacity-100 motion-reduce:transition-none'
 
 /**
  * DropRow is one row of the list, built to v2's table (design-system.html, Lists and tables): the
@@ -104,7 +104,7 @@ export default function DropRow({
       <td className="relative w-[84px] py-2 pr-0 pl-2.5">
         <span className={thumb}>
           <DropPicture slug={drop.slug} className="h-10 w-16" />
-          <span className={cn('absolute inset-0 z-[1] grid place-items-center bg-surface/80 opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-focus-within/row:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100', selected && 'opacity-100')}>
+          <span className={cn('absolute inset-0 z-[1] grid place-items-center bg-surface/80 opacity-0 transition-opacity duration-[120ms] group-hover/row:opacity-100 group-has-[:focus-visible]/row:opacity-100 has-[:focus-visible]:opacity-100 [@media(hover:none)]:opacity-100', selected && 'opacity-100')}>
             {/* One handler, on the click, so a Shift-click is one range and not a toggle as well: a
                 Space on the checkbox arrives as a click too, so the keyboard loses nothing. */}
             <Checkbox label={`Select ${drop.slug}`} hideLabel checked={selected} onClick={(e) => onSelect(!selected, e.shiftKey)} className="relative z-10" />

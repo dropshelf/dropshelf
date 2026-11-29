@@ -1,4 +1,5 @@
 import { Copy, ExternalLink, MoreHorizontal, Settings, Trash2, UserPlus } from 'lucide-react'
+import { useRef } from 'react'
 import type { Drop, User } from '../../api/types'
 import { useToast } from '../../hooks/useToast'
 import { canAdminister, canEdit } from '../../lib/roles'
@@ -13,11 +14,13 @@ import type { OpenWhere } from './state'
  * view; Settings for whoever may change the drop; and Delete… for the owner and admins, which opens
  * Delete this drop in Settings with its confirmation already asked, so the reader types the drop's
  * name to delete it. The caller hides the button until the card or row is hovered or focused; it
- * stays while its menu is open.
+ * stays while its menu is open. Focus goes back to the button only when the keyboard closes the
+ * menu: after a click or a tap the card or row returns to rest instead of staying raised.
  */
 export default function DropMenu({ drop, me, onOpen, className }: { drop: Drop; me: User; onOpen: (where: OpenWhere) => void; className?: string }) {
   const toast = useToast()
   const administer = canAdminister(drop, me)
+  const byPointer = useRef(false)
 
   async function copy() {
     try {
@@ -33,7 +36,16 @@ export default function DropMenu({ drop, me, onOpen, className }: { drop: Drop; 
       <Menu.Trigger aria-label={`Actions for ${drop.slug}`} className={cn('grid cursor-pointer place-items-center rounded-md text-text-muted transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-ring data-[state=open]:bg-press data-[state=open]:text-text [&_svg]:size-4', className)}>
         <MoreHorizontal aria-hidden="true" />
       </Menu.Trigger>
-      <Menu.Content align="end">
+      <Menu.Content
+        align="end"
+        onPointerDown={() => (byPointer.current = true)}
+        onPointerDownOutside={() => (byPointer.current = true)}
+        onKeyDown={() => (byPointer.current = false)}
+        onCloseAutoFocus={(e) => {
+          if (byPointer.current) e.preventDefault()
+          byPointer.current = false
+        }}
+      >
         <Menu.Item asChild>
           <a href={drop.url} target="_blank" rel="noopener noreferrer">
             <ExternalLink aria-hidden="true" />

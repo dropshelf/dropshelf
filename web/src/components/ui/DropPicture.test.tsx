@@ -38,7 +38,7 @@ test('the shapes drift on the card’s hover and focus only when asked to', () =
   const moving = render(<DropPicture slug="field-notes" drift />)
   for (const g of moving.container.querySelectorAll('.drop-picture-shape')) {
     expect(g.getAttribute('class')).toMatch(/group-hover\/card:/)
-    expect(g.getAttribute('class')).toMatch(/group-focus-within\/card:/)
+    expect(g.getAttribute('class')).toMatch(/group-has-\[:focus-visible\]\/card:/)
     expect(g.getAttribute('class')).toMatch(/motion-reduce:/)
   }
 })

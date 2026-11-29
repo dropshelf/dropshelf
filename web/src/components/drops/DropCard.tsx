@@ -26,7 +26,7 @@ const SWAP = 'col-start-1 row-start-1 min-w-0 truncate transition-[opacity,trans
 const AT_REST = 'group-hover/card:-translate-y-1 group-hover/card:opacity-0 group-has-[.card-link:focus-visible]/card:-translate-y-1 group-has-[.card-link:focus-visible]/card:opacity-0'
 const ON_HOVER = 'translate-y-1 opacity-0 group-hover/card:translate-y-0 group-hover/card:opacity-100 group-has-[.card-link:focus-visible]/card:translate-y-0 group-has-[.card-link:focus-visible]/card:opacity-100'
 // Secondary things wait for hover or focus, and are always shown on touch.
-const QUIET = 'opacity-0 transition-[opacity,translate] duration-[120ms] group-hover/card:translate-none group-hover/card:opacity-100 group-focus-within/card:translate-none group-focus-within/card:opacity-100 [@media(hover:none)]:translate-none [@media(hover:none)]:opacity-100 motion-reduce:transition-none'
+const QUIET = 'opacity-0 transition-[opacity,translate] duration-[120ms] group-hover/card:translate-none group-hover/card:opacity-100 group-has-[:focus-visible]/card:translate-none group-has-[:focus-visible]/card:opacity-100 [@media(hover:none)]:translate-none [@media(hover:none)]:opacity-100 motion-reduce:transition-none'
 
 /**
  * DropCard shows one drop in every grid, built to v2's drop card (design-system.html, Drop card):
@@ -80,7 +80,7 @@ export default function DropCard({
       data-dropped={state?.kind === 'dropped' || undefined}
       {...bind}
       className={cn(
-        'group/card relative flex w-full min-w-0 flex-col rounded-card bg-surface text-text shadow-[0_0_0_1px_var(--line),var(--e1)] transition-shadow duration-200 ease-[cubic-bezier(.2,.8,.2,1)] hover:shadow-[0_0_0_1px_var(--line-strong),var(--e2)] focus-within:shadow-[0_0_0_1px_var(--line-strong),var(--e2)] motion-reduce:transition-none',
+        'group/card relative flex w-full min-w-0 flex-col rounded-card bg-surface text-text shadow-[0_0_0_1px_var(--line),var(--e1)] transition-shadow duration-200 ease-[cubic-bezier(.2,.8,.2,1)] hover:shadow-[0_0_0_1px_var(--line-strong),var(--e2)] has-[:focus-visible]:shadow-[0_0_0_1px_var(--line-strong),var(--e2)] motion-reduce:transition-none',
         'has-[.card-link:focus-visible]:outline-2 has-[.card-link:focus-visible]:outline-offset-2 has-[.card-link:focus-visible]:outline-focus',
         'data-[drag=possible]:outline-[1.5px] data-[drag=possible]:outline-offset-2 data-[drag=possible]:outline-line-field data-[drag=possible]:outline-dashed data-[drag=over]:outline-2 data-[drag=over]:outline-offset-2 data-[drag=over]:outline-accent',
         'data-[dropped]:outline-2 data-[dropped]:outline-offset-2 data-[dropped]:outline-focus',
