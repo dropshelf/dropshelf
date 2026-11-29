@@ -316,7 +316,7 @@ test('#versions lands on Versions with both folds opened, and New version and Pu
   const versions = await within(d).findByRole('list', { name: 'Versions' })
   // The tab says it: no "Versions 2" heading over the timeline.
   expect(within(d).queryByRole('heading', { name: /Versions/ })).not.toBeInTheDocument()
-  expect(within(versions).getByRole('button', { name: 'Hide earlier' })).toHaveAttribute('aria-expanded', 'true')
+  expect(within(versions).getByRole('button', { name: /^\d+ earlier versions?$/ })).toHaveAttribute('aria-expanded', 'true')
   expect(within(versions).getByRole('button', { name: 'Publish version v2' })).toBeInTheDocument()
   expect(within(d).getByRole('button', { name: 'New version' })).toBeInTheDocument()
   await userEvent.click(within(versions).getByRole('button', { name: 'Publish version v2' }))
@@ -448,6 +448,24 @@ test('opening a card keeps the page behind it, and closing returns focus to that
   expect(within(screen.getByRole('article', { name: 'lunar.drop.example.com' })).getByRole('link', { name: 'lunar.drop.example.com' })).toHaveFocus()
 })
 
+// After a mouse or touch the focus is not put back on the card: a focused card wears its hover look
+// and would read as still chosen once the viewer has gone.
+test('closing after a pointer leaves no card focused', async () => {
+  server({ drops: [lunch, other] })
+  mount('/mine')
+  await screen.findAllByRole('article')
+  document.documentElement.dataset.input = 'pointer'
+  try {
+    await userEvent.click(within(screen.getByRole('article', { name: 'lunch.drop.example.com' })).getByRole('link', { name: 'lunch.drop.example.com' }))
+    await dialog()
+    await userEvent.keyboard('{Escape}')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(document.activeElement?.closest('article')).toBeNull()
+  } finally {
+    delete document.documentElement.dataset.input
+  }
+})
+
 // A named drop's card is labelled by its name, not its address, so the way back is found by address
 // another way: closing still lands on the card that opened the viewer.
 test('closing returns focus to a named drop’s card', async () => {
@@ -495,7 +513,24 @@ test('Who can view runs Private, Restricted, Organization, and a private drop sh
   await userEvent.click(within(who).getByRole('radio', { name: 'Restricted' }))
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.body?.visibility === 'restricted')).toBe(true))
   expect(await within(d).findByRole('combobox', { name: /Emails to invite/ })).toBeInTheDocument()
-  expect(within(within(d).getByRole('list', { name: 'People with access' })).getByRole('combobox', { name: 'Access for bob@example.com' })).toHaveValue('viewer')
+  expect(within(within(d).getByRole('list', { name: 'People with access' })).getByRole('button', { name: 'Access for bob@example.com: Can view' })).toBeInTheDocument()
+})
+
+// A person's role is the app's own menu: Can view and Can edit with a check on the current one, then
+// Remove access after a line.
+test('a person\'s access menu changes their role and removes them', async () => {
+  const calls = server({ drops: [mkDrop('lunch', { visibility: 'restricted' }), other], people: [{ email: 'bob@example.com', role: 'viewer', user: bob, addedAt: '2026-10-01T00:00:00Z' }] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const list = await within(d).findByRole('list', { name: 'People with access' })
+  await userEvent.click(await within(list).findByRole('button', { name: 'Access for bob@example.com: Can view' }))
+  expect(await screen.findByRole('menuitemradio', { name: 'Can view' })).toHaveAttribute('aria-checked', 'true')
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Can edit' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/people' && c.body?.role === 'editor')).toBe(true))
+  // The mock server appends rather than updates, so the list may hold Bob twice now.
+  await userEvent.click(within(list).getAllByRole('button', { name: /^Access for bob@example.com/ })[0])
+  await userEvent.click(await screen.findByRole('menuitem', { name: 'Remove access' }))
+  await waitFor(() => expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/v1/drops/lunch/people/bob%40example.com')).toBe(true))
 })
 
 // The invite field: the role sits inside the field, members are suggested as you
@@ -509,7 +544,7 @@ test('the invite field suggests colleagues, waits for valid addresses, and adds 
   const invite = within(d).getByRole('button', { name: 'Share' })
   expect(invite).toBeDisabled()
   await userEvent.type(field, 'ka')
-  expect(within(d).getByRole('combobox', { name: 'Access for the people you invite' })).toHaveValue('viewer')
+  expect(within(d).getByRole('button', { name: 'Access for the people you invite: Can view' })).toBeInTheDocument()
   await userEvent.click(await within(d).findByRole('option', { name: /Kari Nordmann/ }))
   // A picked colleague becomes a pill with its own remove button, and the field is free again.
   const pills = within(d).getByRole('list', { name: 'Addresses to invite' })
@@ -518,7 +553,11 @@ test('the invite field suggests colleagues, waits for valid addresses, and adds 
   await userEvent.type(field, 'oops')
   expect(invite).toBeDisabled()
   await userEvent.type(field, '{Backspace}{Backspace}{Backspace}{Backspace}ola@example.com')
-  await userEvent.selectOptions(within(d).getByRole('combobox', { name: 'Access for the people you invite' }), 'editor')
+  // The role is the app's own menu, not the browser's: the current role carries the check.
+  await userEvent.click(within(d).getByRole('button', { name: /^Access for the people you invite/ }))
+  expect(await screen.findByRole('menuitemradio', { name: 'Can view' })).toHaveAttribute('aria-checked', 'true')
+  await userEvent.click(screen.getByRole('menuitemradio', { name: 'Can edit' }))
+  expect(within(d).getByRole('button', { name: 'Access for the people you invite: Can edit' })).toBeInTheDocument()
   await userEvent.click(invite)
   await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/v1/drops/lunch/people').map((c) => c.body)).toEqual([{ email: 'kari@example.com', role: 'editor' }, { email: 'ola@example.com', role: 'editor' }]))
   await waitFor(() => expect(field).toHaveValue(''))
@@ -609,22 +648,34 @@ test('Add one opens Settings at the name, and again after the reader went back t
   expect(within(d).getByRole('tab', { name: 'Settings' })).toHaveAttribute('aria-selected', 'true')
 })
 
-// Who owns the drop and when it changed are under the name in the panel, not in the header.
-test('the panel names the owner and the reader\'s role on a colleague\'s drop they were added to', async () => {
+// Who owns the drop and when it changed are under the name in the panel, not in the header. The
+// reader's own role is not there: an editor finds it under Who can view.
+test('the panel names the owner under the name, without the reader\'s role', async () => {
   server({ drops: [mkDrop('lunch', { owner: bob, role: 'editor' }), other] })
-  const editor = mount()
-  let d = await dialog()
-  expect(within(d).getByRole('link', { name: 'Bob Berg' })).toHaveAttribute('href', '/users/B')
-  expect(within(d).getByText('· Editor')).toBeInTheDocument()
-  // The owner line comes after the description.
-  const line = within(d).getByText('· Editor').parentElement as HTMLElement
-  expect(line.previousElementSibling?.tagName).toBe('P')
-  expect(d.querySelector('header')).not.toHaveTextContent(/Bob|Editor/)
-  editor.unmount()
-  server({ drops: [mkDrop('lunch', { owner: bob, role: null }), other] })
   mount()
-  d = await dialog()
-  expect(within(d).queryByText(/· (Editor|Viewer)/)).not.toBeInTheDocument()
+  const d = await dialog()
+  const owner = within(d).getByRole('link', { name: 'Bob Berg' })
+  expect(owner).toHaveAttribute('href', '/users/B')
+  // The owner line comes after the description.
+  const line = owner.parentElement as HTMLElement
+  expect(line.previousElementSibling?.tagName).toBe('P')
+  expect(line).not.toHaveTextContent(/Editor|Viewer/)
+  expect(d.querySelector('header')).not.toHaveTextContent(/Bob|Editor/)
+})
+
+// An editor may not change who can view, and may not read the people list, so Who can view shows
+// the line and the two people the reader knows of: the owner and themself, read only.
+test('Who can view shows an editor the owner and themself, read only, without asking for the people', async () => {
+  const calls = server({ drops: [mkDrop('lunch', { owner: bob, role: 'editor', visibility: 'restricted' }), other] })
+  mount('/drops/lunch#settings')
+  const d = await dialog()
+  const list = await within(d).findByRole('list', { name: 'People with access' })
+  const rows = within(list).getAllByRole('listitem')
+  expect(rows.map((r) => r.textContent)).toEqual([expect.stringMatching(/^Bob Berg.*Owner$/), expect.stringMatching(/^You.*Can edit$/)])
+  expect(within(d).getByText(/Only the owner or an admin changes who can view it/)).toBeInTheDocument()
+  expect(within(d).queryByRole('group', { name: 'Who can view' })).not.toBeInTheDocument()
+  expect(within(list).queryByRole('combobox')).not.toBeInTheDocument()
+  expect(calls.some((c) => c.url === '/api/v1/drops/lunch/people')).toBe(false)
 })
 
 // Going to the Name field focuses it, and focus scrolls every scrollable ancestor to show it. A panel

@@ -817,7 +817,11 @@ export interface paths {
         delete: operations["deleteComment"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit a comment
+         * @description The comment's author alone, a reply's too: not the drop's owner, an editor or an admin. Any subset of the body, the mentions and whether a top-level comment is a change request; a field left out keeps its value. The body follows the rules of writing a comment. editedAt is set when anything changes, and no earlier text is kept. Only people the edit newly mentions are notified; nobody else is told of an edit. A change request made a plain comment loses its resolution. A comment that is not this drop's is a 404.
+         */
+        patch: operations["editComment"];
         trace?: never;
     };
     "/api/v1/drops/{slug}/comments/{id}/reactions/{emoji}": {
@@ -1679,10 +1683,15 @@ export interface components {
             author: components["schemas"]["Owner"];
             /** @description Plain text. */
             body: string;
-            /** @description A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Fixed when the comment is written; always false on a reply. */
+            /** @description A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Set when the comment is written, and its author may switch it by editing; always false on a reply. */
             changeRequest: boolean;
             /** Format: date-time */
             createdAt: string;
+            /**
+             * Format: date-time
+             * @description When the author last edited the comment; null when they never have.
+             */
+            editedAt: string | null;
             /** @description ULID. */
             id: string;
             /** @description The people the comment tags, in the order written; each was able to open the drop when it was written. The body holds their names as plain text, written @Name. */
@@ -1718,6 +1727,14 @@ export interface components {
             items: components["schemas"]["Comment"][];
             /** @description Pass as cursor= for the next page. Absent on the last page. */
             nextCursor?: string;
+        };
+        CommentPatch: {
+            /** @description Optional. The new text, trimmed, at most social.maxCommentBytes bytes, as when writing a comment. */
+            body?: string;
+            /** @description Optional. true makes a top-level comment a change request, false makes it a plain comment and clears its resolution. true is refused on a reply. */
+            changeRequest?: boolean;
+            /** @description Optional. The ids of everyone the comment tags after the edit, at most 10; it replaces the list. Only the people not tagged before are told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error. */
+            mentions?: string[];
         };
         CommentResolved: {
             /**
@@ -6192,6 +6209,90 @@ export interface operations {
             };
             /** @description Unknown slug, or a comment that is not this drop's. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    editComment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+                /** @description The comment id, or its number on the drop. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /** @description The fields to change. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentPatch"];
+            };
+        };
+        responses: {
+            /** @description The comment, with its replies when it is a top-level comment. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comment"];
+                };
+            };
+            /** @description Empty after trimming, over the byte cap, carrying a control character, a reply made a change request, or more than 10 mentions. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not the comment's author. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, or a comment that is not this drop's. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Sent from a session without Content-Type: application/json. */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

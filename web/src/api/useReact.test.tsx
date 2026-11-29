@@ -10,7 +10,7 @@ afterEach(() => vi.unstubAllGlobals())
 const me: Owner = { id: 'ME', email: 'me@example.com', name: 'Me' }
 const c1: Comment = {
   id: 'C1', author: me, body: 'hi', createdAt: '2026-11-10T10:00:00Z', parentId: null, replies: [], version: null, resolved: null,
-  via: null, anchor: null, number: null, changeRequest: false, mentions: [], reactions: [],
+  via: null, anchor: null, number: null, editedAt: null, changeRequest: false, mentions: [], reactions: [],
 }
 
 function setup(status: number) {

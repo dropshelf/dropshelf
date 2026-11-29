@@ -109,9 +109,11 @@ type Comment struct {
 	Author Owner   `json:"author"`
 	// Plain text.
 	Body string `json:"body"`
-	// A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Fixed when the comment is written; always false on a reply.
+	// A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Set when the comment is written, and its author may switch it by editing; always false on a reply.
 	ChangeRequest bool      `json:"changeRequest"`
 	CreatedAt     time.Time `json:"createdAt"`
+	// When the author last edited the comment; null when they never have.
+	EditedAt *time.Time `json:"editedAt"`
 	// ULID.
 	ID string `json:"id"`
 	// The people the comment tags, in the order written; each was able to open the drop when it was written. The body holds their names as plain text, written @Name.
@@ -149,6 +151,15 @@ type CommentPage struct {
 	Items []Comment `json:"items"`
 	// Pass as cursor= for the next page. Absent on the last page.
 	NextCursor *string `json:"nextCursor,omitempty"`
+}
+
+type CommentPatch struct {
+	// Optional. The new text, trimmed, at most social.maxCommentBytes bytes, as when writing a comment.
+	Body *string `json:"body,omitempty"`
+	// Optional. true makes a top-level comment a change request, false makes it a plain comment and clears its resolution. true is refused on a reply.
+	ChangeRequest *bool `json:"changeRequest,omitempty"`
+	// Optional. The ids of everyone the comment tags after the edit, at most 10; it replaces the list. Only the people not tagged before are told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error.
+	Mentions []string `json:"mentions,omitempty"`
 }
 
 type CommentResolved struct {

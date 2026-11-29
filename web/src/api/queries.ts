@@ -581,6 +581,34 @@ export function useResolveComment(slug: string) {
   })
 }
 
+/**
+ * useEditComment changes the author's own comment or reply: its body, its mentions and, on a top-level
+ * comment, whether it is a change request. The answer replaces the comment in the cached thread at
+ * once, so the edited text shows the moment the box closes, and the thread and every cache holding
+ * the drop are then read again, since the open change request count lives on the drop.
+ */
+export function useEditComment(slug: string) {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, body, changeRequest, mentions }: { id: string; body: string; changeRequest?: boolean; mentions: string[] }) =>
+      api<Comment>(`/api/v1/drops/${enc(slug)}/comments/${enc(id)}`, {
+        method: 'PATCH',
+        body: { body, mentions, ...(changeRequest !== undefined ? { changeRequest } : {}) },
+      }),
+    onSuccess: (saved) => {
+      const before = qc.getQueryData<InfiniteData<Page<Comment>>>(keys.comments(slug))
+      if (before) {
+        const pages = before.pages.map((p) => ({
+          ...p,
+          items: p.items.map((c) => (c.id === saved.id ? saved : { ...c, replies: c.replies.map((r) => (r.id === saved.id ? saved : r)) })),
+        }))
+        qc.setQueryData<InfiniteData<Page<Comment>>>(keys.comments(slug), { ...before, pages })
+      }
+      return Promise.all([qc.invalidateQueries({ queryKey: keys.comments(slug) }), ...dropCaches(qc, slug)])
+    },
+  })
+}
+
 // The drops whose comment thread owes a reload, per client: set by a reaction that was refused or
 // that cancelled a read in flight, and paid by the last reaction of the queue to settle.
 const reloadOwed = new WeakMap<QueryClient, Set<string>>()

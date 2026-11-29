@@ -137,6 +137,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("CommentNumbers", func(t *testing.T) { testCommentNumbers(t, open) })
 	t.Run("CommentNumbersUnderConcurrentWrites", func(t *testing.T) { testCommentNumbersConcurrent(t, open) })
 	t.Run("CommentMentions", func(t *testing.T) { testCommentMentions(t, open) })
+	t.Run("CommentEditing", func(t *testing.T) { testCommentEditing(t, open) })
 	t.Run("ChangeRequests", func(t *testing.T) { testChangeRequests(t, open) })
 	t.Run("Notifications", func(t *testing.T) { testNotifications(t, open) })
 	t.Run("AgentIdentity", func(t *testing.T) { testAgentIdentity(t, open) })
@@ -3690,6 +3691,68 @@ func testCommentMentions(t *testing.T, open Opener) {
 
 	require.NoError(t, s.Notifications().Notify(ctx, &store.Notification{ID: newID(), UserID: kari.ID, Kind: store.NotifyMention,
 		DropID: d.ID, CommentID: top.ID, SourceID: top.ID, ActorID: owner.ID, Excerpt: "@Kari @Bob look", CreatedAt: T}, 10*time.Minute))
+}
+
+// testCommentEditing pins EditComment: it replaces the body, the mentions and the change request mark,
+// stamps EditedAt only when one of them changes, clears the resolution of a change request made
+// conversation, and refuses to make a reply a change request.
+func testCommentEditing(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	owner, bob := user("eo@example.com"), user("eb@example.com")
+	for _, u := range []*store.User{owner, bob} {
+		require.NoError(t, s.Users().Create(ctx, u))
+	}
+	d := newDrop(owner.ID, "editing")
+	require.NoError(t, s.Drops().Create(ctx, d))
+	top := &store.Comment{ID: newID(), DropID: d.ID, UserID: bob.ID, Body: "make it blue", CreatedAt: T, ChangeRequest: true, Mentions: []string{owner.ID}}
+	require.NoError(t, s.Social().AddComment(ctx, top))
+	reply := &store.Comment{ID: newID(), DropID: d.ID, UserID: owner.ID, Body: "on it", CreatedAt: T.Add(time.Second), ParentID: &top.ID}
+	require.NoError(t, s.Social().AddComment(ctx, reply))
+	got := func(id string) *store.Comment {
+		t.Helper()
+		g, err := s.Social().GetComment(ctx, id)
+		require.NoError(t, err)
+		return g
+	}
+	require.Nil(t, got(top.ID).EditedAt)
+
+	same := store.CommentEdit{Body: "make it blue", Mentions: []string{owner.ID}, ChangeRequest: true}
+	require.NoError(t, s.Social().EditComment(ctx, top.ID, same, T.Add(time.Minute)))
+	require.Nil(t, got(top.ID).EditedAt, "nothing changed")
+
+	require.NoError(t, s.Social().EditComment(ctx, top.ID, store.CommentEdit{Body: "make it green", ChangeRequest: true}, T.Add(time.Minute)))
+	g := got(top.ID)
+	require.Equal(t, "make it green", g.Body)
+	require.Empty(t, g.Mentions)
+	require.True(t, g.ChangeRequest)
+	require.True(t, g.EditedAt.Equal(T.Add(time.Minute)))
+	require.True(t, g.CreatedAt.Equal(T), "the comment keeps its time")
+
+	_, err := s.Social().Resolve(ctx, top.ID, owner.ID, ptr(2), T.Add(2*time.Minute))
+	require.NoError(t, err)
+	require.NoError(t, s.Social().EditComment(ctx, top.ID, store.CommentEdit{Body: "make it green", ChangeRequest: true}, T.Add(3*time.Minute)))
+	require.NotNil(t, got(top.ID).ResolvedAt, "a change request kept keeps its resolution")
+	require.NoError(t, s.Social().EditComment(ctx, top.ID, store.CommentEdit{Body: "make it green"}, T.Add(3*time.Minute)))
+	g = got(top.ID)
+	require.False(t, g.ChangeRequest)
+	require.Nil(t, g.ResolvedAt)
+	require.Nil(t, g.ResolvedBy)
+	require.Nil(t, g.ResolvedVersion)
+	require.True(t, g.EditedAt.Equal(T.Add(3*time.Minute)))
+
+	require.ErrorIs(t, s.Social().EditComment(ctx, reply.ID, store.CommentEdit{Body: "x", ChangeRequest: true}, T), store.ErrIsReply)
+	require.NoError(t, s.Social().EditComment(ctx, reply.ID, store.CommentEdit{Body: "done", Mentions: []string{bob.ID}}, T.Add(4*time.Minute)))
+	r := got(reply.ID)
+	require.Equal(t, "done", r.Body)
+	require.Equal(t, []string{bob.ID}, r.Mentions)
+	require.NotNil(t, r.EditedAt)
+	require.ErrorIs(t, s.Social().EditComment(ctx, "missing", store.CommentEdit{Body: "x"}, T), store.ErrNotFound)
+
+	page, err := s.Social().ListComments(ctx, d.ID, store.ListOptions{Limit: 10})
+	require.NoError(t, err)
+	require.NotNil(t, page.Items[0].EditedAt, "a listing carries it")
+	require.NotNil(t, page.Items[0].Replies[0].EditedAt)
 }
 
 // testCommentAnchors pins the per-drop numbers pins show (design 2026-10-24 section 5.1, now every

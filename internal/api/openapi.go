@@ -405,6 +405,16 @@ func operations() map[string]operation {
 				"400": problem("Empty after trimming, over the byte cap, carrying a control character, with an anchor that is invalid or on a reply, a reply marked as a change request, or more than 10 mentions."),
 				"401": unauthorized, "404": notFound,
 				"415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
+		"editComment": {summary: "Edit a comment",
+			description: "The comment's author alone, a reply's too: not the drop's owner, an editor or an admin. Any subset of the body, the mentions and whether a top-level comment is a change request; a field left out keeps its value. " +
+				"The body follows the rules of writing a comment. editedAt is set when anything changes, and no earlier text is kept. Only people the edit newly mentions are notified; nobody else is told of an edit. " +
+				"A change request made a plain comment loses its resolution. A comment that is not this drop's is a 404.",
+			params:      []object{pathParam("slug", "The drop."), pathParam("id", "The comment id, or its number on the drop.")},
+			requestBody: jsonBody("The fields to change.", ref("CommentPatch")),
+			responses: object{"200": response("The comment, with its replies when it is a top-level comment.", ref("Comment")),
+				"400": problem("Empty after trimming, over the byte cap, carrying a control character, a reply made a change request, or more than 10 mentions."),
+				"401": unauthorized, "403": problem("Not the comment's author."), "404": problem("Unknown slug, or a comment that is not this drop's."),
+				"415": problem("Sent from a session without Content-Type: application/json."), "503": authUnavailable}},
 		"deleteComment": {summary: "Delete a comment",
 			description: "The comment's author or an admin, nobody else: the drop's owner and its editors may resolve a change request but not delete someone else's comment. The row is removed, with its replies when it is a top-level comment. A comment that is not this drop's is a 404.",
 			params:      []object{pathParam("slug", "The drop."), pathParam("id", "The comment id, or its number on the drop.")},
@@ -867,7 +877,7 @@ func components(sessionCookie string) object {
 				"bookmarkedByMe":     object{"type": "boolean", "description": "The caller's own bookmark. Nobody else's answer reports it."},
 				"openChangeRequests": object{"type": "integer", "description": "Open change requests on this drop: comments marked as change requests that nobody has resolved. Other comments never count."},
 			}),
-			"Comment": schema([]string{"id", "author", "body", "createdAt", "parentId", "replies", "version", "resolved", "via", "anchor", "number", "changeRequest", "mentions", "reactions"}, object{
+			"Comment": schema([]string{"id", "author", "body", "createdAt", "parentId", "replies", "version", "resolved", "via", "anchor", "number", "changeRequest", "mentions", "reactions", "editedAt"}, object{
 				"id": str("ULID."), "author": ref("Owner"), "body": str("Plain text."), "createdAt": timestamp(""),
 				"parentId":      nullable(str("The top-level comment this one answers; null on a top-level comment.")),
 				"replies":       object{"type": "array", "items": ref("Comment"), "description": "A top-level comment's answers, oldest first. Always empty on a reply: replies are one level deep."},
@@ -876,9 +886,10 @@ func components(sessionCookie string) object {
 				"via":           nullable(str("The agent client the comment was written through, such as Claude Code, or MCP when the client is not known. Null for a comment written any other way.")),
 				"anchor":        object{"oneOf": []object{ref("Anchor"), {"type": "null"}}, "description": "The spot on the page a top-level comment is pinned to; null on a comment without a pin, and always null on a reply."},
 				"number":        nullable(object{"type": "integer", "description": "The comment's number on this drop: the nth top-level comment is n, never reused. Null on a reply. A pin shows this number, and the comment routes and parentId accept it in place of the id."}),
-				"changeRequest": object{"type": "boolean", "description": "A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Fixed when the comment is written; always false on a reply."},
+				"changeRequest": object{"type": "boolean", "description": "A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Set when the comment is written, and its author may switch it by editing; always false on a reply."},
 				"mentions":      described(arrayOf(ref("Owner")), "The people the comment tags, in the order written; each was able to open the drop when it was written. The body holds their names as plain text, written @Name."),
 				"reactions":     described(arrayOf(ref("Reaction")), "The emoji people gave the comment, always in the order thumbsup, heart, laugh, tada, surprised, eyes, pray, rocket. Empty when there are none."),
+				"editedAt":      nullable(timestamp("When the author last edited the comment; null when they never have.")),
 			}),
 			"Reaction": schema([]string{"emoji", "count", "mine", "by"}, object{
 				"emoji": object{"type": "string", "enum": reactionNames, "description": "The reaction, by name."},
@@ -914,6 +925,11 @@ func components(sessionCookie string) object {
 				"anchor":        object{"allOf": []object{ref("Anchor")}, "description": "Optional. Pins the comment to a spot on the page; refused on a reply. The server assigns the pin's number."},
 				"changeRequest": object{"type": "boolean", "description": "Optional. true makes the comment a change request: something to fix, which can be resolved. Refused on a reply."},
 				"mentions":      described(object{"type": "array", "maxItems": 10, "items": object{"type": "string"}}, "Optional. The ids of the people the comment tags, from GET /api/v1/drops/{slug}/mentionable, at most 10. Each is told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error."),
+			}),
+			"CommentPatch": schema(nil, object{
+				"body":          str("Optional. The new text, trimmed, at most social.maxCommentBytes bytes, as when writing a comment."),
+				"changeRequest": object{"type": "boolean", "description": "Optional. true makes a top-level comment a change request, false makes it a plain comment and clears its resolution. true is refused on a reply."},
+				"mentions":      described(object{"type": "array", "maxItems": 10, "items": object{"type": "string"}}, "Optional. The ids of everyone the comment tags after the edit, at most 10; it replaces the list. Only the people not tagged before are told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error."),
 			}),
 			"Drop": schema([]string{"slug", "type", "url", "owner", "visibility", "role", "name", "description", "social", "retention", "expiresAt", "currentDeploy", "waitingVersion", "createdAt", "updatedAt"}, object{
 				"slug":          str("The subdomain label."),

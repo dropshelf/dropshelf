@@ -36,10 +36,12 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
     expect((await saved).status()).toBe(200)
     await expect(restricted).toBeChecked()
     await owner.getByRole('combobox', { name: /Emails to invite/ }).fill('user@example.com')
-    await owner.getByRole('combobox', { name: 'Access for the people you invite' }).selectOption('editor')
+    await owner.getByRole('button', { name: /^Access for the people you invite/ }).click()
+    // The role menu opens over the page, outside the viewer, as the drop menu does.
+    await page.getByRole('menuitemradio', { name: 'Can edit' }).click()
     await owner.getByRole('button', { name: 'Share', exact: true }).click()
     const row = owner.getByRole('listitem', { name: 'user@example.com' })
-    await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('editor')
+    await expect(row.getByRole('button', { name: 'Access for user@example.com: Can edit' })).toBeVisible()
 
     const editorContext = await browser.newContext()
     const editor = await editorContext.newPage()
@@ -63,8 +65,9 @@ test.describe.serial('an editor deploys a drop they do not own', () => {
 
       // The owner makes them a viewer. The editor's next page load has no Settings tab and no upload
       // control in Versions, and a deploy sent straight to the API from the same session is refused.
-      await row.getByRole('combobox', { name: 'Access for user@example.com' }).selectOption('viewer')
-      await expect(row.getByRole('combobox', { name: 'Access for user@example.com' })).toHaveValue('viewer')
+      await row.getByRole('button', { name: /^Access for user@example.com/ }).click()
+      await page.getByRole('menuitemradio', { name: 'Can view' }).click()
+      await expect(row.getByRole('button', { name: 'Access for user@example.com: Can view' })).toBeVisible()
       await editor.goto(`/drops/${slug}`)
       await expect(theirs.getByRole('tab', { name: /^Comments/ })).toBeVisible()
       await expect(theirs.getByRole('tab', { name: 'Settings' })).toHaveCount(0)

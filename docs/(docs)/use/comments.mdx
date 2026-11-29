@@ -1,6 +1,6 @@
 ---
 title: Comments and change requests
-description: Comment on a drop, pin a comment to a spot on its page, ask for a change and resolve it once a version fixes it.
+description: Comment on a drop, pin a comment to a spot on its page, edit what you wrote, ask for a change and resolve it once a version fixes it.
 ---
 
 Anyone who can open a dropshelf drop can comment on it in the dashboard. Use comments to give
@@ -26,7 +26,7 @@ Every comment is one of two kinds:
 - **A change request** asks for something to be fixed. It carries a **Change request** tag and stays
   open until someone resolves it.
 
-You choose the kind when you write the comment, and it cannot be changed afterwards.
+You choose the kind when you write the comment. Its author can switch it later by editing it.
 
 ## Post a comment
 
@@ -43,8 +43,7 @@ gets the next number on its drop, and keeps it for life. A deleted comment's num
 out again. People, the CLI and agents all refer to comments by these numbers.
 
 You can mention only people who can already open the drop. A mention tells them, and it never
-shares the drop with anyone. A comment cannot be edited after it is posted. Its author or an admin
-can delete it.
+shares the drop with anyone. A comment's author or an admin can delete it.
 
 ## Pin a comment to a spot on the page
 
@@ -83,6 +82,21 @@ Select **Reply** on a comment to answer it. Replies sit under the comment, one l
 no number of their own. A reply is never a change request and cannot be pinned.
 
 Select **React** to add one of eight emoji to a comment or a reply.
+
+## Edit your comment
+
+You can edit a comment or a reply you wrote. Nobody else can, not the drop's owner and not an
+admin. To edit one:
+
+1. Select **Edit** in its bar. Its text opens in a box, with the people it mentions still tagged.
+2. Change the text. Type `@` to mention someone else.
+3. To switch a top-level comment between conversation and a change request, select the
+   **Change request** icon.
+4. Select **Save**. To leave the comment as it was, select **Cancel** or press **Esc**.
+
+The comment then says **edited** after its time. dropshelf keeps no earlier text. Someone the edit
+newly mentions is told, and nobody else hears of it. A resolved change request made conversation
+loses its resolution, since only a change request is resolved.
 
 ## Resolve and reopen a change request
 
@@ -127,7 +141,7 @@ while an unread change request is among it, and teal otherwise. You hear of:
 
 - a comment or a change request on a drop you own or edit,
 - a reply to your comment, in a thread you replied in, or on a drop you own,
-- a comment that mentions you,
+- a comment that mentions you, or an edit that adds you to one,
 - your change request being resolved or reopened.
 
 Each unread line carries the same dot, amber on a change request. Several comments from one person

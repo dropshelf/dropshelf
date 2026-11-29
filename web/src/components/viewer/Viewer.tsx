@@ -231,8 +231,14 @@ export default function Viewer({ slug, order, page, me, instance }: { slug: stri
           }}
           // Closing gives the focus back to the card or row that opened the viewer, which is still on
           // the page behind it; the arrows may have moved to another drop, so it is found by address
-          // (data-host, since a named drop's link is labelled by its name).
+          // (data-host, since a named drop's link is labelled by its name). Only for someone moving by
+          // keyboard: after a mouse or touch (lib/inputModality.ts) a focused card wears its hover look,
+          // lifted with its actions showing, and reads as still chosen, so the focus is let go.
           onCloseAutoFocus={(e) => {
+            if (document.documentElement.dataset.input === 'pointer') {
+              e.preventDefault()
+              return
+            }
             const back = document.querySelector<HTMLElement>(`.card-link[data-host="${host}"], .row-link[data-host="${host}"]`)
             if (back) {
               e.preventDefault()

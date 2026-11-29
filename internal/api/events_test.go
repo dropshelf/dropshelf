@@ -63,7 +63,7 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		"likeDrop": "a reaction, not a change anyone asks about", "unlikeDrop": "same",
 		"addReaction": "an emoji on a comment, not a change anyone asks about", "removeReaction": "same",
 		"bookmarkDrop": "private to the member", "unbookmarkDrop": "same",
-		"addComment": "content, listed on the drop itself", "markNotificationsRead": "private to the member", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
+		"addComment": "content, listed on the drop itself", "editComment": "the author's own words, as writing them is", "markNotificationsRead": "private to the member", "updateMe": "a bio", "putAvatar": "a picture", "deleteAvatar": "same",
 		"uploadWithTicket":       "runs createDrop or redeployDrop, whose drop.draft is its event; uploads_test checks it",
 		"sendPlanFile":           "bytes for an open plan; commitPlan's event is the version's (plans_test checks it)",
 		"sendPlanFiles":          "same",

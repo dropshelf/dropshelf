@@ -196,6 +196,8 @@ type CommentRepr struct {
 	// with its count, whether the viewer gave it and the first ten who did (design 2026-11-09).
 	// Always an array, empty when there are none.
 	Reactions []ReactionRepr `json:"reactions"`
+	// EditedAt is when the author last edited the comment, null when they never have.
+	EditedAt *time.Time `json:"editedAt"`
 }
 
 // ReactionRepr is one emoji on a comment: Count is everyone who gave it, By the first ten of them,

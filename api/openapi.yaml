@@ -204,11 +204,17 @@ components:
                     description: Plain text.
                     type: string
                 changeRequest:
-                    description: A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Fixed when the comment is written; always false on a reply.
+                    description: A change request asks for a fix; anything else is conversation. Only a change request is resolved, and only open change requests count as unresolved. Set when the comment is written, and its author may switch it by editing; always false on a reply.
                     type: boolean
                 createdAt:
                     format: date-time
                     type: string
+                editedAt:
+                    description: When the author last edited the comment; null when they never have.
+                    format: date-time
+                    type:
+                        - string
+                        - "null"
                 id:
                     description: ULID.
                     type: string
@@ -267,6 +273,7 @@ components:
                 - changeRequest
                 - mentions
                 - reactions
+                - editedAt
             type: object
         CommentCreate:
             properties:
@@ -303,6 +310,21 @@ components:
                     type: string
             required:
                 - items
+            type: object
+        CommentPatch:
+            properties:
+                body:
+                    description: Optional. The new text, trimmed, at most social.maxCommentBytes bytes, as when writing a comment.
+                    type: string
+                changeRequest:
+                    description: Optional. true makes a top-level comment a change request, false makes it a plain comment and clears its resolution. true is refused on a reply.
+                    type: boolean
+                mentions:
+                    description: Optional. The ids of everyone the comment tags after the edit, at most 10; it replaces the list. Only the people not tagged before are told they were mentioned. Repeats and anyone who cannot open the drop are left out without an error.
+                    items:
+                        type: string
+                    maxItems: 10
+                    type: array
             type: object
         CommentResolved:
             properties:
@@ -5316,6 +5338,73 @@ paths:
                                 $ref: '#/components/schemas/Problem'
                     description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
             summary: Delete a comment
+        patch:
+            description: 'The comment''s author alone, a reply''s too: not the drop''s owner, an editor or an admin. Any subset of the body, the mentions and whether a top-level comment is a change request; a field left out keeps its value. The body follows the rules of writing a comment. editedAt is set when anything changes, and no earlier text is kept. Only people the edit newly mentions are notified; nobody else is told of an edit. A change request made a plain comment loses its resolution. A comment that is not this drop''s is a 404.'
+            operationId: editComment
+            parameters:
+                - description: The drop.
+                  in: path
+                  name: slug
+                  required: true
+                  schema:
+                    type: string
+                - description: The comment id, or its number on the drop.
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CommentPatch'
+                description: The fields to change.
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/Comment'
+                    description: The comment, with its replies when it is a top-level comment.
+                "400":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Empty after trimming, over the byte cap, carrying a control character, a reply made a change request, or more than 10 mentions.
+                "401":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: No session cookie or bearer token, or the credential is expired or revoked.
+                "403":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Not the comment's author.
+                "404":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: Unknown slug, or a comment that is not this drop's.
+                "415":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'Sent from a session without Content-Type: application/json.'
+                "503":
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/Problem'
+                    description: 'The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it.'
+            summary: Edit a comment
     /api/v1/drops/{slug}/comments/{id}/reactions/{emoji}:
         delete:
             description: 'Removes the caller''s emoji from a comment or a reply. Idempotent: taking back a reaction you never gave changes nothing.'

@@ -3,6 +3,7 @@ import { useRef, useState } from 'react'
 import { useInvitable, useInvitableMembers } from '../api/queries'
 import type { Owner, Role } from '../api/types'
 import { entriesOf } from '../components/drop/entries'
+import RoleMenu from '../components/drop/RoleMenu'
 import Avatar from '../components/ui/Avatar'
 import { cn } from '../components/ui/cn'
 import { useDebounced } from '../hooks/useDebounced'
@@ -13,14 +14,6 @@ import { firstName } from '../lib/people'
 export const EMAIL = /^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/
 
 export type Invites = { emails: string[]; role: Role }
-
-/**
- * roleBtn is the Can view / Can edit control (design-system.html, People field, .rolebtn): plain
- * muted text with the shared chevron, a light fill on hover, sized to the choice it shows; the caller
- * gives its height. It is a native select, so the keyboard and screen readers get the platform's own menu.
- */
-export const roleBtn =
-  'shrink-0 cursor-pointer rounded-md border-0 bg-transparent pr-[22px] pl-2 text-xs font-medium text-text-muted [field-sizing:content] [background-position:right_6px_center] [background-size:13px_13px] transition-colors duration-[120ms] outline-none hover:bg-hover hover:text-text focus-ring disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none'
 
 /**
  * InviteField is the people field (design-system.html, People field): who can open a Restricted drop,
@@ -207,10 +200,7 @@ export default function InviteField({
               />
             </li>
           </ul>
-          <select aria-label={roleLabel} value={value.role} onChange={(e) => onChange({ ...value, role: e.target.value as Role })} className={cn(roleBtn, 'h-6')}>
-            <option value="viewer">Can view</option>
-            <option value="editor">Can edit</option>
-          </select>
+          <RoleMenu label={roleLabel} value={value.role} onChange={(role) => onChange({ ...value, role })} className="h-6" />
         </div>
         <div id={`${id}-list`} role="listbox" aria-label="Suggestions" hidden={!showList} className="absolute top-[calc(100%+4px)] right-0 left-0 z-10 grid gap-0.5 rounded-card bg-raised p-1 shadow-e3">
           {suggestions.map((u, i) => (

@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import Availability from './Availability'
 import { renderApp } from '../../test/render'
-import { endDay, isoDay } from '../../lib/retention'
+import { endDay } from '../../lib/retention'
+import { dayButton, pickDay } from '../../test/pickDay'
 import type { Drop } from '../../api/types'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -50,11 +51,11 @@ test('a preset is sent at once; Custom sends nothing until Set, then closes and 
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   expect(within(group()).getByRole('radio', { name: 'Custom' })).toHaveAttribute('aria-checked', 'true')
   const date = screen.getByLabelText('Last day online')
-  // The date takes the row's spare room, and no line repeats the longest end: the field's max holds it.
+  // The date takes the row's spare room, and no line repeats the longest end: the calendar's last day holds it.
   expect(date).toHaveClass('flex-1')
   expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
   // Picking a date sends nothing; only Set does, and it sends the whole days to that date.
-  fireEvent.change(date, { target: { value: isoDay(new Date(Date.now() + 45 * DAY)) } })
+  await pickDay('Last day online', new Date(Date.now() + 45 * DAY))
   expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1)
   await userEvent.click(screen.getByRole('button', { name: 'Set' }))
   await waitFor(() => expect(calls).toContainEqual({ method: 'PATCH', body: { retention: '45d' } }))
@@ -80,7 +81,12 @@ test('an editor sees the choices that end sooner dimmed, and sending them is not
   await userEvent.click(within(group()).getByRole('radio', { name: '7 days' }))
   expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(0)
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
-  expect(screen.getByLabelText('Last day online')).toHaveAttribute('min', isoDay(end))
+  // The calendar opens on the current end, and nothing before it can be picked.
+  await userEvent.click(screen.getByRole('button', { name: /^Last day online:/ }))
+  const before = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1)
+  expect(dayButton(end)).toBeEnabled()
+  if (dayButton(before)) expect(dayButton(before)).toBeDisabled()
+  await userEvent.keyboard('{Escape}')
   // An editor is told only who can end it sooner.
   expect(screen.getByText('Only the owner or an admin can make it end sooner.')).toBeInTheDocument()
   expect(screen.queryByText(/days from today/)).not.toBeInTheDocument()
@@ -102,9 +108,14 @@ test('an editor’s first day is the one that reaches the current end, counted i
   renderApp(<Availability drop={{ ...drop, role: 'editor', expiresAt: later.toISOString() }} rules={rules} owner={false} headingId="h" />)
   await userEvent.click(within(group()).getByRole('radio', { name: 'Custom' }))
   const today = new Date()
-  const first = isoDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 21))
-  expect(screen.getByLabelText('Last day online')).toHaveAttribute('min', first)
-  expect(screen.getByLabelText('Last day online')).toHaveValue(first)
+  const first = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 21)
+  const words = first.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(/,/g, '')
+  expect(screen.getByRole('button', { name: /^Last day online:/ })).toHaveAccessibleName(`Last day online: ${words}`)
+  await userEvent.click(screen.getByRole('button', { name: /^Last day online:/ }))
+  const dayBefore = new Date(first.getFullYear(), first.getMonth(), first.getDate() - 1)
+  expect(dayButton(first)).toBeEnabled()
+  if (dayButton(dayBefore)) expect(dayButton(dayBefore)).toBeDisabled()
+  await userEvent.keyboard('{Escape}')
   expect(screen.getByRole('button', { name: 'Set' })).toBeEnabled()
 })
 

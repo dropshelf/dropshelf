@@ -879,12 +879,21 @@ type Comment struct {
 	// unique per drop and never reused; a pin shows it (design 2026-11-14 section 1.1). Nil on a reply.
 	Number *int
 	// ChangeRequest marks a comment that asks for a fix rather than conversation (design 2026-10-24
-	// section 15). It is the caller's to set when the comment is written and never changes; a reply
-	// that sets it is refused with ErrIsReply.
+	// section 15). It is the caller's to set when the comment is written, and EditComment may switch
+	// it; a reply that sets it is refused with ErrIsReply.
 	ChangeRequest bool
 	// Mentions are the ids of the members a comment tags, in the order given, at most ten (design
 	// 2026-10-24 section 17). The caller decides who may be tagged; the store keeps them as given.
 	Mentions []string
+	// EditedAt is when EditComment last changed the comment, nil when it never has.
+	EditedAt *time.Time
+}
+
+// CommentEdit is what an edit sets on a comment: every field replaces the stored one.
+type CommentEdit struct {
+	Body          string
+	Mentions      []string
+	ChangeRequest bool
 }
 
 // Reaction is one person's emoji on a comment or reply (design 2026-11-09). Emoji is a name from the
@@ -925,6 +934,11 @@ type SocialRepo interface {
 	// GetCommentByNumber is a drop's top-level comment by its number; ErrNotFound when there is none.
 	GetCommentByNumber(ctx context.Context, dropID string, number int) (*Comment, error)
 	DeleteComment(ctx context.Context, id string) error // ErrNotFound when gone
+	// EditComment replaces a comment's body, mentions and change request mark with e's, and sets
+	// EditedAt to at when any of them differs, so saving the same text marks nothing. A change request
+	// made conversation loses its resolution, since only a change request is resolved. ErrNotFound for
+	// no such comment, ErrIsReply for a reply made a change request.
+	EditComment(ctx context.Context, id string, e CommentEdit, at time.Time) error
 	// ListComments pages a drop's top-level comments oldest first, on (created_at, id), each with
 	// every reply it has, oldest first, so a thread is never split across pages. The cursor is opaque
 	// and ErrInvalidCursor for anything this store did not issue.

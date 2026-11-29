@@ -33,8 +33,8 @@ const drop: Drop = {
   createdAt: '',
   updatedAt: '',
 }
-const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: true, mentions: [] }
-const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: true, mentions: [] }
+const mine: Comment = { id: 'C1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'Mine', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: true, mentions: [] }
+const theirs: Comment = { id: 'C2', author: { id: 'Z', email: 'zed@example.com', name: 'Zed' }, body: 'Theirs', createdAt: new Date().toISOString(), parentId: null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: true, mentions: [] }
 
 type Call = { url: string; method: string; body: unknown }
 
@@ -73,7 +73,7 @@ function server(opts: { maxCommentBytes?: number; items?: Comment[]; people?: ty
       }
       if (url === '/api/v1/drops/lunch/comments' && method === 'POST') {
         const sent = JSON.parse(init?.body as string) as { body: string; parentId?: string; mentions?: string[] }
-        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
+        const c: Comment = { id: `C${items.length + 10}`, author: { id: me.id, email: me.email, name: me.name }, body: sent.body, createdAt: new Date().toISOString(), parentId: sent.parentId ?? null, replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: (sent as { changeRequest?: boolean }).changeRequest ?? false, mentions: offered.filter((o) => sent.mentions?.includes(o.id)) }
         // The server pages by top-level comment and nests replies under their parent.
         items = sent.parentId ? items.map((p) => (p.id === sent.parentId ? { ...p, replies: [...p.replies, c] } : p)) : [...items, c]
         return new Response(JSON.stringify(c), { status: 201 })
@@ -240,7 +240,7 @@ test('the cap counts bytes the way the server counts them, not characters', asyn
   expect(writes(calls)[0].body).toBe('{"body":"ærli"}')
 })
 
-const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, number: null, reactions: [], changeRequest: false, mentions: [] }] }
+const withReply: Comment = { ...theirs, replies: [{ id: 'R1', author: { id: 'B', email: 'bob@example.com', name: 'Bob' }, body: 'A reply', createdAt: new Date().toISOString(), parentId: 'C2', replies: [], version: null, resolved: null, via: null, anchor: null, number: null, editedAt: null, reactions: [], changeRequest: false, mentions: [] }] }
 
 // Threads (design 2026-10-18 section 3): a reply sits under its comment, Reply opens a box there and
 // posts with the parent id. A reply has its own Reply too, which answers the same thread.

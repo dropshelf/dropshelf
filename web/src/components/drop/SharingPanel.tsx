@@ -2,14 +2,15 @@ import { Building2, Lock, Users } from 'lucide-react'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import { detailOf } from '../../api/client'
 import { useAddPerson, useInstance, usePeople, useRemovePerson, useUpdateDrop } from '../../api/queries'
-import type { Drop, Person, Role, User, Visibility } from '../../api/types'
-import InviteField, { EMAIL, roleBtn } from '../../deploy/InviteField'
+import type { Drop, Role, User, Visibility } from '../../api/types'
+import InviteField, { EMAIL } from '../../deploy/InviteField'
 import { useToast } from '../../hooks/useToast'
 import Avatar from '../ui/Avatar'
 import Button from '../ui/Button'
-import { cn } from '../ui/cn'
 import { segRadio, segRadioTrack } from '../RetentionSelector'
 import { entriesOf } from './entries'
+import RoleMenu from './RoleMenu'
+import { row } from './people'
 
 // The choices always run in this order, each with its word and icon (design-system.html, Writing:
 // Who can view). Organization is the API's public.
@@ -19,7 +20,6 @@ const vis: Record<Visibility, { word: string; icon: ReactNode; note: string }> =
   restricted: { word: 'Restricted', icon: <Users aria-hidden="true" />, note: 'Only the people below, and admins, can open it.' },
   public: { word: 'Organization', icon: <Building2 aria-hidden="true" />, note: 'Every member can open it. Add people to let them edit.' },
 }
-const roleLabel: Record<Role, string> = { viewer: 'Can view', editor: 'Can edit' }
 
 /**
  * SharingPanel is Who can view in the viewer's Settings (design-system.html, Drop settings): the
@@ -83,11 +83,6 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
     } finally {
       setBusy(false)
     }
-  }
-
-  function changeAccess(p: Person, value: string) {
-    if (value === 'remove') remove.mutate(p.email)
-    else add.mutate({ email: p.email, role: value as Role })
   }
 
   const owner = drop.owner
@@ -188,12 +183,7 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
                 </span>
                 {/* Named with the address: a list of ten otherwise announces ten menus with nothing
                     to tell them apart. */}
-                <select aria-label={`Access for ${p.email}`} value={p.role} disabled={add.isPending || remove.isPending} onChange={(e) => changeAccess(p, e.target.value)} className={cn(roleBtn, 'h-7')}>
-                  <option value="editor">{roleLabel.editor}</option>
-                  <option value="viewer">{roleLabel.viewer}</option>
-                  <option disabled>──────</option>
-                  <option value="remove">Remove access</option>
-                </select>
+                <RoleMenu label={`Access for ${p.email}`} value={p.role} disabled={add.isPending || remove.isPending} onChange={(role) => add.mutate({ email: p.email, role })} onRemove={() => remove.mutate(p.email)} className="h-7" />
               </li>
             ))}
           </ul>
@@ -207,7 +197,3 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
     </div>
   )
 }
-
-// A person's row (the prototype's .person-row): a 28px picture, the name over the address, the role
-// at the right, and a hairline between rows.
-const row = 'grid grid-cols-[28px_1fr_auto] items-center gap-2.5 py-[7px] shadow-[0_-1px_0_var(--line)] first:shadow-none'

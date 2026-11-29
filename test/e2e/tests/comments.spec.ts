@@ -78,3 +78,58 @@ test.describe.serial('a comment goes round the loop', () => {
     }
   })
 })
+
+/**
+ * Editing your own comment through the dashboard: the author changes the words and makes a change
+ * request plain conversation, the thread says the comment was edited, and the drop's owner, who did
+ * not write it, is offered no Edit.
+ */
+test('the author edits their own comment, and the owner cannot', async ({ browser }) => {
+  test.setTimeout(120_000)
+  const editSlug = `e2e-${runId}-comment-edit`
+  const ownerContext = await browser.newContext()
+  const authorContext = await browser.newContext()
+  const owner = await ownerContext.newPage()
+  const author = await authorContext.newPage()
+  try {
+    await login(owner, 'user@example.com')
+    const created = await write(owner.request, 'POST', `/api/v1/drops?type=site&slug=${editSlug}`, zipDir(fixtureDir, { 'index.html': '<h1>sales</h1>' }), 'application/zip')
+    expect(created.status()).toBe(202)
+    await expect.poll(async () => (await (await owner.request.get(`${baseURL}/api/v1/drops/${editSlug}`)).json()).currentDeploy?.status, { timeout: 60_000 }).toBe('live')
+
+    await login(author, 'admin@example.com')
+    await author.goto(`/drops/${editSlug}`)
+    const viewer = author.getByRole('dialog', { name: new RegExp(editSlug) })
+    await viewer.getByRole('textbox', { name: 'Add a comment' }).fill('Make Mrach blue')
+    await viewer.getByRole('button', { name: 'Change request' }).click()
+    await viewer.getByRole('button', { name: 'Post' }).click()
+    const posted = viewer.locator('li[data-comment-id]').filter({ hasText: 'Make Mrach blue' })
+    await expect(posted).toBeVisible()
+    // By its id from here on: the words it was found by change.
+    const id = await posted.getAttribute('data-comment-id')
+    const card = viewer.locator(`li[data-comment-id="${id}"]`)
+
+    await card.hover()
+    await card.getByRole('button', { name: 'Edit your comment' }).click()
+    const box = card.getByRole('textbox', { name: 'Edit your comment' })
+    await box.fill('Make March blue')
+    await card.getByRole('button', { name: 'Change request', pressed: true }).click()
+    await card.getByRole('button', { name: 'Save' }).click()
+    await expect(box).toBeHidden()
+    await expect(card).toContainText('Make March blue')
+    await expect(card).toContainText('edited')
+    await expect(card.getByText('Change request', { exact: true })).toBeHidden()
+
+    await owner.goto(`/drops/${editSlug}`)
+    const ownerCard = owner.getByRole('dialog', { name: new RegExp(editSlug) }).locator(`li[data-comment-id="${id}"]`)
+    await expect(ownerCard).toContainText('edited')
+    await ownerCard.hover()
+    await expect(ownerCard.getByRole('button', { name: /^Reply to / })).toBeVisible()
+    await expect(ownerCard.getByRole('button', { name: /^Edit your/ })).toHaveCount(0)
+  } finally {
+    const gone = await write(owner.request, 'DELETE', `/api/v1/drops/${editSlug}`).catch(() => null)
+    await ownerContext.close()
+    await authorContext.close()
+    expect(gone && [204, 404].includes(gone.status()), `cleanup of ${editSlug} answered ${gone?.status() ?? 'no response'}`).toBeTruthy()
+  }
+})

@@ -111,6 +111,7 @@ var dropPathRoutes = []call{
 	{method: "DELETE", path: "/api/v1/drops/%s/bookmark"},
 	{method: "GET", path: "/api/v1/drops/%s/comments"},
 	{method: "POST", path: "/api/v1/drops/%s/comments", body: `{"body":"hello"}`},
+	{method: "PATCH", path: "/api/v1/drops/%s/comments/" + gatedCommentID, body: `{"body":"x"}`},
 	{method: "DELETE", path: "/api/v1/drops/%s/comments/" + gatedCommentID},
 	{method: "PUT", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/resolved", contentType: "application/json"},
 	{method: "DELETE", path: "/api/v1/drops/%s/comments/" + gatedCommentID + "/resolved"},

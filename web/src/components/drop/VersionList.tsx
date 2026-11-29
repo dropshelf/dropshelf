@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleAlert, Upload } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { detailOf } from '../../api/client'
 import { useDropVersions } from '../../api/queries'
@@ -18,8 +18,6 @@ import Tooltip from '../ui/Tooltip'
 // is an agent. clientSource in internal/api/events.go picks: the principal's kind separates web from
 // the other two, and on a token request the MCP server's client header separates mcp from api. The
 // drops `dropshelf-server demo install` made are demo.
-const sourceWord: Record<Version['source'], string> = { web: 'Dashboard', api: 'API', mcp: 'Agent', demo: 'Demo' }
-
 type Kind = 'pub' | 'draft' | 'fail' | 'gone' | 'up' | 'prev'
 
 /** kindOf is the version's place on the timeline, which picks its dot and the word beside its number. */
@@ -71,8 +69,8 @@ const quiet = 'grid size-7 shrink-0 place-items-center rounded-md text-text-mute
  * itself on it), below it a fold opens the earlier ones, each on its own. Arriving at the versions
  * (#versions, V, a status) opens both. A drop with nothing published shows every version, with no folds.
  *
- * Each row is the number and its state in words, then the compact time, who, from where and how
- * big. The row's first line ends with its actions, in this order: the note (an exclamation mark),
+ * Each row is the number and its state in words, then the compact time, who and how big; where
+ * it came from is not shown. The row's first line ends with its actions, in this order: the note (an exclamation mark),
  * the line an agent or the CLI wrote on what the version changes; Preview (a page with a magnifier);
  * and Publish. The note shows on hover or focus on every row, and stays while it is open; Preview
  * and Publish show always on a draft and on hover or focus on a previous version. All of them
@@ -135,18 +133,19 @@ export default function VersionList({
   const middle = li < 0 ? items : [items[li]]
   const drafts = newer.filter((v) => kindOf(v) === 'draft').length
   const failed = newer.filter((v) => kindOf(v) === 'fail').length
-  // "1 newer · Draft v4", or "3 newer · 1 draft".
+  // "1 newer · Draft v4", or "3 newer · 1 draft". A fold keeps its words open or shut: the chevron
+  // says which.
   const newerLabel =
     newer.length === 1
-      ? `1 newer${word[kindOf(newer[0])] ? ` · ${word[kindOf(newer[0])]}` : ''} v${newer[0].version}`
-      : `${newer.length} newer${failed ? ` · ${failed} failed` : drafts ? ` · ${drafts} draft` : ''}`
+      ? dotted(word[kindOf(newer[0])] ? ['1 newer', `${word[kindOf(newer[0])]} v${newer[0].version}`] : [`1 newer v${newer[0].version}`])
+      : dotted([`${newer.length} newer`, failed ? `${failed} failed` : drafts ? `${drafts} draft` : ''].filter(Boolean))
 
   const row = (v: Version) => <Row key={v.id} v={v} canManage={canManage} previewing={v.id === previewing} onPreview={onPreview} busy={publish.isPending} onPublish={() => publish.publish(v.id)} />
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">
         <p className="min-w-0 flex-1 text-xs text-text-muted">
-          The address always serves the published version.{canManage ? ' Preview any other at its own address.' : ''}
+          Visitors see the published version.
         </p>
         {onNewVersion && (
           <Button variant="secondary" size="sm" onClick={onNewVersion}>
@@ -164,14 +163,14 @@ export default function VersionList({
         <ul aria-label="Versions" className="m-0 list-none p-0">
           {newer.length > 0 && (
             <Fold open={newerOpen} onToggle={() => setNewerOpen(!newerOpen)}>
-              {newerOpen ? 'Hide newer' : newerLabel}
+              {newerLabel}
             </Fold>
           )}
           {newerOpen && newer.map(row)}
           {middle.map(row)}
           {earlier.length > 0 && (
             <Fold open={earlierOpen} onToggle={() => setEarlierOpen(!earlierOpen)}>
-              {earlierOpen ? 'Hide earlier' : `${earlier.length} earlier ${earlier.length === 1 ? 'version' : 'versions'}`}
+              {`${earlier.length} earlier ${earlier.length === 1 ? 'version' : 'versions'}`}
             </Fold>
           )}
           {earlierOpen && earlier.map(row)}
@@ -182,6 +181,24 @@ export default function VersionList({
 }
 
 /** Fold is a row on the rail that opens or folds one side of the published version. */
+/**
+ * dotted parts facts on one line with a middle dot that has room on both sides: the font's own space
+ * is narrow beside the dot, so the dot is padded. The text stays "9h · admin · 20 kB".
+ */
+function dotted(parts: string[]): ReactNode {
+  return parts.map((part, i) => (
+    <Fragment key={i}>
+      {i > 0 && (
+        <>
+          {' '}
+          <span className="px-[3px]">·</span>{' '}
+        </>
+      )}
+      {part}
+    </Fragment>
+  ))
+}
+
 function Fold({ open, onToggle, children }: { open: boolean; onToggle: () => void; children: ReactNode }) {
   return (
     <li className={rail}>
@@ -200,7 +217,6 @@ function Fold({ open, onToggle, children }: { open: boolean; onToggle: () => voi
 
 function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Version; canManage: boolean; previewing: boolean; onPreview?: (v: Version) => void; busy: boolean; onPublish: () => void }) {
   const kind = kindOf(v)
-  const source = sourceWord[v.source] ?? v.source
   // The demo installer's account has a two-word name that reads wrong cut to its first word.
   const who = v.source === 'demo' ? v.createdBy.name || v.createdBy.email : firstName(v.createdBy)
   const canPreview = canManage && !v.live && !!v.previewUrl
@@ -209,7 +225,7 @@ function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Vers
   // focus, and every row its note.
   const hidden = kind === 'prev' && onHover
   return (
-    <li className={cn(rail, 'group/row grid grid-cols-[16px_1fr] gap-3 rounded-md py-2.5 pr-2 pl-1.5 transition-colors duration-[120ms]', kind === 'pub' ? 'bg-accent-soft' : 'hover:bg-hover')} title={`${v.createdBy.name || v.createdBy.email} · ${source} · ${formatCount(v.fileCount, 'file')}, ${v.purged ? 'was ' : ''}${formatBytes(v.totalBytes)}`}>
+    <li className={cn(rail, 'group/row grid grid-cols-[16px_1fr] gap-3 rounded-md py-2.5 pr-2 pl-1.5 transition-colors duration-[120ms]', kind === 'pub' ? 'bg-accent-soft' : 'hover:bg-hover')} title={`${v.createdBy.name || v.createdBy.email} · ${formatCount(v.fileCount, 'file')}, ${v.purged ? 'was ' : ''}${formatBytes(v.totalBytes)}`}>
       <span aria-hidden="true" className={cn('relative z-10 mt-0.5 size-4 rounded-full', dotClass[kind])} />
       <div className="min-w-0">
         <div className="flex min-h-5 items-center gap-2">
@@ -218,7 +234,7 @@ function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Vers
           {previewing && <Badge tone="accent">Previewing</Badge>}
           {/* Note, Preview, Publish, left to right; hidden ones keep their place, so nothing moves on hover. */}
           <span className="-my-1 ml-auto flex items-center gap-1">
-            {v.note && <NoteButton v={v} who={who} source={source} />}
+            {v.note && <NoteButton v={v} who={who} />}
             {(canPreview || canPublish) && (
               <span className={cn('flex items-center gap-1 transition-opacity duration-[120ms] motion-reduce:transition-none', hidden)}>
                 {/* Every action names its version: a history of ten rows otherwise announces ten
@@ -253,7 +269,7 @@ function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Vers
         </div>
         <p className="mt-0.5 truncate text-xs text-text-muted">
           {/* A version whose files are gone takes no room, so it shows no size; the tooltip keeps what it was. */}
-          {[agoCompact(new Date(v.createdAt)), `${who}${source !== 'Dashboard' ? ` via ${source}` : ''}`, v.purged ? null : formatBytes(v.totalBytes)].filter(Boolean).join(' · ')}
+          {dotted([agoCompact(new Date(v.createdAt)), who, v.purged ? '' : formatBytes(v.totalBytes)].filter(Boolean))}
         </p>
         {v.status === 'failed' && v.error && <p className="mt-1 text-label text-danger">{v.error}</p>}
       </div>
@@ -271,7 +287,7 @@ function Row({ v, canManage, previewing, onPreview, busy, onPublish }: { v: Vers
  * the icon's, so it opens over the website beside the panel instead of being cut off by the panel's
  * scroll. It takes no pointer, so the page under it still gets the press that closes it.
  */
-function NoteButton({ v, who, source }: { v: Version; who: string; source: string }) {
+function NoteButton({ v, who }: { v: Version; who: string }) {
   const id = useId()
   const [pinned, setPinned] = useState(false)
   const [hover, setHover] = useState(false)
@@ -352,7 +368,7 @@ function NoteButton({ v, who, source }: { v: Version; who: string; source: strin
             className="pointer-events-none fixed z-50 block w-64 max-w-[calc(100vw-16px)] rounded-card bg-raised p-3 text-left text-label leading-[18px] text-text shadow-e3"
           >
             <span className="mb-1 block text-xs font-medium text-text-muted">
-              {`${who}${source !== 'Dashboard' ? ` via ${source}` : ''} · ${agoCompact(new Date(v.createdAt))}`}
+              {dotted([who, agoCompact(new Date(v.createdAt))])}
             </span>
             {v.note}
           </span>,

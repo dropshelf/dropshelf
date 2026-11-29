@@ -2,6 +2,8 @@ import type { Drop, Instance, User } from '../../api/types'
 import { canAdminister, visibilityNote } from '../../lib/roles'
 import Availability from './Availability'
 import SharingPanel from '../drop/SharingPanel'
+import { roleLabel, row } from '../drop/people'
+import Avatar from '../ui/Avatar'
 import { section, sectionHead, sectionTitle } from './box'
 import DetailsForm from '../drop/DetailsForm'
 import DataSection from './DataSection'
@@ -52,13 +54,50 @@ export default function Settings({
             Who can view
           </h3>
         </div>
-        {administer ? <SharingPanel drop={drop} me={me} /> : <p className="text-xs text-text-muted">{visibilityNote[drop.visibility]} Only the owner or an admin changes who can view it.</p>}
+        {administer ? <SharingPanel drop={drop} me={me} /> : <ReaderAccess drop={drop} me={me} />}
       </section>
       <DataSection drop={drop} instance={instance} className={section} />
       {administer && (
         <div data-section="delete" className={section}>
           <DeleteSection key={drop.slug} drop={drop} onDeleted={onDeleted} asked={askDelete} />
         </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * ReaderAccess is Who can view for an editor, who may not change it: the line on who can open the
+ * drop, then the owner and the reader with their access, read only. The rest of the people list is
+ * the owner's and admins' to read, so it is not asked for.
+ */
+function ReaderAccess({ drop, me }: { drop: Drop; me: User }) {
+  const owner = drop.owner
+  const role = drop.role === 'editor' || drop.role === 'viewer' ? drop.role : null
+  return (
+    <div className="grid gap-3">
+      <p className="text-xs text-text-muted">{visibilityNote[drop.visibility]} Only the owner or an admin changes who can view it.</p>
+      {drop.visibility !== 'private' && (
+        <ul aria-label="People with access" className="grid">
+          <li className={row}>
+            <Avatar name={owner.name} email={owner.email} userId={owner.id} size={28} />
+            <span className="grid min-w-0">
+              <b className="truncate text-label font-medium">{owner.name || owner.email}</b>
+              <span className="truncate text-xs text-text-muted">{owner.email}</span>
+            </span>
+            <span className="pr-2 text-xs text-text-muted">Owner</span>
+          </li>
+          {role && (
+            <li className={row}>
+              <Avatar name={me.name} email={me.email} userId={me.id} src={me.avatarUrl ?? me.picture} size={28} />
+              <span className="grid min-w-0">
+                <b className="truncate text-label font-medium">You</b>
+                <span className="truncate text-xs text-text-muted">{me.email}</span>
+              </span>
+              <span className="pr-2 text-xs text-text-muted">{roleLabel[role]}</span>
+            </li>
+          )}
+        </ul>
       )}
     </div>
   )

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ChevronDown, ChevronUp, Database, FileCode, Plug } from 'lucide-react'
+import { ChevronDown, ChevronUp, Database, FileCode, Server } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, detailOf, problemOf } from '../../api/client'
 import { useMemberSources } from '../../api/connections'
@@ -94,8 +94,9 @@ export default function QuerySources({ drop, queries, wanted }: { drop: Drop; qu
   const names = [...new Set(list.map((q) => q.source))]
   const broken = list.filter((q) => q.state === 'blocked' || q.state === 'denied')
   const version = drop.currentDeploy?.version
+  // 16px between sources, so each one's chips read as its own and not the next one's.
   return (
-    <div className="grid gap-2.5">
+    <div className="grid gap-4">
       {wanted && !list.some((q) => q.name === wanted) && <p className="text-label text-text-muted">That query is no longer in the published version.</p>}
       {names.map((name) => {
         const qs = list.filter((q) => q.source === name)
@@ -107,7 +108,7 @@ export default function QuerySources({ drop, queries, wanted }: { drop: Drop; qu
           <section key={name} aria-label={name} className="grid gap-1.5">
             <div className="flex items-center gap-2 pt-0.5">
               <span aria-hidden="true" className="grid size-[22px] shrink-0 place-items-center rounded-sm bg-sunken text-text-muted shadow-[inset_0_0_0_1px_var(--line)]">
-                {mcp ? <Plug className="size-[13px]" /> : <Database className="size-[13px]" />}
+                {mcp ? <Server className="size-[13px]" /> : <Database className="size-[13px]" />}
               </span>
               <b className="min-w-0 truncate text-label font-medium">{name}</b>
               {/* The icon's word for a screen reader, unless the driver already says it. */}

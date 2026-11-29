@@ -71,7 +71,7 @@ func (h *handlers) unbookmark(w http.ResponseWriter, r *http.Request) {
 
 func (b *reprBuilder) comment(ctx context.Context, c *store.Comment) CommentRepr {
 	out := CommentRepr{ID: c.ID, Author: b.owner(ctx, c.UserID), Body: c.Body, CreatedAt: c.CreatedAt, ParentID: c.ParentID, Replies: []CommentRepr{}, Version: c.Version,
-		Anchor: c.Anchor, Number: c.Number, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}, Reactions: b.reactionsOf(ctx, c.ID)}
+		Anchor: c.Anchor, Number: c.Number, ChangeRequest: c.ChangeRequest, Mentions: []OwnerRepr{}, Reactions: b.reactionsOf(ctx, c.ID), EditedAt: c.EditedAt}
 	for _, id := range c.Mentions {
 		out.Mentions = append(out.Mentions, b.owner(ctx, id))
 	}
@@ -213,15 +213,8 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A comment mentions at most "+strconv.Itoa(maxMentions)+" people.")
 		return
 	}
-	text := strings.TrimSpace(body.Body)
-	if text == "" || len(text) > h.MaxCommentBytes {
-		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
-			"body is required and is at most "+strconv.Itoa(h.MaxCommentBytes)+" bytes.")
-		return
-	}
-	if hasDisallowedControl(text) {
-		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
-			"body must not contain control characters; a newline, a carriage return and a tab are the exceptions.")
+	text, ok := h.commentText(w, r, body.Body)
+	if !ok {
 		return
 	}
 	if body.ChangeRequest && body.ParentID != "" {
@@ -299,6 +292,125 @@ func (h *handlers) addComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, h.repr(r).comment(r.Context(), c))
+}
+
+// commentText is a comment's body trimmed, or false after answering the 400 for one that is empty,
+// over the byte cap or carrying a control character. Writing and editing share it.
+func (h *handlers) commentText(w http.ResponseWriter, r *http.Request, raw string) (string, bool) {
+	text := strings.TrimSpace(raw)
+	if text == "" || len(text) > h.MaxCommentBytes {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
+			"body is required and is at most "+strconv.Itoa(h.MaxCommentBytes)+" bytes.")
+		return "", false
+	}
+	if hasDisallowedControl(text) {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid comment",
+			"body must not contain control characters; a newline, a carriage return and a tab are the exceptions.")
+		return "", false
+	}
+	return text, true
+}
+
+// editComment is the author's alone: not the drop's owner, an editor or an admin, since an edit puts
+// words in the author's name. A field left out keeps its value. Only the people the edit newly tags
+// are notified, of a mention; nobody else hears of an edit, and no earlier text is kept. A change
+// request made conversation loses its resolution, since only a change request is resolved.
+func (h *handlers) editComment(w http.ResponseWriter, r *http.Request) {
+	drop, ok := h.dropFor(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Body          *string   `json:"body"`
+		ChangeRequest *bool     `json:"changeRequest"`
+		Mentions      *[]string `json:"mentions"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, jsonTextLimit(h.MaxCommentBytes+mentionsMaxBytes))).Decode(&body); err != nil {
+		WriteProblem(w, r, http.StatusBadRequest, "Invalid body", `Expected {"body": "optional, the new text", "changeRequest": "optional, true for a change request", "mentions": "optional, the ids of the people tagged"}.`)
+		return
+	}
+	c, ok := h.commentOf(w, r, drop)
+	if !ok {
+		return
+	}
+	p := principal(r)
+	if c.UserID != p.UserID {
+		WriteProblem(w, r, http.StatusForbidden, "Forbidden", "Only the comment's author can edit it.")
+		return
+	}
+	e := store.CommentEdit{Body: c.Body, Mentions: c.Mentions, ChangeRequest: c.ChangeRequest}
+	if body.Body != nil {
+		if e.Body, ok = h.commentText(w, r, *body.Body); !ok {
+			return
+		}
+	}
+	if body.ChangeRequest != nil {
+		if *body.ChangeRequest && c.ParentID != nil {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A reply is never a change request.")
+			return
+		}
+		e.ChangeRequest = *body.ChangeRequest
+	}
+	if body.Mentions != nil {
+		if len(*body.Mentions) > maxMentions {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A comment mentions at most "+strconv.Itoa(maxMentions)+" people.")
+			return
+		}
+		mentions, err := h.mentionsFor(r.Context(), drop, *body.Mentions)
+		if err != nil {
+			writeErr(w, r, err)
+			return
+		}
+		e.Mentions = mentions
+	}
+	// The people tagged now who were not before; a mention kept or taken back notifies nobody.
+	before := map[string]bool{}
+	for _, id := range c.Mentions {
+		before[id] = true
+	}
+	var added []string
+	for _, id := range e.Mentions {
+		if !before[id] {
+			added = append(added, id)
+		}
+	}
+	now := h.Now()
+	err := h.Store.Tx(r.Context(), func(tx store.Store) error {
+		if err := tx.Social().EditComment(r.Context(), c.ID, e, now); err != nil {
+			return err
+		}
+		if len(added) == 0 {
+			return nil
+		}
+		edited := *c
+		edited.Body, edited.Mentions = e.Body, added
+		return h.notify(r.Context(), tx, store.NotifyMention, drop, &edited, p.UserID, now)
+	})
+	if err != nil {
+		if errors.Is(err, store.ErrIsReply) {
+			WriteProblem(w, r, http.StatusBadRequest, "Invalid comment", "A reply is never a change request.")
+			return
+		}
+		writeErr(w, r, err)
+		return
+	}
+	if c.ParentID == nil {
+		h.writeThread(w, r, c.ID)
+		return
+	}
+	h.writeReply(w, r, c.ID)
+}
+
+// writeReply answers one reply with its reactions, as the listing renders it inside its thread.
+func (h *handlers) writeReply(w http.ResponseWriter, r *http.Request, id string) {
+	c, err := h.Store.Social().GetComment(r.Context(), id)
+	if err != nil {
+		writeErr(w, r, err)
+		return
+	}
+	b := h.repr(r)
+	b.loadThreads(r.Context(), []store.CommentThread{{Comment: *c}})
+	writeJSON(w, http.StatusOK, b.comment(r.Context(), c))
 }
 
 // deleteComment is the author's or an admin's, and the deletion is a hard one: the row goes. A

@@ -6,7 +6,7 @@ import { useToast } from '../../hooks/useToast'
 import { daysOf, daysUntil, endDay, isoDay, keepLabel, keepShort, offlineAt } from '../../lib/retention'
 import Button from '../ui/Button'
 import { cn } from '../ui/cn'
-import { Input } from '../ui/Input'
+import DatePicker from '../ui/DatePicker'
 import { segItem, segTrack } from '../ui/Segmented'
 import { sectionHead, sectionTitle, sectionValue } from './box'
 import Tooltip from '../ui/Tooltip'
@@ -206,13 +206,13 @@ export default function Availability({ drop, rules, owner, headingId }: { drop: 
             <label htmlFor={`${id}-day`} className="shrink-0 pr-1 text-label text-text-muted">
               Last day online
             </label>
-            <Input
+            <DatePicker
               id={`${id}-day`}
-              type="date"
+              label="Last day online"
               value={day}
               min={minDay}
               max={maxDay}
-              onChange={(e) => setDay(e.target.value)}
+              onChange={setDay}
               aria-describedby={owner ? undefined : `${id}-hint`}
               className="min-w-0 flex-1"
             />

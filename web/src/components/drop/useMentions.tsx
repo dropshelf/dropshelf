@@ -12,7 +12,7 @@ const MAX = 10
  * not running on into a letter or digit after it, and the longest label first, so @Kari Nordmann is
  * never read as @Kari. It answers the labels found, in order, one entry per occurrence.
  */
-function mentionsIn(text: string, labels: string[]): { label: string; index: number }[] {
+export function mentionsIn(text: string, labels: string[]): { label: string; index: number }[] {
   if (labels.length === 0) return []
   const alternatives = [...new Set(labels)]
     .sort((a, b) => b.length - a.length)
@@ -41,12 +41,13 @@ function trigger(text: string, caret: number): { start: number; query: string } 
  *
  * The box wires value, setValue and its ref in; it spreads textareaProps on the textarea, places
  * list under it inside a relative box, and calls reset() after a post. open says the list is up, so
- * Esc can close it rather than the reply box or the viewer.
+ * Esc can close it rather than the reply box or the viewer. initial is the people an edited comment
+ * already tags, counted as picked, so they stay tagged while their @Name stays in the text.
  */
-export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | null>, value: string, setValue: (v: string) => void) {
+export function useMentions(slug: string, box: RefObject<HTMLTextAreaElement | null>, value: string, setValue: (v: string) => void, initial: Owner[] = []) {
   const listId = useId()
   const [caret, setCaret] = useState(0)
-  const [picked, setPicked] = useState<{ id: string; label: string }[]>([])
+  const [picked, setPicked] = useState<{ id: string; label: string }[]>(() => initial.map((o) => ({ id: o.id, label: labelOf(o) })))
   const [index, setIndex] = useState(0)
   // The @ that Esc closed stays closed until the caret moves to another one.
   const [dismissed, setDismissed] = useState<number | null>(null)

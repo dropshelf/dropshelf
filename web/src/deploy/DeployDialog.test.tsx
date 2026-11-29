@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react'
+import { pickDay } from '../test/pickDay'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import DeployDialog from './DeployDialog'
@@ -83,9 +84,12 @@ test('Custom stays chosen and sends the days to the picked date', async () => {
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Custom' }))
   expect(within(dialog).getByRole('radio', { name: 'Custom' })).toBeChecked()
   expect(within(dialog).getByLabelText('Last day online')).toBeInTheDocument()
+  // A day picked in the calendar becomes the whole days to it.
+  const today = new Date()
+  await pickDay('Last day online', new Date(today.getFullYear(), today.getMonth(), today.getDate() + 40))
   await within(dialog).findByText('Available')
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
-  expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ retention: '30d' }))
+  expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ retention: '40d' }))
 })
 
 test('a failed check disables Publish and Publish as draft and focuses the one button', async () => {
@@ -230,7 +234,8 @@ test('Restricted offers the people to add, and put carries them with their acces
   await within(dialog).findByText('Available')
   expect(within(dialog).getByRole('button', { name: 'Publish' })).toBeDisabled()
   await userEvent.click(within(dialog).getByRole('button', { name: 'Remove nope' }))
-  await userEvent.selectOptions(within(dialog).getByRole('combobox', { name: 'Access for the people you add' }), 'editor')
+  await userEvent.click(within(dialog).getByRole('button', { name: /^Access for the people you add/ }))
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: 'Can edit' }))
   await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
   expect(onPut).toHaveBeenCalledWith(expect.objectContaining({ visibility: 'restricted', invites: { emails: ['kari@example.com'], role: 'editor' } }))
 })
@@ -266,7 +271,7 @@ test('the folder row offers Change, and Organization says who can open it', asyn
   expect(dialog).toHaveTextContent('Every member can open it.')
   await userEvent.click(within(dialog).getByRole('radio', { name: 'Restricted' }))
   expect(dialog).not.toHaveTextContent('Every member can open it.')
-  expect(within(dialog).getByRole('combobox', { name: 'Access for the people you add' })).toHaveValue('viewer')
+  expect(within(dialog).getByRole('button', { name: 'Access for the people you add: Can view' })).toBeInTheDocument()
 })
 
 test('Backspace in the empty people field takes the last chip back out', async () => {

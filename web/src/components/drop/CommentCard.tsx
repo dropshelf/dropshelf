@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronsDownUp, CircleCheck, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
+import { Check, ChevronsDownUp, CircleCheck, Pencil, Reply, RotateCcw, SmilePlus, Terminal, Trash2 } from 'lucide-react'
 import { detailOf } from '../../api/client'
 import { useDeleteComment, useReact, useResolveComment } from '../../api/queries'
 import type { Comment, Drop, User } from '../../api/types'
@@ -10,6 +10,7 @@ import Avatar from '../ui/Avatar'
 import Badge from '../ui/Badge'
 import { cn } from '../ui/cn'
 import Tooltip from '../ui/Tooltip'
+import CommentEditBox from './CommentEditBox'
 import PinGlyph from './PinGlyph'
 import ReactionPicker from './ReactionPicker'
 import Reactions from './Reactions'
@@ -111,11 +112,14 @@ function ReactControl({ id, label, mine, open, onOpen, onPick }: {
 
 /**
  * CommentCard is one top-level comment in the viewer's thread (design-system.html, Comments): a header
- * row with the comment's number, its pin when it has one, a 16px avatar, the short name and the time,
- * and at its right end the Change request pill; then the text, the reactions, and the replies under a
- * line. Its actions (React, Reply, Delete, Fold, Resolve) float at the right end of the header row
- * while it is hovered or focused, covering the pill; each reply has its own bar (React, Reply, Delete
- * on your own). A resolved change request folds to one line where it was, keeping its number, with who
+ * row with the comment's number, its pin when it has one, a 16px avatar, the short name, the time and
+ * "edited" once its author has changed it, and at its right end the Change request pill; then the
+ * text, the reactions, and the replies under a line. Its actions (React, Reply, Edit and Delete on
+ * your own, Fold, Resolve) float at the right end of the header row while it is hovered or focused,
+ * covering the pill; each reply has its own bar (React, Reply, Edit and Delete on your own).
+ *
+ * Edit is the author's alone, as the server decides: it swaps the text for CommentEditBox, and the
+ * item's bar is gone until the box closes, when the focus goes back to Edit. A resolved change request folds to one line where it was, keeping its number, with who
  * resolved it, and a click opens it again. Resolve is offered where the server would allow it, the
  * author and anyone who may edit the drop.
  *
@@ -166,6 +170,14 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
   const [picking, setPicking] = useState<string | null>(null)
   const [pop, setPop] = useState<{ id: string; emoji: string } | null>(null)
   const [opened, setOpened] = useState(highlight)
+  // The comment or reply being edited, and the one whose Edit takes the focus back when its box closes.
+  const [editing, setEditing] = useState<string | null>(null)
+  const editReturn = useRef<string | null>(null)
+  useEffect(() => {
+    if (editing !== null || editReturn.current === null) return
+    li.current?.querySelector<HTMLElement>(`[data-edit-for="${editReturn.current}"]`)?.focus()
+    editReturn.current = null
+  }, [editing])
   const moderator = canEdit(drop, me)
   const mayResolve = c.changeRequest && (moderator || c.author.id === me.id)
   // Deleting is the author's or an admin's alone, as the server decides: the owner and editors
@@ -240,6 +252,13 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       </time>
     )
   }
+  // "edited" after the time once the author has changed the comment, the date of the edit on hover.
+  const edited = (x: Comment) =>
+    x.editedAt && (
+      <span title={`Edited ${new Date(x.editedAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`} className="shrink-0 text-xs whitespace-nowrap text-text-muted">
+        <span aria-hidden="true">· </span>edited
+      </span>
+    )
   // A top-level comment's number on the drop, the one people, pins, the CLI and agents use (#4); a
   // reply has none. A pinned one is teal with the filled pin after it, as big as the avatar, and the
   // two are one link to the pin on the page; muted once resolved.
@@ -277,6 +296,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
         {shortName(x.author)}
       </span>
       {time(x)}
+      {edited(x)}
       {via(x)}
     </>
   )
@@ -311,6 +331,24 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
       </button>
     </Tooltip>
   )
+  const editButton = (x: Comment, kind: 'comment' | 'reply') =>
+    x.author.id === me.id && (
+      <Tooltip label="Edit">
+        <button type="button" data-edit-for={x.id} aria-label={`Edit your ${kind}`} onClick={() => setEditing(x.id)} className={iconButton}>
+          <Pencil aria-hidden="true" />
+        </button>
+      </Tooltip>
+    )
+  const editBox = (x: Comment) => (
+    <CommentEditBox
+      slug={drop.slug}
+      comment={x}
+      onClose={() => {
+        editReturn.current = x.id
+        setEditing(null)
+      }}
+    />
+  )
   const deleteButton = (x: Comment) =>
     mayDelete(x) && (
       <Tooltip label="Delete">
@@ -329,10 +367,10 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
         data-highlight={highlight}
         className="group/cm rounded-md px-2 py-3 text-xs text-text-muted transition-colors duration-200 hover:bg-hover data-[highlight=true]:bg-accent-soft [li+&]:shadow-[0_-1px_0_var(--line)] data-[highlight=true]:shadow-none"
       >
-        {/* One row: the resolved mark, then the line that opens it, ending in Reopen, the same element
-            as the open card's Resolve, so the focus can follow it. */}
+        {/* One row: the line that opens it, its number first so the thread's numbers stand in one
+            column, then the resolved mark, ending in Reopen, the same element as the open card's
+            Resolve, so the focus can follow it. */}
         <div className="flex items-center gap-2">
-          <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-success" />
           {/* The visible words are the accessible name, with what a click does said first for screen
               readers, so a voice user can say what they see. */}
           <button type="button" onClick={() => setOpened(true)} className="flex min-w-0 flex-1 items-center gap-2 rounded-sm text-left focus-ring">
@@ -344,6 +382,7 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
                 {pin && <PinGlyph filled mark="none" className="size-3.5 shrink-0" />}
               </span>
             )}{' '}
+            <CircleCheck aria-hidden="true" className="size-3.5 shrink-0 text-success" />
             <span className="min-w-0 flex-1 truncate">
               <span>Resolved by {c.resolved && shortName(c.resolved.by)}</span> · <span className="text-text">{c.body}</span>
             </span>
@@ -372,27 +411,30 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
           {/* The pill and the bar share the row's right end: the bar floats over the pill while it shows. */}
           <div className="relative ml-auto flex shrink-0 items-center gap-1 self-stretch">
             {c.changeRequest && (
-              <Badge tone={isResolved ? 'success' : 'warning'} className={cn('h-5', pillHides)}>
+              <Badge tone={isResolved ? 'success' : 'warning'} className={cn('h-5', editing !== c.id && pillHides)}>
                 {isResolved ? 'Resolved' : 'Change request'}
                 {isResolved && c.resolved && <span className="sr-only"> by {nameOf(c.resolved.by)}</span>}
               </Badge>
             )}
-            <div role="toolbar" aria-label="Comment actions" data-actions className={cn(bar, mainShows)}>
-              {reactControl(c, 'comment')}
-              {replyButton(c, replyRef)}
-              {deleteButton(c)}
-              {isResolved && (
-                <Tooltip label="Fold">
-                  <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={iconButton}>
-                    <ChevronsDownUp aria-hidden="true" />
-                  </button>
-                </Tooltip>
-              )}
-              {check}
-            </div>
+            {editing !== c.id && (
+              <div role="toolbar" aria-label="Comment actions" data-actions className={cn(bar, mainShows)}>
+                {reactControl(c, 'comment')}
+                {replyButton(c, replyRef)}
+                {editButton(c, 'comment')}
+                {deleteButton(c)}
+                {isResolved && (
+                  <Tooltip label="Fold">
+                    <button type="button" aria-label={`Fold ${who}'s resolved comment`} onClick={() => setOpened(false)} className={iconButton}>
+                      <ChevronsDownUp aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                )}
+                {check}
+              </div>
+            )}
           </div>
         </div>
-        <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(c)}</p>
+        {editing === c.id ? editBox(c) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(c)}</p>}
         {pin?.gone && (
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-text-muted">
             {/* The app's own pin, outlined and faint: the comment was pinned, but its spot is gone. */}
@@ -409,14 +451,17 @@ export default function CommentCard({ comment: c, drop, me, highlight, highlight
               <div className="flex min-w-0 items-center gap-[7px]">
                 {byline(r)}
                 <div className="relative ml-auto flex shrink-0 items-center self-stretch">
-                  <div role="toolbar" aria-label="Reply actions" data-actions className={cn(bar, replyShows)}>
-                    {reactControl(r, 'reply')}
-                    {replyButton(r)}
-                    {deleteButton(r)}
-                  </div>
+                  {editing !== r.id && (
+                    <div role="toolbar" aria-label="Reply actions" data-actions className={cn(bar, replyShows)}>
+                      {reactControl(r, 'reply')}
+                      {replyButton(r)}
+                      {editButton(r, 'reply')}
+                      {deleteButton(r)}
+                    </div>
+                  )}
                 </div>
               </div>
-              <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(r)}</p>
+              {editing === r.id ? editBox(r) : <p className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere]">{bodyOf(r)}</p>}
               {reactions(r)}
             </li>
           ))}

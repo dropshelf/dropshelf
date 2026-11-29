@@ -37,15 +37,15 @@ func (r *social) Unbookmark(ctx context.Context, dropID, userID string) error {
 }
 
 // mentions is read as JSON: database/sql has no scanner for a Postgres array.
-const commentCols = "id, drop_id, user_id, body, created_at, parent_id, version, via, resolved_at, resolved_by, resolved_version, anchor, number, change_request, to_json(mentions)"
+const commentCols = "id, drop_id, user_id, body, created_at, parent_id, version, via, resolved_at, resolved_by, resolved_version, anchor, number, change_request, to_json(mentions), edited_at"
 
 func scanComment(row scanner) (*store.Comment, error) {
 	var c store.Comment
 	var parent, via, by sql.NullString
 	var version, resolvedVersion, pin sql.NullInt64
-	var resolvedAt sql.NullTime
+	var resolvedAt, editedAt sql.NullTime
 	var anchor, mentions []byte
-	if err := row.Scan(&c.ID, &c.DropID, &c.UserID, &c.Body, &c.CreatedAt, &parent, &version, &via, &resolvedAt, &by, &resolvedVersion, &anchor, &pin, &c.ChangeRequest, &mentions); err != nil {
+	if err := row.Scan(&c.ID, &c.DropID, &c.UserID, &c.Body, &c.CreatedAt, &parent, &version, &via, &resolvedAt, &by, &resolvedVersion, &anchor, &pin, &c.ChangeRequest, &mentions, &editedAt); err != nil {
 		return nil, notFoundIfNoRows(err)
 	}
 	if err := json.Unmarshal(mentions, &c.Mentions); err != nil {
@@ -59,6 +59,7 @@ func scanComment(row scanner) (*store.Comment, error) {
 	c.Version = intPtr(version)
 	c.Via = via.String
 	c.ResolvedAt = timePtr(resolvedAt)
+	c.EditedAt = timePtr(editedAt)
 	if by.Valid {
 		v := by.String
 		c.ResolvedBy = &v
@@ -358,6 +359,38 @@ func (r *social) ListReplies(ctx context.Context, parentID string) ([]store.Comm
 		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+// EditComment is one conditional UPDATE. A reply is never made a change request, so the condition
+// leaves one alone and the row is read to tell that from a missing comment. The resolution is cleared
+// in the same statement that makes a change request conversation, which the table's check requires.
+func (r *social) EditComment(ctx context.Context, id string, e store.CommentEdit, at time.Time) error {
+	mentions := e.Mentions
+	if mentions == nil {
+		mentions = []string{}
+	}
+	res, err := r.q.ExecContext(ctx, `UPDATE drop_comments SET
+			edited_at = CASE WHEN body IS DISTINCT FROM $2 OR mentions IS DISTINCT FROM $3::text[] OR change_request IS DISTINCT FROM $4
+				THEN $5 ELSE edited_at END,
+			body = $2, mentions = $3, change_request = $4,
+			resolved_at = CASE WHEN $4 THEN resolved_at END,
+			resolved_by = CASE WHEN $4 THEN resolved_by END,
+			resolved_version = CASE WHEN $4 THEN resolved_version END
+		WHERE id = $1 AND (parent_id IS NULL OR NOT $4)`, id, e.Body, mentions, e.ChangeRequest, ms(at))
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		return nil
+	}
+	if _, err := r.GetComment(ctx, id); err != nil {
+		return err
+	}
+	return store.ErrIsReply
 }
 
 // Resolve and Reopen are each one conditional UPDATE on a top-level comment. When it touches no row

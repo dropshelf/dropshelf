@@ -6,6 +6,7 @@ import { segRadio, segRadioTrack } from '../components/RetentionSelector'
 import Suggestions from '../components/Suggestions'
 import Button from '../components/ui/Button'
 import Dialog from '../components/ui/Dialog'
+import DatePicker from '../components/ui/DatePicker'
 import { Input, Textarea } from '../components/ui/Input'
 import { cn } from '../components/ui/cn'
 import type { Pending, PutRequest } from '../hooks/useDeploy'
@@ -312,14 +313,14 @@ export default function DeployDialog({
               <label htmlFor={`${id}-day`} className="shrink-0 text-xs text-text-muted">
                 Last day online
               </label>
-              <Input
+              <DatePicker
                 id={`${id}-day`}
-                type="date"
+                label="Last day online"
                 value={isoDay(new Date(now.getTime() + daysOf(keep) * DAY))}
                 min={isoDay(new Date(now.getTime() + DAY))}
                 max={isoDay(new Date(now.getTime() + maxDays * DAY))}
-                onChange={(e) => {
-                  const d = e.target.value ? daysUntil(e.target.value, now) : NaN
+                onChange={(day) => {
+                  const d = daysUntil(day, now)
                   if (Number.isFinite(d) && d >= 1 && d <= maxDays) setRetention(`${d}d`)
                 }}
                 className="min-w-0 flex-1"

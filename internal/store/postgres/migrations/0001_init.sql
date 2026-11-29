@@ -293,10 +293,14 @@ CREATE TABLE drop_comments (
   -- 2026-11-14 section 1.1). A reply has none.
   number           INT,
   -- A change request asks for something to be fixed; anything else is conversation (design 2026-10-24
-  -- section 15). Fixed when the comment is written. Only a change request is resolved.
+  -- section 15). Set when the comment is written; its author may switch it by editing. Only a change
+  -- request is resolved.
   change_request   BOOLEAN NOT NULL DEFAULT FALSE,
   -- The members a comment tags, in the order given (design 2026-10-24 section 17).
   mentions         TEXT[] NOT NULL DEFAULT '{}' CHECK (cardinality(mentions) <= 10),
+  -- When the author last changed the body, the mentions or the change request mark; null on a
+  -- comment never edited. No earlier text is kept.
+  edited_at        TIMESTAMPTZ,
   CONSTRAINT drop_comments_reply_unresolved CHECK (parent_id IS NULL OR resolved_at IS NULL),
   CONSTRAINT drop_comments_resolved_by CHECK ((resolved_at IS NULL) = (resolved_by IS NULL)),
   CONSTRAINT drop_comments_number_unique UNIQUE (drop_id, number),

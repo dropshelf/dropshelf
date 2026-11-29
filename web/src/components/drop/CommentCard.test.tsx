@@ -24,8 +24,8 @@ const drop = (role: Drop['role']): Drop => ({
 })
 const open: Comment = {
   id: 'C1', author: { id: 'K', email: 'kari@example.com', name: 'Kari' }, body: 'Can March use the same blue as the other months?',
-  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, number: 4, reactions: [], changeRequest: true, mentions: [],
-  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, number: null, reactions: [], changeRequest: false, mentions: [] }],
+  createdAt: new Date().toISOString(), parentId: null, version: 5, resolved: null, via: null, anchor: null, number: 4, editedAt: null, reactions: [], changeRequest: true, mentions: [],
+  replies: [{ id: 'R1', author: { id: 'A', email: 'arman@example.com', name: 'Arman' }, body: 'Fixed in v6.', createdAt: new Date().toISOString(), parentId: 'C1', replies: [], version: 6, resolved: null, via: 'Claude Code', anchor: null, number: null, editedAt: null, reactions: [], changeRequest: false, mentions: [] }],
 }
 const resolved: Comment = { ...open, resolved: { by: { id: 'A', email: 'arman@example.com', name: 'Arman' }, at: new Date().toISOString(), version: 6 } }
 
@@ -170,6 +170,18 @@ test('a folded resolved comment keeps its number, with a grey pin when it has on
   expect(screen.queryAllByText(/^#?3$/)).toHaveLength(1)
 })
 
+// The number leads the folded row, as it leads an open card, so a thread's numbers stand in one
+// column; the resolved mark follows it.
+test('a folded resolved comment puts its number before the resolved mark', () => {
+  server()
+  renderApp(<CommentCard comment={{ ...resolved, number: 3 }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
+  const row = screen.getByRole('button', { name: /^Open resolved comment: #3/ })
+  const number = screen.getByText('#3')
+  const mark = row.querySelector('.lucide-circle-check') as Element
+  expect(mark).not.toBeNull()
+  expect(number.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+})
+
 // Only a change request is work (design 2026-10-24 section 15): it carries the pill and the check, and
 // a comment has neither, not even for the drop's owner. The pill is amber "Change request" while open
 // and green "Resolved" once done.
@@ -220,14 +232,14 @@ test('the actions float in a bar on the header row, shown on hover or focus', ()
 
 const actionsIn = (button: HTMLElement) => [...barOf(button).querySelectorAll('button')].map((el) => el.getAttribute('aria-label'))
 
-test('a comment bar is React, Reply, Delete, Resolve; a reply bar is React, Reply and Delete on your own', () => {
+test('a comment bar is React, Reply, Edit, Delete, Resolve; a reply bar is React, Reply, and Edit and Delete on your own', () => {
   server()
   renderApp(<CommentCard comment={{ ...open, author: { id: 'A', email: 'arman@example.com', name: 'Arman' } }} drop={drop('owner')} me={arman} highlight={false} onReply={noop} />)
   expect(actionsIn(screen.getByRole('button', { name: "Add a reaction to Arman's comment" }))).toEqual([
-    "Add a reaction to Arman's comment", 'Reply to Arman', 'Delete comment by arman@example.com', "Resolve Arman's comment",
+    "Add a reaction to Arman's comment", 'Reply to Arman', 'Edit your comment', 'Delete comment by arman@example.com', "Resolve Arman's comment",
   ])
   expect(actionsIn(screen.getByRole('button', { name: "Add a reaction to Arman's reply" }))).toEqual([
-    "Add a reaction to Arman's reply", 'Reply to Arman', 'Delete comment by arman@example.com',
+    "Add a reaction to Arman's reply", 'Reply to Arman', 'Edit your reply', 'Delete comment by arman@example.com',
   ])
 })
 

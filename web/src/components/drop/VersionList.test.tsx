@@ -30,14 +30,17 @@ test('the published version shows, and a fold above it names the draft and opens
   renderApp(<Harness />)
   const list = await screen.findByRole('list', { name: 'Versions' })
   expect(screen.queryByRole('heading')).not.toBeInTheDocument()
-  expect(screen.getByText('The address always serves the published version. Preview any other at its own address.')).toBeInTheDocument()
+  expect(screen.getByText('Visitors see the published version.')).toBeInTheDocument()
   expect(within(list).getByText('Published')).toBeInTheDocument()
   expect(within(list).queryByRole('button', { name: 'Publish version v4' })).not.toBeInTheDocument()
   const fold = within(list).getByRole('button', { name: '1 newer · Draft v4' })
   expect(fold).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(fold)
   expect(within(list).getByRole('button', { name: 'Publish version v4' })).toBeInTheDocument()
-  await userEvent.click(within(list).getByRole('button', { name: 'Hide newer' }))
+  // Open, the fold keeps its words; the chevron and aria-expanded say it is open.
+  expect(fold).toHaveAttribute('aria-expanded', 'true')
+  expect(fold).toHaveAccessibleName('1 newer · Draft v4')
+  await userEvent.click(fold)
   expect(within(list).queryByRole('button', { name: 'Publish version v4' })).not.toBeInTheDocument()
 })
 
@@ -48,7 +51,18 @@ test('a fold below the published version opens the earlier ones', async () => {
   expect(screen.queryByText('v1')).not.toBeInTheDocument()
   await userEvent.click(fold)
   expect(screen.getByText('v1')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Hide earlier' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: '1 earlier version' })).toHaveAttribute('aria-expanded', 'true')
+})
+
+// The dots between a version's facts are padded, since the font's space is narrow beside them; the
+// text still reads with one space on each side.
+test('a version row parts its facts with a padded dot', async () => {
+  server([liveV, demoV])
+  renderApp(<Harness />)
+  const list = await screen.findByRole('list', { name: 'Versions' })
+  const dot = within(list).getAllByText('·')[0]
+  expect(dot).toHaveClass('px-[3px]')
+  expect(dot.parentElement?.textContent).toMatch(/^\S.* · .*\S$/)
 })
 
 test('arriving at the versions opens both folds, and New version is a button with its word and icon', async () => {
@@ -69,15 +83,16 @@ test('a drop with nothing published shows every version, with no folds', async (
   expect(screen.queryByRole('button', { expanded: false })).not.toBeInTheDocument()
 })
 
-test('a row: compact time, who and where from, size; Preview is an eye, Publish a word', async () => {
+test('a row: compact time, who, size; Preview is an eye, Publish a word', async () => {
   server([draftV, liveV, demoV])
   renderApp(<Harness open />)
   const list = await screen.findByRole('list', { name: 'Versions' })
   const rows = within(list).getAllByRole('listitem').filter((r) => r.querySelector('.font-mono'))
   expect(rows[0]).toHaveTextContent('2h · Alice · 1.5 kB')
   expect(rows[1]).toHaveTextContent('2d · Alice · 1.5 kB')
-  // The demo installer's uploads say so, with the account's whole name.
-  expect(rows[2]).toHaveTextContent('5d · dropshelf demo via Demo · 1.5 kB')
+  // The demo installer's account keeps its whole name. No row says where a version came from.
+  expect(rows[2]).toHaveTextContent('5d · dropshelf demo · 1.5 kB')
+  expect(list).not.toHaveTextContent(/ via /)
   const preview = within(rows[0]).getByRole('link', { name: 'Preview version v4' })
   expect(preview.querySelector('svg')).not.toBeNull()
   expect(preview.textContent).toBe('')
