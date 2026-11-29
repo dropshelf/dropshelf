@@ -21,7 +21,8 @@ const widths: Record<Width, string> = { desktop: 'w-full', tablet: 'w-[768px] ma
  * the visitor cookie set at sign-in reaches the frame, and the host lets the dashboard frame it
  * (frame-ancestors). A drop with nothing published has no website, so its picture and Open website stand
  * in. Previewing a version loads its own address, with a banner under the address bar and "Back to
- * published". The header holds the address, Reload and Copy address (ViewerHeader); reload is the
+ * published"; a draft of a drop with nothing published previews too, and its banner says "Close
+ * preview". The header holds the address, Reload and Copy address (ViewerHeader); reload is the
  * count it bumps.
  *
  * frameRef and onFrameLoad hand the frame to the pin bridge (usePinBridge), which talks to the pin
@@ -63,7 +64,7 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
             <b className="font-mono font-semibold">v{preview.version}</b> is not published. It uses this drop's live data and assets.
           </span>
           <Button variant="secondary" size="sm" onClick={onBackToLive} className="ml-auto">
-            Back to published
+            {drop.currentDeploy === null ? 'Close preview' : 'Back to published'}
           </Button>
         </div>
       )}
@@ -103,7 +104,7 @@ export default function Stage({ drop, width, onWidth, preview, onBackToLive, rel
               <div className="flex h-full flex-col">
                 <DropPicture slug={drop.slug} />
                 <div className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center text-sm text-text-muted">
-                  <p>{drop.currentDeploy === null ? 'Nothing is published yet.' : 'This version has no address of its own to show here.'}</p>
+                  <p>{preview ? 'This version has no address of its own to show here.' : 'Nothing is published yet.'}</p>
                   <a href={url} target="_blank" rel="noopener noreferrer" className={buttonClass({ variant: 'secondary' })}>
                     <ExternalLink aria-hidden="true" />
                     Open website

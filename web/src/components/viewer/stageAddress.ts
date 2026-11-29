@@ -5,7 +5,10 @@ export function stageUrl(drop: Drop, preview: Version | null, at?: { path: strin
   return preview?.previewUrl ?? (at ? new URL(at.path, drop.url).href : drop.url)
 }
 
-/** framable says whether the stage has a website to frame: something published, and a preview with an address. */
+/**
+ * framable says whether the stage has a website to frame: a preview with an address of its own, or
+ * with no preview something published. A draft can be previewed before anything is published.
+ */
 export function framable(drop: Drop, preview: Version | null): boolean {
-  return drop.currentDeploy !== null && (!preview || !!preview.previewUrl)
+  return preview ? !!preview.previewUrl : drop.currentDeploy !== null
 }

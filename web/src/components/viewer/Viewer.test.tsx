@@ -197,6 +197,22 @@ test('a drop with nothing published shows its picture and Open website instead o
   expect(d).toHaveTextContent('Nothing is published yet.')
 })
 
+// A draft has an address of its own, so it can be looked at before anything is published. There is
+// no published page to go back to, so the banner's button closes the preview instead.
+test('a draft of a drop with nothing published previews in the frame', async () => {
+  server({ drops: [mkDrop('lunch', { currentDeploy: null, waitingVersion: { id: 'D4', version: 4 } }), other], versions: [waitingV] })
+  mount()
+  const d = await dialog()
+  const need = await within(d).findByRole('region', { name: 'Needs you' })
+  await userEvent.click(await within(need).findByRole('link', { name: 'Preview' }))
+  expect(within(d).getByTitle('lunch website')).toHaveAttribute('src', 'https://v4--lunch.preview.example.com')
+  expect(d).not.toHaveTextContent('Nothing is published yet.')
+  expect(within(d).queryByRole('button', { name: 'Back to published' })).not.toBeInTheDocument()
+  await userEvent.click(within(d).getByRole('button', { name: 'Close preview' }))
+  expect(within(d).queryByTitle('lunch website')).not.toBeInTheDocument()
+  expect(d).toHaveTextContent('Nothing is published yet.')
+})
+
 // The panel's tabs (design-system.html, Tabs): Comments, Versions and Settings, free buttons with no
 // track, the open one a --press chip; Comments and Versions carry their counts. The name, byline
 // and reactions sit above them.
