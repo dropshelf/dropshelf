@@ -437,8 +437,18 @@
     {
       "name": "open",
       "summary": "open the drop, or a version's preview, in the browser",
-      "synopsis": "dropshelf open [--version N]",
+      "synopsis": "dropshelf open [--version N]; --link prints a one-time link for a browser of your own: open --link [--version N] [--path P]",
       "flags": [
+        {
+          "name": "--link",
+          "value": false,
+          "usage": "print a one-time link that signs a browser of your own in to the drop, and open nothing"
+        },
+        {
+          "name": "--path",
+          "value": true,
+          "usage": "with --link, the page to land on, such as /about"
+        },
         {
           "name": "--version",
           "value": true,

@@ -363,4 +363,8 @@ func TestAnOAuthTokenCarriesItsGrant(t *testing.T) {
 	}
 	require.Equal(t, "G1", auth(oplain).GrantID)
 	require.Equal(t, "", auth(pplain).GrantID)
+	// A personal token names itself, so what it asks for can go when it is revoked. An OAuth token
+	// does not: every refresh replaces it, and its sign-in is what names it.
+	require.Equal(t, "T2", auth(pplain).TokenID)
+	require.Equal(t, "", auth(oplain).TokenID)
 }

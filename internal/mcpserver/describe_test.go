@@ -45,10 +45,19 @@ func TestToolRequiresCoversEveryTool(t *testing.T) {
 
 func TestDescribeRequires(t *testing.T) {
 	d := describeForTest(t)
-	want := map[string]string{"run_query": "connectors", "list_collections": "platform.db", "get_drop": ""}
+	want := map[string]string{"run_query": "connectors", "list_collections": "platform.db", "get_drop": "", "get_browser_link": "auth.browserLinks"}
+	seen := map[string]bool{}
 	for _, tl := range d.Tools {
-		if w, ok := want[tl.Name]; ok && tl.Requires != w {
-			t.Errorf("%s requires %q, want %q", tl.Name, tl.Requires, w)
+		if w, ok := want[tl.Name]; ok {
+			seen[tl.Name] = true
+			if tl.Requires != w {
+				t.Errorf("%s requires %q, want %q", tl.Name, tl.Requires, w)
+			}
+		}
+	}
+	for name := range want {
+		if !seen[name] {
+			t.Errorf("%s is not described: the documentation is generated with every feature on", name)
 		}
 	}
 }

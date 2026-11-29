@@ -173,4 +173,5 @@ updated.textContent = new Date(res.fetchedAt).toLocaleString();
 
 To check a page's calls without a browser, `dropshelf fetch /_dropshelf/me` and
 `dropshelf fetch /_dropshelf/db/<collection>` send the same requests as the signed-in member. Add
-`--version <n>` for a draft's preview.
+`--version <n>` for a draft's preview. With a browser of your own, `dropshelf open --link` (and
+`--version <n>`) prints a one-time link that signs it in to the drop, so you can see the page run.

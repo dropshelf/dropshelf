@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Link used or expired · dropshelf</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='2' y='2' width='20' height='20' rx='6' fill='%230F766E'/%3E%3Cpath d='M7.5 16h9' stroke='%23FFFFFF' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='10.5' r='3' fill='%23BE9BFF'/%3E%3C/svg%3E">
+<style>
+  /* A browser link that cannot open (design 2026-11-29), drawn as the sign-in screen's refused state. The page stands alone, outside the dashboard, so the v2
+     design system's role tokens are copied in, light and dark (design/design-system.html). */
+  :root {
+    color-scheme: light dark;
+    --background: #F4F5F7; --foreground: #0B1220; --muted-foreground: #5A6476; --ring: #0D9488;
+    --primary: #0F766E; --primary-hover: #115E59; --primary-foreground: #FFFFFF;
+    --danger: #C2261E; --danger-soft: #FDEEEC;
+    --e1: 0 1px 2px rgba(11,18,32,.06);
+    --logo-tile: #0F766E; --logo-shelf: #FFFFFF; --logo-drop: #BE9BFF;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #090D14; --foreground: #ECEFF4; --muted-foreground: #9AA3B3; --ring: #5EEAD4;
+      --primary: #2DD4BF; --primary-hover: #5EEAD4; --primary-foreground: #042420;
+      --danger: #FF9B94; --danger-soft: rgba(239,68,68,.14);
+      --e1: 0 1px 2px rgba(0,0,0,.3);
+      --logo-tile: #2DD4BF; --logo-shelf: #090D14; --logo-drop: #5C2E9D;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
+    background: var(--background); color: var(--foreground);
+    font: 14px/20px "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 48px 16px 32px; }
+  .col { width: min(380px, 100%); text-align: center; }
+  .hero { display: flex; justify-content: center; margin-bottom: 32px; }
+  .logo { display: block; overflow: visible; }
+  h1 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; text-wrap: balance; }
+  .notice {
+    display: flex; gap: 10px; align-items: flex-start; margin-top: 24px; padding: 10px 12px;
+    border-radius: 12px; background: var(--danger-soft);
+    font-size: 13px; line-height: 20px; text-align: left;
+  }
+  .notice svg { flex: none; width: 16px; height: 16px; margin-top: 2px; color: var(--danger); }
+  .notice b { display: block; font-weight: 600; color: var(--danger); }
+  .host { margin: 0; padding: 0 16px 20px; text-align: center; font: 12px/16px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted-foreground); }
+  @media (prefers-reduced-motion: no-preference) {
+    .col { animation: rise 220ms cubic-bezier(.2, .8, .2, 1) both; }
+  }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="col">
+    <div class="hero">
+      <svg class="logo" width="64" height="64" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6" fill="var(--logo-tile)"/><path d="M7.5 16h9" stroke="var(--logo-shelf)" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="10.5" r="3" fill="var(--logo-drop)"/></svg>
+    </div>
+    <h1>This link cannot be opened</h1>
+    <div class="notice" role="alert">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/></svg>
+      <div><span>{{.Reason}}</span></div>
+    </div>
+  </div>
+</main>
+{{with .Host}}<p class="host">{{.}}</p>{{end}}
+</body>
+</html>

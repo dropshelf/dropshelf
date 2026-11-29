@@ -744,3 +744,59 @@ func TestValidateRefusesTurningOffTheVerifiedEmailCheck(t *testing.T) {
 	c.Auth.OIDC.RequireVerifiedEmail = false
 	require.ErrorContains(t, Validate(c), "auth.oidc.assumeEmailVerified")
 }
+
+func TestBrowserLinksDefaults(t *testing.T) {
+	b := Default().Auth.BrowserLinks
+	require.True(t, b.Enabled, "browser links are on unless switched off")
+	require.Equal(t, 60*time.Minute, b.TTL.D(), "an unopened link lasts an hour")
+	require.Equal(t, 60*time.Minute, b.SessionTTL.D(), "the session a link opens lasts an hour")
+}
+
+func TestValidateBrowserLinks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(b *BrowserLinksConfig)
+		want string
+	}{
+		"short link":    {func(b *BrowserLinksConfig) { b.TTL = Duration(30 * time.Second) }, "auth.browserLinks.ttl must be between 1m and 24h"},
+		"long link":     {func(b *BrowserLinksConfig) { b.TTL = Duration(25 * time.Hour) }, "auth.browserLinks.ttl must be between 1m and 24h"},
+		"short session": {func(b *BrowserLinksConfig) { b.SessionTTL = Duration(time.Minute) }, "auth.browserLinks.sessionTTL must be between 5m and 24h"},
+		"long session":  {func(b *BrowserLinksConfig) { b.SessionTTL = Duration(48 * time.Hour) }, "auth.browserLinks.sessionTTL must be between 5m and 24h"},
+	} {
+		c := withSignIn(valid())
+		tc.edit(&c.Auth.BrowserLinks)
+		require.ErrorContains(t, Validate(c), tc.want, name)
+	}
+	off := withSignIn(valid())
+	off.Auth.BrowserLinks = BrowserLinksConfig{Enabled: false}
+	require.NoError(t, Validate(off), "switched off, its lengths are not checked")
+	none := valid()
+	none.Auth.BrowserLinks.TTL = Duration(30 * time.Second)
+	require.NoError(t, Validate(none), "with no sign-in the setting is ignored, so it cannot stop the instance starting")
+}
+
+// withSignIn is c with an OIDC sign-in configured, which browser links need.
+func withSignIn(c *Config) *Config {
+	c.Auth.Provider = "oidc"
+	c.Auth.OIDC = OIDCConfig{Issuer: "https://idp.example.com", ClientID: "id", ClientSecret: "secret", RequireVerifiedEmail: true}
+	c.Auth.Session.Secrets = []string{strings.Repeat("s", 32)}
+	return c
+}
+
+func TestBrowserLinksOn(t *testing.T) {
+	c := Default()
+	c.Auth.Provider = "oidc"
+	require.True(t, c.BrowserLinksOn())
+	c.Auth.BrowserLinks.Enabled = false
+	require.False(t, c.BrowserLinksOn(), "switched off")
+	c = Default()
+	c.Auth.Provider = "none"
+	require.False(t, c.BrowserLinksOn(), "an instance with no sign-in has nothing to sign a browser in to")
+}
+
+func TestBrowserLinksEnvironmentNames(t *testing.T) {
+	c := Default()
+	require.NoError(t, applyEnv(c, envMap(map[string]string{"DROPSHELF_AUTH_BROWSER_LINKS_ENABLED": "false", "DROPSHELF_AUTH_BROWSER_LINKS_TTL": "15m", "DROPSHELF_AUTH_BROWSER_LINKS_SESSION_TTL": "2h"})))
+	require.False(t, c.Auth.BrowserLinks.Enabled)
+	require.Equal(t, 15*time.Minute, c.Auth.BrowserLinks.TTL.D())
+	require.Equal(t, 2*time.Hour, c.Auth.BrowserLinks.SessionTTL.D())
+}

@@ -1,7 +1,9 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +30,27 @@ func (c *Client) Drop(ctx context.Context, slug string) (*Drop, error) {
 		return nil, err
 	}
 	return &d, nil
+}
+
+// BrowserLink asks for a one-time link that signs a browser in to the drop: at version's preview when
+// version is not 0, landing on path when it is not empty.
+func (c *Client) BrowserLink(ctx context.Context, slug string, version int, path string) (*BrowserLink, error) {
+	var in BrowserLinkCreate
+	if version != 0 {
+		in.Version = &version
+	}
+	if path != "" {
+		in.Path = &path
+	}
+	body, err := json.Marshal(in)
+	if err != nil {
+		return nil, err
+	}
+	var l BrowserLink
+	if err := c.Do(ctx, http.MethodPost, dropPath(slug)+"/browser-links", bytes.NewReader(body), "application/json", &l); err != nil {
+		return nil, err
+	}
+	return &l, nil
 }
 
 // Versions lists a drop's versions, newest first.

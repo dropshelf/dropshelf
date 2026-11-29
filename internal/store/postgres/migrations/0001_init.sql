@@ -202,6 +202,31 @@ CREATE INDEX upload_tickets_expiry ON upload_tickets(expires_at);
 -- For the cascade when a drop row is deleted.
 CREATE INDEX upload_tickets_drop ON upload_tickets(drop_id) WHERE drop_id IS NOT NULL;
 
+-- Browser links (design 2026-11-29): a short-lived, single-use code that signs one browser in to one
+-- drop, so an agent can look at the page it built. Only the code's hash is kept, and used_at is set by
+-- the one statement that opens a link. A link goes with its drop, and while unopened with the
+-- credential that asked for it: a personal token (token_id) or an OAuth sign-in (grant_id), never an
+-- OAuth access token, which every refresh replaces.
+CREATE TABLE browser_links (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id),
+  code_hash  TEXT NOT NULL UNIQUE,
+  drop_id    TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
+  version    INTEGER,
+  path       TEXT NOT NULL DEFAULT '/',
+  token_id   TEXT REFERENCES api_tokens(id) ON DELETE CASCADE,
+  grant_id   TEXT REFERENCES oauth_grants(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL,
+  CHECK (token_id IS NULL OR grant_id IS NULL)
+);
+CREATE INDEX browser_links_expiry ON browser_links(expires_at);
+-- For the cascades when a drop row, a token or a sign-in is deleted.
+CREATE INDEX browser_links_drop ON browser_links(drop_id);
+CREATE INDEX browser_links_token ON browser_links(token_id) WHERE token_id IS NOT NULL;
+CREATE INDEX browser_links_grant ON browser_links(grant_id) WHERE grant_id IS NOT NULL;
+
 -- A member's own values of limits.maxDropsPerUser and limits.maxLiveBytesPerUser (design 2026-09-25
 -- section 6.3). NULL means the instance default; 0 means unlimited, as the keys read.
 CREATE TABLE user_quotas (

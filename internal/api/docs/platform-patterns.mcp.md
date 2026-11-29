@@ -178,4 +178,5 @@ updated.textContent = new Date(res.fetchedAt).toLocaleString();
 To check a page's calls without a browser, `fetch_from_drop` with the path `/_dropshelf/me` or
 `/_dropshelf/db/<collection>` sends the same request as you, and with `version` to a draft's
 preview. `get_platform_guide` with section `routes` lists the request behind every call. Nothing
-runs the page's script, so say what you could not test.
+runs the page's script, so say what you could not test. With a browser of your own,
+`get_browser_link` answers a one-time link that signs it in to the drop, so you can see the page run.

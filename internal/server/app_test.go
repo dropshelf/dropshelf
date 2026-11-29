@@ -247,6 +247,7 @@ func TestBuildWiresTheInstanceDocumentFromTheConfig(t *testing.T) {
 	require.Equal(t, int64(c.Deploy.MaxZipBytes), got.Limits.MaxZipBytes, "the same limit the upload gate enforces")
 	require.Equal(t, c.Limits.MaxDropsPerUser, got.Limits.MaxDropsPerUser)
 	require.Contains(t, got.Features, "connectors", "the capabilities this build registered")
+	require.NotContains(t, got.Features, "browserLinks", "an instance with no sign-in has no browser links")
 	require.Equal(t, api.InstanceFromConfig(c, version.Version), got, "and every other field of the same configuration")
 }
 

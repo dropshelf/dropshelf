@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -23,6 +24,10 @@ type Config struct {
 	PlatformGuide []byte           // the platform guide rendered for this instance (api.RenderPlatformGuide), served by the tool, the resource and the skill
 	Instance      api.InstanceRepr // GET /api/v1/instance's representation, served as dropshelf://instance
 	Log           *slog.Logger     // where a panic in the in-process API call is logged; nil is slog.Default
+	// BrowserLinkTTL and BrowserLinkSessionTTL are how long an unopened browser link and the session it
+	// opens last (auth.browserLinks). get_browser_link is listed, and says them, when the first is set.
+	BrowserLinkTTL        time.Duration
+	BrowserLinkSessionTTL time.Duration
 }
 
 type server struct {
@@ -133,7 +138,7 @@ func (s *server) tools() []toolSpec {
 		{"list_drop_files", s.listDropFilesTool},
 		{"read_drop_files", s.readDropFilesTool},
 		{"get_type_guide", s.typeGuideTool},
-	}, append(append(s.fetchTools(), s.dataTools()...), s.connectorTools()...)...)
+	}, append(append(append(s.fetchTools(), s.linkTools()...), s.dataTools()...), s.connectorTools()...)...)
 }
 
 func boolp(b bool) *bool { return &b }

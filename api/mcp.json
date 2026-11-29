@@ -652,7 +652,7 @@
     },
     {
       "name": "fetch_from_drop",
-      "description": "Send one request to a drop's own address, signed in as the token's owner, and read the answer: the page as it is served, or a route the page's script calls, such as /_dropshelf/me or /_dropshelf/db/\u003ccollection\u003e; get_platform_guide with section routes lists them with their methods. Use it to check a drop, or with version a draft's preview before publishing, without a browser. It runs no JavaScript, so it shows what the page is sent, not what it draws. A write (POST, PUT, DELETE) changes the drop's real documents, as the page would, on a preview too. The answer is the status, the content type and the body as text, cut at 64 KB; a redirect is not followed and a live stream (_events) is not read.",
+      "description": "Send one request to a drop's own address, signed in as the token's owner, and read the answer: the page as it is served, or a route the page's script calls, such as /_dropshelf/me or /_dropshelf/db/\u003ccollection\u003e; get_platform_guide with section routes lists them with their methods. Use it to check a drop, or with version a draft's preview before publishing, without a browser. With a browser of your own, get_browser_link signs it in instead. It runs no JavaScript, so it shows what the page is sent, not what it draws. A write (POST, PUT, DELETE) changes the drop's real documents, as the page would, on a preview too. The answer is the status, the content type and the body as text, cut at 64 KB; a redirect is not followed and a live stream (_events) is not read.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -692,6 +692,38 @@
         "openWorldHint": false,
         "readOnlyHint": false
       }
+    },
+    {
+      "name": "get_browser_link",
+      "description": "Get a one-time link that signs a browser of your own in to one drop, so you can look at the page and use it: the drop's own address, or with version a draft's preview before publishing. Open the link in your browser tool. It works once, expires after 60 minutes if unopened, and the session it opens lasts 60 minutes and reaches this drop only, as the token's owner. Never show the link to anyone, and never write it into a reply, a comment or a file. With no browser, use fetch_from_drop.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "description": "the page to land on, a path on the drop's own address such as /about",
+            "type": "string"
+          },
+          "slug": {
+            "description": "the drop",
+            "type": "string"
+          },
+          "version": {
+            "description": "a version to open the preview of, such as a draft before publishing; without it the drop's own address",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "requires": "auth.browserLinks"
     },
     {
       "name": "get_drop",

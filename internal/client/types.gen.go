@@ -56,6 +56,24 @@ type AnchorPoint struct {
 	Y float64 `json:"y"`
 }
 
+type BrowserLink struct {
+	// When the link stops working if nobody has opened it.
+	ExpiresAt time.Time `json:"expiresAt"`
+	// How long the link stays good if nobody opens it, counted from this answer, for telling a person without reading a clock.
+	ExpiresInSeconds int `json:"expiresInSeconds"`
+	// How long the browser stays signed in to the drop once the link is opened.
+	SessionSeconds int `json:"sessionSeconds"`
+	// The link. Open it once, in a browser of your own; it is shown once.
+	URL string `json:"url"`
+}
+
+type BrowserLinkCreate struct {
+	// The page to land on, a path on the drop's own address such as /about. Defaults to /.
+	Path *string `json:"path,omitempty"`
+	// A version to open the preview of. Without it the link opens the drop's own address.
+	Version *int `json:"version,omitempty"`
+}
+
 type CatalogRelation struct {
 	Columns []CatalogRelationColumns `json:"columns"`
 	// Snowflake only.

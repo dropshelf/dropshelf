@@ -30,11 +30,12 @@ var errNoPrincipal = errors.New("serve: visitor authenticator returned no princi
 // VisitorAuth authenticates a drop visitor; Challenge answers when Authenticate fails. Authenticate
 // must return a principal or an error, never neither. It may write a renewed cookie to w and must
 // write nothing else. StreamCheck re-decides, on an open stream's heartbeat, the credential of the
-// request that opened it (design section 8.6, step 1).
+// request that opened it (design section 8.6, step 1); opened is the principal Authenticate gave that
+// request, so the stream is judged on that credential and no other the browser also carries.
 type VisitorAuth interface {
 	Authenticate(w http.ResponseWriter, r *http.Request) (*auth.Principal, error)
 	Challenge(w http.ResponseWriter, r *http.Request)
-	StreamCheck(ctx context.Context, r *http.Request, now time.Time) StreamVerdict
+	StreamCheck(ctx context.Context, r *http.Request, opened *auth.Principal, now time.Time) StreamVerdict
 }
 
 // StreamVerdict is what a heartbeat's check decides about an open stream.
@@ -56,7 +57,7 @@ func (o OpenVisitor) Authenticate(_ http.ResponseWriter, r *http.Request) (*auth
 
 // StreamCheck keeps every stream: the one local user of auth.provider none has no credential to
 // lapse. The drop's own checks still run on every heartbeat.
-func (o OpenVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+func (o OpenVisitor) StreamCheck(context.Context, *http.Request, *auth.Principal, time.Time) StreamVerdict {
 	return StreamKeep
 }
 
@@ -183,6 +184,18 @@ func New(cfg Config, drops *SlugCache, manifests *ManifestCache, rows DropReader
 	return h
 }
 
+// signInRequired answers a request with no credential this drop accepts. A script cannot follow a
+// login redirect or read a page, so a platform path that is not a navigation is answered with a
+// problem (design section 5.1); a navigation still gets the visitor's own challenge, the login
+// redirect.
+func (h *Handler) signInRequired(w http.ResponseWriter, r *http.Request, platformPath bool) {
+	if platformPath && !isNavigation(r) {
+		WriteProblem(w, r, http.StatusUnauthorized, "Sign-in required", "Open the drop in a browser tab to sign in, then retry")
+		return
+	}
+	h.visitor.Challenge(w, r)
+}
+
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// First, so no answer goes out without it; an answer with a policy of its own (a visitor's
 	// uploaded file) replaces it with one at least as strict.
@@ -244,11 +257,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// A script cannot follow a login redirect or read a page, so a platform path that is not a
 		// navigation is answered with a problem (design section 5.1); a navigation still gets the
 		// visitor's own challenge, the login redirect.
-		if platformPath && !isNavigation(r) {
-			WriteProblem(w, r, http.StatusUnauthorized, "Sign-in required", "Open the drop in a browser tab to sign in, then retry")
-			return
-		}
-		h.visitor.Challenge(w, r)
+		h.signInRequired(w, r, platformPath)
 		return
 	}
 	slug := SlugFromContext(r.Context())
@@ -256,6 +265,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	// Step 2: resolve the drop.
 	drop, err := h.drops.Get(r.Context(), slug)
+	// A browser link's session is good for one drop, named by id so a rename keeps it and a new drop
+	// under the old name does not inherit it (design 2026-11-29). On any other name, known or not, it is
+	// no credential at all: this sits before the visibility check and the unknown-name page, so the
+	// session learns nothing about which names exist.
+	if p.DropID != "" && (errors.Is(err, store.ErrNotFound) || (err == nil && drop.ID != p.DropID)) {
+		h.signInRequired(w, r, platformPath)
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		if platformPath {
 			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
@@ -932,7 +949,7 @@ func (h *Handler) servePlatform(w http.ResponseWriter, r *http.Request, p *auth.
 	pr := platformRequest{drop: drop, principal: *p, editor: editor, preview: preview, deployID: deployID}
 	pr.check = func(ctx context.Context) StreamVerdict {
 		now := h.now()
-		if v := h.visitor.StreamCheck(ctx, r, now); v != StreamKeep {
+		if v := h.visitor.StreamCheck(ctx, r, &pr.principal, now); v != StreamKeep {
 			return v
 		}
 		row, err := h.freshDrop(ctx, drop.ID)

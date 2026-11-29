@@ -82,6 +82,13 @@ type Login struct {
 	// replica that wrote the change, and a demoted admin would still be an admin for up to half a
 	// minute after their own login (spec 9.3 step 6).
 	OnUserChange func(userID string)
+
+	// LinkSessionTTL is how long the session a browser link opens lasts (auth.browserLinks.sessionTTL),
+	// and zero when browser links are off, which mounts no route for them. DropURL and PreviewURL build
+	// the address a link lands on, as the API builds them.
+	LinkSessionTTL time.Duration
+	DropURL        func(slug string) string
+	PreviewURL     func(slug string, version int) string
 }
 
 // Routes mounts the handlers. Logout is behind an Origin check because it changes state, and a page
@@ -90,6 +97,8 @@ func (l *Login) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /auth/login", l.begin)
 	mux.HandleFunc("GET /auth/callback", l.callback)
 	mux.Handle("POST /auth/logout", l.sameOriginPost(http.HandlerFunc(l.logout)))
+	// Mounted with browser links off too, so an old link gets its page rather than the dashboard.
+	mux.HandleFunc("GET "+linkPath, l.openLink)
 }
 
 // sameOriginPost is the CSRF check for logout: the Origin rule of SameOrigin without its content-type
@@ -251,6 +260,8 @@ func (l *Login) finish(w http.ResponseWriter, r *http.Request, id *Identity, ret
 			}
 			l.Codec.Set(w, kind, sealed, l.SessionTTL)
 		}
+		// A browser that signs in for real carries no session from a browser link alongside its own.
+		l.Codec.Clear(w, CookieLink)
 	}
 	if returnTo == "" {
 		returnTo = l.PublicBaseURL + "/"
@@ -315,6 +326,7 @@ func (l *Login) logout(w http.ResponseWriter, r *http.Request) {
 		}
 		l.Codec.Clear(w, CookieSession)
 		l.Codec.Clear(w, CookieVisitor)
+		l.Codec.Clear(w, CookieLink)
 	}
 	target := l.Provider.LogoutURL(l.PublicBaseURL + "/")
 	if target == "" {

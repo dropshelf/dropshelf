@@ -25,8 +25,10 @@ type asUser struct{ id string }
 func (a asUser) Authenticate(http.ResponseWriter, *http.Request) (*auth.Principal, error) {
 	return &auth.Principal{UserID: a.id, Kind: auth.KindSession}, nil
 }
-func (asUser) Challenge(w http.ResponseWriter, _ *http.Request)                    { w.WriteHeader(418) }
-func (asUser) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict { return StreamKeep }
+func (asUser) Challenge(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(418) }
+func (asUser) StreamCheck(context.Context, *http.Request, *auth.Principal, time.Time) StreamVerdict {
+	return StreamKeep
+}
 
 func TestVisibilityOnTheDropHost(t *testing.T) {
 	ctx := context.Background()

@@ -308,6 +308,18 @@ func operations() map[string]operation {
 			responses: object{"201": response("The ticket and where to send it.", ref("UploadTicket")),
 				"400": problem("Missing or invalid slug, retention, visibility or note; the drop is not a site; or, for a drop with a live version, a missing or unknown base."), "401": unauthorized,
 				"403": problem("The member's drop limit is reached."), "409": problem("The name is taken or reserved."), "503": authUnavailable}},
+		"createBrowserLink": {summary: "Get a one-time link that signs a browser in to one drop",
+			description: "For an agent with a browser of its own: opening the link signs that browser in to this drop, as the member who asked, so the agent can look at the page and use it. " +
+				"The link works once and expires after auth.browserLinks.ttl (an hour by default) if nobody opens it. The session it opens lasts auth.browserLinks.sessionTTL (an hour by default), is never renewed, and reaches this drop only: not the dashboard, not the API, not another drop. " +
+				"Revoking the token or sign-in that asked kills a link not yet opened. With version, the link opens that version's preview, which needs the owner, an editor or an admin. path is the page to land on. " +
+				"Never show the link to anyone or write it into a reply, a comment or a file.",
+			params:      []object{pathParam("slug", "The drop.")},
+			requestBody: object{"required": false, "description": "Both optional: a version to preview, and a page on the drop's address.", "content": object{"application/json": object{"schema": ref("BrowserLinkCreate")}}},
+			responses: object{"201": response("The link.", ref("BrowserLink")),
+				"400": problem("A version below 1, or a path that is not on the drop's own address."), "401": unauthorized,
+				"403": problem("A version was asked for by someone who cannot preview it."),
+				"404": problem("Unknown slug, or browser links are switched off."),
+				"409": problem("The version has no preview address, or nothing is published and no version was asked for."), "503": authUnavailable}},
 		"uploadWithTicket": {summary: "Upload a site's zip with a ticket",
 			description: "Send the ticket from createUploadTicket in the X-Dropshelf-Upload header and the zip as the body. The upload is always a draft: it creates the drop or a new version of it without making it live, " +
 				"and the member publishes it with publishVersion (publish_version over MCP). Query parameters are ignored: the ticket decides the drop, and for a new one its retention and visibility. " +
@@ -1145,6 +1157,16 @@ func components(sessionCookie string) object {
 				"newDrop":    object{"type": "boolean", "description": "Whether the upload will create the drop."},
 				"expiresAt":  timestamp("Ten minutes after it was issued."),
 				"notApplied": arrayOf(str("")),
+			}),
+			"BrowserLinkCreate": schema(nil, object{
+				"version": object{"type": "integer", "minimum": 1, "description": "A version to open the preview of. Without it the link opens the drop's own address."},
+				"path":    str("The page to land on, a path on the drop's own address such as /about. Defaults to /."),
+			}),
+			"BrowserLink": schema([]string{"url", "expiresAt", "expiresInSeconds", "sessionSeconds"}, object{
+				"url":              str("The link. Open it once, in a browser of your own; it is shown once."),
+				"expiresAt":        timestamp("When the link stops working if nobody has opened it."),
+				"expiresInSeconds": object{"type": "integer", "description": "How long the link stays good if nobody opens it, counted from this answer, for telling a person without reading a clock."},
+				"sessionSeconds":   object{"type": "integer", "description": "How long the browser stays signed in to the drop once the link is opened."},
 			}),
 			"TokenCreate": schema([]string{"name"}, object{
 				"name":      str("1 to 64 characters."),

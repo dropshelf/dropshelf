@@ -134,7 +134,7 @@ func (r *Reaper) RunOnce(ctx context.Context) error {
 	for _, step := range []struct {
 		name string
 		fn   func(context.Context, time.Time) error
-	}{{"expire", r.expire}, {"purge", r.purge}, {"plans", r.expiredPlans}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"assets", r.stalePendingAssets}, {"notifications", r.readNotifications}} {
+	}{{"expire", r.expire}, {"purge", r.purge}, {"plans", r.expiredPlans}, {"janitor", r.janitor}, {"superseded", r.superseded}, {"oauth", r.oauthGrants}, {"uploads", r.uploadTickets}, {"links", r.browserLinks}, {"assets", r.stalePendingAssets}, {"notifications", r.readNotifications}} {
 		if err := step.fn(ctx, now); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", step.name, err))
 			if r.Metrics != nil {
@@ -226,6 +226,17 @@ func (r *Reaper) uploadTickets(ctx context.Context, now time.Time) error {
 		return err
 	}
 	r.processed("uploads", n)
+	return nil
+}
+
+// browserLinks drops expired browser links, opened or not. An opened link is nothing but a hash: the
+// session it started lives in its cookie, and its use is in the event log as drop.link.open.
+func (r *Reaper) browserLinks(ctx context.Context, now time.Time) error {
+	n, err := r.Store.BrowserLinks().DeleteExpired(ctx, now, r.batch())
+	if err != nil {
+		return err
+	}
+	r.processed("links", n)
 	return nil
 }
 

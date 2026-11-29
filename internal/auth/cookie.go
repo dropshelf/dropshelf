@@ -28,6 +28,10 @@ const (
 	CookieVisitor CookieKind = "visitor"
 	// CookieAuthState is the short-lived login state carried between /auth/login and /auth/callback.
 	CookieAuthState CookieKind = "auth"
+	// CookieLink is a browser link's session on drop hosts (design 2026-11-29): one drop, a fixed life,
+	// never renewed. It is a kind and a cookie of its own, so a build that does not know it reads
+	// nothing from it, and a real sign-in on the same browser never has to share a name with it.
+	CookieLink CookieKind = "link"
 
 	// The OAuth server (design 2026-10-03) seals three values that are never cookies with the same
 	// codec, each under a kind of its own so that none of them opens as another or as a cookie: the
@@ -54,6 +58,15 @@ var ErrBadCookie = errors.New("auth: cookie missing or invalid")
 // state are never in the cookie; they are read from the user row so a revocation takes effect.
 type SessionClaims struct {
 	UserID    string `json:"u"`
+	IssuedAt  int64  `json:"iat"`
+	ExpiresAt int64  `json:"exp"`
+}
+
+// LinkClaims is the payload of the link cookie: the member, the one drop the session is good for, and
+// when it was issued and ends.
+type LinkClaims struct {
+	UserID    string `json:"u"`
+	DropID    string `json:"d"`
 	IssuedAt  int64  `json:"iat"`
 	ExpiresAt int64  `json:"exp"`
 }
@@ -132,7 +145,7 @@ func CookieName(kind CookieKind, secure bool) string {
 	if !secure {
 		return base
 	}
-	if kind == CookieVisitor {
+	if kind == CookieVisitor || kind == CookieLink {
 		return "__Secure-" + base
 	}
 	return "__Host-" + base
@@ -202,9 +215,9 @@ func (c *Codec) cookie(kind CookieKind, value string, maxAge int) *http.Cookie {
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   maxAge,
 	}
-	// Only the visitor cookie gets a Domain: it has to reach every drop host. The other two are
+	// Only the visitor and link cookies get a Domain: they have to reach drop hosts. The others are
 	// __Host- prefixed, which forbids one.
-	if kind == CookieVisitor {
+	if kind == CookieVisitor || kind == CookieLink {
 		ck.Domain = c.domain
 	}
 	return ck

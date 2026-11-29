@@ -43,6 +43,12 @@ type Deps struct {
 	MaxAvatarBytes int64 // profiles.maxAvatarBytes
 	MaxBioBytes    int   // profiles.maxBioBytes
 
+	// BrowserLinkTTL is how long an unopened browser link stays good, and BrowserLinkSessionTTL how long
+	// the session it opens lasts (auth.browserLinks). A zero BrowserLinkTTL means browser links are
+	// switched off.
+	BrowserLinkTTL        time.Duration
+	BrowserLinkSessionTTL time.Duration
+
 	TokenDefaultTTL time.Duration       // tokens.defaultTTL
 	TokenMaxTTL     time.Duration       // tokens.maxTTL; a longer expiresIn is silently capped (spec 10)
 	OnUserChange    func(userID string) // session cache invalidation after an admin change, may be nil
@@ -109,6 +115,7 @@ func (h *handlers) routes() []route {
 		{"DELETE", "/api/v1/drops/{slug}", "deleteDrop", h.deleteDrop},
 		{"POST", "/api/v1/drops/{slug}/deploys", "redeployDrop", h.redeploy},
 		{"POST", "/api/v1/upload-tickets", "createUploadTicket", h.createUploadTicket},
+		{"POST", "/api/v1/drops/{slug}/browser-links", "createBrowserLink", h.createBrowserLink},
 		{"POST", UploadPath, "uploadWithTicket", h.uploadWithTicket},
 		{"GET", "/api/v1/drops/{slug}/deploys", "listVersions", h.listVersions},
 		{"POST", "/api/v1/drops/{slug}/deploys/{id}/publish", "publishVersion", h.publishVersion},
@@ -178,6 +185,7 @@ func New(d Deps) http.Handler {
 		d.Admin = &svc
 	}
 	h := &handlers{Deps: d}
+	browserLinksOn.Store(d.BrowserLinkTTL > 0)
 	mux := http.NewServeMux()
 	routes := h.routes()
 	for _, rt := range routes {

@@ -58,7 +58,8 @@ restricted drop with the reader's access and laying its own page over it.
 
 The dashboard's session cookie is `__Host-` prefixed, so no drop host can set or replace it. The
 visitor cookie reaches every drop host. Both are encrypted and authenticated, with the cookie's kind
-bound into the encryption. A visitor cookie can never be presented as a session cookie.
+bound into the encryption. A visitor cookie can never be presented as a session cookie. A browser
+link's cookie is a kind of its own too, so it can never be presented as either.
 
 ### Sessions are revocable
 
@@ -81,6 +82,16 @@ A preview address such as `v7--blog.drop.example.com` is guessable by design. Ev
 checked for the right to edit the drop, the same check the dashboard makes. The version is looked up
 within that drop. Every refusal shows the same page as an address that names nothing, so nobody can
 use it to learn which versions exist.
+
+### Browser links reach one drop
+
+A [browser link](/docs/agents/browser-links) is a one-time code, stored as a SHA-256 hash. Opening
+it spends it. By default it expires an hour after it is made if nobody opens it first.
+
+Its cookie names one drop by id. It is refused on every other drop, on the dashboard and on the API.
+That cookie lasts an hour by default and is never renewed. Disabling or signing out the member ends
+it within the 30 seconds any session takes. Revoking the token or sign-in that asked for a link ends
+the link while it is unopened, but not a session it has already opened.
 
 ### Tokens
 

@@ -52,6 +52,12 @@ type Principal struct {
 	// GrantID is the OAuth sign-in an access token belongs to, and empty for a personal token or a
 	// session. A comment written through it names that sign-in's client (design 2026-10-24 5.5).
 	GrantID string
+	// TokenID is the personal token a request came with, and empty for an OAuth token or a session.
+	// What the token asks for that should end with it, such as a browser link, records it.
+	TokenID string
+	// DropID is the one drop a browser link's session is good for (design 2026-11-29), and empty for
+	// every other principal.
+	DropID string
 }
 
 type ctxKey struct{}

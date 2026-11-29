@@ -25,7 +25,7 @@ import (
 // the user row through the gate, as CookieVisitor's does.
 type headerVisitor struct{ users UserGate }
 
-func (v headerVisitor) StreamCheck(ctx context.Context, r *http.Request, _ time.Time) StreamVerdict {
+func (v headerVisitor) StreamCheck(ctx context.Context, r *http.Request, _ *auth.Principal, _ time.Time) StreamVerdict {
 	u := r.Header.Get("X-Test-User")
 	if u == "" {
 		return StreamRefuse

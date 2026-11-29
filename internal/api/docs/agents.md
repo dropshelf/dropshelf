@@ -77,6 +77,14 @@ curl -sS "$DROPSHELF_URL/api/v1/drops/lunch-votes/deploys" -H "Authorization: Be
 
 Each entry says whether it is `live`, and carries a `previewUrl` when it can be looked at: `v<version>--<slug>` under the base domain. That address serves the version to the drop's owner, an editor or an admin. A request with your token works there too.
 
+To look at a drop or a version in a browser of your own, ask for a one-time link that signs that browser in to the drop alone, as you, for `sessionSeconds` (an hour by default):
+
+```bash
+curl -sS -X POST "$DROPSHELF_URL/api/v1/drops/lunch-votes/browser-links" -H "Authorization: Bearer $DROPSHELF_TOKEN" -H 'Content-Type: application/json' -d '{"version": 3, "path": "/"}'
+```
+
+Open the answer's `url` once, in your own browser. Never paste it into a reply, a comment or a file. Both fields are optional; without `version` it opens the live page.
+
 To make a `ready` or `superseded` version the live one:
 
 ```bash
@@ -193,6 +201,7 @@ If your agent runtime speaks the Model Context Protocol, connect it to the insta
 - Authentication: the same personal access token, as `Authorization: Bearer $DROPSHELF_TOKEN`. Where the instance offers it (`mcp.oauth` in `GET /api/v1/instance`), an OAuth sign-in works too: the member adds the endpoint to their client and approves in a browser. `$DROPSHELF_URL/.well-known/oauth-protected-resource` names the authorization server.
 - Without a shell, `write_drop_files` sends the files that changed, at most 5 MB inline.
 - With a shell, `create_upload` answers a one-time ticket and the `curl` command that uploads the site from disk.
+- With a browser of your own, `get_browser_link` answers a one-time link that signs it in to one drop, so you can look at the page and use it.
 
 What the ticket's upload can answer:
 

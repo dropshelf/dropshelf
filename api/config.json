@@ -57,6 +57,10 @@
       "description": "The OAuth authorization server that MCP clients and the `dropshelf` CLI sign in through. It runs only when `auth.provider` is `oidc`."
     },
     {
+      "key": "auth.browserLinks",
+      "description": "One-time links an agent asks for, from the `dropshelf` command or over MCP, that sign a browser of its own in to one drop. They run only when `auth.provider` is `oidc`."
+    },
+    {
       "key": "deploy",
       "description": "The size limits on one deploy, and how many earlier versions and drafts each drop keeps."
     },
@@ -503,6 +507,27 @@
       "type": "list of strings",
       "default": [],
       "description": "The redirect URIs of a pinned client: `http` to `localhost`, `127.0.0.1` or `[::1]` on any port, or `https`. Set them together with `name`."
+    },
+    {
+      "key": "auth.browserLinks.enabled",
+      "env": "DROPSHELF_AUTH_BROWSER_LINKS_ENABLED",
+      "type": "boolean",
+      "default": true,
+      "description": "Whether members and their agents can ask for browser links. Switching it off also ends the sessions links have opened. It is ignored when `auth.provider` is `none`."
+    },
+    {
+      "key": "auth.browserLinks.ttl",
+      "env": "DROPSHELF_AUTH_BROWSER_LINKS_TTL",
+      "type": "duration",
+      "default": "1h",
+      "description": "How long a link stays good if nobody opens it, from `1m` to `24h`. A link works once."
+    },
+    {
+      "key": "auth.browserLinks.sessionTTL",
+      "env": "DROPSHELF_AUTH_BROWSER_LINKS_SESSION_TTL",
+      "type": "duration",
+      "default": "1h",
+      "description": "How long the browser stays signed in to the drop once the link is opened, from `5m` to `24h`. It is never renewed."
     },
     {
       "key": "deploy.maxZipBytes",

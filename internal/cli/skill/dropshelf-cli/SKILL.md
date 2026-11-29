@@ -161,6 +161,19 @@ line when there are sources.
 - The patterns file's "Live company data" is a whole example. For a query's parameter types and
   viewer parameters, read the section "Read company data" of `dropshelf guide platform`.
 
+## Look at the page in your browser
+
+When you have a browser of your own, look at what you built before you report it done.
+
+- `dropshelf open --link` prints a one-time link to the drop, and `dropshelf open --link --version 3`
+  one to a draft's preview. `--path /about` lands on another page. It opens no browser.
+- Open the link in your own browser. It works once, and signs that browser in to that drop alone,
+  as the person the CLI is signed in as, for an hour by default. The command's note says the
+  instance's own times.
+- Never paste the link into a reply, a comment or a file: whoever opens it first is that person on
+  that drop. If it is lost or used, ask for another.
+- What you save on the page is the drop's live data, on a preview too.
+
 ## Check a page without a browser
 
 `dropshelf fetch` requests a path on the drop's own address, signed in as the person the CLI is

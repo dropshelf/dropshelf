@@ -39,7 +39,7 @@ func (denyVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.Princ
 	return nil, auth.ErrUnauthenticated
 }
 func (denyVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
-func (denyVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+func (denyVisitor) StreamCheck(context.Context, *http.Request, *auth.Principal, time.Time) StreamVerdict {
 	return StreamRefuse
 }
 
@@ -1022,7 +1022,7 @@ func (b brokenVisitor) Authenticate(http.ResponseWriter, *http.Request) (*auth.P
 	return nil, b.err
 }
 func (brokenVisitor) Challenge(w http.ResponseWriter, r *http.Request) { w.WriteHeader(418) }
-func (brokenVisitor) StreamCheck(context.Context, *http.Request, time.Time) StreamVerdict {
+func (brokenVisitor) StreamCheck(context.Context, *http.Request, *auth.Principal, time.Time) StreamVerdict {
 	return StreamUnavailable
 }
 

@@ -730,6 +730,34 @@ type UploadTicket struct {
 	Note   string
 }
 
+// BrowserLink is a short-lived, single-use code that signs one browser in to one drop (design
+// 2026-11-29). Only the code's hash is kept.
+type BrowserLink struct {
+	ID       string
+	UserID   string
+	CodeHash string
+	DropID   string
+	Version  *int   // the version whose preview the link opens; nil is the drop's own address
+	Path     string // a path on the drop's address, "/" when none was asked for
+	// TokenID is the personal token that asked for the link and GrantID the OAuth sign-in, at most
+	// one of them set. Revoking either deletes the link while it is unopened.
+	TokenID   *string
+	GrantID   *string
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
+type BrowserLinkRepo interface {
+	Create(ctx context.Context, l *BrowserLink) error // ErrConflict on a duplicate hash or id
+	// Redeem spends the link whose hash is hash, if it is unused and unexpired at now and the token or
+	// sign-in that asked for it has not expired, and answers it. It is one statement, so of two
+	// requests presenting the same link exactly one gets it. Anything else is ErrNotFound.
+	Redeem(ctx context.Context, hash string, now time.Time) (*BrowserLink, error)
+	// DeleteExpired removes up to limit links whose expiry is at or before cutoff, spent or not.
+	DeleteExpired(ctx context.Context, cutoff time.Time, limit int) (int, error)
+}
+
 type UploadTicketRepo interface {
 	Create(ctx context.Context, t *UploadTicket) error // ErrConflict on a duplicate hash or id
 	// Redeem spends the ticket whose hash is hash, if it is unused and unexpired at now, and answers it.
@@ -1006,6 +1034,7 @@ type Store interface {
 	Grants() GrantRepo
 	OAuthGrants() OAuthGrantRepo
 	UploadTickets() UploadTicketRepo
+	BrowserLinks() BrowserLinkRepo
 	Social() SocialRepo
 	Notifications() NotificationRepo
 	Quotas() QuotaRepo

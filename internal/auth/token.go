@@ -100,6 +100,8 @@ func (t *TokenAuth) Authenticate(r *http.Request) (*Principal, error) {
 	p := &Principal{UserID: u.ID, Email: u.Email, Name: u.Name, Admin: u.IsAdmin, Kind: KindToken}
 	if tok.GrantID != nil {
 		p.GrantID = *tok.GrantID
+	} else {
+		p.TokenID = tok.ID
 	}
 	return p, nil
 }

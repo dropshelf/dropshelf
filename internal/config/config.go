@@ -195,6 +195,27 @@ type AuthConfig struct {
 	// The OAuth authorization server that MCP clients and the `dropshelf` CLI sign in through. It runs
 	// only when `auth.provider` is `oidc`.
 	OAuth OAuthConfig `yaml:"oauth"`
+	// One-time links an agent asks for, from the `dropshelf` command or over MCP, that sign a browser
+	// of its own in to one drop. They run only when `auth.provider` is `oidc`.
+	BrowserLinks BrowserLinksConfig `yaml:"browserLinks"`
+}
+
+// BrowserLinksConfig is the one-time link that signs a browser in to one drop (design 2026-11-29).
+type BrowserLinksConfig struct {
+	// Whether members and their agents can ask for browser links. Switching it off also ends the
+	// sessions links have opened. It is ignored when `auth.provider` is `none`.
+	Enabled bool `yaml:"enabled"`
+	// How long a link stays good if nobody opens it, from `1m` to `24h`. A link works once.
+	TTL Duration `yaml:"ttl"`
+	// How long the browser stays signed in to the drop once the link is opened, from `5m` to `24h`. It
+	// is never renewed.
+	SessionTTL Duration `yaml:"sessionTTL"`
+}
+
+// BrowserLinksOn reports whether browser links are served: switched on, on an instance where people
+// sign in.
+func (c *Config) BrowserLinksOn() bool {
+	return c.Auth.Provider == "oidc" && c.Auth.BrowserLinks.Enabled
 }
 
 // OAuthConfig is the authorization server MCP clients sign in through (design 2026-10-03). It only
@@ -560,6 +581,7 @@ func Default() *Config {
 				{ID: "https://claude.ai/oauth/claude-code-client-metadata"},
 				{IDPrefix: "https://chatgpt.com/oauth/codex/"},
 			}},
+			BrowserLinks: BrowserLinksConfig{Enabled: true, TTL: Duration(time.Hour), SessionTTL: Duration(time.Hour)},
 		},
 		Deploy: DeployConfig{
 			MaxZipBytes:           Bytes(100 << 20),

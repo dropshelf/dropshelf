@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -57,6 +58,7 @@ var toolRequires = map[string]string{
 	"list_collections": "platform.db", "list_documents": "platform.db", "import_collection": "platform.db",
 	"delete_documents": "platform.db", "wipe_collection": "platform.db", "share_collection": "platform.db",
 	"list_sources": "connectors", "describe_source": "connectors", "run_query": "connectors",
+	"get_browser_link": "auth.browserLinks",
 }
 
 // DescribeConfig is the configuration the documentation is generated under: every feature
@@ -66,7 +68,8 @@ func DescribeConfig() Config {
 	inst.Platform.DB.Enabled = true
 	inst.Platform.Assets.Enabled = true
 	inst.Platform.Connectors.Enabled = true
-	return Config{API: http.NotFoundHandler(), Drops: http.NotFoundHandler(), PublicBaseURL: "https://drop.example.com", Instance: inst}
+	return Config{API: http.NotFoundHandler(), Drops: http.NotFoundHandler(), PublicBaseURL: "https://drop.example.com", Instance: inst,
+		BrowserLinkTTL: time.Hour, BrowserLinkSessionTTL: time.Hour}
 }
 
 // Describe lists what the server built from cfg registers, by connecting a client to it in process.

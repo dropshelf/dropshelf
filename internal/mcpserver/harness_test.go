@@ -94,6 +94,8 @@ type harnessOpts struct {
 	mcp bool
 	// drops stands in for the drop hosts' handler, which fetch_from_drop sends its request to.
 	drops http.Handler
+	// links switches browser links on, with the defaults, in the API and the MCP server.
+	links bool
 }
 
 func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
@@ -187,7 +189,7 @@ func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
 		PreviewURL:   func(s string, v int) string { return "https://v" + strconv.Itoa(v) + "--" + s + ".drop.example.com" },
 		PublicOrigin: "https://drop.example.com", MaxZipBytes: inst.Limits.MaxZipBytes, LongPollMax: 2 * time.Second, UploadTimeout: time.Minute, MaxCommentBytes: 4096,
 		Now: func() time.Time { return now }, Log: log, TokenDefaultTTL: 24 * time.Hour, TokenMaxTTL: 48 * time.Hour,
-		Instance: inst, Admin: adminSvc})
+		Instance: inst, Admin: adminSvc, BrowserLinkTTL: linkTTL(o.links), BrowserLinkSessionTTL: linkTTL(o.links)})
 	h := &harness{st: db, svc: svc, held: objects, api: apiHandler, now: now}
 	// The MCP handler under test sits behind the same bearer check the wiring gives it, so a call
 	// without a token is refused before the SDK sees it.
@@ -197,7 +199,7 @@ func newHarnessOpts(t *testing.T, o harnessOpts) *harness {
 	}
 	mcpH := New(Config{API: mcpAPI, Drops: o.drops, PublicBaseURL: "https://drop.example.com", Version: "t", AgentsGuide: []byte("# guide\n"),
 		PlatformGuide: []byte("# platform\n\nThis instance does not enable the drop database: skip the sections.\n\n## Store data in a drop\nput and list.\n\n## Tokens\nA token is a member's.\n"),
-		Instance:      inst, Log: log})
+		Instance:      inst, BrowserLinkTTL: linkTTL(o.links), BrowserLinkSessionTTL: linkTTL(o.links), Log: log})
 	h.srv = httptest.NewServer(auth.Require(users, func(w http.ResponseWriter, r *http.Request, err error) { w.WriteHeader(401) })(mcpH))
 	t.Cleanup(h.srv.Close)
 	return h
@@ -313,4 +315,12 @@ func jsonReader(t *testing.T, v any) *bytes.Reader {
 	b, err := json.Marshal(v)
 	require.NoError(t, err)
 	return bytes.NewReader(b)
+}
+
+// linkTTL is the hour browser links last when the harness switches them on, and zero, off, otherwise.
+func linkTTL(on bool) time.Duration {
+	if on {
+		return time.Hour
+	}
+	return 0
 }

@@ -80,6 +80,7 @@ func (d *DB) Tokens() store.TokenRepo               { return &tokens{q: d.q} }
 func (d *DB) Grants() store.GrantRepo               { return &grants{q: d.q} }
 func (d *DB) OAuthGrants() store.OAuthGrantRepo     { return &oauthGrants{db: d} }
 func (d *DB) UploadTickets() store.UploadTicketRepo { return &uploadTickets{q: d.q} }
+func (d *DB) BrowserLinks() store.BrowserLinkRepo   { return &browserLinks{q: d.q} }
 func (d *DB) Social() store.SocialRepo              { return &social{q: d.q} }
 func (d *DB) Notifications() store.NotificationRepo { return &notifications{q: d.q} }
 func (d *DB) Quotas() store.QuotaRepo               { return &quotas{q: d.q} }

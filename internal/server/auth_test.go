@@ -333,7 +333,7 @@ func TestOIDCLoginSessionAndDrops(t *testing.T) {
 	require.Equal(t, 200, rr.Code)
 	require.Contains(t, rr.Body.String(), "private")
 
-	// Logout clears both and sends the browser to the issuer.
+	// Logout clears the session, visitor and link cookies and sends the browser to the issuer.
 	rr = do(a.h, "POST", controlHost, "/auth/logout", nil, sessionHeaders(session, ""))
 	require.Equal(t, http.StatusSeeOther, rr.Code)
 	require.True(t, strings.HasPrefix(rr.Header().Get("Location"), a.iss.URL()+"/logout?"))
@@ -343,7 +343,7 @@ func TestOIDCLoginSessionAndDrops(t *testing.T) {
 			cleared++
 		}
 	}
-	require.Equal(t, 2, cleared)
+	require.Equal(t, 3, cleared)
 	rr = do(a.h, "POST", controlHost, "/auth/logout", nil, map[string]string{"Origin": "http://evil.drop.localhost:8080"})
 	require.Equal(t, 403, rr.Code, "a drop host cannot log the user out")
 }
@@ -481,7 +481,7 @@ func TestLogoutWithAStaleCookieOnlyClears(t *testing.T) {
 	rr := do(a.h, "POST", controlHost, "/auth/logout", nil, map[string]string{
 		"Origin": controlOrigin, "Cookie": "dropshelf_session=" + stale})
 	require.Equal(t, http.StatusSeeOther, rr.Code)
-	require.Len(t, rr.Header().Values("Set-Cookie"), 2, "one clearing header per cookie and no renewal")
+	require.Len(t, rr.Header().Values("Set-Cookie"), 3, "one clearing header per cookie and no renewal")
 	for name, c := range setCookies(rr) {
 		require.Equal(t, -1, c.MaxAge, name)
 		require.Empty(t, c.Value, name)

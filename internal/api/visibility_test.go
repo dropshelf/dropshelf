@@ -128,6 +128,7 @@ var dropPathRoutes = []call{
 	{method: "DELETE", path: "/api/v1/drops/%s/assets/" + gatedCommentID},
 	{method: "GET", path: "/api/v1/drops/%s/queries"},
 	{method: "GET", path: "/api/v1/drops/%s/access"},
+	{method: "POST", path: "/api/v1/drops/%s/browser-links", contentType: "application/json"},
 }
 
 // gatedCollection is the {collection} of the drop database routes above; the drop is refused
@@ -140,7 +141,7 @@ const gatedCollection = "votes"
 // viewer of secret", which is the leak the rule exists to prevent.
 func TestEveryStopRouteIsGated(t *testing.T) {
 	// Files on, so the files routes reach their drop check rather than the switch's 404.
-	f := newFixture(t).withAssets()
+	f := newFixture(t).withAssets().withBrowserLinks()
 	withConnectors(t, f)
 	f.deployDrop(t, "alice", "secret")
 	rr, _ := f.do(t, call{method: "PATCH", path: "/api/v1/drops/secret", user: "alice", body: `{"visibility":"restricted"}`})

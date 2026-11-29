@@ -274,7 +274,7 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, access *
 			w.oauth = srv
 		}
 		w.visitor = &serve.CookieVisitor{Codec: codec, Bearer: tokens, Users: access,
-			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now}
+			TTL: cfg.Auth.Session.TTL.D(), PublicBaseURL: base, Now: now, Links: cfg.BrowserLinksOn()}
 		if cfg.IsDev() {
 			log.Warn("publicBaseURL is http: cookies are sent without Secure and without the __Host-/__Secure- prefixes")
 		}
@@ -286,7 +286,8 @@ func buildAuth(ctx context.Context, cfg *config.Config, st store.Store, access *
 	// behind a stale cached row for the rest of the 30 second window.
 	w.login = &auth.Login{Provider: provider, Codec: codec, Store: st, Admins: cfg.Auth.Admins,
 		AllowedEmailDomains: cfg.Auth.OIDC.AllowedEmailDomains, PublicBaseURL: base, BaseDomain: cfg.Server.BaseDomain,
-		SessionTTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog, OnUserChange: w.onUserChange}
+		SessionTTL: cfg.Auth.Session.TTL.D(), Now: now, Log: authLog, OnUserChange: w.onUserChange,
+		LinkSessionTTL: linkSessionTTL(cfg), DropURL: cfg.Server.DropURL, PreviewURL: cfg.Server.PreviewURL}
 	return &w, nil
 }
 
@@ -514,28 +515,30 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		svc.OnServingChange, rp.OnServingChange = adminSvc.ServingChanged, adminSvc.ServingChanged
 	}
 	apiHandler := api.New(api.Deps{
-		Store:           st,
-		Deploys:         svc,
-		Auth:            authn.control,
-		Blob:            bl,
-		Slugs:           checker,
-		Retention:       rules,
-		DropURL:         cfg.Server.DropURL,
-		PreviewURL:      cfg.Server.PreviewURL,
-		PublicOrigin:    cfg.Server.PublicOrigin(),
-		TrustedProxies:  trusted,
-		MaxZipBytes:     int64(cfg.Deploy.MaxZipBytes),
-		LongPollMax:     cfg.Server.Timeouts.LongPollMax.D(),
-		UploadTimeout:   cfg.Server.Timeouts.Upload.D(),
-		Now:             now,
-		Log:             log.With("component", "api"),
-		OnChange:        slugCache.Invalidate,
-		MaxCommentBytes: cfg.Social.MaxCommentBytes,
-		MaxAvatarBytes:  int64(cfg.Profiles.MaxAvatarBytes),
-		MaxBioBytes:     cfg.Profiles.MaxBioBytes,
-		TokenDefaultTTL: cfg.Tokens.DefaultTTL.D(),
-		TokenMaxTTL:     cfg.Tokens.MaxTTL.D(),
-		OnUserChange:    authn.onUserChange,
+		Store:                 st,
+		Deploys:               svc,
+		Auth:                  authn.control,
+		Blob:                  bl,
+		Slugs:                 checker,
+		Retention:             rules,
+		DropURL:               cfg.Server.DropURL,
+		PreviewURL:            cfg.Server.PreviewURL,
+		PublicOrigin:          cfg.Server.PublicOrigin(),
+		TrustedProxies:        trusted,
+		MaxZipBytes:           int64(cfg.Deploy.MaxZipBytes),
+		LongPollMax:           cfg.Server.Timeouts.LongPollMax.D(),
+		UploadTimeout:         cfg.Server.Timeouts.Upload.D(),
+		Now:                   now,
+		Log:                   log.With("component", "api"),
+		OnChange:              slugCache.Invalidate,
+		MaxCommentBytes:       cfg.Social.MaxCommentBytes,
+		MaxAvatarBytes:        int64(cfg.Profiles.MaxAvatarBytes),
+		MaxBioBytes:           cfg.Profiles.MaxBioBytes,
+		TokenDefaultTTL:       cfg.Tokens.DefaultTTL.D(),
+		BrowserLinkTTL:        browserLinkTTL(cfg),
+		BrowserLinkSessionTTL: linkSessionTTL(cfg),
+		TokenMaxTTL:           cfg.Tokens.MaxTTL.D(),
+		OnUserChange:          authn.onUserChange,
 		// The admin service's OnUserChange is the one above: api.New hands it over.
 		Admin:    adminSvc,
 		Settings: settings,
@@ -594,7 +597,7 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		}
 		api.WriteMCPChallenge(w, r, authn.oauth != nil, metadataURL)
 	}
-	mcpHandler := mcpserver.New(mcpserver.Config{API: apiHandler, Drops: dropHosts(cfg.Server.BaseDomain, dropHandler), PublicBaseURL: base, Version: version.Version,
+	mcpHandler := mcpserver.New(mcpserver.Config{BrowserLinkTTL: browserLinkTTL(cfg), BrowserLinkSessionTTL: linkSessionTTL(cfg), API: apiHandler, Drops: dropHosts(cfg.Server.BaseDomain, dropHandler), PublicBaseURL: base, Version: version.Version,
 		AgentsGuide: api.AgentsGuide(), PlatformGuide: api.RenderPlatformGuide(instance), Instance: instance, Log: mcpLog})
 	// A tool call can carry a whole site inline (write_drop_files, up to 8 MB on the wire), so its body
 	// reads under the upload budget rather than the default one the listener applies.
@@ -1018,4 +1021,22 @@ func (a *App) Close() error {
 		a.connectors.Close()
 	}
 	return a.store.Close()
+}
+
+// browserLinkTTL is how long an unopened browser link lasts, and zero, which switches the routes off,
+// when the instance does not serve them.
+func browserLinkTTL(cfg *config.Config) time.Duration {
+	if !cfg.BrowserLinksOn() {
+		return 0
+	}
+	return cfg.Auth.BrowserLinks.TTL.D()
+}
+
+// linkSessionTTL is how long a browser link's session lasts, and zero, which mounts no route for
+// opening links, when the instance does not serve them.
+func linkSessionTTL(cfg *config.Config) time.Duration {
+	if !cfg.BrowserLinksOn() {
+		return 0
+	}
+	return cfg.Auth.BrowserLinks.SessionTTL.D()
 }

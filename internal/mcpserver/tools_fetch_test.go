@@ -130,7 +130,7 @@ func TestFetchFromDropBoundsWhatItAnswersAndWhereItGoes(t *testing.T) {
 	require.Equal(t, "/new", out["location"])
 
 	before := len(host.seen)
-	for _, bad := range []string{"https://evil.example/x", "//evil.example/x", "me", `/a\b`} {
+	for _, bad := range []string{"https://evil.example/x", "//evil.example/x", "me", `/a\b`, "/a\x01b", "/" + strings.Repeat("a", 2048)} {
 		res = call(t, alice, "fetch_from_drop", map[string]any{"slug": "board", "path": bad})
 		require.True(t, res.IsError, bad)
 		require.Contains(t, text(res), "is not a path on the drop's own address", bad)

@@ -756,6 +756,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/drops/{slug}/browser-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get a one-time link that signs a browser in to one drop
+         * @description For an agent with a browser of its own: opening the link signs that browser in to this drop, as the member who asked, so the agent can look at the page and use it. The link works once and expires after auth.browserLinks.ttl (an hour by default) if nobody opens it. The session it opens lasts auth.browserLinks.sessionTTL (an hour by default), is never renewed, and reaches this drop only: not the dashboard, not the API, not another drop. Revoking the token or sign-in that asked kills a link not yet opened. With version, the link opens that version's preview, which needs the owner, an editor or an admin. path is the page to land on. Never show the link to anyone or write it into a reply, a comment or a file.
+         */
+        post: operations["createBrowserLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/drops/{slug}/comments": {
         parameters: {
             query?: never;
@@ -1605,6 +1625,25 @@ export interface components {
             text: string;
             /** @description Optional, and given together with box. The frame's width in pixels when a viewer placed the pin. */
             width?: number;
+        };
+        BrowserLink: {
+            /**
+             * Format: date-time
+             * @description When the link stops working if nobody has opened it.
+             */
+            expiresAt: string;
+            /** @description How long the link stays good if nobody opens it, counted from this answer, for telling a person without reading a clock. */
+            expiresInSeconds: number;
+            /** @description How long the browser stays signed in to the drop once the link is opened. */
+            sessionSeconds: number;
+            /** @description The link. Open it once, in a browser of your own; it is shown once. */
+            url: string;
+        };
+        BrowserLinkCreate: {
+            /** @description The page to land on, a path on the drop's own address such as /about. Defaults to /. */
+            path?: string;
+            /** @description A version to open the preview of. Without it the link opens the drop's own address. */
+            version?: number;
         };
         CatalogRelation: {
             columns: {
@@ -5871,6 +5910,88 @@ export interface operations {
             };
             /** @description Unknown slug or id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The credential could not be checked, so it has not been rejected: retry in a moment rather than replacing it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createBrowserLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The drop. */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        /** @description Both optional: a version to preview, and a page on the drop's address. */
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BrowserLinkCreate"];
+            };
+        };
+        responses: {
+            /** @description The link. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserLink"];
+                };
+            };
+            /** @description A version below 1, or a path that is not on the drop's own address. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No session cookie or bearer token, or the credential is expired or revoked. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description A version was asked for by someone who cannot preview it. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unknown slug, or browser links are switched off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The version has no preview address, or nothing is published and no version was asked for. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

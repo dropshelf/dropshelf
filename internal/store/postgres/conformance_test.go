@@ -128,6 +128,7 @@ func runConformance(t *testing.T, open Opener) {
 	t.Run("OAuthGrantRevokeAndExpiry", func(t *testing.T) { testOAuthGrantRevokeAndExpiry(t, open) })
 	t.Run("OAuthCodes", func(t *testing.T) { testOAuthCodes(t, open) })
 	t.Run("UploadTickets", func(t *testing.T) { testUploadTickets(t, open) })
+	t.Run("BrowserLinks", func(t *testing.T) { testBrowserLinks(t, open) })
 	t.Run("Social", func(t *testing.T) { testSocial(t, open) })
 	t.Run("CommentReplies", func(t *testing.T) { testCommentReplies(t, open) })
 	t.Run("CommentResolving", func(t *testing.T) { testCommentResolving(t, open) })
@@ -4126,4 +4127,148 @@ func testDeployPlanned(t *testing.T, open Opener) {
 	require.Equal(t, 3, next.Version)
 	_, err = s.Deploys().AssignVersion(ctx, "nope")
 	require.ErrorIs(t, err, store.ErrNotFound)
+}
+
+// testBrowserLinks is a browser link's whole life: opened once, never twice, never late, gone with its
+// drop or with the credential that asked for it, and swept.
+func testBrowserLinks(t *testing.T, open Opener) {
+	s := openStore(t, open)
+	ctx := context.Background()
+	u := user("linker@example.com")
+	require.NoError(t, s.Users().Create(ctx, u))
+	d := newDrop(u.ID, "lunch-vote")
+	require.NoError(t, s.Drops().Create(ctx, d))
+	link := func(hash string, expires time.Time) *store.BrowserLink {
+		return &store.BrowserLink{ID: newID(), UserID: u.ID, CodeHash: hash, DropID: d.ID, Path: "/", ExpiresAt: expires, CreatedAt: T}
+	}
+	v := 4
+	first := link("hash-first", T.Add(time.Hour))
+	first.Version, first.Path = &v, "/about?x=1#h"
+	require.NoError(t, s.BrowserLinks().Create(ctx, first))
+	require.ErrorIs(t, s.BrowserLinks().Create(ctx, link("hash-first", T.Add(time.Hour))), store.ErrConflict, "the hash is unique")
+
+	got, err := s.BrowserLinks().Redeem(ctx, "hash-first", T.Add(time.Minute))
+	require.NoError(t, err)
+	require.Equal(t, first.ID, got.ID)
+	require.Equal(t, u.ID, got.UserID)
+	require.Equal(t, d.ID, got.DropID)
+	require.Equal(t, &v, got.Version)
+	require.Equal(t, "/about?x=1#h", got.Path)
+	require.Nil(t, got.TokenID)
+	require.Nil(t, got.GrantID)
+	require.Equal(t, T.Add(time.Hour), got.ExpiresAt)
+	require.NotNil(t, got.UsedAt)
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-first", T.Add(2*time.Minute))
+	require.ErrorIs(t, err, store.ErrNotFound, "a spent link is gone")
+
+	late := link("hash-late", T.Add(time.Hour))
+	require.NoError(t, s.BrowserLinks().Create(ctx, late))
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-late", T.Add(time.Hour))
+	require.ErrorIs(t, err, store.ErrNotFound, "a link stops working the moment it expires")
+	_, err = s.BrowserLinks().Redeem(ctx, "nope", T)
+	require.ErrorIs(t, err, store.ErrNotFound)
+
+	// Twenty requests presenting one link at once: exactly one gets it.
+	race := link("hash-race", T.Add(time.Hour))
+	require.NoError(t, s.BrowserLinks().Create(ctx, race))
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := s.BrowserLinks().Redeem(ctx, "hash-race", T.Add(time.Minute)); err == nil {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, wins.Load())
+
+	// A link asked for with a personal token goes when the token goes.
+	pat := token(u.ID, "ci", "pppppppp0000")
+	require.NoError(t, s.Tokens().Create(ctx, pat))
+	byToken := link("hash-token", T.Add(time.Hour))
+	byToken.TokenID = &pat.ID
+	require.NoError(t, s.BrowserLinks().Create(ctx, byToken))
+	require.NoError(t, s.Tokens().Delete(ctx, pat.ID, u.ID))
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-token", T.Add(time.Minute))
+	require.ErrorIs(t, err, store.ErrNotFound, "revoking the token kills its unopened links")
+
+	// A link is asked for by a personal token or by a sign-in, never by both.
+	gBoth := oauthGrant(u.ID, "rrrrrrrr-both")
+	require.NoError(t, s.OAuthGrants().Create(ctx, gBoth, accessToken(u.ID, "aaaaaaaa-both", T)))
+	both := link("hash-both", T.Add(time.Hour))
+	pat2 := token(u.ID, "ci-both", "pppppppp0009")
+	require.NoError(t, s.Tokens().Create(ctx, pat2))
+	both.TokenID, both.GrantID = &pat2.ID, &gBoth.ID
+	require.Error(t, s.BrowserLinks().Create(ctx, both), "a link records one credential")
+
+	// A link asked for over OAuth is tied to the sign-in, so a refresh that replaces the access token
+	// keeps it, and ending the sign-in kills it.
+	g := oauthGrant(u.ID, "rrrrrrrr0001")
+	require.NoError(t, s.OAuthGrants().Create(ctx, g, accessToken(u.ID, "aaaaaaaa0001", T)))
+	byGrant := link("hash-grant", T.Add(time.Hour))
+	byGrant.GrantID = &g.ID
+	require.NoError(t, s.BrowserLinks().Create(ctx, byGrant))
+	// The refresh a client makes: the refresh token rotates, the access token is replaced, and the
+	// first one is cut short.
+	require.NoError(t, s.OAuthGrants().Rotate(ctx, store.OAuthRotation{ID: g.ID, Expect: "rrrrrrrr0001", NewHash: "rrrrrrrr0002",
+		NewSealed: "sealed-rrrrrrrr0002", IdleExpiresAt: T.Add(30 * 24 * time.Hour), Now: T.Add(time.Minute), SupersedeAt: T.Add(time.Minute),
+		Next: accessToken(u.ID, "aaaaaaaa0002", T.Add(time.Minute))}))
+	got, err = s.BrowserLinks().Redeem(ctx, "hash-grant", T.Add(2*time.Minute))
+	require.NoError(t, err, "a refreshed sign-in keeps its links")
+	require.Equal(t, &g.ID, got.GrantID)
+	byGrant2 := link("hash-grant-2", T.Add(time.Hour))
+	byGrant2.GrantID = &g.ID
+	require.NoError(t, s.BrowserLinks().Create(ctx, byGrant2))
+	require.NoError(t, s.OAuthGrants().Delete(ctx, g.ID))
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-grant-2", T.Add(time.Minute))
+	require.ErrorIs(t, err, store.ErrNotFound, "ending the sign-in kills its unopened links")
+
+	// A credential that has expired is as dead as a revoked one, though nothing has deleted it yet: a
+	// personal token past its expiry, an OAuth sign-in past its idle or its absolute expiry.
+	short := token(u.ID, "short", "pppppppp0001")
+	short.ExpiresAt = T.Add(5 * time.Minute)
+	require.NoError(t, s.Tokens().Create(ctx, short))
+	byShort := link("hash-short", T.Add(time.Hour))
+	byShort.TokenID = &short.ID
+	require.NoError(t, s.BrowserLinks().Create(ctx, byShort))
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-short", T.Add(5*time.Minute))
+	require.ErrorIs(t, err, store.ErrNotFound, "a link dies with the token's expiry")
+	for name, edit := range map[string]func(g *store.OAuthGrant){
+		"idle":     func(g *store.OAuthGrant) { g.IdleExpiresAt = T.Add(5 * time.Minute) },
+		"absolute": func(g *store.OAuthGrant) { g.ExpiresAt = T.Add(5 * time.Minute) },
+	} {
+		g := oauthGrant(u.ID, "rrrrrrrr-"+name)
+		edit(g)
+		require.NoError(t, s.OAuthGrants().Create(ctx, g, accessToken(u.ID, "aaaaaaaa-"+name, T)))
+		l := link("hash-grant-"+name, T.Add(time.Hour))
+		l.GrantID = &g.ID
+		require.NoError(t, s.BrowserLinks().Create(ctx, l))
+		_, err = s.BrowserLinks().Redeem(ctx, "hash-grant-"+name, T.Add(5*time.Minute))
+		require.ErrorIs(t, err, store.ErrNotFound, "a link dies with the sign-in's %s expiry", name)
+	}
+
+	// The sweep removes expired links only, spent or not, and honours its limit.
+	unused := link("hash-unused", T.Add(2*time.Hour))
+	require.NoError(t, s.BrowserLinks().Create(ctx, unused))
+	n, err := s.BrowserLinks().DeleteExpired(ctx, T.Add(90*time.Minute), 0)
+	require.NoError(t, err)
+	require.Zero(t, n, "a limit of zero does nothing")
+	n, err = s.BrowserLinks().DeleteExpired(ctx, T.Add(90*time.Minute), 2)
+	require.NoError(t, err)
+	require.Equal(t, 2, n, "the limit bounds one sweep")
+	n, err = s.BrowserLinks().DeleteExpired(ctx, T.Add(90*time.Minute), 10)
+	require.NoError(t, err)
+	require.Equal(t, 4, n, "first, late, race and the three refused for an expired credential had expired; ending the sign-in took both of its links")
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-unused", T.Add(time.Minute))
+	require.NoError(t, err, "an unexpired link survives the sweep")
+
+	// A link goes with its drop.
+	gone := link("hash-gone", T.Add(time.Hour))
+	require.NoError(t, s.BrowserLinks().Create(ctx, gone))
+	require.NoError(t, s.Drops().HardDelete(ctx, d.ID))
+	_, err = s.BrowserLinks().Redeem(ctx, "hash-gone", T.Add(time.Minute))
+	require.ErrorIs(t, err, store.ErrNotFound, "deleting the drop deletes its links")
 }

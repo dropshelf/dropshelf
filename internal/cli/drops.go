@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/dropshelf/dropshelf/internal/client"
 )
@@ -19,7 +21,7 @@ func init() {
 	commands["list"] = command{(*app).list, "your drops: list [--all] for every drop you may see"}
 	commands["get"] = command{(*app).get, "one drop: get [slug]"}
 	commands["versions"] = command{(*app).versions, "the drop's versions, newest first"}
-	commands["open"] = command{(*app).open, "open the drop, or a version's preview, in the browser: open [--version N]"}
+	commands["open"] = command{(*app).open, "open the drop, or a version's preview, in the browser: open [--version N]; --link prints a one-time link for a browser of your own: open --link [--version N] [--path P]"}
 	commands["rm"] = command{(*app).rm, "delete a drop: rm <slug> --yes"}
 	commands["rename"] = command{(*app).rename, "change the drop's address: rename <new-slug>"}
 	commands["set"] = command{(*app).set, "change the drop: set [--name N] [--description D] [--retention R]; who can open it is share"}
@@ -206,9 +208,14 @@ func (a *app) versionFlag(c *client.Client, slug, name string) (*client.Version,
 func (a *app) open(args []string) error {
 	fs := a.flags("open")
 	version := fs.String("version", "", "a version's preview instead of the drop's address")
+	link := fs.Bool("link", false, "print a one-time link that signs a browser of your own in to the drop, and open nothing")
+	page := fs.String("path", "", "with --link, the page to land on, such as /about")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
+	}
+	if *page != "" && !*link {
+		return usage("--path goes with --link")
 	}
 	slug, err := a.slugArg(pos)
 	if err != nil {
@@ -217,6 +224,9 @@ func (a *app) open(args []string) error {
 	c, _, err := a.client()
 	if err != nil {
 		return err
+	}
+	if *link {
+		return a.openLink(c, slug, *version, *page)
 	}
 	var u string
 	if *version == "" {
@@ -243,6 +253,43 @@ func (a *app) open(args []string) error {
 		}
 	}
 	return a.out(map[string]any{"url": u}, u)
+}
+
+// openLink asks for a browser link and prints it alone on stdout, for an agent to open in a browser of
+// its own. No browser is opened: the link is a credential, and the person's browser is not the agent's.
+func (a *app) openLink(c *client.Client, slug, version, page string) error {
+	n := 0
+	if version != "" {
+		v, err := a.versionFlag(c, slug, version)
+		if err != nil {
+			return err
+		}
+		n = v.Version
+	}
+	l, err := c.BrowserLink(a.ctx, slug, n, page)
+	if err != nil {
+		return err
+	}
+	// On stderr under --json too: an agent is the usual reader, and stdout stays the one document.
+	a.note("Open this in your own browser within %s. It works once and signs that browser in to %s for %s. Do not show it or send it anywhere.",
+		minutes(time.Duration(l.ExpiresInSeconds)*time.Second), slug, minutes(time.Duration(l.SessionSeconds)*time.Second))
+	return a.out(map[string]any{"url": l.URL, "expiresAt": l.ExpiresAt, "sessionSeconds": l.SessionSeconds}, l.URL)
+}
+
+// instanceHas says whether the instance lists feature among what it serves now. A read that fails
+// answers no: what it decides is only a hint.
+func (a *app) instanceHas(c *client.Client, feature string) bool {
+	inst, err := c.Instance(a.ctx)
+	return err == nil && slices.Contains(inst.Features, feature)
+}
+
+// minutes says a duration in whole minutes, rounded up, as the link's note gives it.
+func minutes(d time.Duration) string {
+	m := int((d + time.Minute - 1) / time.Minute)
+	if m == 1 {
+		return "1 minute"
+	}
+	return fmt.Sprintf("%d minutes", m)
 }
 
 func (a *app) rm(args []string) error {

@@ -56,6 +56,7 @@ func eventFixture(t *testing.T) (*fixture, *bytes.Buffer) {
 func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 	f, buf := eventFixture(t)
 	f.withAssets()
+	f.withBrowserLinks()
 	withConnectors(t, f)
 
 	exempt := map[string]string{
@@ -94,6 +95,9 @@ func TestEveryWriteRouteEmitsOneEvent(t *testing.T) {
 		{op: "createUploadTicket", call: func() call {
 			return call{method: "POST", path: "/api/v1/upload-tickets", user: "alice", body: `{"slug":"ev-one"}`}
 		}, event: "upload.ticket.create", target: func() string { return "ev-one" }},
+		{op: "createBrowserLink", call: func() call {
+			return call{method: "POST", path: "/api/v1/drops/ev-one/browser-links", user: "alice", body: `{"version": 2}`}
+		}, event: "drop.link.create", target: func() string { return "ev-one" }},
 		{op: "publishVersion", call: func() call {
 			return call{method: "POST", path: "/api/v1/drops/ev-one/deploys/" + draftID + "/publish", user: "alice", contentType: publishContentType}
 		}, event: "drop.publish", target: func() string { return "ev-one" }},

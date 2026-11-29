@@ -341,6 +341,14 @@ func Validate(c *Config) error {
 	if c.Auth.Provider == "oidc" && c.Auth.OAuth.Enabled {
 		validateOAuth(&c.Auth.OAuth, c.Tokens.MaxTTL.D(), &ve)
 	}
+	if b := c.Auth.BrowserLinks; c.BrowserLinksOn() {
+		if d := b.TTL.D(); d < time.Minute || d > 24*time.Hour {
+			ve.add("auth.browserLinks.ttl must be between 1m and 24h, got %s", b.TTL)
+		}
+		if d := b.SessionTTL.D(); d < 5*time.Minute || d > 24*time.Hour {
+			ve.add("auth.browserLinks.sessionTTL must be between 5m and 24h, got %s", b.SessionTTL)
+		}
+	}
 
 	if c.Cache.Dir == "" {
 		ve.add("cache.dir is required: the object cache lives on disk, and the directory has to be a writable mount of its own")

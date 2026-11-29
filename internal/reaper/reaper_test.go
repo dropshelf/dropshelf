@@ -812,6 +812,31 @@ func TestUploadTicketsAreSweptOnlyOnceExpired(t *testing.T) {
 	require.ErrorIs(t, e.st.UploadTickets().Release(ctx, "inflight"), store.ErrNotFound, "gone once it expired")
 }
 
+// The links step sweeps browser links once they expire, opened or not, and leaves the rest.
+func TestBrowserLinksAreSweptOnceExpired(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	d := e.drop(t, "linked", nil)
+	link := func(id string, expires time.Time) {
+		require.NoError(t, e.st.BrowserLinks().Create(ctx, &store.BrowserLink{ID: id, UserID: "U", CodeHash: "hash-" + id,
+			DropID: d.ID, Path: "/", ExpiresAt: expires, CreatedAt: e.now}))
+	}
+	link("expired", e.now.Add(-time.Second))
+	link("waiting", e.now.Add(5*time.Minute))
+
+	require.NoError(t, e.r.RunOnce(ctx))
+	_, err := e.st.BrowserLinks().Redeem(ctx, "hash-expired", e.now.Add(-time.Hour))
+	require.ErrorIs(t, err, store.ErrNotFound, "the expired link was swept")
+	_, err = e.st.BrowserLinks().Redeem(ctx, "hash-waiting", e.now)
+	require.NoError(t, err, "the unexpired one survived the pass")
+
+	e.now = e.now.Add(5 * time.Minute)
+	require.NoError(t, e.r.RunOnce(ctx))
+	n, err := e.st.BrowserLinks().DeleteExpired(ctx, e.now, 10)
+	require.NoError(t, err)
+	require.Zero(t, n, "the pass had already swept it once it expired")
+}
+
 // file reserves a file on the drop created at, puts its object, and marks it ready when ready is set.
 func (e *env) file(t *testing.T, s *store.Drop, id string, size int64, at time.Time, ready bool) {
 	t.Helper()

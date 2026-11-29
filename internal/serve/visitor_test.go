@@ -27,7 +27,7 @@ func visitorFixture(t *testing.T) (*CookieVisitor, *auth.Codec, store.Store, *ti
 	codec, err := auth.NewCodec(secrets, true, "drop.example.com")
 	require.NoError(t, err)
 	v := &CookieVisitor{Codec: codec, Bearer: &auth.TokenAuth{Store: db, Now: func() time.Time { return now }}, Users: NewStoreAccess(db, func() time.Time { return now }),
-		TTL: time.Hour, PublicBaseURL: "https://drop.example.com", Now: func() time.Time { return now }}
+		TTL: time.Hour, PublicBaseURL: "https://drop.example.com", Now: func() time.Time { return now }, Links: true}
 	return v, codec, db, &now
 }
 
@@ -247,4 +247,162 @@ func TestChallengeRedirectsNavigationsAnd401sTheRest(t *testing.T) {
 	rr = httptest.NewRecorder()
 	v.Challenge(rr, dropRequest(t, codec, auth.CookieVisitor, nil, map[string]string{"Accept": "image/avif,image/webp"}))
 	require.Equal(t, http.StatusUnauthorized, rr.Code, "an image request is not sent to a login page")
+}
+
+// linkCookie is a browser link's session for drop as a request cookie.
+func linkCookie(t *testing.T, codec *auth.Codec, c auth.LinkClaims) *http.Cookie {
+	t.Helper()
+	sealed, err := codec.Seal(auth.CookieLink, c)
+	require.NoError(t, err)
+	return &http.Cookie{Name: codec.Name(auth.CookieLink), Value: sealed}
+}
+
+func TestALinkCookieIsTheMemberOnItsOneDrop(t *testing.T) {
+	v, codec, _, now := visitorFixture(t)
+	r := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	rr := httptest.NewRecorder()
+	p, err := v.Authenticate(rr, r)
+	require.NoError(t, err)
+	require.Equal(t, "U", p.UserID)
+	require.Equal(t, "D1", p.DropID)
+	require.Equal(t, auth.KindSession, p.Kind)
+	require.Empty(t, rr.Result().Cookies())
+}
+
+func TestALinkCookieIsNeverRenewedAndEndsOnTime(t *testing.T) {
+	v, codec, _, now := visitorFixture(t)
+	c := linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()})
+	*now = now.Add(50 * time.Minute)
+	r := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	r.AddCookie(c)
+	rr := httptest.NewRecorder()
+	_, err := v.Authenticate(rr, r)
+	require.NoError(t, err)
+	require.Empty(t, rr.Result().Cookies(), "past half its life it is not re-issued")
+
+	*now = now.Add(10 * time.Minute)
+	r = dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	r.AddCookie(c)
+	_, err = v.Authenticate(httptest.NewRecorder(), r)
+	require.ErrorIs(t, err, auth.ErrUnauthenticated, "it ends when it says")
+}
+
+func TestALinkCookieEndsWhenItsMemberIsDisabledOrSignedOut(t *testing.T) {
+	for name, revoke := range map[string]func(st store.Store, at time.Time) error{
+		"disabled": func(st store.Store, at time.Time) error {
+			return st.Users().SetDisabled(context.Background(), "U", &at)
+		},
+		"signed out": func(st store.Store, at time.Time) error {
+			return st.Users().SetSessionsValidAfter(context.Background(), "U", at)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, codec, st, now := visitorFixture(t)
+			c := linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()})
+			*now = now.Add(time.Minute)
+			require.NoError(t, revoke(st, *now))
+			*now = now.Add(time.Minute)
+			v.Users = NewStoreAccess(st, func() time.Time { return *now })
+			r := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+			r.AddCookie(c)
+			rr := httptest.NewRecorder()
+			_, err := v.Authenticate(rr, r)
+			require.ErrorIs(t, err, auth.ErrUnauthenticated)
+			cleared := rr.Result().Cookies()
+			require.Len(t, cleared, 1)
+			require.Equal(t, codec.Name(auth.CookieLink), cleared[0].Name)
+			require.Equal(t, -1, cleared[0].MaxAge, "and is cleared")
+		})
+	}
+}
+
+func TestARealSignInWinsOverALinkCookie(t *testing.T) {
+	v, codec, _, now := visitorFixture(t)
+	r := dropRequest(t, codec, auth.CookieVisitor, &auth.SessionClaims{UserID: "U", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}, nil)
+	r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	p, err := v.Authenticate(httptest.NewRecorder(), r)
+	require.NoError(t, err)
+	require.Empty(t, p.DropID, "a signed-in browser reaches every drop its member may see")
+}
+
+// A browser whose real sign-in has lapsed still has the link it was given: the link is what the agent
+// opened, and the stale visitor cookie is cleared as it always is.
+func TestALinkCookieWorksBesideALapsedSignIn(t *testing.T) {
+	for name, lapse := range map[string]func(st store.Store, now *time.Time) *auth.SessionClaims{
+		"expired": func(_ store.Store, now *time.Time) *auth.SessionClaims {
+			return &auth.SessionClaims{UserID: "U", IssuedAt: now.Add(-2 * time.Hour).Unix(), ExpiresAt: now.Add(-time.Hour).Unix()}
+		},
+		"signed out": func(st store.Store, now *time.Time) *auth.SessionClaims {
+			c := &auth.SessionClaims{UserID: "U", IssuedAt: now.Add(-time.Hour).Unix(), ExpiresAt: now.Add(time.Hour).Unix()}
+			require.NoError(t, st.Users().SetSessionsValidAfter(context.Background(), "U", now.Add(-30*time.Minute)))
+			return c
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, codec, st, now := visitorFixture(t)
+			r := dropRequest(t, codec, auth.CookieVisitor, lapse(st, now), nil)
+			r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+			rr := httptest.NewRecorder()
+			p, err := v.Authenticate(rr, r)
+			require.NoError(t, err)
+			require.Equal(t, "D1", p.DropID)
+			if name == "signed out" {
+				var cleared bool
+				for _, c := range rr.Result().Cookies() {
+					cleared = cleared || (c.Name == codec.Name(auth.CookieVisitor) && c.MaxAge == -1)
+				}
+				require.True(t, cleared, "the signed-out visitor cookie is still cleared while the link works")
+			}
+		})
+	}
+}
+
+func TestAStreamOnALinkCookieRunsToItsEndAndNoFurther(t *testing.T) {
+	v, codec, st, now := visitorFixture(t)
+	r := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	opened := &auth.Principal{UserID: "U", Kind: auth.KindSession, DropID: "D1"}
+	require.Equal(t, StreamKeep, v.StreamCheck(context.Background(), r, opened, now.Add(50*time.Minute)), "never StreamRenew: there is nothing to renew")
+	require.Equal(t, StreamRefuse, v.StreamCheck(context.Background(), r, opened, now.Add(time.Hour)))
+	at := now.Add(time.Minute)
+	require.NoError(t, st.Users().SetDisabled(context.Background(), "U", &at))
+	v.Users = NewStoreAccess(st, func() time.Time { return now.Add(2 * time.Minute) })
+	require.Equal(t, StreamRefuse, v.StreamCheck(context.Background(), r, opened, now.Add(2*time.Minute)))
+}
+
+// A stream is judged on the credential that opened it. One opened on a member's sign-in ends when
+// that member is disabled, though the browser also holds another member's link for another drop.
+func TestAStreamIsJudgedOnTheCredentialThatOpenedIt(t *testing.T) {
+	v, codec, st, now := visitorFixture(t)
+	ctx := context.Background()
+	require.NoError(t, st.Users().Create(ctx, &store.User{ID: "B", Email: "b@example.com", CreatedAt: *now, LastLoginAt: *now}))
+	r := dropRequest(t, codec, auth.CookieVisitor, &auth.SessionClaims{UserID: "B", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}, nil)
+	r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D-other", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	opened := &auth.Principal{UserID: "B", Kind: auth.KindSession}
+	require.Equal(t, StreamKeep, v.StreamCheck(ctx, r, opened, *now))
+
+	at := now.Add(time.Minute)
+	require.NoError(t, st.Users().SetDisabled(ctx, "B", &at))
+	later := now.Add(2 * time.Minute)
+	v.Users = NewStoreAccess(st, func() time.Time { return later })
+	require.Equal(t, StreamRefuse, v.StreamCheck(ctx, r, opened, later), "the other member's link does not carry this stream on")
+
+	// And a stream opened on a link is held to that link: the same member's link for another drop is
+	// not it.
+	other := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	other.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D-other", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	require.Equal(t, StreamRefuse, v.StreamCheck(ctx, other, &auth.Principal{UserID: "U", Kind: auth.KindSession, DropID: "D1"}, *now))
+}
+
+// Switching browser links off ends sessions already open, so an operator who turns the feature off
+// after a link leaked has stopped it.
+func TestALinkCookieIsRefusedOnceLinksAreSwitchedOff(t *testing.T) {
+	v, codec, _, now := visitorFixture(t)
+	v.Links = false
+	r := dropRequest(t, codec, auth.CookieVisitor, nil, nil)
+	r.AddCookie(linkCookie(t, codec, auth.LinkClaims{UserID: "U", DropID: "D1", IssuedAt: now.Unix(), ExpiresAt: now.Add(time.Hour).Unix()}))
+	_, err := v.Authenticate(httptest.NewRecorder(), r)
+	require.ErrorIs(t, err, auth.ErrUnauthenticated)
+	require.Equal(t, StreamRefuse, v.StreamCheck(context.Background(), r, &auth.Principal{UserID: "U", Kind: auth.KindSession, DropID: "D1"}, *now))
 }

@@ -334,6 +334,9 @@ func (a *app) pushOnce(o pushOpts, retry bool) error {
 	}
 	if preview != "" {
 		text += "\n" + previewWritesLive
+		if !a.json && a.instanceHas(c, "browserLinks") {
+			text += fmt.Sprintf("\ndropshelf open --link --version %d gives a link your own browser can open without signing in.", final.Version)
+		}
 	}
 	if len(resolve) > 0 {
 		out["willResolve"] = resolve

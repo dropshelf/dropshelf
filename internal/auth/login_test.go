@@ -722,7 +722,7 @@ func TestLogoutClearsCookiesAndNeedsSameOrigin(t *testing.T) {
 			cleared++
 		}
 	}
-	require.Equal(t, 2, cleared, "both cookies cleared")
+	require.Equal(t, 3, cleared, "the session, visitor and link cookies cleared")
 
 	// The dashboard's sign-out is a plain HTML form: a form content type is accepted here.
 	rr = httptest.NewRecorder()
@@ -902,7 +902,7 @@ func TestLogoutRecordsTheSignOutAndInvalidates(t *testing.T) {
 			cleared++
 		}
 	}
-	require.Equal(t, 2, cleared, "both cookies are still cleared in this browser")
+	require.Equal(t, 3, cleared, "all three cookies are still cleared in this browser")
 
 	// Without a session cookie there is nothing to record and nothing to invalidate.
 	rr = httptest.NewRecorder()
@@ -994,7 +994,7 @@ func TestLogoutWithAnExpiredSessionRecordsNothing(t *testing.T) {
 			cleared++
 		}
 	}
-	require.Equal(t, 2, cleared, "this browser's cookies are still cleared")
+	require.Equal(t, 3, cleared, "this browser's three cookies are still cleared")
 }
 
 func TestALoginReplacesGroups(t *testing.T) {

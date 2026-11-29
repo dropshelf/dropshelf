@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
@@ -26,6 +27,7 @@ var wantAnnotations = map[string]hints{
 	"list_people":        {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"get_platform_guide": {readOnly: true, destructive: false, idempotent: true, openWorld: false},
 	"create_upload":      {readOnly: false, destructive: false, idempotent: false, openWorld: false},
+	"get_browser_link":   {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"publish_version":    {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"rename_drop":        {readOnly: false, destructive: false, idempotent: false, openWorld: false},
 	"set_retention":      {readOnly: false, destructive: false, idempotent: true, openWorld: false},
@@ -76,7 +78,7 @@ func requireHints(t *testing.T, name string, want hints, got *mcp.ToolAnnotation
 // and so does a tool registered with no annotations or with one hint left implicit.
 func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	registered := map[string]bool{}
-	on := &server{cfg: Config{Drops: http.NotFoundHandler(), Instance: api.InstanceRepr{Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Connectors: api.PlatformConnectorsRepr{Enabled: true}}}}}
+	on := &server{cfg: Config{Drops: http.NotFoundHandler(), BrowserLinkTTL: time.Hour, BrowserLinkSessionTTL: time.Hour, Instance: api.InstanceRepr{Platform: api.PlatformRepr{DB: api.PlatformDBRepr{Enabled: true}, Connectors: api.PlatformConnectorsRepr{Enabled: true}}}}}
 	for _, spec := range on.tools() {
 		_, ok := wantAnnotations[spec.name]
 		require.True(t, ok, "tool %s is registered but not in the annotations table", spec.name)
@@ -84,7 +86,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	}
 	require.Len(t, registered, len(wantAnnotations), "every row of the annotations table is a registered tool")
 
-	h := newHarnessOpts(t, harnessOpts{db: true, connectors: true, drops: http.NotFoundHandler()})
+	h := newHarnessOpts(t, harnessOpts{db: true, connectors: true, drops: http.NotFoundHandler(), links: true})
 	s := h.session(t, "alice")
 	res, err := s.ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -101,7 +103,7 @@ func TestEveryToolCarriesTheFourAnnotationsFromTheTable(t *testing.T) {
 	for name := range wantAnnotations {
 		require.True(t, seen[name], "tool %s is in the table but not served", name)
 	}
-	require.Len(t, res.Tools, 32)
+	require.Len(t, res.Tools, 33)
 }
 
 // Every tool that answers a drop declares the API's Drop schema with references inlined.

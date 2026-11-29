@@ -1,0 +1,83 @@
+---
+title: Let an agent see a drop in its browser
+description: Give an agent's own browser a one-time link to one drop, so it can look at the page it built and use it before you publish.
+---
+
+An agent that builds a drop can open the page in a browser of its own, look at it and click through
+it before anything is published. This page is for members whose agent has a browser it can drive,
+such as one built into the agent's app or one added with Playwright. The agent asks for a one-time
+link, and opening the link signs that browser in to one drop as you.
+
+## Prerequisites
+
+- Your agent is signed in with the `dropshelf` CLI or connected over MCP. See
+  [Connect an agent](/docs/agents/connect).
+- Your agent has a browser of its own that it can open addresses in.
+
+## Get a link with the CLI
+
+To look at a drop's published page, run this in the drop's folder:
+
+```bash
+dropshelf open --link
+```
+
+The command prints the link and nothing else on standard output, and opens no browser:
+
+```text
+https://drop.example.com/auth/link?code=odl_3VvQ2kXcF8mPq7rT1sYw9bNd4hLj6uAeZ0oGiK5xCyM
+```
+
+On standard error it says how long the link and its sign-in last, and not to share the link. To look at
+a draft before it is published, name its version, and to land on a page other than the front page,
+name its path:
+
+```bash
+dropshelf open --link --version 4 --path /about
+```
+
+After a push that makes a draft, `dropshelf push` names the command for that version.
+
+## Get a link over MCP
+
+The MCP tool `get_browser_link` takes the drop's name, and optionally `version` and `path`. It
+answers the link. Your instance lists the tool only when browser links are on.
+
+## What the link can do
+
+The link works once. By default it stops working after an hour if nobody opens it, and opening it
+signs that browser in to the drop for an hour. The sign-in is never renewed.
+
+In that browser the agent is you, on that drop only:
+
+- It sees the page, and with a version the draft's preview, as you would.
+- It can save and delete the drop's data, as you can on that page. A preview uses the drop's live
+  data too.
+- Every other drop, the dashboard and the API ask it to sign in.
+
+A preview needs what a preview always needs: you own the drop, edit it, or are an admin.
+
+Keep the link to the agent's own browser. Anyone who opens it first gets that hour as you, so never
+paste it into a chat, a comment or a file. If a link is lost, ask for another. Revoking the token or
+sign-in that asked for a link ends it while it is unopened. A sign-in the link already opened runs
+to the end of its hour, unless you sign out, which ends it on every device.
+
+A browser that is already signed in to dropshelf keeps its own sign-in, and a link opened there
+changes nothing. Give the agent a browser profile of its own, signed out.
+
+An admin can switch browser links off, which also ends the sign-ins links have opened, or change how
+long a link and its sign-in last, with [`auth.browserLinks`](/docs/reference/configuration#auth).
+Each link writes the event line `drop.link.create` when it is made and `drop.link.open` when it is
+opened, naming the member and the drop.
+
+## Confirm it worked
+
+Open the link in the agent's browser. It lands on the drop's page, or on the version's preview.
+Opening the same link a second time shows that it has been used.
+
+## Next steps
+
+- [The dropshelf CLI](/docs/agents/cli)
+- [Versions and drafts](/docs/use/versions)
+- [Connect an agent](/docs/agents/connect)
+- [Security model](/docs/reference/project/security)
