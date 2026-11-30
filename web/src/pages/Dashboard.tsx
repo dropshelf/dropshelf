@@ -300,7 +300,7 @@ function Page({ page, me, instance, viewerSlug }: { page: PageKey; me: Me; insta
       />
     )
   } else if (shown.length === 0 && dropZone && !pendingCard) {
-    results = <DropHero onChoose={() => deploy.chooseFolder()} onChooseZip={deploy.chooseZip} />
+    results = <DropHero onNewDrop={deploy.newDrop} onChooseZip={deploy.chooseZip} />
   } else if (shown.length === 0 && pendingCard) {
     results = <DropGrid drops={[]} me={me} page={page} states={states} pending={pendingCard} onOpen={open} />
   } else if (shown.length === 0) {

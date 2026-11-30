@@ -45,6 +45,8 @@ export function Note({ children }: { children: ReactNode }) {
 }
 
 export const code = 'rounded-sm bg-sunken px-[5px] py-px font-mono text-xs font-medium text-text'
+/** fastest is the green mark on the agent's way in, the dialog's CLI tab and the first-drop card (design-system.html, Status: .fast). */
+export const fastest = 'inline-flex h-[18px] items-center gap-[3px] rounded-sm bg-success-soft px-1.5 text-[11px] leading-none font-semibold text-success [&_svg]:size-[11px]!'
 
 export const link = 'font-semibold text-accent-text underline underline-offset-[3px] focus-ring rounded-sm'
 

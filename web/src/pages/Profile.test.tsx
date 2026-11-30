@@ -49,8 +49,8 @@ const instance: Instance = {
   features: ['connectors'],
 }
 const me: User = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, bio: 'Hi', avatarUrl: null }
-const alice: ProfileT = { id: 'A', email: 'alice@example.com', name: 'Alice', avatarUrl: null, bio: 'Hi', dropCount: 1, createdAt: '2026-01-01T00:00:00Z' }
-const bob: ProfileT = { ...alice, id: 'B', email: 'bob@example.com', name: 'Bob', bio: 'Bob here', avatarUrl: '/api/v1/users/B/avatar?v=abc' }
+const alice: ProfileT = { id: 'A', email: 'alice@example.com', name: 'Alice', admin: false, avatarUrl: null, bio: 'Hi', dropCount: 1, createdAt: '2026-01-01T00:00:00Z' }
+const bob: ProfileT = { ...alice, id: 'B', email: 'bob@example.com', name: 'Bob', admin: true, bio: 'Bob here', avatarUrl: '/api/v1/users/B/avatar?v=abc' }
 const drop = (slug: string, owner: string): Drop => ({ name: null, description: null,
   slug,
   type: 'site',
@@ -184,7 +184,8 @@ test('my own page: the bio edited in place, the photo through the crop step, and
   expect(urls(calls)).not.toContain('/api/v1/me/bookmarks')
   expect(screen.queryByRole('heading', { name: 'Your bookmarks' })).not.toBeInTheDocument()
 
-  // The bio reads as colleagues see it, and nothing is a form until Edit bio.
+  // Alice is not an admin, so no pill. The bio reads as colleagues see it, and nothing is a form until Edit bio.
+  expect(screen.queryByText('Admin')).not.toBeInTheDocument()
   expect(screen.getByText('Hi')).toBeInTheDocument()
   expect(screen.queryByRole('textbox', { name: /bio/i })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Edit bio' }))
@@ -266,6 +267,8 @@ test("someone else's page: read only, their drops, their picture", async () => {
   mount('/users/B')
   expect(await screen.findByRole('heading', { name: 'Bob' })).toBeInTheDocument()
   expect(screen.getByText('Bob here')).toBeInTheDocument()
+  // Bob runs the instance, and his page says so beside his name.
+  expect(within(screen.getByRole('heading', { level: 1 }).parentElement as HTMLElement).getByText('Admin')).toBeInTheDocument()
   expect(picture()).toHaveAttribute('src', '/api/v1/users/B/avatar?v=abc')
   expect(await screen.findByRole('article', { name: 'bobs.drop.example.com' })).toBeInTheDocument()
 

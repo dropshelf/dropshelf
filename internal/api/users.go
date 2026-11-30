@@ -74,7 +74,7 @@ func (h *handlers) getUser(w http.ResponseWriter, r *http.Request) {
 		opts.Cursor = page.NextCursor
 	}
 	writeJSON(w, http.StatusOK, ProfileRepr{ID: u.ID, Email: u.Email, Name: u.Name, Picture: u.Picture,
-		AvatarURL: avatarURL(u), Bio: u.Bio, DropCount: n, CreatedAt: u.CreatedAt})
+		Admin: u.IsAdmin, AvatarURL: avatarURL(u), Bio: u.Bio, DropCount: n, CreatedAt: u.CreatedAt})
 }
 
 // listUserDrops is one member's drops as the caller may see them (D30). The user row is read first so

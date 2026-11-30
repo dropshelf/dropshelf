@@ -841,8 +841,9 @@ func components(sessionCookie string) object {
 				"ids": object{"type": "array", "items": object{"type": "string"}, "minItems": 1, "maxItems": 200, "description": "The notifications to mark read. Ids that are not the caller's are ignored."},
 				"all": object{"type": "boolean", "description": "true marks every unread notification read. Send ids or all, not both."},
 			}),
-			"Profile": schema([]string{"id", "email", "name", "avatarUrl", "bio", "dropCount", "createdAt"}, object{
+			"Profile": schema([]string{"id", "email", "name", "admin", "avatarUrl", "bio", "dropCount", "createdAt"}, object{
 				"id": str("ULID."), "email": str(""), "name": str(""), "picture": str("URL from the identity provider, when it sent one."),
+				"admin":     object{"type": "boolean", "description": "Whether the member is an admin of this instance."},
 				"avatarUrl": nullable(str("Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.")),
 				"bio":       str("The member's own text. Empty when they have not written one."),
 				"dropCount": object{"type": "integer", "description": "How many of that member's drops the caller may see, which is what listUserDrops returns."},

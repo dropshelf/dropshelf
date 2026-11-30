@@ -1,11 +1,10 @@
-import { AlertCircle, Building2, Lock, Search, Users, X } from 'lucide-react'
+import { AlertCircle, Building2, Lock, Users, X } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import type { Visibility } from '../../api/types'
 import { useToast } from '../../hooks/useToast'
 import { barAction, barSep, barShell } from './words'
 import { DotWord } from '../connectors/bits'
 import Badge from '../ui/Badge'
-import { Input } from '../ui/Input'
 import { cn } from '../ui/cn'
 
 /**
@@ -53,31 +52,6 @@ export function Notice({ text, alert, className }: { text?: string; alert?: stri
       <AlertCircle className="mt-0.5 size-4 shrink-0 text-danger" aria-hidden="true" />
       <span>{alert}</span>
     </p>
-  )
-}
-
-/** SearchField is a toolbar's search (v2 .x-search): a faint magnifier inside a 32px field, named by its placeholder. */
-export function SearchField({ label, value, onChange, className }: { label: string; value: string; onChange: (v: string) => void; className?: string }) {
-  return (
-    <div role="search" className={cn('relative', className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-[15px] -translate-y-1/2 text-faint" aria-hidden="true" />
-      <Input
-        type="search"
-        aria-label={label}
-        placeholder={label}
-        autoComplete="off"
-        spellCheck={false}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' && value) {
-            e.preventDefault()
-            onChange('')
-          }
-        }}
-        className="h-8 w-full pl-8"
-      />
-    </div>
   )
 }
 

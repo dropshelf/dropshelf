@@ -8,7 +8,7 @@ import { relative } from '../../lib/expiry'
 import Dialog from '../ui/Dialog'
 import * as Tabs from '../ui/Tabs'
 import { CliTab, ManualTab } from './CliPanel'
-import { CommandBox, Note, Row, code, link, select } from './parts'
+import { CommandBox, Note, Row, code, fastest, link, select } from './parts'
 
 /** Via is the tab: the CLI through the agent, an MCP client, or the CLI installed by hand. */
 type Via = 'cli' | 'mcp' | 'manual'
@@ -162,14 +162,13 @@ function SignIns({ signIns }: { signIns: Token[] }) {
   )
 }
 
-/** Fastest is the green mark on the CLI tab (design-system.html, Status: .fast). */
-const fastest = 'inline-flex h-[18px] items-center gap-[3px] rounded-sm bg-success-soft px-1.5 text-[11px] leading-none font-semibold text-success [&_svg]:size-[11px]!'
 
 /**
  * ConnectDialog is "Connect your agent" behind the header's Connect agent (design-system.html,
  * Dialog): the iris plug tile, then three tabs, the CLI first and marked Fastest, then MCP and the
  * CLI installed by hand, each a few labelled boxes to copy with this instance's address already in
- * them. The chosen tab is remembered.
+ * them. The chosen tab is remembered. The panel keeps its top edge where it opened, so switching tabs
+ * changes only how far down it reaches.
  */
 export default function ConnectDialog({ open, onOpenChange, instance }: { open: boolean; onOpenChange: (o: boolean) => void; instance: Instance }) {
   const [via, setVia] = useStored<Via>('od.connect.via', 'cli', viaCodec)
@@ -184,6 +183,9 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
       open={open}
       onOpenChange={onOpenChange}
       size="lg"
+      // Pinned by its top edge: the tabs differ in height, and a centred panel would move as a whole on
+      // every switch. This way the title and tabs stay put and only the foot moves.
+      top
       icon={<Plug />}
       ai
       title="Connect your agent"
@@ -196,7 +198,7 @@ export default function ConnectDialog({ open, onOpenChange, instance }: { open: 
         )
       }
     >
-      <Tabs.Root value={via} onValueChange={(v) => setVia(v as Via)} onClickCapture={leave} className="space-y-3.5">
+      <Tabs.Root value={via} onValueChange={(v) => setVia(v as Via)} onClickCapture={leave} className="space-y-[18px]">
         <Tabs.List aria-label="How your agent connects">
           <Tabs.Trigger value="cli" aria-label="CLI, Fastest">
             CLI

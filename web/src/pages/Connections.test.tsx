@@ -178,7 +178,10 @@ test('a database opens what you may read and the grant that names you', async ()
   expect(dialog).toHaveTextContent('You1 schema · Open · Any drop')
   // Nothing in it names anyone else.
   expect(dialog).not.toHaveTextContent('me@example.com')
-  await userEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+  // Close, as in every source's dialog, whether or not an action sits beside it; the last one is the
+  // footer's, after the corner's.
+  expect(within(dialog).queryByRole('button', { name: 'Done' })).toBeNull()
+  await userEvent.click(within(dialog).getAllByRole('button', { name: 'Close' }).at(-1)!)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 

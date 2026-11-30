@@ -130,8 +130,10 @@ function Details({ it, onConnect, onDisconnect, onClose }: { it: Item; onConnect
       icon={icon}
       footer={
         <>
+          {/* Close in every source's dialog, with or without an action beside it, so one never says Done
+              and another Close for the same thing. */}
           <Button variant="secondary" onClick={onClose}>
-            {action ? 'Close' : 'Done'}
+            Close
           </Button>
           {action}
         </>

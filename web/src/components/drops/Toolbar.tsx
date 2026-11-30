@@ -1,24 +1,17 @@
-import { ArrowUpDown, LayoutGrid, List, Search } from 'lucide-react'
-import { useId, useRef, useState } from 'react'
-import { flushSync } from 'react-dom'
-import { useKey } from '../../hooks/useKey'
+import { ArrowUpDown, LayoutGrid, List } from 'lucide-react'
 import { SORTS, sortLabel, type SortKey } from '../../lib/sort'
-import Button from '../ui/Button'
 import { cn } from '../ui/cn'
+import FoldingSearch from '../ui/FoldingSearch'
 import * as Menu from '../ui/Menu'
 import Segmented from '../ui/Segmented'
 import Tooltip from '../ui/Tooltip'
 
 export type Chip = { value: string; label: string; count: number }
 
-// The keyboard hint inside the open search field.
-const kbd = 'inline-grid h-5 min-w-5 place-items-center rounded-sm bg-sunken px-[5px] font-mono text-[11px] leading-none font-medium text-text-muted shadow-[inset_0_0_0_1px_var(--line)]'
-
 /**
  * Toolbar sits under the drop zone bar (design-system.html, Fields: search; dashboard prototype,
  * the browse bar): the visibility filter on My drops on the left, then search, sort and Grid or
- * List on the right. Search folds to an icon: a click or `/` opens it, it folds again when it loses
- * focus empty, and Escape clears it (and folds it once empty). Sort is an icon whose name and
+ * List on the right. Search is the shared FoldingSearch, an icon until a click or `/` opens it. Sort is an icon whose name and
  * tooltip say the order, pressed while its menu is open and tinted teal while the order is not the
  * page's default; it is the only way to sort on phones, where the list has no header.
  */
@@ -47,21 +40,6 @@ export default function Toolbar({
   view: 'grid' | 'list'
   onView: (v: 'grid' | 'list') => void
 }) {
-  const id = useId()
-  const field = useRef<HTMLInputElement>(null)
-  const [open, setOpen] = useState(q !== '')
-  const shown = open || q !== ''
-
-  // Opening renders the field before the focus call, which flushSync guarantees from an event handler.
-  function openAndFocus() {
-    flushSync(() => setOpen(true))
-    field.current?.focus()
-  }
-  useKey('/', (e) => {
-    e.preventDefault()
-    openAndFocus()
-  })
-
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 max-sm:flex-col max-sm:items-stretch">
       {chips && chips.length > 0 ? (
@@ -72,45 +50,7 @@ export default function Toolbar({
         <div />
       )}
       <div className="flex items-center gap-1.5 max-sm:justify-end">
-        <div role="search" className="flex items-center">
-          {!shown && (
-            <Tooltip label={<>Search <kbd className="rounded-sm bg-white/12 px-1 font-mono text-[11px] dark:bg-black/10">/</kbd></>} side="bottom">
-              <Button variant="ghost" size="icon" aria-label="Search drops" onClick={openAndFocus}>
-                <Search aria-hidden="true" />
-              </Button>
-            </Tooltip>
-          )}
-          <div className={cn('relative flex items-center', !shown && 'hidden')}>
-            <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 size-[15px] text-faint" />
-            <label htmlFor={`${id}-q`} className="sr-only">
-              Search drops
-            </label>
-            <input
-              id={`${id}-q`}
-              ref={field}
-              type="search"
-              value={q}
-              onChange={(e) => onQ(e.target.value)}
-              // Leaving the field folds it, unless it holds words, which keep it shown.
-              onBlur={() => setOpen(false)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  if (q === '') field.current?.blur()
-                  else onQ('')
-                  e.stopPropagation()
-                }
-              }}
-              placeholder="Search drops"
-              autoComplete="off"
-              spellCheck={false}
-              // The field grows from the icon's width as it opens, and not at all with reduced motion.
-              className="h-8 w-60 rounded-md border border-line-field bg-surface pr-11 pl-8 text-label text-text transition-[width] duration-200 ease-[cubic-bezier(.2,.8,.2,1)] outline-none placeholder:text-faint hover:border-text-muted focus:border-focus focus:shadow-[0_0_0_3px_color-mix(in_srgb,var(--focus)_22%,transparent)] motion-reduce:transition-none starting:w-8 max-sm:w-full [&::-webkit-search-cancel-button]:hidden"
-            />
-            <kbd aria-hidden="true" className={cn(kbd, 'pointer-events-none absolute right-2')}>
-              Esc
-            </kbd>
-          </div>
-        </div>
+        <FoldingSearch label="Search drops" value={q} onChange={onQ} />
         {sort && (
           <Menu.Root>
             <Tooltip label={`Sort: ${sortLabel(sort)}`} side="bottom">

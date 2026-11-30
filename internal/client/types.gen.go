@@ -891,6 +891,8 @@ type PlatformDBLimits struct {
 }
 
 type Profile struct {
+	// Whether the member is an admin of this instance.
+	Admin bool `json:"admin"`
 	// Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.
 	AvatarURL *string `json:"avatarUrl"`
 	// The member's own text. Empty when they have not written one.

@@ -4,7 +4,7 @@ import { detailOf } from '../api/client'
 import { useAdminUsers, useBulkAdminUsers } from '../api/queries'
 import type { AdminUser, User } from '../api/types'
 import AdminPage, { Tools } from '../components/AdminPage'
-import { Notice, RoleChip, SearchField, SelectionBar, StateWord, YouTag } from '../components/admin/bits'
+import { Notice, RoleChip, SelectionBar, StateWord, YouTag } from '../components/admin/bits'
 import { barAction, barDanger, disableConsequences, stoppedSentence, storage } from '../components/admin/words'
 import { fold } from '../components/admin/fold'
 import TransferForm from '../components/admin/TransferForm'
@@ -16,6 +16,7 @@ import Button from '../components/ui/Button'
 import Avatar from '../components/ui/Avatar'
 import Checkbox from '../components/ui/Checkbox'
 import Dialog from '../components/ui/Dialog'
+import FoldingSearch from '../components/ui/FoldingSearch'
 import Segmented from '../components/ui/Segmented'
 import { cn } from '../components/ui/cn'
 import { relative } from '../lib/expiry'
@@ -97,6 +98,8 @@ function Members({ me, heading, tools }: { me: User; heading: RefObject<HTMLHead
   return (
     <div>
       <Tools at={tools}>
+        {/* Search first, then the filter, as on the dashboard's toolbar. */}
+        <FoldingSearch label="Search members" value={q} onChange={setQ} fill className="max-[640px]:flex-1" />
         <Segmented
           label="Show"
           value={show}
@@ -107,7 +110,6 @@ function Members({ me, heading, tools }: { me: User; heading: RefObject<HTMLHead
             { value: 'off', label: 'Disabled', count: counted(all.filter((u) => u.disabledAt !== null).length) },
           ]}
         />
-        <SearchField label="Search members" value={q} onChange={setQ} className="w-[200px] max-[640px]:flex-1" />
       </Tools>
       <p role="status" aria-label="Members shown" className="sr-only">
         {users.data ? note : ''}

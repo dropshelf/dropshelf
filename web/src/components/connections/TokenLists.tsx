@@ -78,7 +78,7 @@ type After = { id: string; app: boolean; index: number }
  *
  * A token is the only credential this dashboard ever shows the reader, so three things are
  * deliberate. The plaintext is on screen once and there is no second chance to read it, which is the
- * server's behaviour and not a limitation of this page; Copy token is the primary button and Done
+ * server's behaviour and not a limitation of this page; Copy token is the primary button and Close
  * asks once when nothing was copied. Screen readers hear that the token exists and must be copied,
  * never the secret itself. And every row says when its token expires in words rather than only as a
  * date, so a credential that stopped working last month does not read as one that is still live.
@@ -444,7 +444,7 @@ export default function TokenLists({ heading }: { heading: RefObject<HTMLHeading
                 </p>
                 {!guard && (
                   <Button variant="secondary" onClick={done}>
-                    Done
+                    Close
                   </Button>
                 )}
               </div>

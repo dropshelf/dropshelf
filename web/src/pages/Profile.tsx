@@ -1,4 +1,4 @@
-import { Camera, Layers, Mail, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react'
+import { Camera, Layers, Pencil, Plus, Quote, Search, Trash2, Upload } from 'lucide-react'
 import { useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { flushSync } from 'react-dom'
 import { Link, useNavigate, useParams } from 'react-router'
@@ -12,6 +12,7 @@ import DropList from '../components/drops/DropList'
 import Toolbar from '../components/drops/Toolbar'
 import { cardStateOf, type CardState, type OpenWhere } from '../components/drops/state'
 import Avatar from '../components/ui/Avatar'
+import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import { buttonClass } from '../components/ui/buttonClass'
 import TitleCount from '../components/ui/TitleCount'
@@ -19,6 +20,7 @@ import { cn } from '../components/ui/cn'
 import EmptyState from '../components/ui/EmptyState'
 import { Textarea } from '../components/ui/Input'
 import * as Menu from '../components/ui/Menu'
+import Tooltip from '../components/ui/Tooltip'
 import { useDebounced } from '../hooks/useDebounced'
 import { useStored } from '../hooks/useStored'
 import { charsOver, formatCount, titleCountName } from '../lib/format'
@@ -91,10 +93,10 @@ export default function Profile() {
 /** HeaderSkeleton holds the header's place while the three requests land, so the page does not jump. */
 function HeaderSkeleton() {
   return (
-    <div role="status" className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pt-3 pb-8 max-sm:grid-cols-1 max-sm:gap-3.5">
+    <div role="status" className="flex items-center gap-6 pt-3 pb-8 max-sm:gap-4">
       <span className="sr-only">Loading</span>
-      <span aria-hidden="true" className="size-24 rounded-full bg-sunken max-sm:size-20" />
-      <span aria-hidden="true" className="grid gap-3 pt-1">
+      <span aria-hidden="true" className="size-24 shrink-0 rounded-full bg-sunken max-sm:size-20" />
+      <span aria-hidden="true" className="grid min-w-0 flex-1 gap-3">
         <span className="h-8 w-64 max-w-full rounded-sm bg-sunken" />
         <span className="h-4 w-80 max-w-full rounded-sm bg-sunken" />
       </span>
@@ -103,9 +105,10 @@ function HeaderSkeleton() {
 }
 
 /**
- * Identity is the header (design-system.html, Profile): the picture at 96px in a surface ring, the
- * name at the display size, the facts in a muted line with faint icons, and the bio in body text. On the reader's own page it also holds
- * the picture menu and the bio's in-place editor.
+ * Identity is the header (design-system.html, Profile): the picture at 96px in a surface ring, beside
+ * it the name at the display size with an Admin pill for an admin, the email in a muted line, and
+ * under the email the bio in a sunken box led by a faint quote mark. On the reader's own page it also
+ * holds the picture menu, and a pencil in the bio's box that turns it into its editor in place.
  */
 function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; maxBio: number; maxAvatar: number }) {
   const nameId = useId()
@@ -164,7 +167,7 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
   let bio = null
   if (own && draft !== null) {
     bio = (
-      <form onSubmit={save} noValidate className={cn('grid max-w-[640px] min-w-0 gap-2', rise)}>
+      <form onSubmit={save} noValidate className={cn('grid min-w-0 gap-2', rise)}>
         <label htmlFor={bioId} className="sr-only">
           Bio
         </label>
@@ -210,20 +213,19 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
     )
   } else if (u.bio) {
     bio = (
-      // Edit bio follows the bio's last word on the same line, inline, so it sits right by a short bio
-      // and wraps with a long one; the bio keeps its width cap, so it never runs across the page.
-      <p className="text-sm whitespace-pre-wrap break-words">
-        {u.bio}
+      // The box keeps the bio apart from the facts above it; the quote mark is decoration only. Edit bio
+      // is the pencil at the box's top right, where it neither moves with the text nor wraps with it.
+      <div className="flex items-start gap-3 rounded-card bg-sunken py-3 pr-2.5 pl-4">
+        <Quote aria-hidden="true" className="mt-[3px] size-4 shrink-0 text-faint" />
+        <p className="min-w-0 flex-1 text-sm whitespace-pre-wrap break-words">{u.bio}</p>
         {own && (
-          <>
-            {' '}
-            <Button ref={editButton} variant="ghost" size="sm" onClick={edit} className="ml-1 inline-flex -translate-y-px align-middle whitespace-nowrap">
+          <Tooltip label="Edit bio">
+            <Button ref={editButton} variant="ghost" size="icon-sm" aria-label="Edit bio" onClick={edit} className="-my-1">
               <Pencil aria-hidden="true" />
-              Edit bio
             </Button>
-          </>
+          </Tooltip>
         )}
-      </p>
+      </div>
     )
   } else if (own) {
     bio = (
@@ -235,8 +237,10 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
   }
 
   return (
-    <section aria-labelledby={nameId} className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-6 pt-3 pb-8 max-sm:grid-cols-1 max-sm:gap-3.5">
-      <div className={cn('relative w-24 max-sm:w-20', rise)}>
+    // The column starts low enough that a name and email alone sit level with the photo's middle; a
+    // bio under them then grows the column downwards instead of pushing the name up.
+    <section aria-labelledby={nameId} className="flex items-start gap-6 pt-3 pb-8 max-sm:gap-4">
+      <div className={cn('relative w-24 shrink-0 max-sm:w-20', rise)}>
         <Avatar name={u.name} email={u.email} src={picture ?? null} size={96} className="shadow-[0_0_0_4px_var(--surface),0_0_0_5px_var(--line)]" />
         {own && (
           <>
@@ -299,19 +303,19 @@ function Identity({ u, own, maxBio, maxAvatar }: { u: ProfileT; own: boolean; ma
           </>
         )}
       </div>
-      <div className={cn('min-w-0 delay-50', rise)}>
-        <h1 id={nameId} tabIndex={-1} className="mt-1 text-[28px] leading-[34px] font-semibold tracking-[-.022em] break-words outline-none max-sm:text-xl max-sm:leading-7">
-          {u.name || u.email}
-        </h1>
-        <ul className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-label text-text-muted">
-          <li className="inline-flex min-w-0 items-center gap-1.5 break-all">
-            <Mail aria-hidden="true" className="size-3.5 shrink-0 text-faint" />
-            <a href={`mailto:${u.email}`} className="rounded-sm text-text-muted no-underline hover:text-text hover:underline hover:underline-offset-3 focus-ring">
-              {u.email}
-            </a>
-          </li>
-        </ul>
-        {bio && <div className="mt-3.5 max-w-[620px]">{bio}</div>}
+      <div className={cn('min-w-0 flex-1 pt-4 delay-50 max-sm:pt-2.5', rise)}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 id={nameId} tabIndex={-1} className="min-w-0 text-[28px] leading-[34px] font-semibold tracking-[-.022em] break-words outline-none max-sm:text-xl max-sm:leading-7">
+            {u.name || u.email}
+          </h1>
+          {u.admin && <Badge tone="accent">Admin</Badge>}
+        </div>
+        <p className="mt-1 min-w-0 text-sm break-all text-text-muted">
+          <a href={`mailto:${u.email}`} className="rounded-sm text-text-muted no-underline hover:text-text hover:underline hover:underline-offset-3 focus-ring">
+            {u.email}
+          </a>
+        </p>
+        {bio && <div className="mt-4 max-w-[640px]">{bio}</div>}
         {upload.isPending && (
           <p role="status" className="mt-2 text-xs text-text-muted">
             Uploading your photo

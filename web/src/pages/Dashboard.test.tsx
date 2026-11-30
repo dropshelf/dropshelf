@@ -370,3 +370,20 @@ test('the sort resets to each page\'s default when the page changes', async () =
   await screen.findAllByRole('article')
   expect(await screen.findByRole('button', { name: 'Sort: Recently updated' })).not.toHaveClass('bg-accent-soft')
 })
+
+// A member with no drops gets two ways in instead of the bar (design-system.html, Empty states): their
+// agent, which opens Connect your agent and keeps the instructions there, and a folder, with the
+// sidebar's own New drop. No instruction for the agent is written on the page itself.
+test('with no drops, My drops offers your agent first and a folder second', async () => {
+  serve({ own: [] })
+  renderApp(<Dashboard page="mine" />)
+  expect(await screen.findByRole('heading', { level: 2, name: 'Put your first drop online' })).toBeInTheDocument()
+  const agent = screen.getByRole('region', { name: 'Ask your agent' })
+  expect(agent).toHaveTextContent('Fastest')
+  expect(within(agent).getByRole('link', { name: 'Connect agent' })).toHaveAttribute('href', '/connect')
+  expect(screen.queryByText(/start\.md/)).not.toBeInTheDocument()
+  const folder = screen.getByRole('region', { name: 'Drop a folder' })
+  expect(folder).toHaveTextContent('Drag it anywhere on this page, or')
+  expect(within(folder).getByRole('button', { name: 'New drop' })).toBeInTheDocument()
+  expect(within(folder).getByRole('button', { name: 'Choose a zip' })).toBeInTheDocument()
+})

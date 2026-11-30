@@ -2489,6 +2489,8 @@ export interface components {
             type: string;
         };
         Profile: {
+            /** @description Whether the member is an admin of this instance. */
+            admin: boolean;
             /** @description Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback. */
             avatarUrl: string | null;
             /** @description The member's own text. Empty when they have not written one. */

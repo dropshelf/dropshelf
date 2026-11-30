@@ -29,13 +29,15 @@ type UserRepr struct {
 }
 
 // ProfileRepr is a member as anyone may see them. Picture is the identity provider's URL and
-// AvatarURL the uploaded one; the dashboard prefers the second. DropCount counts what the caller may
-// see, so it agrees with the list under it.
+// AvatarURL the uploaded one; the dashboard prefers the second. Admin says whether they run the
+// instance, so a reader knows whom to ask. DropCount counts what the caller may see, so it agrees with
+// the list under it.
 type ProfileRepr struct {
 	ID        string    `json:"id"`
 	Email     string    `json:"email"`
 	Name      string    `json:"name"`
 	Picture   string    `json:"picture,omitempty"`
+	Admin     bool      `json:"admin"`
 	AvatarURL *string   `json:"avatarUrl"`
 	Bio       string    `json:"bio"`
 	DropCount int       `json:"dropCount"`

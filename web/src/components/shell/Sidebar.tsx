@@ -19,7 +19,7 @@ type Props = { me: User; instance: Instance; counts: Partial<Record<PageKey, num
 // light fill on hover, and the current page lifted white on the canvas with a soft shadow and no
 // border, its icon teal.
 export const navRow =
-  'relative flex h-8 w-full items-center gap-2.5 overflow-hidden rounded-md px-2 text-left text-label font-medium whitespace-nowrap text-text-muted outline-none transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-visible:shadow-[inset_0_0_0_2px_var(--focus)] aria-[current=page]:bg-[var(--lift-bg)] aria-[current=page]:text-text aria-[current=page]:shadow-lift [&_svg]:size-4 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-accent-text'
+  'relative flex h-8 w-full items-center gap-2.5 overflow-hidden rounded-md px-2 text-left text-label font-medium whitespace-nowrap text-text-muted outline-none transition-colors duration-[120ms] hover:bg-hover hover:text-text focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus aria-[current=page]:bg-[var(--lift-bg)] aria-[current=page]:text-text aria-[current=page]:shadow-lift [&_svg]:size-4 [&_svg]:shrink-0 aria-[current=page]:[&_svg]:text-accent-text'
 
 /**
  * Body is the sidebar's contents, shared by the desktop aside and the phone sheet. collapsed is the
@@ -37,7 +37,7 @@ function Body({ me, instance, counts, usage, collapsed, mobile, onNavigate, onTo
         {/* The mark is a plain link home, not a Browse item: Home is the first item below it. */}
         {tip(
           'dropshelf · home',
-          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-md px-1.5 text-text outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]', rail && 'px-1.5')}>
+          <Link to="/" aria-label="dropshelf, home" onClick={onNavigate} className={cn('flex h-10 min-w-0 flex-1 items-center gap-[9px] rounded-md px-1.5 text-text outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus', rail && 'px-1.5')}>
             <LogoMark size={28} />
             <Wordmark className={cn('min-w-0 flex-1 truncate text-lg transition-opacity duration-[120ms]', rail && 'sr-only')} />
           </Link>,

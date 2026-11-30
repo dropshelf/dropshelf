@@ -28,12 +28,12 @@ const agentLine = (baseURL: string) => `Set me up on dropshelf: curl ${baseURL}/
  */
 export function CliTab({ instance }: { instance: Instance }) {
   const oauth = instance.mcp.oauth
-  const data = instance.platform?.connectors?.enabled === true
   return (
     <div className="space-y-2.5">
       {oauth ? (
         <p className="text-label text-text-muted">
-          Paste into Claude Code, Codex or any agent with a terminal. <strong className="font-semibold text-text">It installs the CLI and signs you in.</strong>
+          Paste the line below into Claude Code, Codex or any agent with a terminal.
+          <strong className="block font-semibold text-text">It installs the CLI and signs you in.</strong>
         </p>
       ) : (
         <p className="text-label text-text-muted">
@@ -41,7 +41,7 @@ export function CliTab({ instance }: { instance: Instance }) {
           <Link to="/connections/tokens" className={link}>
             Connections
           </Link>{' '}
-          first. Then paste this into Claude Code, Codex or any agent with a terminal.
+          first. Then paste the line below into Claude Code, Codex or any agent with a terminal.
         </p>
       )}
       <CommandBox text={agentLine(instance.baseURL)} label="Copy the line for your agent" />
@@ -53,8 +53,6 @@ export function CliTab({ instance }: { instance: Instance }) {
       ) : (
         <Note>When your agent asks, run its login command in your own terminal and paste the token there, never into the chat.</Note>
       )}
-      {/* start.md's step 7 on an instance that connects company data. */}
-      {data && <Note>It also offers to connect the data sources you use, such as your issue tracker, so the pages it builds can show them.</Note>}
     </div>
   )
 }

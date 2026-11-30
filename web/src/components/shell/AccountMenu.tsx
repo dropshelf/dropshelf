@@ -46,7 +46,7 @@ export default function AccountMenu({ me, instance, collapsed }: { me: User; ins
     <Menu.Trigger
       aria-label={needs ? `Account menu, ${needs} connection needs you` : 'Account menu'}
       className={cn(
-        'flex w-full items-center gap-2.5 overflow-hidden rounded-md p-1.5 text-left whitespace-nowrap outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--focus)] data-[state=open]:bg-hover',
+        'flex w-full items-center gap-2.5 overflow-hidden rounded-md p-1.5 text-left whitespace-nowrap outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus data-[state=open]:bg-hover',
         current && 'bg-[var(--lift-bg)] shadow-lift',
       )}
     >

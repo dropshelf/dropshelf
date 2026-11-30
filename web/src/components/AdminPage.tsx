@@ -77,7 +77,8 @@ export default function AdminPage({
             </NavLink>
           ))}
         </nav>
-        <div ref={setTools} className="flex flex-wrap items-center gap-1.5 empty:hidden max-[640px]:w-full" />
+        {/* The tools take the rest of the bar's line, so an opening search grows into it, not onto a new line. */}
+        <div ref={setTools} className="flex grow flex-wrap items-center justify-end gap-1.5 empty:hidden max-[640px]:w-full" />
       </div>
       <h2 className="sr-only">{title}</h2>
       {children(me.data, heading, tools)}

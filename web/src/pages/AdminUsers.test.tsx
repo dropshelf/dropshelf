@@ -132,6 +132,8 @@ test('Show and search narrow the members in the browser', async () => {
   render()
   await bobRow()
   const reads = calls.length
+  // The search is folded to an icon until it is opened, as on the dashboard.
+  await userEvent.click(screen.getByRole('button', { name: 'Search members' }))
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search members' }), 'car')
   expect(screen.queryByRole('row', { name: /bob@example.com/ })).not.toBeInTheDocument()
   expect(screen.getByRole('status', { name: 'Members shown' })).toHaveTextContent('1 member matches "car"')

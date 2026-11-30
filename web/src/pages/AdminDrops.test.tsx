@@ -157,6 +157,8 @@ test('lists every drop in the system\'s words and sends the filters in the confi
   expect(screen.queryByRole('row', { name: /lunch/ })).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: 'Clear owner' }))
 
+  // The search is folded to an icon until it is opened, as on the dashboard.
+  await userEvent.click(screen.getByRole('button', { name: 'Search addresses' }))
   await userEvent.type(screen.getByRole('searchbox', { name: 'Search addresses' }), 'lun')
   await waitFor(() => expect(lists.at(-1)).toBe('/api/v1/admin/drops?expiring=7d&larger=100MB&q=lun'))
   expect(lists.slice(asked).some((u) => u.includes('owner='))).toBe(false)

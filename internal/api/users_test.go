@@ -90,6 +90,12 @@ func TestProfileAndDrops(t *testing.T) {
 	require.Nil(t, out["avatarUrl"])
 	require.NotEmpty(t, out["createdAt"])
 	require.Equal(t, float64(1), out["dropCount"], "counts only what bob may see")
+	require.Equal(t, false, out["admin"])
+
+	// Whether a member runs the instance is said on their profile to everyone, so people know whom to ask.
+	rr, out = f.do(t, call{method: "GET", path: "/api/v1/users/ADMIN", user: "bob"})
+	require.Equal(t, 200, rr.Code, rr.Body.String())
+	require.Equal(t, true, out["admin"])
 
 	// The list and the count have to agree, and the drop alice hid has to be absent from bob's by
 	// name: a count of one could otherwise be the private drop and the public one missing.

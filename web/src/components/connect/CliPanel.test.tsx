@@ -15,7 +15,9 @@ test('the line for the agent names this instance, says what it does, and is one 
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
   renderApp(<CliTab instance={inst(true)} />)
   expect(screen.getByText(line)).toBeInTheDocument()
-  expect(screen.getByText('It installs the CLI and signs you in.')).toBeInTheDocument()
+  expect(screen.getByText('Paste the line below into Claude Code, Codex or any agent with a terminal.', { exact: false })).toBeInTheDocument()
+  // What the line does is its own line, under the instruction.
+  expect(screen.getByText('It installs the CLI and signs you in.')).toHaveClass('block')
   expect(screen.getByText(/Your browser opens to approve/)).toBeInTheDocument()
   const copy = screen.getByRole('button', { name: 'Copy the line for your agent' })
   expect(copy).toHaveTextContent('Copy')
@@ -31,10 +33,11 @@ test('without OAuth the tab asks for a token typed into the terminal, never a br
   expect(screen.queryByText(/browser/i)).toBeNull()
 })
 
-test('on an instance that connects company data, both tabs say how to connect the data sources', () => {
+test('on an instance that connects company data, the manual tab says how to connect the data sources', () => {
   const on = { ...inst(true), platform: { ...base.platform, connectors: { enabled: true } } }
+  // The agent's tab stays one line and its result: the agent offers the data sources itself.
   const { unmount } = renderApp(<CliTab instance={on} />)
-  expect(screen.getByText(/offers to connect the data sources you use/)).toBeInTheDocument()
+  expect(screen.queryByText(/data sources/)).toBeNull()
   unmount()
   renderApp(<ManualTab instance={on} />)
   expect(screen.getByText('dropshelf sources')).toBeInTheDocument()

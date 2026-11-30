@@ -126,8 +126,8 @@ test('lists tokens, creates one showing the plaintext once, and revokes', async 
   expect(calls).toContainEqual(expect.objectContaining({ method: 'POST', body: '{"name":"laptop","expiresIn":"30d"}' }))
   const newRow = await screen.findByRole('row', { name: 'laptop' })
   expect(within(newRow).getByText('New')).toBeInTheDocument()
-  // Copied, so Done closes at once, and shown once means shown once: no copy of the plaintext stays.
-  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  // Copied, so Close closes at once, and shown once means shown once: no copy of the plaintext stays.
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Create token' })).toHaveFocus()
 
@@ -142,8 +142,8 @@ test('lists tokens, creates one showing the plaintext once, and revokes', async 
   expect(screen.getByText('ci was revoked.')).toBeInTheDocument()
 })
 
-// Shown once means kept nowhere after Done: not on the page and not in the mutation's cached answer.
-test('Done lets go of the secret everywhere, the query cache included', async () => {
+// Shown once means kept nowhere after Close: not on the page and not in the mutation's cached answer.
+test('Close lets go of the secret everywhere, the query cache included', async () => {
   server()
   let client: QueryClient | undefined
   function Probe() {
@@ -165,21 +165,21 @@ test('Done lets go of the secret everywhere, the query cache included', async ()
   await screen.findByText('odp_zzzzzzzzSECRET')
   expect(cached()).toContain('odp_zzzzzzzzSECRET')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
   await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
   expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
   await vi.waitFor(() => expect(cached()).not.toContain('odp_zzzzzzzzSECRET'))
 })
 
-// Done before any copy asks once, in place, with the token still on screen.
-test('Done asks once when the token was not copied', async () => {
+// Close before any copy asks once, in place, with the token still on screen.
+test('Close asks once when the token was not copied', async () => {
   server()
   renderApp(<Connections />)
   await userEvent.type(await openPanel(), 'laptop')
   await userEvent.click(screen.getByRole('button', { name: 'Create token' }))
   await screen.findByText('odp_zzzzzzzzSECRET')
 
-  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.getByRole('alert')).toHaveTextContent("You haven't copied this token. Once closed, it can't be shown again.")
   expect(screen.getByText('odp_zzzzzzzzSECRET')).toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
@@ -190,7 +190,7 @@ test('Done asks once when the token was not copied', async () => {
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Copy token' })).toHaveFocus()
 
-  await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Close' }))
   await userEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
   expect(screen.queryByText('odp_zzzzzzzzSECRET')).not.toBeInTheDocument()
 })

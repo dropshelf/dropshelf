@@ -7,7 +7,8 @@ import type { AdminDropFilters, Drop } from '../api/types'
 import AdminPage, { Tools } from '../components/AdminPage'
 import DropOverlay from '../components/admin/DropOverlay'
 import TransferForm from '../components/admin/TransferForm'
-import { Notice, SearchField, SelectionBar, WhoCanView } from '../components/admin/bits'
+import { Notice, SelectionBar, WhoCanView } from '../components/admin/bits'
+import FoldingSearch from '../components/ui/FoldingSearch'
 import { barAction, barDanger, keptWords, stoppedSentence, storage } from '../components/admin/words'
 import { fold } from '../components/admin/fold'
 import { useSelection } from '../components/admin/useSelection'
@@ -141,6 +142,8 @@ function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | nul
   return (
     <div>
       <Tools at={tools}>
+        {/* Search first, then the filters, as on the dashboard's toolbar. */}
+        <FoldingSearch label="Search addresses" value={searchTyped} onChange={setSearchTyped} fill className="max-[640px]:w-full" />
         <label htmlFor={expiryId} className="flex items-center gap-2 text-xs text-text-muted max-[640px]:flex-1">
           Goes offline
           <Select id={expiryId} className="text-text max-[640px]:flex-1" value={expiry} onChange={(e) => setExpiry(e.target.value)}>
@@ -163,9 +166,8 @@ function Drops({ heading, tools }: { heading: RefObject<HTMLHeadingElement | nul
         </label>
         <span className="flex items-center gap-2 text-xs text-text-muted max-[640px]:w-full">
           <label htmlFor={ownerId}>Owner</label>
-          <PersonPicker id={ownerId} value={ownerTyped} onChange={setOwnerTyped} people={users.data?.items ?? []} placeholder="Anyone" className="w-[200px] text-text max-[640px]:flex-1 [&_input]:h-8" />
+          <PersonPicker id={ownerId} value={ownerTyped} onChange={setOwnerTyped} people={users.data?.items ?? []} placeholder="Anyone" className="w-[150px] text-text max-[640px]:flex-1 [&_input]:h-8" />
         </span>
-        <SearchField label="Search addresses" value={searchTyped} onChange={setSearchTyped} className="w-[220px] max-[640px]:w-full" />
       </Tools>
       <p role="status" aria-label="Drops shown" className="sr-only">
         {note}

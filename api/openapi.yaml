@@ -1810,6 +1810,9 @@ components:
             type: object
         Profile:
             properties:
+                admin:
+                    description: Whether the member is an admin of this instance.
+                    type: boolean
                 avatarUrl:
                     description: Where the uploaded picture is served, with its hash as the cache key. null when none is uploaded; picture is the fallback.
                     type:
@@ -1839,6 +1842,7 @@ components:
                 - id
                 - email
                 - name
+                - admin
                 - avatarUrl
                 - bio
                 - dropCount

@@ -33,6 +33,7 @@ export default function Dialog({
   footer,
   icon,
   ai = false,
+  top = false,
   children,
 }: {
   open: boolean
@@ -45,6 +46,9 @@ export default function Dialog({
   /** icon is drawn in a 36px tile before the title: neutral, or iris when ai (an agent is involved). */
   icon?: ReactNode
   ai?: boolean
+  /** top pins the panel's top edge at 12% of the window (2rem at least) instead of centring it, for a
+   *  dialog whose height changes while it is open: the head stays put and only the foot moves. */
+  top?: boolean
   children: ReactNode
 }) {
   // Whatever held the focus when this dialog opened, so that closing it gives the focus back. Radix
@@ -69,7 +73,8 @@ export default function Dialog({
             if ((e.target as HTMLElement | null)?.closest?.('[data-escape-stays]')) e.preventDefault()
           }}
           className={cn(
-            'fixed top-1/2 left-1/2 z-50 flex max-h-[90vh] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-card bg-raised text-text shadow-e3 outline-none data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 motion-reduce:animate-none',
+            'fixed left-1/2 z-50 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col rounded-card bg-raised text-text shadow-e3 outline-none data-[state=open]:animate-in data-[state=open]:fade-in data-[state=open]:slide-in-from-bottom-2 motion-reduce:animate-none',
+            top ? 'top-[max(2rem,12vh)] max-h-[calc(100vh-max(2rem,12vh)-2rem)]' : 'top-1/2 max-h-[90vh] -translate-y-1/2',
             sizes[size],
           )}
           // The default is not prevented, so Radix goes on to move the focus into the panel, which

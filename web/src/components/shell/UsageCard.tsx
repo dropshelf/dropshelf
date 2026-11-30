@@ -89,7 +89,7 @@ export default function UsageCard({ usage, instance }: { usage: { drops: Meter; 
         aria-controls={id}
         aria-label={name}
         onClick={() => setOpen(!open)}
-        className="flex w-full items-center p-2.5 text-left outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:rounded-card focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]"
+        className="flex w-full items-center p-2.5 text-left outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:rounded-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
       >
         {col('Drops', usage.drops, dropsShort(usage.drops), true)}
         {col('Storage', usage.storage, storageShort(usage.storage), false)}
@@ -128,7 +128,7 @@ export function UsageMini({ usage, onOpen }: { usage: { drops: Meter; storage: M
       <button type="button" aria-label={`Usage: ${usageWords(usage)}. Open the sidebar to see the limits`} onClick={() => {
           openNext = true
           onOpen?.()
-        }} className="relative mb-1.5 grid size-10 place-items-center rounded-md outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]">
+        }} className="relative mb-1.5 grid size-10 place-items-center rounded-md outline-none transition-colors duration-[120ms] hover:bg-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus">
         <Ring meter={fuller(usage)} size={20} />
         {warn && <span aria-hidden="true" className="absolute top-2 right-2 size-[7px] rounded-full bg-warning shadow-[0_0_0_2px_var(--canvas)]" />}
       </button>
