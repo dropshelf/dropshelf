@@ -39,9 +39,12 @@ var (
 
 // TrustedKeys are the public keys, base64, whose signatures dropshelf upgrade accepts: the key
 // releases are signed with and a second one kept offline, so a lost or exposed key can be replaced
-// without stranding the CLIs already installed. Empty until the project's keys are made with make
-// release-key; a CLI built with none refuses to upgrade itself.
-var TrustedKeys = []string{}
+// without stranding the CLIs already installed. Both were made with make release-key; a CLI built
+// with none refuses to upgrade itself.
+var TrustedKeys = []string{
+	"RusjdWea+3AujVK3h5y76UycbdKyCjj/DtG2bR5VtuA=", // the signing key, DROPSHELF_RELEASE_SIGNING_KEY
+	"4xCvCW93dmg5OvZ8vZlLMxQgs1bZvQn6gyR13kODwrE=", // the spare, kept offline
+}
 
 // GenerateKey makes a key pair: the public key and the private key's seed, both base64.
 func GenerateKey() (pub, seed string, err error) {
