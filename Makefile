@@ -149,7 +149,10 @@ cli-dist:
 		else tar -C dist/cli/.stage -czf dist/cli/$$name.tar.gz $$name; fi; \
 	done
 	rm -rf dist/cli/.stage
-	git tag --list 'v*' 2> /dev/null | $(GO) run ./internal/release/releasesign -index "$(VERSION)" > dist/cli/RELEASES
+	# RELEASES opens with a comment line, which release.ParseIndex skips, so the file is never empty: a
+	# pre-release before the first release lists no version, and GitHub refuses an empty asset.
+	{ echo "# Every released version of dropshelf, oldest first. dropshelf upgrade reads this list."; \
+		git tag --list 'v*' 2> /dev/null | $(GO) run ./internal/release/releasesign -index "$(VERSION)"; } > dist/cli/RELEASES
 	cd dist/cli && shasum -a 256 dropshelf_* RELEASES > SHA256SUMS && cat SHA256SUMS
 	@if [ -n "$$DROPSHELF_RELEASE_SIGNING_KEY" ]; then \
 		$(GO) run ./internal/release/releasesign -sign dist/cli/SHA256SUMS && echo "signed: dist/cli/SHA256SUMS.sig"; \

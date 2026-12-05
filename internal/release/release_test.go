@@ -62,4 +62,9 @@ func TestIndexListsReleasesInOrder(t *testing.T) {
 
 func TestParseIndexSkipsWhatIsNotARelease(t *testing.T) {
 	require.Equal(t, []string{"v1.2.0", "v1.3.0"}, ParseIndex([]byte("v1.2.0\n\nnonsense\nv1.3.0-rc.1\nv1.3.0\n")))
+	// make cli-dist opens RELEASES with a comment, so a pre-release before the first release still
+	// uploads a file that is not empty.
+	header := "# Every released version of dropshelf, oldest first. dropshelf upgrade reads this list.\n"
+	require.Empty(t, ParseIndex([]byte(header)))
+	require.Equal(t, []string{"v0.1.0"}, ParseIndex([]byte(header+"v0.1.0\n")))
 }
