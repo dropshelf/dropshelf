@@ -1,0 +1,223 @@
+---
+title: FAQ
+description: Answers to the questions people ask first about dropshelf, from what it is and why to use it to running it and what it does not do.
+---
+
+This page answers the questions people ask first when they decide whether dropshelf fits their team.
+Each answer takes a few sentences and links the page with the details.
+
+## What it is
+
+### What is dropshelf?
+
+dropshelf is open-source internal hosting for the artifacts your agents build: HTML dashboards,
+reports, presentations and prototypes. Each artifact you or your agent publish becomes a **drop**, at
+its own address.
+
+Only people signed in to your organisation can open it, and it expires when its retention ends unless
+someone keeps it. See [Concepts](/docs/get-started/concepts).
+
+### Why do I need dropshelf?
+
+Your agents build artifacts with whichever AI model suits the task, and the models change often.
+dropshelf decouples the two: your artifacts live in one place you run, so changing the model never
+means migrating them.
+
+- Any agent and any model publish to the same shelf.
+- Four ways in: MCP, the CLI, the REST API or the dashboard.
+- Self-hosted, behind your company sign-in.
+- Every artifact versioned, with a retention you set.
+- Comments your agent reads, fixes and resolves.
+- No new lock-in: Apache-2.0 and plain static files.
+
+[Why dropshelf](https://dropshelf.ai/why) tells the longer story.
+
+### What is a drop?
+
+A **drop** is one published artifact: a website made from a folder of built files with `index.html` at
+its top. It lives at its own address, such as `deploys.drop.example.com`, and serves static files with
+no server of its own.
+
+Each drop keeps its own versions, comments, sharing and retention. Publish again and the same drop
+gets a new version at the same address. See [Concepts: drops](/docs/get-started/concepts#drops) and
+[Publish a drop](/docs/use/publish).
+
+### How is a drop different from a static website?
+
+A drop is more than a static website: its page can call the **drop platform** through
+`dropshelf.js`, a small module served on every drop's own address:
+
+- **Who is visiting**: the page knows the signed-in visitor and can greet them by name.
+- **Data with live sync**: a small document database per drop, in sync across every open tab.
+- **Uploaded files**: visitors add files through the page, such as photos for a shared wall.
+- **Company data**: named queries against a database your admin connected, which never show visitors
+  the SQL or the credential, or tool calls to an MCP server, which return what each visitor's own
+  access allows.
+
+Knowing the visitor works on every instance. Your admin turns on the other three. See
+[Build on the drop platform](/docs/agents/platform), [Company data](/docs/use/company-data) and
+[Use an MCP server's data in a drop](/docs/use/mcp-data).
+
+### Who is it for?
+
+Teams whose agents build artifacts that colleagues need to open, review and come back to. Members
+publish, share and comment from the dashboard, the CLI or an agent.
+
+The platform or IT team runs it: one instance serves one organisation, behind its own sign-in.
+
+### What can I publish?
+
+Any folder of built files with `index.html` at its top, or a zip of one: the `dist` folder of a build,
+a one-page report, a prototype.
+
+By default one upload holds up to 5,000 files and 500 MB, with 25 MB per file. Your admin can change
+each limit. See [Publish a drop](/docs/use/publish) and [Limits](/docs/reference/limits).
+
+### What happens after I publish?
+
+Every publish is a numbered version, so going back to `v3` is one step. Colleagues pin comments to the
+exact spot on the page and mark the ones that need a fix as change requests.
+
+Ask your agent to read them: it publishes a version with the fix and resolves them. See
+[Comments and change requests](/docs/use/comments) and
+[Versions, drafts and previews](/docs/use/versions).
+
+## Why not what you already have
+
+### Why not put the files on a shared drive?
+
+A drive stores files. An artifact your agent built, such as a dashboard, is a website: it needs an
+address that serves it with its scripts running, not a download.
+
+dropshelf gives each drop that address, behind your company sign-in, with versions and comments on the
+page itself.
+
+### Why not share it from the AI chat app that made it?
+
+Sharing built into a chat app works for artifacts made in that app, on that vendor's service.
+dropshelf takes artifacts from any agent and keeps them on your infrastructure.
+
+Switch agents or models tomorrow and your drops stay where they are, at the same addresses. See
+[Connect an agent](/docs/agents/connect).
+
+### Why not a static host or a bucket?
+
+A static host serves files. Putting them behind your company sign-in, sharing each one with chosen
+people and collecting feedback is work you would build yourself.
+
+dropshelf has those built in, plus an MCP server and a CLI that agents publish through. See
+[Share a drop](/docs/use/share).
+
+## Running it
+
+### What do I need to run it?
+
+You need Postgres 14 or later, one bucket (S3-compatible, Google Cloud Storage or Azure Blob) and an
+OIDC client at your identity provider. You also need two DNS names, the dashboard and a wildcard for
+drops, with one wildcard TLS certificate.
+
+Run it on Kubernetes 1.29 or later with the Helm chart, or as one Docker container on a single host.
+See [Requirements](/docs/self-host/install/requirements) and
+[Run on a single host](/docs/self-host/install/single-host).
+
+### Can I try it before I install it?
+
+Yes. With Docker and `make`, two commands bring up a whole instance on your laptop, with a real
+sign-in and demo drops to open:
+
+```bash
+git clone https://github.com/dropshelf/dropshelf && cd dropshelf
+make compose-dex
+```
+
+Then open `http://drop.localhost:8080` and sign in as `admin@example.com` with the password `123`. See
+the [Quickstart](/docs/get-started/quickstart).
+
+### Which agents and models work with it?
+
+Any agent that can run commands sets itself up with one line and the `dropshelf` CLI. Claude Code and
+Codex can also sign in to the MCP server in your browser. Cursor, OpenCode and any other MCP client
+connect with a personal access token.
+
+dropshelf calls no model itself, so any model your agent runs works. See
+[Connect an agent](/docs/agents/connect) and [Publish from CI](/docs/agents/ci).
+
+### Does our data leave our network?
+
+Drop files sit in your bucket, records in your Postgres, and people sign in through your identity
+provider. Connector credentials for company data stay on the server.
+
+For agent sign-in, the server reads client details from `claude.ai` and `chatgpt.com`. To avoid that
+traffic, pin the clients in configuration.
+
+What your agent sends to its model is between your agent and its provider: dropshelf calls no model
+itself. See [Network access](/docs/self-host/install/requirements#network-access) and the
+[Security model](/docs/reference/project/security).
+
+### Is it free and open source?
+
+Yes. dropshelf is open source under the Apache-2.0 licence, and you run it on your own
+infrastructure.
+
+The server, the Helm chart and the CLI live in one repository and share one version number. See
+[dropshelf on GitHub](https://github.com/dropshelf/dropshelf) and
+[Releases and versions](/docs/reference/project/releases).
+
+### Is it ready for production?
+
+dropshelf is before 1.0. Patch releases only fix, but a minor release may still break an API, and its
+release notes list every break first with what to do.
+
+The Helm chart runs two replicas by default, and a production checklist covers what to check before
+real users arrive. See the [Production checklist](/docs/self-host/install/production-checklist).
+
+## What it does not do
+
+Better to learn these here than after you install it.
+
+### Can a drop run server-side code?
+
+No. A drop serves static files and runs no server of its own, and dropshelf does not build your
+project: you publish what your build wrote.
+
+A page can still know its visitor, keep live data, take uploads and read company data through the drop
+platform. See [How is a drop different from a static website?](#how-is-a-drop-different-from-a-static-website)
+
+### Can people outside my company open a drop?
+
+No. Everyone signs in through your identity provider before a drop opens. **Public** means every
+member of your instance, never the open internet. To share with someone, they need an account your
+identity provider lets in.
+
+The one exception is a browser link: a one-time link a member makes for their own agent's browser. It
+opens one drop for an hour and is not for sharing. See [Share a drop](/docs/use/share) and
+[Let an agent see a drop in its browser](/docs/agents/browser-links).
+
+### Can I embed a drop in another website?
+
+No. Only the drop itself and the dropshelf dashboard can frame a drop. That rule stops one drop from
+framing a restricted drop with the reader's access. See the
+[Security model](/docs/reference/project/security#no-embedding-on-other-domains).
+
+### Does a drop stay online for good?
+
+Not unless someone chooses that. Every drop has a retention, a month by default, and expires when it
+ends. An expired drop cannot be brought back.
+
+dropshelf sends no email before a drop expires: the dashboard marks drops that expire soon. Where your
+admin allows it, an owner can keep a drop Forever. See [Retention and Forever](/docs/use/retention).
+
+### Does it have its own user accounts?
+
+No. dropshelf has no passwords of its own: people sign in through Auth0, Entra ID, Okta, Keycloak or
+any other OIDC provider.
+
+Who is an admin comes from the configuration, by email address or a claim in the sign-in token. See
+[Connect your identity provider](/docs/self-host/configure/identity-provider).
+
+## Next steps
+
+- [Quickstart](/docs/get-started/quickstart): run dropshelf on your laptop and publish your first drop.
+- [Security model](/docs/reference/project/security): what dropshelf defends against, and the risks it
+  accepts.
+- [GitHub issues](https://github.com/dropshelf/dropshelf/issues): ask a question this page misses.
