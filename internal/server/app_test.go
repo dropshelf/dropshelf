@@ -1020,3 +1020,15 @@ func TestBuildWithConnectors(t *testing.T) {
 	_, ok := connector.LookupDriver("postgres")
 	require.True(t, ok, "the server registers the Postgres driver")
 }
+
+// TestMetricsCarryThePoolAndTheRuntime pins that the listener serves what an operator needs to tell
+// a slow database from a pool that is too small, and a starved replica from a slow one.
+func TestMetricsCarryThePoolAndTheRuntime(t *testing.T) {
+	app := buildApp(t, devConfig(t))
+	mrr := httptest.NewRecorder()
+	app.MetricsHandler().ServeHTTP(mrr, httptest.NewRequest("GET", "/metrics", nil))
+	body := mrr.Body.String()
+	require.Contains(t, body, `go_sql_max_open_connections{db_name="dropshelf"} 16`)
+	require.Contains(t, body, `go_sql_wait_duration_seconds_total{db_name="dropshelf"}`)
+	require.Contains(t, body, "\ngo_goroutines ")
+}

@@ -1,9 +1,14 @@
 package obs
 
 import (
+	"context"
+	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,13 +17,18 @@ import (
 )
 
 // labelsOf gathers the registry and returns metric family name to label names, so a rename or a
-// changed label set fails here rather than in a dashboard.
+// changed label set fails here rather than in a dashboard. It reads the server's own families only:
+// the go_ and process_ families belong to the client library's collectors, which name them, and
+// which ones exist depends on the Go version and the operating system.
 func labelsOf(t *testing.T, m *Metrics) map[string][]string {
 	t.Helper()
 	families, err := m.reg.Gather()
 	require.NoError(t, err)
 	out := make(map[string][]string, len(families))
 	for _, f := range families {
+		if !strings.HasPrefix(f.GetName(), "dropshelf_") {
+			continue
+		}
 		var names []string
 		for _, l := range f.GetMetric()[0].GetLabel() {
 			names = append(names, l.GetName())
@@ -176,4 +186,39 @@ func TestDropsLiveHasASeriesPerTypeEvenAtZero(t *testing.T) {
 	require.Equal(t, map[string]float64{"site": 3}, live())
 	m.SetDropsLive(map[string]int{"site": 1})
 	require.Equal(t, map[string]float64{"site": 1}, live(), "a count replaces the last one, it does not add to it")
+}
+
+func TestRuntimeCollectors(t *testing.T) {
+	body := scrape(t, NewMetrics(nil))
+	require.Contains(t, body, "\ngo_goroutines ")
+	require.Contains(t, body, "\ngo_memstats_heap_inuse_bytes ")
+	// The process collector reports on Linux, where the image runs, and on macOS, where it is
+	// developed; on any other system it registers and reports nothing.
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
+		require.Contains(t, body, "\nprocess_cpu_seconds_total ")
+		require.Contains(t, body, "\nprocess_resident_memory_bytes ")
+	}
+}
+
+// stubConnector opens no connection: the pool collector reads sql.DB's own counters, which exist
+// before anything connects.
+type stubConnector struct{}
+
+func (stubConnector) Connect(context.Context) (driver.Conn, error) {
+	return nil, errors.New("no database in this test")
+}
+func (stubConnector) Driver() driver.Driver { return nil }
+
+func TestDBStatsCollector(t *testing.T) {
+	m := NewMetrics(nil)
+	require.NotContains(t, scrape(t, m), "go_sql_")
+
+	db := sql.OpenDB(stubConnector{})
+	t.Cleanup(func() { _ = db.Close() })
+	db.SetMaxOpenConns(16)
+	m.RegisterDBStats(db)
+
+	body := scrape(t, m)
+	require.Contains(t, body, `go_sql_max_open_connections{db_name="dropshelf"} 16`)
+	require.Contains(t, body, `go_sql_wait_count_total{db_name="dropshelf"} 0`)
 }

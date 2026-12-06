@@ -98,7 +98,9 @@ E2E_WITH_DEPS := $(if $(filter Linux,$(shell uname -s)),--with-deps,)
 # control plane's address and put the site's own name in the Host header instead, exactly as
 # scripts/smoke.sh does with curl --resolve.
 K6_IMAGE     ?= grafana/k6:latest
-K6_HOST_MODE ?= linux
+# The default follows the machine: anything that is not Linux runs Docker in a virtual machine, where
+# the host's network namespace is not the container's.
+K6_HOST_MODE ?= $(if $(filter Linux,$(shell uname -s)),linux,desktop)
 # Which cached-hit limits serve.js holds the stack to: spec (spec 15's own, the default) or runner
 # (the nightly's, sized for GitHub's two-CPU runner). test/load/serve.js says why there are two.
 LOAD_PROFILE ?= spec
@@ -117,7 +119,7 @@ K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
         compose-up compose-dex compose-recreate compose-backends compose-down compose-wait compose-logs \
-        integration-local integration-strict e2e e2e-deps load pins-test
+        integration-local integration-strict e2e e2e-deps load load-image load-data-up load-data load-data-down pins-test
 
 build: build-server build-cli
 
@@ -691,6 +693,95 @@ load: test/load/fixture-50mb.zip
 	COMPOSE_PROFILES=dex $(COMPOSE_WAIT) dropshelf-dex
 	$(K6) run serve.js
 	$(K6) run deploy.js
+
+# The data-path load run (test/load/data.js and test/load/loadkit). Where make load measures static
+# serving on whatever dex stack is up, this run measures the paths that reach Postgres, on a stack of
+# its own that it can fill with members and drops: deploy/compose/docker-compose.load.yaml, as the
+# Compose project dropshelf-load. That file's header says what the stack changes and why. The
+# project name and the profile are set in the environment, where they win over deploy/compose/.env,
+# so scripts/compose-wait.sh finds this project's container without being told about it.
+#
+# The host ports are this stack's own, so it can run beside a development stack on the defaults.
+# LOAD_PG_DELAY_MS is the latency Toxiproxy adds to each round trip between the app and Postgres;
+# load-data-up sets it through the proxy's API every time it runs, so a second run with another
+# value needs no restart, and 0 is the same machine with the network taken away again.
+LOAD_HOST_PORT      ?= 18080
+LOAD_METRICS_PORT   ?= 19090
+LOAD_PG_PORT        ?= 15432
+LOAD_TOXIPROXY_PORT ?= 18474
+LOAD_PG_DELAY_MS    ?= 1
+LOAD_IMAGE          := $(IMAGE):load
+LOAD_ENV := COMPOSE_PROJECT_NAME=dropshelf-load COMPOSE_PROFILES=dex \
+            DROPSHELF_HOST_PORT=$(LOAD_HOST_PORT) DROPSHELF_METRICS_HOST_PORT=$(LOAD_METRICS_PORT) \
+            LOAD_PG_PORT=$(LOAD_PG_PORT) LOAD_TOXIPROXY_PORT=$(LOAD_TOXIPROXY_PORT)
+LOAD_COMPOSE := $(LOAD_ENV) DEX_CONFIG_SUM=$(DEX_CONFIG_SUM) docker compose \
+                -f deploy/compose/docker-compose.yaml -f deploy/compose/docker-compose.load.yaml
+LOAD_TOXICS := http://127.0.0.1:$(LOAD_TOXIPROXY_PORT)/proxies/postgres/toxics
+
+# The image this stack runs, under a tag of its own. make image also moves the dev tag, and a
+# development stack on this machine runs that tag: building for a load run must not change what the
+# next compose-dex starts.
+load-image:
+	docker buildx build --load -t $(LOAD_IMAGE) --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) .
+
+# Starts the stack, waits for the app, then sets the latency. The toxic is removed before it is added
+# so the target can be run again: removing one that is not there answers 404, which is not a failure
+# here, and the add that follows must succeed.
+load-data-up: load-image
+	$(LOAD_COMPOSE) up -d --wait
+	$(LOAD_ENV) ./scripts/compose-wait.sh dropshelf-dex
+	@curl -s -o /dev/null -X DELETE $(LOAD_TOXICS)/pg_delay
+	@curl -fsS -o /dev/null -X POST $(LOAD_TOXICS) \
+		-d '{"name":"pg_delay","type":"latency","stream":"downstream","attributes":{"latency":$(LOAD_PG_DELAY_MS),"jitter":0}}'
+	@echo 'load stack up: app on $(LOAD_HOST_PORT), metrics on $(LOAD_METRICS_PORT), Postgres on $(LOAD_PG_PORT), $(LOAD_PG_DELAY_MS) ms added to each database round trip'
+
+# The run itself: the stack, the seed, then three things at once for LOAD_MINUTES, and a page about
+# them. k6 sends the request traffic of test/load/data.js at LOAD_SCALE times its mix, loadkit
+# streams holds LOAD_STREAMS change streams open and edits documents under them, and loadkit capture
+# records the server and Postgres meanwhile. Everything lands in test/load/results/<LOAD_RUN>/,
+# which git ignores, and summary.md there is the page to read. A run asserts nothing about speed.
+#
+# The seed is made once: a stack that already holds the load members is left as it is, so
+# LOAD_MEMBERS and LOAD_DROPS take effect on a fresh stack only, after load-data-down. A run adds
+# documents to the data drops, and a drop holds 20,000, so after a dozen long runs the summary's
+# count of writes refused by a full drop starts to climb: load-data-down starts over.
+#
+# k6 leaves with 99 when under 99% of its requests got the status they should, which a server past
+# its limit produces and the summary shows, so that is reported and is not a failed run. Any other
+# failure of the three is, and so is a run where under half the requests got the right status or no
+# stream opened: loadkit summary refuses that one, because it measured a broken setup.
+LOAD_SCALE   ?= 1
+LOAD_MINUTES ?= 5
+LOAD_MEMBERS ?= 1000
+LOAD_DROPS   ?= 10000
+LOAD_STREAMS ?= 2000
+LOAD_RUN     := $(or $(LOAD_RUN),$(shell date +%Y%m%d-%H%M%S))
+LOAD_DIR     := test/load/results/$(LOAD_RUN)
+LOAD_BASE    := http://drop.localhost:$(LOAD_HOST_PORT)
+LOAD_DB      := postgres://dropshelf:dropshelf@127.0.0.1:$(LOAD_PG_PORT)/dropshelf?sslmode=disable
+# The container writes k6.json into the run's folder, so it runs as the user who owns that folder.
+LOAD_K6 := docker run --rm -i --user $(shell id -u):$(shell id -g) $(K6_NET) -e BASE_URL=$(LOAD_BASE) \
+           -e LOAD_SCALE=$(LOAD_SCALE) -e LOAD_MINUTES=$(LOAD_MINUTES) -e LOAD_RUN=$(LOAD_RUN) \
+           -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
+
+load-data: load-data-up
+	$(GO) build -o bin/loadkit ./test/load/loadkit
+	./bin/loadkit seed -db '$(LOAD_DB)' -base $(LOAD_BASE) -metrics http://127.0.0.1:$(LOAD_METRICS_PORT) \
+		-members $(LOAD_MEMBERS) -drops $(LOAD_DROPS) $(if $(filter-out 15432,$(LOAD_PG_PORT)),-force)
+	@mkdir -p $(LOAD_DIR)
+	@./bin/loadkit capture -db '$(LOAD_DB)' -minutes $(LOAD_MINUTES) -pg-delay-ms $(LOAD_PG_DELAY_MS) -out $(LOAD_DIR) \
+		$(if $(filter-out 15432,$(LOAD_PG_PORT)),-force) & capture=$$!; \
+	./bin/loadkit streams -streams $(LOAD_STREAMS) -minutes $(LOAD_MINUTES) -out $(LOAD_DIR)/streams.json & streams=$$!; \
+	$(LOAD_K6) run --quiet data.js; k6=$$?; \
+	wait $$streams; streams=$$?; wait $$capture; capture=$$?; \
+	./bin/loadkit summary -dir $(LOAD_DIR); summary=$$?; \
+	[ -f $(LOAD_DIR)/summary.md ] && echo "summary: $(LOAD_DIR)/summary.md"; \
+	if [ $$k6 -eq 99 ]; then echo "k6: under 99% of requests got the status they should, see the summary"; k6=0; fi; \
+	[ $$k6 -eq 0 ] && [ $$streams -eq 0 ] && [ $$capture -eq 0 ] && [ $$summary -eq 0 ]
+
+# Removes the stack and its volumes: everything the seeder wrote goes with them.
+load-data-down:
+	$(LOAD_COMPOSE) down -v
 
 # Installs the dashboard's dependencies from the lockfile, which pins every package. The Node line
 # itself is pinned by package.json's engines entry, which web/.npmrc promotes from a warning to an

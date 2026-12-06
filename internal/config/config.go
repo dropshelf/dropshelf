@@ -67,6 +67,9 @@ type ServerConfig struct {
 	Listen string `yaml:"listen"`
 	// The address `/metrics` is served on, which is never the main listener. It must not be empty.
 	MetricsListen string `yaml:"metricsListen"`
+	// Whether the metrics listener also serves Go's runtime profiles under `/debug/pprof/`. A heap
+	// profile can hold secrets, so turn it on only where operators alone reach the metrics port.
+	Pprof bool `yaml:"pprof"`
 	// The CIDR ranges whose `X-Forwarded-For` header is honoured. Set it to the ingress controller's
 	// pod range, or the logs record the proxy's address instead of the client's.
 	TrustedProxies []string `yaml:"trustedProxies"`

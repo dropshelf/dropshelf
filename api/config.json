@@ -161,6 +161,13 @@
       "description": "The address `/metrics` is served on, which is never the main listener. It must not be empty."
     },
     {
+      "key": "server.pprof",
+      "env": "DROPSHELF_SERVER_PPROF",
+      "type": "boolean",
+      "default": false,
+      "description": "Whether the metrics listener also serves Go's runtime profiles under `/debug/pprof/`. A heap profile can hold secrets, so turn it on only where operators alone reach the metrics port."
+    },
+    {
       "key": "server.trustedProxies",
       "env": "DROPSHELF_SERVER_TRUSTED_PROXIES",
       "type": "list of strings",

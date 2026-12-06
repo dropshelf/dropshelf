@@ -1,11 +1,13 @@
 package obs
 
 import (
+	"database/sql"
 	"net/http"
 	"strconv"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/dropshelf/dropshelf/internal/version"
@@ -110,7 +112,11 @@ func NewMetrics(reg *prometheus.Registry) *Metrics {
 		m.deploys, m.deployDur, m.inFlight, m.dropsLive, m.reaper, m.reaperErr, m.reaperRan, build,
 		m.platSubs, m.platEvents, m.platReplay, m.platEvictions, m.platOverflow, m.platListener, m.platReconnects,
 		m.platLag, m.platNotifyQ, m.platWrites, m.platRefusals, m.platAssetBytes, m.oauthRequests, m.oauthFetches,
-		m.connRuns, m.connDur, m.connHits, m.connInFlight)
+		m.connRuns, m.connDur, m.connHits, m.connInFlight,
+		// The process itself: heap, goroutines and garbage collection from the Go runtime, and CPU
+		// time, resident memory and open files from the operating system. Without them a slow
+		// replica cannot be told from a starved one.
+		collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return m
 }
 
@@ -158,6 +164,13 @@ func (m *Metrics) OAuthRequest(endpoint, outcome string) {
 // OAuthClientFetch counts one client metadata document lookup that went past the cache: ok, stale
 // (the refetch failed and a cached copy was used) or error.
 func (m *Metrics) OAuthClientFetch(outcome string) { m.oauthFetches.WithLabelValues(outcome).Inc() }
+
+// RegisterDBStats adds the metadata database's connection pool to the registry: how many
+// connections are open and in use, and how often and for how long a request had to wait for one.
+// The waits are what tells a pool that is too small from a database that is slow.
+func (m *Metrics) RegisterDBStats(db *sql.DB) {
+	m.reg.MustRegister(collectors.NewDBStatsCollector(db, "dropshelf"))
+}
 
 func (m *Metrics) Handler() http.Handler { return promhttp.HandlerFor(m.reg, promhttp.HandlerOpts{}) }
 

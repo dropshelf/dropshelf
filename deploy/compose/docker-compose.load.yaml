@@ -1,0 +1,75 @@
+# The stack the data-path load run measures (make load-data). It is an overlay on
+# docker-compose.yaml, run as a Compose project of its own, dropshelf-load, with the dex profile, so
+# it has its own containers, network and volumes and can stand beside the development stack without
+# sharing a row or a port with it. make load-data-up is the one way it is started: the Makefile sets
+# the project name, the profile and the host ports this file reads.
+#
+# What it changes, and why each change makes the run closer to a real instance or easier to read:
+#
+#   - The app reaches Postgres through Toxiproxy. On one machine a round trip to the database costs
+#     next to nothing, which hides the one cost a real instance pays on every statement: the network
+#     between the server and its database. make load-data-up sets a latency on the proxy
+#     (LOAD_PG_DELAY_MS, added to each round trip) and can change it between runs without a restart.
+#   - Postgres loads pg_stat_statements, so a run can name the statements its time went to, and is
+#     held to two CPUs and 2 GB, the size of a small managed database rather than of a laptop.
+#   - server.pprof is on, so a run can take a CPU and a heap profile from the metrics listener.
+#   - The app runs the image tagged load, which make load-image builds from this tree, so starting
+#     this stack never replaces the dev image a development stack is running.
+#
+# Four ports reach the host, all on loopback: the app's two, which the Makefile moves off the
+# development stack's and which are kept to this machine because the metrics one serves profiles
+# here, Postgres for the seeder and the capture, and Toxiproxy's API for the latency.
+# Dex publishes nothing: the app reaches it inside the network by its alias, and no browser signs in
+# here, because the seeder mints the cookies the run presents.
+
+services:
+  minio:
+    ports: !reset []
+
+  postgres:
+    command:
+      - postgres
+      - -c
+      - shared_preload_libraries=pg_stat_statements
+      - -c
+      - pg_stat_statements.track=all
+    ports: !override
+      - "127.0.0.1:${LOAD_PG_PORT:-15432}:5432"
+    cpus: 2
+    mem_limit: 2g
+
+  toxiproxy:
+    profiles: ["dex"]
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    command: ["-host", "0.0.0.0", "-config", "/config/toxiproxy.json"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    configs:
+      - source: toxiproxy
+        target: /config/toxiproxy.json
+    ports:
+      - "127.0.0.1:${LOAD_TOXIPROXY_PORT:-18474}:8474"
+
+  dex:
+    ports: !reset []
+
+  demo-mcp:
+    image: ghcr.io/dropshelf/dropshelf:load
+
+  dropshelf-dex:
+    image: ghcr.io/dropshelf/dropshelf:load
+    depends_on:
+      toxiproxy:
+        condition: service_started
+    environment:
+      DROPSHELF_DATABASE_URL: postgres://dropshelf:dropshelf@toxiproxy:5432/dropshelf?sslmode=disable
+      DROPSHELF_SERVER_PPROF: "true"
+    ports: !override
+      - "127.0.0.1:${DROPSHELF_HOST_PORT:-18080}:8080"
+      - "127.0.0.1:${DROPSHELF_METRICS_HOST_PORT:-19090}:9090"
+
+configs:
+  toxiproxy:
+    content: |
+      [{"name": "postgres", "listen": "0.0.0.0:5432", "upstream": "postgres:5432", "enabled": true}]

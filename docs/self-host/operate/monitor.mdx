@@ -1,10 +1,10 @@
 ---
 title: Monitor an instance
-description: Scrape a dropshelf instance's metrics, alert on the ones that matter, read its probes and logs, and search its event log.
+description: Scrape a dropshelf instance's metrics, alert on the ones that matter, take a profile, read its probes and logs, and search its event log.
 ---
 
-This page is for operators who watch a dropshelf instance in production. It covers the metrics, the
-health probes, the logs and the event log, which records every change.
+This page is for operators who watch a dropshelf instance in production. It covers the metrics,
+runtime profiles, the health probes, the logs and the event log, which records every change.
 
 ## Prerequisites
 
@@ -50,7 +50,7 @@ dropshelf_build_info{commit="3f9c2e1a",version="v0.5.0"} 1
 
 ## Metrics reference
 
-Every metric name starts with `dropshelf_`. The metrics worth knowing are these:
+The server's own metric names start with `dropshelf_`. The metrics worth knowing are these:
 
 | Metric | Labels | What it tells you |
 | --- | --- | --- |
@@ -73,6 +73,19 @@ Every metric name starts with `dropshelf_`. The metrics worth knowing are these:
 | `dropshelf_build_info` | `version`, `commit` | Which release is answering. |
 
 A hit ratio that drops after a deploy is normal: a new version is a new set of files to cache.
+
+The same endpoint reports the process and its database connection pool, under standard names:
+
+| Metric | Labels | What it tells you |
+| --- | --- | --- |
+| `process_cpu_seconds_total` | | CPU time the server has used. Its rate is the number of cores in use. |
+| `process_resident_memory_bytes` | | Memory the server holds, to compare with the pod's memory limit. |
+| `go_memstats_heap_inuse_bytes`, `go_goroutines` | | The Go heap in use, and the number of goroutines. Each open event stream holds one or more. |
+| `go_sql_in_use_connections`, `go_sql_max_open_connections` | `db_name` | Database connections in use, and the most a replica opens. |
+| `go_sql_wait_count_total`, `go_sql_wait_duration_seconds_total` | `db_name` | How often a request waited for a database connection, and for how long in total. |
+
+A rising `go_sql_wait_duration_seconds_total` means requests queue for a connection. The database
+can be slow, or the replica can have more database work than its pool carries.
 
 ## Alert on what matters
 
@@ -106,6 +119,33 @@ As Prometheus rules, those conditions look like this, at the default settings:
 
 A flat `dropshelf_drops_live` can mean a quiet instance or a stopped reaper. Check that
 `dropshelf_reaper_last_run_timestamp` advances before you trust it.
+
+## Take a profile
+
+To see where a replica spends CPU or memory, turn on Go's runtime profiles. They are off by
+default, because a heap profile can hold secrets.
+
+1. Set [`server.pprof`](/docs/reference/configuration#server) to `true` and roll the pods. The
+   metrics listener on port 9090 then serves `/debug/pprof/`. The main port 8080 never does.
+2. Forward the port of the pod you want to look at:
+
+   ```bash
+   kubectl -n dropshelf port-forward <pod-name> 9090:9090
+   ```
+
+3. Take a CPU profile of 30 seconds, or a heap profile, with the Go toolchain:
+
+   ```bash
+   go tool pprof "http://127.0.0.1:9090/debug/pprof/profile?seconds=30"
+   go tool pprof http://127.0.0.1:9090/debug/pprof/heap
+   ```
+
+4. Set `server.pprof` back to `false` when you are done.
+
+<Callout type="warn">
+Anyone who reaches port 9090 can read a profile while the key is on. Do not turn it on where the
+metrics port is open beyond your operators and your Prometheus.
+</Callout>
 
 ## Read the probes
 

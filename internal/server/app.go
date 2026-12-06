@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -324,6 +325,10 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	access := serve.NewStoreAccess(st, now)
 	base := publicBaseURL(cfg)
 	metrics := obs.NewMetrics(nil)
+	// The pool's own counters, when the store is one that has a pool to report.
+	if pooled, ok := st.(interface{ DB() *sql.DB }); ok {
+		metrics.RegisterDBStats(pooled.DB())
+	}
 	authn, err := buildAuth(ctx, cfg, st, access, base, now, log, metrics)
 	if err != nil {
 		_ = st.Close()
@@ -787,7 +792,9 @@ func clearDir(dir string) error {
 func (a *App) Handler() http.Handler { return a.handler }
 
 // MetricsHandler is the metrics listener's handler. It is never mounted on the main listener.
-func (a *App) MetricsHandler() http.Handler { return a.metrics.Handler() }
+func (a *App) MetricsHandler() http.Handler {
+	return metricsMux(a.metrics.Handler(), a.cfg.Server.Pprof)
+}
 
 // Addr is the address the main listener bound, empty until Run has begun serving. A configured port
 // of 0 is resolved by the kernel, and this is where it becomes visible.
@@ -817,11 +824,9 @@ func (a *App) Run(ctx context.Context) error {
 		a.addr.Store(ln.Addr().String())
 		return base(ln)
 	}
-	metricsMux := http.NewServeMux()
-	metricsMux.Handle("GET /metrics", a.metrics.Handler())
 	// The metrics listener takes no bodies, but net/http still drains an unread one before it reuses
 	// the connection, so a body there is bounded the same way.
-	metricsSrv := NewHTTPServer(reqCtx, a.cfg.Server.MetricsListen, BodyDeadline(a.cfg.Server.Timeouts.Default.D(), metricsMux),
+	metricsSrv := NewHTTPServer(reqCtx, a.cfg.Server.MetricsListen, BodyDeadline(a.cfg.Server.Timeouts.Default.D(), a.MetricsHandler()),
 		metricsReadHeaderTimeout, metricsIdleTimeout)
 
 	errCh := make(chan error, 2)
