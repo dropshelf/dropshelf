@@ -37,7 +37,13 @@ function server(list: Notification[], unread: number, unreadChangeRequests = 0) 
 
 function Where() {
   const l = useLocation()
-  return <p data-testid="where">{l.pathname + l.hash}</p>
+  const state = l.state as { addPerson?: { email: string } } | null
+  return (
+    <>
+      <p data-testid="where">{l.pathname + l.hash}</p>
+      <p data-testid="handed">{state?.addPerson?.email ?? ''}</p>
+    </>
+  )
 }
 
 function mount() {
@@ -233,4 +239,35 @@ test('the kind badge sits on the picture, green for a resolution and grey for a 
   await screen.findByRole('menuitem', { name: /Mona resolved your comment/ })
   expect(badge(/Mona resolved your comment/)).toHaveClass('text-success', '-right-1', '-bottom-1')
   expect(badge(/Kari commented on sales-dashboard/)).toHaveClass('text-text-muted')
+})
+
+// An ask is the owner's to answer where they add people: the drop's people door, with the person
+// handed over in the navigation's state and never in the address. It is not a change request, so
+// the bell's dot stays teal.
+test('an ask for access says who asked and opens the people door', async () => {
+  const calls = server([n('A1', 'access_request', 'Kari', 'design-review', { commentId: '', threadIsMine: false, drop: { slug: 'design-review', name: 'Design review' } })], 1)
+  mount()
+  const bell = await screen.findByRole('button', { name: 'Notifications, 1 unread' })
+  expect(screen.getByTestId('unread-dot')).toHaveAttribute('data-tone', 'unread')
+  await userEvent.click(bell)
+  const line = await screen.findByRole('menuitem', { name: /Kari asked for access to Design review/ })
+  expect(line.querySelector('.size-8 > .absolute')).toHaveClass('text-warning')
+  expect(line.querySelector('.size-8 > .absolute svg')).toHaveClass('lucide-user-plus')
+  await userEvent.click(line)
+  await vi.waitFor(() => expect(calls).toContainEqual({ url: '/api/v1/me/notifications/read', method: 'POST', body: { ids: ['A1'] } }))
+  expect(screen.getByTestId('where')).toHaveTextContent('/drops/design-review#access')
+  expect(screen.getByTestId('handed')).toHaveTextContent('kari@example.com')
+})
+
+test('a shared line says who shared it and opens the drop', async () => {
+  server([n('S1', 'access_added', 'Ola', 'design-review', { commentId: '', threadIsMine: false, drop: { slug: 'design-review', name: 'Design review' } })], 1)
+  mount()
+  await userEvent.click(await screen.findByRole('button', { name: 'Notifications, 1 unread' }))
+  const line = await screen.findByRole('menuitem', { name: /Ola shared Design review with you/ })
+  // Green, as being given access is in design-system.html's bell.
+  expect(line.querySelector('.size-8 > .absolute')).toHaveClass('text-success')
+  expect(line.querySelector('.size-8 > .absolute svg')).toHaveClass('lucide-user-check')
+  await userEvent.click(line)
+  expect(screen.getByTestId('where').textContent).toBe('/drops/design-review')
+  expect(screen.getByTestId('handed').textContent).toBe('')
 })

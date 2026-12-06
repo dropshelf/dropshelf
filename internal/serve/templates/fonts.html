@@ -1,0 +1,7 @@
+{{/* The design system's two faces, served by the drop host itself (fonts.go). Each page that names
+     them pulls this into its stylesheet, so the faces it names are the faces it gets. The Latin
+     range is fontsource's, so a character outside it falls back to the next face in the stack. */}}
+{{define "fontfaces"}}
+  @font-face { font-family: "Instrument Sans"; font-style: normal; font-display: swap; font-weight: 400 700; src: url(/_dropshelf/fonts/instrument-sans-latin-wght-5.3.0.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+  @font-face { font-family: "Geist Mono"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/_dropshelf/fonts/geist-mono-latin-wght-5.3.0.woff2) format("woff2"); unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD; }
+{{end}}

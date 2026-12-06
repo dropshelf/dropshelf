@@ -1,6 +1,6 @@
 ---
 title: Share a drop
-description: Choose who can open a dropshelf drop, add people by email as viewers or editors, remove them and copy the link.
+description: Choose who can open a dropshelf drop, add people by email as viewers or editors, answer a request for access, remove people and copy the link.
 ---
 
 Who can open a dropshelf drop depends on its visibility and on the people added to it. This page is
@@ -20,8 +20,9 @@ A drop has one of three visibilities:
 | **Restricted** | The owner, admins and the people added. |
 | **Private** | The owner and admins only. Offered when an admin turns it on. |
 
-Everyone signs in before a drop opens, whatever its visibility. A member who opens a restricted or
-private drop they cannot see is told so, with the owner's name, so they know whom to ask.
+Everyone signs in before a drop opens, whatever its visibility. A member who opens a restricted drop
+they are not on is told it is not shared with them, and can ask its owner for access from that page.
+A private drop answers as if no drop had its name.
 
 ## Change the visibility
 
@@ -48,11 +49,26 @@ To add people:
 3. Select **Share**. The people appear under **People with access**.
 
 Someone who has never signed in to your instance is listed by address. The share takes effect at
-their first sign-in. A drop can be shared with up to 200 people, and each finds it on their **Shared
+their first sign-in. A person who has signed in before gets a notification in the bell that you
+shared the drop with them. A drop can be shared with up to 200 people, and each finds it on their **Shared
 with me** page.
 
 A private drop hides the invite field and the list. The people already added keep their place, and
 they can open the drop again once it is restricted or public.
+
+## Answer a request for access
+
+When a member asks for access to a restricted drop, its owner gets a notification in the bell at the
+top of the dashboard. To give them access:
+
+1. Select the notification. The drop opens at **Who can view**, with the member's address in the
+   invite field at **Can view**.
+2. Select **Share**. The member is told in their bell, and the drop opens for them.
+
+The invite field stays empty when the drop is no longer restricted or the member has access already.
+
+To leave the request unanswered, close the drop without selecting **Share**. The member is not told.
+They can ask again once you have read the request and a day has passed since they asked.
 
 ## What viewers and editors may do
 

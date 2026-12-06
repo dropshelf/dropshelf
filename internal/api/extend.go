@@ -88,10 +88,11 @@ func registeredOperations(ops map[string]operation) {
 }
 
 var notificationKinds = []string{store.NotifyComment, store.NotifyChangeRequest, store.NotifyReply, store.NotifyResolved, store.NotifyReopened,
-	store.NotifyMention, store.NotifyQueryDecided, store.NotifyQueryBlocked}
+	store.NotifyMention, store.NotifyQueryDecided, store.NotifyQueryBlocked, store.NotifyAccessRequest, store.NotifyAccessAdded}
 
 // RegisterNotificationKind adds a kind of notification line. A kind that names a query starts with
-// query_ and carries the query fields.
+// query_ and carries the query fields; a kind about access to a drop starts with access_ and carries
+// no comment and no query; any other kind names a comment.
 func RegisterNotificationKind(name string) {
 	if !slices.Contains(notificationKinds, name) {
 		notificationKinds = append(notificationKinds, name)

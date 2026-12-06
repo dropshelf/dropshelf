@@ -94,8 +94,8 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	now := time.Date(2026, 9, 5, 10, 0, 0, 0, time.UTC)
 	nowFn := func() time.Time { return now }
 
-	// The owner carries a display name and an address, because the page a refused visitor gets names
-	// the one and must never carry the other.
+	// The owner carries a display name and an address, because the page a refused visitor gets must
+	// carry neither.
 	u := &store.User{ID: "U", Email: "u@example.com", Name: "Ada Owner", CreatedAt: now, LastLoginAt: now}
 	require.NoError(t, db.Users().Create(ctx, u))
 	if visitor == nil {
@@ -122,6 +122,9 @@ func newFixture(t *testing.T, visitor VisitorAuth, maxObject int64) *fixture {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cache, cacheDir := newCache(t, log)
 	h := New(testConfig(maxObject), drops, manifests, rows, acc, cache, b, visitor, nowFn, nil, log, nil)
+	// The ask for access is wired as the server wires it, so the restricted page every test sees is
+	// production's. A test of the handler without it sets nil.
+	h.SetAsks(NewStoreAsks(db, nowFn))
 	return &fixture{t: t, h: h, st: db, blob: b, now: now, cacheDir: cacheDir, drops: drops, rows: rows, access: acc, visitor: visitor, nowFn: nowFn, log: log}
 }
 
@@ -162,8 +165,10 @@ func (f *fixture) captureLog(level slog.Level) *strings.Builder {
 func (f *fixture) rebind(b blob.Store, maxObject int64) {
 	cache, cacheDir := newCache(f.t, f.log)
 	f.cacheDir = cacheDir
+	asks := f.h.asks
 	f.h = New(testConfig(maxObject),
 		f.drops, NewManifestCache(b, 1<<20, nil), f.rows, f.access, cache, b, f.visitor, f.nowFn, nil, f.log, f.plat)
+	f.h.SetAsks(asks)
 }
 
 // publish creates a live drop with the given files through the real uploader.

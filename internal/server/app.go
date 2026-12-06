@@ -427,6 +427,8 @@ func Build(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		// what this reader is for.
 		slugCache, manifests, serve.NewStoreDropReader(st), access, objects, bl,
 		authn.visitor, now, metrics, log.With("component", "serve"), plat)
+	// The no-access page's ask for access (design 2026-12-06).
+	dropHandler.SetAsks(serve.NewStoreAsks(st, now))
 
 	// The Settings screen's configuration is marshalled once: nothing in it changes without a
 	// restart. Redacted, because an admin's browser is not where the session secrets belong.

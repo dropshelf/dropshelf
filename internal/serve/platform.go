@@ -31,8 +31,10 @@ const (
 	// internal/deploy refuses in uploads.
 	PlatformPrefix = "/_dropshelf/"
 	// ScriptPath is the client module, served without a credential (design section 3.2).
-	ScriptPath    = PlatformPrefix + "dropshelf.js"
-	maxUserLookup = 100
+	ScriptPath = PlatformPrefix + "dropshelf.js"
+	// AccessRequestPath is where the no-access page's button posts (design 2026-12-06).
+	AccessRequestPath = PlatformPrefix + "access-request"
+	maxUserLookup     = 100
 )
 
 // PlatformConfig is what the drop host is told about the platform APIs. Platform itself also holds
@@ -198,6 +200,12 @@ var routeLabels = map[string]string{
 func RouteLabel(r *http.Request) string {
 	if r.URL.Path == ScriptPath {
 		return "platform.script" // answered before the mux, so it carries no pattern
+	}
+	if r.URL.Path == AccessRequestPath {
+		return "platform.access_request" // answered before the mux too
+	}
+	if strings.HasPrefix(r.URL.Path, FontsPrefix) {
+		return "platform.fonts" // and so are the fonts
 	}
 	if r.Pattern == "" {
 		return "drop"

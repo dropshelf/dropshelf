@@ -5,6 +5,7 @@ import (
 	"embed"
 	"html/template"
 	"net/http"
+	"strings"
 )
 
 //go:embed templates/*.html
@@ -14,17 +15,39 @@ var pages = template.Must(template.ParseFS(templateFS, "templates/*.html"))
 
 // NotFoundData feeds the branded 404 page. Every field is HTML-escaped by html/template.
 //
-// Owner is the display name shown on the restricted page, and it is only ever read there. It may be
-// empty, which is the page without a name on it: the drop host renders that rather than failing when
-// the owner's row cannot be read. It is a name and never an address or an id, which is the product
-// decision the restricted page was added under.
+// It carries nothing about a drop's owner, by decision (2026-12-06): the restricted page offers to
+// ask the owner without saying who that is, since who owns a drop is a fact about it that a visitor
+// without access has not been given.
 type NotFoundData struct {
 	Slug         string
 	Reason       string // unknown, restricted, expired, deleted, failed, unpublished, path
 	When         string
-	Owner        string
 	DashboardURL string
+	// CanAsk offers a restricted page's visitor the button that asks the owner for access, and Asked
+	// shows that their ask stands instead (design 2026-12-06). Asked wins over CanAsk.
+	CanAsk bool
+	Asked  bool
+	// Picture and HostRest are the restricted page's card (design 2026-12-06, no-access card): the
+	// drop's picture, drawn from its address alone, and the host after the name, so the card shows
+	// the address the visitor already has and nothing else about the drop.
+	Picture  template.HTML
+	HostRest string
 }
+
+// hostRest is the host the visitor asked for after the drop's name, lower case and with its port:
+// ".drop.example.com:8443" for "ASK.drop.example.com:8443". A version's own host ("v3--ask.…") gives
+// the same, so the card shows the drop's address and a version host's refusal stays the drop host's
+// page byte for byte. It is empty when the first label is neither, and the card shows the name alone.
+func hostRest(slug, host string) string {
+	label, rest, ok := strings.Cut(strings.ToLower(host), ".")
+	if !ok || (label != slug && !strings.HasSuffix(label, "--"+slug)) {
+		return ""
+	}
+	return "." + rest
+}
+
+// AskPath is where the button posts, from the one constant the route is matched on.
+func (NotFoundData) AskPath() string { return AccessRequestPath }
 
 // NameIsFree reports whether the address the visitor asked for is one they could take themselves,
 // which is what decides whether the page offers to deploy something there. Three of the reasons are

@@ -62,6 +62,10 @@ func (r *notifications) insert(ctx context.Context, n *store.Notification) error
 	_, err := r.q.ExecContext(ctx, `INSERT INTO notifications (id, user_id, kind, drop_id, comment_id, source_id, actor_id, count, excerpt, query_source_id, query_hash, query_name, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, 1, $8, $9, $10, $11, $12)`, n.ID, n.UserID, n.Kind, n.DropID, nullStr(n.CommentID), nullStr(n.SourceID), n.ActorID, n.Excerpt,
 		nullStr(n.QuerySourceID), nullStr(n.QueryHash), nullStr(n.QueryName), ms(n.CreatedAt))
+	if isUnique(err) {
+		// Only notifications_access_ask can fire here: the id is a fresh ULID.
+		return store.ErrConflict
+	}
 	return err
 }
 
@@ -148,5 +152,17 @@ func (r *notifications) DeleteReadBefore(ctx context.Context, before time.Time, 
 
 func (r *notifications) DeleteByDrop(ctx context.Context, dropID string) error {
 	_, err := r.q.ExecContext(ctx, `DELETE FROM notifications WHERE drop_id = $1`, dropID)
+	return err
+}
+
+func (r *notifications) LatestFrom(ctx context.Context, userID, kind, dropID, actorID string) (*store.Notification, error) {
+	return scanNotification(r.q.QueryRowContext(ctx, `SELECT `+notificationCols+` FROM notifications n
+		WHERE n.user_id = $1 AND n.kind = $2 AND n.drop_id = $3 AND n.actor_id = $4
+		ORDER BY n.created_at DESC, n.id DESC LIMIT 1`, userID, kind, dropID, actorID))
+}
+
+func (r *notifications) MarkReadFrom(ctx context.Context, kind, dropID, actorID string, at time.Time) error {
+	_, err := r.q.ExecContext(ctx, `UPDATE notifications SET read_at = $4
+		WHERE kind = $1 AND drop_id = $2 AND actor_id = $3 AND read_at IS NULL`, kind, dropID, actorID, ms(at))
 	return err
 }

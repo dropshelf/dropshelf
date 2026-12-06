@@ -17,13 +17,13 @@ import { TooltipProvider } from '../components/ui/Tooltip'
  * things share one entry, because the shared entry never survives long enough to be handed to the
  * second of them. The real app runs on the default five minutes.
  */
-export function renderApp(ui: ReactNode, opts: { route?: string; gcTime?: number } = {}) {
+export function renderApp(ui: ReactNode, opts: { route?: string; gcTime?: number; state?: unknown } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: opts.gcTime ?? 0 }, mutations: { retry: false } } })
   const Providers = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
       <TooltipProvider>
         <ToastProvider>
-          <MemoryRouter initialEntries={[opts.route ?? '/']}>{children}</MemoryRouter>
+          <MemoryRouter initialEntries={[opts.state === undefined ? (opts.route ?? '/') : { pathname: opts.route ?? '/', state: opts.state }]}>{children}</MemoryRouter>
         </ToastProvider>
       </TooltipProvider>
     </QueryClientProvider>

@@ -334,7 +334,7 @@ func TestPreviewDoesNotReachPastTheVisibilityCheck(t *testing.T) {
 
 	refused := f.get("GET", "priv", "/", nil)
 	require.Equal(t, 404, refused.Code)
-	require.Contains(t, refused.Body.String(), "This drop is not shared with you")
+	require.Contains(t, refused.Body.String(), "is not shared with you")
 
 	for _, version := range []int{old.Version, 9999} {
 		rr := f.onVersion("GET", "priv", version, "/", nil)

@@ -43,7 +43,7 @@ func TestVisibilityOnTheDropHost(t *testing.T) {
 	f.drops.Invalidate("secret")
 	rr = f.get("GET", "secret", "/", nil)
 	require.Equal(t, 404, rr.Code, "a private drop is refused to a member with no access")
-	require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+	require.Contains(t, rr.Body.String(), "is not shared with you")
 	require.NotContains(t, rr.Body.String(), "shh")
 
 	f.visitor = asUser{"U"}
@@ -71,7 +71,7 @@ func TestVisibilityOnTheDropHost(t *testing.T) {
 	f.drops.Invalidate("secret")
 	rr = f.get("GET", "secret", "/", nil)
 	require.Equal(t, 404, rr.Code, "private with a grant")
-	require.NotContains(t, rr.Body.String(), "This drop is not shared with you", "no ask-the-owner page for a private drop")
+	require.NotContains(t, rr.Body.String(), "is not shared with you", "no ask-the-owner page for a private drop")
 	require.NotContains(t, rr.Body.String(), "shh")
 	require.NoError(t, f.st.Grants().Remove(ctx, f.drop.ID, "v@example.com"))
 	require.NoError(t, f.st.Drops().SetVisibility(ctx, f.drop.ID, store.VisibilityRestricted, f.now))
@@ -181,7 +181,7 @@ func TestVisibilityHiddenIsTheSameAnswerAsAbsentForAnonymousVisitors(t *testing.
 	member := hidden.get("GET", "taken", "/", nil)
 	require.Equal(t, 404, member.Code)
 	require.NotEqual(t, anonymous, member.Body.String(), "a signed-in member is not told what a stranger is told")
-	require.Contains(t, member.Body.String(), "This drop is not shared with you")
+	require.Contains(t, member.Body.String(), "is not shared with you")
 	require.NotContains(t, member.Body.String(), "shh")
 }
 
@@ -206,7 +206,7 @@ func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
 
 	rr := f.get("GET", "warm", "/", nil)
 	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+	require.Contains(t, rr.Body.String(), "is not shared with you")
 	require.NotContains(t, rr.Body.String(), "shh", "the cached bytes are out of reach")
 	require.Empty(t, rr.Header().Get("ETag"))
 	require.Equal(t, gets, f.blob.gets.Load(), "and nothing was fetched")
@@ -215,7 +215,7 @@ func TestVisibilityIsDecidedBeforeAnythingIsRead(t *testing.T) {
 	rr = f.get("GET", "warm", "/missing", nil)
 	require.Equal(t, 404, rr.Code)
 	require.NotContains(t, rr.Body.String(), "custom 404", "the deploy's own page is out of reach too")
-	require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+	require.Contains(t, rr.Body.String(), "is not shared with you")
 
 	// A handler whose bucket answers nothing. A manifest read would be a 503, so the 404 is proof the
 	// check ran before it, and the owner's 503 on the same handler is what makes that a real ordering
@@ -245,7 +245,7 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 	}
 
 	t.Run("expired", func(t *testing.T) {
-		for _, c := range []struct{ visitor, want string }{{"V", "This drop is not shared with you"}, {"U", "This drop expired"}} {
+		for _, c := range []struct{ visitor, want string }{{"V", "is not shared with you"}, {"U", "This drop expired"}} {
 			f := private(t, c.visitor)
 			past := f.now.Add(-time.Minute)
 			require.NoError(t, f.st.Drops().SetRetention(ctx, f.drop.ID, f.drop.RetentionDays, &past, f.now))
@@ -260,7 +260,7 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 	})
 
 	t.Run("deleted", func(t *testing.T) {
-		for _, c := range []struct{ visitor, want string }{{"V", "This drop is not shared with you"}, {"U", "This drop was deleted"}} {
+		for _, c := range []struct{ visitor, want string }{{"V", "is not shared with you"}, {"U", "This drop was deleted"}} {
 			f := private(t, c.visitor)
 			require.NoError(t, f.st.Drops().SoftDelete(ctx, f.drop.ID, store.ReasonDeleted, f.now))
 			f.drops.Invalidate("hush")
@@ -278,7 +278,7 @@ func TestVisibilityIsDecidedBeforeTheLifecyclePages(t *testing.T) {
 			visitor string
 			status  int
 			want    string
-		}{{"V", 404, "This drop is not shared with you"}, {"U", 503, "Publishing"}} {
+		}{{"V", 404, "is not shared with you"}, {"U", 503, "Publishing"}} {
 			f := newFixture(t, asUser{c.visitor}, 5<<20)
 			drop := f.newDrop(t, "quiet", f.pendingDeploy("D-quiet"))
 			require.NoError(t, f.st.Drops().SetVisibility(ctx, drop.ID, store.VisibilityRestricted, f.now))
@@ -327,8 +327,9 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		})
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
-		require.Contains(t, rr.Body.String(), "This drop is not shared with you")
-		require.Contains(t, rr.Body.String(), "Ada Owner", "the re-read row names its owner too")
+		require.Contains(t, rr.Body.String(), "is not shared with you")
+		require.Contains(t, rr.Body.String(), ">Ask for access</button>")
+		require.NotContains(t, rr.Body.String(), "Ada", "the re-read row names no owner either")
 		require.NotContains(t, rr.Body.String(), "shh", "the content of a drop this visitor may not see")
 		require.Empty(t, rr.Header().Get("ETag"))
 
@@ -379,7 +380,7 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
 		require.NotContains(t, rr.Body.String(), "Publishing", "the holding page is not this visitor's answer")
-		require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+		require.Contains(t, rr.Body.String(), "is not shared with you")
 	})
 
 	t.Run("a first deploy that failed", func(t *testing.T) {
@@ -391,7 +392,7 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		rr := f.get("GET", "flip", "/", nil)
 		require.Equal(t, 404, rr.Code)
 		require.NotContains(t, rr.Body.String(), "Nothing was published here", "which is about a deploy, not about access")
-		require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+		require.Contains(t, rr.Body.String(), "is not shared with you")
 	})
 
 	t.Run("a drop deleted behind the change", func(t *testing.T) {
@@ -402,7 +403,7 @@ func TestVisibilityIsRecheckedOnTheReReadRow(t *testing.T) {
 		require.Equal(t, 404, rr.Code)
 		require.NotContains(t, rr.Body.String(), "This drop was deleted")
 		require.NotContains(t, rr.Body.String(), f.now.Format(time.RFC1123), "nor when")
-		require.Contains(t, rr.Body.String(), "This drop is not shared with you")
+		require.Contains(t, rr.Body.String(), "is not shared with you")
 	})
 
 	t.Run("a decision that could not be made", func(t *testing.T) {
@@ -438,10 +439,6 @@ func (f failOnServingRow) CanEdit(ctx context.Context, userID string, drop *stor
 	return f.inner.CanEdit(ctx, userID, drop)
 }
 
-func (f failOnServingRow) OwnerName(ctx context.Context, drop *store.Drop) (string, error) {
-	return f.inner.OwnerName(ctx, drop)
-}
-
 // erroringAccess is an access reader whose store did not answer. It is the one failure the decision
 // has, and it must not become a decision.
 type erroringAccess struct{ err error }
@@ -452,10 +449,6 @@ func (e erroringAccess) CanView(context.Context, string, *store.Drop) (bool, err
 }
 func (e erroringAccess) CanEdit(context.Context, string, *store.Drop) (bool, error) {
 	return true, e.err
-}
-func (e erroringAccess) OwnerName(context.Context, *store.Drop) (string, error) {
-	// A name beside the error, which is what a caller that reads the string first would put on a page.
-	return "leaked owner", e.err
 }
 
 // TestVisibilityErrorNeverServesTheDrop: a decision that could not be made is a 503, like every other
@@ -687,31 +680,13 @@ func (nilUsers) Get(context.Context, string) (*store.User, error) { return nil, 
 // ownerNameFails answers as the real reader does about who may view a drop, and fails on the owner's
 // row. It hands back a name beside the error, which is what a caller that read the string first would
 // put on the page.
-type ownerNameFails struct {
-	inner Access
-	err   error
-}
-
-func (o ownerNameFails) CanView(ctx context.Context, userID string, drop *store.Drop) (bool, error) {
-	return o.inner.CanView(ctx, userID, drop)
-}
-
-func (o ownerNameFails) CanEdit(ctx context.Context, userID string, drop *store.Drop) (bool, error) {
-	return o.inner.CanEdit(ctx, userID, drop)
-}
-
-func (o ownerNameFails) OwnerName(context.Context, *store.Drop) (string, error) {
-	return "Ada Owner", o.err
-}
-
-// TestRestrictedPageNamesTheOwner is the page a signed-in visitor with no access is given. It says
-// the drop exists, that they may not open it, and who to ask, by name.
-//
-// The name is the whole of what the owner's row contributes. The address on that same row is a fact
-// about a person rather than about the drop, and the id is of no use to a reader, so both are proven
-// absent rather than left to the template's shape. The owner here is nobody else in this fixture, so
-// asking whether their id is on the page is a real question.
-func TestRestrictedPageNamesTheOwner(t *testing.T) {
+// TestRestrictedPageNeverNamesTheOwner is the page a signed-in visitor with no access is given. It
+// says the drop exists and that they may not open it, and offers to ask its owner without saying who
+// that is (2026-12-06): who owns a drop is a fact about it that the visitor has not been given. The
+// owner's name, address and id are all proven absent rather than left to the template's shape. The
+// owner here is nobody else in this fixture, so asking whether their id is on the page is a real
+// question.
+func TestRestrictedPageNeverNamesTheOwner(t *testing.T) {
 	ctx := context.Background()
 	f := newFixture(t, asUser{"V"}, 5<<20)
 	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
@@ -723,9 +698,9 @@ func TestRestrictedPageNamesTheOwner(t *testing.T) {
 	rr := f.get("GET", "own", "/", nil)
 	require.Equal(t, 404, rr.Code)
 	body := rr.Body.String()
-	require.Contains(t, body, "This drop is not shared with you")
-	require.Contains(t, body, "exists", "the visitor is told the name is taken")
-	require.Contains(t, body, "Ada Owner", "and who to ask for access")
+	require.Contains(t, body, "<code>own</code> is not shared with you", "the visitor is told the name is taken")
+	require.Contains(t, body, ">Ask for access</button>", "and offered the ask")
+	require.NotContains(t, body, "Ada", "the owner's name is never put on this page")
 	require.NotContains(t, body, "ada@example.invalid", "the owner's address is never put on this page")
 	require.NotContains(t, body, "OWNER-7Q3K", "nor their id")
 	requirePageHeaders(t, rr)
@@ -750,8 +725,8 @@ func TestRestrictedPageIsTheSameFromBothRefusals(t *testing.T) {
 
 	reread := f.get("GET", "both", "/", nil)
 	require.Equal(t, 404, reread.Code, "the re-read row refuses, rather than the holding page being written")
-	require.Contains(t, reread.Body.String(), "This drop is not shared with you")
-	require.Contains(t, reread.Body.String(), "Ada Owner")
+	require.Contains(t, reread.Body.String(), "<code>both</code> is not shared with you")
+	require.Contains(t, reread.Body.String(), ">Ask for access</button>")
 	require.NotContains(t, reread.Body.String(), "u@example.com", "no address, on either refusal")
 	require.NotContains(t, reread.Body.String(), "Publishing")
 
@@ -759,40 +734,6 @@ func TestRestrictedPageIsTheSameFromBothRefusals(t *testing.T) {
 	require.Equal(t, reread.Code, cached.Code)
 	require.Equal(t, reread.Header(), cached.Header())
 	require.Equal(t, reread.Body.String(), cached.Body.String(), "one page, whichever row decided")
-}
-
-// TestRestrictedPageStandsWithoutTheOwnersName: the owner's name is what this page offers, and never
-// what it depends on. A store that cannot answer for the owner's row costs the visitor the name and
-// nothing else, and the failure is logged where an operator will see it rather than being swallowed.
-func TestRestrictedPageStandsWithoutTheOwnersName(t *testing.T) {
-	ctx := context.Background()
-	f := newFixture(t, asUser{"V"}, 5<<20)
-	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "V", Email: "v@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
-	f.publish(t, "noname", map[string]string{"index.html": "shh"})
-	require.NoError(t, f.st.Drops().SetVisibility(ctx, f.drop.ID, store.VisibilityRestricted, f.now))
-	f.drops.Invalidate("noname")
-
-	logged := f.captureLog(slog.LevelError)
-	f.h.access = ownerNameFails{inner: f.access, err: errors.New("sqlite: database is locked")}
-	rr := f.get("GET", "noname", "/", nil)
-	require.Equal(t, 404, rr.Code, "the request is answered, not failed")
-	require.Contains(t, rr.Body.String(), "This drop is not shared with you")
-	require.Contains(t, rr.Body.String(), "Ask its owner for access.")
-	require.NotContains(t, rr.Body.String(), "Ada Owner", "a name handed back beside an error is not used")
-	require.NotContains(t, rr.Body.String(), "shh")
-	require.Contains(t, logged.String(), "drop owner could not be read")
-	require.Contains(t, logged.String(), "database is locked")
-
-	// And an owner whose row holds no name at all, which is not a failure and is not logged as one.
-	f.h.access = f.access
-	quiet := f.captureLog(slog.LevelError)
-	require.NoError(t, f.st.Users().Create(ctx, &store.User{ID: "NN", Email: "nn@example.com", CreatedAt: f.now, LastLoginAt: f.now}))
-	require.NoError(t, f.st.Drops().Create(ctx, &store.Drop{Type: store.TypeSite, ID: "S-nn", Slug: "nn", OwnerID: "NN",
-		Visibility: store.VisibilityRestricted, CreatedAt: f.now, UpdatedAt: f.now}))
-	rr = f.get("GET", "nn", "/", nil)
-	require.Equal(t, 404, rr.Code)
-	require.Contains(t, rr.Body.String(), "Ask its owner for access.")
-	require.NotContains(t, quiet.String(), "drop owner could not be read")
 }
 
 // TestRestrictedPageIsNeverGivenToAnAnonymousVisitor is the rule the page was added under, as a rule

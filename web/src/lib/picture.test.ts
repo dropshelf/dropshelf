@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'vitest'
+// The fixture internal/picture's Go test reads too; Vite parses it when this test runs.
+import fixtures from './picture.fixtures.json'
 import { basePalette, mixHex, pictureOf, SOFT } from './picture'
 
 // The design system's ramps and the dark theme's tints and card surfaces: the only colours a
@@ -80,5 +82,43 @@ describe('mixHex', () => {
     expect(mixHex('#000000', '#FFFFFF', 0)).toBe('#000000')
     expect(mixHex('#000000', '#FFFFFF', 1)).toBe('#FFFFFF')
     expect(mixHex('#000000', '#FFFFFF', 0.5)).toBe('#808080')
+  })
+})
+
+// The drop host draws the same picture in Go (internal/picture). This file, written from the code
+// above, is what both suites check, so the two never draw a drop differently. Rewrite it with
+// WRITE_PICTURE_FIXTURES=1 after a change to the drawing.
+const fixtureSlugs = [...slugs, 'a', '0', '9999', 'ask-me', 'design-review', 'a-b-c-d-e-f-g', 'x'.repeat(30) + '-' + 'y9'.repeat(16)]
+
+function fixtureOf(slug: string) {
+  const p = pictureOf(slug)
+  return {
+    slug,
+    variant: p.variant,
+    light: p.light,
+    dark: p.dark,
+    shapes: p.shapes.map((s) => ({
+      el: s.el,
+      attrs: Object.entries(s.attrs).map(([k, v]) => [k, String(v)]),
+      paint: s.paint,
+      opacity: s.opacity ?? null,
+      drift: [s.drift.dx.toFixed(1), s.drift.dy.toFixed(1), s.drift.rot.toFixed(1)],
+    })),
+  }
+}
+
+describe('the shared fixture', () => {
+  test('the shared fixture is what pictureOf draws', async () => {
+    const want = fixtureSlugs.map(fixtureOf)
+    // WRITE_PICTURE_FIXTURES=1 npx vitest run src/lib/picture.test.ts, from web/, writes the file
+    // first. The dashboard is type-checked without Node's types, release image included, so process
+    // and node:fs are reached here without them.
+    const node = (globalThis as unknown as { process?: { env: Record<string, string | undefined>; cwd(): string } }).process
+    if (node?.env.WRITE_PICTURE_FIXTURES === '1') {
+      const fs: { writeFileSync(path: string, data: string): void } = await import(/* @vite-ignore */ ['node', 'fs'].join(':'))
+      fs.writeFileSync(`${node.cwd()}/src/lib/picture.fixtures.json`, `[\n${want.map((w) => JSON.stringify(w)).join(',\n')}\n]\n`)
+      return
+    }
+    expect(fixtures).toEqual(want)
   })
 })

@@ -750,7 +750,7 @@ type TokenOauth struct {
 
 type Notification struct {
 	Actor Owner `json:"actor"`
-	// The thread's top-level comment, which is what to open; empty on a query line.
+	// The thread's top-level comment, which is what to open; empty on a query line and on an access line.
 	CommentID string `json:"commentId"`
 	// How many events this line stands for: repeats from one person on one drop within ten minutes are one line.
 	Count int `json:"count"`
@@ -761,7 +761,7 @@ type Notification struct {
 	Excerpt string `json:"excerpt"`
 	// ULID.
 	ID string `json:"id"`
-	// One of comment, change_request, reply, resolved, reopened, mention, query_decided, query_blocked; a client shows a kind it does not know by its drop.
+	// One of comment, change_request, reply, resolved, reopened, mention, query_decided, query_blocked, access_request, access_added; a client shows a kind it does not know by its drop. access_request is the actor asking the reader, the drop's owner, for access to it; access_added is the actor adding the reader to the drop.
 	Kind string `json:"kind"`
 	// On a query kind, which starts with query_: query_decided (an admin approved or denied one; excerpt says which, with the reason), query_blocked (a grant change stopped one; excerpt is the source), and any other query kind the instance names.
 	Query *NotificationQuery `json:"query,omitempty"`

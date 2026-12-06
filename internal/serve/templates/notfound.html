@@ -5,17 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if eq .Reason "path"}}Not found{{else if eq .Reason "restricted"}}Access restricted{{else}}No drop here{{end}}</title>
 <style>
+{{template "fontfaces"}}
   /* A page the server answers on a drop's own address, in the v2 design system's look (design/
-     design-system.html, Empty states): an icon-less centred message on the surface, light and dark. */
-  :root { color-scheme: light dark; --surface: #FFFFFF; --text: #0B1220; --muted: #5A6476; --sunken: #F4F5F7; --accent-text: #0F766E; --focus: #0D9488; }
-  @media (prefers-color-scheme: dark) { :root { --surface: #10151E; --text: #ECEFF4; --muted: #9AA3B3; --sunken: #0C1119; --accent-text: #5EEAD4; --focus: #5EEAD4; } }
-  body { font: 14px/22px "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--surface); color: var(--text); -webkit-font-smoothing: antialiased; }
-  main { max-width: 32rem; padding: 2rem; text-align: center; }
+     design-system.html; the restricted page is its No-access page section): a centred message on
+     the surface, light and dark, in the system's own faces (fonts.go). */
+  :root { color-scheme: light dark; --surface: #FFFFFF; --text: #0B1220; --muted: #5A6476; --sunken: #F4F5F7; --accent-text: #0F766E; --focus: #0D9488; --accent: #0F766E; --accent-hover: #115E59; --accent-fg: #FFFFFF; --line: rgba(11,18,32,.08); }
+  @media (prefers-color-scheme: dark) { :root { --surface: #10151E; --text: #ECEFF4; --muted: #9AA3B3; --sunken: #0C1119; --accent-text: #5EEAD4; --focus: #5EEAD4; --accent: #2DD4BF; --accent-hover: #5EEAD4; --accent-fg: #042420; --line: rgba(255,255,255,.07); } }
+  body { font: 14px/22px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; background: var(--surface); color: var(--text); -webkit-font-smoothing: antialiased; }
+  main { width: 100%; max-width: 32rem; box-sizing: border-box; padding: 2rem; text-align: center; }
   h1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
   p { margin: 4px 0; color: var(--muted); }
   code { font: 500 12.5px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; background: var(--sunken); color: var(--text); padding: 1px 6px; border-radius: 6px; }
   a { color: var(--accent-text); font-weight: 500; text-underline-offset: 3px; }
   a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+  h1 code { font-size: .9em; }
+  .ask { margin-top: 20px; }
+  /* The design system's primary button (x-btn primary, md), drawn with this page's own variables. */
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 32px; max-width: 100%; padding: 6px 12px; overflow-wrap: anywhere; text-align: center; border: 0; border-radius: 8px; font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer; background: var(--accent); color: var(--accent-fg); box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1px 2px rgba(11,18,32,.06); transition: background-color 120ms; }
+  .btn:hover { background: var(--accent-hover); }
+  .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .btn:disabled { background: var(--sunken); color: var(--muted); box-shadow: none; cursor: default; }
+  .btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+  .note { margin-top: 10px; font-size: 12px; line-height: 16px; }
+  /* The restricted page's card: the dashboard's drop card cut down to its picture and its address
+     (design-system.html, Drop card; Drop pictures), with the card's ring and e1 shadow. */
+  .card { width: 320px; max-width: 100%; margin: 0 auto 24px; border-radius: 12px; overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(11,18,32,.06); text-align: left; }
+  .pic { --gp0: var(--gl0); --gp1: var(--gl1); --gp2: var(--gl2); --gp3: var(--gl3); --gp4: var(--gl4); --gp5: var(--gl5); position: relative; aspect-ratio: 16 / 10; overflow: hidden; background: var(--sunken); }
+  .pic::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 -1px 0 var(--line); pointer-events: none; }
+  .pic svg { display: block; width: 100%; height: 100%; }
+  .addr-row { padding: 12px 12px 10px; line-height: 18px; }
+  .addr { display: block; font: 12.5px/18px "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace; color: var(--muted); overflow-wrap: anywhere; }
+  .addr b { font-weight: 500; color: var(--text); }
+  /* After the light rules, which they replace: the two are equally specific, so the later one wins. */
+  @media (prefers-color-scheme: dark) {
+    .pic { --gp0: var(--gd0); --gp1: var(--gd1); --gp2: var(--gd2); --gp3: var(--gd3); --gp4: var(--gd4); --gp5: var(--gd5); }
+    .card { box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(0,0,0,.3); }
+    .btn { box-shadow: inset 0 1px 0 rgba(255,255,255,.12), 0 1px 2px rgba(0,0,0,.3); }
+  }
+  @media (prefers-reduced-motion: reduce) { .btn { transition: none; } }
 </style>
 </head>
 <body>
@@ -26,11 +53,18 @@
 {{else if eq .Reason "restricted"}}
   {{/* The one page that says a name is taken to someone who may not open it, and it is given to a
        signed-in visitor only: a visitor with no account gets the unknown-drop page below instead.
-       The owner is named so the reader knows who to ask, by name alone, and the page stands without
-       one when the owner's row could not be read. */}}
-  <h1>This drop is not shared with you</h1>
-  <p>The drop <code>{{.Slug}}</code> exists, but your account does not have access to it.</p>
-  {{if .Owner}}<p>Ask {{.Owner}}, who owns it, for access.</p>{{else}}<p>Ask its owner for access.</p>{{end}}
+       The heading names the drop by the address the visitor already has, never its display name.
+       The button asks the owner without naming them (2026-12-06): who owns the drop is not the
+       visitor's to learn here. The form posts to the drop's own address, with no script, and the
+       answer comes back to this page in its asked state. */}}
+  <div class="card">{{.Picture}}<div class="addr-row"><span class="addr"><b>{{.Slug}}</b>{{.HostRest}}</span></div></div>
+  <h1><code>{{.Slug}}</code> is not shared with you</h1>
+  {{if .Asked}}
+  <div class="ask"><button class="btn" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>Asked</button>
+  <p class="note">You will get a notification when you are added.</p></div>
+  {{else if .CanAsk}}
+  <form class="ask" method="post" action="{{.AskPath}}"><button class="btn" type="submit">Ask for access</button></form>
+  {{end}}
 {{else if eq .Reason "expired"}}
   <h1>This drop expired</h1>
   {{/* Not "has been removed": expiry ends the serving, and the objects go on the reaper's next

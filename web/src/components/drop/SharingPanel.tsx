@@ -1,5 +1,6 @@
 import { Building2, Lock, Users } from 'lucide-react'
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { useLocation } from 'react-router'
 import { detailOf } from '../../api/client'
 import { useAddPerson, useInstance, usePeople, useRemovePerson, useUpdateDrop } from '../../api/queries'
 import type { Drop, Role, User, Visibility } from '../../api/types'
@@ -33,6 +34,11 @@ const vis: Record<Visibility, { word: string; icon: ReactNode; note: string }> =
  * it: Can view on a restricted drop, Can edit on an organization one, which every member can view
  * already. Share turns on once every entry is an address.
  *
+ * The bell hands over the person who asked for access as addPerson in the route's state. Once the
+ * list of people is in, they are a chip with Can view on a restricted drop, unless they are the
+ * owner or have access already. An organization drop takes no chip, since every member can view it.
+ * The owner still presses Share: nothing is added by itself.
+ *
  * It is the owner's and admins' alone, so Settings renders it only for them. The address is sent as
  * it was typed: folding it to lower case is the server's decision.
  */
@@ -62,6 +68,21 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
   const listed = [drop.owner.email, ...(people.data?.items ?? []).map((p) => p.email)]
   const has = new Set(listed.map((e) => e.toLowerCase()))
 
+  const location = useLocation()
+  const handed = (location.state as { addPerson?: { email?: string } } | null)?.addPerson?.email ?? ''
+  // Taken once per navigation, while rendering, once the list is in (react.dev, adjusting state on
+  // a change). It joins any chips already typed, and the role starts at Can view again. With no list
+  // there is no chip: the person may have Can edit already, and Share would send Can view over it.
+  // The route is left as it is, since a new entry would make the viewer move focus again.
+  const [took, setTook] = useState('')
+  if (handed && took !== location.key && people.data) {
+    setTook(location.key)
+    if (drop.visibility === 'restricted' && !has.has(handed.toLowerCase())) {
+      setEmails((now) => (now.some((e) => e.toLowerCase() === handed.toLowerCase()) ? now : [...now, handed]))
+      setRole(null)
+    }
+  }
+
   async function invite(e: FormEvent) {
     e.preventDefault()
     if (!tokens.length || bad.length) return
@@ -70,7 +91,9 @@ export default function SharingPanel({ drop, me }: { drop: Drop; me: User }) {
     try {
       for (const t of tokens) {
         if (has.has(t.toLowerCase())) continue
-        await add.mutateAsync({ email: t, role: roleNow })
+        // Can view by default goes without a role: the server makes a new person a viewer and keeps
+        // the role of one already added, whom a stale list did not show.
+        await add.mutateAsync(role === null && roleNow === 'viewer' ? { email: t } : { email: t, role: roleNow })
         added.push(t)
       }
       setEmails([])

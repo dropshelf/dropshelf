@@ -22,7 +22,7 @@ func TestNotFoundEscapes(t *testing.T) {
 func TestNotFoundReasons(t *testing.T) {
 	for reason, want := range map[string]string{
 		"unknown":    "No drop at this address",
-		"restricted": "This drop is not shared with you",
+		"restricted": "<code>x</code> is not shared with you",
 		"expired":    "expired",
 		"deleted":    "deleted",
 		"failed":     "failed",
@@ -34,21 +34,46 @@ func TestNotFoundReasons(t *testing.T) {
 	}
 }
 
-// TestRestrictedPageEscapesTheOwnerAndNamesNoOne pins the two things the restricted page owes: an
-// owner's name goes through the template's escaping like every other field, and a page with no name
-// to show still tells the visitor what to do rather than trailing off.
-func TestRestrictedPageEscapesTheOwnerAndNamesNoOne(t *testing.T) {
+// restricted renders the restricted page for d and answers its body.
+func restricted(t *testing.T, d NotFoundData) string {
+	t.Helper()
+	d.Reason = "restricted"
 	rr := httptest.NewRecorder()
-	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted", Owner: "<script>alert(1)</script>"})
-	require.NotContains(t, rr.Body.String(), "<script>alert(1)</script>")
-	require.Contains(t, rr.Body.String(), "&lt;script&gt;")
+	RenderNotFound(rr, 404, d)
+	require.Equal(t, 404, rr.Code)
+	return rr.Body.String()
+}
 
-	rr = httptest.NewRecorder()
-	RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: "restricted"})
-	body := rr.Body.String()
-	require.Contains(t, body, "This drop is not shared with you")
-	require.Contains(t, body, "Ask its owner for access.")
-	require.NotContains(t, body, "Ask , ", "no gap where a name would have been")
+// The page names the drop by its address, offers one button that asks its owner without naming them,
+// and carries nothing else (design 2026-12-06, decided again that day: no owner on the page).
+func TestRestrictedPageOffersToAsk(t *testing.T) {
+	body := restricted(t, NotFoundData{Slug: "design-review", CanAsk: true})
+	require.Contains(t, body, "<code>design-review</code> is not shared with you")
+	require.Contains(t, body, `method="post"`)
+	require.Contains(t, body, `action="/_dropshelf/access-request"`)
+	require.Contains(t, body, `<button class="btn" type="submit">Ask for access</button>`)
+	require.Contains(t, body, "<title>Access restricted</title>")
+	require.NotContains(t, body, "exists, but")
+	require.NotContains(t, body, "Asked")
+}
+
+// Once asked, the button is a disabled tick and a line says what comes next. There is no form to
+// send again.
+func TestRestrictedPageShowsAsked(t *testing.T) {
+	body := restricted(t, NotFoundData{Slug: "x", CanAsk: true, Asked: true})
+	require.Contains(t, body, "Asked")
+	require.Contains(t, body, `type="button" disabled>`)
+	require.Contains(t, body, "You will get a notification when you are added.")
+	require.NotContains(t, body, "<form")
+	require.NotContains(t, body, "Ask for access")
+}
+
+// A visitor who may not ask, or a drop past asking for, gets the heading alone.
+func TestRestrictedPageWithNothingToOffer(t *testing.T) {
+	body := restricted(t, NotFoundData{Slug: "x"})
+	require.Contains(t, body, "<code>x</code> is not shared with you")
+	require.NotContains(t, body, "<form")
+	require.NotContains(t, body, "<button")
 }
 
 // The expired page told the visitor the drop "has been removed", which the server has not
@@ -144,7 +169,7 @@ func TestNotFoundOffersTheDeployLinkOnlyWhenTheNameIsFree(t *testing.T) {
 	}
 	for _, reason := range taken {
 		rr := httptest.NewRecorder()
-		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", Owner: "Ada", DashboardURL: "https://drop.example.com"})
+		RenderNotFound(rr, 404, NotFoundData{Slug: "x", Reason: reason, When: "a date", DashboardURL: "https://drop.example.com"})
 		body := rr.Body.String()
 		require.NotContains(t, body, "Publish something here", reason)
 		require.NotContains(t, body, "https://drop.example.com", reason)

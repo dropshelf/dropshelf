@@ -14,25 +14,17 @@ import (
 // Access is what the drop host asks about a visitor and a drop. The visitor principal on this host
 // carries a user id and nothing else, so both decisions need the user row for the admin flag, which
 // is why this is an interface over the store rather than a call into internal/access directly.
-//
-// OwnerName is on the same interface for the same reason: it is another question about a user row,
-// and the one page that asks it is written by this host. It answers the owner's display name, which
-// may be empty when the row holds none or when nobody owns the drop, and an error only when the
-// store did not answer. It is deliberately the name alone: the page it feeds must carry no address
-// and no id.
 type Access interface {
 	CanView(ctx context.Context, userID string, drop *store.Drop) (bool, error)
 	CanEdit(ctx context.Context, userID string, drop *store.Drop) (bool, error)
-	OwnerName(ctx context.Context, drop *store.Drop) (string, error)
 }
 
-// userEntry is what a drop host takes from a user row: the admin flag both decisions turn on, the
-// display name the restricted page shows, and the credential state every visitor cookie is checked
-// against. Nothing else is read off the row, and the address in particular is not, so there is no
-// path from here to it for a page to reach.
+// userEntry is what a drop host takes from a user row: the admin flag both decisions turn on and the
+// credential state every visitor cookie is checked against. Nothing else is read off the row, the
+// name and the address in particular are not, so there is no path from here to either for a page to
+// reach.
 type userEntry struct {
 	admin      bool
-	name       string
 	missing    bool
 	disabled   bool
 	validAfter *time.Time
@@ -76,7 +68,7 @@ func entryOf(u *store.User, err error) (userEntry, error) {
 	case err != nil:
 		return userEntry{}, err
 	}
-	return userEntry{admin: u.IsAdmin, name: u.Name, disabled: u.DisabledAt != nil, validAfter: u.SessionsValidAfter}, nil
+	return userEntry{admin: u.IsAdmin, disabled: u.DisabledAt != nil, validAfter: u.SessionsValidAfter}, nil
 }
 
 // principal is the visitor as internal/access wants it: the id and the admin flag. A user row that
@@ -133,21 +125,6 @@ func (a *StoreAccess) Invalidate(userID string) {
 
 func (e userEntry) state() UserState {
 	return UserState{Missing: e.missing, Disabled: e.disabled, SessionsValidAfter: e.validAfter}
-}
-
-// OwnerName answers the display name of the drop's owner, for the page a signed-in visitor who may
-// not view the drop is given. A drop with no owner is answered without a store read, the same guard
-// the two decisions carry, and an owner whose row is gone has no name rather than being a failure:
-// the page says who to ask when it can, and stands on its own when it cannot.
-func (a *StoreAccess) OwnerName(ctx context.Context, drop *store.Drop) (string, error) {
-	if drop.OwnerID == "" {
-		return "", nil
-	}
-	e, err := a.user(ctx, drop.OwnerID)
-	if err != nil {
-		return "", err
-	}
-	return e.name, nil
 }
 
 func (a *StoreAccess) CanView(ctx context.Context, userID string, drop *store.Drop) (bool, error) {

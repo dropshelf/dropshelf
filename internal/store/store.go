@@ -984,11 +984,16 @@ const (
 	// 8.6). A query kind starts with query_; its rows carry the query fields and no comment.
 	NotifyQueryDecided = "query_decided"
 	NotifyQueryBlocked = "query_blocked"
+	// A member asked a drop's owner for access, and someone added a member to a drop (design
+	// 2026-12-06). An access kind starts with access_; its rows carry no comment and no query.
+	NotifyAccessRequest = "access_request"
+	NotifyAccessAdded   = "access_added"
 )
 
-// Notification tells one member that something happened to a comment: a new comment on a drop they
-// own or edit, a reply in a thread they wrote in, or their comment resolved or reopened. Count is how
-// many events the row stands for, since repeats from one actor are grouped into one unread row.
+// Notification tells one member that something happened: to a comment (a new comment on a drop they
+// own or edit, a reply in a thread they wrote in, or their comment resolved or reopened), to a query,
+// or to access to a drop. Count is how many events the row stands for, since repeats from one actor
+// are grouped into one unread row.
 type Notification struct {
 	ID        string
 	UserID    string
@@ -1002,7 +1007,7 @@ type Notification struct {
 	Count    int
 	Excerpt  string
 	// QuerySourceID, QueryHash and QueryName name the query of a query kind, and are empty on comment
-	// kinds; CommentID is empty on query kinds.
+	// and access kinds; CommentID and SourceID are empty on query and access kinds.
 	QuerySourceID string
 	QueryHash     string
 	QueryName     string
@@ -1023,6 +1028,9 @@ type NotificationRepo interface {
 	// comment_id, source_id and excerpt from n, and inserts n with count 1 when there is none. The
 	// count goes up by one, except for resolved and reopened lines whose row already names the same
 	// comment, so a comment resolved again is not counted twice.
+	//
+	// It answers ErrConflict for a second unread access_request from the same actor to the same user
+	// on the same drop, which the table holds to one.
 	Notify(ctx context.Context, n *Notification, groupWithin time.Duration) error
 	// List pages userID's notifications newest first, on live drops only, with opts.VisibleTo applied
 	// the way the drop listings apply it. It reads Limit, Cursor and VisibleTo only.
@@ -1036,6 +1044,12 @@ type NotificationRepo interface {
 	// DeleteReadBefore removes up to limit rows read before before, and counts them.
 	DeleteReadBefore(ctx context.Context, before time.Time, limit int) (int, error)
 	DeleteByDrop(ctx context.Context, dropID string) error
+	// LatestFrom answers userID's newest row of kind on dropID from actorID, read or not, or
+	// ErrNotFound. It is how a repeat is told apart from a new event when grouping is not wanted.
+	LatestFrom(ctx context.Context, userID, kind, dropID, actorID string) (*Notification, error)
+	// MarkReadFrom marks every unread row of kind on dropID from actorID read at at, whoever it was
+	// written to, for an event that answers them all.
+	MarkReadFrom(ctx context.Context, kind, dropID, actorID string, at time.Time) error
 }
 
 // Store is the root. Tx runs fn against a transaction-scoped Store; returning an error rolls back.

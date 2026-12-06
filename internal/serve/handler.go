@@ -18,6 +18,7 @@ import (
 	"github.com/dropshelf/dropshelf/internal/deploy"
 	"github.com/dropshelf/dropshelf/internal/diskcache"
 	"github.com/dropshelf/dropshelf/internal/obs"
+	"github.com/dropshelf/dropshelf/internal/picture"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -157,6 +158,10 @@ type Handler struct {
 	log       *slog.Logger
 	// platform serves the routes under PlatformPrefix; nil serves none of them but the script's 404.
 	platform *Platform
+	// asks makes the no-access page's ask for access; nil offers none (SetAsks). scheme is the drop
+	// hosts' own, which a post from a drop's page names in its Origin.
+	asks   Asks
+	scheme string
 
 	// fresh memoises the uncached drop rows the stream checks read, for freshTTL, so a tick's worth
 	// of streams of one drop share one read.
@@ -171,6 +176,12 @@ type Handler struct {
 // a startup failure the caller has to report.
 func New(cfg Config, drops *SlugCache, manifests *ManifestCache, rows DropReader, access Access, cache *diskcache.Cache, b blob.Store, visitor VisitorAuth, now func() time.Time, m *obs.Metrics, log *slog.Logger, plat *Platform) *Handler {
 	h := &Handler{cfg: cfg, framing: frameAncestors(cfg.DashboardURL), drops: drops, manifests: manifests, rows: rows, access: access, cache: cache, blob: b, visitor: visitor, now: now, metrics: m, log: quietCancel(log), platform: plat, freshTTL: time.Second}
+	h.scheme = "https"
+	if plat != nil {
+		h.scheme = plat.scheme
+	} else if u, err := url.Parse(cfg.DashboardURL); err == nil && u.Scheme != "" {
+		h.scheme = u.Scheme
+	}
 	if plat != nil {
 		plat.Blob = b
 		// Files obey the threshold site objects do: a large one streams from the bucket every time.
@@ -214,6 +225,12 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// viewer's pins do not depend on them (design 2026-10-24 section 6.1).
 	if r.URL.Path == PinsPath {
 		h.servePinsScript(w, r)
+		return
+	}
+	// The fonts the drop host's own pages are drawn in: no credential either, since the sign-in page
+	// asks for them too.
+	if strings.HasPrefix(r.URL.Path, FontsPrefix) {
+		h.serveFont(w, r)
 		return
 	}
 	platformPath := strings.HasPrefix(r.URL.Path, PlatformPrefix)
@@ -304,13 +321,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.unavailableFor(w, r, platformPath)
 		return
 	}
+	if r.URL.Path == AccessRequestPath && h.answerAsk(w, r, p, drop, visible, now) {
+		return
+	}
 	if !visible {
 		if platformPath {
 			// The static branch's answer as a problem: a private name is not confirmed to exist.
 			WriteProblem(w, r, http.StatusNotFound, "Not found", "")
 			return
 		}
-		h.refuseView(r.Context(), w, slug, p.UserID, drop)
+		h.refuseView(r, w, slug, p, drop)
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, PlatformPrefix) {
@@ -348,7 +368,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			// observations of its own and answers, or hands back the row it read when that row is further
 			// along than the cached one. What comes back has a deploy serving and is neither deleted nor
 			// expired, which is why the steps below can read it the way they read any other live row.
-			drop = h.nothingServing(w, r, slug, drop.ID, p.UserID, now)
+			drop = h.nothingServing(w, r, slug, drop.ID, p, now)
 			if drop == nil {
 				return
 			}
@@ -479,29 +499,36 @@ func (h *Handler) notFoundPage(w http.ResponseWriter, d NotFoundData) {
 // can still arrive here is an authenticator that admits a principal with no id, which internal/access
 // calls nobody, and nobody must not be able to learn from this page that a name is taken.
 //
-// A signed-in visitor is told that the drop exists, that they may not open it, and who owns it. That
-// is not a leak of anything they could not already establish: every API route sits behind
-// auth.Require, the availability check included, so a member can already learn from the dashboard
-// that a private drop's name is taken (design 2026-09-14, 5.1 and D22). What it buys is the way out
-// of the dead end, a name to ask. The owner's name alone goes on the page: an address is a fact
-// about a person rather than about the drop, and an id is of no use to a reader.
+// A signed-in visitor is told that the drop exists and that they may not open it. That is not a leak
+// of anything they could not already establish: every API route sits behind auth.Require, the
+// availability check included, so a member can already learn from the dashboard that a private
+// drop's name is taken (design 2026-09-14, 5.1 and D22). Who owns it they are not told (2026-12-06):
+// that is a fact about the drop, and the ask reaches the owner without the visitor knowing who that
+// is. The page shows the drop's picture and its address, both drawn from the address alone.
 //
-// A store that cannot answer for the owner is not allowed to cost the visitor their answer. The page
-// is rendered without a name, which still says the drop exists and is restricted, and the failure is
-// logged where an operator will see it.
-func (h *Handler) refuseView(ctx context.Context, w http.ResponseWriter, slug, userID string, drop *store.Drop) {
+// The page offers the ask to whoever mayAsk lets ask, and shows it as made while their ask stands. A
+// store that cannot say whether it stands is not allowed to cost the visitor the page either: the
+// button is offered, and asking again is harmless.
+func (h *Handler) refuseView(r *http.Request, w http.ResponseWriter, slug string, p *auth.Principal, drop *store.Drop) {
+	ctx := r.Context()
+	userID := p.UserID
 	// A private drop is answered as unknown to everyone it refuses: there is no owner to ask, since
 	// asking cannot help while it is private (design 2026-10-18 section 4).
 	if userID == "" || drop.Visibility == store.VisibilityPrivate {
 		h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "unknown", DashboardURL: h.cfg.DashboardURL})
 		return
 	}
-	owner, err := h.access.OwnerName(ctx, drop)
-	if err != nil {
-		h.log.Error("drop owner could not be read", "slug", slug, "drop", drop.ID, "error", err)
-		owner = ""
+	d := NotFoundData{Slug: slug, Reason: "restricted", DashboardURL: h.cfg.DashboardURL,
+		Picture: picture.SVG(slug), HostRest: hostRest(slug, r.Host)}
+	if h.mayAsk(p, drop, h.now()) {
+		d.CanAsk = true
+		asked, err := h.asks.Asked(ctx, drop, userID)
+		if err != nil {
+			h.log.Error("whether an ask stands could not be read", "slug", slug, "drop", drop.ID, "error", err)
+		}
+		d.Asked = asked && err == nil
 	}
-	h.notFoundPage(w, NotFoundData{Slug: slug, Reason: "restricted", Owner: owner, DashboardURL: h.cfg.DashboardURL})
+	h.notFoundPage(w, d)
 }
 
 func (h *Handler) publishingPage(w http.ResponseWriter, d PublishingData) {
@@ -640,7 +667,8 @@ func (h *Handler) dropAtOneMoment(ctx context.Context, dropID string) (dropMomen
 // answers written below would tell them when it was deleted or that a deploy is coming. So the
 // re-read row is asked about before anything is drawn from it, and a denial goes through refuseView,
 // the one helper the first check uses too, so the two write the same page for the same visitor.
-func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, dropID, userID string, now time.Time) *store.Drop {
+func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, dropID string, p *auth.Principal, now time.Time) *store.Drop {
+	userID := p.UserID
 	m, err := h.dropAtOneMoment(r.Context(), dropID)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -675,7 +703,7 @@ func (h *Handler) nothingServing(w http.ResponseWriter, r *http.Request, slug, d
 		// The refusal is written by the same helper the first check uses, on the row this function
 		// read. Two refusals of one visitor for one drop must read the same, or which row a request
 		// happened to be decided by would show through as a different page.
-		h.refuseView(r.Context(), w, slug, userID, m.row)
+		h.refuseView(r, w, slug, p, m.row)
 		return nil
 	}
 	if rowSettles(m.row, now) {

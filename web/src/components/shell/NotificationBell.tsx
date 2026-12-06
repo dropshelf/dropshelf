@@ -1,5 +1,5 @@
 import * as DM from '@radix-ui/react-dropdown-menu'
-import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageCircle, MessageSquareDiff, RotateCcw } from 'lucide-react'
+import { AtSign, Ban, Bell, CheckCheck, CircleCheck, CircleX, Database, MessageCircle, MessageSquareDiff, RotateCcw, UserCheck, UserPlus } from 'lucide-react'
 import { createElement, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router'
 import { detailOf } from '../../api/client'
@@ -44,21 +44,29 @@ function sentence(n: Notification): { who: string; rest: string; drop: string; a
       return { who, rest: many ? `resolved ${n.count} of your comments on` : 'resolved your comment on', drop }
     case 'mention':
       return { who, rest: many ? `mentioned you ${n.count} times on` : 'mentioned you on', drop }
+    // The ask for access and its answer (design 2026-12-06): never grouped, so no count.
+    case 'access_request':
+      return { who, rest: 'asked for access to', drop }
+    case 'access_added':
+      return { who, rest: 'shared', drop, after: 'with you' }
     default:
       return { who, rest: many ? `reopened ${n.count} of your comments on` : 'reopened your comment on', drop }
   }
 }
 
-const icons: Record<string, typeof Database> = { comment: MessageCircle, change_request: MessageSquareDiff, reply: MessageCircle, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban }
+const icons: Record<string, typeof Database> = { comment: MessageCircle, change_request: MessageSquareDiff, reply: MessageCircle, resolved: CircleCheck, reopened: RotateCcw, mention: AtSign, query_decided: Database, query_blocked: Ban, access_request: UserPlus, access_added: UserCheck }
 
 /**
  * whereTo is where a line opens: a comment's thread in the viewer; a decided or blocked query in the
- * drop's Data section; a registered kind where it says.
+ * drop's Data section; an ask for access at the drop's people door; being added at the drop itself;
+ * a registered kind where it says.
  */
 function whereTo(n: Notification): string {
   const ui = notificationUI(n.kind)
   if (ui) return ui.href(n)
   const slug = encodeURIComponent(n.drop.slug)
+  if (n.kind === 'access_request') return `/drops/${slug}#access`
+  if (n.kind === 'access_added') return `/drops/${slug}`
   if (n.kind.startsWith('query_')) return `/drops/${slug}#query-${encodeURIComponent(n.query?.name ?? '')}`
   return `/drops/${slug}#comment-${n.commentId}`
 }
@@ -83,14 +91,14 @@ function iconOf(n: Notification) {
 }
 
 /**
- * toneOf is the colour of a line's kind badge (design-system.html, Status colours): green for done,
- * amber for a change request and for something reopened or blocked, red for a denied query, grey
- * for the rest.
+ * toneOf is the colour of a line's kind badge (design-system.html, Status colours): green for done
+ * and for access given, amber for a change request, an ask for access and something reopened or
+ * blocked, red for a denied query, grey for the rest.
  */
 function toneOf(n: Notification) {
-  if (n.kind === 'resolved' || (n.kind === 'query_decided' && !n.excerpt.startsWith('denied'))) return 'text-success'
+  if (n.kind === 'resolved' || n.kind === 'access_added' || (n.kind === 'query_decided' && !n.excerpt.startsWith('denied'))) return 'text-success'
   if (n.kind === 'query_decided') return 'text-danger'
-  if (n.kind === 'change_request' || n.kind === 'reopened' || n.kind === 'query_blocked') return 'text-warning'
+  if (n.kind === 'change_request' || n.kind === 'reopened' || n.kind === 'query_blocked' || n.kind === 'access_request') return 'text-warning'
   return 'text-text-muted'
 }
 
@@ -198,7 +206,9 @@ export default function NotificationBell() {
 
   const opened = (n: Notification) => () => {
     if (!n.read) mark.mutate({ ids: [n.id] })
-    void navigate(whereTo(n))
+    // The person who asked is handed to the people field in the navigation's state, so their address
+    // never lands in the address bar or the history's URLs.
+    void navigate(whereTo(n), n.kind === 'access_request' ? { state: { addPerson: n.actor } } : undefined)
   }
 
   let body

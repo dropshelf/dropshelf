@@ -821,9 +821,9 @@ func components(sessionCookie string) object {
 			}),
 			"Notification": schema([]string{"id", "kind", "drop", "commentId", "actor", "count", "excerpt", "createdAt", "read", "threadIsMine"}, object{
 				"id":           str("ULID."),
-				"kind":         object{"type": "string", "description": "One of " + strings.Join(NotificationKinds(), ", ") + "; a client shows a kind it does not know by its drop."},
+				"kind":         object{"type": "string", "description": "One of " + strings.Join(NotificationKinds(), ", ") + "; a client shows a kind it does not know by its drop. access_request is the actor asking the reader, the drop's owner, for access to it; access_added is the actor adding the reader to the drop."},
 				"drop":         schema([]string{"slug", "name"}, object{"slug": str(""), "name": nullable(str("The drop's name, null when it has none."))}),
-				"commentId":    str("The thread's top-level comment, which is what to open; empty on a query line."),
+				"commentId":    str("The thread's top-level comment, which is what to open; empty on a query line and on an access line."),
 				"actor":        ref("Owner"),
 				"count":        object{"type": "integer", "description": "How many events this line stands for: repeats from one person on one drop within ten minutes are one line."},
 				"excerpt":      str("The start of the comment that caused it, as one line, at most 140 characters."),

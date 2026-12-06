@@ -9,11 +9,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{if .Waiting}}Publishing{{else}}Nothing serving{{end}}</title>
 <style>
+{{template "fontfaces"}}
   /* A page the server answers on a drop's own address, in the v2 design system's look (design/
      design-system.html, Empty states): an icon-less centred message on the surface, light and dark. */
   :root { color-scheme: light dark; --surface: #FFFFFF; --text: #0B1220; --muted: #5A6476; --sunken: #F4F5F7; --accent-text: #0F766E; --focus: #0D9488; }
   @media (prefers-color-scheme: dark) { :root { --surface: #10151E; --text: #ECEFF4; --muted: #9AA3B3; --sunken: #0C1119; --accent-text: #5EEAD4; --focus: #5EEAD4; } }
-  body { font: 14px/22px "Instrument Sans", system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--surface); color: var(--text); -webkit-font-smoothing: antialiased; }
+  body { font: 14px/22px "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--surface); color: var(--text); -webkit-font-smoothing: antialiased; }
   main { max-width: 32rem; padding: 2rem; text-align: center; }
   h1 { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; margin: 0 0 6px; }
   p { margin: 4px 0; color: var(--muted); }

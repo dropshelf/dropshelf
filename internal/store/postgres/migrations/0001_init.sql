@@ -325,11 +325,14 @@ CREATE TABLE drop_comment_reactions (
 
 -- Notifications for comments (design 2026-10-24 sections 4.3 and 5.1): one row per member and event,
 -- with repeats from one actor grouped into the newest unread row through count. Rows go with their
--- drop and their comment, so a list never names something that is gone.
+-- drop and their comment, so a list never names something that is gone. A line about access to a
+-- drop (design 2026-12-06), someone asking for it or someone being added, names the drop and the
+-- person and no comment.
 CREATE TABLE notifications (
   id         TEXT PRIMARY KEY,
   user_id    TEXT NOT NULL REFERENCES users(id),
-  -- The kinds are the application's to name; a query kind starts with query_ and names a query.
+  -- The kinds are the application's to name; a query kind starts with query_ and names a query, and
+  -- an access kind starts with access_ and names neither a query nor a comment.
   kind       TEXT NOT NULL CHECK (kind ~ '^[a-z][a-z_]*$'),
   drop_id    TEXT NOT NULL REFERENCES drops(id) ON DELETE CASCADE,
   comment_id TEXT REFERENCES drop_comments(id) ON DELETE CASCADE,
@@ -346,6 +349,8 @@ CREATE TABLE notifications (
   read_at    TIMESTAMPTZ,
   CHECK (CASE WHEN kind LIKE 'query\_%'
               THEN comment_id IS NULL AND query_source_id IS NOT NULL AND query_hash IS NOT NULL AND query_name IS NOT NULL
+              WHEN kind LIKE 'access\_%'
+              THEN comment_id IS NULL AND source_id IS NULL AND query_source_id IS NULL AND query_hash IS NULL AND query_name IS NULL
               ELSE comment_id IS NOT NULL AND query_source_id IS NULL AND query_hash IS NULL AND query_name IS NULL END)
 );
 CREATE INDEX notifications_user ON notifications(user_id, read_at, created_at DESC);
@@ -353,6 +358,10 @@ CREATE INDEX notifications_drop ON notifications(drop_id);
 CREATE INDEX notifications_comment ON notifications(comment_id);
 CREATE INDEX notifications_source ON notifications(source_id);
 CREATE INDEX notifications_read ON notifications(read_at) WHERE read_at IS NOT NULL;
+-- One unread ask per person, owner and drop (design 2026-12-06, Repeats): two asks that race each
+-- other cannot both land.
+CREATE UNIQUE INDEX notifications_access_ask ON notifications(user_id, drop_id, actor_id)
+  WHERE kind = 'access_request' AND read_at IS NULL;
 
 -- The drop database (site database design, section 4): documents by drop and collection, the
 -- per-drop usage row that is also the write lock, and the one sequence that numbers revisions and

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dropshelf/dropshelf/internal/access"
 	"github.com/dropshelf/dropshelf/internal/store"
 )
 
@@ -125,10 +126,24 @@ func (h *handlers) addPerson(w http.ResponseWriter, r *http.Request) {
 	case prev == nil:
 		status = http.StatusCreated
 		h.event(r, "grant.add", "grant", canonical, map[string]any{"drop": drop.Slug, "role": row.Role})
+		h.tellAdded(r, drop, row)
 	case prev.Role != row.Role:
 		h.event(r, "grant.update", "grant", canonical, map[string]any{"drop": drop.Slug, "from": prev.Role, "to": row.Role})
 	}
 	writeJSON(w, status, h.repr(r).grant(r.Context(), row))
+}
+
+// tellAdded puts a line in the bell of the person just added, and marks their asks for the drop
+// answered (design 2026-12-06). An address that belongs to nobody yet tells nobody. The person is
+// added whether or not the line could be written: it is a courtesy, so a failure is logged and the
+// answer stands.
+func (h *handlers) tellAdded(r *http.Request, drop *store.Drop, row *store.Grant) {
+	if row.UserID == nil {
+		return
+	}
+	if err := access.NotifyAdded(r.Context(), h.Store.Notifications(), drop, *row.UserID, principal(r).UserID, h.Now()); err != nil {
+		h.logger().Error("the added person could not be told", "drop", drop.Slug, "user", *row.UserID, "error", err)
+	}
 }
 
 // removePerson withdraws one address, and one only: Remove is keyed by drop and email, so a caller
