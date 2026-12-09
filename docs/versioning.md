@@ -179,3 +179,6 @@ installed only when named (`dropshelf upgrade --to v1.5.0-rc.1`).
 5. For a patch on an older line: tag it from `release/vX.Y`, not from `main`.
 6. Tag, and let the release workflow publish the image, the chart, the signed CLI archives and the
    notes.
+
+The whole procedure, with how an entry is written, is in
+[`.claude/skills/release/SKILL.md`](../.claude/skills/release/SKILL.md).

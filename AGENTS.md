@@ -33,3 +33,11 @@ Notes for coding agents working on dropshelf, and for the people working with th
 - Open an issue before anything larger than a small fix. Report security problems through
   [SECURITY.md](SECURITY.md), not a public issue.
 - `CLAUDE.md` repeats this file for Claude Code. Change both together; a test checks they match.
+
+## Releases
+
+- [docs/versioning.md](docs/versioning.md) says what a patch, a minor and a major release may change.
+- A release is written once, as `docs/changelog/<version>.json`. The website's changelog and the notes
+  on the GitHub release are both written from that file.
+- To cut a release, follow [`.claude/skills/release/SKILL.md`](.claude/skills/release/SKILL.md). It
+  covers choosing the version, writing the entry, tagging, and moving the website to the new release.
