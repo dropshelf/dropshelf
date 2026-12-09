@@ -1,0 +1,35 @@
+{
+  "version": "0.1.0",
+  "summary": "The first release of dropshelf: one shelf for your agents' artifacts.",
+  "items": [
+    { "area": "publishing", "kind": "new", "title": "Publish from anywhere", "body": "The dashboard, the `dropshelf` CLI, the MCP server or the REST API. Each folder becomes a drop at its own address.", "href": "/docs/use/publish" },
+    { "area": "publishing", "kind": "new", "title": "Every publish is a version", "body": "Versions are numbered and never reused. A draft has a preview address of its own, and publishing an older version rolls back at once.", "href": "/docs/use/versions" },
+    { "area": "publishing", "kind": "new", "title": "Retention on every drop", "body": "A drop stays online for a month by default, or Forever where the admin allows it. When the time is up, it expires and is deleted.", "href": "/docs/use/retention" },
+
+    { "area": "access", "kind": "new", "title": "Behind your company login", "body": "Sign-in is OIDC, so it works with the identity provider you already have. Nobody opens a drop without signing in.", "href": "/docs/self-host/configure/identity-provider" },
+    { "area": "access", "kind": "new", "title": "You choose who opens each drop", "body": "Open a drop to every member, or only to the people you add as viewers or editors. A member who cannot open it can ask the owner for access.", "href": "/docs/use/share" },
+    { "area": "access", "kind": "new", "title": "Personal access tokens", "body": "A token lets a script, CI or an agent use dropshelf as you, until it expires or you revoke it.", "href": "/docs/use/tokens" },
+
+    { "area": "feedback", "kind": "new", "title": "Comments on the exact spot", "body": "A colleague pins a comment to the part of the page it is about, and mentions the people who should see it.", "href": "/docs/use/comments" },
+    { "area": "feedback", "kind": "new", "title": "Change requests your agent acts on", "body": "An agent reads the request, publishes the fix and resolves it." },
+
+    { "area": "platform", "kind": "new", "title": "A page that knows its visitor", "body": "`dropshelf.me()` tells the page who is signed in. You write no backend.", "href": "/docs/agents/platform" },
+    { "area": "platform", "kind": "new", "title": "Data that syncs live", "body": "`dropshelf.db` saves documents, and a change shows in every open tab.", "href": "/docs/reference/javascript-api" },
+    { "area": "platform", "kind": "new", "title": "Uploads from visitors", "body": "`dropshelf.assets` takes files and serves them back to the page." },
+
+    { "area": "agents", "kind": "new", "title": "An MCP server on every instance", "body": "An agent publishes, reads comments and works with a drop's data over MCP. It signs in in the browser or sends a token.", "href": "/docs/agents/connect" },
+    { "area": "agents", "kind": "new", "title": "The dropshelf CLI", "body": "`dropshelf push` publishes a folder from a terminal or from CI.", "href": "/docs/agents/cli" },
+    { "area": "agents", "kind": "new", "title": "A REST API", "body": "Every route is described in an OpenAPI document, which a running instance serves.", "href": "/docs/reference/rest" },
+
+    { "area": "connectors", "kind": "new", "title": "Company data in a page", "body": "A drop reads Postgres or Snowflake through named queries an admin's connector allows. The credentials never leave the server.", "href": "/docs/use/company-data" },
+    { "area": "connectors", "kind": "new", "title": "Queries checked when you publish", "body": "dropshelf checks every query against the database. A version whose query writes, or reads outside your access, is refused." },
+    { "area": "connectors", "kind": "new", "title": "MCP servers as sources", "body": "A page calls the tools of your company's MCP servers, and every visitor sees what their own connection returns.", "href": "/docs/use/mcp-data" },
+
+    { "area": "dashboard", "kind": "new", "title": "One dashboard for every drop", "body": "Search and sort the drops you may open, as a grid or a list, in light and dark." },
+    { "area": "dashboard", "kind": "new", "title": "A viewer around the page", "body": "Open a drop in the viewer to comment on it, share it and see its versions." },
+
+    { "area": "self-hosting", "kind": "new", "title": "Docker Compose or Helm", "body": "One image runs on a single host with Docker Compose, or on Kubernetes with the Helm chart.", "href": "/docs/self-host" },
+    { "area": "self-hosting", "kind": "new", "title": "Your own storage", "body": "Files live in an S3-compatible bucket, Google Cloud Storage, Azure Blob Storage or a local directory.", "href": "/docs/self-host/configure/storage" },
+    { "area": "self-hosting", "kind": "new", "title": "An admin panel", "body": "An admin disables a member, transfers their drops, and expires or deletes any drop.", "href": "/docs/self-host/operate/administration" }
+  ]
+}

@@ -114,7 +114,7 @@ endif
 K6 := docker run --rm -i $(K6_NET) -e BASE_URL=$(K6_BASE_URL) -e METRICS_URL=$(K6_METRICS_URL) -e LOAD_PROFILE=$(LOAD_PROFILE) \
         -v $(CURDIR)/test/load:/scripts -w /scripts $(K6_IMAGE)
 
-.PHONY: build build-server build-cli cli-dist release-key test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check docs-check chart-docs chart-docs-check config-docs config-docs-check cli-docs cli-docs-check client-types client-types-check chart-lint chart-install \
+.PHONY: build build-server build-cli cli-dist release-key release-changes release-notes test test-unit test-gcs test-azure integration-clouds integration-snowflake test-integration lint lint-install lint-version fmt tidy-check vulncheck run demo smoke openapi openapi-check mcp mcp-check docs-check chart-docs chart-docs-check config-docs config-docs-check cli-docs cli-docs-check client-types client-types-check chart-lint chart-install \
         chart-package chart-push chart-verify \
         image image-push image-save image-load \
         web web-deps web-test web-lint web-api-types web-api-types-check dev \
@@ -301,6 +301,18 @@ client-types-check: client-types
 # writing rules a search can enforce (no em-dashes, banned words, heading levels).
 docs-check:
 	./scripts/docs-check.sh
+
+# What changed since the newest release: the commits, then each surface a version promises about
+# (docs/versioning.md) with how much of it changed. The first thing to read when cutting a release.
+# SINCE names another tag to compare with.
+release-changes:
+	@./scripts/release-changes.sh $(SINCE)
+
+# One release's notes, the text of its GitHub release, written from its file in docs/changelog/:
+# make release-notes VERSION=v0.2.0. It checks every release file first, and fails when the release
+# has none, so run it before the tag is made. The release workflow publishes the same text.
+release-notes:
+	@$(GO) run ./internal/changelog/changelognotes -version "$(VERSION)"
 
 chart-lint:
 	helm lint --quiet charts/dropshelf

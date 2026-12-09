@@ -225,10 +225,23 @@ jobs:
             highest="$(git tag --list 'v*' | go run ./internal/release/releasesign -index "$VERSION" | tail -n 1)"
             if [ "$highest" = "$VERSION" ]; then latest=--latest; fi
           fi
+          # A release's notes are written from its file in docs/changelog/, the same file the website's
+          # changelog is built from, so the two say the same things. A pre-release has no file and
+          # keeps GitHub's generated list, and so does a release tagged without one, with a warning:
+          # by this step the image and the chart are published, and a release with thin notes is
+          # better than one with no CLI. make release-notes is the check to run before tagging.
+          notes=--generate-notes
+          if [ -z "$prerelease" ]; then
+            if go run ./internal/changelog/changelognotes -version "$VERSION" > release-notes.md; then
+              notes=--notes-file=release-notes.md
+            else
+              echo "::warning::$VERSION has no sound entry in docs/changelog/, so its notes are GitHub's generated list. Add the entry, then: make release-notes VERSION=$VERSION | gh release edit $VERSION --notes-file -"
+            fi
+          fi
           if gh release view "$VERSION" > /dev/null 2>&1; then
             gh release upload "$VERSION" dist/cli/* --clobber
           else
-            gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" --generate-notes $prerelease $latest
+            gh release create "$VERSION" dist/cli/* --verify-tag --title "$VERSION" $notes $prerelease $latest
           fi
           # A release that changes nothing the CLI is built from says so, so a person or a package
           # maintainer can skip its CLI knowingly. The paths are the CLI's code, the packages it

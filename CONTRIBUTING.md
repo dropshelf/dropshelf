@@ -21,6 +21,8 @@ run `make web`, so a checkout where nobody has ever run Node still builds, tests
 | `make lint` | `golangci-lint` at the version the Makefile pins, installed if missing. |
 | `make cli-dist` | The CLI's release archives in `dist/cli/`, for every platform a release ships, with `SHA256SUMS`, signed into `SHA256SUMS.sig` when `DROPSHELF_RELEASE_SIGNING_KEY` holds the release key. |
 | `make release-key` | Prints a new release signing key pair. Once, before the first release, run it twice: both public keys go into `release.TrustedKeys` (`internal/release/release.go`), the first private key into the repository secret `DROPSHELF_RELEASE_SIGNING_KEY`, and the second, the spare, offline. The release workflow refuses to publish a CLI whose `SHA256SUMS` no trusted key signed. |
+| `make release-changes` | What changed since the newest release: the commits, then each surface a version promises about with how much of it changed. `SINCE=vX.Y.Z` compares with another tag. |
+| `make release-notes VERSION=vX.Y.Z` | That release's notes, written from its file in `docs/changelog/`, after checking every release file. The release workflow publishes the same text. |
 | `make web-test` | The dashboard's Vitest suite. |
 | `make web-lint` | `oxlint --deny-warnings` with the `jsx-a11y` plugin, then `tsc -b --noEmit`. |
 | `make e2e` | Playwright against a running `dex` stack, on Chromium and Firefox. Run `make compose-dex` first. |

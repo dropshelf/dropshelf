@@ -169,8 +169,13 @@ installed only when named (`dropshelf upgrade --to v1.5.0-rc.1`).
 ## Release checklist
 
 1. Classify every change since the last tag with the rules above; the release is the largest of them.
-2. For a minor: list new defaults, deprecations and migrations first in the notes. Before 1.0, list
-   breaking changes first of all.
-3. Decide whether `compat.MinCLI` moves, and say so either way when the API changed.
-4. For a patch on an older line: tag it from `release/vX.Y`, not from `main`.
-5. Tag, and let the release workflow publish the image, the chart and the signed CLI archives.
+   `make release-changes` lists the commits and how much each surface changed.
+2. Write the release's entry, `docs/changelog/X.Y.Z.json`: every change a reader would notice, filed
+   under one area and one kind. The website's changelog and the notes on the GitHub release are both
+   written from it. `make release-notes VERSION=vX.Y.Z` prints the notes.
+3. For a minor: put new defaults, deprecations and migrations in the entry's `readFirst`, which the
+   notes list first. Before 1.0, breaking changes go there too.
+4. Decide whether `compat.MinCLI` moves, and say so either way when the API changed.
+5. For a patch on an older line: tag it from `release/vX.Y`, not from `main`.
+6. Tag, and let the release workflow publish the image, the chart, the signed CLI archives and the
+   notes.
